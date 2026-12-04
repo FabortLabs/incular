@@ -2,8 +2,7 @@ use std::{rc::Rc, time::Duration};
 
 use incular_core::{DragStartBehavior, Matrix4, Offset, PointerPhase, Transform, time::Instant};
 use incular_gestures::{
-    GestureAction, GestureCallbacks, GestureDecision, PointerEvent,
-    PointerGestureRecognizer,
+    GestureAction, GestureCallbacks, GestureDecision, PointerEvent, PointerGestureRecognizer,
 };
 
 #[test]

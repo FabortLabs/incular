@@ -165,7 +165,9 @@ fn rotated_follower_capture_keeps_its_local_pixels_without_capturing_the_leader(
     let settled_placements = tree.flattened_pictures().to_vec();
 
     let mut read = |tree: &mut LayerTree, layer, bounds| {
-        let recording = tree.record_offset_layer_for_image(layer, bounds, 1.).unwrap();
+        let recording = tree
+            .record_offset_layer_for_image(layer, bounds, 1.)
+            .unwrap();
         renderer.capture_layer_image(&recording).unwrap()
     };
     let whole = rect(0., 0., 120., 75.);
@@ -771,11 +773,15 @@ fn typed_rsuperellipse_updates_elliptical_corners_without_changing_wgpu_coverage
         rect: area,
         color: Color::rgba(0, 128, 0, 255),
     });
-    for (tree, clip, annotate) in [(&mut actual, typed_layer, true), (&mut control, path_layer, false)] {
+    for (tree, clip, annotate) in [
+        (&mut actual, typed_layer, true),
+        (&mut control, path_layer, false),
+    ] {
         let root = tree.create_transform(Transform::IDENTITY);
         let picture = tree.create_picture(display.clone(), area);
         let child = if annotate {
-            let annotation = tree.create_annotated_region(Annotation::new("corner"), true, area.size);
+            let annotation =
+                tree.create_annotated_region(Annotation::new("corner"), true, area.size);
             tree.set_children(annotation, vec![picture]);
             annotation
         } else {
@@ -814,7 +820,10 @@ fn typed_rsuperellipse_updates_elliptical_corners_without_changing_wgpu_coverage
         assert_eq!(pixel(&typed, 20, 15), fill);
         let _ = actual.flatten();
         for x in [1., 38.] {
-            assert_eq!(actual.find_annotation::<&str>(Offset::new(x, 1.)), Some("corner"));
+            assert_eq!(
+                actual.find_annotation::<&str>(Offset::new(x, 1.)),
+                Some("corner")
+            );
         }
         assert_eq!(actual.find_annotation::<&str>(Offset::new(40., 1.)), None);
     }

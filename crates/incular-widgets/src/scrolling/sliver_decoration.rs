@@ -232,8 +232,11 @@ impl RenderSliver for DecoratedRenderSliver {
         source: super::SliverKeepAliveSource,
         keep: bool,
     ) -> bool {
-        Self::content_id(child)
-            .is_some_and(|child| self.inner.get_mut().update_child_retention(child, tile, source, keep))
+        Self::content_id(child).is_some_and(|child| {
+            self.inner
+                .get_mut()
+                .update_child_retention(child, tile, source, keep)
+        })
     }
 
     fn revision(&self) -> u64 {

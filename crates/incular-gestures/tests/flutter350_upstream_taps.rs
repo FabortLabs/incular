@@ -567,8 +567,9 @@ fn double_tap_rapid_second_press_becomes_first_tap_of_next_pair() {
 impl Double {
     fn raw_button(&mut self, ms: u64, pointer: u64, phase: PointerPhase, xy: Point, buttons: u32) {
         use incular_gestures::GestureRecognizer;
-        if let GestureDecision::Accept(action) =
-            self.g.observe_raw(raw(self.base, ms, pointer, phase, xy, buttons))
+        if let GestureDecision::Accept(action) = self
+            .g
+            .observe_raw(raw(self.base, ms, pointer, phase, xy, buttons))
         {
             self.g.dispatch(action);
         }

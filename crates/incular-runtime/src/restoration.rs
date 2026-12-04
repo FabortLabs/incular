@@ -5,13 +5,13 @@
 //! callbacks, gestures, and semantics are never part of a snapshot.
 
 use std::{
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, HashSet},
     fmt,
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
-    cell::{Cell, RefCell},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -32,7 +32,9 @@ mod handoff;
 mod properties;
 mod relocation;
 mod text;
-pub use date::{RestorableDateTime, RestorableDateTimeN, RestorationDateOutOfRange, RestorationDateTime};
+pub use date::{
+    RestorableDateTime, RestorableDateTimeN, RestorationDateOutOfRange, RestorationDateTime,
+};
 pub use enumeration::{RestorableEnum, RestorableEnumError, RestorableEnumN};
 pub use handoff::{PendingRestorationScope, RestorationHandoffError, RestorationOwnershipConflict};
 pub use properties::{RestorationPropertyRegistry, RestorationRegistrationError};
@@ -1534,7 +1536,14 @@ where
     pub fn detached(key: RestorationKey, default: T) -> Self {
         Self {
             signal: Signal::new(default),
-            registration: RestorableSlot::shared(RestorableBinding::Active(RestorableRegistration { key, scope: None, enabled: true, registry: None })),
+            registration: RestorableSlot::shared(RestorableBinding::Active(
+                RestorableRegistration {
+                    key,
+                    scope: None,
+                    enabled: true,
+                    registry: None,
+                },
+            )),
         }
     }
 
@@ -1550,7 +1559,14 @@ where
     fn from_scoped_value(scope: RestorationScope, key: RestorationKey, initial: T) -> Self {
         Self {
             signal: Signal::new(initial),
-            registration: RestorableSlot::shared(RestorableBinding::Active(RestorableRegistration { key, scope: Some(scope), enabled: true, registry: None })),
+            registration: RestorableSlot::shared(RestorableBinding::Active(
+                RestorableRegistration {
+                    key,
+                    scope: Some(scope),
+                    enabled: true,
+                    registry: None,
+                },
+            )),
         }
     }
 
@@ -1620,7 +1636,10 @@ where
             (binding.scope.replace(scope.clone()), binding.enabled)
         };
         drop(previous);
-        if missing && enabled && let Ok(default) = serde_json::to_value(&value) {
+        if missing
+            && enabled
+            && let Ok(default) = serde_json::to_value(&value)
+        {
             scope.set_json(&key, default);
         }
         self.signal.set(value);
@@ -1768,7 +1787,9 @@ where
     /// Dropping the token removes the listener; disposal also stops it.
     pub fn observe(&self, listener: impl Fn() + 'static) -> Subscription {
         let owner = Rc::downgrade(&self.registration);
-        self.registration.listeners.get_or_init(DependencySource::default)
+        self.registration
+            .listeners
+            .get_or_init(DependencySource::default)
             .subscribe((), move || {
                 if owner.upgrade().is_some_and(|owner| {
                     !matches!(*owner.binding.borrow(), RestorableBinding::Disposed)
@@ -1793,12 +1814,17 @@ where
         if !self.signal.set(value.clone()) {
             return false;
         }
-        let destination = self.registration.binding.borrow().active().and_then(|registration| {
-            if !registration.enabled {
-                return None;
-            }
-            Some((registration.scope.clone()?, registration.key.clone()))
-        });
+        let destination = self
+            .registration
+            .binding
+            .borrow()
+            .active()
+            .and_then(|registration| {
+                if !registration.enabled {
+                    return None;
+                }
+                Some((registration.scope.clone()?, registration.key.clone()))
+            });
         if let Some((scope, key)) = destination
             && let Ok(value) = serde_json::to_value(value)
         {
@@ -1821,7 +1847,11 @@ where
     /// can be true while no restoration scope is attached.
     #[must_use]
     pub fn is_enabled(&self) -> bool {
-        self.registration.binding.borrow().active().is_some_and(|entry| entry.enabled)
+        self.registration
+            .binding
+            .borrow()
+            .active()
+            .is_some_and(|entry| entry.enabled)
     }
 
     /// Enables or disables persistence without changing the local value.
@@ -1838,7 +1868,10 @@ where
                 return false;
             }
             registration.enabled = enabled;
-            registration.scope.clone().map(|scope| (scope, registration.key.clone()))
+            registration
+                .scope
+                .clone()
+                .map(|scope| (scope, registration.key.clone()))
         };
         if let Some((scope, key)) = destination {
             if !enabled {

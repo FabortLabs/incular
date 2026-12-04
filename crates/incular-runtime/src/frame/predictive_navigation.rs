@@ -92,8 +92,12 @@ impl Runtime {
     /// route. Offstage and foreign-window stacks do not grant ownership.
     #[must_use]
     pub fn framework_handles_back(&self) -> bool {
-        self.tree.has_dismissible_transient(incular_widgets::TransientDismissReason::Escape)
-            || self.mounted_pop_routes().into_iter().any(|(_, route)| route.can_handle_host_back())
+        self.tree
+            .has_dismissible_transient(incular_widgets::TransientDismissReason::Escape)
+            || self
+                .mounted_pop_routes()
+                .into_iter()
+                .any(|(_, route)| route.can_handle_host_back())
     }
 
     pub(super) fn dispatch_mounted_back_button(&self) -> bool {

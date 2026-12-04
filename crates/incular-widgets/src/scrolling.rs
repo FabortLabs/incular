@@ -11,7 +11,8 @@ use incular_config::{Axis, Clip, Constraints, EdgeInsets, WidgetDefaults};
 use incular_core::{DragStartBehavior, Rect, Size};
 use incular_scroll::{
     MeasuredExtentIndex, ScrollController, ScrollNotification, ScrollNotificationSubscription,
-    ScrollNotificationType, ScrollPhysics, SliverConstraints, SliverGeometry, SliverGrowthDirection,
+    ScrollNotificationType, ScrollPhysics, SliverConstraints, SliverGeometry,
+    SliverGrowthDirection,
 };
 use typed_builder::TypedBuilder;
 
@@ -127,13 +128,15 @@ pub use lazy_builders::ScrollItemBuilderResult;
 mod notifications;
 mod reorderable;
 mod scroll_views;
-mod sliver_descriptors;
 mod sliver_decoration;
-pub use sliver_decoration::{SliverBoxPaintConfiguration, SliverBoxPainter, SliverBoxPainterFactory};
-mod sliver_fade;
-mod sliver_paint_geometry;
-pub(crate) mod sliver_layer;
+mod sliver_descriptors;
+pub use sliver_decoration::{
+    SliverBoxPaintConfiguration, SliverBoxPainter, SliverBoxPainterFactory,
+};
 pub(crate) mod sliver_clip;
+mod sliver_fade;
+pub(crate) mod sliver_layer;
+mod sliver_paint_geometry;
 pub use sliver_clip::{ClipOverlapBehavior, SliverClipRRect, SliverClipRect};
 mod grid_geometry;
 mod sliver_lists;
@@ -141,18 +144,16 @@ mod sliver_semantics;
 
 #[doc(hidden)]
 pub use geometry::SliverKeepAliveSource;
-pub use grid_geometry::{SliverGridGeometry, SliverGridLayout, SliverGridRegularTileLayout};
+pub(crate) use geometry::{
+    MediaAxisPadding, PrimaryScrollSelection, SliverAxisResolution, SliverKeyboardDismissal,
+    SliverRevealGeometry, SliverViewportDelegate, SliverViewportLayout, sliver_paint_slots,
+};
 pub use geometry::{
     RenderSliver, ScrollCacheExtent, SliverChildId, SliverChildLayout, SliverChildPlacement,
-    SliverMultiBoxAdaptorParentData,
-    SliverLayout, SliverPaddingExtents, SliverPaintOrder, SliverScrollDependency,
-    SliverViewportConfig,
+    SliverLayout, SliverMultiBoxAdaptorParentData, SliverPaddingExtents, SliverPaintOrder,
+    SliverScrollDependency, SliverViewportConfig,
 };
-pub(crate) use geometry::{
-    MediaAxisPadding,
-    PrimaryScrollSelection, SliverAxisResolution, SliverKeyboardDismissal, SliverRevealGeometry, SliverViewportDelegate, SliverViewportLayout,
-    sliver_paint_slots,
-};
+pub use grid_geometry::{SliverGridGeometry, SliverGridLayout, SliverGridRegularTileLayout};
 
 pub use layout::SliverOverlapHandle;
 pub(crate) use layout::overlap_layout_epoch;
@@ -167,13 +168,18 @@ use layout::{
     single_sliver_viewport, single_sliver_viewport_with_options, sliver_child_constraints,
     snap_activity_subscription, widget_main_extent_hint,
 };
-pub(crate) use layout::{adopt_reconciled_measurement, invalidate_transferred_measurement, sliver_anchors_its_own_measurements};
+pub(crate) use layout::{
+    adopt_reconciled_measurement, invalidate_transferred_measurement,
+    sliver_anchors_its_own_measurements,
+};
 
-use child_delegates::{lazy_delegate_builder, lazy_grid_key_lookup};
 pub use child_delegates::{
     SemanticIndexCallback, SliverChildBuilderDelegate, SliverChildDelegate, SliverChildListDelegate,
 };
-pub use ensure_visible::{EnsureVisible, RevealedOffset, ScrollPositionAlignmentPolicy, ShowOnScreen};
+use child_delegates::{lazy_delegate_builder, lazy_grid_key_lookup};
+pub use ensure_visible::{
+    EnsureVisible, RevealedOffset, ScrollPositionAlignmentPolicy, ShowOnScreen,
+};
 pub use notifications::*;
 pub use reorderable::{
     ReorderableDelayedDragStartListener, ReorderableDragStartListener, ReorderableList,
@@ -219,66 +225,78 @@ fn keep_scroll_offset(
 ) -> Widget {
     let (selection, axis) = match view.kind() {
         WidgetKind::SliverViewport { config } => (config.primary_selection, config.axis),
-        WidgetKind::Scroll { primary_selection, axis, .. } => (*primary_selection, *axis),
+        WidgetKind::Scroll {
+            primary_selection,
+            axis,
+            ..
+        } => (*primary_selection, *axis),
         _ => (PrimaryScrollSelection::Local, Axis::Vertical),
     };
-    let Some(key) = key.filter(|_| {
-        selection != PrimaryScrollSelection::Local || controller.keep_scroll_offset()
-    }) else {
+    let Some(key) = key
+        .filter(|_| selection != PrimaryScrollSelection::Local || controller.keep_scroll_offset())
+    else {
         return view;
     };
     let controller = controller.clone();
     // A route can keep the descriptor after its body has unmounted.
     // Own the listener with the mounted position so reusing the descriptor
     // restores saved pixels and never inherits a detached subscription.
-    Widget::mount_scoped_builder(|_| MountedExplicitScrollStorage::default(), move |state, context| {
-        let subscription = &state.0;
-        let selected = (selection != PrimaryScrollSelection::Local)
-            .then(|| context.depend_on::<crate::environment::PrimaryScrollScope>())
-            .flatten()
-            .and_then(|scope| {
-                selection.resolve(scope, crate::ScrollConfiguration::of(context).get_platform(), axis)
-            })
-            .unwrap_or_else(|| controller.clone());
-        let desired = selected
-            .keep_scroll_offset()
-            .then(|| crate::PageStorage::maybe_of(context))
-            .flatten()
-            .map(|bucket| (bucket, selected));
-        let current = subscription
-            .borrow()
-            .as_ref()
-            .map(|(bucket, controller, _)| (bucket.clone(), controller.clone()));
-        if desired != current {
-            *subscription.borrow_mut() = desired.map(|(bucket, controller)| {
-                if controller.attachment_id().is_none()
-                    && let Some(offset) = bucket.read_state(&key).and_then(|value| value.as_f64())
-                {
-                    controller.configure_initial_scroll_offset(offset as f32);
-                }
-                let listener = {
-                    let bucket = bucket.clone();
-                    let key = key.clone();
-                    let controller = controller.clone();
-                    controller.clone().add_listener(move |notification| {
-                        // `didEndScroll`: an activity ended, or an idle jump
-                        // moved the position.
-                        let settled = match notification.kind {
-                            incular_scroll::ScrollNotificationType::End => true,
-                            incular_scroll::ScrollNotificationType::Update => {
-                                controller.current_activity_id().is_none()
+    Widget::mount_scoped_builder(
+        |_| MountedExplicitScrollStorage::default(),
+        move |state, context| {
+            let subscription = &state.0;
+            let selected = (selection != PrimaryScrollSelection::Local)
+                .then(|| context.depend_on::<crate::environment::PrimaryScrollScope>())
+                .flatten()
+                .and_then(|scope| {
+                    selection.resolve(
+                        scope,
+                        crate::ScrollConfiguration::of(context).get_platform(),
+                        axis,
+                    )
+                })
+                .unwrap_or_else(|| controller.clone());
+            let desired = selected
+                .keep_scroll_offset()
+                .then(|| crate::PageStorage::maybe_of(context))
+                .flatten()
+                .map(|bucket| (bucket, selected));
+            let current = subscription
+                .borrow()
+                .as_ref()
+                .map(|(bucket, controller, _)| (bucket.clone(), controller.clone()));
+            if desired != current {
+                *subscription.borrow_mut() = desired.map(|(bucket, controller)| {
+                    if controller.attachment_id().is_none()
+                        && let Some(offset) =
+                            bucket.read_state(&key).and_then(|value| value.as_f64())
+                    {
+                        controller.configure_initial_scroll_offset(offset as f32);
+                    }
+                    let listener = {
+                        let bucket = bucket.clone();
+                        let key = key.clone();
+                        let controller = controller.clone();
+                        controller.clone().add_listener(move |notification| {
+                            // `didEndScroll`: an activity ended, or an idle jump
+                            // moved the position.
+                            let settled = match notification.kind {
+                                incular_scroll::ScrollNotificationType::End => true,
+                                incular_scroll::ScrollNotificationType::Update => {
+                                    controller.current_activity_id().is_none()
+                                }
+                                _ => false,
+                            };
+                            if settled {
+                                bucket.write_state(&key, f64::from(controller.offset()));
                             }
-                            _ => false,
-                        };
-                        if settled {
-                            bucket.write_state(&key, f64::from(controller.offset()));
-                        }
-                        false
-                    })
-                };
-                (bucket, controller, listener)
-            });
-        }
-        Widget::environment_scope(ExplicitScrollStorage, view.clone())
-    })
+                            false
+                        })
+                    };
+                    (bucket, controller, listener)
+                });
+            }
+            Widget::environment_scope(ExplicitScrollStorage, view.clone())
+        },
+    )
 }

@@ -35,13 +35,15 @@ impl BatchPlan {
             match command {
                 // `expand_pictures` yields each shared picture's commands.
                 PaintCommand::Picture { .. } => {}
-                PaintCommand::Rect { rect, color } | PaintCommand::HardEdgeRect { rect, color } => current.instances.push(RectangleInstance {
-                    rect: transforms
-                        .last()
-                        .expect("transform stack")
-                        .transform_rect_bbox(*rect),
-                    color: *color,
-                }),
+                PaintCommand::Rect { rect, color } | PaintCommand::HardEdgeRect { rect, color } => {
+                    current.instances.push(RectangleInstance {
+                        rect: transforms
+                            .last()
+                            .expect("transform stack")
+                            .transform_rect_bbox(*rect),
+                        color: *color,
+                    })
+                }
                 PaintCommand::PushTransform {
                     transform: local_transform,
                 } => transforms.push(

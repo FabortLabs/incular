@@ -191,7 +191,8 @@ impl Visibility {
             crate::KeyedSubtree::new(
                 crate::tree::Key::VisibilityRetention(RetainedChildTopology::MaintainedSize as u8),
                 child,
-            ).into()
+            )
+            .into()
         } else if report_visibility && self.maintain_state {
             let topology = if self.maintain_animation {
                 RetainedChildTopology::Offstage

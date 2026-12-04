@@ -87,7 +87,11 @@ impl Default for TargetPlatform {
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
-fn browser_target_platform(platform: &str, user_agent: &str, max_touch_points: u32) -> TargetPlatform {
+fn browser_target_platform(
+    platform: &str,
+    user_agent: &str,
+    max_touch_points: u32,
+) -> TargetPlatform {
     // iPadOS can ask for the desktop site and report a Mac. Android can
     // report a Linux platform; in that case Flutter consults its user agent.
     if platform.starts_with("Mac") {
@@ -97,7 +101,10 @@ fn browser_target_platform(platform: &str, user_agent: &str, max_touch_points: u
         return TargetPlatform::MacOs;
     }
     let lower = platform.to_ascii_lowercase();
-    if ["iphone", "ipad", "ipod"].iter().any(|name| lower.contains(name)) {
+    if ["iphone", "ipad", "ipod"]
+        .iter()
+        .any(|name| lower.contains(name))
+    {
         TargetPlatform::Ios
     } else if user_agent.contains("Android") {
         TargetPlatform::Android
@@ -121,7 +128,9 @@ fn read_browser_target_platform() -> TargetPlatform {
     browser_target_platform(
         &get(&navigator, "platform").as_string().unwrap_or_default(),
         &get(&navigator, "userAgent").as_string().unwrap_or_default(),
-        get(&navigator, "maxTouchPoints").as_f64().unwrap_or_default() as u32,
+        get(&navigator, "maxTouchPoints")
+            .as_f64()
+            .unwrap_or_default() as u32,
     )
 }
 
@@ -138,13 +147,22 @@ mod target_platform_tests {
             ("IPHONE", "Mobile Safari", 1, TargetPlatform::Ios),
             ("iPad", "", 0, TargetPlatform::Ios),
             ("iPod", "", 0, TargetPlatform::Ios),
-            ("Linux armv8l", "Mozilla Android 16", 5, TargetPlatform::Android),
+            (
+                "Linux armv8l",
+                "Mozilla Android 16",
+                5,
+                TargetPlatform::Android,
+            ),
             ("Linux x86_64", "Desktop Chrome", 4, TargetPlatform::Linux),
             ("Win32", "Desktop Edge", 8, TargetPlatform::Windows),
             ("Unrecognized", "No hints", 0, TargetPlatform::Android),
             ("", "", 0, TargetPlatform::Android),
         ] {
-            assert_eq!(browser_target_platform(property, agent, touches), expected, "{property}");
+            assert_eq!(
+                browser_target_platform(property, agent, touches),
+                expected,
+                "{property}"
+            );
         }
     }
 

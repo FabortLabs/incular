@@ -7,6 +7,7 @@
 mod asset_image;
 mod bundled_cache;
 mod file_worker;
+mod gif_animation;
 mod info;
 mod listener;
 mod network_image;
@@ -15,7 +16,6 @@ mod network_provider;
 mod playback;
 mod resize;
 mod stream;
-mod gif_animation;
 mod webp_animation;
 
 pub use asset_image::{
@@ -29,11 +29,8 @@ pub use bundled_cache::{
 
 #[doc(hidden)]
 pub use file_worker::{FileImageWorker, FileImageWorkerScope};
-pub use info::ImageInfo;
-#[doc(hidden)]
-pub use stream::ImageStreamLiveUse;
-pub use webp_animation::AnimatedWebpDecoder;
 pub use gif_animation::{AnimatedGifDecoder, has_gif_signature};
+pub use info::ImageInfo;
 pub use listener::{
     ImageChunkListener, ImageErrorListener, ImageListener, ImageStreamListener,
     ImageStreamSubscription,
@@ -46,9 +43,13 @@ pub use network_image::{
 pub use network_provider::{NetworkImage, NetworkImageLoader};
 pub use playback::{
     DecodedImageFrame, ImageDecodeCompletion, ImageFrameCodec, ImageFrameDemand, ImagePlayback,
-    ImagePlaybackIdleSubscription, ImagePlaybackKeepAlive, ImagePlaybackSubscription, WeakImagePlayback,
+    ImagePlaybackIdleSubscription, ImagePlaybackKeepAlive, ImagePlaybackSubscription,
+    WeakImagePlayback,
 };
 pub use resize::{ImageResizeOptions, ResizeImage, ResizeImageKey, ResizeImagePolicy};
+#[doc(hidden)]
+pub use stream::ImageStreamLiveUse;
+pub use webp_animation::AnimatedWebpDecoder;
 
 pub use stream::{
     AnyImageProvider, ImageChunkEvent, ImageChunkSubscription, ImageFramePublisher,
@@ -95,9 +96,13 @@ fn fmt_provider_scale(scale: f64, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     } else if scale.is_finite() {
         write!(f, "{:.1}", if scale == 0.0 { 0.0 } else { scale })
     } else {
-        f.write_str(if scale.is_nan() { "NaN" } else if scale.is_sign_negative() {
+        f.write_str(if scale.is_nan() {
+            "NaN"
+        } else if scale.is_sign_negative() {
             "-Infinity"
-        } else { "Infinity" })
+        } else {
+            "Infinity"
+        })
     }
 }
 
@@ -146,7 +151,10 @@ impl fmt::Display for ImageConfiguration {
             fields.push(format!("devicePixelRatio: {scale:.1}"));
         }
         if let Some(locale) = &self.locale {
-            fields.push(format!("locale: {}", locale.id.to_string().replace('-', "_")));
+            fields.push(format!(
+                "locale: {}",
+                locale.id.to_string().replace('-', "_")
+            ));
         }
         if let Some(direction) = self.text_direction {
             let direction = match direction {
@@ -450,13 +458,15 @@ impl MemoryImage {
     fn byte_identity_label(&self) -> u64 {
         use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
         BuildHasherDefault::<DefaultHasher>::default()
-            .hash_one(Arc::as_ptr(&self.bytes).cast::<u8>()) & 0xfffff
+            .hash_one(Arc::as_ptr(&self.bytes).cast::<u8>())
+            & 0xfffff
     }
 
     /// Drops this image from the current UI thread's shared provider cache.
     pub fn evict(&self) -> bool {
         MEMORY_PROVIDER_CACHE.with(|slot| {
-            slot.get().is_some_and(|cache| self.evict_from(&mut cache.borrow_mut()))
+            slot.get()
+                .is_some_and(|cache| self.evict_from(&mut cache.borrow_mut()))
         })
     }
 
@@ -615,7 +625,9 @@ impl ImageProvider for FileImage {
         ImageHandle::from_file(&self.path)
             .map(|image| image.with_scale(self.image_scale()))
             .map_err(|error| match error {
-                ImageError::Decode(reason) => ImageError::Decode(format!("Invalid image data: {reason}")),
+                ImageError::Decode(reason) => {
+                    ImageError::Decode(format!("Invalid image data: {reason}"))
+                }
                 other => other,
             })
     }

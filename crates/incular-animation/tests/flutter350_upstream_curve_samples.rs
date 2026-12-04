@@ -146,15 +146,24 @@ fn a_raw_cubic_clamps_overrange_samples_and_rejects_nan() {
     let curve = Curve::EaseOut;
     assert_eq!(curve.try_cubic_transform_internal(2.), Ok(1.));
     assert_eq!(curve.try_cubic_transform_internal(-1.), Ok(0.));
-    assert_eq!(curve.try_cubic_transform_internal(-0.).unwrap().to_bits(), 0);
+    assert_eq!(
+        curve.try_cubic_transform_internal(-0.).unwrap().to_bits(),
+        0
+    );
     assert_eq!(curve.try_cubic_transform_internal(f32::INFINITY), Ok(1.));
-    assert_eq!(curve.try_cubic_transform_internal(f32::NEG_INFINITY), Ok(0.));
+    assert_eq!(
+        curve.try_cubic_transform_internal(f32::NEG_INFINITY),
+        Ok(0.)
+    );
     assert_eq!(
         curve.try_cubic_transform_internal(f32::NAN),
         Err(CubicTransformError::NaNProgress)
     );
     for progress in [0.25, 0.5, 0.75] {
-        assert_eq!(curve.try_cubic_transform_internal(progress), Ok(curve.transform(progress)));
+        assert_eq!(
+            curve.try_cubic_transform_internal(progress),
+            Ok(curve.transform(progress))
+        );
     }
     assert_eq!(
         Curve::Linear.try_cubic_transform_internal(0.5),
@@ -182,8 +191,10 @@ fn checked_curve_transform_rejects_invalid_progress_for_every_pinned_curve() {
     ];
     for curve in curves {
         for invalid in [-0.0001, 1.0001] {
-            assert!(catch_unwind(AssertUnwindSafe(|| curve.transform(invalid))).is_err(),
-                "{curve:?} accepted {invalid}");
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| curve.transform(invalid))).is_err(),
+                "{curve:?} accepted {invalid}"
+            );
         }
         assert_eq!(curve.transform(0.), 0.);
         assert_eq!(curve.transform(1.), 1.);

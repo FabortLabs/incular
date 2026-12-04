@@ -55,7 +55,9 @@ impl WidgetTree {
         start: Option<incular_rendering::LayerLink>,
         end: Option<incular_rendering::LayerLink>,
     ) -> bool {
-        use crate::render_object::{ParagraphHandleBinding, ParagraphHandleBindings, RenderFeatureState};
+        use crate::render_object::{
+            ParagraphHandleBinding, ParagraphHandleBindings, RenderFeatureState,
+        };
 
         let Some((render, range, owner)) = (|| {
             let owner = self.paragraph_handle_owner(paragraph)?;
@@ -73,7 +75,8 @@ impl WidgetTree {
             return false;
         };
         let links = [start, end];
-        let previous = state.paragraph_handle_bindings()
+        let previous = state
+            .paragraph_handle_bindings()
             .filter(|bindings| bindings.owner == owner)
             .map_or(&[][..], |bindings| bindings.ranges.as_slice());
         let index = previous.iter().position(|binding| binding.range == range);
@@ -84,7 +87,9 @@ impl WidgetTree {
         }
         let mut bindings = previous.to_vec();
         match (index, links == [None, None]) {
-            (Some(index), true) => { bindings.remove(index); }
+            (Some(index), true) => {
+                bindings.remove(index);
+            }
             (Some(index), false) => bindings[index].links = links,
             (None, false) => {
                 bindings.push(ParagraphHandleBinding { range, links });
@@ -93,7 +98,10 @@ impl WidgetTree {
             (None, true) => unreachable!(),
         }
         state.set_paragraph_handle_bindings((!bindings.is_empty()).then(|| {
-            Rc::new(ParagraphHandleBindings { owner, ranges: bindings })
+            Rc::new(ParagraphHandleBindings {
+                owner,
+                ranges: bindings,
+            })
         }));
         self.mark_render_paint(render);
         true

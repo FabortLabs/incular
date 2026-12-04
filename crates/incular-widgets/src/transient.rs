@@ -666,7 +666,10 @@ impl TransientPortalMarker {
     pub(crate) fn suspended_outside_viewport(&self) -> bool {
         self.layout_slot.as_ref().is_some_and(|slot| {
             slot.suspend_outside_viewport
-                && slot.info.get().is_some_and(|info| !info.anchor_in_paint_viewport)
+                && slot
+                    .info
+                    .get()
+                    .is_some_and(|info| !info.anchor_in_paint_viewport)
         })
     }
 }

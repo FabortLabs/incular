@@ -532,15 +532,24 @@ fn shrinking_a_driven_list_does_not_jump_on_the_layout_frame() {
     assert_eq!(controller.offset(), retained);
     assert!(controller.current_activity_id().is_none());
     let observed = observed.borrow();
-    assert!(!observed.iter().any(|event| event.kind == ScrollNotificationType::Update));
-    let mut overflow = observed.iter().filter(|event| event.kind == ScrollNotificationType::Overscroll);
+    assert!(
+        !observed
+            .iter()
+            .any(|event| event.kind == ScrollNotificationType::Update)
+    );
+    let mut overflow = observed
+        .iter()
+        .filter(|event| event.kind == ScrollNotificationType::Overscroll);
     let sample = overflow.next().unwrap();
     assert!(overflow.next().is_none());
     assert!((sample.overscroll - 1.6).abs() < 1e-4, "{sample:?}");
     assert!((sample.velocity - 100.).abs() < 1e-3, "{sample:?}");
     assert_eq!(sample.metrics.pixels, retained);
     assert_eq!(
-        observed.iter().filter(|event| event.kind == ScrollNotificationType::End).count(),
+        observed
+            .iter()
+            .filter(|event| event.kind == ScrollNotificationType::End)
+            .count(),
         1,
     );
     drop(observed);

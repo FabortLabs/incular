@@ -186,14 +186,20 @@ pub struct TextSpanGesture {
 impl TextSpanGesture {
     #[must_use]
     pub fn new(kind: TextSpanGestureKind, callback: impl Fn() + Send + Sync + 'static) -> Self {
-        Self { kind, callback: Some(Arc::new(callback)) }
+        Self {
+            kind,
+            callback: Some(Arc::new(callback)),
+        }
     }
 
     /// Keeps the span's recognizer and literal semantics boundary without
     /// competing for input or exposing an accessibility action.
     #[must_use]
     pub const fn without_handler(kind: TextSpanGestureKind) -> Self {
-        Self { kind, callback: None }
+        Self {
+            kind,
+            callback: None,
+        }
     }
 
     #[must_use]
@@ -357,7 +363,11 @@ impl InvalidUtf16Span {
 
 impl std::fmt::Display for InvalidUtf16Span {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "invalid UTF-16 while building a TextSpan: {}", self.error)
+        write!(
+            f,
+            "invalid UTF-16 while building a TextSpan: {}",
+            self.error
+        )
     }
 }
 

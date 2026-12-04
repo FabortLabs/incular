@@ -1,4 +1,8 @@
-use std::{cell::{Cell, RefCell}, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use incular_config::{Axis, Constraints};
 use incular_core::{
@@ -6,9 +10,9 @@ use incular_core::{
 };
 use incular_runtime::Runtime;
 use incular_widgets::{
-    Center, Directionality, GestureDetector, HitTestBehavior, RawPointerEvent, ScrollController,
-    Positioned, ShrinkWrappingViewport, SizedBox, Sliver, SliverToBoxAdapter, Stack, TextDirection,
-    Viewport, Widget,
+    Center, Directionality, GestureDetector, HitTestBehavior, Positioned, RawPointerEvent,
+    ScrollController, ShrinkWrappingViewport, SizedBox, Sliver, SliverToBoxAdapter, Stack,
+    TextDirection, Viewport, Widget,
 };
 
 const VIEW: Size = Size {
@@ -195,7 +199,8 @@ fn empty_viewport(shrink_wrap: bool, controller: ScrollController, taps: Rc<Cell
         GestureDetector::new(SizedBox::expand())
             .behavior(HitTestBehavior::Opaque)
             .on_tap(move || taps.set(taps.get() + 1)),
-    ).with_key("backdrop");
+    )
+    .with_key("backdrop");
     let layers = Stack::new([Positioned::fill(backdrop), Positioned::fill(viewport)]);
     Directionality::new(TextDirection::Ltr, layers).into()
 }
@@ -206,7 +211,8 @@ fn empty_viewports_keep_tight_size_and_a_clear_hit_path_after_replacing_offset()
         let initial = ScrollController::new();
         let replacement = ScrollController::new().with_initial_scroll_offset(900.);
         let taps = Rc::new(Cell::new(0));
-        let mut runtime = Runtime::new(empty_viewport(shrink_wrap, initial.clone(), taps.clone())).unwrap();
+        let mut runtime =
+            Runtime::new(empty_viewport(shrink_wrap, initial.clone(), taps.clone())).unwrap();
         frame(&mut runtime);
         let viewport = runtime
             .tree()
@@ -281,7 +287,13 @@ fn assert_empty_viewport_hits_backdrop(runtime: &mut Runtime, pointer: u64) {
         (PointerPhase::Up, 0, now + Duration::from_millis(1)),
     ] {
         runtime.handle_raw_pointer_event(RawPointerEvent::new(
-            pointer, 1, PointerDeviceKind::Touch, buttons, point, phase, time,
+            pointer,
+            1,
+            PointerDeviceKind::Touch,
+            buttons,
+            point,
+            phase,
+            time,
         ));
     }
 }

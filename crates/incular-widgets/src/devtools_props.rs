@@ -5,7 +5,8 @@
 //! the DevTools wire; sensitive content is excluded at the source.
 
 use crate::devtools_edit::{
-    ALIGNMENTS, CROSS_AXIS_ALIGNMENTS, FLEX_FITS, MAIN_AXIS_ALIGNMENTS, MAIN_AXIS_SIZES, alignment_name,
+    ALIGNMENTS, CROSS_AXIS_ALIGNMENTS, FLEX_FITS, MAIN_AXIS_ALIGNMENTS, MAIN_AXIS_SIZES,
+    alignment_name,
 };
 use crate::tree::WidgetKind;
 use crate::util::truncate;
@@ -228,9 +229,15 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             ..
         } => {
             out.push(prop("direction", DebugValue::Enum(format!("{axis:?}"))));
-            out.push(prop("alignment", DebugValue::Enum(format!("{alignment:?}"))));
+            out.push(prop(
+                "alignment",
+                DebugValue::Enum(format!("{alignment:?}")),
+            ));
             out.push(number("spacing", *spacing, 0., 200., 1.));
-            out.push(prop("runAlignment", DebugValue::Enum(format!("{run_alignment:?}"))));
+            out.push(prop(
+                "runAlignment",
+                DebugValue::Enum(format!("{run_alignment:?}")),
+            ));
             out.push(number("runSpacing", *run_spacing, 0., 200., 1.));
             out.push(prop(
                 "crossAxisAlignment",
@@ -247,9 +254,9 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
         } => {
             use incular_layout::TableColumnWidth;
             // The leading decoration slots are visual siblings, never cells.
-            let count = children.len().saturating_sub(
-                row_decoration_slots.as_deref().map_or(0, Vec::len),
-            );
+            let count = children
+                .len()
+                .saturating_sub(row_decoration_slots.as_deref().map_or(0, Vec::len));
             let configured = (*columns).max(1);
             let layout_columns = if count == 0 { 0 } else { configured };
             for (name, count) in [
@@ -270,7 +277,10 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             };
             out.push(prop("defaultColumnWidth", DebugValue::Enum(policy.into())));
             if let Some(value) = value.filter(|value| value.is_finite()) {
-                out.push(prop("defaultColumnWidthValue", DebugValue::Float(f64::from(value))));
+                out.push(prop(
+                    "defaultColumnWidthValue",
+                    DebugValue::Float(f64::from(value)),
+                ));
             }
         }
         WidgetKind::Stack {
@@ -546,7 +556,9 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             out.push(prop("size", size_value(*size)));
             out.push(editable("color", color_value(*color)));
         }
-        WidgetKind::Constrained { constraints, child, .. } => {
+        WidgetKind::Constrained {
+            constraints, child, ..
+        } => {
             out.push(prop(
                 "constraints",
                 DebugValue::Constraints {

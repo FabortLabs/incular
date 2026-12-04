@@ -1,5 +1,5 @@
-use crate::tree::reconciliation::ScrollActivityHandoff;
 use super::super::*;
+use crate::tree::reconciliation::ScrollActivityHandoff;
 
 impl WidgetTree {
     pub(super) fn layout_scrolling_kind(
@@ -52,16 +52,18 @@ impl WidgetTree {
                                         self.environment.scale_factor as f32,
                                     )
                         });
-                        let preserve_released_fling = preserve_drive && previous.is_some_and(|old| {
-                            let metrics = old.metrics();
-                            let same_bounds = old.content_extent() == axis.main_extent(content)
-                                && metrics.viewport_dimension == scroll_viewport_extent(axis, size);
-                            same_bounds
-                                && (matches!(
-                                    physics.boundary,
-                                    incular_scroll::BoundaryPhysics::Bouncing { .. }
-                                ) || !metrics.out_of_range())
-                        });
+                        let preserve_released_fling = preserve_drive
+                            && previous.is_some_and(|old| {
+                                let metrics = old.metrics();
+                                let same_bounds = old.content_extent() == axis.main_extent(content)
+                                    && metrics.viewport_dimension
+                                        == scroll_viewport_extent(axis, size);
+                                same_bounds
+                                    && (matches!(
+                                        physics.boundary,
+                                        incular_scroll::BoundaryPhysics::Bouncing { .. }
+                                    ) || !metrics.out_of_range())
+                            });
                         handoff = previous.map(|old| {
                             incular_scroll::ViewportPositionHandoff::Pixels(old.offset())
                         });
@@ -129,9 +131,13 @@ impl WidgetTree {
                 } else {
                     (constraints.constrain(Size::ZERO), ChildOffsets::default())
                 };
-                let platform = self.element_for_render(id)
+                let platform = self
+                    .element_for_render(id)
                     .and_then(|element| self.elements.get(element.0))
-                    .and_then(|entry| crate::BuildContext::new(&entry.build_context).find::<crate::ScrollBehavior>())
+                    .and_then(|entry| {
+                        crate::BuildContext::new(&entry.build_context)
+                            .find::<crate::ScrollBehavior>()
+                    })
                     .unwrap_or_default()
                     .get_platform();
                 let state = self.raw_scrollbar_state_live_mut(id);
@@ -157,16 +163,30 @@ impl WidgetTree {
             }
             RenderKind::ListWheelScrollView { .. } | RenderKind::ListWheelViewport { .. } => {
                 let wheel = self.wheel_state_live(id);
-                let placement = |width, rect: incular_core::Rect| (
-                    Constraints::new(0., width, rect.size.height, rect.size.height),
-                    rect.origin,
-                );
+                let placement = |width, rect: incular_core::Rect| {
+                    (
+                        Constraints::new(0., width, rect.size.height, rect.size.height),
+                        rect.origin,
+                    )
+                };
                 let (layout_size, placements) = if let Some(layout) = &wheel.signed_layout {
-                    (layout.size, layout.children.iter()
-                        .map(|c| placement(layout.size.width, c.untransformed_rect)).collect::<Vec<_>>())
+                    (
+                        layout.size,
+                        layout
+                            .children
+                            .iter()
+                            .map(|c| placement(layout.size.width, c.untransformed_rect))
+                            .collect::<Vec<_>>(),
+                    )
                 } else if let Some(layout) = &wheel.layout {
-                    (layout.size, layout.children.iter()
-                        .map(|c| placement(layout.size.width, c.untransformed_rect)).collect::<Vec<_>>())
+                    (
+                        layout.size,
+                        layout
+                            .children
+                            .iter()
+                            .map(|c| placement(layout.size.width, c.untransformed_rect))
+                            .collect::<Vec<_>>(),
+                    )
                 } else {
                     (advanced_viewport_size(constraints), Vec::new())
                 };

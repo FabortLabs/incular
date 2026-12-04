@@ -13,7 +13,9 @@ pub use paragraph::{ParagraphStyle, ParagraphStyleOptions};
 pub use run_style::TextRunStyle;
 pub use text::{
     FontStyle, LineHeight, StrutStyle, TextAlign, TextBaseline, TextDecoration,
-    TextDecorationStyle, TextHeightBehavior, TextLeadingDistribution, TextOverflow, TextScaleBoundsError, TextScaler,
-    TextScalerKind, TextShadow, TextWidthBasis,
+    TextDecorationStyle, TextHeightBehavior, TextLeadingDistribution, TextOverflow,
+    TextScaleBoundsError, TextScaler, TextScalerKind, TextShadow, TextWidthBasis,
 };
-pub use text_style::{TextForegroundBlend, TextForegroundPaintError, TextMetricAdjustment, TextStyle, TextStyleApply};
+pub use text_style::{
+    TextForegroundBlend, TextForegroundPaintError, TextMetricAdjustment, TextStyle, TextStyleApply,
+};

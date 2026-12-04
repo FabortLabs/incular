@@ -291,10 +291,7 @@ impl IndexedStack {
     /// Rejects negative values and values that do not fit a native
     /// index. A representable positive index follows the same child
     /// range rules as [`Self::index`].
-    pub fn try_signed_index(
-        self,
-        index: Option<i64>,
-    ) -> Result<Self, std::num::TryFromIntError> {
+    pub fn try_signed_index(self, index: Option<i64>) -> Result<Self, std::num::TryFromIntError> {
         Ok(self.index(index.map(usize::try_from).transpose()?))
     }
 

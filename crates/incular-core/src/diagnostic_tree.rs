@@ -97,7 +97,8 @@ impl DiagnosticsNode {
     /// Supplies an extra text prefix inside the tree's indentation.
     #[must_use]
     pub fn line_prefix(mut self, prefix: impl Into<String>) -> Self {
-        self.details.insert("linePrefix".into(), json!(prefix.into()));
+        self.details
+            .insert("linePrefix".into(), json!(prefix.into()));
         self
     }
 

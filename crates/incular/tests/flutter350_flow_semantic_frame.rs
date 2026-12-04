@@ -126,7 +126,10 @@ fn debugger_outline_matches_the_new_semantic_target_on_the_same_frame() {
         })
         .collect::<Vec<_>>();
     assert_eq!(outlines, [target.origin]);
-    assert!(!runtime.frame_requested(), "no repair frame for the outline");
+    assert!(
+        !runtime.frame_requested(),
+        "no repair frame for the outline"
+    );
 
     let now = Instant::now();
     for (step, (x, expected)) in [(20., 0), (60., 1)].into_iter().enumerate() {

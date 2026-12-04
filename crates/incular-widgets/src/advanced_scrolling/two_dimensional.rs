@@ -223,8 +223,7 @@ impl<T> TwoDimensionalChildDelegate<T> {
 
     /// Changes this descriptor's finite vertical bound.
     pub fn set_max_y_index(&mut self, index: isize) -> Result<(), TwoDimensionalConfigError> {
-        self.row_count =
-            count_from_max_index(index, TwoDimensionalConfigError::InvalidMaxYIndex)?;
+        self.row_count = count_from_max_index(index, TwoDimensionalConfigError::InvalidMaxYIndex)?;
         Ok(())
     }
 
@@ -251,7 +250,8 @@ impl<T> TwoDimensionalChildDelegate<T> {
             row_count,
             column_count,
             move |vicinity| {
-                cells.get(vicinity.y_index)
+                cells
+                    .get(vicinity.y_index)
                     .and_then(|row| row.get(vicinity.x_index))
                     .cloned()
             },
@@ -479,7 +479,9 @@ impl TwoDimensionalScrollableState {
 impl TwoDimensionalScrollable {
     /// Resolves the nearest mounted two-dimensional scroll view, if present.
     #[must_use]
-    pub fn maybe_of(context: &crate::BuildContext<'_>) -> Option<Rc<TwoDimensionalScrollableState>> {
+    pub fn maybe_of(
+        context: &crate::BuildContext<'_>,
+    ) -> Option<Rc<TwoDimensionalScrollableState>> {
         let state = context.depend_on_shared::<TwoDimensionalScrollableState>()?;
         state.changed.track();
         Some(state)
@@ -492,7 +494,8 @@ impl TwoDimensionalScrollable {
     /// when a missing scope is expected.
     #[must_use]
     pub fn of(context: &crate::BuildContext<'_>) -> Rc<TwoDimensionalScrollableState> {
-        Self::maybe_of(context).expect("TwoDimensionalScrollable::of requires an ancestor TwoDimensionalScrollable")
+        Self::maybe_of(context)
+            .expect("TwoDimensionalScrollable::of requires an ancestor TwoDimensionalScrollable")
     }
 
     /// Creates a two-axis scrollable from independent controllers.
@@ -875,7 +878,10 @@ impl std::fmt::Display for TwoDimensionalViewportParentData {
             Some(vicinity) => write!(f, "{vicinity}")?,
             None => f.write_str("<unassigned>")?,
         }
-        for (name, offset) in [("layoutOffset", self.layout_offset), ("paintOffset", self.paint_offset)] {
+        for (name, offset) in [
+            ("layoutOffset", self.layout_offset),
+            ("paintOffset", self.paint_offset),
+        ] {
             write!(f, "; {name}=")?;
             match offset {
                 Some(offset) => write!(f, "Offset({:.1}, {:.1})", offset.x, offset.y)?,
@@ -1031,7 +1037,9 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.delegate.column_count == other.delegate.column_count
             && self.delegate.add_repaint_boundaries == other.delegate.add_repaint_boundaries
             && self.delegate.add_automatic_keep_alives == other.delegate.add_automatic_keep_alives
-            && !self.delegate.source_replacement_invalidates(&other.delegate)
+            && !self
+                .delegate
+                .source_replacement_invalidates(&other.delegate)
             && self.horizontal_controller == other.horizontal_controller
             && self.vertical_controller == other.vertical_controller
             && self.horizontal_physics == other.horizontal_physics
@@ -1339,7 +1347,10 @@ impl<T> TwoDimensionalViewport<T> {
     }
 
     fn controller_offsets(&self) -> Offset {
-        Offset::new(self.horizontal_controller.offset(), self.vertical_controller.offset())
+        Offset::new(
+            self.horizontal_controller.offset(),
+            self.vertical_controller.offset(),
+        )
     }
 
     pub(crate) fn scroll_window_is_dirty(&self) -> bool {
@@ -1373,7 +1384,13 @@ impl<T> TwoDimensionalViewport<T> {
     where
         T: Clone,
     {
-        self.layout_with_measure_inner(size, measure, None, TwoDimensionalChildDelegate::build, |_| false)
+        self.layout_with_measure_inner(
+            size,
+            measure,
+            None,
+            TwoDimensionalChildDelegate::build,
+            |_| false,
+        )
     }
 
     /// Lease-driven retained layout: publishes both axes through the
@@ -1498,8 +1515,12 @@ impl<T> TwoDimensionalViewport<T> {
 
         let (cache_x, cache_y) = self.cache_padding(size);
         let window_offset = self.controller_offsets();
-        let row_range = self.rows.materialized_range(window_offset.y, size.height, cache_y);
-        let column_range = self.columns.materialized_range(window_offset.x, size.width, cache_x);
+        let row_range = self
+            .rows
+            .materialized_range(window_offset.y, size.height, cache_y);
+        let column_range = self
+            .columns
+            .materialized_range(window_offset.x, size.width, cache_x);
 
         let mut raw_children = Vec::new();
         let mut measured_rows = BTreeMap::<usize, f32>::new();
@@ -1771,7 +1792,9 @@ impl<T> TwoDimensionalViewportConfig<T> {
     }
 
     /// Inner horizontal position first, then its outer vertical position.
-    pub(crate) fn scroll_interactions(&self) -> [(&ScrollController, Axis, bool, ScrollPhysics); 2] {
+    pub(crate) fn scroll_interactions(
+        &self,
+    ) -> [(&ScrollController, Axis, bool, ScrollPhysics); 2] {
         [
             (
                 &self.horizontal_controller,
@@ -1818,9 +1841,12 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
             || viewport.delegate.column_count() != self.delegate.column_count()
             || viewport.row_estimate != self.row_estimate
             || viewport.column_estimate != self.column_estimate;
-        let delegate_changed = self.delegate.source_replacement_invalidates(&viewport.delegate)
+        let delegate_changed = self
+            .delegate
+            .source_replacement_invalidates(&viewport.delegate)
             || viewport.delegate.add_repaint_boundaries != self.delegate.add_repaint_boundaries
-            || viewport.delegate.add_automatic_keep_alives != self.delegate.add_automatic_keep_alives;
+            || viewport.delegate.add_automatic_keep_alives
+                != self.delegate.add_automatic_keep_alives;
 
         viewport.delegate = self.delegate.clone();
         viewport.horizontal_controller = self.horizontal_controller.clone();
@@ -1958,7 +1984,8 @@ impl<T> TwoDimensionalScrollView<T> {
         horizontal: AxisDirection,
         vertical: AxisDirection,
     ) -> Result<(), TwoDimensionalConfigError> {
-        self.scrollable.try_set_axis_directions(horizontal, vertical)?;
+        self.scrollable
+            .try_set_axis_directions(horizontal, vertical)?;
         self.viewport.try_set_axis_directions(horizontal, vertical)
     }
 

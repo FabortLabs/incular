@@ -15,7 +15,9 @@ mod restoration;
 pub use back_dispatch::{
     BackButtonDispatcher, BackDispatchReport, BackHandlerResult, BackRegistration, PopAttempt,
 };
-pub use barrier::{AnimatedModalBarrier, ModalBarrier, ModalBarrierDismissScope, OptionalColorAnimation};
+pub use barrier::{
+    AnimatedModalBarrier, ModalBarrier, ModalBarrierDismissScope, OptionalColorAnimation,
+};
 pub use page_storage::{
     PageStorage, PageStorageBucket, PageStorageIdentifier, PageStorageKey,
     current_page_storage_bucket,
@@ -24,8 +26,8 @@ pub use pop_scopes::{
     BackButtonListener, NavigatorPopHandler, NavigatorPopHandlerController, PopScope,
     PopScopeController,
 };
-pub use restoration::{
-    RestorationScopeUnavailable, RootRestorationScope, RootRestorationState, UnmanagedRestorationScope,
-    current_restoration_scope, require_restoration_scope,
-};
 pub(crate) use restoration::{RestorationEnvironment, render_restoration_scope};
+pub use restoration::{
+    RestorationScopeUnavailable, RootRestorationScope, RootRestorationState,
+    UnmanagedRestorationScope, current_restoration_scope, require_restoration_scope,
+};

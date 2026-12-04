@@ -73,7 +73,11 @@ impl VelocityTracker {
         time: Instant,
         position: Offset,
     ) -> Result<(), VelocityTrackerError> {
-        if self.samples.back().is_some_and(|(previous, _)| time < *previous) {
+        if self
+            .samples
+            .back()
+            .is_some_and(|(previous, _)| time < *previous)
+        {
             return Err(VelocityTrackerError::OutOfOrderTimestamp);
         }
         self.add_position(time, position);

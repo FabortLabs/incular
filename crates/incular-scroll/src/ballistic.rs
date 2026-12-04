@@ -447,7 +447,11 @@ impl ClampingMotion {
         let ratio = time / self.duration;
         // Flutter clampDouble places NaN at the upper bound, including
         // time zero for a simulation that began at rest.
-        if ratio.is_nan() { 1.0 } else { ratio.clamp(0., 1.) }
+        if ratio.is_nan() {
+            1.0
+        } else {
+            ratio.clamp(0., 1.)
+        }
     }
 
     fn x(&self, time: f64) -> f64 {
@@ -476,16 +480,21 @@ impl ClampingScrollSimulation {
     /// Starts at logical `position` with `velocity` in pixels per second.
     #[must_use]
     pub fn new(position: f64, velocity: f64) -> Self {
-        Self { motion: ClampingMotion::new(position, velocity), friction: CLAMPING_FRICTION }
+        Self {
+            motion: ClampingMotion::new(position, velocity),
+            friction: CLAMPING_FRICTION,
+        }
     }
 
     /// Changes the fling friction, recalculating its duration and distance.
     #[must_use]
     pub fn with_friction(mut self, friction: f64) -> Self {
-        debug_assert!(friction.is_finite() && friction > 0.0, "fling friction must be positive");
-        self.motion = ClampingMotion::with_friction(
-            self.motion.position, self.motion.velocity, friction,
+        debug_assert!(
+            friction.is_finite() && friction > 0.0,
+            "fling friction must be positive"
         );
+        self.motion =
+            ClampingMotion::with_friction(self.motion.position, self.motion.velocity, friction);
         self.friction = friction;
         self
     }
@@ -829,7 +838,13 @@ impl FlingSimulation {
     #[must_use]
     pub fn may_overscroll(&self) -> bool {
         matches!(self.model, FlingModel::Bouncing(_) | FlingModel::Spring(_))
-            && matches!(self.map, None | Some(NestedMap::Inner { allow_overscroll: true, .. }))
+            && matches!(
+                self.map,
+                None | Some(NestedMap::Inner {
+                    allow_overscroll: true,
+                    ..
+                })
+            )
     }
 }
 

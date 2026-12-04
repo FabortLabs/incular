@@ -368,9 +368,9 @@ impl SystemContextMenus {
             Ok(true) => JsonMethodCodec::encode_success_envelope(&Value::Null).map(Some),
             Ok(false) => Ok(None),
             Err(SystemContextMenuError::Codec(error)) => Err(error),
-            Err(SystemContextMenuError::NoVisibleMenu | SystemContextMenuError::UnknownAction(_))
-                if !cfg!(debug_assertions) =>
-            {
+            Err(
+                SystemContextMenuError::NoVisibleMenu | SystemContextMenuError::UnknownAction(_),
+            ) if !cfg!(debug_assertions) => {
                 JsonMethodCodec::encode_success_envelope(&Value::Null).map(Some)
             }
             Err(error) => JsonMethodCodec::encode_error_envelope(&PlatformException {

@@ -468,7 +468,8 @@ impl<R: ArenaRecognizer> GestureRecognizer for ArenaGestureRecognizer<R> {
     }
 
     fn raw_deadline(&self, pointer: u64) -> Option<Instant> {
-        self.pointers.contains_key(&pointer)
+        self.pointers
+            .contains_key(&pointer)
             .then(|| self.recognizer.deadline_for_pointer(pointer))
             .flatten()
     }

@@ -34,7 +34,12 @@ impl std::fmt::Display for AndroidRawKeyData {
         write!(
             f,
             "RawKeyEventDataAndroid(flags: {}, codePoint: {}, plainCodePoint: {}, keyCode: {}, scanCode: {}, metaState: {})",
-            self.flags, self.code_point, self.plain_code_point, self.key_code, self.scan_code, self.meta_state,
+            self.flags,
+            self.code_point,
+            self.plain_code_point,
+            self.key_code,
+            self.scan_code,
+            self.meta_state,
         )
     }
 }

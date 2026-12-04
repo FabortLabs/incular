@@ -213,10 +213,8 @@ fn a_batch_push_reports_removals_against_the_remaining_neighbor_before_top_chang
         navigator.push(route("/A"));
         navigator.push(route("/B"));
         let (log, _observer) = observe(&navigator);
-        let new_id = navigator.push_and_remove_until(
-            route("/C"),
-            |route| keep_root && route.name == "/",
-        );
+        let new_id =
+            navigator.push_and_remove_until(route("/C"), |route| keep_root && route.name == "/");
         assert_eq!(navigator.current().unwrap().id, new_id);
         let previous = keep_root.then(|| String::from("/"));
         let mut expected = vec![

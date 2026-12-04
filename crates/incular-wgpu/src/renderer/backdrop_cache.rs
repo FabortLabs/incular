@@ -313,12 +313,17 @@ impl WgpuRenderer {
                     .hash(hasher);
                 hasher.write(bytemuck::bytes_of(instance));
             }
-            DrawBatch::RetainedLayerImage { clip, key, instance }
-                if visible(*clip) && composite_touches(instance, source) =>
-            {
+            DrawBatch::RetainedLayerImage {
+                clip,
+                key,
+                instance,
+            } if visible(*clip) && composite_touches(instance, source) => {
                 Header::new(11, *clip).write(hasher);
                 key.hash(hasher);
-                self.retained_layer_images.get(key).map(|entry| entry.revision).hash(hasher);
+                self.retained_layer_images
+                    .get(key)
+                    .map(|entry| entry.revision)
+                    .hash(hasher);
                 hasher.write(bytemuck::bytes_of(instance));
             }
             DrawBatch::Filtered {
@@ -456,7 +461,6 @@ pub(crate) fn bounds_touch(bounds: [f32; 4], region: PixelRect) -> bool {
         || bottom + BOUNDS_PAD < region.y as f32
         || top - BOUNDS_PAD > region.bottom() as f32)
 }
-
 
 /// Whether a composite's quad, placed in clip space, reaches the region.
 fn composite_touches(instance: &GpuCompositeInstance, source: &BackdropSource<'_>) -> bool {

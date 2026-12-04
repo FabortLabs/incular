@@ -2,7 +2,9 @@
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::Size;
-use incular_text::{StrutStyle, TextEditingController, TextScaler, TextStyle, register_application_font_as};
+use incular_text::{
+    StrutStyle, TextEditingController, TextScaler, TextStyle, register_application_font_as,
+};
 use incular_widgets::{EditableText, Widget, internal::WidgetTree};
 
 const FAMILY: &str = "Pinned Editable Ahem";
@@ -17,7 +19,8 @@ fn base_style() -> Option<TextStyle> {
 }
 
 fn frame(tree: &mut WidgetTree) {
-    tree.layout(Constraints::loose(Size::new(400., 600.))).unwrap();
+    tree.layout(Constraints::loose(Size::new(400., 600.)))
+        .unwrap();
 }
 
 fn editor(controller: &TextEditingController, style: &TextStyle) -> EditableText {
@@ -33,9 +36,8 @@ fn editor(controller: &TextEditingController, style: &TextStyle) -> EditableText
 fn an_explicit_scaler_updates_the_intrinsic_width_without_scaling_the_caret_gap() {
     let Some(style) = base_style() else { return };
     let controller = TextEditingController::with_text("Hello World");
-    let scene = |scale| {
-        Widget::from(editor(&controller, &style).text_scaler(TextScaler::linear(scale)))
-    };
+    let scene =
+        |scale| Widget::from(editor(&controller, &style).text_scaler(TextScaler::linear(scale)));
     let mut tree = WidgetTree::new();
     let root = tree.mount(scene(1.)).unwrap();
     frame(&mut tree);
@@ -50,7 +52,10 @@ fn an_explicit_scaler_updates_the_intrinsic_width_without_scaling_the_caret_gap(
     frame(&mut tree);
     assert_eq!(tree.render_id(root), render);
     assert_eq!(tree.editable_max_intrinsic_width(root), Some(222.));
-    assert_eq!(tree.editable_intrinsic_height(root, f32::INFINITY), Some(20.));
+    assert_eq!(
+        tree.editable_intrinsic_height(root, f32::INFINITY),
+        Some(20.)
+    );
     assert_eq!(tree.element_bounds(root).unwrap().size.height, 20.);
 }
 
@@ -63,13 +68,19 @@ fn switching_from_unlimited_lines_to_one_updates_intrinsics_and_the_retained_vie
     let root = tree.mount(scene(None)).unwrap();
     let render = tree.render_id(root);
     frame(&mut tree);
-    assert_eq!(tree.editable_intrinsic_height(root, f32::INFINITY), Some(50.));
+    assert_eq!(
+        tree.editable_intrinsic_height(root, f32::INFINITY),
+        Some(50.)
+    );
     assert_eq!(tree.element_bounds(root).unwrap().size.height, 50.);
 
     tree.update(root, scene(Some(1))).unwrap();
     frame(&mut tree);
     assert_eq!(tree.render_id(root), render);
-    assert_eq!(tree.editable_intrinsic_height(root, f32::INFINITY), Some(10.));
+    assert_eq!(
+        tree.editable_intrinsic_height(root, f32::INFINITY),
+        Some(10.)
+    );
     assert_eq!(tree.element_bounds(root).unwrap().size.height, 10.);
 }
 
@@ -80,7 +91,9 @@ fn a_forced_strut_controls_both_intrinsic_and_laid_out_height() {
     let scene = |force| {
         let editor = editor(&controller, &style);
         if force {
-            editor.strut_style(StrutStyle::new().font_size(100.).force_strut_height(true)).into()
+            editor
+                .strut_style(StrutStyle::new().font_size(100.).force_strut_height(true))
+                .into()
         } else {
             editor.into()
         }
@@ -89,13 +102,19 @@ fn a_forced_strut_controls_both_intrinsic_and_laid_out_height() {
     let root = tree.mount(scene(false)).unwrap();
     frame(&mut tree);
     let render = tree.render_id(root);
-    assert_eq!(tree.editable_intrinsic_height(root, f32::INFINITY), Some(10.));
+    assert_eq!(
+        tree.editable_intrinsic_height(root, f32::INFINITY),
+        Some(10.)
+    );
     assert_eq!(tree.element_bounds(root).unwrap().size.height, 10.);
 
     tree.update(root, scene(true)).unwrap();
     frame(&mut tree);
     assert_eq!(tree.render_id(root), render);
-    assert_eq!(tree.editable_intrinsic_height(root, f32::INFINITY), Some(100.));
+    assert_eq!(
+        tree.editable_intrinsic_height(root, f32::INFINITY),
+        Some(100.)
+    );
     assert_eq!(tree.element_bounds(root).unwrap().size.height, 100.);
     assert_eq!(tree.editable_max_intrinsic_width(root), Some(112.));
 }
@@ -224,19 +243,31 @@ fn minimum_intrinsic_width_uses_word_breaks_and_never_includes_the_caret_gap() {
     let retained = tree.render_id(root);
     assert_eq!(tree.editable_min_intrinsic_width(root), Some(50.));
     assert_eq!(tree.editable_max_intrinsic_width(root), Some(52.));
-    assert_eq!(tree.editable_intrinsic_height(root, f32::INFINITY), Some(10.));
+    assert_eq!(
+        tree.editable_intrinsic_height(root, f32::INFINITY),
+        Some(10.)
+    );
 
     controller.set_text("Hi World");
     tree.update(root, scene(1., None)).unwrap();
     frame(&mut tree);
     let actual = tree.element_bounds(root);
     let layouts = tree.diagnostics().layouts;
-    assert_eq!(tree.editable_intrinsic_widths(root), Some(TextIntrinsicWidths { min: 50., max: 82. }));
+    assert_eq!(
+        tree.editable_intrinsic_widths(root),
+        Some(TextIntrinsicWidths { min: 50., max: 82. })
+    );
     assert_eq!(tree.element_bounds(root), actual);
     assert_eq!(tree.diagnostics().layouts, layouts);
 
     tree.update(root, scene(2., None)).unwrap();
     frame(&mut tree);
     assert_eq!(tree.render_id(root), retained);
-    assert_eq!(tree.editable_intrinsic_widths(root), Some(TextIntrinsicWidths { min: 100., max: 162. }));
+    assert_eq!(
+        tree.editable_intrinsic_widths(root),
+        Some(TextIntrinsicWidths {
+            min: 100.,
+            max: 162.
+        })
+    );
 }

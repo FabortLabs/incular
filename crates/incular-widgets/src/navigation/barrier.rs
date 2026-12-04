@@ -36,7 +36,10 @@ impl OptionalColorAnimation {
         controller: AnimationController,
         sample: impl Fn() -> Option<Color> + 'static,
     ) -> Self {
-        Self { controller, sample: Rc::new(sample) }
+        Self {
+            controller,
+            sample: Rc::new(sample),
+        }
     }
 
     /// A color animation whose every sample is present.

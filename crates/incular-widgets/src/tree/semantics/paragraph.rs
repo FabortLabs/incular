@@ -3,7 +3,8 @@
 use super::*;
 use incular_semantics::SemanticTextAttributes;
 use incular_text::{
-    InlineSpan, TextLayout, TextSpan, TextSpanGesture, TextSpanGestureKind, combine_inline_span_semantics,
+    InlineSpan, TextLayout, TextSpan, TextSpanGesture, TextSpanGestureKind,
+    combine_inline_span_semantics,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,9 +27,9 @@ impl ParagraphSemanticPart {
         fn needs_own_semantics(span: &TextSpan) -> bool {
             span.semantics_identifier.is_some()
                 || span.gesture.is_some()
-                || span.children
-                    .iter()
-                    .any(|child| matches!(child, InlineSpan::Text(span) if needs_own_semantics(span)))
+                || span.children.iter().any(
+                    |child| matches!(child, InlineSpan::Text(span) if needs_own_semantics(span)),
+                )
         }
         let merge_inline = !needs_own_semantics(span);
         if merge_inline && !has_placeholders {
@@ -203,7 +204,10 @@ impl WidgetTree {
     }
 
     fn take_paragraph_semantic_parts(&mut self, paragraph: ElementId) -> Vec<SemanticNodeId> {
-        let parts = self.paragraph_semantic_nodes.remove(&paragraph).unwrap_or_default();
+        let parts = self
+            .paragraph_semantic_nodes
+            .remove(&paragraph)
+            .unwrap_or_default();
         for id in &parts {
             self.paragraph_semantic_targets.remove(id);
         }
@@ -408,7 +412,9 @@ impl WidgetTree {
             let active_gesture = gesture.as_ref().filter(|gesture| gesture.has_handler());
             let action = active_gesture.map(|gesture| match gesture.kind {
                 TextSpanGestureKind::LongPress => SemanticActionKind::LongPress,
-                TextSpanGestureKind::Tap | TextSpanGestureKind::DoubleTap => SemanticActionKind::Activate,
+                TextSpanGestureKind::Tap | TextSpanGestureKind::DoubleTap => {
+                    SemanticActionKind::Activate
+                }
             });
             let mut blocked_user_actions = incular_semantics::BlockedSemanticActions::default();
             if actions_blocked && let Some(action) = action {
@@ -419,7 +425,10 @@ impl WidgetTree {
             let node = SemanticNode {
                 id: parent,
                 role: if active_gesture.is_some_and(|gesture| {
-                    matches!(gesture.kind, TextSpanGestureKind::Tap | TextSpanGestureKind::DoubleTap)
+                    matches!(
+                        gesture.kind,
+                        TextSpanGestureKind::Tap | TextSpanGestureKind::DoubleTap
+                    )
                 }) {
                     SemanticRole::Link
                 } else {

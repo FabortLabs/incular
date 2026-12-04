@@ -12,10 +12,10 @@
 //! change therefore takes effect, and fires its callbacks, on the change itself.
 
 use crate::{Animatable, AnimationController, AnimationStatus, Curve, Tween};
+use incular_core::ValueNotifier;
 #[cfg(debug_assertions)]
 use incular_core::memory::allocations::ObjectLifetime;
 use incular_core::reactivity::{DependencySource, Subscription, TrackingGuard};
-use incular_core::ValueNotifier;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     fmt,
@@ -106,7 +106,10 @@ impl DoubleAnimation {
         listenable: ValueNotifier<T>,
         transform: impl Fn(T) -> f32 + 'static,
     ) -> Self {
-        Self::new(ValueListenableAnimation { listenable, transform })
+        Self::new(ValueListenableAnimation {
+            listenable,
+            transform,
+        })
     }
 
     #[must_use]
@@ -321,7 +324,10 @@ impl AnimationController {
     /// This is Flutter's typed drive operation; Incular's timestamped
     /// `drive` continues to animate the controller itself to a target.
     #[must_use]
-    pub fn drive_animatable<T>(&self, animatable: impl Animatable<T> + 'static) -> DrivenAnimation<T> {
+    pub fn drive_animatable<T>(
+        &self,
+        animatable: impl Animatable<T> + 'static,
+    ) -> DrivenAnimation<T> {
         DrivenAnimation::new(self, animatable)
     }
 }
@@ -909,7 +915,11 @@ impl std::fmt::Debug for ProxyAnimation {
         if let Some(parent) = &state.parent {
             write!(f, "{parent:?}➩ProxyAnimation")
         } else {
-            write!(f, "ProxyAnimation(null; {:?} {:.3})", state.status, state.value)
+            write!(
+                f,
+                "ProxyAnimation(null; {:?} {:.3})",
+                state.status, state.value
+            )
         }
     }
 }
@@ -1044,7 +1054,10 @@ impl TrainHoppingAnimation {
             current_link: RefCell::new(None),
             next_link: RefCell::new(None),
             #[cfg(debug_assertions)]
-            allocation: RefCell::new(Some(ObjectLifetime::new("animation", "TrainHoppingAnimation"))),
+            allocation: RefCell::new(Some(ObjectLifetime::new(
+                "animation",
+                "TrainHoppingAnimation",
+            ))),
         });
         let weak = Rc::downgrade(&state);
         *state.current_link.borrow_mut() =

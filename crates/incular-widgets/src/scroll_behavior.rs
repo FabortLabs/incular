@@ -313,12 +313,19 @@ impl ScrollBehavior {
             .unwrap_or(&DEFAULT_POINTER_AXIS_MODIFIERS)
     }
 
-    pub(crate) fn flip_wheel_axes(&self, keyboard: &HardwareKeyboardState, shift_hint: bool) -> bool {
+    pub(crate) fn flip_wheel_axes(
+        &self,
+        keyboard: &HardwareKeyboardState,
+        shift_hint: bool,
+    ) -> bool {
         (self.pointer_axis_modifiers.is_none() && shift_hint)
-            || self.get_pointer_axis_modifiers().iter().any(|key| match key {
-                ScrollAxisModifier::Physical(code) => keyboard.is_physical_key_pressed(*code),
-                ScrollAxisModifier::Logical(key) => keyboard.is_logical_key_pressed(key),
-            })
+            || self
+                .get_pointer_axis_modifiers()
+                .iter()
+                .any(|key| match key {
+                    ScrollAxisModifier::Physical(code) => keyboard.is_physical_key_pressed(*code),
+                    ScrollAxisModifier::Logical(key) => keyboard.is_logical_key_pressed(key),
+                })
     }
 
     #[must_use]

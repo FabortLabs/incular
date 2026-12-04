@@ -4,7 +4,8 @@ use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Offset, PointerDeviceKind, PointerPhase, Size};
 use incular_gestures::PointerEvent;
 use incular_scroll::{
-    FlingSimulation, FlingSimulationKind, ScrollController, ScrollDecelerationRate, ScrollMetrics, ScrollPhysics,
+    FlingSimulation, FlingSimulationKind, ScrollController, ScrollDecelerationRate, ScrollMetrics,
+    ScrollPhysics,
 };
 use incular_widgets::{
     Directionality, ListView, NestedScrollView, Scrollable, ShowOnScreen, Sliver,
@@ -206,7 +207,10 @@ fn layered_clamping_stops_a_real_touch_drag_without_bounce() {
         (PointerPhase::Move, 260.),
         (PointerPhase::Move, 230.),
         (PointerPhase::Up, 230.),
-    ].into_iter().enumerate() {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         tree.dispatch_pointer_gesture_in_window(
             0,
             1,
@@ -237,7 +241,11 @@ fn mounted_list_blocks_selection_edge_scroll_without_taking_page_release() {
         let rows: Vec<_> = (0..10_u64)
             .map(|index| Widget::box_(Size::new(800., 140.), Color::WHITE).with_key(index + 1))
             .collect();
-        let (mut tree, _) = mount(ListView::new(rows).controller(controller.clone()).physics(policy));
+        let (mut tree, _) = mount(
+            ListView::new(rows)
+                .controller(controller.clone())
+                .physics(policy),
+        );
         assert!(controller.jump_to(35.));
         layout(&mut tree);
         let anchor = tree.element_with_key(&1_u64.into()).unwrap();
@@ -262,19 +270,38 @@ fn mounted_list_blocks_selection_edge_scroll_without_taking_page_release() {
 #[test]
 fn mounted_clamping_can_reveal_a_clipped_row_despite_inherited_no_touch() {
     for (policy, reveal_count, offset) in [
-        (ScrollPhysics::CLAMPING.apply_to(ScrollPhysics::NEVER_SCROLLABLE), 1, 0.),
-        (ScrollPhysics::NEVER_SCROLLABLE.apply_to(ScrollPhysics::CLAMPING), 0, 35.),
+        (
+            ScrollPhysics::CLAMPING.apply_to(ScrollPhysics::NEVER_SCROLLABLE),
+            1,
+            0.,
+        ),
+        (
+            ScrollPhysics::NEVER_SCROLLABLE.apply_to(ScrollPhysics::CLAMPING),
+            0,
+            35.,
+        ),
     ] {
         let controller = ScrollController::new();
         let rows: Vec<_> = (0..10_u64)
             .map(|index| Widget::box_(Size::new(800., 140.), Color::WHITE).with_key(index + 1))
             .collect();
-        let (mut tree, _) = mount(ListView::new(rows).controller(controller.clone()).physics(policy));
+        let (mut tree, _) = mount(
+            ListView::new(rows)
+                .controller(controller.clone())
+                .physics(policy),
+        );
         assert!(controller.jump_to(35.));
         layout(&mut tree);
         let anchor = tree.element_with_key(&1_u64.into()).unwrap();
-        assert!(!controller.attached_physics().should_accept_user_offset(35., 0., 800.));
-        assert_eq!(Scrollable::show_on_screen(&tree, anchor, ShowOnScreen::default()), reveal_count);
+        assert!(
+            !controller
+                .attached_physics()
+                .should_accept_user_offset(35., 0., 800.)
+        );
+        assert_eq!(
+            Scrollable::show_on_screen(&tree, anchor, ShowOnScreen::default()),
+            reveal_count
+        );
         assert_eq!(controller.offset(), offset);
         tree.verify_invariants().unwrap();
     }
@@ -382,7 +409,10 @@ fn fixed_release(metrics: ScrollMetrics, _: f32) -> Option<FlingSimulation> {
 #[test]
 fn release_after_a_real_touch_drag_uses_the_composed_parent_factory() {
     for (factory, advances) in [
-        (fixed_release as incular_scroll::ScrollBallisticFactory, true),
+        (
+            fixed_release as incular_scroll::ScrollBallisticFactory,
+            true,
+        ),
         (stop_factory, false),
     ] {
         let controller = ScrollController::new().with_initial_scroll_offset(100.);
@@ -415,7 +445,10 @@ fn release_after_a_real_touch_drag_uses_the_composed_parent_factory() {
         assert_eq!(tree.pump_scroll_flings(release_at, false), advances);
         tree.pump_scroll_flings(release_at + Duration::from_millis(250), false);
         layout(&mut tree);
-        assert_eq!(controller.offset(), released + if advances { 50. } else { 0. });
+        assert_eq!(
+            controller.offset(),
+            released + if advances { 50. } else { 0. }
+        );
         tree.verify_invariants().unwrap();
     }
 }

@@ -261,9 +261,7 @@ fn editable_focus_race() -> (Runtime, TextEditingController, FocusNode, FocusNod
                 Widget::from(EditableText::new(editor.clone()).focus_node(first.clone()))
                     .with_key("editable-focus-race"),
                 SizedBox::new().height(200.).into(),
-                Focus::new(SizedBox::shrink())
-                    .node(second.clone())
-                    .into(),
+                Focus::new(SizedBox::shrink()).node(second.clone()).into(),
             ]),
         )
         .into(),
@@ -356,7 +354,9 @@ fn a_user_edit_callback_can_supply_the_newest_focus_request() {
             TextDirection::Ltr,
             Column::new([
                 Widget::from(field).with_key("edit"),
-                Focus::new(SizedBox::shrink()).node(other_focus.clone()).into(),
+                Focus::new(SizedBox::shrink())
+                    .node(other_focus.clone())
+                    .into(),
             ]),
         )
         .into(),

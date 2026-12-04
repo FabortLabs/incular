@@ -63,7 +63,8 @@ fn mount_back_registration(
         },
         move |state, context| {
             if let (Some(callback), None) = (&routed_callback, &explicit_dispatcher)
-                && let Some(parent) = context.depend_on_shared::<RouterScope>()
+                && let Some(parent) = context
+                    .depend_on_shared::<RouterScope>()
                     .and_then(|scope| scope.back_dispatcher.clone())
             {
                 drop(state.binding.take());

@@ -458,9 +458,16 @@ fn a_native_packet_waits_for_the_warm_up_build_before_contact_dispatch() {
     let frame = fixture.now + Duration::from_millis(16);
     assert!(fixture.runtime.begin_warm_up_frame_at(frame));
     assert!(fixture.routed_phases().is_empty());
-    fixture.runtime.draw_warm_up_frame(Constraints::tight(Size::new(100., 100.))).unwrap().unwrap();
+    fixture
+        .runtime
+        .draw_warm_up_frame(Constraints::tight(Size::new(100., 100.)))
+        .unwrap()
+        .unwrap();
     assert_eq!(fixture.hit_phases(), [PointerPhase::Down, PointerPhase::Up]);
-    assert_eq!(fixture.routed_phases(), [PointerPhase::Down, PointerPhase::Up]);
+    assert_eq!(
+        fixture.routed_phases(),
+        [PointerPhase::Down, PointerPhase::Up]
+    );
     let events = fixture.routed.borrow();
     assert_eq!(events[0].time, fixture.now);
     assert_eq!(events[1].time, fixture.now + Duration::from_millis(1));
@@ -476,12 +483,21 @@ fn a_cancellation_during_warm_up_keeps_its_order_between_packet_contacts() {
     fixture.runtime.flush_pointer_packet_cancellations();
     fixture.packet(&[Data::Up]);
     assert!(fixture.routed_phases().is_empty());
-    fixture.runtime.run_frame_at(
-        Constraints::tight(Size::new(200., 200.)),
-        fixture.now + Duration::from_millis(16),
-    ).unwrap();
-    assert_eq!(fixture.routed_phases(), [PointerPhase::Down, PointerPhase::Cancel]);
-    assert_eq!(fixture.hit_phases(), [PointerPhase::Down, PointerPhase::Cancel]);
+    fixture
+        .runtime
+        .run_frame_at(
+            Constraints::tight(Size::new(200., 200.)),
+            fixture.now + Duration::from_millis(16),
+        )
+        .unwrap();
+    assert_eq!(
+        fixture.routed_phases(),
+        [PointerPhase::Down, PointerPhase::Cancel]
+    );
+    assert_eq!(
+        fixture.hit_phases(),
+        [PointerPhase::Down, PointerPhase::Cancel]
+    );
     assert!(fixture.taps.borrow().is_empty());
 }
 

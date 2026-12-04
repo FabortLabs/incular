@@ -106,7 +106,8 @@ impl WidgetTree {
                 let node = self.render_live_mut(id, "stretch render must remain live");
                 node.baseline = baseline;
                 if let Some(layer) = node.object.layers.viewport_stretch() {
-                    self.compositor.update_viewport_stretch(layer, axis, strength, size);
+                    self.compositor
+                        .update_viewport_stretch(layer, axis, strength, size);
                 }
                 (size, offsets)
             }

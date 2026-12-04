@@ -52,11 +52,7 @@ fn bouncing_finger_offset(
         }
     };
     // Apply less resistance when easing the overscroll than when tensioning.
-    let friction = rate.friction_factor(fraction(if easing {
-        past - offset.abs()
-    } else {
-        past
-    }));
+    let friction = rate.friction_factor(fraction(if easing { past - offset.abs() } else { past }));
     let direction = offset.signum();
     if easing && rate == ScrollDecelerationRate::Fast {
         return direction * offset.abs();
@@ -592,7 +588,10 @@ impl ScrollPhysics {
     }
 
     const fn has_page_snap(self) -> bool {
-        matches!(self.snap, SnapPhysics::PageViewport | SnapPhysics::Page { .. })
+        matches!(
+            self.snap,
+            SnapPhysics::PageViewport | SnapPhysics::Page { .. }
+        )
     }
 
     fn inherit_page_policy(&mut self, parent: Self, defers_release: bool) {
@@ -649,8 +648,7 @@ impl ScrollPhysics {
     #[must_use]
     pub fn apply_physics_to_user_offset(&self, metrics: crate::ScrollMetrics, offset: f32) -> f32 {
         match self.bounce_input_rate() {
-            Some(deceleration_rate) if offset != 0. && metrics.out_of_range() =>
-            {
+            Some(deceleration_rate) if offset != 0. && metrics.out_of_range() => {
                 bouncing_finger_offset(
                     deceleration_rate,
                     metrics.pixels,
@@ -748,7 +746,11 @@ impl ScrollPhysics {
                 let proposed = current + applied;
                 let position = clamping_position(current, min, max, proposed);
                 let consumed = position - current;
-                let rejected = if position == proposed { 0. } else { applied - consumed };
+                let rejected = if position == proposed {
+                    0.
+                } else {
+                    applied - consumed
+                };
                 ScrollDelta {
                     position,
                     consumed,
@@ -959,7 +961,8 @@ impl ScrollPhysics {
         self.inherit_boundary = self.inherit_boundary
             && parent.inherit_boundary
             && self.boundary == BoundaryPhysics::Clamping;
-        if self.snap == SnapPhysics::None && matches!(parent.snap, SnapPhysics::FixedExtent { .. }) {
+        if self.snap == SnapPhysics::None && matches!(parent.snap, SnapPhysics::FixedExtent { .. })
+        {
             self.snap = parent.snap;
         }
         self.maintain_range |= parent.maintain_range;
@@ -1098,7 +1101,11 @@ impl ScrollPhysics {
     /// Creates a ballistic from the full position snapshot, including a
     /// caller's factory when supplied. Nested views pass combined metrics.
     #[must_use]
-    pub fn ballistic_for_metrics(&self, metrics: crate::ScrollMetrics, velocity: f32) -> Option<FlingSimulation> {
+    pub fn ballistic_for_metrics(
+        &self,
+        metrics: crate::ScrollMetrics,
+        velocity: f32,
+    ) -> Option<FlingSimulation> {
         if let Some(factory) = self.ballistic_factory {
             return (factory.0)(metrics, velocity);
         }
@@ -1116,7 +1123,11 @@ impl ScrollPhysics {
     /// configured fraction for ordinary metrics. A custom factory receives
     /// the original snapshot unchanged.
     #[must_use]
-    pub fn release_for_metrics(&self, metrics: crate::ScrollMetrics, velocity: f32) -> Option<FlingSimulation> {
+    pub fn release_for_metrics(
+        &self,
+        metrics: crate::ScrollMetrics,
+        velocity: f32,
+    ) -> Option<FlingSimulation> {
         if let Some(factory) = self.ballistic_factory
             && (!self.ballistic_factory_at_page_edge_only
                 || !self.has_page_snap()
@@ -1241,14 +1252,14 @@ impl ScrollPhysics {
         }
         // A live PageView reads its current page from the bounded position,
         // while the spring itself still starts at the actual overscroll.
-        let page_pixels = if self.snap == SnapPhysics::PageViewport
-            && self.page_geometry_fraction.is_some()
-        {
-            position.clamp(leading, trailing)
-        } else {
-            position
-        };
-        let target = self.snap_target_for_extent(page_pixels, velocity, leading, trailing, page_extent);
+        let page_pixels =
+            if self.snap == SnapPhysics::PageViewport && self.page_geometry_fraction.is_some() {
+                position.clamp(leading, trailing)
+            } else {
+                position
+            };
+        let target =
+            self.snap_target_for_extent(page_pixels, velocity, leading, trailing, page_extent);
         (target != position).then(|| {
             FlingSimulation::scroll_spring(
                 self.spring(),
@@ -1420,8 +1431,12 @@ impl ScrollController {
             state.revision += 1;
             let in_range = (state.min_offset..=state.max_offset).contains(&result.position);
             (matches!(physics.boundary, BoundaryPhysics::Clamping)
-                || (in_range && state.restoration.as_ref().is_some_and(|binding| binding.viewport)))
-                .then(|| (state.restoration_for_motion(), result.position))
+                || (in_range
+                    && state
+                        .restoration
+                        .as_ref()
+                        .is_some_and(|binding| binding.viewport)))
+            .then(|| (state.restoration_for_motion(), result.position))
         };
         if let Some((restoration, offset)) = persistence {
             persist_scroll_offset(restoration, offset);
@@ -1579,7 +1594,8 @@ impl ScrollController {
         if let Some(fraction) = page_fraction.filter(|fraction| *fraction > 1.) {
             // PagePosition exposes the centered first and last pages as
             // its bounds, not the edges of the underlying sliver content.
-            let inset = crate::controller::initial_page_pixel_offset(state.viewport_extent, fraction);
+            let inset =
+                crate::controller::initial_page_pixel_offset(state.viewport_extent, fraction);
             state.min_offset += inset;
             state.max_offset = (state.max_offset - inset).max(state.min_offset);
         }
@@ -1677,11 +1693,16 @@ impl ScrollController {
             }
             None
         } else if let Some(stored) = state.pending_restored_offset {
-            let page = state.restoration.as_ref().and_then(|binding| binding.page_fraction);
+            let page = state
+                .restoration
+                .as_ref()
+                .and_then(|binding| binding.page_fraction);
             // A saved page has no pixel coordinate until the viewport is
             // sized. Restore it using the live dimension, not the old one.
             let requested = match page {
-                Some(fraction) if viewport > 0. => Some(crate::pixels_for_page(stored, viewport, fraction)),
+                Some(fraction) if viewport > 0. => {
+                    Some(crate::pixels_for_page(stored, viewport, fraction))
+                }
                 Some(_) => None,
                 None => Some(stored),
             };

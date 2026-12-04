@@ -25,8 +25,8 @@ pub use animation_completion::{
     ScrollDriveSample,
 };
 pub use attachment::{
-    AttachmentConflict, MetricAttachment, MetricOwner, MetricWriteError, ScrollBounds, ViewportMetricsUpdate,
-    ViewportPositionHandoff,
+    AttachmentConflict, MetricAttachment, MetricOwner, MetricWriteError, ScrollBounds,
+    ViewportMetricsUpdate, ViewportPositionHandoff,
 };
 pub use ballistic::{
     ClampingScrollSimulation, FlingSimulation, FlingSimulationKind, ScrollSpring, ScrollTolerance,
@@ -39,8 +39,8 @@ pub use extent_index::{ExtentIndexMetrics, MeasuredExtentIndex};
 pub use fixed_extent::FixedExtentSliverMetrics;
 pub use metrics::{PageMetrics, PageMetricsUpdate, ScrollMetrics};
 pub use notifications::{
-    ScrollDragDetails, ScrollMetricsNotification, ScrollNotification, ScrollNotificationContext, ScrollNotificationSubscription,
-    ScrollNotificationType,
+    ScrollDragDetails, ScrollMetricsNotification, ScrollNotification, ScrollNotificationContext,
+    ScrollNotificationSubscription, ScrollNotificationType,
 };
 pub use physics::{
     BoundaryPhysics, ClampingScrollPhysics, RedundantBoundaryRequest, ScrollBallisticFactory,
@@ -51,9 +51,9 @@ pub use scrollbar::{
     ScrollbarGeometry, ScrollbarStyle, scrollbar_geometry, scrollbar_geometry_for_axis,
 };
 pub use sliver::{
-    SliverConstraints, SliverConstraintsValidationError, SliverGeometry, SliverGeometryValidationError,
-    SliverGrowthDirection, SliverLayoutDimensions, SliverUserScrollDirection,
-    apply_growth_direction_to_axis_direction,
+    SliverConstraints, SliverConstraintsValidationError, SliverGeometry,
+    SliverGeometryValidationError, SliverGrowthDirection, SliverLayoutDimensions,
+    SliverUserScrollDirection, apply_growth_direction_to_axis_direction,
 };
 
 pub use tracking::TrackingScrollController;

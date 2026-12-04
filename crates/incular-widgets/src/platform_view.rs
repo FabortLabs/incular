@@ -352,7 +352,10 @@ impl PlatformViewController {
     /// identity. An unknown identity cannot address a native contact.
     pub fn reject_gesture(&self, embedder_id: u64) {
         if embedder_id != 0 {
-            self.queue(PlatformViewCommand::RejectGesture { id: self.id(), embedder_id });
+            self.queue(PlatformViewCommand::RejectGesture {
+                id: self.id(),
+                embedder_id,
+            });
         }
     }
 
@@ -560,10 +563,12 @@ fn buffer_contact(controller: &PlatformViewController) -> impl Fn(RawPointerEven
         let event = local_sample(event);
         let mut gestures = controller.state.gestures.borrow_mut();
         if event.phase == PointerPhase::Down {
-            gestures.entry(event.pointer).or_insert_with(|| PlatformPointer {
-                down_embedder_id,
-                ..PlatformPointer::default()
-            });
+            gestures
+                .entry(event.pointer)
+                .or_insert_with(|| PlatformPointer {
+                    down_embedder_id,
+                    ..PlatformPointer::default()
+                });
         }
         let Some(contact) = gestures.get_mut(&event.pointer) else {
             return;
@@ -872,7 +877,6 @@ impl OwnedPlatformView {
             on_platform_view_created: None,
         }
     }
-
 }
 
 // Distinct mount types keep a platform-widget replacement from accidentally
@@ -923,7 +927,9 @@ impl OwnedPlatformView {
                     if let Some(old) = active.take() {
                         old.dispose();
                     }
-                    if KIND != ANDROID_VIEW && let Some(focus) = mounted.focus.take() {
+                    if KIND != ANDROID_VIEW
+                        && let Some(focus) = mounted.focus.take()
+                    {
                         focus.dispose();
                     }
                 }
@@ -933,10 +939,16 @@ impl OwnedPlatformView {
                         value.creation_params.clone(),
                         direction,
                     );
-                    controller.state.intercepts_native_touches.set(KIND == UIKIT_VIEW);
+                    controller
+                        .state
+                        .intercepts_native_touches
+                        .set(KIND == UIKIT_VIEW);
                     let on_created = value.on_platform_view_created.clone();
                     if let Some(changed) = mounted.creation_changed.clone() {
-                        controller.state.focus_protocol.set(PlatformFocusProtocol::Darwin);
+                        controller
+                            .state
+                            .focus_protocol
+                            .set(PlatformFocusProtocol::Darwin);
                         controller.create_without_layout();
                         *controller.state.on_created.borrow_mut() = Some(Rc::new(move |id| {
                             changed.notify();
@@ -962,7 +974,11 @@ impl OwnedPlatformView {
                         .into();
                     }
                 }
-                let focus = mounted.focus.borrow_mut().get_or_insert_with(FocusNode::new).clone();
+                let focus = mounted
+                    .focus
+                    .borrow_mut()
+                    .get_or_insert_with(FocusNode::new)
+                    .clone();
                 PlatformViewSurface::new(controller.clone())
                     .focus_node(focus)
                     .hit_test_behavior(value.hit_test_behavior)
@@ -1289,7 +1305,10 @@ impl From<PlatformViewLink> for Widget {
                         id,
                         "PlatformViewLink controller must use its reserved ID"
                     );
-                    controller.state.focus_protocol.set(PlatformFocusProtocol::Link);
+                    controller
+                        .state
+                        .focus_protocol
+                        .set(PlatformFocusProtocol::Link);
                     *connection.controller.borrow_mut() = Rc::downgrade(&controller.state);
                     if connection.ready.get() {
                         controller.acknowledge_creation();

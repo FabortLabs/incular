@@ -47,7 +47,11 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
     matches!(
         kind,
         RenderKind::Colored { .. }
-            | RenderKind::Decorated { desired: None, has_content: true, .. }
+            | RenderKind::Decorated {
+                desired: None,
+                has_content: true,
+                ..
+            }
             | RenderKind::Opacity { .. }
             | RenderKind::BackdropFilter { .. }
             | RenderKind::Transform { .. }
@@ -254,14 +258,22 @@ impl WidgetTree {
         }
         let extent = if cross == 0. { 0 } else { cross.to_bits() };
         let key = (axis, matches!(kind, IntrinsicKind::Max), extent);
-        if let Some(value) = self.render_measurements.borrow()
-            .get(&id).and_then(|items| items.intrinsics.get(&key)).copied()
+        if let Some(value) = self
+            .render_measurements
+            .borrow()
+            .get(&id)
+            .and_then(|items| items.intrinsics.get(&key))
+            .copied()
         {
             return Some(value);
         }
         let value = self.compute_dry_intrinsic_extent(id, axis, kind, cross)?;
-        self.render_measurements.borrow_mut()
-            .entry(id).or_default().intrinsics.insert(key, value);
+        self.render_measurements
+            .borrow_mut()
+            .entry(id)
+            .or_default()
+            .intrinsics
+            .insert(key, value);
         Some(value)
     }
 
@@ -278,7 +290,9 @@ impl WidgetTree {
             };
             child = next;
         }
-        !self.stack_positioning_on(child).is_some_and(|position| position.is_positioned())
+        !self
+            .stack_positioning_on(child)
+            .is_some_and(|position| position.is_positioned())
     }
 
     fn compute_dry_intrinsic_extent(
@@ -300,7 +314,11 @@ impl WidgetTree {
             RenderKind::Box { desired, .. } | RenderKind::Shape { desired, .. } => {
                 Some(axis.main_extent(*desired))
             }
-            RenderKind::Decorated { desired: None, has_content: false, .. } => Some(0.),
+            RenderKind::Decorated {
+                desired: None,
+                has_content: false,
+                ..
+            } => Some(0.),
             RenderKind::Stack { .. } | RenderKind::IndexedStack { .. } => {
                 let mut extent = 0.0_f32;
                 for &child in &node.children {
@@ -422,10 +440,18 @@ impl WidgetTree {
                     natural
                 })
             }
-            RenderKind::Unconstrained { constrained_axis, transform, .. } => {
+            RenderKind::Unconstrained {
+                constrained_axis,
+                transform,
+                ..
+            } => {
                 let probe = transformed_unconstrained_intrinsic_probe(
-                    axis, cross, *constrained_axis, transform.as_ref(),
-                ).ok()?;
+                    axis,
+                    cross,
+                    *constrained_axis,
+                    transform.as_ref(),
+                )
+                .ok()?;
                 child_extent(match axis {
                     Axis::Horizontal => probe.max_height(),
                     Axis::Vertical => probe.max_width(),
@@ -544,7 +570,10 @@ impl WidgetTree {
         }
         if matches!(
             self.render_object_kind(id),
-            Some(RenderKind::TwoDimensionalScrollView { .. } | RenderKind::TwoDimensionalViewport { .. })
+            Some(
+                RenderKind::TwoDimensionalScrollView { .. }
+                    | RenderKind::TwoDimensionalViewport { .. }
+            )
         ) {
             return bounded_grid_size(constraints).map(Some).ok_or_else(|| {
                 incular_core::FlutterError::new(grid_unbounded_message(constraints))
@@ -572,21 +601,42 @@ impl WidgetTree {
             RenderKind::Constrained {
                 constraints: additional,
                 fill_axes,
-            } => child(fitted_additional_constraints(constraints, *additional, *fill_axes)),
-            RenderKind::Decorated { desired: None, has_content: false, .. } => {
-                Some(constraints.smallest())
-            }
-            RenderKind::Limited { max_width, max_height } => {
-                child(limited_child_constraints(constraints, *max_width, *max_height))
-                    .map(|size| constraints.constrain(size))
-            }
-            RenderKind::Unconstrained { constrained_axis, transform, .. } => {
+            } => child(fitted_additional_constraints(
+                constraints,
+                *additional,
+                *fill_axes,
+            )),
+            RenderKind::Decorated {
+                desired: None,
+                has_content: false,
+                ..
+            } => Some(constraints.smallest()),
+            RenderKind::Limited {
+                max_width,
+                max_height,
+            } => child(limited_child_constraints(
+                constraints,
+                *max_width,
+                *max_height,
+            ))
+            .map(|size| constraints.constrain(size)),
+            RenderKind::Unconstrained {
+                constrained_axis,
+                transform,
+                ..
+            } => {
                 if node.children.is_empty() {
                     return Some(constraints.smallest());
                 }
-                let bounds = self.memoized_unconstrained_bounds(
-                    id, constraints, *constrained_axis, transform.as_ref(), ConstraintMeasurement::Dry,
-                ).ok()?;
+                let bounds = self
+                    .memoized_unconstrained_bounds(
+                        id,
+                        constraints,
+                        *constrained_axis,
+                        transform.as_ref(),
+                        ConstraintMeasurement::Dry,
+                    )
+                    .ok()?;
                 child(bounds).map(|size| constraints.constrain(size))
             }
             RenderKind::Flex {

@@ -88,7 +88,8 @@ impl SliverChildId {
         }
         // The scope bits must not borrow into a zero leaf ID. Box and
         // header slivers use local ID zero, which has no collection index.
-        local.checked_sub(1)
+        local
+            .checked_sub(1)
             .and_then(|index| usize::try_from(index).ok())
     }
 
@@ -199,7 +200,10 @@ impl SliverChildLayout {
     #[must_use]
     pub fn parent_data(&self) -> SliverMultiBoxAdaptorParentData {
         SliverMultiBoxAdaptorParentData {
-            index: self.id.item_index().and_then(|index| isize::try_from(index).ok()),
+            index: self
+                .id
+                .item_index()
+                .and_then(|index| isize::try_from(index).ok()),
             layout_offset: Some(self.offset),
             keep_alive: self.widget.keep_alive_request(),
         }
@@ -294,7 +298,9 @@ pub trait RenderSliver {
 
     /// Whether a leading layout can improve the estimated scroll extent.
     #[doc(hidden)]
-    fn can_sample_startup_extents(&self) -> bool { false }
+    fn can_sample_startup_extents(&self) -> bool {
+        false
+    }
 
     /// Lets natural rows seed unknown positions for a startup seek.
     #[doc(hidden)]
@@ -341,7 +347,9 @@ pub trait RenderSliver {
 
     /// Annotation metadata from the most recent layout. Unannotated
     /// slivers and slivers that have never laid out return None.
-    fn semantic_annotation_metadata(&self) -> Option<incular_semantics::SemanticAnnotationMetadata> {
+    fn semantic_annotation_metadata(
+        &self,
+    ) -> Option<incular_semantics::SemanticAnnotationMetadata> {
         None
     }
 
@@ -454,12 +462,15 @@ pub trait RenderSliver {
         keep_alive: bool,
     ) -> bool {
         match source {
-            SliverKeepAliveSource::Explicit => self.set_child_keep_alive(child, grid_tile, keep_alive),
-            SliverKeepAliveSource::Focus => self.set_child_focus_keep_alive(child, grid_tile, keep_alive),
+            SliverKeepAliveSource::Explicit => {
+                self.set_child_keep_alive(child, grid_tile, keep_alive)
+            }
+            SliverKeepAliveSource::Focus => {
+                self.set_child_focus_keep_alive(child, grid_tile, keep_alive)
+            }
             SliverKeepAliveSource::Automatic => false,
         }
     }
-
 }
 
 /// Independent owners of retained sliver parent data.
@@ -506,9 +517,14 @@ impl SliverRevealGeometry {
 
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
-    fn has_open_trailing_extent(&self) -> bool { false }
+    fn has_open_trailing_extent(&self) -> bool {
+        false
+    }
 
-    fn sliver_layout_dimensions(&self, _index: usize) -> Option<incular_scroll::SliverLayoutDimensions> {
+    fn sliver_layout_dimensions(
+        &self,
+        _index: usize,
+    ) -> Option<incular_scroll::SliverLayoutDimensions> {
         None
     }
     fn persistent_header_settings(
@@ -517,7 +533,9 @@ pub(crate) trait SliverViewportDelegate {
     ) -> Option<super::PersistentHeaderLayoutSettings> {
         None
     }
-    fn can_sample_startup_extents(&self) -> bool { false }
+    fn can_sample_startup_extents(&self) -> bool {
+        false
+    }
     fn seed_uniform_scroll_positions(&self) {}
     fn scroll_layout_dependency(&self) -> SliverScrollDependency;
     fn perform_layout(&self, constraints: SliverConstraints) -> SliverViewportLayout;
@@ -640,13 +658,23 @@ impl ControllerSliverDelegate {
     pub(super) fn new(
         build: impl Fn(&ScrollController, bool) -> Rc<dyn SliverViewportDelegate> + 'static,
     ) -> Self {
-        Self { build: Box::new(build), cached: RefCell::new(None) }
+        Self {
+            build: Box::new(build),
+            cached: RefCell::new(None),
+        }
     }
 
-    pub(crate) fn get(&self, controller: &ScrollController, reverse: bool) -> Rc<dyn SliverViewportDelegate> {
-        if let Some((_, _, delegate)) = self.cached.borrow().as_ref().filter(|(c, r, _)| {
-            c == controller && *r == reverse
-        }) {
+    pub(crate) fn get(
+        &self,
+        controller: &ScrollController,
+        reverse: bool,
+    ) -> Rc<dyn SliverViewportDelegate> {
+        if let Some((_, _, delegate)) = self
+            .cached
+            .borrow()
+            .as_ref()
+            .filter(|(c, r, _)| c == controller && *r == reverse)
+        {
             return delegate.clone();
         }
         let delegate = (self.build)(controller, reverse);
@@ -758,7 +786,9 @@ impl PrimaryScrollSelection {
     ) -> Option<ScrollController> {
         match self {
             Self::Forced => scope.position_controller().cloned(),
-            Self::Automatic if scope.accepts(platform, axis) => scope.position_controller().cloned(),
+            Self::Automatic if scope.accepts(platform, axis) => {
+                scope.position_controller().cloned()
+            }
             _ => None,
         }
     }

@@ -222,9 +222,9 @@ impl BuildContext {
     ) -> Option<Rc<dyn incular_widgets::AuxiliaryViewHost>> {
         let manager = self.window_manager.clone()?;
         let parent = self.spawner.window_id()?;
-        Some(Rc::new(crate::auxiliary_view_host::ApplicationAuxiliaryViewHost::new(
-            manager, parent, options,
-        )))
+        Some(Rc::new(
+            crate::auxiliary_view_host::ApplicationAuxiliaryViewHost::new(manager, parent, options),
+        ))
     }
 
     /// Returns a command handle for the native window owning this build.

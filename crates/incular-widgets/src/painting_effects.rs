@@ -1,23 +1,23 @@
 //! Painting, image, masking, clipping, and compositor effect widgets.
 
-mod box_painter;
 mod box_border;
 mod box_border_stack;
+mod box_painter;
 mod box_shadow_values;
 pub use box_border::BoxBorderOutline;
 pub use box_border_stack::{BoxBorderLayer, BoxBorderStack};
-mod custom_paint;
 mod custom_box_border;
+mod custom_paint;
 
-pub use custom_paint::PainterDelegate;
 pub use custom_box_border::{BoxBorderValue, CustomBoxBorder, CustomBoxBorderHandle};
+pub use custom_paint::PainterDelegate;
 mod decoration;
 mod geometry;
 mod images;
 mod layers;
+mod notched_shape;
 mod snapshot_controller;
 mod snapshot_painter;
-mod notched_shape;
 pub use notched_shape::{AutomaticNotchedShape, CircularNotchedRectangle, NotchedShape};
 mod rounded_circle_outline;
 pub use rounded_circle_outline::RoundedCircleOutline;
@@ -30,14 +30,13 @@ pub use table_border::TableBorder;
 pub use box_painter::DecorationPosition;
 pub(crate) use box_painter::{
     DebugDisableBoxShadowBlur, ImagePaint, attach_decoration_painter, decorated, decorated_box,
-    paint_image,
-    resolve_box_decoration_clip, rrect_path,
+    paint_image, resolve_box_decoration_clip, rrect_path,
 };
 pub use custom_paint::{CustomPainter, CustomPainterSemantics, SemanticsBuilder};
 pub use decoration::{
     BlurStyle, Border, BorderDirectional, BorderSide, BorderStyle, BoxBorder, BoxDecoration,
-    BoxLinearGradient, BoxRadialGradient, BoxShadow, BoxShape, BoxSweepGradient, DecorationImage, DecorationImageErrorHandler, DecorationImageSource,
-    TileMode,
+    BoxLinearGradient, BoxRadialGradient, BoxShadow, BoxShape, BoxSweepGradient, DecorationImage,
+    DecorationImageErrorHandler, DecorationImageSource, TileMode,
 };
 pub use geometry::{
     BorderRadius, BorderRadiusDirectional, BorderRadiusGeometry, BorderRadiusResolutionError,
@@ -45,23 +44,25 @@ pub use geometry::{
 };
 pub(crate) use images::RasterPaintSources;
 pub use images::{ImageFiltered, ImageIcon, RawImage};
-pub(crate) use layers::SnapshotConfig;
 pub(crate) use layers::DebugDisablePhysicalShadows;
+pub(crate) use layers::SnapshotConfig;
 pub use layers::{
     ClipRSuperellipse, GridPaper, PhysicalModel, PhysicalShape, SnapshotMode, SnapshotWidget,
 };
-pub use snapshot_controller::SnapshotController;
-pub use snapshot_painter::{SnapshotPainter, SnapshotPainterHandle};
-pub(crate) use snapshot_painter::default_snapshot_picture;
 pub use shape_borders::{
     BeveledRectangleBorder, BorderComposition, CircleBorder, CompoundBorder,
-    ContinuousRectangleBorder, LinearBorder, LinearBorderEdge, OutlinedBorder, OutlinedBorderLerpError, OvalBorder, RoundedRectangleBorder,
-    RoundedSuperellipseBorder, ShapeBorder, StadiumBorder, StarBorder, StarBorderError, StarBorderUpdate,
+    ContinuousRectangleBorder, LinearBorder, LinearBorderEdge, OutlinedBorder,
+    OutlinedBorderLerpError, OvalBorder, RoundedRectangleBorder, RoundedSuperellipseBorder,
+    ShapeBorder, StadiumBorder, StarBorder, StarBorderError, StarBorderUpdate,
     lerp_outlined_border, lerp_shape_border,
 };
-pub use shape_decoration::{AlignedShapeGradient, DecoratedShapeBox, ShapeBorderClipper, ShapeDecoration};
+pub use shape_decoration::{
+    AlignedShapeGradient, DecoratedShapeBox, ShapeBorderClipper, ShapeDecoration,
+};
 pub(crate) use shape_decoration::{container_shape_clip, resolve_container_shape_clip};
-
+pub use snapshot_controller::SnapshotController;
+pub(crate) use snapshot_painter::default_snapshot_picture;
+pub use snapshot_painter::{SnapshotPainter, SnapshotPainterHandle};
 
 // Retain the input allocation when static nullable interpolation was
 // called with two references to the same value.

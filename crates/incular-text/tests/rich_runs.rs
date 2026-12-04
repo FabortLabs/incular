@@ -171,7 +171,10 @@ fn direct_rich_layout_scales_each_resolved_font_size_once() {
                 "run {offset} with {scaler:?}",
             );
         }
-        assert_eq!(actual.line_caret_positions(0), control.line_caret_positions(0));
+        assert_eq!(
+            actual.line_caret_positions(0),
+            control.line_caret_positions(0)
+        );
         assert_eq!(
             configured
                 .flatten()

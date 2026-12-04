@@ -334,8 +334,9 @@ impl AnnotationScene {
                     LayerKind::ClipOval { rect, .. } => AnnotationClipShape::Oval(*rect),
                     // Flutter searches annotations in the superellipse's
                     // outer rect, including visually clipped corners.
-                    LayerKind::ClipRSuperellipse { shape, .. } =>
-                        AnnotationClipShape::Rect(shape.rect),
+                    LayerKind::ClipRSuperellipse { shape, .. } => {
+                        AnnotationClipShape::Rect(shape.rect)
+                    }
                     LayerKind::ClipPath {
                         path, fill_rule, ..
                     } => AnnotationClipShape::Path(path.clone(), *fill_rule),

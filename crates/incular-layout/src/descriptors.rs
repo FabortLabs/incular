@@ -679,8 +679,10 @@ impl Positioned {
     /// an unspecified axis remains unbounded.
     #[must_use]
     pub fn positioned_child_constraints(self, stack_size: incular_core::Size) -> Constraints {
-        let width = crate::positioned_axis_size(stack_size.width, self.left, self.right, self.width);
-        let height = crate::positioned_axis_size(stack_size.height, self.top, self.bottom, self.height);
+        let width =
+            crate::positioned_axis_size(stack_size.width, self.left, self.right, self.width);
+        let height =
+            crate::positioned_axis_size(stack_size.height, self.top, self.bottom, self.height);
         Constraints::tight_for(width, height)
     }
 

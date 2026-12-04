@@ -100,8 +100,14 @@ fn border_side_formats_width_and_alignment_with_the_current_debug_precision() {
     }
 
     let _restore = Restore(set_debug_double_precision(Some(2)));
-    let side = BorderSide { stroke_align: 0.125, ..BorderSide::solid(Color::BLACK, 1.25) };
-    assert_eq!(side.to_string(), "BorderSide(width: 1.3, strokeAlign: 0.13)");
+    let side = BorderSide {
+        stroke_align: 0.125,
+        ..BorderSide::solid(Color::BLACK, 1.25)
+    };
+    assert_eq!(
+        side.to_string(),
+        "BorderSide(width: 1.3, strokeAlign: 0.13)"
+    );
     set_debug_double_precision(None);
     assert_eq!(side.to_string(), "BorderSide(width: 1.3, strokeAlign: 0.1)");
 }

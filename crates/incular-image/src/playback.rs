@@ -108,7 +108,10 @@ impl State {
             .as_ref()
             .filter(|_| {
                 !self.suppress_unhandled_errors
-                    && !self.listeners.values().any(|listener| listener.handles_error)
+                    && !self
+                        .listeners
+                        .values()
+                        .any(|listener| listener.handles_error)
             })
             .cloned()
     }

@@ -42,9 +42,7 @@ impl Matrix4 {
     #[must_use]
     pub fn from_affine(transform: crate::Transform) -> Self {
         let [a, b, c, d, tx, ty] = transform.to_kurbo().as_coeffs();
-        Self::from_columns([
-            a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., tx, ty, 0., 1.,
-        ])
+        Self::from_columns([a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., tx, ty, 0., 1.])
     }
 
     /// Inverts the full projective matrix, including depth and perspective.
@@ -64,9 +62,8 @@ impl Matrix4 {
         for column in 0..4 {
             // Partial pivoting avoids dividing by a tiny diagonal when
             // another row holds a better-conditioned pivot.
-            let index = (column..4).max_by(|&a, &b| {
-                rows[a][column].abs().total_cmp(&rows[b][column].abs())
-            })?;
+            let index = (column..4)
+                .max_by(|&a, &b| rows[a][column].abs().total_cmp(&rows[b][column].abs()))?;
             let pivot = rows[index][column];
             if pivot == 0. || !pivot.is_finite() {
                 return None;
@@ -92,7 +89,11 @@ impl Matrix4 {
                 *value = rows[row][column + 4];
             }
         }
-        result.0.iter().all(|value| value.is_finite()).then_some(result)
+        result
+            .0
+            .iter()
+            .all(|value| value.is_finite())
+            .then_some(result)
     }
 
     /// Inverts the local z=0 homography, discarding the unrelated depth
@@ -120,9 +121,9 @@ impl Matrix4 {
         [a, b, wx, c, d, wy, tx, ty, w]
             .into_iter()
             .all(f64::is_finite)
-            .then(|| Self::from_columns([
-                a, b, 0., wx, c, d, 0., wy, 0., 0., 1., 0., tx, ty, 0., w,
-            ]))
+            .then(|| {
+                Self::from_columns([a, b, 0., wx, c, d, 0., wy, 0., 0., 1., 0., tx, ty, 0., w])
+            })
     }
 
     /// Orthographically projects the matrix's local z=0 plane into XY.

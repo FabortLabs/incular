@@ -214,7 +214,9 @@ impl MetricAttachment {
     #[doc(hidden)]
     pub fn set_device_pixel_ratio(&self, ratio: f32) {
         let mut state = self.controller.state.borrow_mut();
-        if state.metric_attachment.is_some_and(|live| live.id == self.id)
+        if state
+            .metric_attachment
+            .is_some_and(|live| live.id == self.id)
             && let Some(physics) = &mut state.last_physics
         {
             *physics = physics.with_device_pixel_ratio(ratio);
@@ -252,7 +254,10 @@ impl MetricAttachment {
     ) -> Result<(), MetricWriteError> {
         let publication = {
             let mut state = self.controller.state.borrow_mut();
-            if !state.metric_attachment.is_some_and(|live| live.id == self.id) {
+            if !state
+                .metric_attachment
+                .is_some_and(|live| live.id == self.id)
+            {
                 return Err(MetricWriteError::StaleAttachment);
             }
             ScrollController::commit_extent_state_with_bounds(&mut state, update, bounds)
@@ -274,9 +279,10 @@ impl MetricAttachment {
         let mut new = self.controller.state.borrow_mut();
         if !old.metric_attachment.is_some_and(|live| {
             live.id == previous.id && live.viewport_published && !live.page_view
-        }) || !new.metric_attachment.is_some_and(|live| {
-            live.id == self.id && !live.viewport_published && !live.page_view
-        }) || old.open_trailing_extent
+        }) || !new
+            .metric_attachment
+            .is_some_and(|live| live.id == self.id && !live.viewport_published && !live.page_view)
+            || old.open_trailing_extent
             || new.pending_restored_offset.is_some()
         {
             return false;
@@ -295,7 +301,10 @@ impl MetricAttachment {
         // Initial pixels belong to a newly created position, not this one.
         new.pending_initial_offset = None;
         new.pending_jump_offset = None;
-        new.metric_attachment.as_mut().expect("checked live lease").viewport_published = true;
+        new.metric_attachment
+            .as_mut()
+            .expect("checked live lease")
+            .viewport_published = true;
         true
     }
 
@@ -379,7 +388,9 @@ impl MetricAttachment {
                     state.retire_startup_pixels(self.id);
                     state.metric_attachment = None;
                     if let Some(scope) = state.nested_body.take()
-                        && state.drive_delegate.as_ref()
+                        && state
+                            .drive_delegate
+                            .as_ref()
                             .and_then(|delegate| delegate.nested_coordinator())
                             .is_some_and(|coordinator| coordinator == scope)
                     {

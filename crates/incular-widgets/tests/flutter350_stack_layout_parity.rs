@@ -64,7 +64,14 @@ fn position_data(t: &WidgetTree) -> [Option<f32>; 6] {
 fn box_parent_data(tree: &WidgetTree) -> ([Option<f32>; 6], Offset) {
     let child = tree.element_with_key(&Key::Value(CHILD)).unwrap();
     let data = tree.stack_parent_data(child).unwrap();
-    let incular_layout::Positioned { left, top, right, bottom, width, height } = data.positioning;
+    let incular_layout::Positioned {
+        left,
+        top,
+        right,
+        bottom,
+        width,
+        height,
+    } = data.positioning;
     ([left, top, right, bottom, width, height], data.offset)
 }
 
@@ -85,11 +92,17 @@ fn retained_position_switch_clears_old_insets_and_moves_child() {
     };
     let mut t = mount(build(true));
     assert_eq!(position_data(&t), [Some(10.), None, None, None, None, None]);
-    assert_eq!(box_parent_data(&t), (position_data(&t), Offset::new(10., 0.)));
+    assert_eq!(
+        box_parent_data(&t),
+        (position_data(&t), Offset::new(10., 0.))
+    );
     assert_eq!(bounds(&t, CHILD).origin, Offset::new(10., 0.));
     update(&mut t, build(false));
     assert_eq!(position_data(&t), [None, None, Some(10.), None, None, None]);
-    assert_eq!(box_parent_data(&t), (position_data(&t), Offset::new(780., 0.)));
+    assert_eq!(
+        box_parent_data(&t),
+        (position_data(&t), Offset::new(780., 0.))
+    );
     assert_eq!(bounds(&t, CHILD).origin, Offset::new(780., 0.));
 }
 #[test]
@@ -99,7 +112,10 @@ fn removing_positioned_parent_returns_child_to_stack_alignment() {
         POSITIONER,
     )])));
     assert_eq!(position_data(&t), [Some(10.), None, None, None, None, None]);
-    assert_eq!(box_parent_data(&t), (position_data(&t), Offset::new(10., 0.)));
+    assert_eq!(
+        box_parent_data(&t),
+        (position_data(&t), Offset::new(10., 0.))
+    );
     assert_eq!(bounds(&t, CHILD).origin, Offset::new(10., 0.));
     update(&mut t, scene(Stack::new([fixed(CHILD, 10., 10.)])));
     assert!(t.element_with_key(&Key::Value(POSITIONER)).is_none());
@@ -122,7 +138,10 @@ fn sized_positioned_child_honors_both_explicit_dimensions_and_edges() {
         position_data(&t),
         [Some(10.), None, None, None, Some(11.), Some(12.)]
     );
-    assert_eq!(box_parent_data(&t), (position_data(&t), Offset::new(10., 0.)));
+    assert_eq!(
+        box_parent_data(&t),
+        (position_data(&t), Offset::new(10., 0.))
+    );
     assert_eq!(
         bounds(&t, CHILD),
         Rect::from_origin_size(Offset::new(10., 0.), Size::new(11., 12.))
@@ -132,7 +151,10 @@ fn sized_positioned_child_honors_both_explicit_dimensions_and_edges() {
         position_data(&t),
         [None, None, Some(10.), None, Some(11.), Some(12.)]
     );
-    assert_eq!(box_parent_data(&t), (position_data(&t), Offset::new(779., 0.)));
+    assert_eq!(
+        box_parent_data(&t),
+        (position_data(&t), Offset::new(779., 0.))
+    );
     assert_eq!(
         bounds(&t, CHILD),
         Rect::from_origin_size(Offset::new(779., 0.), Size::new(11., 12.))
@@ -344,11 +366,9 @@ fn none_of_the_children_force_a_nonzero_stack_at_zero_area() {
 #[test]
 fn approximate_clip_respects_none_without_replacing_the_overflowing_stack() {
     let build = |clip: Option<Clip>| {
-        let stack = Stack::new([
-            Positioned::new(SizedBox::new().width(2000.).height(2000.))
-                .left(1000.)
-                .right(2000.),
-        ])
+        let stack = Stack::new([Positioned::new(SizedBox::new().width(2000.).height(2000.))
+            .left(1000.)
+            .right(2000.)])
         .text_direction(TextDirection::Ltr);
         let stack = match clip {
             Some(clip) => stack.clip_behavior(clip),
@@ -366,12 +386,20 @@ fn approximate_clip_respects_none_without_replacing_the_overflowing_stack() {
     assert_eq!(t.children(id).unwrap().len(), 1);
     let expected = Rect::from_origin_size(Offset::ZERO, DIM);
     assert_eq!(t.describe_approximate_paint_clip(render), Some(expected));
-    for clip in [Clip::None, Clip::AntiAlias, Clip::AntiAliasWithSaveLayer, Clip::HardEdge] {
+    for clip in [
+        Clip::None,
+        Clip::AntiAlias,
+        Clip::AntiAliasWithSaveLayer,
+        Clip::HardEdge,
+    ] {
         update(&mut t, build(Some(clip)));
         assert_eq!(t.element_with_key(&Key::Value(STACK)), Some(id));
         assert_eq!(t.render_id(id), Some(render));
         assert_eq!(t.children(id).unwrap().len(), 1);
-        assert_eq!(t.describe_approximate_paint_clip(render), (clip != Clip::None).then_some(expected));
+        assert_eq!(
+            t.describe_approximate_paint_clip(render),
+            (clip != Clip::None).then_some(expected)
+        );
     }
 }
 
@@ -380,22 +408,36 @@ fn transparent_builder_forwards_stack_data_but_layout_box_does_not() {
     use incular_widgets::Builder;
 
     let child = || fixed(CHILD, 10., 10.);
-    let scene = || Stack::new([
-        Builder::new(move |_| Positioned::new(child()).left(15.).top(25.).into()),
-    ]).text_direction(TextDirection::Ltr);
+    let scene = || {
+        Stack::new([Builder::new(move |_| {
+            Positioned::new(child()).left(15.).top(25.).into()
+        })])
+        .text_direction(TextDirection::Ltr)
+    };
     let mut tree = WidgetTree::new();
     tree.mount(scene().into()).unwrap();
     tree.layout(Constraints::tight(DIM)).unwrap();
     assert_eq!(
         box_parent_data(&tree),
-        ([Some(15.), Some(25.), None, None, None, None], Offset::new(15., 25.))
+        (
+            [Some(15.), Some(25.), None, None, None, None],
+            Offset::new(15., 25.)
+        )
     );
     let child = tree.element_with_key(&Key::Value(CHILD)).unwrap();
-    assert_eq!(tree.element_bounds(child).unwrap().origin, Offset::new(15., 25.));
+    assert_eq!(
+        tree.element_bounds(child).unwrap().origin,
+        Offset::new(15., 25.)
+    );
 
-    let nested = Stack::new([
-        SizedBox::new().width(20.).height(20.).child(fixed(CHILD, 10., 10.)),
-    ]).text_direction(TextDirection::Ltr);
+    let nested = Stack::new([SizedBox::new()
+        .width(20.)
+        .height(20.)
+        .child(fixed(CHILD, 10., 10.))])
+    .text_direction(TextDirection::Ltr);
     let tree = mount(nested);
-    assert!(tree.stack_parent_data(tree.element_with_key(&Key::Value(CHILD)).unwrap()).is_none());
+    assert!(
+        tree.stack_parent_data(tree.element_with_key(&Key::Value(CHILD)).unwrap())
+            .is_none()
+    );
 }

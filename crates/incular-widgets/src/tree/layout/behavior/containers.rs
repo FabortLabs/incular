@@ -64,7 +64,8 @@ impl WidgetTree {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, constraints.loosen())?;
                     let child = self.render_live(child, "aligned child must remain live");
-                    let (size, offset) = incular_layout::align_child(constraints, child.size, config);
+                    let (size, offset) =
+                        incular_layout::align_child(constraints, child.size, config);
                     let (alphabetic, ideographic) = child.shifted_baseline_metrics(offset.y);
                     self.render_live_mut(id, "align render must remain live")
                         .set_baseline_metrics(alphabetic, ideographic);
@@ -100,7 +101,11 @@ impl WidgetTree {
                 // laying out any child; release uses the intrinsic fallback.
                 if let Some(child_index) = invalid_unbounded_flex(&flex, main_max, &flex_meta) {
                     return Err(TreeError::UnboundedFlex {
-                        dimension: if flex.direction.is_horizontal() { "width" } else { "height" },
+                        dimension: if flex.direction.is_horizontal() {
+                            "width"
+                        } else {
+                            "height"
+                        },
                         render: id,
                         child_index,
                     });
@@ -135,7 +140,11 @@ impl WidgetTree {
                         }
                     }
                 }
-                let offsets = result.children.into_iter().map(|child| child.offset).collect();
+                let offsets = result
+                    .children
+                    .into_iter()
+                    .map(|child| child.offset)
+                    .collect();
                 self.render_live_mut(id, "flex render must remain live")
                     .set_baseline_metrics(actual[0], actual[1]);
                 // Only unbounded non-flex children and spacing can exceed the
@@ -266,9 +275,8 @@ impl WidgetTree {
                     let child_baseline = self
                         .render_live(child, "overflow bar child remains live")
                         .baseline;
-                    baseline = baseline.min_of(
-                        incular_layout::BaselineOffset::new(child_baseline) + position.y,
-                    );
+                    baseline = baseline
+                        .min_of(incular_layout::BaselineOffset::new(child_baseline) + position.y);
                     position
                 };
                 let (size, offsets) = if row_width > max_width {
@@ -643,9 +651,15 @@ impl WidgetTree {
                     StackFit::Expand => Constraints::tight(constraints.biggest()),
                     StackFit::Passthrough => constraints,
                 };
-                if let Some(incoming) = self.element_for_render(id)
+                if let Some(incoming) = self
+                    .element_for_render(id)
                     .and_then(|element| self.elements.get(element.0))
-                    .and_then(|element| element.widget.semantic_properties().navigation_prebuild_slot)
+                    .and_then(|element| {
+                        element
+                            .widget
+                            .semantic_properties()
+                            .navigation_prebuild_slot
+                    })
                     .and_then(|slot| children.get(slot).copied())
                 {
                     self.prebuild_incoming_route(incoming, non_positioned_constraints)?;
@@ -686,7 +700,8 @@ impl WidgetTree {
                                 // The overlay supplies these constraints only
                                 // after the anchor's final offset is known.
                                 offsets.push(
-                                    self.render_live(child, "portal popup must remain live").offset,
+                                    self.render_live(child, "portal popup must remain live")
+                                        .offset,
                                 );
                                 continue;
                             }
@@ -876,7 +891,9 @@ impl WidgetTree {
                 return Ok(current);
             }
             if matches!(
-                self.render_live(current, "retained render must remain live").object.kind(),
+                self.render_live(current, "retained render must remain live")
+                    .object
+                    .kind(),
                 RenderKind::LayoutBuilder
             ) {
                 self.materialize_layout_builder(current, constraints)?;
@@ -899,8 +916,13 @@ impl WidgetTree {
             RenderKind::AnimationTicker { .. } => true,
             RenderKind::LayoutBuilder => self.element_for_render(render).is_some_and(|element| {
                 matches!(
-                    self.element_live(element, "builder element remains live").widget.kind(),
-                    WidgetKind::LayoutBuilder { constraint_dependent: false, .. }
+                    self.element_live(element, "builder element remains live")
+                        .widget
+                        .kind(),
+                    WidgetKind::LayoutBuilder {
+                        constraint_dependent: false,
+                        ..
+                    }
                 )
             }),
             _ => false,
@@ -912,9 +934,21 @@ impl WidgetTree {
         id: RenderObjectId,
     ) -> Option<incular_layout::Positioned> {
         match *self.renders.get(id.0)?.object.kind() {
-            RenderKind::Positioned { left, top, right, bottom, width, height } => {
-                Some(incular_layout::Positioned { left, top, right, bottom, width, height })
-            }
+            RenderKind::Positioned {
+                left,
+                top,
+                right,
+                bottom,
+                width,
+                height,
+            } => Some(incular_layout::Positioned {
+                left,
+                top,
+                right,
+                bottom,
+                width,
+                height,
+            }),
             _ => None,
         }
     }
@@ -933,7 +967,9 @@ impl WidgetTree {
         constraints: Constraints,
     ) -> Result<Option<incular_layout::Positioned>, TreeError> {
         let render = self.parent_data_render(child, constraints)?;
-        Ok(self.stack_positioning_on(render).filter(|position| position.is_positioned()))
+        Ok(self
+            .stack_positioning_on(render)
+            .filter(|position| position.is_positioned()))
     }
 
     /// Keeps layout-time callbacks inside the active preview error boundary.
@@ -982,11 +1018,12 @@ impl WidgetTree {
                     )
                 })?;
                 let offsets = if let Some(&child) = children.first() {
-                    let child_constraints = self.call_preview_layout(|| {
-                        delegate.get_constraints_for_child(constraints)
-                    })?;
+                    let child_constraints = self
+                        .call_preview_layout(|| delegate.get_constraints_for_child(constraints))?;
                     self.layout_render(child, child_constraints)?;
-                    let child_size = self.render_live(child, "retained render must remain live").size;
+                    let child_size = self
+                        .render_live(child, "retained render must remain live")
+                        .size;
                     let offset = self.call_preview_layout(|| {
                         delegate.get_position_for_child(size, child_size)
                     })?;
@@ -1103,10 +1140,13 @@ impl WidgetTree {
                 if let Some(error) = child_error {
                     return Err(error);
                 }
-                let (size, offsets) = result.map_err(|index| TreeError::InvalidWidgetConfiguration {
-                    widget: "SlottedRenderObjectWidget",
-                    reason: format!("layout did not measure its mounted child at index {index}"),
-                })?;
+                let (size, offsets) =
+                    result.map_err(|index| TreeError::InvalidWidgetConfiguration {
+                        widget: "SlottedRenderObjectWidget",
+                        reason: format!(
+                            "layout did not measure its mounted child at index {index}"
+                        ),
+                    })?;
                 Ok((size, offsets.into_iter().collect()))
             }
             CustomLayoutDelegate::Flow(delegate) => {
@@ -1133,13 +1173,15 @@ impl WidgetTree {
         let node = self.render_live(id, "flow render must remain live");
         let RenderKind::CustomLayout {
             delegate: CustomLayoutDelegate::Flow(delegate),
-        } = node.object.kind() else {
+        } = node.object.kind()
+        else {
             return;
         };
         let children = node.children.clone();
-        let sizes = children.iter().map(|&child| {
-            self.render_live(child, "flow child must remain live").size
-        }).collect::<Vec<_>>();
+        let sizes = children
+            .iter()
+            .map(|&child| self.render_live(child, "flow child must remain live").size)
+            .collect::<Vec<_>>();
         let mut context = crate::custom_layout::FlowPaintingContext::new(node.size, &sizes);
         delegate.get().paint_children(&mut context);
         let painted = context.into_painted();
@@ -1168,7 +1210,10 @@ impl WidgetTree {
         for (&child, painted) in children.iter().zip(painted) {
             self.apply_flow_slot(child, painted);
         }
-        self.sync_flow_paint_order(id, ordered.into_iter().map(|index| children[index]).collect());
+        self.sync_flow_paint_order(
+            id,
+            ordered.into_iter().map(|index| children[index]).collect(),
+        );
     }
 
     fn sync_flow_paint_order(&mut self, id: RenderObjectId, next: Vec<RenderObjectId>) {
@@ -1176,14 +1221,21 @@ impl WidgetTree {
         if node.flow_paint_order() == Some(next.as_slice()) {
             return;
         }
-        let layers = next.iter().map(|child| {
-            self.render_live(*child, "flow child must remain live").object.layers.root
-        }).collect();
+        let layers = next
+            .iter()
+            .map(|child| {
+                self.render_live(*child, "flow child must remain live")
+                    .object
+                    .layers
+                    .root
+            })
+            .collect();
         let kind = node.object.shared_kind();
         let surface = node.object.layers.clone();
         if let crate::render_object::RenderFeatureState::Flow(order) = &mut self
             .render_live_mut(id, "flow render must remain live")
-            .object.feature
+            .object
+            .feature
         {
             *order = next;
         }
@@ -1213,7 +1265,10 @@ impl WidgetTree {
         if let (Some(content), Some(transform)) = (content, self.content_transform(child))
             && self.compositor.update_transform(content, transform)
         {
-            let kind = self.render_live(child, "flow slot remains live").object.shared_kind();
+            let kind = self
+                .render_live(child, "flow slot remains live")
+                .object
+                .shared_kind();
             self.resume_geometry_paint(child, &kind);
         }
         if let Some(opacity_child) = opacity_child {

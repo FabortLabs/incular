@@ -226,8 +226,8 @@ fn repeated_decoration_image_opacity_is_applied_to_each_antialiased_tile() {
     use incular_image::ImageHandle;
     use incular_rendering::{BlendMode, ColorFilter, FilterQuality};
     use incular_widgets::{
-        BoxDecoration, BoxFit, Center, DecoratedBox, DecorationImage, ImageRepeat, Opacity, RawImage,
-        SizedBox,
+        BoxDecoration, BoxFit, Center, DecoratedBox, DecorationImage, ImageRepeat, Opacity,
+        RawImage, SizedBox,
     };
 
     let Some(mut renderer) = renderer() else {
@@ -269,7 +269,11 @@ fn repeated_decoration_image_opacity_is_applied_to_each_antialiased_tile() {
         .filter_quality(FilterQuality::None)
         .is_anti_alias(true)
         .opacity(0.5);
-    assert_eq!(draw(raw.into()), actual, "RawImage opacity applies to each tile too");
+    assert_eq!(
+        draw(raw.into()),
+        actual,
+        "RawImage opacity applies to each tile too"
+    );
 
     let alpha = |image: &[u8], x: usize, y: usize| -> u8 { image[(y * 800 + x) * 4 + 3] };
     for x in [388, 396, 404, 412] {
@@ -551,11 +555,21 @@ fn a_source_color_filter_preserves_rotated_image_geometric_coverage() {
     );
 
     image.opacity = 0.;
-    let faded = rotated(&mut renderer, incular_widgets::Opacity::new(0.5, box_with(image)));
+    let faded = rotated(
+        &mut renderer,
+        incular_widgets::Opacity::new(0.5, box_with(image)),
+    );
     assert_eq!(&faded[(300 * 800 + 400) * 4..][..4], &[0, 255, 0, 128]);
-    for (index, (colored, faded)) in filtered.chunks_exact(4).zip(faded.chunks_exact(4)).enumerate() {
+    for (index, (colored, faded)) in filtered
+        .chunks_exact(4)
+        .zip(faded.chunks_exact(4))
+        .enumerate()
+    {
         let expected = f32::from(colored[3]) * 128. / 255.;
-        assert!((f32::from(faded[3]) - expected).abs() <= 1., "pixel {index}");
+        assert!(
+            (f32::from(faded[3]) - expected).abs() <= 1.,
+            "pixel {index}"
+        );
     }
 }
 
@@ -693,9 +707,16 @@ fn raw_image_tint_and_image_opacity_do_not_change_geometric_coverage() {
         let picture = layers.create_picture(output, bounds);
         layers.set_children(root, vec![picture]);
         layers.set_root(root);
-        let recorded = layers.record_offset_layer_for_image(root, bounds, 1.).unwrap();
+        let recorded = layers
+            .record_offset_layer_for_image(root, bounds, 1.)
+            .unwrap();
         let frame = renderer.capture_layer_image(&recorded).unwrap();
-        assert!(frame.rgba8.chunks_exact(4).all(|pixel| pixel == [255, 0, 0, 255]));
+        assert!(
+            frame
+                .rgba8
+                .chunks_exact(4)
+                .all(|pixel| pixel == [255, 0, 0, 255])
+        );
     }
 }
 

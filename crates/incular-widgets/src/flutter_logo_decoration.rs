@@ -6,7 +6,8 @@ use std::{borrow::Cow, cell::RefCell, fmt, rc::Rc, sync::Arc};
 use incular_config::{Clip, EdgeInsets, TextDirection};
 use incular_core::{Color, Lerp, Offset, Rect, Size, Transform, debug_format_double};
 use incular_rendering::{
-    Canvas, ClipCoverage, CornerRadii, FillRule, GlyphRun, GradientStop, GradientStops, LinearGradient,
+    Canvas, ClipCoverage, CornerRadii, FillRule, GlyphRun, GradientStop, GradientStops,
+    LinearGradient,
 };
 use incular_text::{FontWeight, TextEngine, TextPainter, TextRange, TextSpan, TextStyle};
 

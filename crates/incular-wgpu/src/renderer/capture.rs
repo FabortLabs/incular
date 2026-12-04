@@ -245,7 +245,8 @@ impl WgpuRenderer {
             ownership: self.owned_layer_images.clone(),
             #[cfg(debug_assertions)]
             _allocation: incular_core::memory::allocations::ObjectLifetime::new_if_observed(
-                "rendering", "LayerGpuImage",
+                "rendering",
+                "LayerGpuImage",
             ),
             device: self.device.clone(),
             #[cfg(not(incular_d3d11))]

@@ -35,7 +35,11 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             tight_bounds: *tight_bounds,
             painter: painter.clone(),
         },
-        WidgetKind::Colored { color, is_anti_alias, .. } => RenderKind::Colored {
+        WidgetKind::Colored {
+            color,
+            is_anti_alias,
+            ..
+        } => RenderKind::Colored {
             color: *color,
             is_anti_alias: *is_anti_alias,
         },
@@ -55,8 +59,11 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             border: *border,
             radius: match hit_decoration {
                 Some(DecorationHitGeometry::Box { decoration, .. }) if *resolve_paint_radius => {
-                    let direction = context.depend::<TextDirection>().unwrap_or(TextDirection::Ltr);
-                    decoration.effective_radius(direction)
+                    let direction = context
+                        .depend::<TextDirection>()
+                        .unwrap_or(TextDirection::Ltr);
+                    decoration
+                        .effective_radius(direction)
                         .map_or(*radius, |radii| radii.to_corner_radii())
                 }
                 _ => *radius,
@@ -67,7 +74,8 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             // Only the canonical Flutter decoration path has the opaque
             // outline fill adjustment. Keep the low-level brush API intact.
             background_inset: if hit_decoration.is_some() {
-                border.filter(|border| border.color.alpha == 255)
+                border
+                    .filter(|border| border.color.alpha == 255)
                     .map_or(0., |border| border.width / 2.)
             } else {
                 0.
@@ -146,7 +154,8 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 (DefaultTextParagraph::default(), scaled)
             };
             if resolved_style.locale.is_none()
-                && let Some(locale) = crate::Localizations::maybe_locale_of(&BuildContext::new(context))
+                && let Some(locale) =
+                    crate::Localizations::maybe_locale_of(&BuildContext::new(context))
             {
                 Arc::make_mut(&mut resolved_style).locale = Some(locale.to_string());
             }
@@ -198,13 +207,17 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 device_pixel_ratio: device_pixel_ratio.unwrap_or_else(|| {
                     let context = crate::BuildContext::new(context);
                     context.media_query_device_pixel_ratio().unwrap_or_else(|| {
-                        crate::View::maybe_of(&context).map_or(1.0, |view| view.metrics.scale_factor())
+                        crate::View::maybe_of(&context)
+                            .map_or(1.0, |view| view.metrics.scale_factor())
                     })
                 }),
-                selection_color: selection_color.or_else(|| {
-                    context.depend::<crate::environment::DefaultSelectionData>()
-                        .and_then(|style| style.selection_color)
-                }).unwrap_or(crate::DefaultSelectionStyle::DEFAULT_COLOR),
+                selection_color: selection_color
+                    .or_else(|| {
+                        context
+                            .depend::<crate::environment::DefaultSelectionData>()
+                            .and_then(|style| style.selection_color)
+                    })
+                    .unwrap_or(crate::DefaultSelectionStyle::DEFAULT_COLOR),
                 hyphens: *hyphens,
                 height_behavior: text_height_behavior
                     .or(defaults.height_behavior)
@@ -275,7 +288,9 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             let direction = if *match_text_direction
                 || !matches!(alignment, crate::AlignmentGeometry::Physical(_))
             {
-                context.depend::<TextDirection>().unwrap_or(TextDirection::Ltr)
+                context
+                    .depend::<TextDirection>()
+                    .unwrap_or(TextDirection::Ltr)
             } else {
                 TextDirection::Ltr
             };
@@ -295,7 +310,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 flip_horizontally: *match_text_direction && direction == TextDirection::Rtl,
                 source_effects,
             }
-        },
+        }
         WidgetKind::TextField(spec) => {
             let direction = spec
                 .text_direction
@@ -305,10 +320,13 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 "validated EditableText requires a direction"
             );
             let direction = direction.unwrap_or(TextDirection::Ltr);
-            let resolved_locale = spec.locale.clone().or_else(|| {
-                crate::Localizations::maybe_locale_of(&BuildContext::new(context))
-            });
-            let scaler = spec.text_scaler.unwrap_or_else(|| environment_text_scaler(context));
+            let resolved_locale = spec
+                .locale
+                .clone()
+                .or_else(|| crate::Localizations::maybe_locale_of(&BuildContext::new(context)));
+            let scaler = spec
+                .text_scaler
+                .unwrap_or_else(|| environment_text_scaler(context));
             let resolve_field_style = |style: &incular_text::TextStyle| {
                 let (mut style, input_font_size) = text_field_style(style, context, scaler);
                 if style.locale.is_none() {

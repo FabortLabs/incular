@@ -992,7 +992,9 @@ impl InspectorModel {
                         // retired selection after a full resync.
                         if self.selected.is_none()
                             || (!self.tree_truncated
-                                && self.selected.is_some_and(|id| !self.nodes.contains_key(&id)))
+                                && self
+                                    .selected
+                                    .is_some_and(|id| !self.nodes.contains_key(&id)))
                         {
                             self.selected = Some(root_id);
                             self.details = None;

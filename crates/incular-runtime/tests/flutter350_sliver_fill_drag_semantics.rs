@@ -225,7 +225,11 @@ fn bouncing_drag_grows_intrinsic_child_past_a_long_list() {
             h.height(),
             h.button_center_x_and_bottom(),
         );
-        assert_eq!(h.c.max_offset(), max, "stretch must not change scroll range");
+        assert_eq!(
+            h.c.max_offset(),
+            max,
+            "stretch must not change scroll range"
+        );
         h.settle();
         assert_eq!(h.c.offset(), max);
         assert_eq!(h.c.max_offset(), max);

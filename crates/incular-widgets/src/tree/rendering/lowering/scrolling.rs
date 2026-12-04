@@ -40,7 +40,8 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             if let Some(dismiss) = keyboard_dismiss {
                 resolved.keyboard_dismiss = *dismiss;
             }
-            let inherited = resolve_primary_controller(context, *primary_selection, &behavior, *axis);
+            let inherited =
+                resolve_primary_controller(context, *primary_selection, &behavior, *axis);
             let uses_primary_scope = inherited.is_some();
             let controller = inherited.unwrap_or_else(|| controller.clone());
             let physics = controller.resolve_position_physics(inherit_physics.map_or_else(
@@ -70,10 +71,13 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             notification_snapshot,
             ..
         } => {
-            let text_direction = context.depend::<TextDirection>().unwrap_or(TextDirection::Ltr);
+            let text_direction = context
+                .depend::<TextDirection>()
+                .unwrap_or(TextDirection::Ltr);
             let mut style = *style;
             if style.padding.is_none() {
-                let insets = context.depend::<crate::tree::context::RuntimeSafeInsets>()
+                let insets = context
+                    .depend::<crate::tree::context::RuntimeSafeInsets>()
                     .map_or(EdgeInsets::ZERO, |padding| padding.0);
                 style.padding = Some(insets.into());
             }
@@ -96,7 +100,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 config.clone()
             };
             RenderKind::ListWheelScrollView { config }
-        },
+        }
         WidgetKind::ListWheelViewport { config } => RenderKind::ListWheelViewport {
             config: config.clone(),
         },
@@ -109,8 +113,10 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             }
         }
         WidgetKind::TwoDimensionalScrollView { config } => {
-            let [(horizontal, _, _, configured_h), (vertical, _, _, configured_v)] =
-                config.scroll_interactions();
+            let [
+                (horizontal, _, _, configured_h),
+                (vertical, _, _, configured_v),
+            ] = config.scroll_interactions();
             let horizontal_behavior = ambient_scroll_behavior(context, horizontal);
             let vertical_behavior = ambient_scroll_behavior(context, vertical);
             let physics = config.resolve_scroll_physics(
@@ -136,7 +142,8 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 crate::navigation::render_restoration_scope(context)
                     .map(|ambient| ambient.child(id.clone()))
             });
-            let config = if primary.is_some() || restoration.is_some()
+            let config = if primary.is_some()
+                || restoration.is_some()
                 || keyboard_dismiss != config.keyboard_dismiss
                 || physics != (configured_h, configured_v)
             {
@@ -171,11 +178,20 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
         WidgetKind::NotificationListener { .. } => RenderKind::Gesture,
         WidgetKind::SliverViewport { config } => {
             let behavior = ambient_scroll_behavior(context, &config.controller);
-            let inherited = resolve_primary_controller(context, config.primary_selection, &behavior, config.axis);
+            let inherited = resolve_primary_controller(
+                context,
+                config.primary_selection,
+                &behavior,
+                config.axis,
+            );
             let uses_primary_scope = inherited.is_some();
             let controller = inherited.unwrap_or_else(|| config.controller.clone());
             let physics = config.inherit_physics.map_or_else(
-                || config.physics.resolve_with_ambient(|| behavior.get_scroll_physics()),
+                || {
+                    config
+                        .physics
+                        .resolve_with_ambient(|| behavior.get_scroll_physics())
+                },
                 |page| {
                     let physics = inherited_physics(&behavior, page);
                     let physics = if config.default_always_scrollable {
@@ -197,25 +213,29 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             use crate::scrolling::SliverKeyboardDismissal;
             let mut resolved = behavior.resolve();
             resolved.keyboard_dismiss = match config.keyboard_dismissal {
-                SliverKeyboardDismissal::Disabled => crate::ScrollViewKeyboardDismissBehavior::Manual,
+                SliverKeyboardDismissal::Disabled => {
+                    crate::ScrollViewKeyboardDismissBehavior::Manual
+                }
                 SliverKeyboardDismissal::Inherited => resolved.keyboard_dismiss,
                 SliverKeyboardDismissal::Explicit(policy) => policy,
             };
             let text_direction = context.depend::<TextDirection>();
-            let (safe_insets, media_axis_padding) = if config.media_axis_padding
-                == MediaAxisPadding::Disabled
-            {
-                let padding = context
-                    .depend::<crate::tree::context::RuntimeSafeInsets>()
-                    .map_or(EdgeInsets::ZERO, |padding| padding.0);
-                (padding, MediaAxisPadding::Disabled)
-            } else if let Some(padding) = context.depend::<crate::tree::context::MediaQueryPadding>() {
-                (padding.0, MediaAxisPadding::Scoped)
-            } else {
-                (EdgeInsets::ZERO, MediaAxisPadding::Missing)
-            };
+            let (safe_insets, media_axis_padding) =
+                if config.media_axis_padding == MediaAxisPadding::Disabled {
+                    let padding = context
+                        .depend::<crate::tree::context::RuntimeSafeInsets>()
+                        .map_or(EdgeInsets::ZERO, |padding| padding.0);
+                    (padding, MediaAxisPadding::Disabled)
+                } else if let Some(padding) =
+                    context.depend::<crate::tree::context::MediaQueryPadding>()
+                {
+                    (padding.0, MediaAxisPadding::Scoped)
+                } else {
+                    (EdgeInsets::ZERO, MediaAxisPadding::Missing)
+                };
             let restoration_bucket = config.restoration_id.as_ref().and_then(|id| {
-                crate::navigation::render_restoration_scope(context).map(|scope| scope.child(id.clone()))
+                crate::navigation::render_restoration_scope(context)
+                    .map(|scope| scope.child(id.clone()))
             });
             let config = if restoration_bucket.is_none()
                 && config.restoration_bucket.is_none()

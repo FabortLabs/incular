@@ -138,7 +138,11 @@ fn metrics_adaptation_keeps_the_exact_snapshot_including_out_of_range_pixels() {
         device_pixel_ratio: 5.,
         page_viewport_fraction: None,
     };
-    let notification = ScrollMetricsNotification { metrics, depth: 0, context: None };
+    let notification = ScrollMetricsNotification {
+        metrics,
+        depth: 0,
+        context: None,
+    };
     assert_eq!(notification.metrics.pixels, 3.);
     let update = notification.as_scroll_update();
     assert_eq!(update.kind, ScrollNotificationType::Update);

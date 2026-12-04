@@ -41,8 +41,17 @@ impl RenderObjectPayload {
             return Invalidation::NONE;
         }
         if let (
-            RenderKind::Text { align: before, spans: before_spans, .. },
-            RenderKind::Text { align: after, text_direction, spans: after_spans, .. },
+            RenderKind::Text {
+                align: before,
+                spans: before_spans,
+                ..
+            },
+            RenderKind::Text {
+                align: after,
+                text_direction,
+                spans: after_spans,
+                ..
+            },
             RenderFeatureState::Text(state),
         ) = (&*self.kind, &kind, &mut self.feature)
             && before != after
@@ -53,7 +62,9 @@ impl RenderObjectPayload {
             && let Some(layout) = &mut state.layout
         {
             incular_text::TextLayout::realign_fixed_width(layout, width, *after, *text_direction);
-            if before_spans != after_spans && let Some(spans) = after_spans {
+            if before_spans != after_spans
+                && let Some(spans) = after_spans
+            {
                 incular_text::TextLayout::refresh_span_foregrounds(layout, spans);
             }
             self.replace_kind(kind);
@@ -63,7 +74,9 @@ impl RenderObjectPayload {
         if invalidation == Invalidation::PAINT
             && let (
                 RenderKind::Text { spans: before, .. },
-                RenderKind::Text { spans: Some(after), .. },
+                RenderKind::Text {
+                    spans: Some(after), ..
+                },
                 RenderFeatureState::Text(state),
             ) = (&*self.kind, &kind, &mut self.feature)
             && before.as_deref() != Some(after.as_ref())
@@ -145,27 +158,48 @@ fn invalidation_for_change(old: &RenderKind, new: &RenderKind) -> Invalidation {
         }
     }
     if let (
-        RenderKind::Text { device_pixel_ratio: before, .. },
-        RenderKind::Text { device_pixel_ratio: after, .. },
+        RenderKind::Text {
+            device_pixel_ratio: before,
+            ..
+        },
+        RenderKind::Text {
+            device_pixel_ratio: after,
+            ..
+        },
     ) = (old, new)
         && before != after
     {
         let mut normalized = new.clone();
-        if let RenderKind::Text { device_pixel_ratio, .. } = &mut normalized {
+        if let RenderKind::Text {
+            device_pixel_ratio, ..
+        } = &mut normalized
+        {
             *device_pixel_ratio = *before;
         }
         if old == &normalized {
             // Only the browser rerenders its rasterized paragraph. Logical
             // glyphs and the wgpu surface's pixel scale are not relaid out.
-            return if cfg!(target_arch = "wasm32") { I::PAINT } else { I::NONE };
+            return if cfg!(target_arch = "wasm32") {
+                I::PAINT
+            } else {
+                I::NONE
+            };
         }
     }
     if image_composite_only_change(old, new) {
         return I::COMPOSITE;
     }
     if let (
-        RenderKind::ShaderMask { shader: old_shader, has_child: had_child, .. },
-        RenderKind::ShaderMask { shader: new_shader, has_child, .. },
+        RenderKind::ShaderMask {
+            shader: old_shader,
+            has_child: had_child,
+            ..
+        },
+        RenderKind::ShaderMask {
+            shader: new_shader,
+            has_child,
+            ..
+        },
     ) = (old, new)
     {
         if had_child != has_child {
@@ -173,7 +207,11 @@ fn invalidation_for_change(old: &RenderKind, new: &RenderKind) -> Invalidation {
         }
         // Resolve a different application callback only when the mask
         // actually paints. Merely changing the blend keeps the old shader.
-        return if old_shader == new_shader { I::COMPOSITE } else { I::PAINT };
+        return if old_shader == new_shader {
+            I::COMPOSITE
+        } else {
+            I::PAINT
+        };
     }
     if same_compositor_family(old, new) {
         // Geometry consumers read the current retained transform directly; they
@@ -213,8 +251,18 @@ fn visual_paint_only_change(old: &RenderKind, new: &RenderKind) -> bool {
         | (RenderKind::Shape { desired: a, .. }, RenderKind::Shape { desired: b, .. }) => a == b,
         (RenderKind::Colored { .. }, RenderKind::Colored { .. }) => true,
         (
-            RenderKind::Decorated { desired: a, has_content: ac, has_paint_child: ap, .. },
-            RenderKind::Decorated { desired: b, has_content: bc, has_paint_child: bp, .. },
+            RenderKind::Decorated {
+                desired: a,
+                has_content: ac,
+                has_paint_child: ap,
+                ..
+            },
+            RenderKind::Decorated {
+                desired: b,
+                has_content: bc,
+                has_paint_child: bp,
+                ..
+            },
         ) => a == b && ac == bc && ap == bp,
         (
             RenderKind::Button {
@@ -303,8 +351,20 @@ fn image_paint_only_change(old: &RenderKind, new: &RenderKind) -> bool {
 /// line-limit properties can remeasure the same fragments without replacing them.
 pub(super) fn paragraph_span_layout_is_unchanged(old: &RenderKind, new: &RenderKind) -> bool {
     let (
-        RenderKind::Text { text: old_text, style: old_style, spans: old_runs, inline: old_inline, .. },
-        RenderKind::Text { text: new_text, style: new_style, spans: new_runs, inline: new_inline, .. },
+        RenderKind::Text {
+            text: old_text,
+            style: old_style,
+            spans: old_runs,
+            inline: old_inline,
+            ..
+        },
+        RenderKind::Text {
+            text: new_text,
+            style: new_style,
+            spans: new_runs,
+            inline: new_inline,
+            ..
+        },
     ) = (old, new)
     else {
         return false;
@@ -315,11 +375,12 @@ pub(super) fn paragraph_span_layout_is_unchanged(old: &RenderKind, new: &RenderK
         && match (old_runs.as_deref(), new_runs.as_deref()) {
             (None, None) => true,
             (Some(old), Some(new)) => {
-                old.len() == new.len() && old.iter().zip(new).all(|(a, b)| {
-                    a.range == b.range
-                        && a.text == b.text
-                        && span_style_layout_is_unchanged(&a.style, &b.style)
-                })
+                old.len() == new.len()
+                    && old.iter().zip(new).all(|(a, b)| {
+                        a.range == b.range
+                            && a.text == b.text
+                            && span_style_layout_is_unchanged(&a.style, &b.style)
+                    })
             }
             _ => false,
         }
@@ -327,7 +388,10 @@ pub(super) fn paragraph_span_layout_is_unchanged(old: &RenderKind, new: &RenderK
 
 /// Flutter TextStyle.compareTo classifies these properties as paint, even
 /// if the native backend internally re-records layout for a background.
-fn span_style_layout_is_unchanged(old: &incular_text::TextStyle, new: &incular_text::TextStyle) -> bool {
+fn span_style_layout_is_unchanged(
+    old: &incular_text::TextStyle,
+    new: &incular_text::TextStyle,
+) -> bool {
     if old == new {
         return true;
     }
@@ -342,11 +406,7 @@ fn span_style_layout_is_unchanged(old: &incular_text::TextStyle, new: &incular_t
     comparable == *new
 }
 
-fn text_paint_only_change(
-    old: &RenderKind,
-    new: &RenderKind,
-    allow_alignment: bool,
-) -> bool {
+fn text_paint_only_change(old: &RenderKind, new: &RenderKind, allow_alignment: bool) -> bool {
     let (
         RenderKind::Text {
             text: old_text,
@@ -442,8 +502,14 @@ fn custom_paint_only_change(old: &RenderKind, new: &RenderKind) -> bool {
 
 fn same_compositor_family(old: &RenderKind, new: &RenderKind) -> bool {
     if let (
-        RenderKind::Scroll { clip_behavior: old_clip, .. },
-        RenderKind::Scroll { clip_behavior: new_clip, .. },
+        RenderKind::Scroll {
+            clip_behavior: old_clip,
+            ..
+        },
+        RenderKind::Scroll {
+            clip_behavior: new_clip,
+            ..
+        },
     ) = (old, new)
         && old_clip != new_clip
     {

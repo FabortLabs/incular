@@ -7,23 +7,23 @@
 //! explicit [`ApplicationBootstrapHost`] implementation so this crate keeps
 //! its dependency direction intact.
 
+use super::platform_route_provider::{HistoryCall, RouteHistoryTask, dispatch_history_calls};
 use super::{
     BackButtonDispatcher, CheckedModeBanner, Directionality, ErrorWidget, Localizations,
     MediaQuery, MemoryRouteInformationProvider, NavigationNotification, NavigationNotificationKind,
-    NavigationNotificationListener, NavigationNotificationSubscription,
-    RouteInformation, RouteInformationParser, RouteInformationProvider, RouteInformationReportingType,
-    Router, RouterConfig, RouterDelegate, RouterError,
-    SizedBox, Title, TitleController, Widget, WindowChromeSink,
+    NavigationNotificationListener, NavigationNotificationSubscription, RouteInformation,
+    RouteInformationParser, RouteInformationProvider, RouteInformationReportingType, Router,
+    RouterConfig, RouterDelegate, RouterError, SizedBox, Title, TitleController, Widget,
+    WindowChromeSink,
 };
 use incular_config::{
-    ApplicationDefaults, Locale, LocaleResolver, LocalizationCatalog, RuntimeEnvironment,
-    StackFit, TransparencyMode, WindowSizePolicy,
+    ApplicationDefaults, Locale, LocaleResolver, LocalizationCatalog, RuntimeEnvironment, StackFit,
+    TransparencyMode, WindowSizePolicy,
 };
 use incular_core::{
     Color, FlutterError, FlutterErrorDetails, KeyboardKey, Modifiers, NamedKey, RestorationKey,
     RestorationScope, Size, UniqueKey,
 };
-use super::platform_route_provider::{HistoryCall, RouteHistoryTask, dispatch_history_calls};
 use incular_platform::{FlutterPlatformMessenger, RouteInformationUpdate, SystemNavigator};
 use incular_scroll::ScrollController;
 use std::{
@@ -165,7 +165,10 @@ impl fmt::Debug for WidgetsAppController {
             .debug_struct("WidgetsAppController")
             .field(
                 "current_route",
-                &state.stack.last().and_then(|entry| entry.information.as_ref()),
+                &state
+                    .stack
+                    .last()
+                    .and_then(|entry| entry.information.as_ref()),
             )
             .field("stack_depth", &state.stack.len())
             .field("route_count", &state.routes.len())
@@ -205,25 +208,36 @@ impl AppRouteEntry {
         &self,
         controller: &WidgetsAppController,
     ) -> Rc<crate::NavigationBackButtonDispatcher> {
-        self.back_scope.get_or_init(|| {
-            let owner = Rc::downgrade(&controller.inner);
-            let key = self.key;
-            Rc::new(crate::NavigationBackButtonDispatcher::for_mounted_route(
-                {
-                    let owner = owner.clone();
-                    move || owner.upgrade().is_some_and(|inner| {
-                        inner.borrow().stack.last().is_some_and(|entry| entry.key == key)
-                    })
-                },
-                move || {
-                    if owner.upgrade().is_some_and(|inner| WidgetsAppController::pop_inner(&inner)) {
-                        crate::PopAttempt::popped(None)
-                    } else {
-                        crate::PopAttempt::unhandled()
-                    }
-                },
-            ))
-        }).clone()
+        self.back_scope
+            .get_or_init(|| {
+                let owner = Rc::downgrade(&controller.inner);
+                let key = self.key;
+                Rc::new(crate::NavigationBackButtonDispatcher::for_mounted_route(
+                    {
+                        let owner = owner.clone();
+                        move || {
+                            owner.upgrade().is_some_and(|inner| {
+                                inner
+                                    .borrow()
+                                    .stack
+                                    .last()
+                                    .is_some_and(|entry| entry.key == key)
+                            })
+                        }
+                    },
+                    move || {
+                        if owner
+                            .upgrade()
+                            .is_some_and(|inner| WidgetsAppController::pop_inner(&inner))
+                        {
+                            crate::PopAttempt::popped(None)
+                        } else {
+                            crate::PopAttempt::unhandled()
+                        }
+                    },
+                ))
+            })
+            .clone()
     }
 
     fn mounted_widget(&self, controller: &WidgetsAppController) -> Widget {
@@ -232,7 +246,9 @@ impl AppRouteEntry {
         }
         self.named_widget
             .get_or_init(|| {
-                let information = self.information.as_ref()
+                let information = self
+                    .information
+                    .as_ref()
                     .expect("an entry without a widget has a route name");
                 controller.build_route(information)
             })
@@ -448,12 +464,17 @@ impl WidgetsAppController {
     /// The actual top route name, or `None` for an unnamed route.
     #[must_use]
     pub fn current_route_name(&self) -> Option<String> {
-        self.top_route_information().map(|route| route.location().to_owned())
+        self.top_route_information()
+            .map(|route| route.location().to_owned())
     }
 
     fn top_route_information(&self) -> Option<RouteInformation> {
         Self::ensure_initialized(&self.inner);
-        self.inner.borrow().stack.last().and_then(|entry| entry.information.clone())
+        self.inner
+            .borrow()
+            .stack
+            .last()
+            .and_then(|entry| entry.information.clone())
     }
 
     /// Returns the named route information in stack order. Unnamed entries
@@ -529,8 +550,12 @@ impl WidgetsAppController {
         let entry = self.inner.borrow().stack.last().cloned();
         if let Some(entry) = entry {
             entry.generated.unwrap_or_else(|| {
-                self.build_route(entry.information.as_ref()
-                    .expect("an entry without a widget has a route name"))
+                self.build_route(
+                    entry
+                        .information
+                        .as_ref()
+                        .expect("an entry without a widget has a route name"),
+                )
             })
         } else {
             self.build_route(&RouteInformation::default())
@@ -673,7 +698,8 @@ impl WidgetsAppController {
             platform_initial.location()
         };
         let requested_initial = custom_name.to_owned();
-        let custom = generate_initial_routes.map_or_else(Vec::new, |generate| generate(custom_name));
+        let custom =
+            generate_initial_routes.map_or_else(Vec::new, |generate| generate(custom_name));
         let target = if platform_initial.location() == "/" {
             initial_route.map_or(platform_initial, RouteInformation::new)
         } else {
@@ -708,7 +734,9 @@ impl WidgetsAppController {
                         AppRouteEntry::named(information)
                     })
                     .collect();
-                state.last_reported_location = state.stack.last()
+                state.last_reported_location = state
+                    .stack
+                    .last()
                     .and_then(|entry| entry.information.as_ref())
                     .map(|route| route.location().to_owned());
                 state.initialized = true;
@@ -724,7 +752,9 @@ impl WidgetsAppController {
         {
             let mut state = inner.borrow_mut();
             state.stack = stack;
-            state.last_reported_location = state.stack.last()
+            state.last_reported_location = state
+                .stack
+                .last()
                 .and_then(|entry| entry.information.as_ref())
                 .map(|route| route.location().to_owned());
             state.initialized = true;
@@ -744,8 +774,10 @@ impl WidgetsAppController {
         let path = route_path(target.location());
         if path == "/" {
             return (
-                vec![Self::resolve_entry(inner, target.clone(), true)
-                    .unwrap_or_else(|| AppRouteEntry::named(target))],
+                vec![
+                    Self::resolve_entry(inner, target.clone(), true)
+                        .unwrap_or_else(|| AppRouteEntry::named(target)),
+                ],
                 None,
             );
         }
@@ -769,11 +801,15 @@ impl WidgetsAppController {
             // Do not publish any partial stack. As in Flutter, fallback
             // asks for a fresh root after discarding the partial pages.
             stack.clear();
-            stack.push(Self::resolve_entry(inner, root.clone(), true)
-                .unwrap_or_else(|| AppRouteEntry::named(root)));
+            stack.push(
+                Self::resolve_entry(inner, root.clone(), true)
+                    .unwrap_or_else(|| AppRouteEntry::named(root)),
+            );
             startup_request
                 .filter(|name| name.starts_with('/') && name.len() > 1)
-                .map(|name| InitialRouteWarning { requested: name.to_owned() })
+                .map(|name| InitialRouteWarning {
+                    requested: name.to_owned(),
+                })
         };
         (stack, warning)
     }
@@ -806,7 +842,11 @@ impl WidgetsAppController {
             state.bump_revision();
         }
         if platform {
-            Self::report_named(inner, information.clone(), RouteInformationReportingType::Navigate);
+            Self::report_named(
+                inner,
+                information.clone(),
+                RouteInformationReportingType::Navigate,
+            );
         }
         Self::persist(inner);
         Self::notify(
@@ -833,7 +873,11 @@ impl WidgetsAppController {
             state.bump_revision();
         }
         if platform {
-            Self::report_named(inner, information.clone(), RouteInformationReportingType::Neglect);
+            Self::report_named(
+                inner,
+                information.clone(),
+                RouteInformationReportingType::Neglect,
+            );
         }
         Self::persist(inner);
         Self::notify(
@@ -868,7 +912,11 @@ impl WidgetsAppController {
                 current.as_ref().map(|route| route.location().to_owned());
         }
         Self::persist(inner);
-        Self::notify(inner, current, NavigationNotificationKind::RouteInformationChanged);
+        Self::notify(
+            inner,
+            current,
+            NavigationNotificationKind::RouteInformationChanged,
+        );
         Ok(())
     }
 
@@ -893,7 +941,10 @@ impl WidgetsAppController {
             }
             let popped = state.stack.pop().expect("a nonroot entry exists");
             state.bump_revision();
-            let revealed = state.stack.last().and_then(|entry| entry.information.clone());
+            let revealed = state
+                .stack
+                .last()
+                .and_then(|entry| entry.information.clone());
             let popped_named = popped.information.is_some();
             let report = revealed.as_ref().is_some_and(|route| {
                 popped_named || state.last_reported_location.as_deref() != Some(route.location())
@@ -1010,7 +1061,11 @@ fn default_app_shortcuts() -> Rc<incular_gestures::ErasedShortcutScope> {
         // The portable logical Enter covers the main and keypad positions.
         bind(KeyboardKey::Named(NamedKey::Enter));
     }
-    if !cfg!(any(target_arch = "wasm32", target_os = "ios", target_os = "macos")) {
+    if !cfg!(any(
+        target_arch = "wasm32",
+        target_os = "ios",
+        target_os = "macos"
+    )) {
         bind(KeyboardKey::Named(NamedKey::Select));
         bindings.bind_activator(
             incular_gestures::ShortcutActivator::platform_logical(
@@ -1029,7 +1084,9 @@ fn default_app_shortcuts() -> Rc<incular_gestures::ErasedShortcutScope> {
 }
 
 fn default_noop_action_scopes(child: Widget) -> Widget {
-    use crate::{ActionScope, Actions, DoNothingAction, DoNothingAndStopPropagationIntent, DoNothingIntent};
+    use crate::{
+        ActionScope, Actions, DoNothingAction, DoNothingAndStopPropagationIntent, DoNothingIntent,
+    };
 
     thread_local! {
         static CONSUME: Rc<Actions<DoNothingIntent>> = {
@@ -1045,7 +1102,9 @@ fn default_noop_action_scopes(child: Widget) -> Widget {
     }
 
     let child = PASS_TO_HOST.with(|actions| ActionScope::new(actions.clone(), child));
-    CONSUME.with(|actions| ActionScope::new(actions.clone(), child)).into()
+    CONSUME
+        .with(|actions| ActionScope::new(actions.clone(), child))
+        .into()
 }
 
 /// Inputs for constructing an app router from independently supplied objects.
@@ -1224,10 +1283,7 @@ impl WidgetsApp {
                 let mut route_channel = SystemNavigator::new(messenger.clone());
                 let route_call: HistoryCall = Box::pin(async move {
                     route_channel
-                        .route_information_updated(
-                            route.uri(),
-                            RouteInformationUpdate::default(),
-                        )
+                        .route_information_updated(route.uri(), RouteInformationUpdate::default())
                         .await
                         .map_err(|error| RouterError::Provider(error.to_string()))
                 });
@@ -1252,7 +1308,9 @@ impl WidgetsApp {
     }
 
     /// Validates independently supplied router inputs before mounting anything.
-    pub fn try_router<T: 'static>(options: WidgetsAppRouterOptions<T>) -> Result<Self, RouterError> {
+    pub fn try_router<T: 'static>(
+        options: WidgetsAppRouterOptions<T>,
+    ) -> Result<Self, RouterError> {
         let WidgetsAppRouterOptions {
             router_config,
             route_information_provider,
@@ -1272,9 +1330,11 @@ impl WidgetsApp {
             }
             return Ok(Self::router(Router::from_config(config)));
         }
-        let delegate = router_delegate.ok_or_else(|| RouterError::InvalidConfiguration(
-            "Either one of routerDelegate or routerConfig must be provided".into(),
-        ))?;
+        let delegate = router_delegate.ok_or_else(|| {
+            RouterError::InvalidConfiguration(
+                "Either one of routerDelegate or routerConfig must be provided".into(),
+            )
+        })?;
         if route_information_provider.is_some() && route_information_parser.is_none() {
             return Err(RouterError::InvalidConfiguration(
                 "If routeInformationProvider is provided, routeInformationParser must also be provided".into(),
@@ -1285,7 +1345,8 @@ impl WidgetsApp {
                 Rc::new(MemoryRouteInformationProvider::root()) as Rc<dyn RouteInformationProvider>
             })
         });
-        let mut config = RouterConfig::try_from_parts(delegate, provider, route_information_parser)?;
+        let mut config =
+            RouterConfig::try_from_parts(delegate, provider, route_information_parser)?;
         if let Some(dispatcher) = back_button_dispatcher {
             config = config.with_back_button_dispatcher(dispatcher);
         }
@@ -1569,11 +1630,17 @@ impl WidgetsApp {
         prepared_title: Option<(Option<Locale>, String)>,
     ) -> Widget {
         let environment = environment.normalized();
-        let chosen = self.locale_list_resolver.as_ref()
+        let chosen = self
+            .locale_list_resolver
+            .as_ref()
             .and_then(|callback| callback(&environment.locales, &self.supported_locales))
-            .or_else(|| self.preferred_locale_resolver.as_ref().and_then(|callback| {
-                callback(environment.primary_locale(), &self.supported_locales)
-            }));
+            .or_else(|| {
+                self.preferred_locale_resolver
+                    .as_ref()
+                    .and_then(|callback| {
+                        callback(environment.primary_locale(), &self.supported_locales)
+                    })
+            });
         if let Some(locale) = chosen.as_ref()
             && cfg!(debug_assertions)
             && !self.supports_resolved_locale(locale)
@@ -1646,20 +1713,20 @@ impl WidgetsApp {
         child = crate::Builder::new(move |_| {
             let show = overlay_requested
                 || SHOW_PERFORMANCE_OVERLAY_OVERRIDE.with(AppVisualOverride::tracked);
-            let banner = banner_requested
-                && DEBUG_ALLOW_BANNER_OVERRIDE.with(AppVisualOverride::tracked);
+            let banner =
+                banner_requested && DEBUG_ALLOW_BANNER_OVERRIDE.with(AppVisualOverride::tracked);
             // The body remains in the same slot across a debug toggle;
             // it keeps its focus, constraints, and mounted local state.
             let mut children = Vec::with_capacity(1 + usize::from(show) + usize::from(banner));
             children.push(child.clone());
             if show {
-                children.push(crate::Positioned::new(
-                    crate::utilities::HostPerformanceOverlay::widget(),
-                )
-                .top(0.)
-                .left(0.)
-                .right(0.)
-                .into());
+                children.push(
+                    crate::Positioned::new(crate::utilities::HostPerformanceOverlay::widget())
+                        .top(0.)
+                        .left(0.)
+                        .right(0.)
+                        .into(),
+                );
             }
             if banner {
                 let ribbon = CheckedModeBanner::new(SizedBox::expand());
@@ -1693,10 +1760,15 @@ impl WidgetsApp {
         let supports = |locales: &[Locale]| {
             locales.iter().any(|supported| {
                 supported.id.language == locale.id.language
-                    && supported.id.script.is_none_or(|script| Some(script) == locale.id.script)
+                    && supported
+                        .id
+                        .script
+                        .is_none_or(|script| Some(script) == locale.id.script)
             })
         };
-        self.catalog.as_ref().is_none_or(|catalog| supports(catalog.supported_locales()))
+        self.catalog
+            .as_ref()
+            .is_none_or(|catalog| supports(catalog.supported_locales()))
     }
 
     fn report_unsupported_locale(&self, locale: &Locale) {
@@ -1704,7 +1776,12 @@ impl WidgetsApp {
 
         let display = |locale: &Locale| locale.id.to_string().replace('-', "_");
         let locale = display(locale);
-        let supported = self.supported_locales.iter().map(display).collect::<Vec<_>>().join(", ");
+        let supported = self
+            .supported_locales
+            .iter()
+            .map(display)
+            .collect::<Vec<_>>()
+            .join(", ");
         FlutterError::report_error(
             &FlutterErrorDetails::new(format!(
                 "Warning: This application's locale, {locale}, is not supported by all of its localization delegates."
@@ -1747,11 +1824,14 @@ impl WidgetsApp {
             // The window needs an initial title before mounting. Use that
             // generated value once if the first view resolves the same locale.
             // Custom locale resolvers have always run only on the live view.
-            let prerender_title = bootstrap && !custom_resolver && (!is_web || self.has_authored_title());
+            let prerender_title =
+                bootstrap && !custom_resolver && (!is_web || self.has_authored_title());
             let prepared = prerender_title.then(|| {
                 let locale = resolve_app_locale(&initial, &self.supported_locales);
                 let title = self.resolve_title(locale.as_ref());
-                let _ = self.title_controller.set(&title, opaque_title_color(self.color));
+                let _ = self
+                    .title_controller
+                    .set(&title, opaque_title_color(self.color));
                 (locale, title)
             });
             return Widget::mount_scoped_builder(
@@ -1772,8 +1852,11 @@ impl WidgetsApp {
                         {
                             return widget.clone();
                         }
-                        let widget = app.build_with_media_query(environment, true, is_web, prepared);
-                        state.ordinary_view.replace(Some((resolved, widget.clone())));
+                        let widget =
+                            app.build_with_media_query(environment, true, is_web, prepared);
+                        state
+                            .ordinary_view
+                            .replace(Some((resolved, widget.clone())));
                         widget
                     } else {
                         app.build_with_media_query(environment, true, is_web, prepared)
@@ -1814,7 +1897,12 @@ impl WidgetsApp {
         if environment.viewport == Size::ZERO {
             environment.viewport = options.initial_size;
         }
-        let root = self.build_view_root(environment.clone(), self.environment.is_none(), is_web, true);
+        let root = self.build_view_root(
+            environment.clone(),
+            self.environment.is_none(),
+            is_web,
+            true,
+        );
         let title = if self.has_authored_title() {
             self.title_controller.title()
         } else if is_web {
@@ -1858,7 +1946,9 @@ impl From<WidgetsApp> for Widget {
 }
 
 fn named_route_diagnostic(information: &RouteInformation, had_fallback: bool) -> RouterError {
-    let arguments = information.state().map_or_else(|| "null".to_owned(), ToString::to_string);
+    let arguments = information
+        .state()
+        .map_or_else(|| "null".to_owned(), ToString::to_string);
     let settings = format!("RouteSettings({:?}, {arguments})", information.location());
     let message = if had_fallback {
         format!(
@@ -1971,7 +2061,11 @@ mod app_title_presence {
             native_spec.options.title,
             ApplicationDefaults::DEFAULT.window_title
         );
-        assert!(mount(native_spec.root).evaluate_application_title().is_none());
+        assert!(
+            mount(native_spec.root)
+                .evaluate_application_title()
+                .is_none()
+        );
         assert_eq!(
             *native.0.borrow(),
             [TitleData {
@@ -2012,7 +2106,9 @@ mod app_title_presence {
             ),
         ] {
             let sink = Rc::new(Sink::default());
-            let spec = app.title_sink(sink.clone()).bootstrap_spec_for_platform(true);
+            let spec = app
+                .title_sink(sink.clone())
+                .bootstrap_spec_for_platform(true);
             assert_eq!(spec.options.title, expected);
             assert!(mount(spec.root).evaluate_application_title().is_none());
             assert_eq!(sink.0.borrow().len(), 1);

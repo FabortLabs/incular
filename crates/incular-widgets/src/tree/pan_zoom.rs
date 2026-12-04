@@ -253,14 +253,12 @@ impl WidgetTree {
             };
             if let Some(callback) = callback {
                 let (local_position, _) = entry.local_motion(event.position, Offset::ZERO);
-                let (local_pan, local_pan_delta) = if matches!(
-                    event.phase,
-                    PointerPanZoomPhase::Update { .. }
-                ) {
-                    entry.local_motion(pan, pan_delta)
-                } else {
-                    (Offset::ZERO, Offset::ZERO)
-                };
+                let (local_pan, local_pan_delta) =
+                    if matches!(event.phase, PointerPanZoomPhase::Update { .. }) {
+                        entry.local_motion(pan, pan_delta)
+                    } else {
+                        (Offset::ZERO, Offset::ZERO)
+                    };
                 callback(PointerPanZoomDetails {
                     event,
                     pan_delta,

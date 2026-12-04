@@ -191,7 +191,13 @@ fn check_correction_budget(
             }
         }
     }
-    (result, emitted.get(), at_layout, controller.offset(), pending)
+    (
+        result,
+        emitted.get(),
+        at_layout,
+        controller.offset(),
+        pending,
+    )
 }
 
 #[test]
@@ -199,9 +205,18 @@ fn viewport_layout_retries_scale_with_top_level_sliver_count() {
     let (result, attempts, at_layout, settled, pending) = check_correction_budget(30, 5);
     assert_eq!(result, Ok(()));
     assert_eq!(attempts, 150, "all 30 slivers requested five corrections");
-    assert_eq!(at_layout, 150., "cold layout first publishes the corrected position");
-    assert!(pending, "idle position must recover against the measured short range");
-    assert_eq!(settled, 0., "the actual frame clock settles against that range");
+    assert_eq!(
+        at_layout, 150.,
+        "cold layout first publishes the corrected position"
+    );
+    assert!(
+        pending,
+        "idle position must recover against the measured short range"
+    );
+    assert_eq!(
+        settled, 0.,
+        "the actual frame clock settles against that range"
+    );
 
     let (result, attempts, at_layout, settled, pending) = check_correction_budget(1, 15);
     assert!(
@@ -210,9 +225,15 @@ fn viewport_layout_retries_scale_with_top_level_sliver_count() {
             .contains("scroll offset correction did not converge")
     );
     assert_eq!(attempts, 10);
-    assert_eq!(at_layout, 0., "do not leave unvalidated corrections installed");
+    assert_eq!(
+        at_layout, 0.,
+        "do not leave unvalidated corrections installed"
+    );
     assert_eq!(settled, 0.);
-    assert!(!pending, "a failed layout must not queue a recovery animation");
+    assert!(
+        !pending,
+        "a failed layout must not queue a recovery animation"
+    );
 }
 
 #[test]

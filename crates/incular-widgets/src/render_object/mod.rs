@@ -22,8 +22,8 @@ use incular_text::{
 use crate::{
     advanced_scrolling::draggable::DraggableSheetConfig,
     advanced_scrolling::{
-        DraggableScrollableState, ListWheelViewport, RawScrollbar, SignedWheelLayout, SignedWheelViewport, TwoDimensionalViewport,
-        TwoDimensionalViewportLayout, WheelLayout,
+        DraggableScrollableState, ListWheelViewport, RawScrollbar, SignedWheelLayout,
+        SignedWheelViewport, TwoDimensionalViewport, TwoDimensionalViewportLayout, WheelLayout,
     },
     tree::{ButtonState, ElementId, RenderKind, RenderObjectId, Widget},
 };
@@ -100,9 +100,14 @@ impl RenderTextState {
         self.paragraph_extras.as_ref()?.handle_bindings.as_ref()
     }
 
-    pub(crate) fn set_paragraph_handle_bindings(&mut self, value: Option<Rc<ParagraphHandleBindings>>) {
+    pub(crate) fn set_paragraph_handle_bindings(
+        &mut self,
+        value: Option<Rc<ParagraphHandleBindings>>,
+    ) {
         if value.is_some() {
-            self.paragraph_extras.get_or_insert_with(Default::default).handle_bindings = value;
+            self.paragraph_extras
+                .get_or_insert_with(Default::default)
+                .handle_bindings = value;
         } else if let Some(extra) = &mut self.paragraph_extras {
             extra.handle_bindings = None;
             if extra.inline_visible_children.is_none() {
@@ -113,7 +118,9 @@ impl RenderTextState {
 
     fn set_inline_visible_children(&mut self, value: Option<Box<[RenderObjectId]>>) {
         if value.is_some() {
-            self.paragraph_extras.get_or_insert_with(Default::default).inline_visible_children = value;
+            self.paragraph_extras
+                .get_or_insert_with(Default::default)
+                .inline_visible_children = value;
         } else if let Some(extra) = &mut self.paragraph_extras {
             extra.inline_visible_children = None;
             if extra.handle_bindings.is_none() {
@@ -132,7 +139,10 @@ pub(crate) struct RenderSelectableTextState {
 /// A text field's laid-out text, read through its line geometry.
 #[derive(Clone, Debug)]
 pub(crate) enum FieldLayout {
-    Whole(Arc<TextLayout>, Option<Rc<crate::tree::password_echo::PasswordProjection>>),
+    Whole(
+        Arc<TextLayout>,
+        Option<Rc<crate::tree::password_echo::PasswordProjection>>,
+    ),
     Paragraphs(Arc<TextDocumentLayout>),
 }
 
@@ -277,7 +287,11 @@ pub(crate) struct RenderTextFieldState {
     pub(crate) cursor_frame: CursorFrame,
     pub(crate) floating_cursor: Option<FloatingCaretPaint>,
     pub(crate) handwriting_placeholder_from_end: Option<usize>,
-    pub(crate) autocorrection_prompt: Option<(incular_text::TextEditingController, u64, incular_text::TextRange)>,
+    pub(crate) autocorrection_prompt: Option<(
+        incular_text::TextEditingController,
+        u64,
+        incular_text::TextRange,
+    )>,
     /// The editing value (content revision and selection), focus and size
     /// whose caret the scroll offsets last revealed. Like Flutter's
     /// `_scheduleShowCaretOnScreen`, the caret is brought into view only
@@ -298,7 +312,9 @@ pub(crate) struct RenderTextFieldState {
 
 impl RenderTextFieldState {
     pub(crate) fn retire_password_echo(&mut self) -> bool {
-        self.password_echo.as_mut().is_some_and(|echo| echo.retire())
+        self.password_echo
+            .as_mut()
+            .is_some_and(|echo| echo.retire())
     }
 }
 
@@ -378,7 +394,10 @@ pub(crate) struct RenderTwoDimensionalState {
 
 struct GridRestorationBinding {
     bucket: incular_core::RestorationScope,
-    axes: [(incular_scroll::ScrollController, incular_core::RestorationScope); 2],
+    axes: [(
+        incular_scroll::ScrollController,
+        incular_core::RestorationScope,
+    ); 2],
     key: incular_core::RestorationKey,
 }
 
@@ -388,11 +407,13 @@ impl GridRestorationBinding {
         horizontal: &incular_scroll::ScrollController,
         vertical: &incular_scroll::ScrollController,
     ) -> Self {
-        use incular_config::Axis;
         use crate::advanced_scrolling::two_dimensional::grid_restoration_axis_id;
+        use incular_config::Axis;
         let child = |axis| {
-            bucket.child(incular_core::RestorationKey::new(grid_restoration_axis_id(axis))
-                .expect("fixed grid restoration scope"))
+            bucket.child(
+                incular_core::RestorationKey::new(grid_restoration_axis_id(axis))
+                    .expect("fixed grid restoration scope"),
+            )
         };
         let axes = [
             (horizontal.clone(), child(Axis::Horizontal)),
@@ -425,19 +446,26 @@ impl RenderTwoDimensionalState {
         if let Some(options) = options {
             self.scrollable_scope
                 .get_or_insert_with(|| {
-                    Rc::new(crate::TwoDimensionalScrollableState::new(horizontal, vertical, options))
+                    Rc::new(crate::TwoDimensionalScrollableState::new(
+                        horizontal, vertical, options,
+                    ))
                 })
                 .sync(horizontal, vertical, options);
             self.descendant_restoration
-                .get_or_insert_with(|| Rc::new(crate::navigation::RestorationEnvironment::tracked()))
+                .get_or_insert_with(
+                    || Rc::new(crate::navigation::RestorationEnvironment::tracked()),
+                )
                 .update(bucket.clone());
         } else {
             self.descendant_restoration = None;
             self.scrollable_scope = None;
         }
         let unchanged = match (&self.restoration, &bucket) {
-            (Some(binding), Some(bucket)) => binding.bucket.same_location(bucket)
-                && &binding.axes[0].0 == horizontal && &binding.axes[1].0 == vertical,
+            (Some(binding), Some(bucket)) => {
+                binding.bucket.same_location(bucket)
+                    && &binding.axes[0].0 == horizontal
+                    && &binding.axes[1].0 == vertical
+            }
             (None, None) => true,
             _ => false,
         };
@@ -445,7 +473,8 @@ impl RenderTwoDimensionalState {
             // Release the old binding before loading the new bucket,
             // including when a live scene is restored from a replacement.
             drop(self.restoration.take());
-            self.restoration = bucket.map(|bucket| GridRestorationBinding::new(bucket, horizontal, vertical));
+            self.restoration =
+                bucket.map(|bucket| GridRestorationBinding::new(bucket, horizontal, vertical));
         }
     }
 
@@ -462,7 +491,11 @@ impl RenderTwoDimensionalState {
             Explicit => return false,
         };
         let previous = self.keep_alive.get(&cell).copied().unwrap_or(0);
-        let next = if keep { previous | flag } else { previous & !flag };
+        let next = if keep {
+            previous | flag
+        } else {
+            previous & !flag
+        };
         if previous == next {
             return false;
         }
@@ -948,7 +981,11 @@ impl RenderNode {
         )
     }
 
-    pub(crate) fn set_baseline_metrics(&mut self, alphabetic: Option<f32>, ideographic: Option<f32>) {
+    pub(crate) fn set_baseline_metrics(
+        &mut self,
+        alphabetic: Option<f32>,
+        ideographic: Option<f32>,
+    ) {
         self.baseline = alphabetic;
         let RenderFeatureState::BaselineMetrics(value) = &mut self.object.feature else {
             unreachable!("separate baseline values need the baseline-metrics feature");
@@ -977,7 +1014,13 @@ impl RenderNode {
         match &state.document {
             Some(document) => Some(FieldLayout::Paragraphs(document.clone())),
             None => state.text.layout.clone().map(|layout| {
-                FieldLayout::Whole(layout, state.password_echo.as_ref().and_then(|echo| echo.laid_out.clone()))
+                FieldLayout::Whole(
+                    layout,
+                    state
+                        .password_echo
+                        .as_ref()
+                        .and_then(|echo| echo.laid_out.clone()),
+                )
             }),
         }
     }

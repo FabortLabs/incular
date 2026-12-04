@@ -269,9 +269,8 @@ fn shader_mask_bounds_blend_and_shader_each_reissue_the_scene() {
 #[test]
 fn superellipse_clip_shape_and_coverage_each_reissue_the_scene() {
     use incular_rendering::{CornerRadii, LayerKind, RSuperellipse};
-    let mut scene = Scene::new(|tree| {
-        tree.create_clip_rsuperellipse(Rect::default(), CornerRadii::ZERO)
-    });
+    let mut scene =
+        Scene::new(|tree| tree.create_clip_rsuperellipse(Rect::default(), CornerRadii::ZERO));
     let unit_shape = RSuperellipse::circular(unit(), CornerRadii::ZERO);
     let changed = scene.mutate(|tree, stage| tree.update_clip_rsuperellipse(stage, unit_shape));
     let retained_path = match scene.tree.layer(scene.layer).unwrap().0 {
@@ -289,9 +288,15 @@ fn superellipse_clip_shape_and_coverage_each_reissue_the_scene() {
         PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAliasWithSaveLayer, isolation: Some(pass) }
             if Arc::ptr_eq(path, &retained_path) && pass.layer == scene.layer
     )));
-    let rounded = RSuperellipse::new(unit(), [
-        Size::new(0.4, 0.25), Size::new(0.2, 0.1), Size::new(0.1, 0.2), Size::ZERO,
-    ]);
+    let rounded = RSuperellipse::new(
+        unit(),
+        [
+            Size::new(0.4, 0.25),
+            Size::new(0.2, 0.1),
+            Size::new(0.1, 0.2),
+            Size::ZERO,
+        ],
+    );
     let changed = scene.mutate(|tree, stage| tree.update_clip_rsuperellipse(stage, rounded));
     assert!(changed.commands().iter().any(|op| matches!(op,
         PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAliasWithSaveLayer, isolation: Some(pass) }
@@ -300,7 +305,6 @@ fn superellipse_clip_shape_and_coverage_each_reissue_the_scene() {
                 && path.contains(Offset::new(0.5, 0.5), FillRule::NonZero)
     )));
     assert!(!scene.tree.update_clip_rsuperellipse(scene.layer, rounded));
-
 }
 
 #[test]

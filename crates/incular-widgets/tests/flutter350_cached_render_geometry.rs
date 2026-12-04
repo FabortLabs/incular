@@ -36,7 +36,11 @@ fn intrinsic_measurements_are_memoized_by_axis_kind_and_cross_extent() {
         for extent in [0., 100., 200.] {
             assert_eq!(probe(&tree, render, extent), expected);
         }
-        assert_eq!(calls.get(), (index + 1) * 3, "same inputs reuse their dry result");
+        assert_eq!(
+            calls.get(),
+            (index + 1) * 3,
+            "same inputs reuse their dry result"
+        );
     }
     for (index, probe) in queries.iter().enumerate().rev() {
         let expected = Some(if index < 2 { 14. } else { 18. });
@@ -57,7 +61,8 @@ fn intrinsic_measurements_are_memoized_by_axis_kind_and_cross_extent() {
 
     // An update below the same wrapper must also refresh its dry answer.
     let child = tree.children(root).unwrap()[0];
-    tree.update(child, SizedBox::new().width(36.).height(19.).into()).unwrap();
+    tree.update(child, SizedBox::new().width(36.).height(19.).into())
+        .unwrap();
     assert_eq!(tree.render_id(root), Some(render));
     assert_eq!(tree.min_intrinsic_width(render, 100.), Some(36.));
     assert_eq!(tree.min_intrinsic_width(render, 100.), Some(36.));
@@ -78,12 +83,17 @@ fn actual_baselines_follow_constraint_changes_and_reuse_unchanged_child_layout()
                 calls.set(calls.get() + 1);
                 Constraints::tight(bounds.biggest())
             },
-            Align::new(Alignment::CENTER, Text::new("Hello").text_direction(TextDirection::Ltr)),
-        )).with_key("measured-child")
+            Align::new(
+                Alignment::CENTER,
+                Text::new("Hello").text_direction(TextDirection::Ltr),
+            ),
+        ))
+        .with_key("measured-child")
     };
-    let baseline_parent = |target, measure| Widget::from(Baseline::new(target, measure))
-        .with_key("baseline-parent");
-    let box_for = |height, child| Widget::from(SizedBox::new().width(200.).height(height).child(child));
+    let baseline_parent =
+        |target, measure| Widget::from(Baseline::new(target, measure)).with_key("baseline-parent");
+    let box_for =
+        |height, child| Widget::from(SizedBox::new().width(200.).height(height).child(child));
     let measured = measure();
     let parent = baseline_parent(0., measured.clone());
     let view = Constraints::loose(Size::new(800., 600.));
@@ -120,10 +130,15 @@ fn actual_baselines_follow_constraint_changes_and_reuse_unchanged_child_layout()
     assert_eq!(calls.get(), 3);
     assert_eq!(check(&tree, 0.), second);
 
-    tree.update(parent_element, baseline_parent(7., measured)).unwrap();
+    tree.update(parent_element, baseline_parent(7., measured))
+        .unwrap();
     assert_eq!(tree.render_needs_layout(parent_render), Some(true));
     tree.layout(view).unwrap();
-    assert_eq!(calls.get(), 3, "the child's input constraints did not change");
+    assert_eq!(
+        calls.get(),
+        3,
+        "the child's input constraints did not change"
+    );
     assert_eq!(check(&tree, 7.), second);
 }
 
@@ -142,10 +157,14 @@ fn a_dry_baseline_at_future_constraints_shares_its_constraint_probe_with_wet_lay
                 Constraints::tight(bounds.biggest())
             }
         },
-        Align::new(Alignment::CENTER, Text::new("Hello").text_direction(TextDirection::Ltr)),
-    )).with_key("bridge");
-    let layout = |side| Widget::from(SizedBox::square(side)
-        .child(Baseline::new(0., measured.clone())));
+        Align::new(
+            Alignment::CENTER,
+            Text::new("Hello").text_direction(TextDirection::Ltr),
+        ),
+    ))
+    .with_key("bridge");
+    let layout =
+        |side| Widget::from(SizedBox::square(side).child(Baseline::new(0., measured.clone())));
     let mut tree = WidgetTree::new();
     let root = tree.mount(layout(200.)).unwrap();
     let child = tree.element_with_key(&"bridge".into()).unwrap();
@@ -157,14 +176,21 @@ fn a_dry_baseline_at_future_constraints_shares_its_constraint_probe_with_wet_lay
     assert_eq!(calls.get(), 1);
     let original = Constraints::at_most(200., 200.);
     for _ in 0..2 {
-        assert_eq!(tree.dry_alphabetic_baseline(render, original), Some(previous));
+        assert_eq!(
+            tree.dry_alphabetic_baseline(render, original),
+            Some(previous)
+        );
     }
     assert_eq!(calls.get(), 1, "same-constraint dry queries reuse wet work");
 
     let future = Constraints::at_most(10., 10.);
     let dry = tree.dry_alphabetic_baseline(render, future).unwrap();
     assert_ne!(dry, previous);
-    assert_eq!(tree.baseline(render), Some(previous), "dry never moves a mounted box");
+    assert_eq!(
+        tree.baseline(render),
+        Some(previous),
+        "dry never moves a mounted box"
+    );
     assert_eq!(calls.get(), 2);
     assert_eq!(tree.dry_alphabetic_baseline(render, future), Some(dry));
     assert_eq!(calls.get(), 2);
@@ -173,5 +199,9 @@ fn a_dry_baseline_at_future_constraints_shares_its_constraint_probe_with_wet_lay
     tree.layout(view).unwrap();
     assert_eq!(tree.render_id(child), Some(render));
     assert_eq!(tree.baseline(render), Some(dry));
-    assert_eq!(calls.get(), 2, "wet layout reuses the exact prior dry constraint probe");
+    assert_eq!(
+        calls.get(),
+        2,
+        "wet layout reuses the exact prior dry constraint probe"
+    );
 }

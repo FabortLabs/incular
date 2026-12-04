@@ -146,7 +146,10 @@ fn two_initial_framework_frames_add_a_report_hint_before_the_retained_stack() {
     let items = diagnostics.properties();
     assert_eq!(items.len(), 6);
     assert_eq!(items[0].to_string(), "The following assertion was thrown:");
-    assert_eq!(items[1].to_string(), r#"Assertion failed: "Test assertion""#);
+    assert_eq!(
+        items[1].to_string(),
+        r#"Assertion failed: "Test assertion""#
+    );
     assert_eq!(
         items[3].to_string(),
         concat!(

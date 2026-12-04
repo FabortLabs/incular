@@ -300,7 +300,11 @@ impl NestedScrollViewCoordinator {
         {
             let mut state = self.state.borrow_mut();
             state.mounted_bodies.retain(|body| body.current().is_some());
-            if !state.mounted_bodies.iter().any(|body| body.controller.is(inner)) {
+            if !state
+                .mounted_bodies
+                .iter()
+                .any(|body| body.controller.is(inner))
+            {
                 state.mounted_bodies.push(MountedBodyPosition {
                     controller: WeakController::new(inner),
                     attachment,
@@ -315,9 +319,11 @@ impl NestedScrollViewCoordinator {
 
     fn has_body_position(&self, position: &ScrollController) -> bool {
         let attachment = position.attachment_id();
-        self.state.borrow().mounted_bodies.iter().any(|body| {
-            body.controller.is(position) && Some(body.attachment) == attachment
-        })
+        self.state
+            .borrow()
+            .mounted_bodies
+            .iter()
+            .any(|body| body.controller.is(position) && Some(body.attachment) == attachment)
     }
 
     pub(crate) fn command_targets(
@@ -326,7 +332,8 @@ impl NestedScrollViewCoordinator {
         offset: f32,
     ) -> Option<Vec<(ScrollController, f32)>> {
         let outer = self.outer().filter(ScrollController::has_clients)?;
-        let bodies: Vec<_> = self.state
+        let bodies: Vec<_> = self
+            .state
             .borrow()
             .mounted_bodies
             .iter()
@@ -425,26 +432,32 @@ impl NestedScrollViewCoordinator {
             return false;
         }
         let outer_wheel = start_coordinated_wheel(&outer, delta);
-        let inner_wheel = inner.as_ref().and_then(|inner| start_coordinated_wheel(inner, delta));
-        let apply_outer = |delta| {
-            apply_coordinated_wheel_delta(&outer, outer_wheel.as_ref(), delta)
-        };
+        let inner_wheel = inner
+            .as_ref()
+            .and_then(|inner| start_coordinated_wheel(inner, delta));
+        let apply_outer =
+            |delta| apply_coordinated_wheel_delta(&outer, outer_wheel.as_ref(), delta);
         let apply_inner = |delta| {
             inner.as_ref().map_or(delta, |inner| {
                 apply_coordinated_wheel_delta(inner, inner_wheel.as_ref(), delta)
             })
         };
         let remaining = if delta > 0. {
-            let delta = if inner.as_ref().is_some_and(|position| {
-                position.offset() < position.min_offset()
-            }) {
+            let delta = if inner
+                .as_ref()
+                .is_some_and(|position| position.offset() < position.min_offset())
+            {
                 apply_inner(delta)
             } else {
                 delta
             };
             apply_inner(apply_outer(delta))
         } else {
-            let delta = if self.float_header_slivers() { apply_outer(delta) } else { delta };
+            let delta = if self.float_header_slivers() {
+                apply_outer(delta)
+            } else {
+                delta
+            };
             apply_outer(apply_inner(delta))
         };
         if let Some(activity) = outer_wheel {
@@ -458,11 +471,16 @@ impl NestedScrollViewCoordinator {
 
     fn positions(&self) -> Option<(ScrollController, Option<ScrollController>)> {
         let outer = self.outer()?;
-        let mut inner = self.inner().filter(ScrollController::has_scrollbar_position);
+        let mut inner = self
+            .inner()
+            .filter(ScrollController::has_scrollbar_position);
         if inner.is_none() {
             // The selected body may have been removed while a sibling
             // remained mounted. A fresh header gesture can use that sibling.
-            let fallback = self.state.borrow().mounted_bodies
+            let fallback = self
+                .state
+                .borrow()
+                .mounted_bodies
                 .iter()
                 .filter_map(MountedBodyPosition::current)
                 .find(|body| !body.has_drive_delegate());
@@ -687,8 +705,7 @@ impl ScrollDriveDelegate for NestedScrollViewCoordinator {
             ..outer.metrics()
         };
         if min_range != max_range
-            && let Some(simulation) =
-                resolve(&outer).ballistic_for_metrics(metrics, velocity)
+            && let Some(simulation) = resolve(&outer).ballistic_for_metrics(metrics, velocity)
         {
             runs.push((
                 outer.clone(),
@@ -701,9 +718,7 @@ impl ScrollDriveDelegate for NestedScrollViewCoordinator {
                 }),
             ));
         }
-        if let Some(simulation) =
-            resolve(&inner).ballistic_for_metrics(metrics, velocity)
-        {
+        if let Some(simulation) = resolve(&inner).ballistic_for_metrics(metrics, velocity) {
             let allow_overscroll = simulation.may_overscroll();
             runs.push((
                 inner.clone(),
@@ -777,7 +792,9 @@ impl ScrollController {
     #[doc(hidden)]
     pub fn resolve_position_physics(&self, physics: ScrollPhysics) -> ScrollPhysics {
         let delegate = self.state.borrow().drive_delegate.clone();
-        delegate.map_or(physics, |delegate| delegate.resolve_position_physics(physics))
+        delegate.map_or(physics, |delegate| {
+            delegate.resolve_position_physics(physics)
+        })
     }
 
     /// Whether a [`ScrollDriveDelegate`] drives this controller.
@@ -796,7 +813,8 @@ impl ScrollController {
     /// installed, otherwise [`apply_physics`](Self::apply_physics).
     pub fn apply_user_drag(&self, physics: ScrollPhysics, delta: f32) -> ScrollDelta {
         let delegate = self.state.borrow().drive_delegate.clone();
-        let header = delegate.as_ref()
+        let header = delegate
+            .as_ref()
             .and_then(|delegate| delegate.nested_coordinator())
             .and_then(|scope| scope.outer())
             .filter(|outer| outer != self);

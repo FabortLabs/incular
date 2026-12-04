@@ -460,7 +460,11 @@ fn indexed_stack_clip_layers_follow_clip_behavior() {
         clip_rects(&tree.paint()).is_empty(),
         "Clip::None paints none"
     );
-    assert_eq!(tree.diagnostics().layouts, layouts, "clip-only updates must not revisit layout");
+    assert_eq!(
+        tree.diagnostics().layouts,
+        layouts,
+        "clip-only updates must not revisit layout"
+    );
     assert_eq!(bounds_of(&tree, stack_kids(&tree, root)[1]).2, 80.);
 
     tree.update(root, build(Clip::HardEdge).into())

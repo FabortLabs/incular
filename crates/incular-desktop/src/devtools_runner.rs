@@ -384,12 +384,11 @@ impl DevToolsState {
                         Err(ErrorCode::Unsupported)
                     }
                 }
-                RequestMethod::HighlightNode { window, id } => {
-                    self.resolve_window(application, window)
-                        .ok_or(ErrorCode::UnknownId)
-                        .and_then(|window| self.highlight_node(application, window, id))
-                        .map(|()| ResponsePayload::Ok)
-                }
+                RequestMethod::HighlightNode { window, id } => self
+                    .resolve_window(application, window)
+                    .ok_or(ErrorCode::UnknownId)
+                    .and_then(|window| self.highlight_node(application, window, id))
+                    .map(|()| ResponsePayload::Ok),
                 RequestMethod::HighlightRect { window, rect } => match rect {
                     None => {
                         self.highlight_rect = None;
@@ -596,7 +595,9 @@ impl DevToolsState {
             }
         } else if let Some(highlight) = &self.highlight
             && let Some(bounds) = application.devtools_window_node_subtree_layout_bounds(
-                highlight.window, highlight.id, LIMIT,
+                highlight.window,
+                highlight.id,
+                LIMIT,
             )
         {
             self.layout_bounds.insert(highlight.window, bounds);
@@ -615,7 +616,11 @@ impl DevToolsState {
             self.inspection_candidates.clear();
             self.inspection_candidate_window = None;
             self.highlight = Some(highlight);
-        } else if self.highlight.as_ref().is_some_and(|node| node.window == window) {
+        } else if self
+            .highlight
+            .as_ref()
+            .is_some_and(|node| node.window == window)
+        {
             self.highlight = None;
         }
         self.last_layout_bounds_sample = None;
@@ -646,12 +651,15 @@ impl DevToolsState {
         let Some(node) = self.highlight.as_mut().filter(|node| node.window == window) else {
             return;
         };
-        let Some(geometry) = application.devtools_window_node_overlay_geometry(window, node.id) else {
+        let Some(geometry) = application.devtools_window_node_overlay_geometry(window, node.id)
+        else {
             self.highlight = None;
             self.last_layout_bounds_sample = None;
             return;
         };
-        if [node.geometry.bounds[2], node.geometry.bounds[3]] != [geometry.bounds[2], geometry.bounds[3]] {
+        if [node.geometry.bounds[2], node.geometry.bounds[3]]
+            != [geometry.bounds[2], geometry.bounds[3]]
+        {
             node.label = chip_text(&node.type_name, geometry.bounds);
         }
         node.geometry = geometry;
@@ -946,7 +954,13 @@ impl DevToolsState {
             chrome_highlight(list, bounds, None);
         }
         let picked = highlight
-            .map(|node| (node.geometry.bounds, node.geometry.content_bounds, Some(node.label.as_str())))
+            .map(|node| {
+                (
+                    node.geometry.bounds,
+                    node.geometry.content_bounds,
+                    Some(node.label.as_str()),
+                )
+            })
             .or_else(|| {
                 self.hover
                     .filter(|_| self.is_selecting(window))

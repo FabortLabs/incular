@@ -21,8 +21,9 @@ use incular_core::{
 
 use crate::tree::RetainedState;
 use crate::{
-    BuildContext, FadeTransition, FractionalTranslation, MatrixTransition, OpacityController, RotationController,
-    RotationTransition, ScaleController, ScaleTransition, SlideTransition, Widget,
+    BuildContext, FadeTransition, FractionalTranslation, MatrixTransition, OpacityController,
+    RotationController, RotationTransition, ScaleController, ScaleTransition, SlideTransition,
+    Widget,
 };
 
 /// Listeners on a set of controllers, dropped with the state that owns them.
@@ -502,9 +503,11 @@ impl RotationTransition {
             |controller, value| {
                 controller.set_turns(value);
             },
-            move |controller, child| RotationTransition::new(controller, child)
-                .alignment(alignment)
-                .into(),
+            move |controller, child| {
+                RotationTransition::new(controller, child)
+                    .alignment(alignment)
+                    .into()
+            },
             child.into(),
         )
     }

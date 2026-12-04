@@ -8,7 +8,8 @@
 
 use crate::tree::WidgetKind;
 use incular_config::{
-    Alignment, Constraints, CrossAxisAlignment, EdgeInsets, FlexFit, MainAxisAlignment, MainAxisSize,
+    Alignment, Constraints, CrossAxisAlignment, EdgeInsets, FlexFit, MainAxisAlignment,
+    MainAxisSize,
 };
 use incular_core::Color;
 use incular_devtools_protocol::DebugValue;
@@ -209,7 +210,14 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
             let border = border.as_mut()?;
             set(&mut border.color, next)
         }
-        (WidgetKind::Decorated { radius, resolve_paint_radius, .. }, "radius") => {
+        (
+            WidgetKind::Decorated {
+                radius,
+                resolve_paint_radius,
+                ..
+            },
+            "radius",
+        ) => {
             let next = CornerRadii::uniform(non_negative(value)?.min(4096.));
             let changed = std::mem::take(resolve_paint_radius);
             set(radius, next).map(|updated| changed || updated)
@@ -231,7 +239,8 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
                     top: *top,
                     right: *right,
                     bottom: *bottom,
-                }.into(),
+                }
+                .into(),
             )
         }
         (WidgetKind::Constrained { constraints, .. }, name)

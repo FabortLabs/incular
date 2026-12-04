@@ -256,10 +256,14 @@ pub enum PaintCommand {
     },
     /// Applies a paint color filter to each enclosed image sample before
     /// geometric coverage. Non-image commands are not filtered.
-    PushImageColorFilter { filter: ColorFilter },
+    PushImageColorFilter {
+        filter: ColorFilter,
+    },
     /// Multiplies each enclosed image's source alpha before its paint
     /// filter and geometric coverage. Closes with PopEffect.
-    PushImageOpacity { alpha: f32 },
+    PushImageOpacity {
+        alpha: f32,
+    },
     /// Begins an isolated blend group. The source is emitted once and the
     /// compositor combines it with the destination in painter order.
     PushBlend {
@@ -359,11 +363,17 @@ pub struct PictureCacheHints {
 }
 
 impl PictureCacheHints {
-    pub const NONE: Self = Self { is_complex: false, will_change: false };
+    pub const NONE: Self = Self {
+        is_complex: false,
+        will_change: false,
+    };
 
     #[must_use]
     pub const fn new(is_complex: bool, will_change: bool) -> Self {
-        Self { is_complex, will_change }
+        Self {
+            is_complex,
+            will_change,
+        }
     }
 
     #[must_use]
@@ -654,10 +664,14 @@ impl DisplayList {
             return self.clone();
         }
         let mut output = Self::new();
-        output.commands_mut().extend(expand_pictures(self.commands()).cloned());
+        output
+            .commands_mut()
+            .extend(expand_pictures(self.commands()).cloned());
         output.has_layer_images = self.has_layer_images;
         output.picture_cache_hints = self.picture_cache_hints;
-        output.retired_opacity_sources.clone_from(&self.retired_opacity_sources);
+        output
+            .retired_opacity_sources
+            .clone_from(&self.retired_opacity_sources);
         output
     }
 
@@ -780,7 +794,8 @@ impl DisplayList {
         if hoisted.is_empty() {
             return self.lift_surface_partitions_with_order(show_order);
         }
-        let mut lifted = Self::lift_partitions_in(self.commands(), Some(show_order), Some(hoisted), None);
+        let mut lifted =
+            Self::lift_partitions_in(self.commands(), Some(show_order), Some(hoisted), None);
         lifted.retired_opacity_sources = self.retired_opacity_sources;
         lifted
     }
@@ -893,7 +908,9 @@ impl DisplayList {
         }
         let mut result = Self::new();
         for transform in transforms {
-            result.push(PaintCommand::PushTransform { transform: *transform });
+            result.push(PaintCommand::PushTransform {
+                transform: *transform,
+            });
         }
         result.extend_from(&self);
         for _ in transforms {
@@ -1019,9 +1036,12 @@ pub enum UnbalancedCanvas {
 impl std::fmt::Display for UnbalancedCanvas {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::RestoreWithoutSave => f.write_str("unbalanced canvas: cannot restore at save depth 0"),
+            Self::RestoreWithoutSave => {
+                f.write_str("unbalanced canvas: cannot restore at save depth 0")
+            }
             Self::UnclosedSaves { count } => write!(
-                f, "unbalanced canvas: expected save depth 0 on finish, found {count}"
+                f,
+                "unbalanced canvas: expected save depth 0 on finish, found {count}"
             ),
         }
     }
@@ -1230,7 +1250,9 @@ impl Canvas {
         if self.saves.is_empty() {
             Ok(self.list)
         } else {
-            Err(UnbalancedCanvas::UnclosedSaves { count: self.saves.len() })
+            Err(UnbalancedCanvas::UnclosedSaves {
+                count: self.saves.len(),
+            })
         }
     }
 }

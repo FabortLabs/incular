@@ -396,7 +396,10 @@ fn the_overlay_setter_posts_one_microtask_with_the_pinned_wire_payload() {
     assert!(set(Style::LIGHT));
     assert!(!set(contrast));
     pump();
-    assert!(log.borrow().is_empty(), "returning to the last style sends nothing");
+    assert!(
+        log.borrow().is_empty(),
+        "returning to the last style sends nothing"
+    );
 }
 
 #[test]
@@ -441,20 +444,25 @@ fn a_pending_overlay_reply_does_not_block_later_styles_or_reentrant_error_handle
     })));
     let tasks = Rc::new(RefCell::new(VecDeque::<SystemUiOverlayTask>::new()));
     let reports = Rc::new(Cell::new(0));
-    service.borrow_mut().set_overlay_style_error_callback(Some(Box::new({
-        let weak = Rc::downgrade(&service);
-        let tasks = tasks.clone();
-        let reports = reports.clone();
-        move |report| {
-            assert_eq!(report.context(), "while setting the system UI overlay style");
-            reports.set(reports.get() + 1);
-            assert!(SystemChrome::set_system_ui_overlay_style(
-                &weak.upgrade().unwrap(),
-                Style::default(),
-                |task| tasks.borrow_mut().push_back(task)
-            ));
-        }
-    })));
+    service
+        .borrow_mut()
+        .set_overlay_style_error_callback(Some(Box::new({
+            let weak = Rc::downgrade(&service);
+            let tasks = tasks.clone();
+            let reports = reports.clone();
+            move |report| {
+                assert_eq!(
+                    report.context(),
+                    "while setting the system UI overlay style"
+                );
+                reports.set(reports.get() + 1);
+                assert!(SystemChrome::set_system_ui_overlay_style(
+                    &weak.upgrade().unwrap(),
+                    Style::default(),
+                    |task| tasks.borrow_mut().push_back(task)
+                ));
+            }
+        })));
     let set = |style| {
         SystemChrome::set_system_ui_overlay_style(&service, style, |task| {
             tasks.borrow_mut().push_back(task);

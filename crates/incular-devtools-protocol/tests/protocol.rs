@@ -14,8 +14,14 @@ fn widget_token_preserves_the_full_tree_and_local_address_on_the_wire() {
     assert_eq!(decoded.retained_tree_parts(), (tree, slot, generation));
     assert_eq!(decoded.arena_slot(), slot);
     assert_eq!(DevWidgetId::new(17, 3).arena_slot(), 17);
-    assert_ne!(id, DevWidgetId::from_retained_tree(tree - (1 << 32), slot, generation));
-    assert_ne!(id, DevWidgetId::from_retained_tree(tree, slot, generation - 1));
+    assert_ne!(
+        id,
+        DevWidgetId::from_retained_tree(tree - (1 << 32), slot, generation)
+    );
+    assert_ne!(
+        id,
+        DevWidgetId::from_retained_tree(tree, slot, generation - 1)
+    );
 }
 
 #[test]

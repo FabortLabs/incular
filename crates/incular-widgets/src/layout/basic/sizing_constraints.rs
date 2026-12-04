@@ -747,9 +747,7 @@ impl IntrinsicHeight {
     /// Creates a childless render proxy. Its size uses the incoming minima.
     #[must_use]
     pub const fn empty() -> Self {
-        Self {
-            child: None,
-        }
+        Self { child: None }
     }
 
     #[must_use]
@@ -898,8 +896,12 @@ impl ConstraintsTransformPreset {
             Self::Unconstrained => ConstraintsTransformBox::unconstrained(constraints),
             Self::WidthUnconstrained => ConstraintsTransformBox::width_unconstrained(constraints),
             Self::HeightUnconstrained => ConstraintsTransformBox::height_unconstrained(constraints),
-            Self::MaxWidthUnconstrained => ConstraintsTransformBox::max_width_unconstrained(constraints),
-            Self::MaxHeightUnconstrained => ConstraintsTransformBox::max_height_unconstrained(constraints),
+            Self::MaxWidthUnconstrained => {
+                ConstraintsTransformBox::max_width_unconstrained(constraints)
+            }
+            Self::MaxHeightUnconstrained => {
+                ConstraintsTransformBox::max_height_unconstrained(constraints)
+            }
             Self::MaxUnconstrained => ConstraintsTransformBox::max_unconstrained(constraints),
         }
     }

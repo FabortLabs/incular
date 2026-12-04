@@ -663,7 +663,12 @@ impl WidgetTree {
                 ));
             }
             let layers = &render.object.layers;
-            for layer in layers.owned_ids().into_iter().flatten().chain(layers.paragraph_handle_layer_ids()) {
+            for layer in layers
+                .owned_ids()
+                .into_iter()
+                .flatten()
+                .chain(layers.paragraph_handle_layer_ids())
+            {
                 if !self.compositor.contains(layer) {
                     return Err(Self::invariant_error(
                         InvariantCategory::Compositor,
@@ -813,7 +818,12 @@ impl WidgetTree {
                     None,
                 ));
             }
-            if let Some(element) = drag.source_element.into_iter().chain(drag.feedback_host).find(|element| !live(element)) {
+            if let Some(element) = drag
+                .source_element
+                .into_iter()
+                .chain(drag.feedback_host)
+                .find(|element| !live(element))
+            {
                 return Err(Self::invariant_error(
                     InvariantCategory::Interaction,
                     "active drag source or overlay host references a dead element",
@@ -865,9 +875,14 @@ impl WidgetTree {
             ));
         }
         for render in [
-            self.input.explicit_scrollbar_press.map(|press| press.render()),
+            self.input
+                .explicit_scrollbar_press
+                .map(|press| press.render()),
             self.input.explicit_scrollbar_hover,
-        ].into_iter().flatten() {
+        ]
+        .into_iter()
+        .flatten()
+        {
             if !self.renders.contains(render.0) {
                 return Err(Self::invariant_error(
                     InvariantCategory::Interaction,

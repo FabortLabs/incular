@@ -79,8 +79,11 @@ pub struct FuchsiaRawKeyData {
 
 impl std::fmt::Display for FuchsiaRawKeyData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "RawKeyEventDataFuchsia(hidUsage: {}, codePoint: {}, modifiers: {})",
-            self.hid_usage, self.code_point, self.modifiers)
+        write!(
+            f,
+            "RawKeyEventDataFuchsia(hidUsage: {}, codePoint: {}, modifiers: {})",
+            self.hid_usage, self.code_point, self.modifiers
+        )
     }
 }
 

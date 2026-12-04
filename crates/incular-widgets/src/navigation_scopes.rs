@@ -175,7 +175,10 @@ fn overlay_view(context: &crate::BuildContext<'_>) -> Option<crate::ViewId> {
     crate::View::maybe_of(context).map(|view| view.id)
 }
 
-fn overlay_hosts(context: &crate::BuildContext<'_>, view: Option<crate::ViewId>) -> Option<OverlayHosts> {
+fn overlay_hosts(
+    context: &crate::BuildContext<'_>,
+    view: Option<crate::ViewId>,
+) -> Option<OverlayHosts> {
     crate::LookupBoundary::depend_on::<OverlayHosts>(context).filter(|hosts| hosts.view == view)
 }
 
@@ -201,14 +204,20 @@ pub struct OverlayHost {
 impl OverlayHost {
     #[must_use]
     pub fn new(child: impl Into<Widget>) -> Self {
-        Self { child: child.into(), uses_rendered_bounds: false }
+        Self {
+            child: child.into(),
+            uses_rendered_bounds: false,
+        }
     }
 
     /// Bridges a manual Overlay's measured render bounds to its in-view portals.
     #[doc(hidden)]
     #[must_use]
     pub fn with_rendered_bounds(child: impl Into<Widget>) -> Self {
-        Self { child: child.into(), uses_rendered_bounds: true }
+        Self {
+            child: child.into(),
+            uses_rendered_bounds: true,
+        }
     }
 }
 
@@ -219,9 +228,11 @@ impl From<OverlayHost> for Widget {
             let view_insets = context.media_query_view_insets();
             let view_padding = context.media_query_view_padding();
             let nearest = match (padding, view_insets, view_padding) {
-                (Some(padding), Some(view_insets), Some(view_padding)) => {
-                    OverlayInsets { padding, view_insets, view_padding }
-                }
+                (Some(padding), Some(view_insets), Some(view_padding)) => OverlayInsets {
+                    padding,
+                    view_insets,
+                    view_padding,
+                },
                 _ => {
                     // A separate host view may publish its metrics directly,
                     // without a declarative MediaQuery around the overlay.
@@ -257,13 +268,19 @@ fn overlay_media_child(child: Widget, root_overlay: bool) -> Widget {
         let Some(hosts) = overlay_hosts(context, overlay_view(context)) else {
             return child.clone();
         };
-        let insets = if root_overlay { hosts.root } else { hosts.nearest };
+        let insets = if root_overlay {
+            hosts.root
+        } else {
+            hosts.nearest
+        };
         let mut data = context.effective_media_query();
         data.safe_insets = insets.padding;
         data.view_insets = insets.view_insets;
         data.view_padding = insets.view_padding;
         crate::MediaQuery::with_text_scaler(
-            data, crate::MediaQuery::text_scaler_of(context), child.clone(),
+            data,
+            crate::MediaQuery::text_scaler_of(context),
+            child.clone(),
         )
     })
     .into()
@@ -345,12 +362,11 @@ impl OverlayPortal {
         builder: impl for<'a> Fn(&crate::BuildContext<'a>, crate::OverlayChildLayoutInfo) -> Widget
         + 'static,
     ) -> Self {
-        let mut portal = self.overlay_child_geometry_builder(move |context, geometry| {
-            match geometry {
+        let mut portal =
+            self.overlay_child_geometry_builder(move |context, geometry| match geometry {
                 Some(geometry) => builder(context, geometry.info),
                 None => crate::SizedBox::shrink().into(),
-            }
-        });
+            });
         if let Some(slot) = &mut portal.layout_slot {
             slot.public_layout_info_only = true;
         }
@@ -371,7 +387,10 @@ impl OverlayPortal {
 
     pub(crate) fn overlay_child_geometry_builder(
         mut self,
-        builder: impl for<'a> Fn(&crate::BuildContext<'a>, Option<crate::transient::OverlayLayoutGeometry>) -> Widget
+        builder: impl for<'a> Fn(
+            &crate::BuildContext<'a>,
+            Option<crate::transient::OverlayLayoutGeometry>,
+        ) -> Widget
         + 'static,
     ) -> Self {
         let slot = crate::transient::OverlayLayoutSlot::default();

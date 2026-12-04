@@ -32,7 +32,10 @@ impl FlutterTextInputBinding {
     /// installed it owns Apple IME shortcut delivery for focused editors.
     /// Install and route inbound messages outside a runtime borrow.
     #[must_use]
-    pub fn install(inbound: &FlutterInboundMessenger, runtime: &Rc<RefCell<crate::Runtime>>) -> Self {
+    pub fn install(
+        inbound: &FlutterInboundMessenger,
+        runtime: &Rc<RefCell<crate::Runtime>>,
+    ) -> Self {
         let binding_lifetime = Rc::new(());
         runtime.borrow_mut().flutter_text_input_binding = Rc::downgrade(&binding_lifetime);
         let runtime = Rc::downgrade(runtime);
@@ -65,7 +68,9 @@ impl FlutterTextInputBinding {
         runtime: &Rc<RefCell<crate::Runtime>>,
         view_id: i64,
     ) -> Self {
-        runtime.borrow_mut().set_flutter_text_input_view_id(Some(view_id));
+        runtime
+            .borrow_mut()
+            .set_flutter_text_input_view_id(Some(view_id));
         Self::install(inbound, runtime)
     }
 
@@ -544,7 +549,10 @@ impl crate::Runtime {
         }
         self.adopt_external_focus_change();
         if call.method == "TextInputClient.onFocusReceived" {
-            return method_result(self.handle_flutter_text_input_lifecycle_method(call), Value::Bool);
+            return method_result(
+                self.handle_flutter_text_input_lifecycle_method(call),
+                Value::Bool,
+            );
         }
         let accepts_read_only = matches!(
             call.method.as_str(),
@@ -569,15 +577,14 @@ impl crate::Runtime {
                 self.handle_platform_event(PlatformEvent::RequestExistingTextInputState);
                 Success(Value::Null)
             }
-            "TextInputClient.updateEditingState" => {
-                method_result(
-                    self.handle_flutter_text_input_editing_method(call, scribble.in_progress()),
-                    unit,
-                )
-            }
-            "TextInputClient.performPrivateCommand" => {
-                method_result(self.handle_flutter_text_input_private_command_method(call), unit)
-            }
+            "TextInputClient.updateEditingState" => method_result(
+                self.handle_flutter_text_input_editing_method(call, scribble.in_progress()),
+                unit,
+            ),
+            "TextInputClient.performPrivateCommand" => method_result(
+                self.handle_flutter_text_input_private_command_method(call),
+                unit,
+            ),
             "TextInputClient.showAutocorrectionPromptRect" => {
                 method_result(self.handle_flutter_autocorrection_prompt_method(call), unit)
             }
@@ -618,7 +625,10 @@ impl crate::Runtime {
         &mut self,
         data: &[u8],
     ) -> Result<Option<bool>, FlutterTextInputEditingError> {
-        self.handle_flutter_text_input_editing_method(&JsonMethodCodec::decode_method_call(data)?, false)
+        self.handle_flutter_text_input_editing_method(
+            &JsonMethodCodec::decode_method_call(data)?,
+            false,
+        )
     }
 
     fn handle_flutter_text_input_editing_method(
@@ -658,7 +668,9 @@ impl crate::Runtime {
         &self,
         data: &[u8],
     ) -> Result<Option<bool>, FlutterTextInputPrivateCommandError> {
-        self.handle_flutter_text_input_private_command_method(&JsonMethodCodec::decode_method_call(data)?)
+        self.handle_flutter_text_input_private_command_method(&JsonMethodCodec::decode_method_call(
+            data,
+        )?)
     }
 
     fn handle_flutter_text_input_private_command_method(
@@ -701,7 +713,9 @@ impl crate::Runtime {
         &mut self,
         data: &[u8],
     ) -> Result<Option<bool>, FlutterTextInputLifecycleError> {
-        self.handle_flutter_autocorrection_prompt_method(&JsonMethodCodec::decode_method_call(data)?)
+        self.handle_flutter_autocorrection_prompt_method(&JsonMethodCodec::decode_method_call(
+            data,
+        )?)
     }
 
     fn handle_flutter_autocorrection_prompt_method(
@@ -715,14 +729,22 @@ impl crate::Runtime {
         let Some(active) = self.active_flutter_editable_client() else {
             return Ok(Some(false));
         };
-        let args = call.arguments.as_array().ok_or(FlutterTextInputLifecycleError::InvalidClientId)?;
-        let sender = args.first().ok_or(FlutterTextInputLifecycleError::InvalidClientId)?;
+        let args = call
+            .arguments
+            .as_array()
+            .ok_or(FlutterTextInputLifecycleError::InvalidClientId)?;
+        let sender = args
+            .first()
+            .ok_or(FlutterTextInputLifecycleError::InvalidClientId)?;
         if !sender_matches(sender, active).ok_or(FlutterTextInputLifecycleError::InvalidClientId)? {
             return Ok(Some(false));
         }
-        let endpoint = |index| args.get(index).and_then(Value::as_u64)
-            .and_then(|value| usize::try_from(value).ok())
-            .ok_or(FlutterTextInputLifecycleError::InvalidPromptRange);
+        let endpoint = |index| {
+            args.get(index)
+                .and_then(Value::as_u64)
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or(FlutterTextInputLifecycleError::InvalidPromptRange)
+        };
         let (start, end) = (endpoint(1)?, endpoint(2)?);
         let field = self.focused_element().expect("validated active attachment");
         if !self.tree.set_autocorrection_prompt(field, start, end) {
@@ -752,7 +774,10 @@ impl crate::Runtime {
         let Some(active) = self.active_flutter_editable_client() else {
             return Ok(Some(false));
         };
-        let sender = call.arguments.as_array().and_then(|args| args.first())
+        let sender = call
+            .arguments
+            .as_array()
+            .and_then(|args| args.first())
             .ok_or(FlutterTextInputLifecycleError::InvalidClientId)?;
         if !sender_matches(sender, active).ok_or(FlutterTextInputLifecycleError::InvalidClientId)? {
             return Ok(Some(false));
@@ -785,7 +810,8 @@ impl crate::Runtime {
         }
         let changed = self.supports_native_handwriting_placeholder()
             && self.focused_element().is_some_and(|field| {
-                self.tree.set_editable_handwriting_placeholder(field, insert)
+                self.tree
+                    .set_editable_handwriting_placeholder(field, insert)
             });
         if changed {
             self.request_frame();
@@ -820,9 +846,13 @@ impl crate::Runtime {
         if !sender_matches(sender, active).ok_or(InvalidArguments)? {
             return Ok(Some(false));
         }
-        let state = args.get(1).and_then(Value::as_str).ok_or(InvalidArguments)?;
+        let state = args
+            .get(1)
+            .and_then(Value::as_str)
+            .ok_or(InvalidArguments)?;
         let position = args.get(2).ok_or(InvalidArguments)?;
-        let point = incular_platform::FlutterFloatingCursorPoint::from_flutter_json(state, position)?;
+        let point =
+            incular_platform::FlutterFloatingCursorPoint::from_flutter_json(state, position)?;
         self.dispatch_flutter_floating_cursor(active, point);
         Ok(Some(true))
     }

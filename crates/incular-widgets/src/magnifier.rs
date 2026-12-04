@@ -7,7 +7,11 @@
 //! a matrix [`crate::BackdropFilter`] and clipped to the decoration's shape,
 //! under the decoration's shadows and border.
 
-use std::{cell::{Cell, RefCell}, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
 
 use incular_config::{Alignment, Clip};
 use incular_core::{Offset, Rect, Size, Transform};
@@ -178,7 +182,9 @@ impl TextMagnifierState {
 
     pub(crate) fn overlay(&self, configuration: &TextMagnifierConfiguration) -> Option<Widget> {
         let info = self.info.get()?;
-        configuration.build(info).map(|widget| IgnorePointer::new(widget).into())
+        configuration
+            .build(info)
+            .map(|widget| IgnorePointer::new(widget).into())
     }
 
     /// Updates the position, or removes the magnifier with `None`.
@@ -207,7 +213,6 @@ pub(crate) fn editable_magnifier_portal(
     }
     portal
 }
-
 
 type MagnifierOverlayBuilder = Rc<dyn for<'a> Fn(&crate::BuildContext<'a>) -> Widget>;
 
@@ -262,11 +267,7 @@ impl MagnifierController {
     /// Supplies a host with another overlay child above the magnifier.
     /// A backdrop lens does not sample pixels drawn by that higher child.
     #[must_use]
-    pub fn host_below(
-        &self,
-        child: impl Into<Widget>,
-        foreground: impl Into<Widget>,
-    ) -> Widget {
+    pub fn host_below(&self, child: impl Into<Widget>, foreground: impl Into<Widget>) -> Widget {
         self.host_with_foreground(child.into(), Some(foreground.into()))
     }
 
@@ -279,10 +280,12 @@ impl MagnifierController {
             });
             let overlay = if let Some(foreground) = foreground.clone() {
                 let lens = lens.unwrap_or_else(|| SizedBox::shrink().into());
-                Some(Stack::new([lens, foreground])
-                    .fit(crate::StackFit::Passthrough)
-                    .clip_behavior(Clip::None)
-                    .into())
+                Some(
+                    Stack::new([lens, foreground])
+                        .fit(crate::StackFit::Passthrough)
+                        .clip_behavior(Clip::None)
+                        .into(),
+                )
             } else {
                 lens
             };
@@ -307,7 +310,11 @@ impl MagnifierController {
     #[must_use]
     pub fn shown(&self) -> bool {
         self.has_overlay()
-            && self.0.animation.as_ref().is_none_or(|animation| animation.is_forward_or_completed())
+            && self
+                .0
+                .animation
+                .as_ref()
+                .is_none_or(|animation| animation.is_forward_or_completed())
     }
 
     /// Shows a new overlay entry. Replacement does not play an exit
@@ -320,10 +327,12 @@ impl MagnifierController {
         self.0.overlay.replace(Some(Rc::new(builder)));
         self.0.entry.set(self.0.entry.get().wrapping_add(1));
         self.0.invalidate();
-        self.0.animation.as_ref().map_or_else(
-            incular_animation::TickerFuture::complete,
-            |animation| animation.forward(now),
-        )
+        self.0
+            .animation
+            .as_ref()
+            .map_or_else(incular_animation::TickerFuture::complete, |animation| {
+                animation.forward(now)
+            })
     }
 
     /// Reverses the transition, optionally retaining its dismissed overlay.
@@ -361,7 +370,6 @@ impl MagnifierController {
     pub fn remove_from_overlay(&self) {
         self.0.remove();
     }
-
 
     /// Flutter `shiftWithinBounds`: moves `rect`, which must fit, the least
     /// distance that puts it inside `bounds`.

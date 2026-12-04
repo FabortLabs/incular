@@ -5,8 +5,8 @@ use incular_config::{Clip, Constraints, TextDirection};
 use incular_core::{Color, Size, time::Instant};
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
-    BorderRadius, CustomScrollView, Directionality, Radius, RepaintBoundary, Sliver, SliverClipRRect,
-    SliverToBoxAdapter, Widget, internal::WidgetTree,
+    BorderRadius, CustomScrollView, Directionality, Radius, RepaintBoundary, Sliver,
+    SliverClipRRect, SliverToBoxAdapter, Widget, internal::WidgetTree,
 };
 
 #[test]
@@ -31,8 +31,7 @@ fn changing_between_elliptical_and_circular_sliver_clips_repaints_the_corner() {
         });
         Widget::from(RepaintBoundary::new(Directionality::new(
             TextDirection::Ltr,
-            CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>])
-                .clip_behavior(Clip::None),
+            CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>]).clip_behavior(Clip::None),
         )))
     };
     let elliptical = Radius::elliptical(80., 20.);

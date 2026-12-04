@@ -155,8 +155,14 @@ impl fmt::Debug for PlatformMenuItem {
             .field("tooltip", &self.tooltip)
             .field("shortcut", &self.shortcut)
             .field("enabled", &self.enabled)
-            .field("has_callback", &matches!(self.selection, Some(MenuSelection::Callback(_))))
-            .field("has_intent", &matches!(self.selection, Some(MenuSelection::Intent(_))))
+            .field(
+                "has_callback",
+                &matches!(self.selection, Some(MenuSelection::Callback(_))),
+            )
+            .field(
+                "has_intent",
+                &matches!(self.selection, Some(MenuSelection::Intent(_))),
+            )
             .finish()
     }
 }
@@ -392,11 +398,16 @@ impl PlatformMenu {
             .map(|entry| match entry {
                 PlatformMenuEntry::Menu(menu) => menu.diagnostics(),
                 PlatformMenuEntry::Item(item) => item.diagnostics(),
-                PlatformMenuEntry::Group(group) => DiagnosticsNode::new(
-                    "PlatformMenuItemGroup",
-                    "PlatformMenuItemGroup",
-                )
-                .with_children(group.items.iter().map(PlatformMenuItem::diagnostics).collect()),
+                PlatformMenuEntry::Group(group) => {
+                    DiagnosticsNode::new("PlatformMenuItemGroup", "PlatformMenuItemGroup")
+                        .with_children(
+                            group
+                                .items
+                                .iter()
+                                .map(PlatformMenuItem::diagnostics)
+                                .collect(),
+                        )
+                }
                 PlatformMenuEntry::Divider => {
                     DiagnosticsNode::new("PlatformMenuDivider", "PlatformMenuDivider")
                 }
@@ -685,7 +696,9 @@ pub(crate) struct MenuCallbackSet {
 impl MenuCallbackSet {
     pub(crate) fn dispatch(&self, event: &PlatformMenuEvent) -> MenuDispatchResult {
         match event {
-            PlatformMenuEvent::Selected(id) => dispatch_selection(self.selected.get(id).cloned(), None),
+            PlatformMenuEvent::Selected(id) => {
+                dispatch_selection(self.selected.get(id).cloned(), None)
+            }
             PlatformMenuEvent::Opened(id) => dispatch_owned_callback(self.opened.get(id).cloned()),
             PlatformMenuEvent::Closed(id) => dispatch_owned_callback(self.closed.get(id).cloned()),
         }
@@ -885,8 +898,12 @@ fn menu_event_handler(inner: Weak<PlatformMenuBarInner>) -> PlatformMenuEventHan
                 let _ = dispatch_menu_selection(&inner, &id);
                 return;
             }
-            PlatformMenuEvent::Opened(id) => inner.state.borrow().callbacks.opened.get(&id).cloned(),
-            PlatformMenuEvent::Closed(id) => inner.state.borrow().callbacks.closed.get(&id).cloned(),
+            PlatformMenuEvent::Opened(id) => {
+                inner.state.borrow().callbacks.opened.get(&id).cloned()
+            }
+            PlatformMenuEvent::Closed(id) => {
+                inner.state.borrow().callbacks.closed.get(&id).cloned()
+            }
         };
         let _ = dispatch_owned_callback(callback);
     })

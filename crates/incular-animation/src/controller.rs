@@ -507,7 +507,11 @@ impl fmt::Display for AnimationController {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let controller = self.inner.borrow();
         let symbol = controller.state.status.diagnostic_symbol();
-        write!(f, "AnimationController({symbol} {:.3}", controller.state.value)?;
+        write!(
+            f,
+            "AnimationController({symbol} {:.3}",
+            controller.state.value
+        )?;
         if controller.run.is_none() {
             f.write_str("; paused")?;
         }
@@ -545,8 +549,14 @@ impl AnimationControllerDisposeError {
 impl fmt::Display for AnimationControllerDisposeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "AnimationController.dispose() called more than once.")?;
-        writeln!(f, "A given AnimationController cannot be disposed more than once.")?;
-        writeln!(f, "The following AnimationController object was disposed multiple")?;
+        writeln!(
+            f,
+            "A given AnimationController cannot be disposed more than once."
+        )?;
+        writeln!(
+            f,
+            "The following AnimationController object was disposed multiple"
+        )?;
         writeln!(f, "times:")?;
         write!(f, "  {}", self.controller)
     }
@@ -605,13 +615,19 @@ impl AnimationController {
     #[track_caller]
     fn live_inner_mut(&self) -> RefMut<'_, ControllerState> {
         let controller = self.inner.borrow_mut();
-        assert!(!controller.disposed, "AnimationController used after dispose");
+        assert!(
+            !controller.disposed,
+            "AnimationController used after dispose"
+        );
         controller
     }
 
     #[track_caller]
     fn assert_live(&self) {
-        assert!(!self.is_disposed(), "AnimationController used after dispose");
+        assert!(
+            !self.is_disposed(),
+            "AnimationController used after dispose"
+        );
     }
 
     /// Releases the run, ticker and manual listeners for all handles.
@@ -821,14 +837,20 @@ impl AnimationController {
     /// Uses a ticker supplied by the owner rather than an independent one.
     /// The provider's policy applies even when the controller is not being
     /// observed by a widget.
-    pub fn with_vsync_provider(self, provider: &TickerProvider) -> Result<Self, TickerProviderError> {
+    pub fn with_vsync_provider(
+        self,
+        provider: &TickerProvider,
+    ) -> Result<Self, TickerProviderError> {
         self.resync_with_provider(provider)?;
         Ok(self)
     }
 
     /// Transfers the running timeline to a different provider. If the new
     /// provider rejects allocation, the current ticker is left untouched.
-    pub fn resync_with_provider(&self, provider: &TickerProvider) -> Result<(), TickerProviderError> {
+    pub fn resync_with_provider(
+        &self,
+        provider: &TickerProvider,
+    ) -> Result<(), TickerProviderError> {
         let ticker = provider.create_ticker_with_frame_time(self.scheduler_callback())?;
         self.live_inner_mut().external_ticker_policy = true;
         self.install_scheduler_ticker(ticker);
@@ -849,7 +871,10 @@ impl AnimationController {
     }
 
     fn install_scheduler_ticker(&self, ticker: Ticker) {
-        assert!(!ticker.is_active(), "the replacement ticker must be inactive");
+        assert!(
+            !ticker.is_active(),
+            "the replacement ticker must be inactive"
+        );
         {
             let mut owner = self.live_inner_mut();
             if let Some(old) = owner.ticker.take() {
@@ -878,7 +903,11 @@ impl AnimationController {
     /// Whether this controller's scheduler ticker asks for forced frames.
     #[must_use]
     pub fn ticker_force_frames(&self) -> bool {
-        self.inner.borrow().ticker.as_ref().is_some_and(Ticker::force_frames)
+        self.inner
+            .borrow()
+            .ticker
+            .as_ref()
+            .is_some_and(Ticker::force_frames)
     }
 
     /// Applies the enclosing widget ticker policy without restarting the run.
@@ -1481,7 +1510,8 @@ impl AnimationController {
     /// payload and whether it came from a value or status observer.
     /// Like other unwind recovery, this is not available with panic=abort.
     pub fn set_listener_error_handler(&self, handler: impl Fn(AnimationListenerError) + 'static) {
-        let previous = self.live_inner_mut()
+        let previous = self
+            .live_inner_mut()
             .listener_error_handler
             .replace(Rc::new(handler));
         drop(previous);

@@ -373,7 +373,9 @@ impl From<RootRestorationScope> for Widget {
                     }
                     RootRestorationState::Ready(root) => {
                         state.first_frame.take();
-                        let scope = root.zip(key.as_ref()).map(|(root, key)| root.child(key.clone()));
+                        let scope = root
+                            .zip(key.as_ref())
+                            .map(|(root, key)| root.child(key.clone()));
                         state.update_namespace(scope.as_ref());
                         scope
                     }

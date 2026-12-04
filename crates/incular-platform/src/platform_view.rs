@@ -155,7 +155,10 @@ pub enum PlatformViewCommand {
     /// Flutter `rejectGesture`: discard the identified native contact after
     /// a framework gesture won. This is the Down packet's embedder ID,
     /// not the framework pointer or the most recent sample ID.
-    RejectGesture { id: PlatformViewId, embedder_id: u64 },
+    RejectGesture {
+        id: PlatformViewId,
+        embedder_id: u64,
+    },
     /// Flutter `setDirection`.
     SetDirection {
         id: PlatformViewId,

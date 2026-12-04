@@ -24,11 +24,11 @@ mod document;
 mod inline;
 mod pool;
 pub use document::TextDocumentLayout;
-pub use inline::{TextPlaceholder, TextPlaceholderBox, TextStrut};
 use inline::{
     PLACEHOLDER_CHAR, apply_strut, center_middle_boxes, inline_box, placeholders_in,
     shaped_placeholder_text,
 };
+pub use inline::{TextPlaceholder, TextPlaceholderBox, TextStrut};
 use pool::{DEFAULT_CACHE_BYTE_BUDGET, LAYOUT_CACHE_CAPACITY, LayoutPool};
 
 use std::{
@@ -138,7 +138,8 @@ fn is_breakable_unicode_separator(c: char) -> bool {
 }
 
 pub(crate) fn hangs_at_flutter_line_end(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{2028}' | '\u{2029}') || is_breakable_unicode_separator(c)
+    matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{2028}' | '\u{2029}')
+        || is_breakable_unicode_separator(c)
 }
 
 #[derive(Clone, Debug)]
@@ -327,13 +328,17 @@ fn selection_run_heights(
         Some(SelectionRunHeight {
             range,
             height,
-            leading: style.leading_distribution.unwrap_or(behavior.leading_distribution),
+            leading: style
+                .leading_distribution
+                .unwrap_or(behavior.leading_distribution),
         })
     };
     if runs.is_empty() {
         run_height(0..text.len(), style).map(|height| Arc::from([height]))
     } else {
-        let mut heights = runs.iter().filter_map(|run| run_height(run.range.clone(), &run.style));
+        let mut heights = runs
+            .iter()
+            .filter_map(|run| run_height(run.range.clone(), &run.style));
         let first = heights.next()?;
         Some(std::iter::once(first).chain(heights).collect())
     }
@@ -565,7 +570,10 @@ impl TextLayout {
     #[must_use]
     pub fn font_run_at(&self, byte: usize) -> Option<&FontRunDebug> {
         if self.font_runs.len() <= 1 {
-            return self.font_runs.first().filter(|run| run.range.contains(&byte));
+            return self
+                .font_runs
+                .first()
+                .filter(|run| run.range.contains(&byte));
         }
         let indexed = self.font_run_index.get_or_init(|| {
             let mut indexes: Vec<_> = (0..self.font_runs.len()).collect();
@@ -1206,7 +1214,11 @@ impl TextEngine {
         self.register_font_blob(parley::fontique::Blob::from(bytes.into()), Some(family))
     }
 
-    fn register_font_blob(&mut self, blob: parley::fontique::Blob<u8>, alias: Option<&str>) -> bool {
+    fn register_font_blob(
+        &mut self,
+        blob: parley::fontique::Blob<u8>,
+        alias: Option<&str>,
+    ) -> bool {
         let inserted = Self::insert_font(&mut self.font_context, blob.clone(), alias);
         if inserted {
             self.registered_fonts.push(ApplicationFont {
@@ -1314,7 +1326,10 @@ impl TextEngine {
         let layout = self.shape_paragraph(text, style, Some(0.), Some(direction), runs, None);
         self.placeholders.clear();
         let widths = layout.calculate_content_widths();
-        TextIntrinsicWidths { min: widths.min, max: widths.max }
+        TextIntrinsicWidths {
+            min: widths.min,
+            max: widths.max,
+        }
     }
 
     pub fn layout(
@@ -1446,7 +1461,10 @@ impl TextEngine {
             }
             _ => (ascent, descent),
         };
-        let half_leading = 0.5 * strut.leading.map_or(font_leading, |factor| factor * style.size);
+        let half_leading = 0.5
+            * strut
+                .leading
+                .map_or(font_leading, |factor| factor * style.size);
         TextStrut {
             ascent: ascent + half_leading,
             descent: descent + half_leading,
@@ -1461,10 +1479,17 @@ impl TextEngine {
         const STRUT_FONTS_RETAINED: usize = 16;
         let retain = self.cache_byte_budget != 0;
         let key = retain.then(|| {
-            LayoutKey::new("M", style, TextLayoutOptions::new(None, TextAlign::Start), self.generation)
+            LayoutKey::new(
+                "M",
+                style,
+                TextLayoutOptions::new(None, TextAlign::Start),
+                self.generation,
+            )
         });
         if let Some(position) = key.as_ref().and_then(|key| {
-            self.strut_font_metrics.iter().rposition(|(cached, _)| cached == key)
+            self.strut_font_metrics
+                .iter()
+                .rposition(|(cached, _)| cached == key)
         }) {
             self.diagnostics.strut_font_hits += 1;
             let metrics = self.strut_font_metrics[position].1;
@@ -1955,14 +1980,17 @@ impl TextEngine {
             None,
             retain_shaping,
         );
-        let first_overwide = options.max_width.filter(|_| unlimited_ellipsis).and_then(|width| {
-            layout.lines.iter().position(|line| line.width > width)
-        });
+        let first_overwide = options
+            .max_width
+            .filter(|_| unlimited_ellipsis)
+            .and_then(|width| layout.lines.iter().position(|line| line.width > width));
         let horizontal_overflow = if unlimited_ellipsis {
             first_overwide.is_some()
         } else {
             !options.soft_wrap
-                && options.max_width.is_some_and(|width| layout.metrics.size.width > width)
+                && options
+                    .max_width
+                    .is_some_and(|width| layout.metrics.size.width > width)
         };
         let line_limit = options.max_lines.or_else(|| {
             first_overwide
@@ -1978,9 +2006,16 @@ impl TextEngine {
         match options.overflow {
             TextOverflow::Visible => layout,
             TextOverflow::Clip | TextOverflow::Fade => clipped_layout(layout, limit),
-            TextOverflow::Ellipsis => {
-                self.ellipsized_layout(text, style, options, limit, runs, &layout, marker, retain_shaping)
-            }
+            TextOverflow::Ellipsis => self.ellipsized_layout(
+                text,
+                style,
+                options,
+                limit,
+                runs,
+                &layout,
+                marker,
+                retain_shaping,
+            ),
         }
     }
 
@@ -2285,7 +2320,8 @@ impl TextEngine {
 
         let mut translated = self.translate_layout(&layout, text);
         translated.selection_strut = strut;
-        translated.selection_run_heights = selection_run_heights(text, style, runs, height_behavior);
+        translated.selection_run_heights =
+            selection_run_heights(text, style, runs, height_behavior);
         translated.color_runs = color_runs(runs);
         let mut boxes = line_boxes(&layout);
         if strut.is_some() && translated.placeholders.is_empty() {
@@ -2321,7 +2357,8 @@ impl TextEngine {
             translated.metrics.line_height = translated.lines[0].height;
         }
         if !text.is_empty() {
-            translated.backgrounds = text_backgrounds(&layout, &translated.lines, style, runs, height_behavior);
+            translated.backgrounds =
+                text_backgrounds(&layout, &translated.lines, style, runs, height_behavior);
         }
         if text.is_empty() {
             // Parley uses an internal space to obtain empty-paragraph font
@@ -2383,7 +2420,9 @@ impl TextEngine {
                 .flatten()
                 .and_then(|source| {
                     let content = source.trim_end_matches(hangs_at_flutter_line_end);
-                    source[content.len()..].chars().any(is_breakable_unicode_separator)
+                    source[content.len()..]
+                        .chars()
+                        .any(is_breakable_unicode_separator)
                         .then_some(range.start + content.len())
                 });
             // Inline boxes in visual order. Cluster advances skip them, so
@@ -2420,8 +2459,11 @@ impl TextEngine {
                 range
             };
             let mut precise_advance: f64 = precise_end.map_or(0., |end| {
-                line_boxes.iter().filter(|placed| placed.index < end)
-                    .map(|placed| f64::from(placed.rect.size.width)).sum()
+                line_boxes
+                    .iter()
+                    .filter(|placed| placed.index < end)
+                    .map(|placed| f64::from(placed.rect.size.width))
+                    .sum()
             });
             let mut next_box = 0;
             let mut runs: Vec<Arc<GlyphRun>> = Vec::new();
@@ -2776,7 +2818,10 @@ fn effective_word_spacing(style: &TextStyle) -> f32 {
 }
 
 fn shaping_language(style: &TextStyle) -> Option<parley::style::Language> {
-    style.locale.as_deref().and_then(|locale| locale.parse().ok())
+    style
+        .locale
+        .as_deref()
+        .and_then(|locale| locale.parse().ok())
 }
 
 /// The shaping properties of one style, applied to the whole paragraph or to
@@ -2835,14 +2880,11 @@ fn clip_runs(runs: &[StyledTextRun], end: usize, new_len: usize) -> Vec<StyledTe
 /// Per-range colors of a styled paragraph, or none when every run shares one
 /// color (the paint color then covers the whole paragraph).
 fn color_runs(runs: &[StyledTextRun]) -> Arc<[TextColorRun]> {
-    if runs
-        .windows(2)
-        .all(|pair| {
-            pair[0].style.effective_foreground_color() == pair[1].style.effective_foreground_color()
-                && pair[0].style.effective_foreground_blend()
-                    == pair[1].style.effective_foreground_blend()
-        })
-    {
+    if runs.windows(2).all(|pair| {
+        pair[0].style.effective_foreground_color() == pair[1].style.effective_foreground_color()
+            && pair[0].style.effective_foreground_blend()
+                == pair[1].style.effective_foreground_blend()
+    }) {
         return Arc::new([]);
     }
     runs.iter()
@@ -2867,7 +2909,9 @@ fn text_backgrounds(
     if if plain {
         style.effective_background_color().is_none()
     } else {
-        spans.iter().all(|span| span.style.effective_background_color().is_none())
+        spans
+            .iter()
+            .all(|span| span.style.effective_background_color().is_none())
     } {
         return None;
     }
@@ -2918,7 +2962,10 @@ fn text_backgrounds(
                 if x0 < x1 && y0 < y1 {
                     backgrounds.push(TextBackgroundRect {
                         line: line_index,
-                        rect: Rect::from_origin_size(Offset::new(x0, y0), Size::new(x1 - x0, y1 - y0)),
+                        rect: Rect::from_origin_size(
+                            Offset::new(x0, y0),
+                            Size::new(x1 - x0, y1 - y0),
+                        ),
                         color_override,
                     });
                 }
@@ -2928,7 +2975,10 @@ fn text_backgrounds(
             } else {
                 let range = run.text_range();
                 let first = spans.partition_point(|span| span.range.end <= range.start);
-                for span in spans[first..].iter().take_while(|span| span.range.start < range.end) {
+                for span in spans[first..]
+                    .iter()
+                    .take_while(|span| span.range.start < range.end)
+                {
                     let Some(paint) = span.style.effective_background_color() else {
                         continue;
                     };
@@ -3101,7 +3151,9 @@ fn clipped_layout(mut layout: TextLayout, limit: usize) -> TextLayout {
     let height = lines.last().map_or(0., |line| line.top + line.height);
     layout.metrics.size = Size::new(width, height);
     layout.metrics.baseline = lines.first().map_or(0.0, |line| line.baseline);
-    layout.retained_source_end = lines.last().map_or(0, |line| line.end.min(layout.retained_source_end));
+    layout.retained_source_end = lines
+        .last()
+        .map_or(0, |line| line.end.min(layout.retained_source_end));
     if let Some(metrics) = &mut layout.strut_content_metrics
         && metrics.len() > lines.len()
     {
@@ -3150,7 +3202,11 @@ fn fitting_source_end(line: &TextLine, max_width: f32) -> usize {
         }
         end
     }
-    if line.clusters.windows(2).all(|pair| pair[0].start <= pair[1].start) {
+    if line
+        .clusters
+        .windows(2)
+        .all(|pair| pair[0].start <= pair[1].start)
+    {
         return fit(line.clusters.iter(), line.start, max_width);
     }
     let mut logical = line.clusters.iter().collect::<Vec<_>>();
@@ -3251,7 +3307,8 @@ fn fit_bottom_aligned_placeholder_lines(
             let PositionedLayoutItem::InlineBox(item) = item else {
                 continue;
             };
-            if !placeholders.get(item.id as usize)
+            if !placeholders
+                .get(item.id as usize)
                 .is_some_and(|source| source.alignment == WidgetSpanAlignment::TextBottom)
             {
                 break;

@@ -326,10 +326,23 @@ fn list_declares_always_scrollable_only_for_primary_default_cases() {
     assert_eq!(list().primary(true).configured_physics(), always);
     assert_eq!(list().primary(false).configured_physics(), None);
     assert_eq!(list().configured_physics(), always);
-    assert_eq!(list().scroll_direction(Axis::Horizontal).configured_physics(), None);
-    assert_eq!(list().controller(ScrollController::new()).configured_physics(), None);
     assert_eq!(
-        list().primary(true).physics(ScrollPhysics::default()).configured_physics(),
+        list()
+            .scroll_direction(Axis::Horizontal)
+            .configured_physics(),
+        None
+    );
+    assert_eq!(
+        list()
+            .controller(ScrollController::new())
+            .configured_physics(),
+        None
+    );
+    assert_eq!(
+        list()
+            .primary(true)
+            .physics(ScrollPhysics::default())
+            .configured_physics(),
         Some(ScrollPhysics::default()),
     );
 }

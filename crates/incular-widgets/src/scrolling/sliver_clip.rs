@@ -60,10 +60,12 @@ pub(super) fn sliver_clip_shape(
             let inside = if overlap == ClipOverlapBehavior::PreserveShape {
                 match constraints.axis {
                     Axis::Horizontal => {
-                        main - r.top_left.x.max(r.bottom_left.x) - r.top_right.x.max(r.bottom_right.x)
+                        main - r.top_left.x.max(r.bottom_left.x)
+                            - r.top_right.x.max(r.bottom_right.x)
                     }
                     Axis::Vertical => {
-                        main - r.top_left.y.max(r.top_right.y) - r.bottom_left.y.max(r.bottom_right.y)
+                        main - r.top_left.y.max(r.top_right.y)
+                            - r.bottom_left.y.max(r.bottom_right.y)
                     }
                 }
             } else {
@@ -129,11 +131,12 @@ pub(crate) fn shape_contains(shape: &SliverClipShape, point: Offset) -> bool {
     }
     match shape {
         SliverClipShape::Rect(_) => true,
-        SliverClipShape::RRect(rrect) if rrect.radii.has_elliptical_corners() => rrect.contains(point),
-        SliverClipShape::RRect(rrect) => incular_rendering::RRect::new(
-            rrect.rect,
-            rrect.radii.to_corner_radii(),
-        ).contains(point),
+        SliverClipShape::RRect(rrect) if rrect.radii.has_elliptical_corners() => {
+            rrect.contains(point)
+        }
+        SliverClipShape::RRect(rrect) => {
+            incular_rendering::RRect::new(rrect.rect, rrect.radii.to_corner_radii()).contains(point)
+        }
     }
 }
 
@@ -339,9 +342,9 @@ impl ClipShapeResolver {
         let explicit = clipper.map(|clipper| clipper.clip(self.bounds.size()));
         let shape = match (explicit, self.radii) {
             (Some(ClipShape::Rect(rect)), None) => SliverClipShape::Rect(rect),
-            (Some(ClipShape::RRect(rrect)), Some(_)) => SliverClipShape::RRect(
-                EllipticalRoundedRect::new(rrect.rect, rrect.radii.into()),
-            ),
+            (Some(ClipShape::RRect(rrect)), Some(_)) => {
+                SliverClipShape::RRect(EllipticalRoundedRect::new(rrect.rect, rrect.radii.into()))
+            }
             (_, None) => SliverClipShape::Rect(local_rect),
             (_, Some(radii)) => SliverClipShape::RRect(
                 radii
@@ -635,7 +638,10 @@ impl RenderSliver for ClipRenderSliver {
                 live: live.clone(),
                 translation,
             };
-            child.widget = child.widget.clone().with_sliver_layer(super::sliver_layer::SliverLayerPlacement::Clip(placement));
+            child.widget = child
+                .widget
+                .clone()
+                .with_sliver_layer(super::sliver_layer::SliverLayerPlacement::Clip(placement));
         }
         layout
     }
@@ -671,7 +677,9 @@ impl RenderSliver for ClipRenderSliver {
         source: super::SliverKeepAliveSource,
         keep: bool,
     ) -> bool {
-        self.inner.get_mut().update_child_retention(child, tile, source, keep)
+        self.inner
+            .get_mut()
+            .update_child_retention(child, tile, source, keep)
     }
 
     fn reveal_child(

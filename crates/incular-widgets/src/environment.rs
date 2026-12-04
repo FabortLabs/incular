@@ -138,7 +138,9 @@ impl MediaQuery {
     /// Panics if no MediaQuery is present; an unreported value returns None.
     #[must_use]
     pub fn display_corner_radii_of(context: &BuildContext<'_>) -> Option<DisplayCornerRadii> {
-        context.media_query_display_corner_radii().expect("No MediaQuery widget ancestor found")
+        context
+            .media_query_display_corner_radii()
+            .expect("No MediaQuery widget ancestor found")
     }
 
     /// The nearest MediaQuery's corner radii, or None without a value or scope.
@@ -215,12 +217,15 @@ impl MediaQuery {
             data.line_height_scale_factor_override = platform
                 .line_height_scale_factor_override
                 .or(data.line_height_scale_factor_override);
-            data.letter_spacing_override =
-                platform.letter_spacing_override.or(data.letter_spacing_override);
-            data.word_spacing_override =
-                platform.word_spacing_override.or(data.word_spacing_override);
-            data.paragraph_spacing_override =
-                platform.paragraph_spacing_override.or(data.paragraph_spacing_override);
+            data.letter_spacing_override = platform
+                .letter_spacing_override
+                .or(data.letter_spacing_override);
+            data.word_spacing_override = platform
+                .word_spacing_override
+                .or(data.word_spacing_override);
+            data.paragraph_spacing_override = platform
+                .paragraph_spacing_override
+                .or(data.paragraph_spacing_override);
         }
         data
     }
@@ -331,30 +336,97 @@ impl MediaQuery {
         Self::maybe_reduce_motion_of(context).expect("No MediaQuery widget ancestor found")
     }
 
-    media_field!(padding_of, maybe_padding_of, incular_config::EdgeInsets, safe_insets);
-    media_field!(view_padding_of, maybe_view_padding_of, incular_config::EdgeInsets, view_padding);
-    media_field!(view_insets_of, maybe_view_insets_of, incular_config::EdgeInsets, view_insets);
-    media_field!(system_gesture_insets_of, maybe_system_gesture_insets_of, incular_config::EdgeInsets, system_gesture_insets);
-    media_field!(always_use_24_hour_format_of, maybe_always_use_24_hour_format_of, bool, always_use_24_hour_format);
-    media_field!(accessible_navigation_of, maybe_accessible_navigation_of, bool, accessible_navigation);
-    media_field!(invert_colors_of, maybe_invert_colors_of, bool, invert_colors);
-    media_field!(high_contrast_of, maybe_high_contrast_of, bool, high_contrast, false);
-    media_field!(on_off_switch_labels_of, maybe_on_off_switch_labels_of, bool, on_off_switch_labels, false);
-    media_field!(supports_announce_of, maybe_supports_announce_of, bool, supports_announce, false);
+    media_field!(
+        padding_of,
+        maybe_padding_of,
+        incular_config::EdgeInsets,
+        safe_insets
+    );
+    media_field!(
+        view_padding_of,
+        maybe_view_padding_of,
+        incular_config::EdgeInsets,
+        view_padding
+    );
+    media_field!(
+        view_insets_of,
+        maybe_view_insets_of,
+        incular_config::EdgeInsets,
+        view_insets
+    );
+    media_field!(
+        system_gesture_insets_of,
+        maybe_system_gesture_insets_of,
+        incular_config::EdgeInsets,
+        system_gesture_insets
+    );
+    media_field!(
+        always_use_24_hour_format_of,
+        maybe_always_use_24_hour_format_of,
+        bool,
+        always_use_24_hour_format
+    );
+    media_field!(
+        accessible_navigation_of,
+        maybe_accessible_navigation_of,
+        bool,
+        accessible_navigation
+    );
+    media_field!(
+        invert_colors_of,
+        maybe_invert_colors_of,
+        bool,
+        invert_colors
+    );
+    media_field!(
+        high_contrast_of,
+        maybe_high_contrast_of,
+        bool,
+        high_contrast,
+        false
+    );
+    media_field!(
+        on_off_switch_labels_of,
+        maybe_on_off_switch_labels_of,
+        bool,
+        on_off_switch_labels,
+        false
+    );
+    media_field!(
+        supports_announce_of,
+        maybe_supports_announce_of,
+        bool,
+        supports_announce,
+        false
+    );
     media_field!(bold_text_of, maybe_bold_text_of, bool, bold_text, false);
-    media_field!(navigation_mode_of, maybe_navigation_mode_of, incular_config::NavigationMode, navigation_mode);
-    media_field!(display_features_of, maybe_display_features_of, Vec<incular_config::DisplayFeature>, display_features);
+    media_field!(
+        navigation_mode_of,
+        maybe_navigation_mode_of,
+        incular_config::NavigationMode,
+        navigation_mode
+    );
+    media_field!(
+        display_features_of,
+        maybe_display_features_of,
+        Vec<incular_config::DisplayFeature>,
+        display_features
+    );
 
     /// Nearest MediaQuery's device gesture configuration. Panics without a scope.
     #[must_use]
     #[track_caller]
-    pub fn gesture_settings_of(context: &BuildContext<'_>) -> incular_config::DeviceGestureSettings {
+    pub fn gesture_settings_of(
+        context: &BuildContext<'_>,
+    ) -> incular_config::DeviceGestureSettings {
         Self::maybe_gesture_settings_of(context).expect("No MediaQuery widget ancestor found")
     }
 
     /// Subscribes only to the nearest MediaQuery's gesture configuration.
     #[must_use]
-    pub fn maybe_gesture_settings_of(context: &BuildContext<'_>) -> Option<incular_config::DeviceGestureSettings> {
+    pub fn maybe_gesture_settings_of(
+        context: &BuildContext<'_>,
+    ) -> Option<incular_config::DeviceGestureSettings> {
         context.media_query_gesture_settings()
     }
 
@@ -366,7 +438,9 @@ impl MediaQuery {
 
     /// Subscribes only to the nearest MediaQuery's brightness, if present.
     #[must_use]
-    pub fn maybe_platform_brightness_of(context: &BuildContext<'_>) -> Option<incular_config::Brightness> {
+    pub fn maybe_platform_brightness_of(
+        context: &BuildContext<'_>,
+    ) -> Option<incular_config::Brightness> {
         context.media_query_platform_brightness()
     }
 
@@ -661,7 +735,6 @@ impl DefaultSelectionStyle {
     /// The neutral default used by Text if no inherited color was supplied.
     pub const DEFAULT_COLOR: Color = Color::from_argb32(0x8080_8080);
 
-
     #[must_use]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
@@ -704,7 +777,9 @@ impl DefaultSelectionStyle {
     pub fn merge(self) -> Widget {
         Builder::new(move |context| {
             let mut style = self.clone();
-            let parent = context.depend_on::<DefaultSelectionData>().unwrap_or_default();
+            let parent = context
+                .depend_on::<DefaultSelectionData>()
+                .unwrap_or_default();
             style.cursor_color = style.cursor_color.or(parent.cursor_color);
             style.selection_color = style.selection_color.or(parent.selection_color);
             style.handle_color = style.handle_color.or(parent.handle_color);
@@ -1055,7 +1130,9 @@ impl ScrollConfiguration {
     /// no ancestor supplied one. A build that reads this value tracks it.
     #[must_use]
     pub fn of(context: &BuildContext<'_>) -> crate::ScrollBehavior {
-        context.depend_on::<crate::ScrollBehavior>().unwrap_or_default()
+        context
+            .depend_on::<crate::ScrollBehavior>()
+            .unwrap_or_default()
     }
 
     /// Shorthand for a behavior whose physics override the platform's.
@@ -1148,7 +1225,9 @@ impl PrimaryScrollController {
     #[must_use]
     pub fn should_inherit(context: &BuildContext<'_>, axis: Axis) -> bool {
         let platform = ScrollConfiguration::of(context).get_platform();
-        context.find::<PrimaryScrollScope>().is_some_and(|scope| scope.accepts(platform, axis))
+        context
+            .find::<PrimaryScrollScope>()
+            .is_some_and(|scope| scope.accepts(platform, axis))
     }
 }
 
@@ -1167,7 +1246,11 @@ impl From<PrimaryScrollController> for Widget {
 }
 
 fn default_primary_scroll_platforms() -> Rc<[TargetPlatform]> {
-    Rc::from([TargetPlatform::Android, TargetPlatform::Ios, TargetPlatform::Fuchsia])
+    Rc::from([
+        TargetPlatform::Android,
+        TargetPlatform::Ios,
+        TargetPlatform::Fuchsia,
+    ])
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1189,7 +1272,10 @@ impl PrimaryScrollScope {
     /// Resolved for a viewport lease; public scope lookup still returns the
     /// original shared controller during a cross-fade.
     pub(crate) fn position_controller(&self) -> Option<&ScrollController> {
-        self.outgoing.as_ref().map(|motion| &motion.local).or(self.controller.as_ref())
+        self.outgoing
+            .as_ref()
+            .map(|motion| &motion.local)
+            .or(self.controller.as_ref())
     }
 
     pub(crate) fn accepts(&self, platform: TargetPlatform, axis: Axis) -> bool {
@@ -1206,7 +1292,10 @@ pub struct TickerModeData {
 
 impl TickerModeData {
     /// The values outside any TickerMode scope.
-    pub const FALLBACK: Self = Self { enabled: true, force_frames: false };
+    pub const FALLBACK: Self = Self {
+        enabled: true,
+        force_frames: false,
+    };
 }
 
 impl Default for TickerModeData {
@@ -1230,7 +1319,10 @@ impl TickerModeValuesNotifier {
         &self,
         listener: impl Fn() + 'static,
     ) -> incular_core::reactivity::Subscription {
-        self.0.values.get_or_init(Default::default).subscribe((), listener)
+        self.0
+            .values
+            .get_or_init(Default::default)
+            .subscribe((), listener)
     }
 }
 
@@ -1249,7 +1341,10 @@ impl TickerModeEnabledNotifier {
         &self,
         listener: impl Fn() + 'static,
     ) -> incular_core::reactivity::Subscription {
-        self.0.enabled.get_or_init(Default::default).subscribe((), listener)
+        self.0
+            .enabled
+            .get_or_init(Default::default)
+            .subscribe((), listener)
     }
 }
 
@@ -1287,10 +1382,14 @@ impl TickerModeNotifications {
             }
             let current = state.current.get();
             let previous = state.delivered.replace(current);
-            if previous != current && let Some(values) = state.values.get() {
+            if previous != current
+                && let Some(values) = state.values.get()
+            {
                 values.notify();
             }
-            if previous.enabled != current.enabled && let Some(enabled) = state.enabled.get() {
+            if previous.enabled != current.enabled
+                && let Some(enabled) = state.enabled.get()
+            {
                 enabled.notify();
             }
         });
@@ -1328,7 +1427,11 @@ pub struct TickerMode {
 impl TickerMode {
     #[must_use]
     pub fn new(enabled: bool, child: impl Into<Widget>) -> Self {
-        Self { enabled, force_frames: false, child: child.into() }
+        Self {
+            enabled,
+            force_frames: false,
+            child: child.into(),
+        }
     }
 
     /// Starts with the enclosing policy; optionally add a local constraint
@@ -1384,9 +1487,9 @@ impl TickerMode {
     }
 
     fn notifications(context: &BuildContext<'_>) -> Rc<TickerModeNotifications> {
-        context.find::<Rc<TickerModeNotifications>>().unwrap_or_else(|| {
-            FALLBACK_TICKER_NOTIFICATIONS.with(Rc::clone)
-        })
+        context
+            .find::<Rc<TickerModeNotifications>>()
+            .unwrap_or_else(|| FALLBACK_TICKER_NOTIFICATIONS.with(Rc::clone))
     }
 
     /// Gets the nearest mounted policy without subscribing this build.
@@ -1411,13 +1514,19 @@ pub(crate) struct TickerModeScope {
 
 impl TickerModeScope {
     pub(crate) const fn visibility(enabled: bool) -> Self {
-        Self { enabled, force_frames: false }
+        Self {
+            enabled,
+            force_frames: false,
+        }
     }
 }
 
 impl From<TickerMode> for Widget {
     fn from(value: TickerMode) -> Self {
-        let local = TickerModeScope { enabled: value.enabled, force_frames: value.force_frames };
+        let local = TickerModeScope {
+            enabled: value.enabled,
+            force_frames: value.force_frames,
+        };
         Widget::mount_scoped_builder(
             |_| MountedTickerMode(Rc::default()),
             move |mounted, context| {

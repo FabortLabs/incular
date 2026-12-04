@@ -64,11 +64,7 @@ pub trait GestureRecognizer: Any {
 
     /// Delivers raw timer work without manufacturing a movement event.
     #[doc(hidden)]
-    fn poll_raw(
-        &mut self,
-        _pointer: u64,
-        _now: incular_core::time::Instant,
-    ) -> GestureDecision {
+    fn poll_raw(&mut self, _pointer: u64, _now: incular_core::time::Instant) -> GestureDecision {
         GestureDecision::Pending
     }
 

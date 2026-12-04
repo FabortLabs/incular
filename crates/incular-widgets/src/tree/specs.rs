@@ -257,7 +257,8 @@ pub(super) struct SemanticBoundsInsets(pub(super) Rc<incular_core::ValueNotifier
 
 impl std::fmt::Debug for SemanticBoundsInsets {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SemanticBoundsInsets").finish_non_exhaustive()
+        f.debug_struct("SemanticBoundsInsets")
+            .finish_non_exhaustive()
     }
 }
 
@@ -286,11 +287,13 @@ impl PartialEq for OwnedFocusCreation {
 pub(crate) struct SemanticProperties {
     pub(super) label: Option<String>,
     /// Pronunciation for an implicit text label, not its explicit replacement.
-    pub(super) implicit_text_attributes: Option<std::sync::Arc<incular_semantics::SemanticTextAttributes>>,
+    pub(super) implicit_text_attributes:
+        Option<std::sync::Arc<incular_semantics::SemanticTextAttributes>>,
     /// Unnamed inline slots merge into the owner in source order. Named
     /// fragments instead publish their own stable accessibility nodes.
     pub(super) merge_inline_paragraph: bool,
-    pub(super) paragraph_parts: Option<std::sync::Arc<[super::semantics::paragraph::ParagraphSemanticPart]>>,
+    pub(super) paragraph_parts:
+        Option<std::sync::Arc<[super::semantics::paragraph::ParagraphSemanticPart]>>,
     pub(super) description: Option<String>,
     pub(super) hidden: bool,
     /// Boxed: it is several hundred bytes and most widgets that carry
@@ -349,7 +352,8 @@ pub(crate) struct SemanticProperties {
     pub(super) preserves_semantic_child_order: bool,
     // Private sliver parent data, transferred to the retained render
     // before comparing the declarative child. Never part of its identity.
-    pub(super) sliver_layer_placements: Option<Rc<[crate::scrolling::sliver_layer::SliverLayerPlacement]>>,
+    pub(super) sliver_layer_placements:
+        Option<Rc<[crate::scrolling::sliver_layer::SliverLayerPlacement]>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -678,9 +682,9 @@ impl TextFieldSpec {
         cfg!(target_arch = "wasm32")
             || target != incular_config::TargetPlatform::Ios
             || !self.traits.autofill_hints.as_ref().is_some_and(|hints| {
-                hints.iter().any(|hint| {
-                    matches!(hint.as_str(), "username" | "password" | "newPassword")
-                })
+                hints
+                    .iter()
+                    .any(|hint| matches!(hint.as_str(), "username" | "password" | "newPassword"))
             })
     }
 
@@ -785,11 +789,18 @@ impl DecorationHitGeometry {
     ) -> bool {
         match self {
             Self::Bounds => {
-                position.x >= 0. && position.x < size.width
-                    && position.y >= 0. && position.y < size.height
+                position.x >= 0.
+                    && position.x < size.width
+                    && position.y >= 0.
+                    && position.y < size.height
             }
-            Self::Box { decoration, .. } if decoration.directional_border_radius.is_some() => decoration
-                .hit_test_for_direction(size, position, direction().unwrap_or(TextDirection::Ltr)),
+            Self::Box { decoration, .. } if decoration.directional_border_radius.is_some() => {
+                decoration.hit_test_for_direction(
+                    size,
+                    position,
+                    direction().unwrap_or(TextDirection::Ltr),
+                )
+            }
             Self::Box { decoration, .. } => decoration.hit_test(size, position),
             Self::Shape { border, .. } => border.hit_test(
                 Rect::from_origin_size(Offset::ZERO, size),
@@ -805,12 +816,24 @@ impl PartialEq for DecorationHitGeometry {
         match (self, other) {
             (Self::Bounds, Self::Bounds) => true,
             (
-                Self::Box { decoration: a, is_container_background: container_a },
-                Self::Box { decoration: b, is_container_background: container_b },
+                Self::Box {
+                    decoration: a,
+                    is_container_background: container_a,
+                },
+                Self::Box {
+                    decoration: b,
+                    is_container_background: container_b,
+                },
             ) => a == b && container_a == container_b,
             (
-                Self::Shape { border: a, needs_direction: direction_a },
-                Self::Shape { border: b, needs_direction: direction_b },
+                Self::Shape {
+                    border: a,
+                    needs_direction: direction_a,
+                },
+                Self::Shape {
+                    border: b,
+                    needs_direction: direction_b,
+                },
             ) => Rc::ptr_eq(a, b) && direction_a == direction_b,
             _ => false,
         }
@@ -1235,9 +1258,8 @@ pub(crate) enum WidgetKind {
         style: RawScrollbarStyle,
         cursor: Option<crate::advanced_scrolling::ScrollbarCursor>,
         shape: Option<crate::advanced_scrolling::raw_scrollbar::ScrollbarThumbShape>,
-        notification_snapshot: Option<
-            crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot,
-        >,
+        notification_snapshot:
+            Option<crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot>,
         child: Widget,
     },
     ListWheelScrollView {

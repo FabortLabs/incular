@@ -495,6 +495,10 @@ fn a_tight_flex_child_requires_bounded_height_in_a_column() {
     .unwrap();
     assert!(matches!(
         tree.layout(Constraints::new(0., 100., 0., f32::INFINITY)),
-        Err(TreeError::UnboundedFlex { dimension: "height", child_index: 0, .. })
+        Err(TreeError::UnboundedFlex {
+            dimension: "height",
+            child_index: 0,
+            ..
+        })
     ));
 }

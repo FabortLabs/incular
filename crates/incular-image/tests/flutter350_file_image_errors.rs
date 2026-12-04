@@ -408,7 +408,10 @@ fn hosted_direct_file_decoder_is_bypassed_for_an_empty_file() {
     complete_next_file_job(&queue);
 
     let expected = ImageError::EmptyFile { path: path.clone() };
-    assert_eq!(reported.borrow().as_slice(), std::slice::from_ref(&expected));
+    assert_eq!(
+        reported.borrow().as_slice(),
+        std::slice::from_ref(&expected)
+    );
     assert_eq!(empty.state(), ImageLoadState::Failed(expected));
     assert_eq!(calls.load(Ordering::Relaxed), 0);
 
@@ -433,7 +436,10 @@ fn hosted_direct_file_decoder_is_bypassed_for_an_empty_file() {
     let ImageLoadState::Ready(ordinary) = ordinary.state() else {
         panic!("the ordinary provider should decode independently");
     };
-    assert_eq!((ordinary.decoded().width(), ordinary.decoded().height()), (8, 8));
+    assert_eq!(
+        (ordinary.decoded().width(), ordinary.decoded().height()),
+        (8, 8)
+    );
     assert_eq!(ordinary.source(), &ImageSource::FileSystem(path));
 }
 

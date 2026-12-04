@@ -122,10 +122,13 @@ mod dom {
     impl Drop for BrowserMenuDefaultGate {
         fn drop(&mut self) {
             let _ = self.canvas.remove_event_listener_with_callback_and_bool(
-                "contextmenu", self.enter.as_ref().unchecked_ref(), true,
+                "contextmenu",
+                self.enter.as_ref().unchecked_ref(),
+                true,
             );
             let _ = self.canvas.remove_event_listener_with_callback(
-                "contextmenu", self.leave.as_ref().unchecked_ref(),
+                "contextmenu",
+                self.leave.as_ref().unchecked_ref(),
             );
             (self.restore)();
         }
@@ -134,7 +137,11 @@ mod dom {
     impl DomBrowserSelection {
         #[must_use]
         pub fn new(canvas: Element) -> Self {
-            Self { canvas, node: Rc::new(RefCell::new(None)), gate: None }
+            Self {
+                canvas,
+                node: Rc::new(RefCell::new(None)),
+                gate: None,
+            }
         }
 
         /// Lets a host with an all-events default-prevention switch keep its
@@ -164,24 +171,31 @@ mod dom {
                     if event.default_prevented()
                         || canvas.has_attribute(DISABLED)
                         || !canvas.has_attribute(PROJECTED)
-                        || !projected.borrow().as_ref().is_some_and(|node| {
-                            owned_selection(node).is_some()
-                        })
+                        || !projected
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|node| owned_selection(node).is_some())
                         || previous.get().is_some()
                     {
                         return;
                     }
                     let Some(window) = canvas.owner_document().and_then(|doc| doc.default_view())
-                    else { return; };
+                    else {
+                        return;
+                    };
                     previous.set(Some(prevents_default()));
                     set(false);
                     // Normally the late bubble listener restores immediately.
                     // A stopped propagation still restores after this event.
                     let cleanup = Rc::clone(&restore);
                     let later = Closure::once_into_js(move || cleanup());
-                    if window.set_timeout_with_callback_and_timeout_and_arguments_0(
-                        later.unchecked_ref(), 0,
-                    ).is_err() {
+                    if window
+                        .set_timeout_with_callback_and_timeout_and_arguments_0(
+                            later.unchecked_ref(),
+                            0,
+                        )
+                        .is_err()
+                    {
                         restore();
                     }
                 }
@@ -190,20 +204,34 @@ mod dom {
                 let restore = Rc::clone(&restore);
                 move |_| restore()
             });
-            self.canvas.add_event_listener_with_callback_and_bool(
-                "contextmenu", enter.as_ref().unchecked_ref(), true,
-            ).map_err(DomContextMenuError::Dom)?;
+            self.canvas
+                .add_event_listener_with_callback_and_bool(
+                    "contextmenu",
+                    enter.as_ref().unchecked_ref(),
+                    true,
+                )
+                .map_err(DomContextMenuError::Dom)?;
             let gate = BrowserMenuDefaultGate {
-                canvas: self.canvas.clone(), enter, leave, restore,
+                canvas: self.canvas.clone(),
+                enter,
+                leave,
+                restore,
             };
-            self.canvas.add_event_listener_with_callback(
-                "contextmenu", gate.leave.as_ref().unchecked_ref(),
-            ).map_err(DomContextMenuError::Dom)?;
+            self.canvas
+                .add_event_listener_with_callback(
+                    "contextmenu",
+                    gate.leave.as_ref().unchecked_ref(),
+                )
+                .map_err(DomContextMenuError::Dom)?;
             self.gate = Some(gate);
             Ok(())
         }
 
-        fn dom_select(&mut self, text: &str, position: incular_core::Offset) -> Result<(), JsValue> {
+        fn dom_select(
+            &mut self,
+            text: &str,
+            position: incular_core::Offset,
+        ) -> Result<(), JsValue> {
             let document = self.canvas.owner_document().ok_or(JsValue::NULL)?;
             let window = document.default_view().ok_or(JsValue::NULL)?;
             let selection = window.get_selection()?.ok_or(JsValue::NULL)?;
@@ -219,8 +247,16 @@ mod dom {
                 node
             };
             let rect = self.canvas.get_bounding_client_rect();
-            let x = if position.x.is_finite() { f64::from(position.x) } else { 0. };
-            let y = if position.y.is_finite() { f64::from(position.y) } else { 0. };
+            let x = if position.x.is_finite() {
+                f64::from(position.x)
+            } else {
+                0.
+            };
+            let y = if position.y.is_finite() {
+                f64::from(position.y)
+            } else {
+                0.
+            };
             node.set_attribute("style", &format!(concat!(
                 "position:fixed;top:{}px;left:{}px;opacity:0;color:transparent;user-select:text;",
                 "-webkit-user-select:text;pointer-events:none;white-space:pre-wrap;z-index:-1;",
@@ -247,7 +283,9 @@ mod dom {
 
         fn clear(&mut self) {
             let _ = self.canvas.remove_attribute(PROJECTED);
-            let Some(node) = self.node.borrow_mut().take() else { return; };
+            let Some(node) = self.node.borrow_mut().take() else {
+                return;
+            };
             if let Some(selection) = owned_selection(&node) {
                 let _ = selection.remove_all_ranges();
             }
@@ -256,9 +294,14 @@ mod dom {
     }
 
     fn owned_selection(node: &Element) -> Option<Selection> {
-        let selection = node.owner_document()?.default_view()?.get_selection().ok()??;
+        let selection = node
+            .owner_document()?
+            .default_view()?
+            .get_selection()
+            .ok()??;
         (node.contains(selection.anchor_node().as_ref())
-            && node.contains(selection.focus_node().as_ref())).then_some(selection)
+            && node.contains(selection.focus_node().as_ref()))
+        .then_some(selection)
     }
 
     impl Drop for DomBrowserSelection {
@@ -308,9 +351,13 @@ mod dom {
             }
             if let Some(canvas) = self.element.dyn_ref::<Element>() {
                 if enabled {
-                    canvas.remove_attribute(DISABLED).map_err(DomContextMenuError::Dom)?;
+                    canvas
+                        .remove_attribute(DISABLED)
+                        .map_err(DomContextMenuError::Dom)?;
                 } else {
-                    canvas.set_attribute(DISABLED, "").map_err(DomContextMenuError::Dom)?;
+                    canvas
+                        .set_attribute(DISABLED, "")
+                        .map_err(DomContextMenuError::Dom)?;
                 }
             }
             Ok(())

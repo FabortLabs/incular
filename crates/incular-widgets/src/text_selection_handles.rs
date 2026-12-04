@@ -10,8 +10,8 @@
 //! [`EditableText`]: crate::EditableText
 
 use crate::{
-    BuildContext, Opacity, OpacityController, OverlayPortal, Positioned, SelectionHandleType, SizedBox, Stack, StackFit,
-    TransientRole, Widget, tree::RetainedState,
+    BuildContext, Opacity, OpacityController, OverlayPortal, Positioned, SelectionHandleType,
+    SizedBox, Stack, StackFit, TransientRole, Widget, tree::RetainedState,
 };
 use incular_config::{Clip, TextDirection};
 use incular_core::{Offset, Rect, Size, time::Instant};
@@ -152,7 +152,9 @@ impl TextSelectionHandles {
     #[must_use]
     pub fn endpoint(&self, endpoint: TextSelectionHandleEndpoint) -> Option<TextSelectionHandle> {
         match endpoint {
-            TextSelectionHandleEndpoint::Collapsed | TextSelectionHandleEndpoint::Start => Some(self.start),
+            TextSelectionHandleEndpoint::Collapsed | TextSelectionHandleEndpoint::Start => {
+                Some(self.start)
+            }
             TextSelectionHandleEndpoint::End => self.end,
         }
     }
@@ -171,11 +173,12 @@ impl TextSelectionHandles {
 
     fn hit_test_endpoint(&self, point: Offset) -> Option<TextSelectionHandleEndpoint> {
         use TextSelectionHandleEndpoint::{Collapsed, End, Start};
-        let start_endpoint = if self.end.is_none() && self.start.handle_type == SelectionHandleType::Collapsed {
-            Collapsed
-        } else {
-            Start
-        };
+        let start_endpoint =
+            if self.end.is_none() && self.start.handle_type == SelectionHandleType::Collapsed {
+                Collapsed
+            } else {
+                Start
+            };
         let start = self
             .start
             .interactive_rect()
@@ -277,7 +280,10 @@ impl RetainedState for TextSelectionHandlesState {
 }
 
 impl TextSelectionHandlesState {
-    pub(crate) fn new(revision: Rc<Cell<u64>>, collapsed_layout: TextSelectionHandleLayout) -> Self {
+    pub(crate) fn new(
+        revision: Rc<Cell<u64>>,
+        collapsed_layout: TextSelectionHandleLayout,
+    ) -> Self {
         Self {
             handles: RefCell::new(None),
             collapsed_layout: Cell::new(collapsed_layout),
@@ -286,7 +292,8 @@ impl TextSelectionHandlesState {
             revision: RefCell::new(revision),
             #[cfg(debug_assertions)]
             _allocation: incular_core::memory::allocations::ObjectLifetime::new_if_observed(
-                "widgets", "TextSelectionOverlay",
+                "widgets",
+                "TextSelectionOverlay",
             ),
         }
     }
@@ -313,7 +320,10 @@ impl TextSelectionHandlesState {
         let handles = self.handles()?;
         let fades = self.individual_fades.borrow();
         let (start, end) = fades.as_ref()?;
-        Some((start.controller.opacity(), handles.end.map(|_| end.controller.opacity())))
+        Some((
+            start.controller.opacity(),
+            handles.end.map(|_| end.controller.opacity()),
+        ))
     }
 
     /// Applies the render viewport's clamped positions and visibility to
@@ -326,7 +336,9 @@ impl TextSelectionHandlesState {
     ) -> bool {
         let changed = self.update(viewport.handles);
         let fades = self.individual_fades.borrow();
-        let Some((start, end)) = fades.as_ref() else { return changed };
+        let Some((start, end)) = fades.as_ref() else {
+            return changed;
+        };
         let start_live = start.update(viewport.start_in_viewport, now);
         let end_live = if viewport.handles.end.is_some() {
             end.update(viewport.end_in_viewport, now)
@@ -344,9 +356,11 @@ impl TextSelectionHandlesState {
     pub(crate) fn configure_magnifier(&self, enabled: bool) {
         let mut magnifier = self.magnifier.borrow_mut();
         if enabled {
-            magnifier.get_or_insert_with(|| Rc::new(
-                crate::magnifier::TextMagnifierState::new(self.revision.borrow().clone())
-            ));
+            magnifier.get_or_insert_with(|| {
+                Rc::new(crate::magnifier::TextMagnifierState::new(
+                    self.revision.borrow().clone(),
+                ))
+            });
         } else {
             let _ = magnifier.take();
         }
@@ -356,11 +370,17 @@ impl TextSelectionHandlesState {
     /// instead have a caller-supplied knob smaller than its hit region.
     #[doc(hidden)]
     pub fn knob_contains(&self, endpoint: TextSelectionHandleEndpoint, point: Offset) -> bool {
-        let Some(handle) = self.handles().and_then(|handles| handles.endpoint(endpoint)) else {
+        let Some(handle) = self
+            .handles()
+            .and_then(|handles| handles.endpoint(endpoint))
+        else {
             return false;
         };
         if endpoint == TextSelectionHandleEndpoint::Collapsed {
-            self.collapsed_layout.get().rect(handle.anchor).contains(point)
+            self.collapsed_layout
+                .get()
+                .rect(handle.anchor)
+                .contains(point)
         } else {
             handle.rect().contains(point)
         }
@@ -422,7 +442,9 @@ impl TextSelectionHandlesState {
     #[must_use]
     pub fn hit_test(&self, point: Offset) -> Option<SelectionHandleType> {
         let endpoint = self.hit_test_endpoint(point)?;
-        self.handles()?.endpoint(endpoint).map(|handle| handle.handle_type)
+        self.handles()?
+            .endpoint(endpoint)
+            .map(|handle| handle.handle_type)
     }
 
     #[doc(hidden)]
@@ -507,9 +529,11 @@ pub(crate) fn editable_handles_portal(
         .show(handles.is_some() || lens.is_some());
     if handles.is_some() || lens.is_some() {
         let builder = builder.clone();
-        let opacities = state.individual_fades.borrow().as_ref().map(|(start, end)| {
-            (start.controller.clone(), end.controller.clone())
-        });
+        let opacities = state
+            .individual_fades
+            .borrow()
+            .as_ref()
+            .map(|(start, end)| (start.controller.clone(), end.controller.clone()));
         let handles_in_lens = magnifier.displays_handles_in_magnifier();
         // Placement may run more than once to settle overlay
         // geometry. Reuse the logical builder during those passes.
@@ -521,15 +545,17 @@ pub(crate) fn editable_handles_portal(
                     (HandleOverlayBuilder::Individual(build), Some((start, end))) => {
                         let mut children = Vec::with_capacity(2);
                         children.push(fade_handle_artwork(
-                            start.clone(), build(context, &handles.start),
+                            start.clone(),
+                            build(context, &handles.start),
                         ));
                         if let Some(handle) = handles.end {
-                            children.push(fade_handle_artwork(
-                                end.clone(), build(context, &handle),
-                            ));
+                            children
+                                .push(fade_handle_artwork(end.clone(), build(context, &handle)));
                         }
-                        Stack::new(children).fit(StackFit::Passthrough)
-                            .clip_behavior(Clip::None).into()
+                        Stack::new(children)
+                            .fit(StackFit::Passthrough)
+                            .clip_behavior(Clip::None)
+                            .into()
                     }
                     (HandleOverlayBuilder::Individual(_), None) => unreachable!(),
                 };
@@ -545,8 +571,10 @@ pub(crate) fn editable_handles_portal(
                     } else {
                         [lens, handles]
                     };
-                    Stack::new(children).fit(StackFit::Passthrough)
-                        .clip_behavior(Clip::None).into()
+                    Stack::new(children)
+                        .fit(StackFit::Passthrough)
+                        .clip_behavior(Clip::None)
+                        .into()
                 }
                 (Some(widget), None) | (None, Some(widget)) => widget,
                 (None, None) => SizedBox::shrink().into(),

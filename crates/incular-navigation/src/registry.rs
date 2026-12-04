@@ -121,7 +121,9 @@ impl InitialRouteError {
             ),
             Kind::UnrestorableGeneratedInitialRoutes => (
                 "All routes returned by onGenerateInitialRoutes are not restorable.",
-                Some("Give generated initial routes named RouteSettings and register those names as restorable route factories in the app's routes table."),
+                Some(
+                    "Give generated initial routes named RouteSettings and register those names as restorable route factories in the app's routes table.",
+                ),
             ),
         }
     }
@@ -324,9 +326,13 @@ impl RouteRegistry {
 
     pub(crate) fn initial_restoration_recipe(&self, route: &Route) -> Option<RestorableRoute> {
         let id = RestorableRouteId::new(route.settings.name_option()?).ok()?;
-        let clear_scope_on_pop = self.restorable_builders.borrow().get(&id)?.clear_scope_on_pop;
-        let mut recipe = RestorableRoute::new(id, Value::Null)
-            .with_registered_scope_cleanup(clear_scope_on_pop);
+        let clear_scope_on_pop = self
+            .restorable_builders
+            .borrow()
+            .get(&id)?
+            .clear_scope_on_pop;
+        let mut recipe =
+            RestorableRoute::new(id, Value::Null).with_registered_scope_cleanup(clear_scope_on_pop);
         if let Some(key) = route.settings.restoration_scope_key() {
             recipe = recipe.scope_key(key.clone());
         }
@@ -738,18 +744,28 @@ impl RouteRegistry {
             }
             _ => Vec::new(),
         };
-        let live_pages: std::collections::HashSet<_> = navigator.page_restoration_groups().into_iter().map(|page| page.page).collect();
+        let live_pages: std::collections::HashSet<_> = navigator
+            .page_restoration_groups()
+            .into_iter()
+            .map(|page| page.page)
+            .collect();
         let mut groups = HashMap::new();
         for page in saved_pages {
             if live_pages.contains(&page.page) {
-                groups.entry(page.page.clone()).or_insert_with(|| build(&page.routes));
+                groups
+                    .entry(page.page.clone())
+                    .or_insert_with(|| build(&page.routes));
             }
         }
         report.restored_routes = navigator.restore_page_attachments(leading_routes, groups);
         if let Some(snapshot) = leading {
-            report.unsupported_format = snapshot.format_version != NAVIGATOR_SNAPSHOT_FORMAT_VERSION;
+            report.unsupported_format =
+                snapshot.format_version != NAVIGATOR_SNAPSHOT_FORMAT_VERSION;
             if report.unsupported_format
-                || snapshot.active_route.is_some_and(|index| index >= snapshot.routes.len()) {
+                || snapshot
+                    .active_route
+                    .is_some_and(|index| index >= snapshot.routes.len())
+            {
                 report.invalid_routes += snapshot.routes.len();
             }
         }

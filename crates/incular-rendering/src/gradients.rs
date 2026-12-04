@@ -114,7 +114,9 @@ impl GradientStops {
                 color: stops[0].color,
             });
         }
-        let repeated_offsets = stops.windows(2).any(|pair| pair[0].offset == pair[1].offset);
+        let repeated_offsets = stops
+            .windows(2)
+            .any(|pair| pair[0].offset == pair[1].offset);
         Self {
             id: next_gradient_id(),
             stops: stops.into(),
@@ -616,22 +618,25 @@ impl Brush {
         let tile = |a, b| if t < 0.5 { a } else { b };
         Some(match (self, other) {
             (Self::Solid(a), Self::Solid(b)) => Self::Solid(a.lerp(b, t)),
-            (Self::LinearGradient(a), Self::LinearGradient(b)) => Self::LinearGradient(LinearGradient {
-                start: point(a.start, b.start),
-                end: point(a.end, b.end),
-                stops: a.stops.interpolate(&b.stops, t),
-                tile_mode: tile(a.tile_mode, b.tile_mode),
-            }),
-            (Self::RadialGradient(a), Self::RadialGradient(b)) => Self::RadialGradient(RadialGradient {
-                center: point(a.center, b.center),
-                radius: mix(a.radius, b.radius).max(0.),
-                stops: a.stops.interpolate(&b.stops, t),
-                tile_mode: tile(a.tile_mode, b.tile_mode),
-                focal: (a.focal.is_some() || b.focal.is_some()).then(|| {
-                    point(a.focal.unwrap_or(a.center), b.focal.unwrap_or(b.center))
-                }),
-                focal_radius: mix(a.focal_radius, b.focal_radius).max(0.),
-            }),
+            (Self::LinearGradient(a), Self::LinearGradient(b)) => {
+                Self::LinearGradient(LinearGradient {
+                    start: point(a.start, b.start),
+                    end: point(a.end, b.end),
+                    stops: a.stops.interpolate(&b.stops, t),
+                    tile_mode: tile(a.tile_mode, b.tile_mode),
+                })
+            }
+            (Self::RadialGradient(a), Self::RadialGradient(b)) => {
+                Self::RadialGradient(RadialGradient {
+                    center: point(a.center, b.center),
+                    radius: mix(a.radius, b.radius).max(0.),
+                    stops: a.stops.interpolate(&b.stops, t),
+                    tile_mode: tile(a.tile_mode, b.tile_mode),
+                    focal: (a.focal.is_some() || b.focal.is_some())
+                        .then(|| point(a.focal.unwrap_or(a.center), b.focal.unwrap_or(b.center))),
+                    focal_radius: mix(a.focal_radius, b.focal_radius).max(0.),
+                })
+            }
             (Self::SweepGradient(a), Self::SweepGradient(b)) => {
                 let (start_angle, end_angle, rotation) = match (a.end_angle, b.end_angle) {
                     (None, None) => (mix(a.start_angle, b.start_angle), None, 0.),
@@ -645,15 +650,20 @@ impl Brush {
                         // exactly equivalent explicit representation starts
                         // at zero with that start in the branch rotation.
                         let sector = |gradient: &SweepGradient| {
-                            gradient.end_angle.map_or(
-                                (0., std::f32::consts::TAU, gradient.start_angle),
-                                |end| (gradient.start_angle, end, gradient.rotation),
-                            )
+                            gradient
+                                .end_angle
+                                .map_or((0., std::f32::consts::TAU, gradient.start_angle), |end| {
+                                    (gradient.start_angle, end, gradient.rotation)
+                                })
                         };
                         let (start_a, end_a, rotation_a) = sector(a);
                         let (start_b, end_b, rotation_b) = sector(b);
                         let start = mix(start_a, start_b).max(0.);
-                        (start, Some(mix(end_a, end_b).max(start)), mix(rotation_a, rotation_b))
+                        (
+                            start,
+                            Some(mix(end_a, end_b).max(start)),
+                            mix(rotation_a, rotation_b),
+                        )
                     }
                 };
                 Self::SweepGradient(SweepGradient {

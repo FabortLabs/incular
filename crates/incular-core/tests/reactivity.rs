@@ -123,7 +123,9 @@ fn inherited_chain_stops_at_first_rejection_but_retains_providers_already_seen()
 fn default_inherited_read_tracks_a_provider_appearing_at_the_root() {
     struct Visible(bool);
     let root = BuildContext::new();
-    let child = root.child().for_related_consumer(incular_core::ConsumerId::new());
+    let child = root
+        .child()
+        .for_related_consumer(incular_core::ConsumerId::new());
     let read = || child.build(|context| context.all_retained_inherited::<Visible>(|flag| flag.0));
 
     assert!(read(), "no provider is the neutral default");
@@ -135,7 +137,10 @@ fn default_inherited_read_tracks_a_provider_appearing_at_the_root() {
     assert!(!read());
     child.clear_dependencies();
     root.insert(Visible(true));
-    assert!(!child.is_dirty(), "a detached reader does not follow the old root");
+    assert!(
+        !child.is_dirty(),
+        "a detached reader does not follow the old root"
+    );
 }
 
 #[test]

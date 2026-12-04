@@ -142,7 +142,9 @@ impl SemanticsConfiguration {
 
     #[must_use]
     pub fn tags_for_children(&self) -> &[SemanticsTag] {
-        self.behavior.as_deref().map_or(&[], |behavior| &behavior.tags_for_children)
+        self.behavior
+            .as_deref()
+            .map_or(&[], |behavior| &behavior.tags_for_children)
     }
 
     fn role_flag(&self, flag: SemanticAnnotationFlag) -> bool {

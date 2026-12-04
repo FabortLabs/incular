@@ -229,9 +229,13 @@ impl AutofillEditingValue {
                 AutofillSelectionAffinity::Upstream => "TextAffinity.upstream",
                 AutofillSelectionAffinity::Downstream => "TextAffinity.downstream",
             };
-            format!("TextSelection.collapsed(offset: {base}, affinity: {affinity}, isDirectional: {directional})")
+            format!(
+                "TextSelection.collapsed(offset: {base}, affinity: {affinity}, isDirectional: {directional})"
+            )
         } else {
-            format!("TextSelection(baseOffset: {base}, extentOffset: {extent}, isDirectional: {directional})")
+            format!(
+                "TextSelection(baseOffset: {base}, extentOffset: {extent}, isDirectional: {directional})"
+            )
         };
         format!(
             "TextEditingValue(text: ┤{}├, selection: {selection}, composing: TextRange(start: {start}, end: {end}))",
@@ -395,7 +399,6 @@ impl AutofillFieldConfiguration {
             arguments: json!([client.get(), config]),
         })?)
     }
-
 
     fn to_json(&self) -> Result<Map<String, Value>, AutofillMessageError> {
         let mut cfg = self.input.clone();

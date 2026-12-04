@@ -11,13 +11,13 @@ use incular_core::{
     SECONDARY_POINTER_BUTTON, TERTIARY_POINTER_BUTTON, Transform,
 };
 
+use crate::details::project_motion;
 use crate::details::{
     DragCallbacks, DragDownDetails, DragEndDetails, DragStartDetails, DragUpdateDetails,
     GestureAction, GestureCallbacks, GestureDecision, LongPressDownDetails, LongPressEndDetails,
     LongPressMoveUpdateDetails, LongPressStartDetails, PointerDeviceKind, PointerEvent,
     TapDownDetails, TapMoveDetails, TapUpDetails, Velocity,
 };
-use crate::details::project_motion;
 use crate::raw::GestureRecognizer;
 use crate::tap_callback_error::{TapCallbackKind, TapCancelReason, invoke as invoke_tap_callback};
 use crate::velocity::{VelocityEstimate, VelocityTracker, VelocityTrackerKind};
@@ -117,11 +117,7 @@ impl PendingTapRelease {
         self.dispatch_traced(callbacks, |_| {});
     }
 
-    fn dispatch_traced(
-        self,
-        callbacks: &GestureCallbacks,
-        mut trace: impl FnMut(TapCallbackKind),
-    ) {
+    fn dispatch_traced(self, callbacks: &GestureCallbacks, mut trace: impl FnMut(TapCallbackKind)) {
         if let Some(details) = self.down
             && let Some(callback) = &callbacks.on_tap_down
         {
@@ -422,7 +418,9 @@ impl PointerGestureRecognizer {
         after_acceptance: TapSlopTolerance,
     ) {
         for tolerance in [before_acceptance, after_acceptance] {
-            debug_assert!(!matches!(tolerance, TapSlopTolerance::Distance(distance) if distance.is_nan() || distance < 0.));
+            debug_assert!(
+                !matches!(tolerance, TapSlopTolerance::Distance(distance) if distance.is_nan() || distance < 0.)
+            );
         }
         self.pre_accept_tap_slop = before_acceptance;
         self.post_accept_tap_slop = after_acceptance;
@@ -668,7 +666,10 @@ impl PointerGestureRecognizer {
             self.set_local_transform(affine);
         } else {
             self.local_transform = Some(TargetCoordinates::Projective(Rc::new(
-                ProjectiveCoordinates { world_to_local, local_to_world },
+                ProjectiveCoordinates {
+                    world_to_local,
+                    local_to_world,
+                },
             )));
         }
         true
@@ -678,7 +679,9 @@ impl PointerGestureRecognizer {
         match &self.local_transform {
             Some(TargetCoordinates::Affine(transform)) => transform.transform_point(point),
             Some(TargetCoordinates::Projective(projection)) => {
-                project_motion(projection.world_to_local, point, Offset::ZERO).0.finite_or_zero()
+                project_motion(projection.world_to_local, point, Offset::ZERO)
+                    .0
+                    .finite_or_zero()
             }
             None => point,
         }
@@ -688,7 +691,11 @@ impl PointerGestureRecognizer {
             Some(TargetCoordinates::Affine(transform)) => transform.transform_vector(delta),
             Some(TargetCoordinates::Projective(projection)) => {
                 let (end, delta) = project_motion(projection.world_to_local, end, delta);
-                if end.x.is_finite() && end.y.is_finite() && delta.x.is_finite() && delta.y.is_finite() {
+                if end.x.is_finite()
+                    && end.y.is_finite()
+                    && delta.x.is_finite()
+                    && delta.y.is_finite()
+                {
                     delta
                 } else {
                     Offset::ZERO
@@ -699,12 +706,16 @@ impl PointerGestureRecognizer {
     }
     fn global_delta(&self, local_end: Offset, delta: Offset) -> Offset {
         match &self.local_transform {
-            Some(TargetCoordinates::Affine(transform)) if !transform.is_translation() => {
-                transform.inverse().map_or(delta, |transform| transform.transform_vector(delta))
-            }
+            Some(TargetCoordinates::Affine(transform)) if !transform.is_translation() => transform
+                .inverse()
+                .map_or(delta, |transform| transform.transform_vector(delta)),
             Some(TargetCoordinates::Projective(projection)) => {
                 let delta = project_motion(projection.local_to_world, local_end, delta).1;
-                if delta.x.is_finite() && delta.y.is_finite() { delta } else { Offset::ZERO }
+                if delta.x.is_finite() && delta.y.is_finite() {
+                    delta
+                } else {
+                    Offset::ZERO
+                }
             }
             _ => delta,
         }
@@ -1109,8 +1120,9 @@ impl PointerGestureRecognizer {
         // need an artificial end callback just to receive the estimate.
         let emits = |has_callback| self.retained_multidrag || has_callback;
         match action {
-            PanAction::Pan => emits(self.callbacks.on_pan_end.is_some())
-                .then_some(GestureAction::PanEnd(details)),
+            PanAction::Pan => {
+                emits(self.callbacks.on_pan_end.is_some()).then_some(GestureAction::PanEnd(details))
+            }
             PanAction::Horizontal => emits(self.callbacks.on_horizontal_drag_end.is_some())
                 .then_some(GestureAction::HorizontalDragEnd(details)),
             PanAction::Vertical => emits(self.callbacks.on_vertical_drag_end.is_some())
@@ -1122,7 +1134,9 @@ impl PointerGestureRecognizer {
     /// recognizer. Direct users should normally keep using [`Self::handle`].
     pub fn observe(&mut self, event: PointerEvent) -> GestureDecision {
         if event.phase == PointerPhase::Down {
-            if !self.callbacks.allows_pointer_device(PointerDeviceKind::Unknown)
+            if !self
+                .callbacks
+                .allows_pointer_device(PointerDeviceKind::Unknown)
                 || !self.allows_buttons(PRIMARY_POINTER_BUTTON)
             {
                 self.reject_double_tap_press();
@@ -1238,21 +1252,23 @@ impl PointerGestureRecognizer {
                 // The default double-tap recognizer admits exactly the primary
                 // mask; a custom filter can opt into other masks. This does not
                 // prevent a combined member from handling a secondary single tap.
-                self.double_tap_ignored =
-                    !self.callbacks.has_double_tap_callbacks()
-                        || (self.allowed_buttons.is_none() && button != PRIMARY_POINTER_BUTTON);
+                self.double_tap_ignored = !self.callbacks.has_double_tap_callbacks()
+                    || (self.allowed_buttons.is_none() && button != PRIMARY_POINTER_BUTTON);
                 self.double_tap_moved = false;
                 if self.double_tap_ignored {
                     self.forget_first_tap();
                 } else if let Some(tap) = self.last_tap {
                     if event.time.saturating_duration_since(tap) >= Self::DOUBLE_TAP_TIMEOUT {
                         self.forget_first_tap();
-                    } else if let Some((first_down, first_position, first_button)) = self.last_tap_down {
+                    } else if let Some((first_down, first_position, first_button)) =
+                        self.last_tap_down
+                    {
                         let apart = event.position - first_position;
                         if apart.x.hypot(apart.y) > DOUBLE_TAP_SLOP {
                             self.double_tap_ignored = true;
                         } else if first_button != button
-                            || event.time.saturating_duration_since(first_down) < DOUBLE_TAP_MIN_TIME
+                            || event.time.saturating_duration_since(first_down)
+                                < DOUBLE_TAP_MIN_TIME
                         {
                             self.forget_first_tap();
                         } else {
@@ -1518,7 +1534,9 @@ impl PointerGestureRecognizer {
                     self.flush_tap_down();
                 }
                 let long_press_taken = (self.long_press_started
-                    || self.long_press_duration.is_some_and(|duration| elapsed >= duration))
+                    || self
+                        .long_press_duration
+                        .is_some_and(|duration| elapsed >= duration))
                     && self.has_long_press_callbacks()
                     && !self.long_press_rejected;
                 if !long_press_taken {
@@ -1548,8 +1566,7 @@ impl PointerGestureRecognizer {
                         };
                         GestureDecision::Accept(GestureAction::LongPress { start, end })
                     }
-                } else if self.double_tap_second.get() && !self.double_tap_moved
-                {
+                } else if self.double_tap_second.get() && !self.double_tap_moved {
                     // The second tap qualified when it went down (within
                     // `kDoubleTapTimeout` and `kDoubleTapSlop` of the first)
                     // and stayed within `kDoubleTapTouchSlop`.
@@ -1702,7 +1719,10 @@ impl PointerGestureRecognizer {
             GestureAction::Tap => self.dispatch_tap(None),
             GestureAction::DoubleTap => {
                 self.double_tap_second.set(false);
-                self.callbacks.on_double_tap.as_ref().map(|callback| callback())
+                self.callbacks
+                    .on_double_tap
+                    .as_ref()
+                    .map(|callback| callback())
             }
             GestureAction::LongPress { start, end } => {
                 self.dispatch_long_press_start(start);
@@ -1977,10 +1997,13 @@ impl DragGestureDetector {
 }
 
 mod raw_axis;
-pub use raw_axis::{HorizontalDragGestureRecognizer, PanGestureRecognizer, VerticalDragGestureRecognizer};
+pub use raw_axis::{
+    HorizontalDragGestureRecognizer, PanGestureRecognizer, VerticalDragGestureRecognizer,
+};
 mod monodrag;
 #[doc(hidden)]
 pub use monodrag::DragBoundaryFrame;
 pub use monodrag::{
-    DragAxis, MonodragGestureRecognizer, MultitouchDragStrategy, TrackpadDragAxis, TrackpadDragRecognizer,
+    DragAxis, MonodragGestureRecognizer, MultitouchDragStrategy, TrackpadDragAxis,
+    TrackpadDragRecognizer,
 };

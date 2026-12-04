@@ -276,17 +276,15 @@ impl Stream for LicenseStream {
 
     fn poll_next(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let stream = self.get_mut();
-        let remaining = stream
-            .pending
-            .get_or_insert_with(|| {
-                COLLECTORS.with(|all| {
-                    all.borrow()
-                        .iter()
-                        .map(|entry| entry.callback.clone())
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                })
-            });
+        let remaining = stream.pending.get_or_insert_with(|| {
+            COLLECTORS.with(|all| {
+                all.borrow()
+                    .iter()
+                    .map(|entry| entry.callback.clone())
+                    .collect::<Vec<_>>()
+                    .into_iter()
+            })
+        });
         loop {
             if let Some(current) = &mut stream.current {
                 match current.as_mut().poll_next(context) {

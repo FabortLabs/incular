@@ -13,8 +13,7 @@ use incular_core::{
 };
 use incular_mobile::{MobileEngine, MobileEnvironment, MobileFeedback, ScrollSample, TouchSample};
 use incular_platform::{
-    PhysicalSize, SystemUiOverlayStyle, TextInputCommand,
-    canonicalize_system_locales,
+    PhysicalSize, SystemUiOverlayStyle, TextInputCommand, canonicalize_system_locales,
 };
 use incular_runtime::RuntimeWake;
 use jni_sys::{
@@ -194,7 +193,10 @@ fn schedule_frame_if_needed() {
     let (wanted, wake) = SHELL.with(|shell| {
         shell.borrow().as_ref().map_or((false, None), |shell| {
             let wanted = shell.engine.wants_frame();
-            (wanted, (!wanted).then(|| shell.engine.frame_deadline()).flatten())
+            (
+                wanted,
+                (!wanted).then(|| shell.engine.frame_deadline()).flatten(),
+            )
         })
     });
     if FRAME_WAKE.replace(wake) != wake {
@@ -202,8 +204,8 @@ fn schedule_frame_if_needed() {
         // focus, or frame changes. Round up so a sub-ms remainder cannot
         // reschedule itself repeatedly before the deadline.
         let millis = wake.map_or(-1, |at| {
-            (at.saturating_duration_since(Instant::now()).as_millis() + 1)
-                .min(i32::MAX as u128) as i32
+            (at.saturating_duration_since(Instant::now()).as_millis() + 1).min(i32::MAX as u128)
+                as i32
         });
         java::call_void(c"setFrameWakeDelay", c"(I)V", &[java::Arg::Int(millis)]);
     }
@@ -438,7 +440,9 @@ extern "system" fn native_create(
     }
     let mut engine = MobileEngine::new(application, Arc::new(LooperWake(wake_writer)));
     engine.set_clipboard(Box::new(text_input::AndroidClipboard));
-    engine.set_android_stylus_handwriting_query(|| java::call_bool(c"isScribeAvailable", c"()Z", &[]));
+    engine.set_android_stylus_handwriting_query(|| {
+        java::call_bool(c"isScribeAvailable", c"()Z", &[])
+    });
     SHELL.with(|shell| {
         *shell.borrow_mut() = Some(AndroidShell {
             engine,

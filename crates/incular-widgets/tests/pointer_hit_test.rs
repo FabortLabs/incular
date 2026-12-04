@@ -143,7 +143,8 @@ fn a_deferring_region_over_ignored_content_leaves_the_behind_target_and_hover() 
         tree.action_for_element(target),
         Some(ActionId(1)),
         "hit {:?} at {:?}",
-        hit.target().and_then(|render| tree.render_object_kind(render)),
+        hit.target()
+            .and_then(|render| tree.render_object_kind(render)),
         tree.element_bounds(target),
     );
     let _ = tree.dispatch_raw_pointer_with_hit(7, hover(PointerPhase::Move, point), &hit);

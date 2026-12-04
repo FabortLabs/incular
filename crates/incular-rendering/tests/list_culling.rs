@@ -36,7 +36,9 @@ struct List {
 /// what is drawn: the reference walk.
 fn list(count: usize, along_x: bool, unindexed: bool) -> List {
     let mut tree = LayerTree::new();
-    let mut rows: Vec<_> = (0..count).map(|index| row(&mut tree, index, along_x)).collect();
+    let mut rows: Vec<_> = (0..count)
+        .map(|index| row(&mut tree, index, along_x))
+        .collect();
     let scroll = tree.create_transform(Transform::IDENTITY);
     let mut children = rows.clone();
     if unindexed {
@@ -108,7 +110,8 @@ fn scaled_mirrored_and_rotated_lists_match_a_full_walk() {
     both(100, false, |list, step| {
         let transform = match step % 4 {
             0 => Transform::scale_non_uniform(0.5, 2.),
-            1 => Transform::scale_non_uniform(1., -1.).then(Transform::translation(Offset::new(0., -300.))),
+            1 => Transform::scale_non_uniform(1., -1.)
+                .then(Transform::translation(Offset::new(0., -300.))),
             2 => Transform::rotation(0.3),
             _ => Transform::translation(Offset::new(0., -(step as f32) * 11.)),
         };

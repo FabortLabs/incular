@@ -461,7 +461,8 @@ impl PartialEq for ScrollbarThumbShape {
 
 impl fmt::Debug for ScrollbarThumbShape {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ScrollbarThumbShape").finish_non_exhaustive()
+        f.debug_struct("ScrollbarThumbShape")
+            .finish_non_exhaustive()
     }
 }
 
@@ -470,7 +471,9 @@ pub(crate) struct ScrollbarPredicate(Rc<dyn Fn(ScrollNotification) -> bool>);
 
 impl fmt::Debug for ScrollbarPredicate {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("ScrollbarPredicate").finish_non_exhaustive()
+        formatter
+            .debug_struct("ScrollbarPredicate")
+            .finish_non_exhaustive()
     }
 }
 
@@ -523,7 +526,10 @@ impl ScrollbarNotificationSnapshot {
     ) {
         if cfg!(debug_assertions)
             && self.source != ScrollbarControllerSource::MissingPrimary
-            && matches!(kind, ScrollNotificationType::Update | ScrollNotificationType::Overscroll)
+            && matches!(
+                kind,
+                ScrollNotificationType::Update | ScrollNotificationType::Overscroll
+            )
             && metrics.max_scroll_extent > metrics.min_scroll_extent
             && !controller.has_scrollbar_position()
         {
@@ -688,12 +694,18 @@ impl RawScrollbar {
 
     #[cfg(debug_assertions)]
     pub(crate) fn take_unbacked_motion(&self) -> bool {
-        self.notification_snapshot.as_ref().is_some_and(|snapshot| snapshot.state.unbacked_motion.take())
+        self.notification_snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.state.unbacked_motion.take())
     }
 
     #[cfg(debug_assertions)]
     pub(crate) fn controller_source(&self) -> ScrollbarControllerSource {
-        self.notification_snapshot.as_ref().map_or(ScrollbarControllerSource::Explicit, |snapshot| snapshot.source)
+        self.notification_snapshot
+            .as_ref()
+            .map_or(ScrollbarControllerSource::Explicit, |snapshot| {
+                snapshot.source
+            })
     }
 
     /// Overrides the mouse cursor over this bar or during its thumb drag.
@@ -869,8 +881,8 @@ impl RawScrollbar {
         self.record_scroll_activity_for_fade(metrics.map(|metrics| metrics.pixels));
         // A centered sliver viewport can have a zero maximum and a negative
         // minimum. Its scrollbar is governed by the span, not the sign.
-        let scrollable = metrics
-            .is_some_and(|metrics| metrics.max_scroll_extent > metrics.min_scroll_extent);
+        let scrollable =
+            metrics.is_some_and(|metrics| metrics.max_scroll_extent > metrics.min_scroll_extent);
         let show = self.show_scrollbar();
         self.fade.advance(now, show, scrollable)
     }
@@ -881,7 +893,10 @@ impl RawScrollbar {
 
     fn record_scroll_activity_for_fade(&mut self, offset: Option<f32>) {
         let active = self.controller.current_activity_id().is_some();
-        let scrolled = self.last_offset.zip(offset).is_some_and(|(last, now)| last != now);
+        let scrolled = self
+            .last_offset
+            .zip(offset)
+            .is_some_and(|(last, now)| last != now);
         self.last_offset = offset;
         if scrolled {
             self.fade.queue(ScrollbarFadeCommand::Forward);
@@ -962,7 +977,8 @@ impl RawScrollbar {
                     || position.pixels > position.max_scroll_extent);
             drag.activity.finish();
             if was_overscrolled {
-                self.controller.request_ballistic(0., self.controller.attached_physics());
+                self.controller
+                    .request_ballistic(0., self.controller.attached_physics());
             }
             // handleThumbPressEnd: the fade-out timer restarts.
             self.fade.queue(ScrollbarFadeCommand::StartTimer);
@@ -1049,12 +1065,22 @@ impl RawScrollbar {
                 viewport_extent: 0.,
             };
         };
-        let content_extent = if self.notification_snapshot.as_ref().is_some_and(|snapshot| snapshot.paint_from_notifications) {
+        let content_extent = if self
+            .notification_snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.paint_from_notifications)
+        {
             metrics.extent_total().max(0.)
         } else {
             self.controller.content_extent().max(0.)
         };
-        scrollbar_geometry(metrics, content_extent, style, self.text_direction, viewport_size)
+        scrollbar_geometry(
+            metrics,
+            content_extent,
+            style,
+            self.text_direction,
+            viewport_size,
+        )
     }
 
     /// Starts a mouse thumb drag or performs a one-shot page step.
@@ -1105,8 +1131,12 @@ impl RawScrollbar {
         let range = f64::from(geometry.scroll_range());
         let metrics = self.controller.metrics();
         let start_track_offset = if range > 0. {
-            f64::from(metrics.pixels.clamp(geometry.min_scroll_extent, geometry.max_scroll_extent))
-                / range * f64::from(geometry.thumb_travel)
+            f64::from(
+                metrics
+                    .pixels
+                    .clamp(geometry.min_scroll_extent, geometry.max_scroll_extent),
+            ) / range
+                * f64::from(geometry.thumb_travel)
         } else {
             0.
         };
@@ -1136,7 +1166,10 @@ impl RawScrollbar {
     }
 
     fn allows_thumb_fling(&self) -> bool {
-        matches!(self.target_platform, TargetPlatform::Android | TargetPlatform::Ios)
+        matches!(
+            self.target_platform,
+            TargetPlatform::Android | TargetPlatform::Ios
+        )
     }
 
     fn track_page_direction(&self, viewport_size: Size, point: Offset) -> Option<f32> {
@@ -1157,11 +1190,16 @@ impl RawScrollbar {
 
     fn page_track(&self, viewport_size: Size, point: Offset) {
         let metrics = self.controller.metrics();
-        if self.controller.attached_physics().should_accept_user_offset(
-            metrics.pixels,
-            metrics.min_scroll_extent,
-            metrics.max_scroll_extent,
-        ) && let Some(direction) = self.track_page_direction(viewport_size, point) {
+        if self
+            .controller
+            .attached_physics()
+            .should_accept_user_offset(
+                metrics.pixels,
+                metrics.min_scroll_extent,
+                metrics.max_scroll_extent,
+            )
+            && let Some(direction) = self.track_page_direction(viewport_size, point)
+        {
             self.controller
                 .scroll_by(direction * self.geometry(viewport_size).viewport_extent);
         }
@@ -1193,10 +1231,15 @@ impl RawScrollbar {
             metrics.pixels,
             metrics.min_scroll_extent,
             metrics.max_scroll_extent,
-        ) || point_main == drag.last_pointer {
+        ) || point_main == drag.last_pointer
+        {
             return false;
         }
-        let direction = if metrics.axis_direction.is_reversed() { -1. } else { 1. };
+        let direction = if metrics.axis_direction.is_reversed() {
+            -1.
+        } else {
+            1.
+        };
         let total = f64::from((point_main - drag.start_pointer) * direction);
         let step = f64::from((point_main - drag.last_pointer) * direction);
         let scale = f64::from(geometry.scroll_range()) / f64::from(geometry.thumb_travel);
@@ -1210,8 +1253,10 @@ impl RawScrollbar {
         } else {
             mapped
         };
-        let allows_overscroll = matches!(self.target_platform, TargetPlatform::Android | TargetPlatform::Ios)
-            && matches!(physics.boundary, BoundaryPhysics::Bouncing { .. });
+        let allows_overscroll = matches!(
+            self.target_platform,
+            TargetPlatform::Android | TargetPlatform::Ios
+        ) && matches!(physics.boundary, BoundaryPhysics::Bouncing { .. });
         if !allows_overscroll {
             target = target.clamp(geometry.min_scroll_extent, geometry.max_scroll_extent);
         }
@@ -1220,11 +1265,23 @@ impl RawScrollbar {
         }
         // Keep the press-time activity in control. A jump to an out-of-range
         // value would start the spring before the user's thumb was released.
-        self.controller.apply_physics(physics, target - previous).position != previous
+        self.controller
+            .apply_physics(physics, target - previous)
+            .position
+            != previous
     }
 
-    pub(crate) fn move_thumb_at(&mut self, viewport_size: Size, point: Offset, now: Instant) -> bool {
-        if let Some(tracker) = self.drag.as_mut().and_then(|drag| drag.velocity_tracker.as_mut()) {
+    pub(crate) fn move_thumb_at(
+        &mut self,
+        viewport_size: Size,
+        point: Offset,
+        now: Instant,
+    ) -> bool {
+        if let Some(tracker) = self
+            .drag
+            .as_mut()
+            .and_then(|drag| drag.velocity_tracker.as_mut())
+        {
             let _ = tracker.try_add_position(now, point);
         }
         self.pointer_move(viewport_size, point)
@@ -1256,7 +1313,9 @@ impl RawScrollbar {
             && let Some(velocity_tracker) = drag.velocity_tracker
             && let Ok(estimate) = velocity_tracker.try_velocity_at(now)
         {
-            velocity = self.resolved_axis().main_extent_of(estimate.pixels_per_second);
+            velocity = self
+                .resolved_axis()
+                .main_extent_of(estimate.pixels_per_second);
             if metrics.axis_direction.is_reversed() {
                 velocity = -velocity;
             }
@@ -1293,7 +1352,9 @@ impl RawScrollbar {
     }
 
     pub(crate) fn has_current_thumb_drag(&self) -> bool {
-        self.drag.as_ref().is_some_and(|drag| drag.activity.is_current())
+        self.drag
+            .as_ref()
+            .is_some_and(|drag| drag.activity.is_current())
     }
 
     /// Maps a track coordinate directly into a logical offset.
@@ -1313,7 +1374,8 @@ impl RawScrollbar {
         if self.controller.metrics().axis_direction.is_reversed() {
             distance = geometry.thumb_travel - distance;
         }
-        self.controller.jump_to(geometry.offset_at_track_distance(distance))
+        self.controller
+            .jump_to(geometry.offset_at_track_distance(distance))
     }
 
     /// Returns whether the given pointer is over the interactive thumb.
@@ -1434,9 +1496,9 @@ pub(super) fn scrollbar_geometry(
     let max_scroll_extent = metrics.max_scroll_extent;
     let scroll_range = max_scroll_extent - min_scroll_extent;
     let cross_extent = axis.cross_extent(viewport_size);
-    let padding = style.padding.map_or(EdgeInsets::ZERO, |padding| {
-        padding.resolve(text_direction)
-    });
+    let padding = style
+        .padding
+        .map_or(EdgeInsets::ZERO, |padding| padding.resolve(text_direction));
     let (track_start, main_padding) = if axis.is_horizontal() {
         (padding.left, padding.horizontal())
     } else {
@@ -1499,7 +1561,7 @@ pub(super) fn scrollbar_geometry(
     let offset_fraction = if scroll_range > 0.0 {
         ((f64::from(metrics.pixels) - f64::from(min_scroll_extent))
             / (f64::from(max_scroll_extent) - f64::from(min_scroll_extent)))
-            .clamp(0.0, 1.0)
+        .clamp(0.0, 1.0)
     } else {
         0.0
     };
@@ -1509,7 +1571,8 @@ pub(super) fn scrollbar_geometry(
         offset_fraction
     };
     let thumb_origin = axis.offset(
-        (f64::from(track_start) + f64::from(style.main_axis_margin)
+        (f64::from(track_start)
+            + f64::from(style.main_axis_margin)
             + f64::from(thumb_travel) * offset_fraction) as f32,
         cross_start,
     );

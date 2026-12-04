@@ -84,14 +84,22 @@ impl WidgetTree {
             return self.compute_dry_size_and_baseline(id, constraints, baseline);
         }
         let key = (constraint_measurement_key(constraints), policy);
-        if let Some(metrics) = self.render_measurements.borrow()
-            .get(&id).and_then(|memo| memo.baseline_metrics.get(&key)).copied()
+        if let Some(metrics) = self
+            .render_measurements
+            .borrow()
+            .get(&id)
+            .and_then(|memo| memo.baseline_metrics.get(&key))
+            .copied()
         {
             return Some(metrics);
         }
         let metrics = self.compute_dry_size_and_baseline(id, constraints, baseline)?;
-        self.render_measurements.borrow_mut()
-            .entry(id).or_default().baseline_metrics.insert(key, metrics);
+        self.render_measurements
+            .borrow_mut()
+            .entry(id)
+            .or_default()
+            .baseline_metrics
+            .insert(key, metrics);
         Some(metrics)
     }
 
@@ -139,7 +147,10 @@ impl WidgetTree {
             } => {
                 let delegate = delegate.get();
                 let size = constraints.constrain(delegate.get_dry_size(constraints)?);
-                Some((size, requested_baseline.and_then(|policy| delegate.baseline_for_size(size, policy))))
+                Some((
+                    size,
+                    requested_baseline.and_then(|policy| delegate.baseline_for_size(size, policy)),
+                ))
             }
             RenderKind::Constrained {
                 constraints: bounds,
@@ -169,8 +180,11 @@ impl WidgetTree {
                     .iter()
                     .map(|&child| {
                         with_recursive_tree_stack(|| {
-                            let (size, baseline) =
-                                self.dry_size_and_selected_baseline(child, child_bounds, requested_baseline)?;
+                            let (size, baseline) = self.dry_size_and_selected_baseline(
+                                child,
+                                child_bounds,
+                                requested_baseline,
+                            )?;
                             Some(incular_layout::WrapChild { size, baseline })
                         })
                     })
@@ -261,8 +275,13 @@ impl WidgetTree {
                             Some(selected)
                         } else {
                             with_recursive_tree_stack(|| {
-                                self.dry_size_and_selected_baseline(child, constraints.loosen(), Some(policy))
-                            })?.1
+                                self.dry_size_and_selected_baseline(
+                                    child,
+                                    constraints.loosen(),
+                                    Some(policy),
+                                )
+                            })?
+                            .1
                         };
                         requested.map(|value| *baseline + value - selected)
                     }
@@ -270,15 +289,30 @@ impl WidgetTree {
                 };
                 Some((layout.size, result))
             }
-            RenderKind::Unconstrained { constrained_axis, alignment, transform, .. } => {
+            RenderKind::Unconstrained {
+                constrained_axis,
+                alignment,
+                transform,
+                ..
+            } => {
                 if node.children.is_empty() {
                     return Some((constraints.smallest(), None));
                 }
-                let bounds = self.memoized_unconstrained_bounds(
-                    id, constraints, *constrained_axis, transform.as_ref(), ConstraintMeasurement::Dry,
-                ).ok()?;
+                let bounds = self
+                    .memoized_unconstrained_bounds(
+                        id,
+                        constraints,
+                        *constrained_axis,
+                        transform.as_ref(),
+                        ConstraintMeasurement::Dry,
+                    )
+                    .ok()?;
                 let measured = child(bounds)?;
-                Some(shifted(measured, *alignment, constraints.constrain(measured.0)))
+                Some(shifted(
+                    measured,
+                    *alignment,
+                    constraints.constrain(measured.0),
+                ))
             }
             RenderKind::Overflow {
                 min_width,

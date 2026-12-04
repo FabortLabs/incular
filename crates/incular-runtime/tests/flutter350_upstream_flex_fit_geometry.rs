@@ -154,7 +154,11 @@ fn invalid_unbounded_flex_reports_a_typed_error_and_recovers_under_finite_constr
             };
             assert!(matches!(
                 err,
-                TreeError::UnboundedFlex { dimension: "width", child_index: 1, .. }
+                TreeError::UnboundedFlex {
+                    dimension: "width",
+                    child_index: 1,
+                    ..
+                }
             ));
             assert!(err.to_string().contains("non-zero flex"));
             assert!(err.to_string().contains("width constraints are unbounded"));

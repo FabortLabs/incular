@@ -518,12 +518,18 @@ fn reduced_motion_snaps_geometry_and_shortens_fades() {
     assert!(close(h.translation(0).x, 50.), "geometry snaps");
     h.run(ms(200));
     assert!(
-        !layers(&h.tree).iter().any(|kind| matches!(kind, incular_rendering::LayerKind::Opacity { .. })),
+        !layers(&h.tree)
+            .iter()
+            .any(|kind| matches!(kind, incular_rendering::LayerKind::Opacity { .. })),
         "fade finished and released its layer within 150 ms"
     );
     let display = h.tree.paint();
     assert!(!display.commands().iter().any(|op| matches!(
-        op, incular_rendering::PaintCommand::Rect { color: Color::WHITE, .. }
+        op,
+        incular_rendering::PaintCommand::Rect {
+            color: Color::WHITE,
+            ..
+        }
     )));
 }
 

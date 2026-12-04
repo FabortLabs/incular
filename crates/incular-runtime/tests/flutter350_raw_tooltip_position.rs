@@ -5,8 +5,8 @@ use incular_core::{
 };
 use incular_runtime::Runtime;
 use incular_widgets::{
-    Center, Positioned, RawTooltip, RawTooltipController, SizedBox, Stack,
-    TooltipComponentBuilder, TooltipPositionContext, Widget, WidgetsApp,
+    Center, Positioned, RawTooltip, RawTooltipController, SizedBox, Stack, TooltipComponentBuilder,
+    TooltipPositionContext, Widget, WidgetsApp,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -176,7 +176,10 @@ fn ignore_pointer_tooltip_hides_when_the_mouse_leaves_its_anchor_for_the_bubble(
         frame(&mut runtime, at(500));
         frame(&mut runtime, at(1000));
         assert_eq!(
-            runtime.tree().element_with_key(&"measured tooltip".into()).is_none(),
+            runtime
+                .tree()
+                .element_with_key(&"measured tooltip".into())
+                .is_none(),
             ignore_pointer
         );
     }
@@ -193,8 +196,14 @@ fn raw_tooltip_mounts_at_zero_viewport_size() {
     .with_key("zero size anchor");
     let mut runtime = Runtime::new(WidgetsApp::new(Center::new(tooltip)).into()).unwrap();
     runtime.run_frame(Constraints::tight(Size::ZERO)).unwrap();
-    let element = runtime.tree().element_with_key(&"zero size anchor".into()).unwrap();
-    assert_eq!(runtime.tree().element_bounds(element).unwrap().size, Size::ZERO);
+    let element = runtime
+        .tree()
+        .element_with_key(&"zero size anchor".into())
+        .unwrap();
+    assert_eq!(
+        runtime.tree().element_bounds(element).unwrap().size,
+        Size::ZERO
+    );
 }
 
 #[test]
@@ -243,8 +252,7 @@ fn long_pressed_tooltip_paragraph_inherits_each_layout_direction() {
         let tree = runtime.tree();
         let text = tree.element_with_key(&"tooltip paragraph".into()).unwrap();
         let render = tree.render_id(text).unwrap();
-        let Some(RenderKind::Text { text_direction, .. }) = tree.render_object_kind(render)
-        else {
+        let Some(RenderKind::Text { text_direction, .. }) = tree.render_object_kind(render) else {
             panic!("expected the actual mounted tooltip paragraph");
         };
         assert_eq!(*text_direction, expected);
@@ -253,9 +261,16 @@ fn long_pressed_tooltip_paragraph_inherits_each_layout_direction() {
     press(&mut runtime, start + Duration::from_millis(10), 31);
     inspect(&runtime, TextDirection::Rtl);
     frame(&mut runtime, start + Duration::from_secs(10));
-    assert!(runtime.tree().element_with_key(&"tooltip paragraph".into()).is_none());
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&"tooltip paragraph".into())
+            .is_none()
+    );
     let root = runtime.tree().root().unwrap();
-    runtime.schedule_update(root, scene(TextDirection::Ltr)).unwrap();
+    runtime
+        .schedule_update(root, scene(TextDirection::Ltr))
+        .unwrap();
     frame(&mut runtime, start + Duration::from_millis(10001));
     press(&mut runtime, start + Duration::from_secs(11), 32);
     inspect(&runtime, TextDirection::Ltr);
@@ -269,11 +284,18 @@ fn an_open_tooltip_repositions_when_the_keyboard_reduces_its_usable_overlay() {
     let controller = RawTooltipController::new();
     let tooltip = RawTooltip::with_builder(SizedBox::shrink(), tooltip_builder(40.))
         .controller(controller.clone());
-    let anchor = Positioned::builder().left(400.).top(380.).child(tooltip).build();
+    let anchor = Positioned::builder()
+        .left(400.)
+        .top(380.)
+        .child(tooltip)
+        .build();
     let scene = |bottom| {
         let data = RuntimeEnvironment {
             viewport: VIEW,
-            view_insets: EdgeInsets { bottom, ..EdgeInsets::ZERO },
+            view_insets: EdgeInsets {
+                bottom,
+                ..EdgeInsets::ZERO
+            },
             ..Default::default()
         };
         Widget::from(MediaQuery::new(data, Stack::new([anchor.clone()])))
@@ -314,11 +336,21 @@ fn a_singular_anchor_has_no_overlay_content_until_it_can_be_projected_again() {
     frame(&mut runtime, start);
     assert!(controller.show_at(start + Duration::from_millis(10)));
     frame(&mut runtime, start + Duration::from_millis(200));
-    assert!(runtime.tree().element_with_key(&"measured tooltip".into()).is_none());
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&"measured tooltip".into())
+            .is_none()
+    );
 
     mounted_app.set_home_widget(scene(1.));
     frame(&mut runtime, start + Duration::from_millis(300));
-    assert!(runtime.tree().element_with_key(&"measured tooltip".into()).is_some());
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&"measured tooltip".into())
+            .is_some()
+    );
 }
 
 #[test]
@@ -349,12 +381,18 @@ fn host_keyboard_insets_reposition_an_open_widgets_app_tooltip() {
     assert!(controller.ensure_visible_at(now + Duration::from_millis(10)));
     frame(&mut runtime, now + Duration::from_millis(10));
     assert_eq!(tooltip_bounds(&runtime), expected(380.));
-    let bubble = runtime.tree().element_with_key(&"measured tooltip".into()).unwrap();
+    let bubble = runtime
+        .tree()
+        .element_with_key(&"measured tooltip".into())
+        .unwrap();
 
     set_inset(&mut runtime, 200.);
     frame(&mut runtime, now + Duration::from_millis(20));
     assert_eq!(tooltip_bounds(&runtime), expected(340.));
-    assert_eq!(runtime.tree().element_with_key(&"measured tooltip".into()), Some(bubble));
+    assert_eq!(
+        runtime.tree().element_with_key(&"measured tooltip".into()),
+        Some(bubble)
+    );
 
     set_inset(&mut runtime, 0.);
     frame(&mut runtime, now + Duration::from_millis(30));

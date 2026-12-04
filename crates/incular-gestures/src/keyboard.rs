@@ -6,7 +6,9 @@ use std::collections::{HashMap, HashSet};
 
 use std::rc::{Rc, Weak};
 
-use incular_core::{Code, HardwareKeyboardState, KeyboardEvent, KeyboardKey, LogicalKeyboardKey, Modifiers};
+use incular_core::{
+    Code, HardwareKeyboardState, KeyboardEvent, KeyboardKey, LogicalKeyboardKey, Modifiers,
+};
 
 use crate::details::{FocusKeyHandlerOwner, GestureCallbacks};
 
@@ -488,10 +490,7 @@ impl<'a> ActionContext<'a> {
     /// A visitor returning false stops the walk.
     #[doc(hidden)]
     #[must_use]
-    pub fn with_ancestor_scopes(
-        mut self,
-        ancestor_scopes: &'a ActionAncestorScopes<'a>,
-    ) -> Self {
+    pub fn with_ancestor_scopes(mut self, ancestor_scopes: &'a ActionAncestorScopes<'a>) -> Self {
         self.ancestor_scopes = Some(ancestor_scopes);
         self
     }
@@ -643,7 +642,9 @@ type ActionOverrideCallback<C> = dyn for<'a> Fn(ActionOverrideInvocation<'a, C>)
 /// A replacement intent cannot be dispatched through the already chosen
 /// override chain because it points at a different command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("The replacement intent cannot be handled by this action override: it addresses a different command.")]
+#[error(
+    "The replacement intent cannot be handled by this action override: it addresses a different command."
+)]
 pub struct ActionOverrideIntentError;
 
 #[cfg(debug_assertions)]
@@ -660,7 +661,10 @@ struct ActionCycleGuard<'a>(&'a Cell<bool>);
 #[cfg(debug_assertions)]
 impl<'a> ActionCycleGuard<'a> {
     fn enter(flag: &'a Cell<bool>, assertion: &'static str) -> Self {
-        assert!(!flag.replace(true), "{assertion}: the same action override was re-entered");
+        assert!(
+            !flag.replace(true),
+            "{assertion}: the same action override was re-entered"
+        );
         Self(flag)
     }
 }
@@ -718,7 +722,6 @@ impl<'a, C: CommandId> ActionOverrideInvocation<'a, C> {
         }
         Ok(self.overridden.invoke_enabled_output(intent, self.context))
     }
-
 }
 
 #[derive(Clone)]
@@ -893,10 +896,7 @@ impl<C: CommandId> Action<C> {
     /// Resolves a mounted chain without changing any registered action.
     #[doc(hidden)]
     #[must_use]
-    pub fn resolve_ancestor_overrides(
-        &self,
-        ancestors: &ActionAncestorScopes<'_>,
-    ) -> Option<Self> {
+    pub fn resolve_ancestor_overrides(&self, ancestors: &ActionAncestorScopes<'_>) -> Option<Self> {
         if !self.overridable {
             return None;
         }
@@ -917,11 +917,14 @@ impl<C: CommandId> Action<C> {
     #[must_use]
     pub fn is_enabled(&self) -> bool {
         #[cfg(debug_assertions)]
-        let _cycle = self.cycles.as_ref().map(|cycles| ActionCycleGuard::enter(
-            &cycles.enabled, "debugAssertIsEnabledMutuallyRecursive",
-        ));
+        let _cycle = self.cycles.as_ref().map(|cycles| {
+            ActionCycleGuard::enter(&cycles.enabled, "debugAssertIsEnabledMutuallyRecursive")
+        });
         if self.defer_override_enablement {
-            return self.overridden.as_ref().is_some_and(|action| action.is_enabled());
+            return self
+                .overridden
+                .as_ref()
+                .is_some_and(|action| action.is_enabled());
         }
         self.enabled.get()
             && self
@@ -944,13 +947,17 @@ impl<C: CommandId> Action<C> {
         context: Option<&ActionContext<'_>>,
     ) -> bool {
         #[cfg(debug_assertions)]
-        let _cycle = self.cycles.as_ref().map(|cycles| ActionCycleGuard::enter(
-            &cycles.enabled_in_context, "debugAssertIsActionEnabledMutuallyRecursive",
-        ));
+        let _cycle = self.cycles.as_ref().map(|cycles| {
+            ActionCycleGuard::enter(
+                &cycles.enabled_in_context,
+                "debugAssertIsActionEnabledMutuallyRecursive",
+            )
+        });
         if self.defer_override_enablement {
-            return self.overridden.as_ref().is_some_and(|action| {
-                action.is_action_enabled_in_context(intent, context)
-            });
+            return self
+                .overridden
+                .as_ref()
+                .is_some_and(|action| action.is_action_enabled_in_context(intent, context));
         }
         self.is_enabled()
             && self.intent.command() == intent.command()
@@ -1108,9 +1115,9 @@ impl<C: CommandId> Action<C> {
         context: Option<&ActionContext<'_>>,
     ) -> ActionOutput {
         #[cfg(debug_assertions)]
-        let _cycle = self.cycles.as_ref().map(|cycles| ActionCycleGuard::enter(
-            &cycles.invoking, "debugAssertMutuallyRecursive",
-        ));
+        let _cycle = self.cycles.as_ref().map(|cycles| {
+            ActionCycleGuard::enter(&cycles.invoking, "debugAssertMutuallyRecursive")
+        });
         self.notify_invocation(ActionInvocationPhase::Start);
         let result = match (&self.overridden, &self.override_callback) {
             (Some(overridden), Some(handler)) => handler(ActionOverrideInvocation {
@@ -1244,13 +1251,16 @@ pub enum ShortcutMatch {
 }
 
 mod action_diagnostics;
-mod shortcut_manager;
 mod shortcut_diagnostics;
+mod shortcut_manager;
 pub use shortcut_diagnostics::ShortcutBindingDiagnostic;
 pub use shortcut_manager::ShortcutManager;
 
-type ScopedShortcutFinder =
-    dyn Fn(&KeyboardEvent, Option<&HardwareKeyboardState>, RawKeyDelivery<'_>) -> Option<ShortcutMatch>;
+type ScopedShortcutFinder = dyn Fn(
+    &KeyboardEvent,
+    Option<&HardwareKeyboardState>,
+    RawKeyDelivery<'_>,
+) -> Option<ShortcutMatch>;
 
 /// Type-erased retained shortcut scope used by the widget tree to resolve
 /// local shortcut precedence before walking to an ancestor scope.
@@ -1295,7 +1305,9 @@ impl ErasedShortcutScope {
     ) -> Rc<Self> {
         Rc::new(Self {
             finder: Rc::new(move |event, keyboard, raw| {
-                primary.find_match(event, keyboard, raw).or_else(|| fallback.find_match(event, keyboard, raw))
+                primary
+                    .find_match(event, keyboard, raw)
+                    .or_else(|| fallback.find_match(event, keyboard, raw))
             }),
             modal: None,
         })
@@ -1529,7 +1541,8 @@ impl<C: CommandId> ActionRegistry for Actions<C> {
         if !action.is_action_enabled_in_context(&intent, context) {
             return Some(EnabledShortcutAction::Disabled);
         }
-        let result = dispatch_bound_action_output(action, &intent, erased, dispatcher, context).result();
+        let result =
+            dispatch_bound_action_output(action, &intent, erased, dispatcher, context).result();
         Some(EnabledShortcutAction::Invoked(match result {
             ActionResult::Handled => action.to_key_event_result(&intent),
             ActionResult::Ignored => KeyEventResult::Ignored,
@@ -1696,7 +1709,8 @@ impl ErasedActionScope {
         find: impl Fn() -> Option<Rc<ScopedActionDispatcher>>,
         context: Option<&ActionContext<'_>>,
     ) -> Option<EnabledShortcutAction> {
-        self.registry.invoke_enabled_shortcut(intent, &find, context)
+        self.registry
+            .invoke_enabled_shortcut(intent, &find, context)
     }
 }
 
@@ -2121,7 +2135,10 @@ impl ShortcutActivator {
     #[doc(hidden)]
     #[must_use]
     pub fn platform_logical(key: LogicalKeyboardKey, modifiers: Modifiers) -> Self {
-        Self::PlatformLogical { key, modifiers: shortcut_modifiers(modifiers) }
+        Self::PlatformLogical {
+            key,
+            modifiers: shortcut_modifiers(modifiers),
+        }
     }
 
     /// Creates an application-defined match predicate. In a typed map,

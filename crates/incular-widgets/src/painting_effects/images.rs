@@ -11,8 +11,8 @@ use typed_builder::TypedBuilder;
 
 use crate::tree::{ImageFit, ImageOptions};
 use crate::{
-    AlignmentGeometry, BlurController, Builder, ColorFiltered, IconTheme, ImageRepeat, ProviderImage,
-    Semantics, SizedBox, Widget,
+    AlignmentGeometry, BlurController, Builder, ColorFiltered, IconTheme, ImageRepeat,
+    ProviderImage, Semantics, SizedBox, Widget,
 };
 
 /// A source filter and group opacity that are ready for the retained image.
@@ -274,10 +274,9 @@ impl From<RawImage> for Widget {
                 fit: value.fit,
                 repeat: value.repeat,
                 alignment: value.alignment,
-                sampling: value.filter_quality.map_or(
-                    FilterQuality::Medium.sampling(),
-                    FilterQuality::sampling,
-                ),
+                sampling: value
+                    .filter_quality
+                    .map_or(FilterQuality::Medium.sampling(), FilterQuality::sampling),
                 center_slice: value.center_slice,
                 is_anti_alias: value.is_anti_alias,
                 match_text_direction: value.match_text_direction,

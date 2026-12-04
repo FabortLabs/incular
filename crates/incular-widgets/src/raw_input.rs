@@ -82,7 +82,12 @@ impl MouseTrackerAnnotation {
     #[must_use]
     pub fn new() -> Self {
         static IDS: incular_core::IdGenerator = incular_core::IdGenerator::new();
-        Self { id: IDS.next(), enter: None, exit: None, cursor: MouseCursor::Defer }
+        Self {
+            id: IDS.next(),
+            enter: None,
+            exit: None,
+            cursor: MouseCursor::Defer,
+        }
     }
 
     #[must_use]
@@ -118,7 +123,11 @@ impl fmt::Display for MouseTrackerAnnotation {
             (false, true) => "[exit]",
             (false, false) => "<none>",
         };
-        write!(f, "MouseTrackerAnnotation#{:05x}(callbacks: {callbacks}", self.short_id())?;
+        write!(
+            f,
+            "MouseTrackerAnnotation#{:05x}(callbacks: {callbacks}",
+            self.short_id()
+        )?;
         if let Some(cursor) = mouse_cursor_diagnostic(self.cursor) {
             write!(f, ", {cursor}")?;
         }
@@ -322,9 +331,18 @@ impl fmt::Debug for ListenerCallbacks {
             .field("on_pointer_hover", &self.on_pointer_hover.is_some())
             .field("on_pointer_cancel", &self.on_pointer_cancel.is_some())
             .field("on_pointer_signal", &self.on_pointer_signal.is_some())
-            .field("on_pointer_pan_zoom_start", &self.on_pointer_pan_zoom_start.is_some())
-            .field("on_pointer_pan_zoom_update", &self.on_pointer_pan_zoom_update.is_some())
-            .field("on_pointer_pan_zoom_end", &self.on_pointer_pan_zoom_end.is_some())
+            .field(
+                "on_pointer_pan_zoom_start",
+                &self.on_pointer_pan_zoom_start.is_some(),
+            )
+            .field(
+                "on_pointer_pan_zoom_update",
+                &self.on_pointer_pan_zoom_update.is_some(),
+            )
+            .field(
+                "on_pointer_pan_zoom_end",
+                &self.on_pointer_pan_zoom_end.is_some(),
+            )
             .field("on_trackpad_gesture", &self.on_trackpad_gesture.is_some())
             .finish()
     }
@@ -360,9 +378,18 @@ fn listener_callbacks_eq(left: &ListenerCallbacks, right: &ListenerCallbacks) ->
         && same_rc(&left.on_pointer_hover, &right.on_pointer_hover)
         && same_rc(&left.on_pointer_cancel, &right.on_pointer_cancel)
         && same_rc(&left.on_pointer_signal, &right.on_pointer_signal)
-        && same_rc(&left.on_pointer_pan_zoom_start, &right.on_pointer_pan_zoom_start)
-        && same_rc(&left.on_pointer_pan_zoom_update, &right.on_pointer_pan_zoom_update)
-        && same_rc(&left.on_pointer_pan_zoom_end, &right.on_pointer_pan_zoom_end)
+        && same_rc(
+            &left.on_pointer_pan_zoom_start,
+            &right.on_pointer_pan_zoom_start,
+        )
+        && same_rc(
+            &left.on_pointer_pan_zoom_update,
+            &right.on_pointer_pan_zoom_update,
+        )
+        && same_rc(
+            &left.on_pointer_pan_zoom_end,
+            &right.on_pointer_pan_zoom_end,
+        )
         && same_rc(&left.on_trackpad_gesture, &right.on_trackpad_gesture)
 }
 
@@ -579,15 +606,28 @@ impl PointerListenerDiagnostics {
                 "signal",
             ),
             (callbacks.on_trackpad_gesture.is_some(), "trackpadGesture"),
-        ].into_iter().filter_map(|(set, name)| set.then_some(name)).collect();
-        Self { parent_offset: None, constraints: None, size: None, behavior, listeners }
+        ]
+        .into_iter()
+        .filter_map(|(set, name)| set.then_some(name))
+        .collect();
+        Self {
+            parent_offset: None,
+            constraints: None,
+            size: None,
+            behavior,
+            listeners,
+        }
     }
 
     /// Info-level properties in Flutter's listener diagnostic order.
     #[must_use]
     pub fn properties(&self) -> [String; 5] {
         raw_pointer_properties(
-            self.parent_offset, self.constraints, self.size, self.behavior, &self.listeners,
+            self.parent_offset,
+            self.constraints,
+            self.size,
+            self.behavior,
+            &self.listeners,
         )
     }
 }
@@ -603,7 +643,11 @@ fn raw_pointer_properties(
         value.map_or_else(|| format!("{name}: MISSING"), |v| format!("{name}: {v:?}"))
     }
     let behavior = hit_test_behavior_name(behavior);
-    let listeners = if listeners.is_empty() { "<none>".to_owned() } else { listeners.join(", ") };
+    let listeners = if listeners.is_empty() {
+        "<none>".to_owned()
+    } else {
+        listeners.join(", ")
+    };
     [
         value("parentData", offset),
         value("constraints", constraints),
@@ -714,19 +758,28 @@ impl Listener {
     }
 
     #[must_use]
-    pub fn on_pointer_pan_zoom_start(mut self, callback: impl Fn(PointerPanZoomDetails) + 'static) -> Self {
+    pub fn on_pointer_pan_zoom_start(
+        mut self,
+        callback: impl Fn(PointerPanZoomDetails) + 'static,
+    ) -> Self {
         self.callbacks.on_pointer_pan_zoom_start = Some(Rc::new(callback));
         self
     }
 
     #[must_use]
-    pub fn on_pointer_pan_zoom_update(mut self, callback: impl Fn(PointerPanZoomDetails) + 'static) -> Self {
+    pub fn on_pointer_pan_zoom_update(
+        mut self,
+        callback: impl Fn(PointerPanZoomDetails) + 'static,
+    ) -> Self {
         self.callbacks.on_pointer_pan_zoom_update = Some(Rc::new(callback));
         self
     }
 
     #[must_use]
-    pub fn on_pointer_pan_zoom_end(mut self, callback: impl Fn(PointerPanZoomDetails) + 'static) -> Self {
+    pub fn on_pointer_pan_zoom_end(
+        mut self,
+        callback: impl Fn(PointerPanZoomDetails) + 'static,
+    ) -> Self {
         self.callbacks.on_pointer_pan_zoom_end = Some(Rc::new(callback));
         self
     }
@@ -964,9 +1017,11 @@ impl RawGestureDetector {
 
     fn install_factory(&mut self, factory: ErasedGestureRecognizerFactory) {
         let kind = factory.type_id();
-        if let Some(index) = self.factories.iter().position(|entry| {
-            ErasedGestureRecognizerFactory::type_id(entry) == kind
-        }) {
+        if let Some(index) = self
+            .factories
+            .iter()
+            .position(|entry| ErasedGestureRecognizerFactory::type_id(entry) == kind)
+        {
             self.factories[index] = factory;
         } else {
             self.factories.push(factory);
@@ -1084,7 +1139,8 @@ impl MouseRegionDiagnostics {
             self.size,
             self.behavior,
             &self.listeners,
-        ).to_vec();
+        )
+        .to_vec();
         if let Some(cursor) = mouse_cursor_diagnostic(self.cursor) {
             properties.push(cursor);
         }
@@ -1513,7 +1569,10 @@ impl SignalSessions {
     }
 
     fn pop(&mut self) -> SignalResolution {
-        self.nested.pop().or_else(|| self.root.take()).expect("active signal session")
+        self.nested
+            .pop()
+            .or_else(|| self.root.take())
+            .expect("active signal session")
     }
 }
 
@@ -1540,14 +1599,21 @@ impl SignalSession {
     pub(crate) fn finish(mut self) -> Option<SignalWinner> {
         self.open = false;
         let claim = SIGNAL_RESOLUTION.with(|sessions| sessions.borrow_mut().pop().claim)?;
-        let SignalClaim { listener, callback, event } = claim;
-        Some((listener, Box::new(move || {
-            // The winning callback no longer dispatches a listener event.
-            // Mask an outer session before invoking it, while still allowing
-            // the application to start a fresh nested dispatch.
-            let _resolved = SignalSession::new(false);
-            callback(event);
-        })))
+        let SignalClaim {
+            listener,
+            callback,
+            event,
+        } = claim;
+        Some((
+            listener,
+            Box::new(move || {
+                // The winning callback no longer dispatches a listener event.
+                // Mask an outer session before invoking it, while still allowing
+                // the application to start a fresh nested dispatch.
+                let _resolved = SignalSession::new(false);
+                callback(event);
+            }),
+        ))
     }
 }
 
@@ -1570,8 +1636,7 @@ impl PointerSignalResolver {
         let event = *event;
         let pending = SIGNAL_RESOLUTION.with(|sessions| {
             let mut sessions = sessions.borrow_mut();
-            let Some(resolution) = sessions.current().filter(|resolution| resolution.active)
-            else {
+            let Some(resolution) = sessions.current().filter(|resolution| resolution.active) else {
                 return Some(callback);
             };
             if resolution.claim.is_none() {
@@ -1600,7 +1665,6 @@ impl PointerSignalResolver {
             }
         });
     }
-
 }
 
 // A registry key selects the phase by its Rust type. The focus and pointer

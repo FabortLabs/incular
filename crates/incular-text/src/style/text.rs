@@ -339,9 +339,11 @@ impl PartialEq for TextScaler {
         use TextScalerKind::{ClampedSystem, Nonlinear, System};
         match (self.kind, other.kind) {
             (Nonlinear, Nonlinear) => {
-                self.nonlinear.zip(other.nonlinear)
+                self.nonlinear
+                    .zip(other.nonlinear)
                     .is_some_and(|(a, b)| std::ptr::fn_addr_eq(a, b))
-                    && self.min == other.min && self.max == other.max
+                    && self.min == other.min
+                    && self.max == other.max
             }
             (Nonlinear, _) | (_, Nonlinear) => false,
             (ClampedSystem, ClampedSystem) => {
@@ -394,7 +396,11 @@ impl TextScaler {
         let estimate = scale(14.) / 14.;
         Self {
             kind: TextScalerKind::Nonlinear,
-            factor: if estimate.is_finite() { estimate.max(0.) } else { 1. },
+            factor: if estimate.is_finite() {
+                estimate.max(0.)
+            } else {
+                1.
+            },
             nonlinear: Some(scale),
             ..Self::NO_SCALING
         }
@@ -409,7 +415,10 @@ impl TextScaler {
     /// 14 px font. Layout should use [`Self::scale`] for each actual size.
     #[must_use]
     pub const fn factor(self) -> f32 {
-        if !matches!(self.kind, TextScalerKind::ClampedSystem | TextScalerKind::Nonlinear) {
+        if !matches!(
+            self.kind,
+            TextScalerKind::ClampedSystem | TextScalerKind::Nonlinear
+        ) {
             self.factor
         } else if self.factor < self.min {
             self.min
@@ -445,7 +454,11 @@ impl TextScaler {
                 return font_size;
             }
             let scaled = scale(font_size);
-            let scaled = if scaled.is_finite() { scaled.max(0.) } else { font_size };
+            let scaled = if scaled.is_finite() {
+                scaled.max(0.)
+            } else {
+                font_size
+            };
             let maximum = if self.max.is_infinite() {
                 f32::INFINITY
             } else {
@@ -482,7 +495,11 @@ impl TextScaler {
                     Self::linear(self.min.clamp(min, max))
                 } else {
                     Self {
-                        kind: if self.nonlinear.is_some() { Nonlinear } else { ClampedSystem },
+                        kind: if self.nonlinear.is_some() {
+                            Nonlinear
+                        } else {
+                            ClampedSystem
+                        },
                         min: lower,
                         max: upper,
                         ..self

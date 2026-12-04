@@ -313,9 +313,11 @@ impl LeaderPublications {
     fn remove(&mut self, retire: impl Fn(&LeaderData) -> bool) {
         self.previous
             .retain(|leader| leader.tree.strong_count() != 0 && !retire(leader));
-        if self.latest.as_ref().is_some_and(|leader| {
-            leader.tree.strong_count() == 0 || retire(leader)
-        }) {
+        if self
+            .latest
+            .as_ref()
+            .is_some_and(|leader| leader.tree.strong_count() == 0 || retire(leader))
+        {
             self.latest = self.previous.pop();
         }
     }
@@ -406,7 +408,9 @@ impl LayerLink {
             .map_or(0, |leader| leader.generation)
     }
     fn placement_in(&self, tree: &Rc<()>) -> Option<(Transform, Size)> {
-        self.0.borrow().live()
+        self.0
+            .borrow()
+            .live()
             .find(|leader| std::ptr::eq(leader.tree.as_ptr(), Rc::as_ptr(tree)))
             .map(|leader| (leader.transform, leader.size))
     }
@@ -462,7 +466,8 @@ impl LayerLink {
             transform,
             size,
             generation,
-        }) && former.tree.strong_count() != 0 {
+        }) && former.tree.strong_count() != 0
+        {
             state.previous.push(former);
         }
     }
@@ -704,7 +709,10 @@ fn conservative(rect: Rect) -> Option<Rect> {
     .into_iter()
     .fold(1_f32, |largest, value| largest.max(value.abs()));
     let margin = magnitude * (8. * f32::EPSILON);
-    let size = Size::maybe_new(rect.size.width + 2. * margin, rect.size.height + 2. * margin)?;
+    let size = Size::maybe_new(
+        rect.size.width + 2. * margin,
+        rect.size.height + 2. * margin,
+    )?;
     let origin = Offset::new(rect.origin.x - margin, rect.origin.y - margin);
     (origin.x.is_finite() && origin.y.is_finite()).then(|| Rect::from_origin_size(origin, size))
 }
@@ -1051,9 +1059,10 @@ impl LayerTree {
     #[must_use]
     pub fn subtree_has_composition_callbacks(&self, root: LayerId) -> bool {
         self.layers.contains(root.0)
-            && self.composition_observers.observed_layers().any(|observed| {
-                self.layer_path_contains(observed, root)
-            })
+            && self
+                .composition_observers
+                .observed_layers()
+                .any(|observed| self.layer_path_contains(observed, root))
     }
 
     fn layer_path_contains(&self, layer: LayerId, ancestor: LayerId) -> bool {
@@ -1071,7 +1080,8 @@ impl LayerTree {
     }
 
     fn actually_attached(&self, layer: LayerId) -> bool {
-        self.root.is_some_and(|root| self.layer_path_contains(layer, root))
+        self.root
+            .is_some_and(|root| self.layer_path_contains(layer, root))
     }
 
     fn fire_composition_callbacks(&mut self) {
@@ -1207,14 +1217,19 @@ impl LayerTree {
         })
     }
     pub(crate) fn is_painting_container(&self, id: LayerId) -> bool {
-        self.layers.get(id.0).is_some_and(|layer| !matches!(layer.kind, LayerKind::Picture { .. }))
+        self.layers
+            .get(id.0)
+            .is_some_and(|layer| !matches!(layer.kind, LayerKind::Picture { .. }))
     }
 
     pub(crate) fn append_recording_picture(&mut self, container: LayerId, bounds: Rect) -> LayerId {
         debug_assert!(self.is_painting_container(container));
         let picture = self.create_picture(DisplayList::new(), bounds);
         self.layers.get_mut(picture.0).expect("new picture").parent = Some(container);
-        let parent = self.layers.get_mut(container.0).expect("validated container");
+        let parent = self
+            .layers
+            .get_mut(container.0)
+            .expect("validated container");
         parent.children.push(picture);
         parent.generation = next_generation(&mut self.next_generation);
         self.reset_children_cull_bounds(container);
@@ -1222,7 +1237,10 @@ impl LayerTree {
     }
 
     pub(crate) fn discard_recording_picture(&mut self, container: LayerId, picture: LayerId) {
-        let parent = self.layers.get_mut(container.0).expect("validated container");
+        let parent = self
+            .layers
+            .get_mut(container.0)
+            .expect("validated container");
         // The context owns the tree's only mutable borrow for this recording.
         debug_assert_eq!(parent.children.last(), Some(&picture));
         parent.children.pop();
@@ -1230,7 +1248,11 @@ impl LayerTree {
         self.remove(picture);
     }
 
-    pub(crate) fn set_recording_picture_hints(&mut self, picture: LayerId, hints: crate::PictureCacheHints) {
+    pub(crate) fn set_recording_picture_hints(
+        &mut self,
+        picture: LayerId,
+        hints: crate::PictureCacheHints,
+    ) {
         let LayerKind::Picture { display_list, .. } =
             &mut self.layers.get_mut(picture.0).expect("active picture").kind
         else {
@@ -1442,7 +1464,11 @@ impl LayerTree {
     }
 
     /// Changes edge coverage without recreating the clip or its contour.
-    pub fn update_clip_rsuperellipse_coverage(&mut self, id: LayerId, coverage: ClipCoverage) -> bool {
+    pub fn update_clip_rsuperellipse_coverage(
+        &mut self,
+        id: LayerId,
+        coverage: ClipCoverage,
+    ) -> bool {
         let Some((LayerKind::ClipRSuperellipse { shape, .. }, _)) = self.layer(id) else {
             return false;
         };
@@ -1504,13 +1530,17 @@ impl LayerTree {
                 shadow.sigma_x,
                 shadow.sigma_y,
                 shadow.color,
-            ).glyph_clear_mask(shadow.glyph_clear_mask).shadow_only(shadow.shadow_only),
+            )
+            .glyph_clear_mask(shadow.glyph_clear_mask)
+            .shadow_only(shadow.shadow_only),
         })
     }
     /// Creates an isolated color-matrix stage. Matrix changes are compositor
     /// updates and deliberately do not change the source generation.
     pub fn create_color_filter(&mut self, filter: ColorFilter) -> LayerId {
-        self.insert(LayerKind::ColorFilter { filter: Box::new(filter) })
+        self.insert(LayerKind::ColorFilter {
+            filter: Box::new(filter),
+        })
     }
     /// A source-bounded filter runs on each image draw before geometric
     /// coverage. Other commands are untouched. Otherwise the filter treats
@@ -1738,7 +1768,10 @@ impl LayerTree {
     }
     pub fn remove(&mut self, id: LayerId) {
         let clear_descendant_links = self.leader_layers != 0
-            && self.layers.get(id.0).is_some_and(|layer| !layer.children.is_empty())
+            && self
+                .layers
+                .get(id.0)
+                .is_some_and(|layer| !layer.children.is_empty())
             && self.actually_attached(id);
         if let Some(layer) = self.layers.remove(id.0) {
             self.composition_observers.clear_layer(id);
@@ -1786,7 +1819,11 @@ impl LayerTree {
         }
     }
     pub fn set_children(&mut self, id: LayerId, children: Vec<LayerId>) {
-        if self.layers.get(id.0).is_none_or(|layer| layer.children == children) {
+        if self
+            .layers
+            .get(id.0)
+            .is_none_or(|layer| layer.children == children)
+        {
             return;
         }
         let track_detachment = self.leader_layers != 0 || !self.composition_observers.is_empty();
@@ -1837,7 +1874,9 @@ impl LayerTree {
             };
             let mut retained = std::mem::take(&mut parent.children);
             retained.retain(|child| {
-                self.layers.get(child.0).is_some_and(|layer| layer.parent == Some(old))
+                self.layers
+                    .get(child.0)
+                    .is_some_and(|layer| layer.parent == Some(old))
             });
             if let Some(parent) = self.layers.get_mut(old.0) {
                 parent.children = retained;
@@ -2123,18 +2162,41 @@ impl LayerTree {
             return false;
         };
         let same_geometry = match (&mut layer.kind, &geometry) {
-            (LayerKind::ClipRect { rect, coverage: current }, LayerClipGeometry::Rect(next)) =>
-                (*rect == *next).then_some(current),
-            (LayerKind::ClipRRect { rrect, coverage: current }, LayerClipGeometry::RRect(next)) =>
-                (*rrect == *next).then_some(current),
             (
-                LayerKind::ClipPath { path, fill_rule: FillRule::NonZero, coverage: current },
+                LayerKind::ClipRect {
+                    rect,
+                    coverage: current,
+                },
+                LayerClipGeometry::Rect(next),
+            ) => (*rect == *next).then_some(current),
+            (
+                LayerKind::ClipRRect {
+                    rrect,
+                    coverage: current,
+                },
+                LayerClipGeometry::RRect(next),
+            ) => (*rrect == *next).then_some(current),
+            (
+                LayerKind::ClipPath {
+                    path,
+                    fill_rule: FillRule::NonZero,
+                    coverage: current,
+                },
                 LayerClipGeometry::Path(next),
             ) => (Arc::ptr_eq(path, next) || path.as_ref() == next.as_ref()).then_some(current),
-            (LayerKind::ClipOval { rect, coverage: current }, LayerClipGeometry::Oval(next)) =>
-                (*rect == *next).then_some(current),
             (
-                LayerKind::ClipRSuperellipse { shape, coverage: current, .. },
+                LayerKind::ClipOval {
+                    rect,
+                    coverage: current,
+                },
+                LayerClipGeometry::Oval(next),
+            ) => (*rect == *next).then_some(current),
+            (
+                LayerKind::ClipRSuperellipse {
+                    shape,
+                    coverage: current,
+                    ..
+                },
                 LayerClipGeometry::RSuperellipse(next),
             ) => (*shape == *next).then_some(current),
             (
@@ -2425,7 +2487,9 @@ impl LayerTree {
             shadow.sigma_x,
             shadow.sigma_y,
             shadow.color,
-        ).glyph_clear_mask(shadow.glyph_clear_mask).shadow_only(shadow.shadow_only);
+        )
+        .glyph_clear_mask(shadow.glyph_clear_mask)
+        .shadow_only(shadow.shadow_only);
         if *current == shadow {
             return false;
         }
@@ -2676,14 +2740,16 @@ impl LayerTree {
     /// in the scene published by the most recent flatten.
     #[must_use]
     pub fn find_annotation<T: Any + Clone>(&self, point: Offset) -> Option<T> {
-        self.annotation_scene.annotations_at::<T>(point)
+        self.annotation_scene
+            .annotations_at::<T>(point)
             .next()
             .map(|(value, _)| value.clone())
     }
 
     #[must_use]
     pub fn find_annotations<T: Any + Clone>(&self, point: Offset) -> Vec<T> {
-        self.annotation_scene.annotations_at::<T>(point)
+        self.annotation_scene
+            .annotations_at::<T>(point)
             .map(|(value, _)| value.clone())
             .collect()
     }
@@ -2696,7 +2762,8 @@ impl LayerTree {
         &self,
         point: Offset,
     ) -> Vec<AnnotationEntry<T>> {
-        self.annotation_scene.annotations_at::<T>(point)
+        self.annotation_scene
+            .annotations_at::<T>(point)
             .map(|(value, local_position)| AnnotationEntry {
                 annotation: value.clone(),
                 local_position,
@@ -2803,7 +2870,11 @@ impl LayerTree {
         pixel_ratio: f64,
     ) -> Option<LayerImageScene> {
         let (kind, _) = self.layer(id)?;
-        let LayerKind::Transform { transform, sampling: None } = kind else {
+        let LayerKind::Transform {
+            transform,
+            sampling: None,
+        } = kind
+        else {
             return None;
         };
         let layer_to_parent = *transform;
@@ -2835,11 +2906,13 @@ impl LayerTree {
             // A leader's publication belongs to the containing scene,
             // even if only its follower is in the recording. Map that
             // placement back into the crop without moving either layer.
-            self.raster_to_world = self.layer_parent_world_transform(id).map(|parent_to_world| {
-                parent_to_world
-                    .then(layer_to_parent)
-                    .then(Transform::translation(bounds.origin))
-            });
+            self.raster_to_world = self
+                .layer_parent_world_transform(id)
+                .map(|parent_to_world| {
+                    parent_to_world
+                        .then(layer_to_parent)
+                        .then(Transform::translation(bounds.origin))
+                });
         }
         self.recording_layer_image = true;
         self.begin_memo_pass();
@@ -2894,13 +2967,14 @@ impl LayerTree {
         let mut retired = self
             .opacity_sources
             .extract_if(|id| {
-                bypass_opacity || self.layers.get(id.0).is_none_or(|layer| {
-                    !matches!(layer.kind, LayerKind::Opacity { alpha } if alpha < 1.)
-                        || !layer
-                            .children
-                            .iter()
-                            .any(|child| self.layers.contains(child.0))
-                })
+                bypass_opacity
+                    || self.layers.get(id.0).is_none_or(|layer| {
+                        !matches!(layer.kind, LayerKind::Opacity { alpha } if alpha < 1.)
+                            || !layer
+                                .children
+                                .iter()
+                                .any(|child| self.layers.contains(child.0))
+                    })
             })
             .collect::<Vec<_>>();
         retired.sort_unstable_by_key(|id| id.raw());
@@ -3173,7 +3247,9 @@ impl LayerTree {
             if retained {
                 content.children.push(child_bounds);
             }
-            match bounds.map_or(Some(child_bounds), |bounds| try_union_bounds(bounds, child_bounds)) {
+            match bounds.map_or(Some(child_bounds), |bounds| {
+                try_union_bounds(bounds, child_bounds)
+            }) {
                 Some(joined) => bounds = Some(joined),
                 None => cullable = false,
             }
@@ -3185,9 +3261,14 @@ impl LayerTree {
                 start <= next_start && end <= next_end
             })
         };
-        content.axis = (cullable && every_child_bounded && content.children.len() >= CHILD_INDEX_MIN)
-            .then(|| [Axis::Vertical, Axis::Horizontal].into_iter().find(|axis| ascends(*axis)))
-            .flatten();
+        content.axis =
+            (cullable && every_child_bounded && content.children.len() >= CHILD_INDEX_MIN)
+                .then(|| {
+                    [Axis::Vertical, Axis::Horizontal]
+                        .into_iter()
+                        .find(|axis| ascends(*axis))
+                })
+                .flatten();
         if content.axis.is_none() {
             content.children.clear();
         }
@@ -3258,7 +3339,10 @@ impl LayerTree {
             });
             return;
         };
-        let total = self.layers.get(id.0).map_or(0, |layer| layer.children.len());
+        let total = self
+            .layers
+            .get(id.0)
+            .map_or(0, |layer| layer.children.len());
         self.diagnostics.layers_culled += (total - range.len()) as u64;
         let start = self.child_stack.len();
         if let Some(layer) = self.layers.get(id.0) {
@@ -3282,7 +3366,10 @@ impl LayerTree {
         if let CullBounds::Known { bounds, cullable } = layer.cull {
             return (bounds, cullable);
         }
-        if let LayerKind::Transform { transform, sampling } = &layer.kind
+        if let LayerKind::Transform {
+            transform,
+            sampling,
+        } = &layer.kind
             && !transform.has_drawable_area()
         {
             // A sampled finite singular transform still records its source
@@ -3320,7 +3407,10 @@ impl LayerTree {
                 // The box of the children's union contains every child's
                 // box; the margin covers rounding in the different order.
                 // Larger bounds only cull less, never differently.
-                match local.try_transform_rect_bbox(content_bounds).and_then(conservative) {
+                match local
+                    .try_transform_rect_bbox(content_bounds)
+                    .and_then(conservative)
+                {
                     Some(placed) => match bounds
                         .map_or(Some(placed), |bounds| try_union_bounds(bounds, placed))
                     {
@@ -3389,7 +3479,8 @@ impl LayerTree {
             let (bounds, cullable) = self.cull_bounds(id);
             if cullable
                 && bounds.is_none_or(|bounds| {
-                    world_transform.try_transform_rect_bbox(bounds)
+                    world_transform
+                        .try_transform_rect_bbox(bounds)
                         .is_some_and(|world| !active.intersects(world))
                 })
             {
@@ -3449,7 +3540,10 @@ impl LayerTree {
                 self.flattened_pictures.truncate(start);
                 return;
             };
-            (matrix, clip.and_then(|rect| world.try_transform_rect_bbox(rect)))
+            (
+                matrix,
+                clip.and_then(|rect| world.try_transform_rect_bbox(rect)),
+            )
         } else {
             (matrix, clip)
         };
@@ -3824,7 +3918,11 @@ impl LayerTree {
                 out.push(PaintCommand::PushOpacity {
                     layer: id,
                     alpha: if invisible { 0.0 } else { alpha },
-                    generation: if invisible { 0 } else { self.subtree_generation(id) },
+                    generation: if invisible {
+                        0
+                    } else {
+                        self.subtree_generation(id)
+                    },
                     bounds,
                 });
                 if !invisible {
@@ -3875,7 +3973,11 @@ impl LayerTree {
                 });
                 out.push(PaintCommand::PopEffect);
             }
-            LayerKind::ViewportStretch { axis, strength, size } => {
+            LayerKind::ViewportStretch {
+                axis,
+                strength,
+                size,
+            } => {
                 let Some(bounds) = active_stretch_viewport(strength, size) else {
                     self.visit_children(id, false, |tree, child| {
                         tree.flatten_layer(child, world_transform, clip, out)
@@ -3895,16 +3997,13 @@ impl LayerTree {
                     bounds,
                 });
                 let saved_projection = self.raster_to_world;
-                self.raster_to_world = Some(saved_projection
-                    .unwrap_or(Transform::IDENTITY)
-                    .then(world_transform));
+                self.raster_to_world = Some(
+                    saved_projection
+                        .unwrap_or(Transform::IDENTITY)
+                        .then(world_transform),
+                );
                 self.visit_children(id, false, |tree, child| {
-                    tree.flatten_layer(
-                        child,
-                        Transform::IDENTITY,
-                        Some(bounds),
-                        out,
-                    )
+                    tree.flatten_layer(child, Transform::IDENTITY, Some(bounds), out)
                 });
                 self.raster_to_world = saved_projection;
                 out.push(PaintCommand::PopEffect);
@@ -4116,7 +4215,10 @@ impl LayerTree {
         let Some(layer) = self.layers.get(id.0) else {
             return;
         };
-        if let LayerKind::Leader { link, publisher, .. } = &layer.kind {
+        if let LayerKind::Leader {
+            link, publisher, ..
+        } = &layer.kind
+        {
             link.clear_if_owned_by(publisher);
         }
         for child in &layer.children {
@@ -4140,9 +4242,13 @@ impl LayerTree {
     #[must_use]
     pub fn has_enclosed_linked_leader(&self) -> bool {
         #[cfg(debug_assertions)]
-        { self.leader_inside_follower }
+        {
+            self.leader_inside_follower
+        }
         #[cfg(not(debug_assertions))]
-        { false }
+        {
+            false
+        }
     }
 
     /// Whether this scene still has distinct attached leaders using the
@@ -4473,13 +4579,12 @@ impl LayerTree {
             {
                 // An enclosing effect must not reuse its old source after
                 // the diagnostic switch changes the child's blend.
-                let displayed_alpha = if self.debug_disable_opacity_layers()
-                    && !opacity_is_transparent(*alpha)
-                {
-                    1.0
-                } else {
-                    *alpha
-                };
+                let displayed_alpha =
+                    if self.debug_disable_opacity_layers() && !opacity_is_transparent(*alpha) {
+                        1.0
+                    } else {
+                        *alpha
+                    };
                 value = value.rotate_left(11) ^ u64::from(displayed_alpha.to_bits());
             }
             if let Some(child_layer) = self.layers.get(child.0) {
@@ -4513,7 +4618,11 @@ impl LayerTree {
                             }
                         }
                     }
-                    LayerKind::ViewportStretch { axis, strength, size } => {
+                    LayerKind::ViewportStretch {
+                        axis,
+                        strength,
+                        size,
+                    } => {
                         value = value.rotate_left(13)
                             ^ u64::from(u32::from(matches!(axis, Axis::Vertical)))
                             ^ u64::from(strength.to_bits()).rotate_left(8)
@@ -4630,11 +4739,18 @@ impl LayerTree {
     fn subtree_bounds(&self, id: LayerId, world_transform: Transform) -> Option<Rect> {
         let layer = self.layers.get(id.0)?;
         let children_at = |world: Transform| {
-            join_bounds(layer.children.iter().filter_map(|child| self.subtree_bounds(*child, world)))
+            join_bounds(
+                layer
+                    .children
+                    .iter()
+                    .filter_map(|child| self.subtree_bounds(*child, world)),
+            )
         };
         match &layer.kind {
             LayerKind::Picture { bounds, .. } => world_transform.try_transform_rect_bbox(*bounds),
-            LayerKind::Transform { transform: local, .. } => {
+            LayerKind::Transform {
+                transform: local, ..
+            } => {
                 let world = world_transform.then(*local);
                 if !world.has_drawable_area() {
                     return None;
@@ -4685,7 +4801,10 @@ impl LayerTree {
     fn effect_source_bounds(&self, id: LayerId, world_transform: Transform) -> Option<Rect> {
         let layer = self.layers.get(id.0)?;
         join_bounds(
-            layer.children.iter().filter_map(|child| self.visual_subtree_bounds(*child, world_transform)),
+            layer
+                .children
+                .iter()
+                .filter_map(|child| self.visual_subtree_bounds(*child, world_transform)),
         )
     }
 
@@ -4716,12 +4835,17 @@ impl LayerTree {
     ) -> Option<Rect> {
         let child_bounds = |tree: &Self, transform: Transform| {
             join_bounds(
-                layer.children.iter().filter_map(|child| tree.visual_subtree_bounds(*child, transform)),
+                layer
+                    .children
+                    .iter()
+                    .filter_map(|child| tree.visual_subtree_bounds(*child, transform)),
             )
         };
         match &layer.kind {
             LayerKind::Picture { bounds, .. } => world_transform.try_transform_rect_bbox(*bounds),
-            LayerKind::Transform { transform: local, .. } => {
+            LayerKind::Transform {
+                transform: local, ..
+            } => {
                 let world = world_transform.then(*local);
                 if !world.has_drawable_area() {
                     return None;
@@ -4767,7 +4891,9 @@ impl LayerTree {
             }
             LayerKind::Morphology { filter } => child_bounds(self, world_transform)
                 .map(|bounds| filter.visual_bounds(bounds, world_transform)),
-            LayerKind::DropShadow { shadow } if shadow.shadow_only && shadow.color.alpha == 0 => None,
+            LayerKind::DropShadow { shadow } if shadow.shadow_only && shadow.color.alpha == 0 => {
+                None
+            }
             LayerKind::DropShadow { shadow } => child_bounds(self, world_transform).map(|bounds| {
                 // A zero-area source cannot cast a shadow. Do not turn an
                 // empty rectangle into positive GPU bounds by inflating it.
@@ -4812,13 +4938,20 @@ impl LayerTree {
             return;
         }
         let kind = match &layer.kind {
-            LayerKind::Picture { bounds, display_list } => {
+            LayerKind::Picture {
+                bounds,
+                display_list,
+            } => {
                 let commands = display_list.commands().len();
                 let generation = layer.generation;
                 if let Some(world) = world_transform.try_transform_rect_bbox(*bounds) {
-                    format!("Picture(local_bounds={bounds:?}, world_bounds={world:?}, clip={clip:?}, commands={commands}, generation={generation})")
+                    format!(
+                        "Picture(local_bounds={bounds:?}, world_bounds={world:?}, clip={clip:?}, commands={commands}, generation={generation})"
+                    )
                 } else {
-                    format!("Picture(local_bounds={bounds:?}, non-drawable transform: unrepresentable bounds, commands={commands}, generation={generation})")
+                    format!(
+                        "Picture(local_bounds={bounds:?}, non-drawable transform: unrepresentable bounds, commands={commands}, generation={generation})"
+                    )
                 }
             }
             LayerKind::Transform { transform, .. } => {
@@ -4836,15 +4969,21 @@ impl LayerTree {
             }
             LayerKind::ClipRect { rect, .. } => format!(
                 "ClipRect(local={rect:?}, world={:?})",
-                world_transform.try_transform_rect_bbox(*rect).unwrap_or_default()
+                world_transform
+                    .try_transform_rect_bbox(*rect)
+                    .unwrap_or_default()
             ),
             LayerKind::ClipRRect { rrect, .. } => format!(
                 "ClipRRect(local={rrect:?}, world={:?})",
-                world_transform.try_transform_rect_bbox(rrect.rect).unwrap_or_default()
+                world_transform
+                    .try_transform_rect_bbox(rrect.rect)
+                    .unwrap_or_default()
             ),
             LayerKind::ClipOval { rect, .. } => format!(
                 "ClipOval(local={rect:?}, world={:?})",
-                world_transform.try_transform_rect_bbox(*rect).unwrap_or_default()
+                world_transform
+                    .try_transform_rect_bbox(*rect)
+                    .unwrap_or_default()
             ),
             LayerKind::ClipRSuperellipse { shape, .. } => format!(
                 "ClipRSuperellipse(local={shape:?}, world={:?})",
@@ -4870,9 +5009,11 @@ impl LayerTree {
                 self.subtree_bounds(id, world_transform),
                 self.subtree_generation(id)
             ),
-            LayerKind::ViewportStretch { axis, strength, size } => format!(
-                "ViewportStretch(axis={axis:?}, strength={strength:.3}, size={size:?})"
-            ),
+            LayerKind::ViewportStretch {
+                axis,
+                strength,
+                size,
+            } => format!("ViewportStretch(axis={axis:?}, strength={strength:.3}, size={size:?})"),
             LayerKind::Morphology { filter } => format!(
                 "Morphology({filter:?}, bounds={:?}, generation={})",
                 self.effect_source_bounds(id, world_transform),
@@ -4973,7 +5114,9 @@ impl LayerTree {
             // projective transform and destination clip are applied.
             LayerKind::ProjectiveTransform { .. } => (world_transform, None),
             LayerKind::ClipRect { rect, .. } => {
-                let world = world_transform.try_transform_rect_bbox(*rect).unwrap_or_default();
+                let world = world_transform
+                    .try_transform_rect_bbox(*rect)
+                    .unwrap_or_default();
                 (
                     world_transform,
                     Some(clip.map_or(world, |old| old.intersection(world).unwrap_or(world))),
@@ -4992,9 +5135,7 @@ impl LayerTree {
             }
             LayerKind::Opacity { .. }
             | LayerKind::ImageOpacity { .. }
-            | LayerKind::ProjectiveBandGroup { .. } => {
-                (world_transform, clip)
-            }
+            | LayerKind::ProjectiveBandGroup { .. } => (world_transform, clip),
             LayerKind::Blur { .. }
             | LayerKind::Morphology { .. }
             | LayerKind::ViewportStretch { .. }

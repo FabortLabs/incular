@@ -1149,9 +1149,7 @@ impl SheetRouting {
         platform: TargetPlatform,
         item_count: usize,
         initial: f32,
-        configure: impl FnOnce(
-            DraggableScrollableSheet<Widget>,
-        ) -> DraggableScrollableSheet<Widget>,
+        configure: impl FnOnce(DraggableScrollableSheet<Widget>) -> DraggableScrollableSheet<Widget>,
     ) -> Self {
         use incular_widgets::{GestureDetector, SizedBox, Text};
 
@@ -2023,7 +2021,9 @@ fn sheet_and_inner_scroll_use_the_correct_notification_streams() {
                 NotificationListener::new(NotificationListener::new(list).on({
                     let extents = extents.clone();
                     move |event: &DraggableScrollableNotification| {
-                        extents.borrow_mut().push((event.extent, event.should_close_on_min_extent));
+                        extents
+                            .borrow_mut()
+                            .push((event.extent, event.should_close_on_min_extent));
                         false
                     }
                 }))
@@ -2107,8 +2107,10 @@ fn attaching_a_sheet_controller_case(platform: TargetPlatform) {
         .with_controller(sheet.clone())
         .try_snap([], Duration::ZERO)
         .unwrap();
-        Widget::from(ScrollConfiguration::new(with_direction(content))
-            .behavior(ScrollBehavior::new().platform(platform)))
+        Widget::from(
+            ScrollConfiguration::new(with_direction(content))
+                .behavior(ScrollBehavior::new().platform(platform)),
+        )
     };
     let mut runtime = Runtime::new(scene(false)).unwrap();
     let at = Instant::now();
@@ -2144,22 +2146,20 @@ fn animated_scrollable_switch_case(incoming_first: bool) {
         let sheet = DraggableScrollableSheet::new(move |scroll| {
             *source.borrow_mut() = Some(scroll.clone());
             let button = Text::new(if second { "Switch to 1" } else { "Switch to 2" });
-            let content = Widget::from(SizedBox::new().height(400.))
-                .with_key(if second { Key::Value(199_012) } else { PREVIOUS_CONTENT });
+            let content = Widget::from(SizedBox::new().height(400.)).with_key(if second {
+                Key::Value(199_012)
+            } else {
+                PREVIOUS_CONTENT
+            });
             let child = if second {
                 Widget::from(
-                    SingleChildScrollView::new(Column::new([
-                        Widget::from(button),
-                        content,
-                    ]))
-                    .primary(true),
+                    SingleChildScrollView::new(Column::new([Widget::from(button), content]))
+                        .primary(true),
                 )
                 .with_key(Key::Value(199_002))
             } else {
-                Widget::from(
-                    ListView::new([Widget::from(button), content]).primary(true),
-                )
-                .with_key(Key::Value(199_001))
+                Widget::from(ListView::new([Widget::from(button), content]).primary(true))
+                    .with_key(Key::Value(199_001))
             };
             let route = scroll.clone();
             let child = Widget::from(incular_widgets::Builder::new(move |context| {

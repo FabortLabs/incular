@@ -35,9 +35,15 @@ fn retained_ratio_changes_only_invalidate_paint_on_web_and_never_reshape_text() 
     assert_eq!(tree.render_id(label), Some(render));
     assert_eq!(tree.paragraph_device_pixel_ratio(label), Some(2.));
     assert_eq!(tree.render_needs_layout(render), Some(false));
-    assert_eq!(tree.render_needs_paint(render), Some(cfg!(target_arch = "wasm32")));
+    assert_eq!(
+        tree.render_needs_paint(render),
+        Some(cfg!(target_arch = "wasm32"))
+    );
     assert_eq!(tree.render_size(render), size);
-    assert!(Arc::ptr_eq(&clusters, &tree.text_layout(render).unwrap().lines[0].clusters));
+    assert!(Arc::ptr_eq(
+        &clusters,
+        &tree.text_layout(render).unwrap().lines[0].clusters
+    ));
 
     let _ = tree.paint();
     tree.update(root, scene(Some(2.))).unwrap();

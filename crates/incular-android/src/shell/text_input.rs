@@ -46,7 +46,11 @@ pub(super) fn apply(commands: Vec<TextInputCommand>) {
                 let (text, selection_start, selection_end, composing_start, composing_end) =
                     utf16_state(&state);
                 let locale_tags = configuration.traits.hint_locales.as_ref().map(|locales| {
-                    locales.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
+                    locales
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",")
                 });
                 java::call_void(
                     c"showTextInput",
@@ -78,17 +82,20 @@ pub(super) fn apply(commands: Vec<TextInputCommand>) {
                     ],
                 );
             }
-            TextInputCommand::Show { .. } => {
-                match EDITABLE_CLIENT.get() {
-                    Some(input) if input.uses_system_keyboard() =>
-                        java::call_void(c"showSoftInput", c"()V", &[]),
-                    Some(_) => hide(false),
-                    None => {}
+            TextInputCommand::Show { .. } => match EDITABLE_CLIENT.get() {
+                Some(input) if input.uses_system_keyboard() => {
+                    java::call_void(c"showSoftInput", c"()V", &[])
                 }
-            }
+                Some(_) => hide(false),
+                None => {}
+            },
             TextInputCommand::SetCaretRect { .. } => {}
             TextInputCommand::FinishAutofillContext { action } => {
-                java::call_void(c"finishAutofillContext", c"(Z)V", &[Arg::Bool(action.should_save())]);
+                java::call_void(
+                    c"finishAutofillContext",
+                    c"(Z)V",
+                    &[Arg::Bool(action.should_save())],
+                );
             }
             TextInputCommand::Hide { .. } => hide(false),
             TextInputCommand::Clear { .. } => {

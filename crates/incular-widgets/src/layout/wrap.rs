@@ -179,7 +179,9 @@ impl Wrap {
             .with_properties(self.diagnostic_properties())
     }
 
-    pub(crate) fn render_diagnostic_properties(wrap: &incular_layout::Wrap) -> Vec<DiagnosticsNode> {
+    pub(crate) fn render_diagnostic_properties(
+        wrap: &incular_layout::Wrap,
+    ) -> Vec<DiagnosticsNode> {
         Self {
             children: Vec::new(),
             direction: wrap.direction,

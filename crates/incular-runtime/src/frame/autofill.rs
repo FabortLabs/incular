@@ -36,7 +36,10 @@ impl incular_platform::FlutterMountedScribbleTargets for Runtime {
             return;
         }
         let selection = TextSelection::collapsed(offset);
-        if self.tree.text_field_select(field, selection, affinity, self.input_now()) {
+        if self
+            .tree
+            .text_field_select(field, selection, affinity, self.input_now())
+        {
             self.text_input_show_requested = true;
             self.report_text_selection_changed(
                 field,
@@ -98,14 +101,20 @@ impl Runtime {
             return Ok(false);
         };
         let (editing, composing) = controller.with_value(|value| {
-            (editor_wire(&controller, &value.text, value.composing), value.composing)
+            (
+                editor_wire(&controller, &value.text, value.composing),
+                value.composing,
+            )
         });
         let (marked, caret) = self.flutter_input_rects(field, &controller, composing);
         let [a, b, c, d, x, y] = transform.coefficients();
-        controls.update(client, Update::EditableSizeAndTransform {
-            size,
-            transform: [a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., x, y, 0., 1.],
-        })?;
+        controls.update(
+            client,
+            Update::EditableSizeAndTransform {
+                size,
+                transform: [a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., x, y, 0., 1.],
+            },
+        )?;
         self.publish_flutter_handwriting_rects(field, client, controls)?;
         if let Some(marked) = marked {
             controls.update(client, Update::ComposingRect(marked))?;
@@ -113,9 +122,14 @@ impl Runtime {
         controls.publish_style(client, style)?;
         controls.publish_editing_state(client, editing)?;
         let shown = controls.update(client, Update::Show)?;
-        if shown && self.text_input_configuration.as_ref().is_some_and(|config| {
-            config.client == client && config.traits.autofill_hints.is_some()
-        }) {
+        if shown
+            && self
+                .text_input_configuration
+                .as_ref()
+                .is_some_and(|config| {
+                    config.client == client && config.traits.autofill_hints.is_some()
+                })
+        {
             controls.update(client, Update::RequestAutofill)?;
         }
         if let Some(caret) = caret {
@@ -144,7 +158,8 @@ impl Runtime {
         };
         let composing = controller.with_value(|value| value.composing);
         let (marked, caret) = self.flutter_input_rects(field, &controller, composing);
-        let mut sent = self.publish_flutter_handwriting_rects(field, connection.client, controls)?;
+        let mut sent =
+            self.publish_flutter_handwriting_rects(field, connection.client, controls)?;
         if let Some(marked) = marked {
             sent |= controls.update(connection.client, Update::ComposingRect(marked))?;
         }
@@ -180,12 +195,14 @@ impl Runtime {
         composing: Option<TextRange>,
     ) -> (Option<incular_core::Rect>, Option<incular_core::Rect>) {
         let local_caret = |offset| {
-            self.tree.editable_local_caret_rect(field, offset, TextAffinity::Downstream)
+            self.tree
+                .editable_local_caret_rect(field, offset, TextAffinity::Downstream)
         };
         let marked = composing
             .and_then(|range| self.tree.editable_composing_rect(field, range))
             .or_else(|| local_caret(composing.map_or(0, |range| range.start)));
-        let caret = controller.selection_if_set()
+        let caret = controller
+            .selection_if_set()
             .and_then(|selection| local_caret(selection.range().start));
         (marked, caret)
     }
@@ -199,11 +216,16 @@ impl Runtime {
         controls: &mut FlutterTextInputControls,
         edit: impl FnOnce(&mut Self, &mut FlutterTextInputControls) -> T,
     ) -> Result<T, FlutterTextInputControlsError> {
-        let Some(client) = self.active_flutter_text_input_client().filter(|id| controls.is_attached(*id)) else {
+        let Some(client) = self
+            .active_flutter_text_input_client()
+            .filter(|id| controls.is_attached(*id))
+        else {
             return Ok(edit(self, controls));
         };
         let result = controls.with_editing_batch(client, |controls| edit(self, controls));
-        if self.active_flutter_text_input_client() == Some(client) && !controls.is_editing_batched(client) {
+        if self.active_flutter_text_input_client() == Some(client)
+            && !controls.is_editing_batched(client)
+        {
             self.publish_flutter_text_input_snapshot(controls)?;
         }
         Ok(result)
@@ -234,8 +256,8 @@ impl Runtime {
         let editing_changed = if controls.is_editing_batched(connection.client) {
             false
         } else {
-            let editing =
-                controller.with_value(|value| editor_wire(&controller, &value.text, value.composing));
+            let editing = controller
+                .with_value(|value| editor_wire(&controller, &value.text, value.composing));
             controls.publish_editing_state(connection.client, editing)?
         };
         let [a, b, c, d, x, y] = transform.coefficients();

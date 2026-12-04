@@ -589,7 +589,10 @@ impl FocusNode {
             sequence.set(next);
             next
         });
-        FocusNodeAttachment { node: self.clone(), mount_sequence }
+        FocusNodeAttachment {
+            node: self.clone(),
+            mount_sequence,
+        }
     }
 
     /// The parent of this node in its mounted focus tree, which may differ
@@ -666,7 +669,9 @@ impl FocusNode {
         }
         // The host resolves element cycles first. Also reject a cycle
         // involving separate elements that alias the same FocusNode.
-        if parent.is_some_and(|parent| parent == self || parent.ancestor_iter().any(|ancestor| ancestor == *self)) {
+        if parent.is_some_and(|parent| {
+            parent == self || parent.ancestor_iter().any(|ancestor| ancestor == *self)
+        }) {
             return;
         }
         let weak_self = Rc::downgrade(&self.state);
@@ -797,9 +802,12 @@ impl FocusNode {
         self.state.changes.track();
         self.state.focused.get()
             || (self.state.descendant_focused.get()
-                && self.state.hosted_focus_leaf.borrow().as_ref().is_none_or(|leaf| {
-                    leaf.upgrade().is_some_and(|leaf| leaf.focused.get())
-                }))
+                && self
+                    .state
+                    .hosted_focus_leaf
+                    .borrow()
+                    .as_ref()
+                    .is_none_or(|leaf| leaf.upgrade().is_some_and(|leaf| leaf.focused.get())))
     }
     #[must_use]
     pub fn has_primary_focus(&self) -> bool {
@@ -823,7 +831,9 @@ impl FocusNode {
     #[must_use]
     pub fn can_request_focus(&self) -> bool {
         self.locally_can_request_focus()
-            && self.ancestor_iter().all(|ancestor| ancestor.descendants_are_focusable())
+            && self
+                .ancestor_iter()
+                .all(|ancestor| ancestor.descendants_are_focusable())
     }
 
     /// Enables or disables this hosted focus node without overwriting its
@@ -849,7 +859,9 @@ impl FocusNode {
     #[must_use]
     pub fn skip_traversal(&self) -> bool {
         self.state.skip_traversal.get()
-            || self.ancestor_iter().any(|ancestor| !ancestor.descendants_are_traversable())
+            || self
+                .ancestor_iter()
+                .any(|ancestor| !ancestor.descendants_are_traversable())
     }
     pub fn set_descendants_are_focusable(&self, focusable: bool) {
         if self.state.descendants_are_focusable.replace(focusable) != focusable {
@@ -900,7 +912,8 @@ impl FocusNode {
                     height: size_in_world.y,
                 },
             },
-            traversal: local_to_world.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size)),
+            traversal: local_to_world
+                .transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size)),
         });
     }
 
@@ -1254,7 +1267,10 @@ impl FocusBehavior {
     ) -> Rc<Self> {
         node.set_enabled(enabled);
         Self::for_detector(
-            node, enabled, on_focus_change, on_show_focus_highlight,
+            node,
+            enabled,
+            on_focus_change,
+            on_show_focus_highlight,
             on_show_hover_highlight,
         )
     }
@@ -2250,12 +2266,18 @@ impl FocusScopeNode {
         Self {
             state: Rc::new(FocusScopeState {
                 #[cfg(debug_assertions)]
-                _allocation: incular_core::memory::allocations::ObjectLifetime::new("widgets", "FocusScopeNode"),
+                _allocation: incular_core::memory::allocations::ObjectLifetime::new(
+                    "widgets",
+                    "FocusScopeNode",
+                ),
                 traversal_edge_behavior: Cell::new(TraversalEdgeBehavior::ClosedLoop),
                 directional_traversal_edge_behavior: Cell::new(TraversalEdgeBehavior::Stop),
                 anchor: OnceCell::new(),
                 hosted_history: RefCell::new(Vec::new()),
-                manager: RefCell::new(FocusManager::create(FocusTraversalPolicyKind::default(), false)),
+                manager: RefCell::new(FocusManager::create(
+                    FocusTraversalPolicyKind::default(),
+                    false,
+                )),
                 last_focused: RefCell::new(None),
                 parent: RefCell::new(None),
                 changes: incular_core::reactivity::DependencySource::default(),
@@ -2291,7 +2313,12 @@ impl FocusScopeNode {
 
     /// Changes directional edge behavior without replacing the scope.
     pub fn set_directional_traversal_edge_behavior(&self, behavior: TraversalEdgeBehavior) {
-        if self.state.directional_traversal_edge_behavior.replace(behavior) != behavior {
+        if self
+            .state
+            .directional_traversal_edge_behavior
+            .replace(behavior)
+            != behavior
+        {
             self.state.bump_revision();
         }
     }
@@ -2343,7 +2370,8 @@ impl FocusScopeNode {
 
     /// Independently restricts descendants without disabling the scope itself.
     pub fn set_descendants_are_focusable(&self, allowed: bool) {
-        self.scope_focus_node().set_descendants_are_focusable(allowed);
+        self.scope_focus_node()
+            .set_descendants_are_focusable(allowed);
     }
 
     #[must_use]
@@ -2352,7 +2380,8 @@ impl FocusScopeNode {
     }
 
     pub fn set_descendants_are_traversable(&self, allowed: bool) {
-        self.scope_focus_node().set_descendants_are_traversable(allowed);
+        self.scope_focus_node()
+            .set_descendants_are_traversable(allowed);
     }
 
     #[must_use]
@@ -2730,8 +2759,7 @@ impl FocusScopeNode {
             while let Some(last) = history.last() {
                 if last.upgrade().is_some_and(|state| {
                     let child = FocusNode { state };
-                    child.can_request_focus()
-                        && child.host_enclosing_scope().as_ref() == Some(self)
+                    child.can_request_focus() && child.host_enclosing_scope().as_ref() == Some(self)
                 }) {
                     break;
                 }

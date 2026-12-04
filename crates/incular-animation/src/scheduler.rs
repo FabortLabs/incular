@@ -1025,7 +1025,11 @@ impl Ticker {
             Ok(future) => future,
             Err(error) => {
                 debug_assert!(false, "{error}");
-                self.state.future.borrow().clone().unwrap_or_else(TickerFuture::complete)
+                self.state
+                    .future
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(TickerFuture::complete)
             }
         }
     }
@@ -1038,7 +1042,9 @@ impl Ticker {
             return Err(TickerStartError { ticker: self });
         }
         #[cfg(debug_assertions)]
-        self.state.registration.set(Some(std::panic::Location::caller()));
+        self.state
+            .registration
+            .set(Some(std::panic::Location::caller()));
         self.state.active.set(true);
         self.state.started.set(SCHEDULER.with(|scheduler| {
             let scheduler = scheduler.borrow();
@@ -1221,7 +1227,9 @@ impl TickerFuture {
     /// use [Self::or_cancel] when cancellation must be observable.
     #[must_use]
     pub fn as_stream(&self) -> TickerStream {
-        TickerStream { future: Some(self.clone()) }
+        TickerStream {
+            future: Some(self.clone()),
+        }
     }
 
     /// Flutter `TickerFuture.complete()`: an already completed future, for

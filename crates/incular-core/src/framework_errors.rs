@@ -164,7 +164,9 @@ impl FlutterError {
             presenter(details);
         } else {
             FRAMEWORK_ERROR_CONSOLE.with(|console| {
-                console.borrow_mut().dump_error(details, false, |line| eprintln!("{line}"));
+                console
+                    .borrow_mut()
+                    .dump_error(details, false, |line| eprintln!("{line}"));
             });
         }
     }
@@ -376,7 +378,10 @@ impl FlutterStructuredErrorReporter {
     /// Serializes the report, retaining diagnostic properties and its
     /// sequence number. Only the first error includes a full rendered message.
     #[must_use]
-    pub fn event(&self, details: &FlutterErrorDetails) -> serde_json::Map<String, serde_json::Value> {
+    pub fn event(
+        &self,
+        details: &FlutterErrorDetails,
+    ) -> serde_json::Map<String, serde_json::Value> {
         let diagnostics = details.to_diagnostics_node();
         let index = self.errors_since_reload.get();
         self.errors_since_reload.set(index.saturating_add(1));
@@ -600,9 +605,16 @@ impl FlutterErrorDetails {
             .to_diagnostics_node(),
         ];
         if let Some(error) = &self.flutter_error {
-            properties.extend(error.diagnostics().iter().map(ErrorDiagnostic::to_diagnostics_node));
+            properties.extend(
+                error
+                    .diagnostics()
+                    .iter()
+                    .map(ErrorDiagnostic::to_diagnostics_node),
+            );
         } else {
-            properties.push(ErrorDiagnostic::new(&self.message, DiagnosticLevel::Summary).to_diagnostics_node());
+            properties.push(
+                ErrorDiagnostic::new(&self.message, DiagnosticLevel::Summary).to_diagnostics_node(),
+            );
         }
         let spacer =
             || DiagnosticsNode::new("", "ErrorSpacer").style(DiagnosticsTreeStyle::SingleLine);

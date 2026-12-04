@@ -213,7 +213,11 @@ impl Runtime {
         true
     }
 
-    pub(super) fn preserve_selection_scroll(&mut self, field: ElementId, controller: &TextEditingController) {
+    pub(super) fn preserve_selection_scroll(
+        &mut self,
+        field: ElementId,
+        controller: &TextEditingController,
+    ) {
         // The window's enclosing viewport and the field's own text viewport
         // have separate reveal keys. A deferred pass must not turn this
         // command into an ordinary change that reveals the selected end.
@@ -466,16 +470,25 @@ impl Runtime {
             }
         });
         if let Err(error) = write {
-            self.report_editor_clipboard_error(EditorClipboardError { field, operation, error });
+            self.report_editor_clipboard_error(EditorClipboardError {
+                field,
+                operation,
+                error,
+            });
         }
     }
 
     fn read_editor_clipboard(&mut self, field: ElementId) -> Option<std::sync::Arc<str>> {
-        let read = self.clipboard.read(TransferReadRequest::format(TransferFormat::PlainText))
+        let read = self
+            .clipboard
+            .read(TransferReadRequest::format(TransferFormat::PlainText))
             .and_then(|transfer| transfer.plain_text_value().map_err(ClipboardError::from));
         match read {
             Ok(text) => text,
-            Err(ClipboardError::Unavailable | ClipboardError::UnsupportedFormat(TransferFormat::PlainText)) => None,
+            Err(
+                ClipboardError::Unavailable
+                | ClipboardError::UnsupportedFormat(TransferFormat::PlainText),
+            ) => None,
             Err(error) => {
                 self.report_editor_clipboard_error(EditorClipboardError {
                     field,
@@ -543,55 +556,77 @@ impl Runtime {
             ExpandSelectionToDocumentBoundaryIntent, ExtendSelectionByCharacterIntent,
             ExtendSelectionToDocumentBoundaryIntent, ExtendSelectionToLineBreakIntent,
             ExtendSelectionToNextParagraphBoundaryIntent, ExtendSelectionToNextWordBoundaryIntent,
-            ExtendSelectionVerticallyToAdjacentLineIntent, ExtendSelectionVerticallyToAdjacentPageIntent,
-            KeyEventResult, PasteTextIntent, RedoTextIntent, UndoTextIntent,
+            ExtendSelectionVerticallyToAdjacentLineIntent,
+            ExtendSelectionVerticallyToAdjacentPageIntent, KeyEventResult, PasteTextIntent,
+            RedoTextIntent, UndoTextIntent,
         };
         match intent {
-            TextIntent::ExtendByCharacter { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
-                focused,
-                ExtendSelectionByCharacterIntent::new(forward, collapse),
-            ),
-            TextIntent::ExtendToNextWordBoundary { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
-                focused,
-                ExtendSelectionToNextWordBoundaryIntent::new(forward, collapse),
-            ),
-            TextIntent::ExtendToLineBreak { forward, collapse, continues_at_wrap } => self.tree.dispatch_default_keyboard_intent(
+            TextIntent::ExtendByCharacter { forward, collapse } => {
+                self.tree.dispatch_default_keyboard_intent(
+                    focused,
+                    ExtendSelectionByCharacterIntent::new(forward, collapse),
+                )
+            }
+            TextIntent::ExtendToNextWordBoundary { forward, collapse } => {
+                self.tree.dispatch_default_keyboard_intent(
+                    focused,
+                    ExtendSelectionToNextWordBoundaryIntent::new(forward, collapse),
+                )
+            }
+            TextIntent::ExtendToLineBreak {
+                forward,
+                collapse,
+                continues_at_wrap,
+            } => self.tree.dispatch_default_keyboard_intent(
                 focused,
                 ExtendSelectionToLineBreakIntent::new(forward, collapse, continues_at_wrap),
             ),
-            TextIntent::ExtendToDocumentBoundary { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
-                focused,
-                ExtendSelectionToDocumentBoundaryIntent::new(forward, collapse),
-            ),
-            TextIntent::ExpandToDocumentBoundary { forward } => self.tree.dispatch_default_keyboard_intent(
-                focused,
-                ExpandSelectionToDocumentBoundaryIntent::new(forward),
-            ),
-            TextIntent::ExtendToNextParagraphBoundary { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
-                focused,
-                ExtendSelectionToNextParagraphBoundaryIntent::new(forward, collapse),
-            ),
-            TextIntent::ExtendVerticallyToAdjacentLine { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
-                focused,
-                ExtendSelectionVerticallyToAdjacentLineIntent::new(forward, collapse),
-            ),
-            TextIntent::ExtendVerticallyToAdjacentPage { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
-                focused,
-                ExtendSelectionVerticallyToAdjacentPageIntent::new(forward, collapse),
-            ),
-            TextIntent::DeleteCharacter { forward } => self.tree.dispatch_default_keyboard_intent(
-                focused,
-                DeleteCharacterIntent::new(forward),
-            ),
-            TextIntent::DeleteToNextWordBoundary { forward } => self.tree.dispatch_default_keyboard_intent(
-                focused,
-                DeleteToNextWordBoundaryIntent::new(forward),
-            ),
+            TextIntent::ExtendToDocumentBoundary { forward, collapse } => {
+                self.tree.dispatch_default_keyboard_intent(
+                    focused,
+                    ExtendSelectionToDocumentBoundaryIntent::new(forward, collapse),
+                )
+            }
+            TextIntent::ExpandToDocumentBoundary { forward } => {
+                self.tree.dispatch_default_keyboard_intent(
+                    focused,
+                    ExpandSelectionToDocumentBoundaryIntent::new(forward),
+                )
+            }
+            TextIntent::ExtendToNextParagraphBoundary { forward, collapse } => {
+                self.tree.dispatch_default_keyboard_intent(
+                    focused,
+                    ExtendSelectionToNextParagraphBoundaryIntent::new(forward, collapse),
+                )
+            }
+            TextIntent::ExtendVerticallyToAdjacentLine { forward, collapse } => {
+                self.tree.dispatch_default_keyboard_intent(
+                    focused,
+                    ExtendSelectionVerticallyToAdjacentLineIntent::new(forward, collapse),
+                )
+            }
+            TextIntent::ExtendVerticallyToAdjacentPage { forward, collapse } => {
+                self.tree.dispatch_default_keyboard_intent(
+                    focused,
+                    ExtendSelectionVerticallyToAdjacentPageIntent::new(forward, collapse),
+                )
+            }
+            TextIntent::DeleteCharacter { forward } => self
+                .tree
+                .dispatch_default_keyboard_intent(focused, DeleteCharacterIntent::new(forward)),
+            TextIntent::DeleteToNextWordBoundary { forward } => {
+                self.tree.dispatch_default_keyboard_intent(
+                    focused,
+                    DeleteToNextWordBoundaryIntent::new(forward),
+                )
+            }
             TextIntent::SelectAll => self.tree.dispatch_default_keyboard_intent(
                 focused,
                 incular_widgets::SelectAllTextIntent::KEYBOARD,
             ),
-            TextIntent::Copy => self.tree.dispatch_default_keyboard_intent(focused, CopySelectionTextIntent::COPY),
+            TextIntent::Copy => self
+                .tree
+                .dispatch_default_keyboard_intent(focused, CopySelectionTextIntent::COPY),
             TextIntent::Cut => self.tree.dispatch_default_keyboard_intent(
                 focused,
                 CopySelectionTextIntent::cut(SelectionChangedCause::Keyboard),
@@ -600,8 +635,12 @@ impl Runtime {
                 focused,
                 PasteTextIntent::new(SelectionChangedCause::Keyboard),
             ),
-            TextIntent::Undo => self.tree.dispatch_default_keyboard_intent(focused, UndoTextIntent::KEYBOARD),
-            TextIntent::Redo => self.tree.dispatch_default_keyboard_intent(focused, RedoTextIntent::KEYBOARD),
+            TextIntent::Undo => self
+                .tree
+                .dispatch_default_keyboard_intent(focused, UndoTextIntent::KEYBOARD),
+            TextIntent::Redo => self
+                .tree
+                .dispatch_default_keyboard_intent(focused, RedoTextIntent::KEYBOARD),
             _ => KeyEventResult::Ignored,
         }
     }
@@ -615,7 +654,10 @@ impl Runtime {
         };
         let previous = self.observed_editor_selection(field);
         let editable = self.tree.text_field_is_editable(field);
-        if self.run_text_shortcut_intent(field, &controller, command, editable).is_some() {
+        if self
+            .run_text_shortcut_intent(field, &controller, command, editable)
+            .is_some()
+        {
             self.report_editor_selection_delta(field, previous, SelectionChangedCause::Keyboard);
             self.hide_text_field_overlays(field);
             controller.reset_caret(self.input_now());
@@ -1034,21 +1076,27 @@ impl Runtime {
         target: ElementId,
         intent: TextIntent,
     ) -> Option<bool> {
-        use incular_widgets::TextGranularity as Unit;
         use TextIntent::{
-            ExpandToDocumentBoundary, ExpandToLineBreak, ExtendByCharacter, ExtendToDocumentBoundary,
-            ExtendToLineBreak, ExtendToNextWordBoundary, ExtendToNextWordBoundaryOrCaretLocation,
-            ExtendVerticallyToAdjacentLine,
+            ExpandToDocumentBoundary, ExpandToLineBreak, ExtendByCharacter,
+            ExtendToDocumentBoundary, ExtendToLineBreak, ExtendToNextWordBoundary,
+            ExtendToNextWordBoundaryOrCaretLocation, ExtendVerticallyToAdjacentLine,
         };
+        use incular_widgets::TextGranularity as Unit;
 
         let area = self.tree.selectable_keyboard_region(target)?;
         let (forward, collapse, unit) = match intent {
             ExtendByCharacter { forward, collapse } => (forward, collapse, Some(Unit::Character)),
             ExtendToNextWordBoundary { forward, collapse } => (forward, collapse, Some(Unit::Word)),
-            ExtendToNextWordBoundaryOrCaretLocation { forward } => (forward, false, Some(Unit::Word)),
-            ExtendToLineBreak { forward, collapse, .. } => (forward, collapse, Some(Unit::Line)),
+            ExtendToNextWordBoundaryOrCaretLocation { forward } => {
+                (forward, false, Some(Unit::Word))
+            }
+            ExtendToLineBreak {
+                forward, collapse, ..
+            } => (forward, collapse, Some(Unit::Line)),
             ExpandToLineBreak { forward } => (forward, false, Some(Unit::Line)),
-            ExtendToDocumentBoundary { forward, collapse } => (forward, collapse, Some(Unit::Document)),
+            ExtendToDocumentBoundary { forward, collapse } => {
+                (forward, collapse, Some(Unit::Document))
+            }
             ExpandToDocumentBoundary { forward } => (forward, false, Some(Unit::Document)),
             ExtendVerticallyToAdjacentLine { forward, collapse } => (forward, collapse, None),
             _ => return None,
@@ -1056,21 +1104,36 @@ impl Runtime {
         // Unlike an EditableText, a SelectableRegion does not collapse on
         // these plain arrows. Its Actions still consume the shortcut.
         if !collapse {
-            let previous = self.selectable_keyboard_edge.filter(|edge| edge.area == area);
+            let previous = self
+                .selectable_keyboard_edge
+                .filter(|edge| edge.area == area);
             let extent = previous.map(|edge| edge.extent);
             let next = if let Some(unit) = unit {
-                self.tree.extend_selectable_region_granularly(area, forward, extent, unit)
-                    .map(|extent| SelectableKeyboardEdge { area, extent, baseline: None })
+                self.tree
+                    .extend_selectable_region_granularly(area, forward, extent, unit)
+                    .map(|extent| SelectableKeyboardEdge {
+                        area,
+                        extent,
+                        baseline: None,
+                    })
             } else {
-                self.tree.extend_selectable_region_directionally(
-                    area, forward, extent, previous.and_then(|edge| edge.baseline),
-                ).map(|(extent, baseline)| SelectableKeyboardEdge {
-                    area, extent, baseline: Some(baseline),
-                })
+                self.tree
+                    .extend_selectable_region_directionally(
+                        area,
+                        forward,
+                        extent,
+                        previous.and_then(|edge| edge.baseline),
+                    )
+                    .map(|(extent, baseline)| SelectableKeyboardEdge {
+                        area,
+                        extent,
+                        baseline: Some(baseline),
+                    })
             };
             self.selectable_keyboard_edge = next;
             if let Some(edge) = next {
-                self.frame_requested |= self.tree.reveal_selectable_keyboard_edge(area, edge.extent);
+                self.frame_requested |=
+                    self.tree.reveal_selectable_keyboard_edge(area, edge.extent);
                 self.notify_selectable_region_completed(target);
             }
         }
@@ -1094,7 +1157,8 @@ impl Runtime {
             ExtendToNextWordBoundaryOrCaretLocation, ExtendVerticallyToAdjacentLine,
             ExtendVerticallyToAdjacentPage, SelectAll,
         };
-        let Some(intent) = resolve(self.text_shortcut_platform, event.code, effective_modifiers) else {
+        let Some(intent) = resolve(self.text_shortcut_platform, event.code, effective_modifiers)
+        else {
             return false;
         };
         if let Some(handled) = self.run_selectable_region_keyboard_intent(label, intent) {

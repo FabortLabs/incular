@@ -752,7 +752,6 @@ impl TextStyle {
             merged.locale = other.locale.clone();
         }
 
-
         if other.has_explicit_shadows || !other.shadows.is_empty() {
             merged.shadows = other.shadows.clone();
             merged.has_explicit_shadows = true;
@@ -859,7 +858,9 @@ impl TextStyle {
                 "TextStyle.apply cannot adjust unspecified fontWeight."
             );
         }
-        result.word_spacing = options.word_spacing.specified(self.word_spacing, "wordSpacing");
+        result.word_spacing = options
+            .word_spacing
+            .specified(self.word_spacing, "wordSpacing");
         result.decoration_thickness = options
             .decoration_thickness
             .specified(self.decoration_thickness, "decorationThickness");

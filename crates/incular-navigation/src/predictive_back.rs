@@ -38,7 +38,13 @@ impl Navigator {
             Ok(crate::PopResult::HandledLocally) => PopAttempt::rejected(),
             Ok(crate::PopResult::Blocked) => PopAttempt::blocked(),
             Ok(crate::PopResult::Empty) => PopAttempt::unhandled(),
-            Err(_) => return BackHandlerResult { handled: true, blocked: true, pop: None },
+            Err(_) => {
+                return BackHandlerResult {
+                    handled: true,
+                    blocked: true,
+                    pop: None,
+                };
+            }
         };
         BackHandlerResult::from_pop(attempt)
     }

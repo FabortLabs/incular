@@ -1,5 +1,8 @@
 use super::*;
-use crate::{EdgeInsetsGeometry, ScrollCacheExtent, SliverGridRegularTileLayout, SliverPadding, SliverSafeArea, tree::Key};
+use crate::{
+    EdgeInsetsGeometry, ScrollCacheExtent, SliverGridRegularTileLayout, SliverPadding,
+    SliverSafeArea, tree::Key,
+};
 use incular_config::Clip;
 
 const DEFAULT_ANIMATION_DURATION: Duration = Duration::from_millis(300);
@@ -900,11 +903,9 @@ impl AnimatedCollectionRenderSliver {
         // signed leading origin and a length that already includes paint.
         // Adding it as extra paint extent double-counts visible rows.
         let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
-        let range = self.index.flutter_child_range(
-            cache_start,
-            constraints.remaining_cache_extent,
-            0.,
-        );
+        let range =
+            self.index
+                .flutter_child_range(cache_start, constraints.remaining_cache_extent, 0.);
         let mut positions = range.collect::<Vec<_>>();
         positions.extend(
             self.entries
@@ -962,7 +963,9 @@ impl AnimatedCollectionRenderSliver {
         let scroll_extent = layout.compute_max_scroll_offset(count);
         let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
         let cache_end = cache_start + constraints.remaining_cache_extent.max(0.);
-        let first = layout.min_child_index_for_scroll_offset(cache_start).min(count);
+        let first = layout
+            .min_child_index_for_scroll_offset(cache_start)
+            .min(count);
         let end = if cache_end.is_finite() {
             layout
                 .max_child_index_for_scroll_offset(cache_end)
@@ -1015,14 +1018,15 @@ impl AnimatedCollectionRenderSliver {
             .collect();
         if let Some(keys) = &mut self.grid_keys {
             keys.rendered_keys.clear();
-            keys.rendered_keys.extend(children.iter().filter_map(|child| {
-                let entry = &self.entries[self.positions_by_id[&child.id.0]];
-                if entry.is_outgoing() {
-                    None
-                } else {
-                    child.widget.key().cloned()
-                }
-            }));
+            keys.rendered_keys
+                .extend(children.iter().filter_map(|child| {
+                    let entry = &self.entries[self.positions_by_id[&child.id.0]];
+                    if entry.is_outgoing() {
+                        None
+                    } else {
+                        child.widget.key().cloned()
+                    }
+                }));
         }
         SliverLayout {
             geometry: SliverGeometry::from_scroll_extent(constraints, scroll_extent),

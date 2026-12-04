@@ -673,7 +673,10 @@ impl Drop for UserEditNotificationBatch {
             let mut state = self.controller.inner.borrow_mut();
             state.user_edit_notification_depth -= 1;
             if state.user_edit_notification_depth == 0 {
-                state.original_user_edit_text.take().is_some_and(|text| text != state.value.text)
+                state
+                    .original_user_edit_text
+                    .take()
+                    .is_some_and(|text| text != state.value.text)
             } else {
                 false
             }
@@ -980,8 +983,7 @@ impl TextEditingController {
     /// byte-range consumers see the nearest edge for the chosen affinity.
     pub fn set_flutter_caret_utf16(&self, units: usize, affinity: TextAffinity) {
         let (byte, range) = self.with_value(|value| {
-            project_flutter_caret(&value.text, units, affinity)
-                .unwrap_or((value.text.len(), None))
+            project_flutter_caret(&value.text, units, affinity).unwrap_or((value.text.len(), None))
         });
         self.update_ranges(
             RangeSelectionChange::Set {
@@ -1092,7 +1094,9 @@ impl TextEditingController {
     }
 
     pub fn set_composing(&self, composing: Option<ComposingRange>) {
-        self.update_ranges(RangeSelectionChange::Preserve, |value| value.composing = composing);
+        self.update_ranges(RangeSelectionChange::Preserve, |value| {
+            value.composing = composing
+        });
     }
 
     /// Clears the input method's composing range without moving the caret
@@ -1178,7 +1182,9 @@ impl TextEditingController {
                 .checked_add(1)
                 .expect("user edit notification nesting exhausted");
         }
-        UserEditNotificationBatch { controller: self.clone() }
+        UserEditNotificationBatch {
+            controller: self.clone(),
+        }
     }
 
     /// Applies a user (IME or platform) delta. Input formatters run only
@@ -1626,7 +1632,10 @@ impl TextEditingController {
         let Some(start) = self.inner.borrow().caret_reset else {
             return (0.0, None);
         };
-        let elapsed = now.checked_duration_since(start).unwrap_or_default().as_micros();
+        let elapsed = now
+            .checked_duration_since(start)
+            .unwrap_or_default()
+            .as_micros();
         let (opacity, next) = if animates {
             let phase = elapsed % PERIOD;
             let next = IOS_PHASES.partition_point(|(at, _)| *at <= phase);
@@ -1635,7 +1644,11 @@ impl TextEditingController {
             (opacity, elapsed - phase + boundary)
         } else {
             let half_cycle = elapsed / HALF_PERIOD;
-            let opacity = if half_cycle.is_multiple_of(2) { 1.0 } else { 0.0 };
+            let opacity = if half_cycle.is_multiple_of(2) {
+                1.0
+            } else {
+                0.0
+            };
             (opacity, (half_cycle + 1) * HALF_PERIOD)
         };
         let deadline = u64::try_from(next)
@@ -1834,9 +1847,11 @@ impl TextEditingController {
             apply(value);
             value.selection = value.selection.clamp_to(&value.text);
             value.composing = value.composing.map(|range| range.clamp_to(&value.text));
-            if sets_selection && value.composing.is_some_and(|range| {
-                value.selection.start() < range.start || value.selection.end() > range.end
-            }) {
+            if sets_selection
+                && value.composing.is_some_and(|range| {
+                    value.selection.start() < range.start || value.selection.end() > range.end
+                })
+            {
                 value.composing = None;
             }
             let moved_caret_edge = value.selection.is_collapsed()
@@ -1897,8 +1912,15 @@ impl TextEditingController {
         reset_selection: bool,
     ) {
         self.commit_with_selection(
-            value, content_changed, end_preedit, user,
-            if reset_selection { CommitSelection::Reset } else { CommitSelection::Set },
+            value,
+            content_changed,
+            end_preedit,
+            user,
+            if reset_selection {
+                CommitSelection::Reset
+            } else {
+                CommitSelection::Set
+            },
         );
     }
 
@@ -1982,10 +2004,18 @@ impl TextEditingController {
             let mut state = self.inner.borrow_mut();
             let (selection_unset, affinity, is_directional) = match selection {
                 CommitSelection::Reset => {
-                    if state.focused_selection_policies.last().is_some_and(|(_, all)| *all) {
+                    if state
+                        .focused_selection_policies
+                        .last()
+                        .is_some_and(|(_, all)| *all)
+                    {
                         value.selection = TextSelection::new(0, value.text.len());
                     }
-                    (state.focused_selection_policies.is_empty(), TextAffinity::Downstream, false)
+                    (
+                        state.focused_selection_policies.is_empty(),
+                        TextAffinity::Downstream,
+                        false,
+                    )
                 }
                 CommitSelection::Set => (false, state.caret_affinity, false),
                 CommitSelection::FocusedPlatformUnset => (false, TextAffinity::Downstream, false),
@@ -2244,7 +2274,10 @@ fn nearest_char_boundary(text: &str, offset: usize) -> usize {
 /// for example, counts as one user-perceived character.
 #[must_use]
 pub fn grapheme_count(text: &str) -> usize {
-    GraphemeClusterSegmenter::new().segment_str(text).count().saturating_sub(1)
+    GraphemeClusterSegmenter::new()
+        .segment_str(text)
+        .count()
+        .saturating_sub(1)
 }
 
 fn previous_grapheme_boundary(text: &str, offset: usize) -> Option<usize> {

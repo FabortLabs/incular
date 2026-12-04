@@ -68,7 +68,8 @@ fn later_layout_failure_preserves_the_last_valid_baseline_and_can_retry_in_place
     let reject = Rc::new(Cell::new(false));
     let scene = |target| {
         let reject = reject.clone();
-        let child = Widget::from(Text::new("X").text_direction(TextDirection::Ltr)).with_key("leaf");
+        let child =
+            Widget::from(Text::new("X").text_direction(TextDirection::Ltr)).with_key("leaf");
         let baseline = Widget::from(Baseline::new(target, child)).with_key("baseline");
         Widget::from(ConstraintsTransformBox::try_new(
             move |bounds| {
@@ -104,7 +105,10 @@ fn later_layout_failure_preserves_the_last_valid_baseline_and_can_retry_in_place
     assert_eq!(tree.element_with_key(&"leaf".into()), Some(leaf));
     let now = tree.element_bounds(leaf).unwrap();
     assert_eq!(now.size, previous_leaf_bounds.size);
-    assert_eq!(now.origin, previous_leaf_bounds.origin + Offset::new(0., 6.));
+    assert_eq!(
+        now.origin,
+        previous_leaf_bounds.origin + Offset::new(0., 6.)
+    );
 }
 
 #[test]

@@ -96,7 +96,9 @@ fn call(name: &CStr, signature: &CStr, args: &[Arg<'_>], returns: Returns) -> Op
                 Arg::Bool(value) => jvalue {
                     z: jboolean::from(value),
                 },
-                Arg::OptionalStr(None) => jvalue { l: std::ptr::null_mut() },
+                Arg::OptionalStr(None) => jvalue {
+                    l: std::ptr::null_mut(),
+                },
                 Arg::Str(value) | Arg::OptionalStr(Some(value)) => {
                     let string = new_string(env, value);
                     locals.push(string);

@@ -25,14 +25,20 @@ fn another_provider_using_the_same_bytes_evicts_the_shared_image() {
     let equivalent = MemoryImage::new(bytes);
     assert!(provider.resolve_cached(&configuration, None).is_none());
     let original = ready(provider.resolve(&configuration));
-    assert_eq!(ready(equivalent.resolve(&configuration)).id(), original.id());
+    assert_eq!(
+        ready(equivalent.resolve(&configuration)).id(),
+        original.id()
+    );
     assert!(equivalent.evict());
     assert!(!equivalent.evict());
     assert!(provider.resolve_cached(&configuration, None).is_none());
 
     let decoded_again = ready(provider.resolve(&configuration));
     assert_ne!(decoded_again.id(), original.id());
-    assert_eq!(decoded_again.decoded().pixels(), original.decoded().pixels());
+    assert_eq!(
+        decoded_again.decoded().pixels(),
+        original.decoded().pixels()
+    );
     clear_shared_memory_image_cache();
 }
 
@@ -46,7 +52,10 @@ fn eviction_respects_a_supplied_image_cache_without_touching_the_default() {
     let shared = ready(provider.resolve(&configuration));
     assert_ne!(separate.id(), shared.id());
     assert_eq!(other_cache.len(), 1);
-    assert_eq!(other_cache.resident_bytes(), PNG.len() + separate.size_bytes());
+    assert_eq!(
+        other_cache.resident_bytes(),
+        PNG.len() + separate.size_bytes()
+    );
 
     assert!(provider.evict_from(&mut other_cache));
     assert!(!provider.evict_from(&mut other_cache));

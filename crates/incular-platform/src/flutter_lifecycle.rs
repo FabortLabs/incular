@@ -227,7 +227,10 @@ impl AppLifecycleBinding {
     }
 
     pub fn add_observer(&mut self, callback: impl FnMut(AppLifecycleStateChange) + 'static) -> u64 {
-        self.observers.get_or_init(Rc::default).borrow_mut().insert(callback)
+        self.observers
+            .get_or_init(Rc::default)
+            .borrow_mut()
+            .insert(callback)
     }
 
     pub fn remove_observer(&mut self, id: u64) -> bool {

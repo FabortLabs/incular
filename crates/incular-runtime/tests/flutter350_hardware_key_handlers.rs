@@ -145,12 +145,20 @@ fn hardware_key_error_reports_the_original_event_in_both_transit_modes() {
             reports.take(),
             [(Code::KeyA, KeyboardKey::Character("a".into()), true, 1)]
         );
-        assert!(runtime.hardware_keyboard().is_physical_key_pressed(Code::KeyA));
+        assert!(
+            runtime
+                .hardware_keyboard()
+                .is_physical_key_pressed(Code::KeyA)
+        );
         drop(bad);
         assert!(!runtime.dispatch_key_message(message(false)));
         assert_eq!(later.get(), 2);
         assert!(reports.borrow().is_empty());
-        assert!(!runtime.hardware_keyboard().is_physical_key_pressed(Code::KeyA));
+        assert!(
+            !runtime
+                .hardware_keyboard()
+                .is_physical_key_pressed(Code::KeyA)
+        );
     }
 }
 
@@ -239,7 +247,11 @@ fn key_message_callback_error_preserves_message_and_pressed_state() {
     assert_eq!(raw.physical_key(), Code::KeyA);
     assert_eq!(raw.logical_key(), &typed.key);
     assert!(raw.is_key_down());
-    assert!(runtime.hardware_keyboard().is_physical_key_pressed(Code::KeyA));
+    assert!(
+        runtime
+            .hardware_keyboard()
+            .is_physical_key_pressed(Code::KeyA)
+    );
 
     runtime.clear_key_message_handler();
     let up = key(false);
@@ -249,7 +261,11 @@ fn key_message_callback_error_preserves_message_and_pressed_state() {
     }));
     assert!(reports.borrow().is_empty());
     assert_eq!(order.take(), ["hardware"]);
-    assert!(!runtime.hardware_keyboard().is_physical_key_pressed(Code::KeyA));
+    assert!(
+        !runtime
+            .hardware_keyboard()
+            .is_physical_key_pressed(Code::KeyA)
+    );
 }
 
 #[test]
@@ -284,9 +300,11 @@ fn replacing_and_restoring_key_message_handler_only_changes_focus_delivery() {
         let messages = messages.clone();
         move |message| {
             let seen = match message {
-                KeyMessage::TypedAndRaw { typed, raw } => {
-                    ("paired", Some(typed.state.is_down()), Some(raw.is_key_down()))
-                }
+                KeyMessage::TypedAndRaw { typed, raw } => (
+                    "paired",
+                    Some(typed.state.is_down()),
+                    Some(raw.is_key_down()),
+                ),
                 KeyMessage::Typed(event) => ("typed", Some(event.state.is_down()), None),
                 KeyMessage::Raw(raw) => ("raw", None, Some(raw.is_key_down())),
                 KeyMessage::FlutterBatch { typed, raw } => (

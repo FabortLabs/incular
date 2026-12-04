@@ -464,11 +464,11 @@ fn calibrated_pressure(sample: PointerSampleMetadata) -> Option<ForcePressureSam
         // The initial press decides device support. A tracked contact can
         // later report a valid sample in a normalized 0..1 range.
         && contact.pressure_max > contact.pressure_min)
-    .then_some(ForcePressureSample {
-        min: contact.pressure_min,
-        max: contact.pressure_max,
-        value,
-    })
+        .then_some(ForcePressureSample {
+            min: contact.pressure_min,
+            max: contact.pressure_max,
+            value,
+        })
 }
 
 arena_recognizer!(ForcePressGestureRecognizer);

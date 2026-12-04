@@ -487,8 +487,8 @@ fn a_mounted_root_persists_its_empty_scope_only_after_choosing_a_backend() {
                     );
                     Text::new("Hello").into()
                 });
-                let root = RootRestorationScope::new("root-child", child)
-                    .root_state(source.clone());
+                let root =
+                    RootRestorationScope::new("root-child", child).root_state(source.clone());
                 let root: Widget = if inside_parent {
                     UnmanagedRestorationScope::with_scope(ambient.clone(), root).into()
                 } else {
@@ -500,7 +500,9 @@ fn a_mounted_root_persists_its_empty_scope_only_after_choosing_a_backend() {
         .unwrap();
         let constraints = Constraints::tight(Size::new(100., 100.));
         let window = view.primary_window();
-        let initial = view.run_window_frame_at(window, constraints, Instant::now()).unwrap();
+        let initial = view
+            .run_window_frame_at(window, constraints, Instant::now())
+            .unwrap();
         assert_eq!(initial.is_none(), pending);
         assert_eq!(source.has_listeners(), !inside_parent);
         if pending {
@@ -514,7 +516,11 @@ fn a_mounted_root_persists_its_empty_scope_only_after_choosing_a_backend() {
             );
         }
         assert_eq!(
-            locations.borrow().first().map(|path| path.join("/")).as_deref(),
+            locations
+                .borrow()
+                .first()
+                .map(|path| path.join("/"))
+                .as_deref(),
             Some(if inside_parent {
                 "application/enclosing/root-child"
             } else {
@@ -526,10 +532,19 @@ fn a_mounted_root_persists_its_empty_scope_only_after_choosing_a_backend() {
             fixture.handle.flush();
             fixture.drain_save();
         }
-        assert_eq!(parent.saved_scope("application/enclosing/root-child"), inside_parent);
-        assert_eq!(fallback.saved_scope("application/root-child"), !inside_parent);
+        assert_eq!(
+            parent.saved_scope("application/enclosing/root-child"),
+            inside_parent
+        );
+        assert_eq!(
+            fallback.saved_scope("application/root-child"),
+            !inside_parent
+        );
         let store = if inside_parent { &parent } else { &fallback };
-        assert_eq!(store.document()["state"], json!({"application/child1/foo": 22}));
+        assert_eq!(
+            store.document()["state"],
+            json!({"application/child1/foo": 22})
+        );
         let saves = store.handle.diagnostics().save_requests;
         assert!(
             view.run_window_frame_at(window, constraints, Instant::now())
@@ -591,7 +606,9 @@ fn move_live_root(protection: OldNamespace) {
             .into(),
         )
         .unwrap();
-        runtime.run_frame(Constraints::tight(Size::new(100., 100.))).unwrap();
+        runtime
+            .run_frame(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
         runtime
     });
     let source = ValueNotifier::new(RootRestorationState::Pending);
@@ -599,10 +616,9 @@ fn move_live_root(protection: OldNamespace) {
     let child_key = GlobalKey::new();
     let build = |inside_scope| {
         let child = Widget::from(Text::new("Hello")).with_key(child_key);
-        let root = Widget::from(
-            RootRestorationScope::new("root-child", child).root_state(source.clone()),
-        )
-        .with_key(root_key);
+        let root =
+            Widget::from(RootRestorationScope::new("root-child", child).root_state(source.clone()))
+                .with_key(root_key);
         let (enclosed, outside): (Widget, Widget) = if inside_scope {
             (root, SizedBox::shrink().into())
         } else {
@@ -611,10 +627,7 @@ fn move_live_root(protection: OldNamespace) {
         Directionality::new(
             TextDirection::Ltr,
             Stack::new([
-                UnmanagedRestorationScope::with_scope(
-                    ambient_parent.clone(),
-                    enclosed,
-                ).into(),
+                UnmanagedRestorationScope::with_scope(ambient_parent.clone(), enclosed).into(),
                 outside,
             ]),
         )

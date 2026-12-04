@@ -150,11 +150,12 @@ impl PointerSampleMetadata {
 
     /// Builds the original normalized-pressure and stylus sample.
     #[must_use]
-    pub const fn new(
-        pressure: Option<NormalizedPressure>,
-        stylus: Option<StylusMetadata>,
-    ) -> Self {
-        Self { pressure, stylus, ..Self::EMPTY }
+    pub const fn new(pressure: Option<NormalizedPressure>, stylus: Option<StylusMetadata>) -> Self {
+        Self {
+            pressure,
+            stylus,
+            ..Self::EMPTY
+        }
     }
 
     /// Replaces the source contact metadata without modifying normalized force.
@@ -322,7 +323,9 @@ pub struct DeviceGestureSettings {
 impl std::hash::Hash for DeviceGestureSettings {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         // PartialEq treats positive and negative zero as equal.
-        let bits = self.touch_slop.map(|value| if value == 0. { 0 } else { value.to_bits() });
+        let bits = self
+            .touch_slop
+            .map(|value| if value == 0. { 0 } else { value.to_bits() });
         std::hash::Hash::hash(&bits, state);
     }
 }

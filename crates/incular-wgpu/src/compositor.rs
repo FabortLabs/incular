@@ -268,7 +268,9 @@ pub(crate) fn display_list_composition_bounds(
                 add_composition_bounds(&mut bounds, candidate);
             }
             PaintCommand::Image {
-                destination, is_anti_alias, ..
+                destination,
+                is_anti_alias,
+                ..
             } => {
                 let world = transform.transform_rect_bbox(*destination);
                 let bounds_with_coverage = if *is_anti_alias {

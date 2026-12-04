@@ -14,9 +14,9 @@
 //! Every method must be called on the platform main thread. Native callbacks
 //! only queue state here; [`MobileEngine::frame`] runs the runtime.
 
-mod entry;
 #[cfg(not(target_arch = "wasm32"))]
 mod delayed_frame_wake;
+mod entry;
 mod environment;
 mod feedback;
 pub mod text_offsets;
@@ -186,10 +186,7 @@ impl MobileEngine {
 
     /// Supplies the host's non-reentrant Android capability query. The
     /// separate start request is drained after text input configuration.
-    pub fn set_android_stylus_handwriting_query(
-        &mut self,
-        query: impl Fn() -> bool + 'static,
-    ) {
+    pub fn set_android_stylus_handwriting_query(&mut self, query: impl Fn() -> bool + 'static) {
         self.android_handwriting = Some(AndroidHandwritingHost {
             query: Rc::new(query),
             requested: Rc::default(),
@@ -201,22 +198,25 @@ impl MobileEngine {
 
     /// Whether the current window asked for Android stylus handwriting.
     pub fn take_android_stylus_handwriting_start(&mut self) -> bool {
-        self.android_handwriting.as_ref().is_some_and(|host| host.requested.replace(false))
+        self.android_handwriting
+            .as_ref()
+            .is_some_and(|host| host.requested.replace(false))
     }
 
     fn bind_android_handwriting(&mut self, id: WindowId) {
         if let Some(host) = &self.android_handwriting {
             let query = host.query.clone();
             let requested = Rc::downgrade(&host.requested);
-            self.application.set_window_android_stylus_handwriting_handler(
-                id,
-                move || query(),
-                move || {
-                    if let Some(requested) = requested.upgrade() {
-                        requested.set(true);
-                    }
-                },
-            );
+            self.application
+                .set_window_android_stylus_handwriting_handler(
+                    id,
+                    move || query(),
+                    move || {
+                        if let Some(requested) = requested.upgrade() {
+                            requested.set(true);
+                        }
+                    },
+                );
         }
     }
 
@@ -334,15 +334,16 @@ impl MobileEngine {
     /// Whether the mounted framework will consume a Back action.
     #[must_use]
     pub fn framework_handles_back(&self) -> bool {
-        self.window.as_ref().is_some_and(|window| {
-            self.application.window_framework_handles_back(window.id)
-        })
+        self.window
+            .as_ref()
+            .is_some_and(|window| self.application.window_framework_handles_back(window.id))
     }
 
     /// Sends a single predictive Back stage to the mounted window.
     pub fn back_gesture(&mut self, event: incular_platform::BackGestureEvent) -> bool {
         self.window.as_ref().is_some_and(|window| {
-            self.application.handle_window_back_gesture(window.id, event)
+            self.application
+                .handle_window_back_gesture(window.id, event)
         })
     }
 
@@ -355,30 +356,36 @@ impl MobileEngine {
     }
 
     /// Takes user-selected dictionary, search, and share commands for the host.
-    pub fn take_text_selection_actions(&mut self) -> Vec<incular_platform::TextSelectionActionRequest> {
+    pub fn take_text_selection_actions(
+        &mut self,
+    ) -> Vec<incular_platform::TextSelectionActionRequest> {
         self.window.as_ref().map_or_else(Vec::new, |window| {
-            self.application.take_window_text_selection_actions(window.id)
+            self.application
+                .take_window_text_selection_actions(window.id)
         })
     }
 
     /// Supplies native text-processing actions to the attached surface.
     pub fn set_process_text_actions(&mut self, actions: Vec<incular_platform::ProcessTextAction>) {
         if let Some(window) = self.window.as_ref() {
-            self.application.set_window_process_text_actions(window.id, actions);
+            self.application
+                .set_window_process_text_actions(window.id, actions);
         }
     }
 
     /// Takes text-processing actions explicitly pressed by the user.
     pub fn take_process_text_requests(&mut self) -> Vec<incular_platform::ProcessTextRequest> {
         self.window.as_ref().map_or_else(Vec::new, |window| {
-            self.application.take_window_process_text_requests(window.id)
+            self.application
+                .take_window_process_text_requests(window.id)
         })
     }
 
     /// Completes a previously drained request on the current surface.
     pub fn complete_process_text_request(&mut self, token: u64, succeeded: bool) {
         if let Some(window) = self.window.as_ref() {
-            self.application.complete_window_process_text_request(window.id, token, succeeded);
+            self.application
+                .complete_window_process_text_request(window.id, token, succeeded);
         }
     }
 
@@ -631,7 +638,8 @@ impl MobileEngine {
     fn publish_environment(&mut self) {
         if let Some(window) = self.window.as_ref() {
             self.application.set_window_briefly_show_password(
-                window.id, self.environment.briefly_show_password,
+                window.id,
+                self.environment.briefly_show_password,
             );
             let environment = self.environment.snapshot(self.metrics);
             self.application.handle_window_event(WindowEvent::platform(

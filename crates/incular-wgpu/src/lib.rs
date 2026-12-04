@@ -47,13 +47,13 @@ mod prelude {
 
 #[cfg(not(incular_d3d11))]
 mod affine_oval;
-#[cfg(not(incular_d3d11))]
-mod convex_clip;
 mod batching;
 #[cfg(not(incular_d3d11))]
 mod built_in_shaders;
 mod compositor;
 mod constants;
+#[cfg(not(incular_d3d11))]
+mod convex_clip;
 mod deferred_pipeline;
 mod diagnostics;
 #[cfg(not(incular_d3d11))]

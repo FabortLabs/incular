@@ -36,7 +36,10 @@ fn claim_context_menu(owner: &Rc<()>, close: Rc<dyn Fn()>) {
     let owner = Rc::downgrade(owner);
     let previous = ACTIVE_CONTEXT_MENU.with(|slot| {
         let mut slot = slot.borrow_mut();
-        if slot.as_ref().is_some_and(|active| active.owner.ptr_eq(&owner)) {
+        if slot
+            .as_ref()
+            .is_some_and(|active| active.owner.ptr_eq(&owner))
+        {
             return None;
         }
         slot.replace(ActiveContextMenu { owner, close })
@@ -50,7 +53,10 @@ fn release_context_menu(owner: &Rc<()>) {
     let owner = Rc::downgrade(owner);
     let removed = ACTIVE_CONTEXT_MENU.try_with(|slot| {
         let mut slot = slot.borrow_mut();
-        if slot.as_ref().is_some_and(|active| active.owner.ptr_eq(&owner)) {
+        if slot
+            .as_ref()
+            .is_some_and(|active| active.owner.ptr_eq(&owner))
+        {
             slot.take()
         } else {
             None
@@ -233,8 +239,17 @@ pub enum ContextMenuButtonKind {
 
 impl ContextMenuButtonKind {
     pub const VALUES: [Self; 12] = [
-        Self::Cut, Self::Copy, Self::Paste, Self::SelectAll, Self::Delete, Self::LookUp,
-        Self::SearchWeb, Self::Share, Self::LiveTextInput, Self::Translate, Self::ProcessText,
+        Self::Cut,
+        Self::Copy,
+        Self::Paste,
+        Self::SelectAll,
+        Self::Delete,
+        Self::LookUp,
+        Self::SearchWeb,
+        Self::Share,
+        Self::LiveTextInput,
+        Self::Translate,
+        Self::ProcessText,
         Self::Custom,
     ];
 
@@ -305,8 +320,16 @@ impl From<ContextMenuButtonType> for ContextMenuButtonKind {
 
 impl ContextMenuButtonType {
     pub const VALUES: [Self; 10] = [
-        Self::Cut, Self::Copy, Self::Paste, Self::SelectAll, Self::Delete, Self::LookUp,
-        Self::SearchWeb, Self::Share, Self::LiveTextInput, Self::Custom,
+        Self::Cut,
+        Self::Copy,
+        Self::Paste,
+        Self::SelectAll,
+        Self::Delete,
+        Self::LookUp,
+        Self::SearchWeb,
+        Self::Share,
+        Self::LiveTextInput,
+        Self::Custom,
     ];
 
     #[must_use]
@@ -365,7 +388,10 @@ impl ContextMenuButtonItem {
     /// A disabled button with the supplied kind or legacy type.
     #[must_use]
     pub fn disabled(kind: impl Into<ContextMenuButtonKind>) -> Self {
-        Self { kind: kind.into(), ..Self::default() }
+        Self {
+            kind: kind.into(),
+            ..Self::default()
+        }
     }
 
     /// A `Custom` button with its own label.
@@ -445,7 +471,10 @@ impl Hash for ContextMenuButtonItem {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.kind.hash(state);
         self.label.hash(state);
-        self.on_pressed.as_ref().map(|callback| Rc::as_ptr(callback).cast::<()>()).hash(state);
+        self.on_pressed
+            .as_ref()
+            .map(|callback| Rc::as_ptr(callback).cast::<()>())
+            .hash(state);
     }
 }
 
@@ -628,7 +657,10 @@ impl TextContextMenuState {
     /// Whether the open toolbar is for spelling rather than editing commands.
     #[must_use]
     pub fn is_spell_check_showing(&self) -> bool {
-        self.menu.borrow().as_ref().is_some_and(|menu| menu.spell_check_span.is_some())
+        self.menu
+            .borrow()
+            .as_ref()
+            .is_some_and(|menu| menu.spell_check_span.is_some())
     }
 
     fn show_menu(
@@ -668,8 +700,10 @@ impl TextContextMenuState {
                 let weak = weak.clone();
                 let defer_hide = matches!(
                     item.kind(),
-                    ContextMenuButtonKind::LookUp | ContextMenuButtonKind::SearchWeb
-                        | ContextMenuButtonKind::Share | ContextMenuButtonKind::ProcessText
+                    ContextMenuButtonKind::LookUp
+                        | ContextMenuButtonKind::SearchWeb
+                        | ContextMenuButtonKind::Share
+                        | ContextMenuButtonKind::ProcessText
                 );
                 ContextMenuButtonItem {
                     on_pressed: Some(Rc::new(move || {
@@ -772,7 +806,6 @@ pub(crate) fn with_editable_toolbars(
         false,
     )
 }
-
 
 /// Identifies a hit inside the toolbar itself, not the full overlay host.
 pub(crate) struct TextToolbarSurface;

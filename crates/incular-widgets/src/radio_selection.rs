@@ -99,7 +99,11 @@ impl<T: Clone + PartialEq + 'static> RadioGroupRegistry<T> {
     #[must_use]
     pub fn registered_clients(&self) -> Vec<RadioClient<T>> {
         self.clients.as_ref().map_or_else(Vec::new, |clients| {
-            clients.live().into_iter().map(|client| (*client).clone()).collect()
+            clients
+                .live()
+                .into_iter()
+                .map(|client| (*client).clone())
+                .collect()
         })
     }
 
@@ -110,7 +114,11 @@ impl<T: Clone + PartialEq + 'static> RadioGroupRegistry<T> {
         let Some(clients) = &self.clients else {
             return false;
         };
-        let active = clients.live().into_iter().filter(|client| client.enabled).collect::<Vec<_>>();
+        let active = clients
+            .live()
+            .into_iter()
+            .filter(|client| client.enabled)
+            .collect::<Vec<_>>();
         if !active.iter().any(|entry| &entry.focus_node == current) {
             return false;
         }
@@ -145,8 +153,13 @@ impl<T: Clone + PartialEq + 'static> RadioGroupRegistry<T> {
             let Some(clients) = &registry.clients else {
                 return order;
             };
-            let active = clients.live().into_iter().filter(|client| client.enabled).collect::<Vec<_>>();
-            let is_radio = |node: &FocusNode| active.iter().any(|client| &client.focus_node == node);
+            let active = clients
+                .live()
+                .into_iter()
+                .filter(|client| client.enabled)
+                .collect::<Vec<_>>();
+            let is_radio =
+                |node: &FocusNode| active.iter().any(|client| &client.focus_node == node);
             let selected = active
                 .iter()
                 .find(|client| Some(&client.radio_value) == registry.value.as_ref())
@@ -373,7 +386,10 @@ impl<T: PartialEq> RawRadioMount<T> {
             let mut live = clients.0.borrow_mut();
             live.retain(|entry| entry.strong_count() != 0);
             live.push(Rc::downgrade(&client));
-            *active = Some(RawRadioRegistration { clients: clients.clone(), client });
+            *active = Some(RawRadioRegistration {
+                clients: clients.clone(),
+                client,
+            });
         }
     }
 }
@@ -418,7 +434,9 @@ impl<T: Clone + PartialEq + 'static> From<RawRadio<T>> for Widget {
                     .or_else(|| value.on_changed.clone());
                 let focus_node = value.focus_node.as_ref().unwrap_or(&mount.node);
                 mount.register(
-                    registry.as_ref().and_then(|registry| registry.clients.as_ref()),
+                    registry
+                        .as_ref()
+                        .and_then(|registry| registry.clients.as_ref()),
                     RadioClient {
                         focus_node: focus_node.clone(),
                         radio_value: value.value.clone(),
@@ -521,10 +539,12 @@ impl<T: Clone + PartialEq + 'static> From<RawRadio<T>> for Widget {
                     if !selected {
                         let hint = crate::WidgetsLocalizations::maybe_of(context)
                             .map(|resources| resources.radio_button_unselected_label().into_owned())
-                            .or_else(|| crate::Localizations::maybe_text_of(
-                                context,
-                                "radioButtonUnselectedLabel",
-                            ))
+                            .or_else(|| {
+                                crate::Localizations::maybe_text_of(
+                                    context,
+                                    "radioButtonUnselectedLabel",
+                                )
+                            })
                             .unwrap_or_else(|| "Not selected".to_owned());
                         semantics = semantics.hint(hint);
                     }
@@ -558,8 +578,14 @@ impl fmt::Debug for SelectableRegion {
                 "has_context_menu_builder",
                 &self.context_menu_builder.is_some(),
             )
-            .field("has_selection_handle_builder", &self.selection_handle_builder.is_some())
-            .field("has_magnifier_builder", &self.magnifier_configuration.has_builder())
+            .field(
+                "has_selection_handle_builder",
+                &self.selection_handle_builder.is_some(),
+            )
+            .field(
+                "has_magnifier_builder",
+                &self.magnifier_configuration.has_builder(),
+            )
             .finish()
     }
 }
@@ -575,7 +601,10 @@ impl PartialEq for SelectableRegion {
                 _ => false,
             }
             && self.magnifier_configuration == other.magnifier_configuration
-            && match (&self.selection_handle_builder, &other.selection_handle_builder) {
+            && match (
+                &self.selection_handle_builder,
+                &other.selection_handle_builder,
+            ) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Rc::ptr_eq(a, b),
                 _ => false,

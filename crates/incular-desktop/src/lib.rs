@@ -1032,7 +1032,8 @@ impl DesktopHost {
         };
         if matches!(command.operation, WindowOperation::Close) {
             #[cfg(feature = "devtools")]
-            self.devtools_state.abandon_window_inspection(command.window_id);
+            self.devtools_state
+                .abandon_window_inspection(command.window_id);
             let external_position = self.native_external_drag_position(native_id).or_else(|| {
                 self.windows
                     .get(&native_id)
@@ -1606,12 +1607,15 @@ impl DesktopHost {
                 .apply_undo_manager_command(&state.window, &command);
         }
         for command in self.application.take_window_platform_view_commands(id) {
-            if let Some(event) = self.platform_services
+            if let Some(event) = self
+                .platform_services
                 .apply_platform_view_command_with_reply(&state.window, &command)
             {
-                self.application.handle_window_event(IncularWindowEvent::platform(
-                    id, PlatformEvent::PlatformView(event),
-                ));
+                self.application
+                    .handle_window_event(IncularWindowEvent::platform(
+                        id,
+                        PlatformEvent::PlatformView(event),
+                    ));
             }
         }
     }
@@ -1666,7 +1670,8 @@ impl DesktopHost {
         if let Some(state) = self.windows.get(&native_id)
             && self.application.handle_window_event_for_host(event)
         {
-            self.platform_services.release_keyboard_traversal(&state.window);
+            self.platform_services
+                .release_keyboard_traversal(&state.window);
         }
     }
 
@@ -2579,12 +2584,24 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         }
         for id in self.application.active_window_ids() {
             self.request_frame_if_needed(id);
-            if self.native_ids.get(&id).and_then(|native_id| self.windows.get(native_id)).is_some_and(|state| {
-                !state.surface.metrics().physical_size.is_zero()
-                    && !state.environment.is_occluded()
-                    && state.window.is_minimized().is_none_or(|minimized| !minimized)
-            }) {
-                take_wake(self.application.frame_deadline(id).filter(|deadline| *deadline > now));
+            if self
+                .native_ids
+                .get(&id)
+                .and_then(|native_id| self.windows.get(native_id))
+                .is_some_and(|state| {
+                    !state.surface.metrics().physical_size.is_zero()
+                        && !state.environment.is_occluded()
+                        && state
+                            .window
+                            .is_minimized()
+                            .is_none_or(|minimized| !minimized)
+                })
+            {
+                take_wake(
+                    self.application
+                        .frame_deadline(id)
+                        .filter(|deadline| *deadline > now),
+                );
             }
         }
         self.reclaim_stale_shared_images();

@@ -41,7 +41,11 @@ pub struct AppleRawKeyData {
 
 impl std::fmt::Display for AppleRawKeyData {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let kind = if self.platform.is_macos() { "MacOs" } else { "Ios" };
+        let kind = if self.platform.is_macos() {
+            "MacOs"
+        } else {
+            "Ios"
+        };
         write!(
             output,
             "RawKeyEventData{kind}(characters: {}, charactersIgnoringModifiers: {}, keyCode: {}, modifiers: {}",

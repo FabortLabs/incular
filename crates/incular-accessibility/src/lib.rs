@@ -45,15 +45,23 @@ impl SemanticsSnapshot {
     /// invalid update.
     pub fn from_visible_tree(tree: &SemanticsTree) -> Result<Self, InvisibleSemanticsNodes> {
         tree.validate_visibility()?;
-        let roots: Vec<_> = tree.roots().iter().copied().filter(|id| tree.node(*id).is_some()).collect();
+        let roots: Vec<_> = tree
+            .roots()
+            .iter()
+            .copied()
+            .filter(|id| tree.node(*id).is_some())
+            .collect();
         let mut pending = roots.clone();
         let mut attached = HashSet::new();
         while let Some(id) = pending.pop() {
-            if attached.insert(id) && let Some(node) = tree.node(id) {
+            if attached.insert(id)
+                && let Some(node) = tree.node(id)
+            {
                 pending.extend(&node.children);
             }
         }
-        let nodes = tree.iter()
+        let nodes = tree
+            .iter()
             .filter(|(id, _)| attached.contains(id))
             .map(|(_, node)| {
                 let mut node = platform_semantic_node(node).into_owned();
@@ -61,7 +69,11 @@ impl SemanticsSnapshot {
                 node
             })
             .collect();
-        Ok(Self { root: roots.first().copied(), roots, nodes })
+        Ok(Self {
+            root: roots.first().copied(),
+            roots,
+            nodes,
+        })
     }
 }
 
@@ -93,7 +105,10 @@ pub trait SemanticsAdapter {
     ///
     /// # Errors
     /// Returns invisible nodes without calling the adapter's publish method.
-    fn publish_visible_tree(&mut self, tree: &SemanticsTree) -> Result<(), InvisibleSemanticsNodes> {
+    fn publish_visible_tree(
+        &mut self,
+        tree: &SemanticsTree,
+    ) -> Result<(), InvisibleSemanticsNodes> {
         self.publish(SemanticsSnapshot::from_visible_tree(tree)?);
         Ok(())
     }
@@ -711,9 +726,13 @@ impl AccessKitProjection {
             .host
             .as_ref()
             .is_some_and(|host| host.scale_factor != scale_factor);
-        let visibility_changed = self.host.as_ref()
+        let visibility_changed = self
+            .host
+            .as_ref()
             .is_some_and(|host| host.zero_surface != zero_surface);
-        if !self.force_full_update && !rescaled && !visibility_changed
+        if !self.force_full_update
+            && !rescaled
+            && !visibility_changed
             && self.synced_revision == Some(revision)
         {
             self.diagnostics.semantic_updates_skipped_unchanged = self
@@ -741,13 +760,10 @@ impl AccessKitProjection {
                 return None;
             }
             if full
-                || self
-                    .previous
-                    .get(&id)
-                    .is_none_or(|old| {
-                        old.scale_factor != scale_factor
-                            || &old.semantic != platform_semantic_node(semantic).as_ref()
-                    })
+                || self.previous.get(&id).is_none_or(|old| {
+                    old.scale_factor != scale_factor
+                        || &old.semantic != platform_semantic_node(semantic).as_ref()
+                })
             {
                 changed.push(id);
             }
@@ -858,8 +874,8 @@ impl AccessKitProjection {
             self.previous.clear();
         }
         for id in changed {
-            let semantic =
-                platform_semantic_node(tree.node(id).expect("changed node is current")).into_owned();
+            let semantic = platform_semantic_node(tree.node(id).expect("changed node is current"))
+                .into_owned();
             self.previous.insert(
                 id,
                 ProjectedNode {

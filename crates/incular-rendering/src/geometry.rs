@@ -94,7 +94,10 @@ pub struct RSuperellipse {
 impl RSuperellipse {
     #[must_use]
     pub fn new(rect: Rect, radii: [Size; 4]) -> Self {
-        let radii = if radii.iter().any(|radius| !radius.width.is_finite() || !radius.height.is_finite()) {
+        let radii = if radii
+            .iter()
+            .any(|radius| !radius.width.is_finite() || !radius.height.is_finite())
+        {
             [Size::ZERO; 4]
         } else {
             radii.map(|radius| Size::new(radius.width.max(0.), radius.height.max(0.)))
@@ -107,8 +110,16 @@ impl RSuperellipse {
     pub fn circular(rect: Rect, radii: CornerRadii) -> Self {
         Self::new(
             rect,
-            [radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left]
-                .map(|radius| Size { width: radius, height: radius }),
+            [
+                radii.top_left,
+                radii.top_right,
+                radii.bottom_right,
+                radii.bottom_left,
+            ]
+            .map(|radius| Size {
+                width: radius,
+                height: radius,
+            }),
         )
     }
 

@@ -463,9 +463,9 @@ pub(super) fn static_duplicate_global_key(
 ) -> TreeError {
     TreeError::DuplicateGlobalKey {
         key: key.clone(),
-        parents: first
-            .zip(second)
-            .map(|(first, second)| Box::new([parent_description(first), parent_description(second)])),
+        parents: first.zip(second).map(|(first, second)| {
+            Box::new([parent_description(first), parent_description(second)])
+        }),
     }
 }
 

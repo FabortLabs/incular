@@ -24,15 +24,15 @@ pub mod preview_preferences;
 pub mod preview_preferences_service;
 pub mod preview_project;
 pub mod preview_reload;
+#[cfg(feature = "preview-discovery")]
+pub mod preview_source_scaffold;
+#[cfg(feature = "preview-watch")]
+pub mod preview_watcher;
 pub mod preview_web_build;
 pub mod preview_web_bundle;
 #[cfg(feature = "preview-discovery")]
 pub mod preview_web_host;
 pub mod preview_web_server;
-#[cfg(feature = "preview-discovery")]
-pub mod preview_source_scaffold;
-#[cfg(feature = "preview-watch")]
-pub mod preview_watcher;
 #[cfg(feature = "preview-watch")]
 mod preview_workspace_topology;
 pub mod session;

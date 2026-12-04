@@ -62,7 +62,8 @@ impl NamedRouteFocus {
                 self.last_focused.remove(id);
             }
         }
-        self.last_focused.retain(|_, saved| is_mounted(saved.target));
+        self.last_focused
+            .retain(|_, saved| is_mounted(saved.target));
     }
 }
 
@@ -220,16 +221,18 @@ pub(super) fn instantiate_owned_focus_node(widget: &mut Widget, previous: Option
     let previous = previous
         .filter(|old| old.semantic_properties().owns_focus_group == is_group)
         .and_then(|previous| match previous.kind() {
-        WidgetKind::Gesture { callbacks: old, .. }
-            if old.owned_focus_permission.is_some()
-                && old.owns_focus_scope == callbacks.owns_focus_scope =>
-        {
-            Some(old)
-        }
-        _ => None,
-    });
+            WidgetKind::Gesture { callbacks: old, .. }
+                if old.owned_focus_permission.is_some()
+                    && old.owns_focus_scope == callbacks.owns_focus_scope =>
+            {
+                Some(old)
+            }
+            _ => None,
+        });
     if callbacks.owns_focus_scope {
-        let scope = previous.and_then(|old| old.focus_scope.clone()).unwrap_or_default();
+        let scope = previous
+            .and_then(|old| old.focus_scope.clone())
+            .unwrap_or_default();
         scope.set_can_request_focus(can_request);
         let node = scope.scope_focus_node();
         if callbacks.focus_debug_label.is_some()
@@ -305,7 +308,9 @@ impl WidgetTree {
     ) -> Option<(ElementId, Rc<dyn crate::undo_history::ValueUndoClient>)> {
         loop {
             let entry = self.elements.get(id.0)?;
-            if let Some(scope) = entry.widget.environment_value::<crate::undo_history::ValueUndoScope>()
+            if let Some(scope) = entry
+                .widget
+                .environment_value::<crate::undo_history::ValueUndoScope>()
                 && let Some(client) = scope.0.upgrade()
                 && client.has_focus()
             {
@@ -367,9 +372,10 @@ impl WidgetTree {
     pub fn focus_scope_anchor_at(&self, id: ElementId) -> Option<ElementId> {
         let element = self.elements.get(id.0)?;
         let anchor = match element.widget.kind() {
-            WidgetKind::ProxyLayout { mode: ChildLayoutMode::SemanticAnnotation, .. } => {
-                *element.children.first()?
-            }
+            WidgetKind::ProxyLayout {
+                mode: ChildLayoutMode::SemanticAnnotation,
+                ..
+            } => *element.children.first()?,
             _ => id,
         };
         self.focus_boundary_at(anchor)?.scope_owner()?;
@@ -407,7 +413,10 @@ impl WidgetTree {
     ) -> Option<incular_gestures::FocusScopeNode> {
         let mut current = Some(id);
         while let Some(id) = current {
-            if let Some(scope) = self.focus_boundary_at(id).and_then(|node| node.scope_owner()) {
+            if let Some(scope) = self
+                .focus_boundary_at(id)
+                .and_then(|node| node.scope_owner())
+            {
                 return Some(scope);
             }
             current = self.mounted_focus_parent(id);
@@ -447,7 +456,9 @@ impl WidgetTree {
             {
                 node.set_debug_label(Some(label.clone()));
             }
-            if callbacks.focus_key_handler_owner == incular_gestures::FocusKeyHandlerOwner::FocusWidget {
+            if callbacks.focus_key_handler_owner
+                == incular_gestures::FocusKeyHandlerOwner::FocusWidget
+            {
                 node.install_mounted_key_handlers(
                     callbacks.on_focus_key_event.as_ref(),
                     callbacks.on_focus_raw_key.as_ref(),
@@ -527,8 +538,14 @@ impl WidgetTree {
     }
 
     pub(super) fn refresh_focus_geometry(&mut self, force: bool) {
-        if self.hosted_focus_nodes.as_ref().is_none_or(BTreeMap::is_empty)
-            && self.standalone_focus_geometry.as_ref().is_none_or(BTreeSet::is_empty)
+        if self
+            .hosted_focus_nodes
+            .as_ref()
+            .is_none_or(BTreeMap::is_empty)
+            && self
+                .standalone_focus_geometry
+                .as_ref()
+                .is_none_or(BTreeSet::is_empty)
         {
             return;
         }
@@ -538,7 +555,10 @@ impl WidgetTree {
         }
         self.focus_geometry_stamp = Some(stamp);
         self.refresh_follower_links_for_geometry();
-        let nodes = self.hosted_focus_nodes.iter().flat_map(|nodes| nodes.keys())
+        let nodes = self
+            .hosted_focus_nodes
+            .iter()
+            .flat_map(|nodes| nodes.keys())
             .chain(self.standalone_focus_geometry.iter().flatten());
         for &id in nodes {
             let Some(element) = self.elements.get(id.0) else {
@@ -560,16 +580,16 @@ impl WidgetTree {
     }
 
     fn mounted_focus_parent(&self, element: ElementId) -> Option<ElementId> {
-        self.resolved_focus_parents.get(&element).copied().or_else(|| self.parent(element))
+        self.resolved_focus_parents
+            .get(&element)
+            .copied()
+            .or_else(|| self.parent(element))
     }
 
     /// Walks the effective focus ancestry, including the leaf. Explicit
     /// focus parents may differ from the widget's visual ancestors.
     #[doc(hidden)]
-    pub fn mounted_focus_ancestors(
-        &self,
-        leaf: ElementId,
-    ) -> impl Iterator<Item = ElementId> + '_ {
+    pub fn mounted_focus_ancestors(&self, leaf: ElementId) -> impl Iterator<Item = ElementId> + '_ {
         std::iter::successors(self.element_exists(leaf).then_some(leaf), move |element| {
             self.mounted_focus_parent(*element)
         })
@@ -614,7 +634,9 @@ impl WidgetTree {
     ) -> bool {
         let mut current = Some(origin.unwrap_or(target));
         while let Some(id) = current {
-            let Some(entry) = self.elements.get(id.0) else { return false; };
+            let Some(entry) = self.elements.get(id.0) else {
+                return false;
+            };
             let properties = entry.widget.semantic_properties();
             if properties.owns_focus_group {
                 let Some(callback) = &properties.custom_focus_request else {
@@ -649,9 +671,10 @@ impl WidgetTree {
             return;
         };
         for (&id, parent) in &self.requested_focus_parents {
-            let Some(parent) = hosted.iter().find_map(|(&candidate, binding)| {
-                (binding.node() == parent).then_some(candidate)
-            }) else {
+            let Some(parent) = hosted
+                .iter()
+                .find_map(|(&candidate, binding)| (binding.node() == parent).then_some(candidate))
+            else {
                 continue;
             };
             let mut implicit = self.parent(id);
@@ -815,7 +838,9 @@ impl WidgetTree {
                 changed.push(node.clone());
             }
         }
-        let primary_leaf = next.iter().find_map(|(node, primary)| primary.then_some(node));
+        let primary_leaf = next
+            .iter()
+            .find_map(|(node, primary)| primary.then_some(node));
         for (node, primary) in &next {
             if node.set_host_focus_state_with_leaf_silent(*primary, !*primary, primary_leaf) {
                 changed.push(node.clone());
@@ -825,15 +850,19 @@ impl WidgetTree {
         // They all keep their sliver row alive, but only the actual target
         // owns the keyboard, caret and input client.
         let mut editor_keep_alive_aliases = Vec::new();
-        if next.iter().any(|(node, _)| node.has_multiple_host_attachments()) {
+        if next
+            .iter()
+            .any(|(node, _)| node.has_multiple_host_attachments())
+        {
             editor_keep_alive_aliases.extend(self.text_field_elements().filter(|&id| {
                 Some(id) != target
-                    && hosted.get(&id).is_some_and(|binding| {
-                        next.iter().any(|(node, _)| binding.node() == node)
-                    })
+                    && hosted
+                        .get(&id)
+                        .is_some_and(|binding| next.iter().any(|(node, _)| binding.node() == node))
             }));
         }
-        let previous_aliases = std::mem::take(&mut self.hosted_focus_chain.editor_keep_alive_aliases);
+        let previous_aliases =
+            std::mem::take(&mut self.hosted_focus_chain.editor_keep_alive_aliases);
         for &id in &previous_aliases {
             if Some(id) != target && !editor_keep_alive_aliases.contains(&id) {
                 self.set_editor_sliver_keep_alive(id, false);
@@ -945,7 +974,8 @@ impl WidgetTree {
             let Some(entry) = self.elements.get(id.0) else {
                 return false;
             };
-            if external_node(entry.widget.kind()).is_some_and(|node| !node.descendants_are_focusable())
+            if external_node(entry.widget.kind())
+                .is_some_and(|node| !node.descendants_are_focusable())
             {
                 return false;
             }
@@ -1048,7 +1078,9 @@ impl WidgetTree {
             let implicit_stop = include_implicit
                 && matches!(
                     element.widget.kind(),
-                    WidgetKind::Button(_) | WidgetKind::TextField(_) | WidgetKind::SelectableText { .. }
+                    WidgetKind::Button(_)
+                        | WidgetKind::TextField(_)
+                        | WidgetKind::SelectableText { .. }
                 );
             if root != Some(id) && (node.is_some() || implicit_stop) {
                 pending.push((id, true));
@@ -1087,9 +1119,10 @@ impl WidgetTree {
     }
 
     fn mounted_focus_element(&self, node: &incular_gestures::FocusNode) -> Option<ElementId> {
-        self.hosted_focus_nodes.as_ref()?.iter().find_map(|(&id, binding)| {
-            (binding.node() == node).then_some(id)
-        })
+        self.hosted_focus_nodes
+            .as_ref()?
+            .iter()
+            .find_map(|(&id, binding)| (binding.node() == node).then_some(id))
     }
 
     pub(crate) fn request_and_reveal_focus_node(&self, node: &incular_gestures::FocusNode) {
@@ -1124,7 +1157,8 @@ impl WidgetTree {
         active: Option<ElementId>,
         reverse: bool,
     ) -> SequentialFocusResolution {
-        self.resolve_node_sequential_focus_with_origin(origin, active, reverse).1
+        self.resolve_node_sequential_focus_with_origin(origin, active, reverse)
+            .1
     }
 
     /// Resolves traversal together with the mounted policy origin.
@@ -1140,7 +1174,9 @@ impl WidgetTree {
         };
         let scope = self.scope_of_focus_boundary(origin);
         let anchor = if let Some(scope) = &scope {
-            scope.focused_child().and_then(|node| self.mounted_focus_element(&node))
+            scope
+                .focused_child()
+                .and_then(|node| self.mounted_focus_element(&node))
         } else {
             // The implicit root has no stored ScopeNode. Its current child is
             // the outermost explicit scope (or the focused unscoped leaf).
@@ -1154,7 +1190,10 @@ impl WidgetTree {
                 self.mounted_focus_element(&outer.scope_focus_node())
             })
         };
-        (Some(origin), self.resolve_sequential_focus_in_scope(anchor, scope, reverse))
+        (
+            Some(origin),
+            self.resolve_sequential_focus_in_scope(anchor, scope, reverse),
+        )
     }
 
     fn resolve_sequential_focus_in_scope(
@@ -1218,7 +1257,9 @@ impl WidgetTree {
                 .and_then(|id| self.focus_boundary_at(id))
                 .and_then(incular_gestures::FocusNode::scope_owner);
             let anchor = if let Some(departing) = &departing_scope {
-                local.iter().rposition(|id| self.is_in_focus_scope(*id, departing))
+                local
+                    .iter()
+                    .rposition(|id| self.is_in_focus_scope(*id, departing))
             } else if let Some(anchor_scope) = &anchor_scope {
                 // Enter an explicitly focused scope at its first stop. When
                 // that scope is the remembered child of the requested scope,
@@ -1366,11 +1407,16 @@ impl WidgetTree {
         while let Some(id) = current {
             let entry = self.elements.get(id.0)?;
             if let WidgetKind::Gesture { callbacks, .. } = entry.widget.kind()
-                && let Some(action) = callbacks.action_scope.as_ref().and_then(|s| s.action(intent))
+                && let Some(action) = callbacks
+                    .action_scope
+                    .as_ref()
+                    .and_then(|s| s.action(intent))
             {
                 return Some(
                     action
-                        .resolve_ancestor_overrides(&|visit| self.visit_ancestor_action_scopes(id, visit))
+                        .resolve_ancestor_overrides(&|visit| {
+                            self.visit_ancestor_action_scopes(id, visit)
+                        })
                         .unwrap_or(action),
                 );
             }
@@ -1405,9 +1451,10 @@ impl WidgetTree {
         element: ElementId,
         intent: &incular_gestures::Intent<C>,
     ) -> Result<incular_gestures::Action<C>, crate::ActionLookupError> {
-        self.maybe_find_action_at(element, intent).ok_or(crate::ActionLookupError {
-            command_type: std::any::type_name::<C>(),
-        })
+        self.maybe_find_action_at(element, intent)
+            .ok_or(crate::ActionLookupError {
+                command_type: std::any::type_name::<C>(),
+            })
     }
 
     /// Captures a currently enabled action as a callback, using the caller's
@@ -1420,7 +1467,10 @@ impl WidgetTree {
     ) -> Option<Rc<dyn Fn()>> {
         let action = self.maybe_find_action_at(element, intent)?;
         let origin = self.element_address(element)?;
-        let source = self.element_live(element, "handler caller is mounted").build_context.clone();
+        let source = self
+            .element_live(element, "handler caller is mounted")
+            .build_context
+            .clone();
         let context = incular_gestures::ActionContext::new(&origin, &source);
         if !action.is_action_enabled_in_context(intent, Some(&context)) {
             return None;
@@ -1429,8 +1479,12 @@ impl WidgetTree {
         let dispatcher = self.action_dispatcher_at(element);
         Some(Rc::new(move || {
             let context = incular_gestures::ActionContext::new(&origin, &source);
-            let _ = incular_gestures::ActionDispatcher::new()
-                .invoke_action_with_context(&action, &intent, dispatcher.clone(), Some(&context));
+            let _ = incular_gestures::ActionDispatcher::new().invoke_action_with_context(
+                &action,
+                &intent,
+                dispatcher.clone(),
+                Some(&context),
+            );
         }))
     }
 
@@ -1444,7 +1498,8 @@ impl WidgetTree {
         while let Some(id) = current {
             let entry = self.elements.get(id.0)?;
             if let WidgetKind::Gesture { callbacks, .. } = entry.widget.kind()
-                && let Some(dispatcher) = callbacks.action_scope.as_ref().and_then(|s| s.dispatcher())
+                && let Some(dispatcher) =
+                    callbacks.action_scope.as_ref().and_then(|s| s.dispatcher())
             {
                 return Some(dispatcher);
             }
@@ -1470,7 +1525,8 @@ impl WidgetTree {
         element: ElementId,
         intent: &incular_gestures::Intent<C>,
     ) -> Option<incular_gestures::ActionResult> {
-        self.invoke_action_output_at(element, intent).map(|output| output.result())
+        self.invoke_action_output_at(element, intent)
+            .map(|output| output.result())
     }
 
     /// Invokes an inherited action and returns any value produced by it.
@@ -1504,18 +1560,20 @@ impl WidgetTree {
         while let Some(id) = current {
             let entry = self.elements.get(id.0)?;
             if let WidgetKind::Gesture { callbacks, .. } = entry.widget.kind()
-                && let Some(result) = callbacks
-                    .action_scope
-                    .as_ref()
-                    .and_then(|scope| {
-                        let ancestors = |visit: &mut dyn FnMut(&incular_gestures::ErasedActionScope) -> bool| {
+                && let Some(result) = callbacks.action_scope.as_ref().and_then(|scope| {
+                    let ancestors =
+                        |visit: &mut dyn FnMut(&incular_gestures::ErasedActionScope) -> bool| {
                             self.visit_ancestor_action_scopes(id, visit);
                         };
-                        let context = context.with_ancestor_scopes(&ancestors);
-                        // Dispatch starts at the action's owner, not at the
-                        // invoking descendant's closer unrelated dispatcher.
-                        scope.invoke_in_context(intent, || self.action_dispatcher_at(id), Some(&context))
-                    })
+                    let context = context.with_ancestor_scopes(&ancestors);
+                    // Dispatch starts at the action's owner, not at the
+                    // invoking descendant's closer unrelated dispatcher.
+                    scope.invoke_in_context(
+                        intent,
+                        || self.action_dispatcher_at(id),
+                        Some(&context),
+                    )
+                })
             {
                 return Some(result);
             }
@@ -1535,7 +1593,11 @@ impl WidgetTree {
                 && entry
                     .environment_override
                     .as_deref()
-                    .and_then(|scope| scope.value.downcast_ref::<crate::raw_menu_anchor::AnchorScope>())
+                    .and_then(|scope| {
+                        scope
+                            .value
+                            .downcast_ref::<crate::raw_menu_anchor::AnchorScope>()
+                    })
                     .is_some_and(crate::raw_menu_anchor::AnchorScope::dismiss_if_open)
             {
                 return Some(incular_gestures::ActionResult::Handled.into());
@@ -1552,7 +1614,8 @@ impl WidgetTree {
         focused: ElementId,
         intent: &incular_gestures::ErasedIntent,
     ) -> KeyEventResult {
-        self.try_dispatch_shortcut_action(focused, intent, false).unwrap_or(KeyEventResult::Ignored)
+        self.try_dispatch_shortcut_action(focused, intent, false)
+            .unwrap_or(KeyEventResult::Ignored)
     }
 
     fn try_dispatch_shortcut_action(
@@ -1563,19 +1626,25 @@ impl WidgetTree {
     ) -> Option<KeyEventResult> {
         use incular_gestures::EnabledShortcutAction;
         if let Some(prioritized) = intent.downcast_command::<crate::PrioritizedIntents>() {
-            return prioritized.ordered_intents().iter().find_map(|candidate| {
-                self.try_dispatch_shortcut_action(focused, candidate, true)
-            });
+            return prioritized
+                .ordered_intents()
+                .iter()
+                .find_map(|candidate| self.try_dispatch_shortcut_action(focused, candidate, true));
         }
-        if require_enabled && self.is_text_field(focused)
+        if require_enabled
+            && self.is_text_field(focused)
             && (intent.downcast_command::<crate::ActivateIntent>().is_some()
-                || intent.downcast_command::<crate::ButtonActivateIntent>().is_some())
+                || intent
+                    .downcast_command::<crate::ButtonActivateIntent>()
+                    .is_some())
         {
             // EditableText's enabled non-consuming action shadows activation.
             return Some(KeyEventResult::Ignored);
         }
         let origin = self.element_address(focused)?;
-        let source = &self.element_live(focused, "shortcut caller is mounted").build_context;
+        let source = &self
+            .element_live(focused, "shortcut caller is mounted")
+            .build_context;
         let context = incular_gestures::ActionContext::new(&origin, source);
         let request_focus = intent.downcast_command::<crate::RequestFocusIntent>();
         let dismiss = intent.downcast_command::<crate::DismissIntent>().is_some();
@@ -1585,20 +1654,27 @@ impl WidgetTree {
             if let WidgetKind::Gesture { callbacks, .. } = entry.widget.kind()
                 && let Some(scope) = callbacks.action_scope.as_ref()
             {
-                let ancestors = |visit: &mut dyn FnMut(&incular_gestures::ErasedActionScope) -> bool| {
-                    self.visit_ancestor_action_scopes(id, visit);
-                };
+                let ancestors =
+                    |visit: &mut dyn FnMut(&incular_gestures::ErasedActionScope) -> bool| {
+                        self.visit_ancestor_action_scopes(id, visit);
+                    };
                 let context = context.with_ancestor_scopes(&ancestors);
                 // Unlike direct Actions.invoke, Shortcuts gets the
                 // dispatcher from the original focused context.
                 let dispatcher = || self.action_dispatcher_at(focused);
                 if require_enabled {
-                    match scope.invoke_enabled_shortcut_in_context(intent, dispatcher, Some(&context)) {
+                    match scope.invoke_enabled_shortcut_in_context(
+                        intent,
+                        dispatcher,
+                        Some(&context),
+                    ) {
                         Some(EnabledShortcutAction::Invoked(result)) => return Some(result),
                         Some(EnabledShortcutAction::Disabled) => return None,
                         None => {}
                     }
-                } else if let Some(result) = scope.invoke_shortcut_in_context(intent, dispatcher, Some(&context)) {
+                } else if let Some(result) =
+                    scope.invoke_shortcut_in_context(intent, dispatcher, Some(&context))
+                {
                     return Some(result);
                 }
             }
@@ -1617,7 +1693,8 @@ impl WidgetTree {
             current = entry.parent;
         }
         if require_enabled {
-            intent.downcast_command::<crate::ScrollIntent>()
+            intent
+                .downcast_command::<crate::ScrollIntent>()
                 .filter(|&&scroll| self.apply_scroll_intent(focused, scroll))
                 .map(|_| KeyEventResult::Handled)
         } else {
@@ -1639,7 +1716,8 @@ impl WidgetTree {
                 break;
             };
             if let WidgetKind::Gesture { callbacks, .. } = element.widget.kind()
-                && callbacks.focus_key_handler_owner != incular_gestures::FocusKeyHandlerOwner::CallbackContainer
+                && callbacks.focus_key_handler_owner
+                    != incular_gestures::FocusKeyHandlerOwner::CallbackContainer
                 && let Some(node) = &callbacks.focus_node
                 && let Some(handler) = node.on_key()
             {
@@ -1663,7 +1741,10 @@ impl WidgetTree {
         lock_modes: incular_core::Modifiers,
     ) -> KeyEventResult {
         self.route_keyboard_with_raw_payload(
-            focused, event, lock_modes, incular_gestures::RawKeyDelivery::Mirror,
+            focused,
+            event,
+            lock_modes,
+            incular_gestures::RawKeyDelivery::Mirror,
         )
     }
 
@@ -1678,7 +1759,15 @@ impl WidgetTree {
         raw_delivery: incular_gestures::RawKeyDelivery<'_>,
     ) -> KeyEventResult {
         self.notify_raw_keyboard_observers(focused, &event, raw_delivery);
-        self.dispatch_keyboard_where(focused, event, lock_modes, raw_delivery, None, |_| true, None)
+        self.dispatch_keyboard_where(
+            focused,
+            event,
+            lock_modes,
+            raw_delivery,
+            None,
+            |_| true,
+            None,
+        )
     }
 
     /// Routes a key and returns a built-in focus intent for the runtime, if
@@ -1692,7 +1781,13 @@ impl WidgetTree {
         raw_delivery: incular_gestures::RawKeyDelivery<'_>,
     ) -> (KeyEventResult, Option<crate::DirectionalFocusIntent>) {
         self.notify_raw_keyboard_observers(focused, &event, raw_delivery);
-        self.route_keyboard_with_focus_intent_and_state(focused, event, lock_modes, raw_delivery, None)
+        self.route_keyboard_with_focus_intent_and_state(
+            focused,
+            event,
+            lock_modes,
+            raw_delivery,
+            None,
+        )
     }
 
     /// Routes typed focus actions after the raw observation phase.
@@ -1707,12 +1802,21 @@ impl WidgetTree {
     ) -> (KeyEventResult, Option<crate::DirectionalFocusIntent>) {
         let mut intent = None;
         let result = self.dispatch_keyboard_where(
-            focused, event, lock_modes, raw_delivery, keyboard, |_| true, Some((&mut intent, false)),
+            focused,
+            event,
+            lock_modes,
+            raw_delivery,
+            keyboard,
+            |_| true,
+            Some((&mut intent, false)),
         );
-        (result, intent.and_then(|intent| match intent {
-            crate::RuntimeKeyIntent::DirectionalFocus(intent) => Some(intent),
-            _ => None,
-        }))
+        (
+            result,
+            intent.and_then(|intent| match intent {
+                crate::RuntimeKeyIntent::DirectionalFocus(intent) => Some(intent),
+                _ => None,
+            }),
+        )
     }
 
     /// Routes explicit typed shortcut intents backed by runtime actions.
@@ -1726,7 +1830,12 @@ impl WidgetTree {
         keyboard: Option<&incular_core::HardwareKeyboardState>,
     ) -> (KeyEventResult, Option<crate::RuntimeKeyIntent>) {
         self.route_keyboard_with_runtime_intent_and_prefix(
-            focused, &[], event, lock_modes, raw_delivery, keyboard,
+            focused,
+            &[],
+            event,
+            lock_modes,
+            raw_delivery,
+            keyboard,
         )
     }
 
@@ -1744,7 +1853,13 @@ impl WidgetTree {
         keyboard: Option<&incular_core::HardwareKeyboardState>,
     ) -> (KeyEventResult, Option<crate::RuntimeKeyIntent>) {
         self.route_keyboard_prioritizing_editor(
-            focused, prefixes, event, lock_modes, raw_delivery, keyboard, |_| false,
+            focused,
+            prefixes,
+            event,
+            lock_modes,
+            raw_delivery,
+            keyboard,
+            |_| false,
         )
     }
 
@@ -1766,8 +1881,15 @@ impl WidgetTree {
     ) -> (KeyEventResult, Option<crate::RuntimeKeyIntent>) {
         let mut intent = None;
         let result = self.dispatch_keyboard_where_with_prefix(
-            focused, prefixes, event, lock_modes, raw_delivery, keyboard, |_| true,
-            Some((&mut intent, true)), registrar_yields,
+            focused,
+            prefixes,
+            event,
+            lock_modes,
+            raw_delivery,
+            keyboard,
+            |_| true,
+            Some((&mut intent, true)),
+            registrar_yields,
         );
         (result, intent)
     }
@@ -1787,7 +1909,8 @@ impl WidgetTree {
             let Some(entry) = self.elements.get(id.0) else {
                 break;
             };
-            if matches!(entry.widget.kind(), WidgetKind::Gesture { callbacks, .. } if callbacks.action_scope.is_some()) {
+            if matches!(entry.widget.kind(), WidgetKind::Gesture { callbacks, .. } if callbacks.action_scope.is_some())
+            {
                 let intent = incular_gestures::ErasedIntent::from_intent(
                     &incular_gestures::Intent::<C>::new(command),
                 );
@@ -1826,7 +1949,15 @@ impl WidgetTree {
         runtime_intent: Option<(&mut Option<crate::RuntimeKeyIntent>, bool)>,
     ) -> KeyEventResult {
         self.dispatch_keyboard_where_with_prefix(
-            focused, &[], event, lock_modes, raw_delivery, keyboard, serve, runtime_intent, |_| false,
+            focused,
+            &[],
+            event,
+            lock_modes,
+            raw_delivery,
+            keyboard,
+            serve,
+            runtime_intent,
+            |_| false,
         )
     }
 
@@ -1862,7 +1993,8 @@ impl WidgetTree {
                 && callbacks.has_keyboard_listener()
                 && serve(callbacks)
             {
-                let keys = prefixes.iter()
+                let keys = prefixes
+                    .iter()
                     .map(|event| (event, incular_gestures::RawKeyDelivery::Absent))
                     .chain(std::iter::once((&event, raw_delivery)));
                 let mut combined = None;
@@ -1871,11 +2003,19 @@ impl WidgetTree {
                         continue;
                     }
                     if let Some(result) = self.dispatch_key_at_focus_node(
-                        focused, callbacks, key, lock_modes, raw, keyboard, &mut runtime_intent,
+                        focused,
+                        callbacks,
+                        key,
+                        lock_modes,
+                        raw,
+                        keyboard,
+                        &mut runtime_intent,
                     ) {
                         combined = Some(match combined {
                             None => result,
-                            Some(previous) => incular_gestures::combine_key_event_results([previous, result]),
+                            Some(previous) => {
+                                incular_gestures::combine_key_event_results([previous, result])
+                            }
                         });
                     }
                 }
@@ -1888,7 +2028,9 @@ impl WidgetTree {
                     .environment_override
                     .as_deref()
                     .and_then(|scope| {
-                        scope.value.downcast_ref::<crate::raw_menu_anchor::AnchorScope>()
+                        scope
+                            .value
+                            .downcast_ref::<crate::raw_menu_anchor::AnchorScope>()
                     })
                     .is_some_and(crate::raw_menu_anchor::AnchorScope::dismiss_if_open)
             {
@@ -1919,7 +2061,7 @@ impl WidgetTree {
         let retained_match = (callbacks.on_shortcut.is_none()
             && callbacks.on_shortcut_with_lock_modes.is_none()
             && callbacks.on_shortcut_with_keyboard_state.is_none())
-            .then(find_shortcut);
+        .then(find_shortcut);
         if let Some(Some(matched)) = &retained_match {
             use incular_gestures::ShortcutMatch;
             let result = match matched {
@@ -1933,7 +2075,9 @@ impl WidgetTree {
                     };
                     if self.is_text_field(focused)
                         && (intent.downcast_command::<crate::ActivateIntent>().is_some()
-                            || intent.downcast_command::<crate::ButtonActivateIntent>().is_some())
+                            || intent
+                                .downcast_command::<crate::ButtonActivateIntent>()
+                                .is_some())
                     {
                         // EditableText shadows these two intents.
                         // Stop the ancestor walk, but let the key
@@ -1948,7 +2092,10 @@ impl WidgetTree {
             }
         }
         let result = callbacks.route_keyboard_with_keyboard_state(
-            event.clone(), lock_modes, raw_delivery, keyboard,
+            event.clone(),
+            lock_modes,
+            raw_delivery,
+            keyboard,
         );
         if result != KeyEventResult::Ignored {
             return Some(result);
@@ -1967,20 +2114,30 @@ impl WidgetTree {
                     .downcast_command::<crate::ExtendSelectionByCharacterIntent>()
                     .map(|intent| RuntimeKeyIntent::ExtendSelectionByCharacter(*intent))
                     .or_else(|| {
-                        matched.downcast_command::<crate::ExtendSelectionToNextWordBoundaryIntent>()
-                            .map(|intent| RuntimeKeyIntent::ExtendSelectionToNextWordBoundary(*intent))
+                        matched
+                            .downcast_command::<crate::ExtendSelectionToNextWordBoundaryIntent>()
+                            .map(|intent| {
+                                RuntimeKeyIntent::ExtendSelectionToNextWordBoundary(*intent)
+                            })
                     })
                     .or_else(|| {
-                        matched.downcast_command::<crate::ExtendSelectionToLineBreakIntent>()
+                        matched
+                            .downcast_command::<crate::ExtendSelectionToLineBreakIntent>()
                             .map(|intent| RuntimeKeyIntent::ExtendSelectionToLineBreak(*intent))
                     })
                     .or_else(|| {
-                        matched.downcast_command::<crate::ExtendSelectionToDocumentBoundaryIntent>()
-                            .map(|intent| RuntimeKeyIntent::ExtendSelectionToDocumentBoundary(*intent))
+                        matched
+                            .downcast_command::<crate::ExtendSelectionToDocumentBoundaryIntent>()
+                            .map(|intent| {
+                                RuntimeKeyIntent::ExtendSelectionToDocumentBoundary(*intent)
+                            })
                     })
                     .or_else(|| {
-                        matched.downcast_command::<crate::ExpandSelectionToDocumentBoundaryIntent>()
-                            .map(|intent| RuntimeKeyIntent::ExpandSelectionToDocumentBoundary(*intent))
+                        matched
+                            .downcast_command::<crate::ExpandSelectionToDocumentBoundaryIntent>()
+                            .map(|intent| {
+                                RuntimeKeyIntent::ExpandSelectionToDocumentBoundary(*intent)
+                            })
                     });
                 if let Some(intent) = text_intent {
                     slot.get_or_insert(intent);
@@ -2036,7 +2193,9 @@ impl WidgetTree {
             if let Some(explicit) = entry.widget.semantic_properties().explicit.as_ref() {
                 return matches!(
                     explicit.role,
-                    SemanticRole::MenuItem | SemanticRole::MenuItemCheckbox | SemanticRole::MenuItemRadio
+                    SemanticRole::MenuItem
+                        | SemanticRole::MenuItemCheckbox
+                        | SemanticRole::MenuItemRadio
                 );
             }
             let Some(parent) = entry.parent else {
@@ -2230,17 +2389,25 @@ impl WidgetTree {
         &self,
         origin: &incular_gestures::FocusNode,
         active: Option<ElementId>,
-    ) -> Option<(ElementId, Option<ElementId>, Option<incular_gestures::FocusScopeNode>)> {
+    ) -> Option<(
+        ElementId,
+        Option<ElementId>,
+        Option<incular_gestures::FocusScopeNode>,
+    )> {
         let origin = self.mounted_focus_element(origin)?;
         let scope = self.scope_of_focus_boundary(origin);
         let anchor = if let Some(scope) = scope.as_ref() {
-            active.filter(|id| self.is_in_focus_scope(*id, scope)).or_else(|| {
-                let mut last = scope.scope_focus_node();
-                while let Some(child) = last.scope_owner().and_then(|scope| scope.focused_child()) {
-                    last = child;
-                }
-                self.mounted_focus_element(&last)
-            })
+            active
+                .filter(|id| self.is_in_focus_scope(*id, scope))
+                .or_else(|| {
+                    let mut last = scope.scope_focus_node();
+                    while let Some(child) =
+                        last.scope_owner().and_then(|scope| scope.focused_child())
+                    {
+                        last = child;
+                    }
+                    self.mounted_focus_element(&last)
+                })
         } else {
             active
         };
@@ -2379,8 +2546,14 @@ impl WidgetTree {
     pub fn can_retrace_directional_focus(&self, current: ElementId, previous: ElementId) -> bool {
         self.can_request_focus(previous)
             && self.scope_of_focus_boundary(current) == self.scope_of_focus_boundary(previous)
-            && self.scrollable_viewport_chain(current).first().map(|entry| entry.0)
-                == self.scrollable_viewport_chain(previous).first().map(|entry| entry.0)
+            && self
+                .scrollable_viewport_chain(current)
+                .first()
+                .map(|entry| entry.0)
+                == self
+                    .scrollable_viewport_chain(previous)
+                    .first()
+                    .map(|entry| entry.0)
     }
 
     /// Flutter `ScrollAction` for `ScrollIntent`: scrolls the nearest scroll
@@ -2413,31 +2586,41 @@ impl WidgetTree {
         } else {
             crate::ScrollIncrementType::Line
         });
-        self.invoke_action_at(focused, &incular_gestures::Intent::<crate::ScrollIntent>::from(command))
-            == Some(incular_gestures::ActionResult::Handled)
+        self.invoke_action_at(
+            focused,
+            &incular_gestures::Intent::<crate::ScrollIntent>::from(command),
+        ) == Some(incular_gestures::ActionResult::Handled)
     }
 
     fn apply_scroll_intent(&self, origin: ElementId, intent: crate::ScrollIntent) -> bool {
         use incular_config::AxisDirection;
         let target = self.keyboard_scrollable_viewport(origin).or_else(|| {
-            let primary = self.elements.get(origin.0)?.build_context.read::<ScrollController>()?;
-            self.scroll_attachments.iter().find_map(|(element, leases)| {
-                if !leases.iter().any(|lease| lease.controller() == &primary) {
-                    return None;
-                }
-                self.scrollable_viewport_chain(*element)
-                    .into_iter()
-                    .find(|(viewport, controller, ..)| {
-                        controller == &primary
-                            && self.elements.get(viewport.0).is_some_and(|entry| {
-                                entry.render_context
-                                    .read_shared::<crate::scrolling::ScopedScrollableBehavior>()
-                                    .is_none_or(|scope| {
-                                        scope.controller != primary || scope.allow_primary_scroll_actions
-                                    })
-                            })
-                    })
-            })
+            let primary = self
+                .elements
+                .get(origin.0)?
+                .build_context
+                .read::<ScrollController>()?;
+            self.scroll_attachments
+                .iter()
+                .find_map(|(element, leases)| {
+                    if !leases.iter().any(|lease| lease.controller() == &primary) {
+                        return None;
+                    }
+                    self.scrollable_viewport_chain(*element).into_iter().find(
+                        |(viewport, controller, ..)| {
+                            controller == &primary
+                                && self.elements.get(viewport.0).is_some_and(|entry| {
+                                    entry
+                                        .render_context
+                                        .read_shared::<crate::scrolling::ScopedScrollableBehavior>()
+                                        .is_none_or(|scope| {
+                                            scope.controller != primary
+                                                || scope.allow_primary_scroll_actions
+                                        })
+                                })
+                        },
+                    )
+                })
         });
         let Some((viewport, controller, axis, reverse, physics)) = target else {
             return false;
@@ -2461,7 +2644,10 @@ impl WidgetTree {
         }
         let calculator = self.elements.get(viewport.0).and_then(|entry| {
             let direct = match entry.widget.kind() {
-                WidgetKind::Scroll { increment_calculator, .. } => increment_calculator.as_ref(),
+                WidgetKind::Scroll {
+                    increment_calculator,
+                    ..
+                } => increment_calculator.as_ref(),
                 WidgetKind::SliverViewport { config } => config.increment_calculator.as_ref(),
                 WidgetKind::TwoDimensionalScrollView { config } => {
                     config.increment_calculator.as_ref()
@@ -2469,7 +2655,9 @@ impl WidgetTree {
                 _ => None,
             };
             direct.cloned().or_else(|| {
-                let scope = entry.build_context.read::<crate::scrolling::ScopedScrollIncrement>()?;
+                let scope = entry
+                    .build_context
+                    .read::<crate::scrolling::ScopedScrollIncrement>()?;
                 (scope.controller == controller).then_some(scope.calculator)
             })
         });
@@ -2496,7 +2684,11 @@ impl WidgetTree {
         if !increment.is_finite() || increment == 0.0 {
             return true;
         }
-        let signed = if intent.direction == axis_direction { increment } else { -increment };
+        let signed = if intent.direction == axis_direction {
+            increment
+        } else {
+            -increment
+        };
         let target = (controller.offset() + signed)
             .clamp(controller.min_offset(), controller.max_offset().max(0.0));
         if target != controller.offset() {
@@ -2585,7 +2777,9 @@ impl WidgetTree {
             let entry = self.elements.get(id.0)?;
             excluded |= entry.widget.semantic_properties().exclude_focus;
             if id != focused
-                && let Some(scope) = hosted.get(&id).and_then(|binding| binding.node().scope_owner())
+                && let Some(scope) = hosted
+                    .get(&id)
+                    .and_then(|binding| binding.node().scope_owner())
                 && self.can_request_focus(id)
             {
                 destination = Some((id, scope));
@@ -2688,9 +2882,11 @@ impl WidgetTree {
                     return None;
                 }
                 hosted.iter().find_map(|(&id, binding)| {
-                    (id != owner && binding.node() == node
-                        && self.is_focus_descendant_or_self(id, owner) && self.can_request_focus(id))
-                        .then_some((id, node.scope_owner()))
+                    (id != owner
+                        && binding.node() == node
+                        && self.is_focus_descendant_or_self(id, owner)
+                        && self.can_request_focus(id))
+                    .then_some((id, node.scope_owner()))
                 })
             });
             match next {
@@ -2712,7 +2908,8 @@ impl WidgetTree {
     /// A standalone tree retains direct focus behavior for existing users.
     #[must_use]
     pub fn external_focus_change(&self, current: Option<ElementId>) -> Option<Option<ElementId>> {
-        self.external_focus_change_with_origin(current).map(|(next, _)| next)
+        self.external_focus_change_with_origin(current)
+            .map(|(next, _)| next)
     }
 
     /// Settles the winning request and reports whether it came from an editor.
@@ -2739,8 +2936,11 @@ impl WidgetTree {
                 .iter()
                 .filter_map(|(&id, binding)| {
                     let (order, from_editor) = binding.node().pending_focus_request()?;
-                    self.can_request_focus(id)
-                        .then_some((epoch.wrapping_sub(order), id, from_editor))
+                    self.can_request_focus(id).then_some((
+                        epoch.wrapping_sub(order),
+                        id,
+                        from_editor,
+                    ))
                 })
                 .collect();
             // The last eligible request owns primary focus; earlier
@@ -2749,7 +2949,9 @@ impl WidgetTree {
             for &(_, target, _) in &requests {
                 self.record_hosted_focus_history(target);
             }
-            let requested = requests.last().map(|&(_, target, from_editor)| (target, from_editor));
+            let requested = requests
+                .last()
+                .map(|&(_, target, from_editor)| (target, from_editor));
             // Consume rejected requests as well. A branch that was hidden
             // at this boundary must not steal focus when it becomes visible.
             for binding in hosted.values() {
@@ -2800,7 +3002,10 @@ impl WidgetTree {
     /// and candidates outside it even when they remain mounted and focusable.
     #[doc(hidden)]
     #[must_use]
-    pub fn autofocus_element_where(&self, includes: impl FnMut(ElementId) -> bool) -> Option<ElementId> {
+    pub fn autofocus_element_where(
+        &self,
+        includes: impl FnMut(ElementId) -> bool,
+    ) -> Option<ElementId> {
         self.autofocus_in_subtree(self.root?, includes)
     }
 
@@ -3019,7 +3224,10 @@ impl WidgetTree {
     pub fn take_scope_autofocus(
         &self,
         before_build: bool,
-    ) -> Vec<(incular_gestures::FocusScopeNode, incular_gestures::FocusNode)> {
+    ) -> Vec<(
+        incular_gestures::FocusScopeNode,
+        incular_gestures::FocusNode,
+    )> {
         let Some(hosted) = self.hosted_focus_nodes.as_ref() else {
             return Vec::new();
         };
@@ -3065,7 +3273,10 @@ impl WidgetTree {
     #[doc(hidden)]
     pub fn finish_hosted_scope_autofocus(
         &self,
-        pending: Vec<(incular_gestures::FocusScopeNode, incular_gestures::FocusNode)>,
+        pending: Vec<(
+            incular_gestures::FocusScopeNode,
+            incular_gestures::FocusNode,
+        )>,
     ) -> Option<ElementId> {
         let hosted = self.hosted_focus_nodes.as_ref()?;
         let find = |node: &incular_gestures::FocusNode| {
@@ -3082,7 +3293,9 @@ impl WidgetTree {
                 continue;
             }
             let Some(target) = find(&node).filter(|&id| {
-                id != owner && self.is_focus_descendant_or_self(id, owner) && self.can_request_focus(id)
+                id != owner
+                    && self.is_focus_descendant_or_self(id, owner)
+                    && self.can_request_focus(id)
             }) else {
                 continue;
             };
@@ -3151,7 +3364,11 @@ impl WidgetTree {
         let mut navigation_anchor = None;
         let explicit = requests.into_iter().find_map(|id| {
             let element = self.elements.get(id.0)?;
-            if element.widget.semantic_properties().navigation_scope_autofocus {
+            if element
+                .widget
+                .semantic_properties()
+                .navigation_scope_autofocus
+            {
                 if navigation_anchor.is_none()
                     && let Some(anchor) = self.navigation_scope_anchor_at(id)
                     && self.can_request_focus(anchor)
@@ -3269,9 +3486,8 @@ impl WidgetTree {
             // not a traversal stop (Flutter traverses to the area, not to
             // each registered paragraph).
             let node = external_node(element.widget.kind());
-            let traversal_candidate =
-                !scan.excluded_traversal
-                    && node.is_none_or(|node| node.scope_owner().is_none() && !node.skip_traversal());
+            let traversal_candidate = !scan.excluded_traversal
+                && node.is_none_or(|node| node.scope_owner().is_none() && !node.skip_traversal());
             if !scan.excluded_focus
                 && (traversal_candidate || scan.anchor == Some(id))
                 && !matches!(element.widget.kind(), WidgetKind::Text { .. })

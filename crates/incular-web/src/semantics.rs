@@ -405,7 +405,8 @@ fn apply_node(
         .map(|existing| {
             (
                 existing.element.clone(),
-                existing.bounds != bounds || existing.accepts_pointer_events != accepts_pointer_events,
+                existing.bounds != bounds
+                    || existing.accepts_pointer_events != accepts_pointer_events,
             )
         });
     let (element, needs_style) = match existing {
@@ -425,7 +426,11 @@ fn apply_node(
         }
     };
     if needs_style {
-        let pointer_events = if accepts_pointer_events { "all" } else { "none" };
+        let pointer_events = if accepts_pointer_events {
+            "all"
+        } else {
+            "none"
+        };
         let _ = element.set_attribute(
             "style",
             &format!(
@@ -500,7 +505,8 @@ fn apply_node(
     set_or_remove(
         &element,
         "aria-selected",
-        state.declared_selected()
+        state
+            .declared_selected()
             .filter(|_| matches!(semantic.role, Role::Tab | Role::ListItem))
             .map(|selected| if selected { "true" } else { "false" }),
     );

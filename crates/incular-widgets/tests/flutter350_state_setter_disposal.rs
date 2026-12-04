@@ -8,8 +8,7 @@ use std::{
 use incular_config::Constraints;
 use incular_core::Size;
 use incular_widgets::{
-    SizedBox, Stack, StateSetter, StateSetterError, StatefulBuilder, Widget,
-    internal::WidgetTree,
+    SizedBox, Stack, StateSetter, StateSetterError, StatefulBuilder, Widget, internal::WidgetTree,
 };
 
 type SavedSetter = Rc<RefCell<Option<StateSetter>>>;

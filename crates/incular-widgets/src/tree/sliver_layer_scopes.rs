@@ -85,10 +85,8 @@ fn finish(
                     }
                 }
                 SliverClipShape::RRect(rrect) => {
-                    let rrect = incular_rendering::RRect::new(
-                        rrect.rect,
-                        rrect.radii.to_corner_radii(),
-                    );
+                    let rrect =
+                        incular_rendering::RRect::new(rrect.rect, rrect.radii.to_corner_radii());
                     if let Some(layer) = reuse(|kind| matches!(kind, LayerKind::ClipRRect { .. })) {
                         compositor.update_clip_rrect(layer, rrect);
                         compositor.update_clip_rrect_coverage(layer, placement.coverage);

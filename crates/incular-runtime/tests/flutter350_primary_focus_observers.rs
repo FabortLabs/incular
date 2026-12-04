@@ -58,10 +58,9 @@ fn focus_observer_only_reports_the_settled_request_not_intermediate_requests() {
     let scope = FocusScopeNode::new();
     let a = FocusNode::new();
     let b = FocusNode::new();
-    let scene = FocusScope::new(
-        Focus::new(Focus::new(SizedBox::shrink()).node(b.clone())).node(a.clone()),
-    )
-    .node(scope.clone());
+    let scene =
+        FocusScope::new(Focus::new(Focus::new(SizedBox::shrink()).node(b.clone())).node(a.clone()))
+            .node(scope.clone());
     let mut runtime = Runtime::new(scene.into()).unwrap();
     frame(&mut runtime);
     let log = Rc::new(RefCell::new(Vec::new()));
@@ -183,7 +182,10 @@ fn sibling_scope_autofocus_and_explicit_request_notify_only_the_final_focus() {
         let a_events = Rc::new(RefCell::new(Vec::new()));
         let _manager = runtime.observe_primary_focus({
             let (a, b, log) = (a.clone(), b.clone(), log.clone());
-            move || log.borrow_mut().push((a.has_primary_focus(), b.has_primary_focus()))
+            move || {
+                log.borrow_mut()
+                    .push((a.has_primary_focus(), b.has_primary_focus()))
+            }
         });
         let _a_listener = a.observe({
             let (a, log) = (a.clone(), a_events.clone());

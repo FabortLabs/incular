@@ -28,7 +28,9 @@ fn clips(tree: &mut WidgetTree) -> Vec<(Rect, ClipCoverage)> {
         .iter()
         .filter_map(|command| match command {
             PaintCommand::PushClip { rect } => Some((*rect, ClipCoverage::HardEdge)),
-            PaintCommand::PushClipRRect { rrect, coverage, .. } => Some((rrect.rect, *coverage)),
+            PaintCommand::PushClipRRect {
+                rrect, coverage, ..
+            } => Some((rrect.rect, *coverage)),
             _ => None,
         })
         .collect()

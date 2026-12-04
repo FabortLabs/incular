@@ -256,16 +256,34 @@ impl SliverConstraints {
             );
         }
         for (name, value, sign) in [
-            ("viewportMainAxisExtent", self.viewport_main_axis_extent, NonNegative),
-            ("remainingPaintExtent", self.remaining_paint_extent, NonNegative),
-            ("remainingCacheExtent", self.remaining_cache_extent, NonNegative),
+            (
+                "viewportMainAxisExtent",
+                self.viewport_main_axis_extent,
+                NonNegative,
+            ),
+            (
+                "remainingPaintExtent",
+                self.remaining_paint_extent,
+                NonNegative,
+            ),
+            (
+                "remainingCacheExtent",
+                self.remaining_cache_extent,
+                NonNegative,
+            ),
             ("cacheOrigin", self.cache_origin, NonPositive),
-            ("precedingScrollExtent", self.preceding_scroll_extent, NonNegative),
+            (
+                "precedingScrollExtent",
+                self.preceding_scroll_extent,
+                NonNegative,
+            ),
         ] {
             check_constraint_number(&mut errors, name, value, sign);
         }
-        if !(self.scroll_offset >= 0. && self.cross_axis_extent >= 0.
-            && !same_axis && self.viewport_main_axis_extent >= 0.
+        if !(self.scroll_offset >= 0.
+            && self.cross_axis_extent >= 0.
+            && !same_axis
+            && self.viewport_main_axis_extent >= 0.
             && self.remaining_paint_extent >= 0.)
         {
             errors.push_str("  The constraints are not normalized.\n");
@@ -273,7 +291,11 @@ impl SliverConstraints {
         if errors.is_empty() {
             Ok(())
         } else {
-            let display = SliverConstraintsDiagnostic { constraints: self, cross_axis, user_direction };
+            let display = SliverConstraintsDiagnostic {
+                constraints: self,
+                cross_axis,
+                user_direction,
+            };
             Err(SliverConstraintsValidationError {
                 message: format!(
                     "SliverConstraints is not valid:\n{errors}The offending constraints were:\n  {display}"
@@ -356,7 +378,8 @@ impl fmt::Display for SliverConstraintsDiagnostic {
             SliverUserScrollDirection::Forward => "forward",
             SliverUserScrollDirection::Reverse => "reverse",
         };
-        write!(f,
+        write!(
+            f,
             "SliverConstraints(AxisDirection.{}, GrowthDirection.{growth}, ScrollDirection.{user}, scrollOffset: {}, precedingScrollExtent: {}, remainingPaintExtent: {}",
             axis_name(c.axis_direction()),
             FlutterDiagnosticDouble(c.scroll_offset),
@@ -366,7 +389,8 @@ impl fmt::Display for SliverConstraintsDiagnostic {
         if c.overlap != 0. {
             write!(f, ", overlap: {}", FlutterDiagnosticDouble(c.overlap))?;
         }
-        write!(f,
+        write!(
+            f,
             ", crossAxisExtent: {}, crossAxisDirection: AxisDirection.{}, viewportMainAxisExtent: {}, remainingCacheExtent: {}, cacheOrigin: {})",
             FlutterDiagnosticDouble(c.cross_axis_extent),
             axis_name(self.cross_axis),
@@ -379,11 +403,14 @@ impl fmt::Display for SliverConstraintsDiagnostic {
 
 impl fmt::Display for SliverConstraints {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&SliverConstraintsDiagnostic {
-            constraints: *self,
-            cross_axis: self.cross_axis_direction,
-            user_direction: self.user_scroll_direction,
-        }, f)
+        fmt::Display::fmt(
+            &SliverConstraintsDiagnostic {
+                constraints: *self,
+                cross_axis: self.cross_axis_direction,
+                user_direction: self.user_scroll_direction,
+            },
+            f,
+        )
     }
 }
 
@@ -428,7 +455,11 @@ impl fmt::Display for SliverGeometry {
             write!(f, ", {name}: {}", FlutterDiagnosticDouble(value))
         }
 
-        write!(f, "SliverGeometry(scrollExtent: {}", FlutterDiagnosticDouble(self.scroll_extent))?;
+        write!(
+            f,
+            "SliverGeometry(scrollExtent: {}",
+            FlutterDiagnosticDouble(self.scroll_extent)
+        )?;
         if self.paint_extent > 0. {
             field(f, "paintExtent", self.paint_extent)?;
             if !self.visible {

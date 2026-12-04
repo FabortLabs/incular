@@ -16,8 +16,13 @@ use incular_widgets::{
 };
 use typed_builder::TypedBuilder;
 
-use super::{PageKey, RouteBarrierBuilder, RouteId, RouteRestorationId, RouteScopeKey, RouteSettings};
-use crate::{RouteLifecycle, pop_error::RouteResultType, route_lifecycle::RouteLifecycleBinding, route_secondary::RouteSecondary};
+use super::{
+    PageKey, RouteBarrierBuilder, RouteId, RouteRestorationId, RouteScopeKey, RouteSettings,
+};
+use crate::{
+    RouteLifecycle, pop_error::RouteResultType, route_lifecycle::RouteLifecycleBinding,
+    route_secondary::RouteSecondary,
+};
 
 type PageResultCallback = Rc<dyn Fn(bool, Option<&dyn Any>)>;
 
@@ -374,7 +379,10 @@ impl Route {
     }
     pub(crate) fn assign_identity(&mut self, id: RouteId) {
         self.id = id;
-        self.lifecycle = self.lifecycle.as_ref().map(RouteLifecycleBinding::new_installation);
+        self.lifecycle = self
+            .lifecycle
+            .as_ref()
+            .map(RouteLifecycleBinding::new_installation);
         self.transition_content_key = Some(GlobalKey::new());
     }
 
@@ -419,7 +427,10 @@ impl Route {
     /// pop of its next route (`didChangePrevious`, `didChangeNext` and
     /// `didPopNext`). Watching an initial edge reports `None`.
     #[must_use]
-    pub fn on_announcement(mut self, callback: impl Fn(crate::RouteAnnouncement) + 'static) -> Self {
+    pub fn on_announcement(
+        mut self,
+        callback: impl Fn(crate::RouteAnnouncement) + 'static,
+    ) -> Self {
         self.announcements = Some(Rc::new(callback));
         self
     }
@@ -456,8 +467,9 @@ impl Route {
     /// Resolved automatic focus policy of this presentation.
     #[must_use]
     pub fn requests_focus(&self) -> bool {
-        self.request_focus
-            .unwrap_or(self.general_dialog || matches!(self.presentation, RoutePresentation::Page { .. }))
+        self.request_focus.unwrap_or(
+            self.general_dialog || matches!(self.presentation, RoutePresentation::Page { .. }),
+        )
     }
 
     /// The veil this route actually presents, including PageRouteBuilder's
@@ -482,7 +494,10 @@ impl Route {
     /// Flutter's `ModalRoute.barrierCurve` defaults to ease.
     #[must_use]
     pub fn modal_barrier_curve(&self) -> Curve {
-        self.barrier_curve.as_deref().cloned().unwrap_or(Curves::EASE)
+        self.barrier_curve
+            .as_deref()
+            .cloned()
+            .unwrap_or(Curves::EASE)
     }
 
     #[doc(hidden)]
@@ -543,13 +558,13 @@ impl Route {
         ancestor_eligibility: Option<bool>,
     ) -> Widget {
         let content = self.heroes.scope_nested(content, ancestor_eligibility);
-        if let (Some(animation), Some(key)) =
-            (self.transition.route_animation(), self.transition_content_key)
-        {
+        if let (Some(animation), Some(key)) = (
+            self.transition.route_animation(),
+            self.transition_content_key,
+        ) {
             // A delegate can introduce an ancestor without replacing the
             // route's retained subtree or overriding a caller's child key.
-            let stable = Widget::from(Builder::new(move |_| content.clone()))
-                .with_key(key);
+            let stable = Widget::from(Builder::new(move |_| content.clone())).with_key(key);
             animation.apply(stable, self.heroes.preparing_flight())
         } else {
             self.transition.apply(content)
@@ -878,7 +893,8 @@ impl DelegatedTransition {
             &DoubleAnimation,
             bool,
             Widget,
-        ) -> Option<Widget> + 'static,
+        ) -> Option<Widget>
+        + 'static,
     ) -> Self {
         Self(Rc::new(build))
     }
@@ -956,7 +972,9 @@ impl RouteAnimation {
 
     #[doc(hidden)]
     pub fn start_transition(&self, forward: bool) {
-        if let Some(simulation) = self.simulation.as_ref()
+        if let Some(simulation) = self
+            .simulation
+            .as_ref()
             .and_then(|create| create(self.controller.value_f64(), forward))
         {
             self.controller.animate_with_shared(simulation, forward);
@@ -1005,13 +1023,20 @@ impl RouteAnimation {
     }
 
     #[doc(hidden)]
-    pub fn update_received_transition(&self, neighbor: Option<(Option<DelegatedTransition>, bool)>) {
+    pub fn update_received_transition(
+        &self,
+        neighbor: Option<(Option<DelegatedTransition>, bool)>,
+    ) {
         let retired = {
             let mut received = self.received_transition.borrow_mut();
             let delegate = match neighbor {
                 Some((next, exiting)) => {
                     received.last_neighbor_popped = exiting;
-                    if next == self.delegated_transition { None } else { next }
+                    if next == self.delegated_transition {
+                        None
+                    } else {
+                        next
+                    }
                 }
                 None if received.last_neighbor_popped => return,
                 None => None,
@@ -1030,7 +1055,10 @@ impl RouteAnimation {
             return (self.builder)(&always_complete(), &always_dismissed(), child);
         }
         let secondary = DoubleAnimation::from(self.secondary.proxy());
-        let Some(delegate) = self.received_transition().filter(|_| !secondary.is_dismissed()) else {
+        let Some(delegate) = self
+            .received_transition()
+            .filter(|_| !secondary.is_dismissed())
+        else {
             return (self.builder)(&self.primary, &secondary, child);
         };
         let primary = self.primary.clone();
@@ -1038,9 +1066,16 @@ impl RouteAnimation {
         let allow_snapshotting = self.allow_snapshotting;
         Builder::new(move |context| {
             let fallback = builder(&primary, &always_dismissed(), child.clone());
-            (delegate.0)(context, &primary, &secondary, allow_snapshotting, fallback.clone())
-                .unwrap_or(fallback)
-        }).into()
+            (delegate.0)(
+                context,
+                &primary,
+                &secondary,
+                allow_snapshotting,
+                fallback.clone(),
+            )
+            .unwrap_or(fallback)
+        })
+        .into()
     }
 }
 
@@ -1348,9 +1383,7 @@ impl OverlayEntry {
     /// rearrangement, retaining their existing mounted elements.
     /// Use [`Self::new`] for a fixed widget descriptor.
     #[must_use]
-    pub fn from_builder(
-        builder: impl for<'a> Fn(&BuildContext<'a>) -> Widget + 'static,
-    ) -> Self {
+    pub fn from_builder(builder: impl for<'a> Fn(&BuildContext<'a>) -> Widget + 'static) -> Self {
         let builder: Rc<OverlayContentBuilder> = Rc::new(builder);
         let delegate = builder.clone();
         let mut entry = Self::new(Builder::new(move |context| delegate(context)));
@@ -1772,7 +1805,10 @@ impl Overlay {
         Widget::with_mounted_value(OverlayMountSlot::default, move |slot, _| {
             let owner = collection.store.changes.id();
             let mounted = slot.for_owner(owner);
-            let context_owner = Self { store: collection.store.clone(), mount: Some(mounted.clone()) };
+            let context_owner = Self {
+                store: collection.store.clone(),
+                mount: Some(mounted.clone()),
+            };
             Widget::environment_scope(context_owner, content.clone())
                 .with_drag_feedback_host(feedback_host.clone())
                 .observe_retained_mount(move |live| mounted.set(live))
@@ -1796,8 +1832,18 @@ impl Overlay {
     ) -> Result<OverlayEntryId, incular_core::FlutterError> {
         let attempted = entry.clone();
         self.try_insert(entry).map_err(|kind| {
-            let owner = attempted.identity.owner.borrow().upgrade().map(|owner| owner.changes.id());
-            crate::overlay_lookup::insertion_error(kind, attempted.id(), self.store.changes.id(), owner)
+            let owner = attempted
+                .identity
+                .owner
+                .borrow()
+                .upgrade()
+                .map(|owner| owner.changes.id());
+            crate::overlay_lookup::insertion_error(
+                kind,
+                attempted.id(),
+                self.store.changes.id(),
+                owner,
+            )
         })
     }
 

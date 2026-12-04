@@ -4,14 +4,13 @@ use std::rc::Rc;
 
 use incular_core::KeyboardEvent;
 pub use incular_gestures::{
-    ShortcutManager,
-    Action, ActionContext, ActionDispatchInvocation, ActionDispatcher, ActionInvocationPhase, ActionOutput, ActionOverrideIntentError, ActionOverrideInvocation, ActionResult, Actions,
-    CallbackAction, Command, CommandId,
-    FocusBehavior,
-    FocusManager, FocusNode, FocusOrder, FocusScopeNode, FocusScopeSubscription, UnfocusDisposition,
-    FocusTraversalPolicy, FocusTraversalPolicyKind, Intent, KeyEventResult, LockState,
-    LogicalKeySet, LogicalShortcutKey, OrderedTraversalPolicy, ReadingOrderTraversalPolicy,
-    ScopedActionDispatcher, ShortcutActivator, ShortcutKey, ShortcutTrigger, Shortcuts, SingleActivator,
+    Action, ActionContext, ActionDispatchInvocation, ActionDispatcher, ActionInvocationPhase,
+    ActionOutput, ActionOverrideIntentError, ActionOverrideInvocation, ActionResult, Actions,
+    CallbackAction, Command, CommandId, FocusBehavior, FocusManager, FocusNode, FocusOrder,
+    FocusScopeNode, FocusScopeSubscription, FocusTraversalPolicy, FocusTraversalPolicyKind, Intent,
+    KeyEventResult, LockState, LogicalKeySet, LogicalShortcutKey, OrderedTraversalPolicy,
+    ReadingOrderTraversalPolicy, ScopedActionDispatcher, ShortcutActivator, ShortcutKey,
+    ShortcutManager, ShortcutTrigger, Shortcuts, SingleActivator, UnfocusDisposition,
     VoidCallbackAction, VoidCallbackIntent, WidgetOrderTraversalPolicy,
 };
 
@@ -70,7 +69,10 @@ pub struct ActionScope {
 impl ActionScope {
     #[must_use]
     pub fn new<C: CommandId>(actions: Rc<Actions<C>>, child: impl Into<Widget>) -> Self {
-        Self::from_erased(incular_gestures::ErasedActionScope::from_actions(actions), child.into())
+        Self::from_erased(
+            incular_gestures::ErasedActionScope::from_actions(actions),
+            child.into(),
+        )
     }
 
     pub(crate) fn from_erased(
@@ -125,7 +127,8 @@ impl ShortcutScope {
     pub fn new<C: CommandId>(shortcuts: Rc<Shortcuts<C>>, child: impl Into<Widget>) -> Self {
         let scope = Self::from_erased(shortcuts.erased_scope(), child.into());
         #[cfg(debug_assertions)]
-        let scope = scope.with_binding_inspector(move || (None, shortcuts.describe_activator_bindings()));
+        let scope =
+            scope.with_binding_inspector(move || (None, shortcuts.describe_activator_bindings()));
         scope
     }
 
@@ -152,15 +155,24 @@ impl ShortcutScope {
     ) -> Self {
         let scope = Self::from_erased(
             incular_gestures::ErasedShortcutScope::from_shared_shortcut_sets(
-                primary.clone(), fallback.clone(),
+                primary.clone(),
+                fallback.clone(),
             ),
             child.into(),
         );
         #[cfg(debug_assertions)]
         let scope = scope.with_binding_inspector(move || {
             let mut bindings = primary.describe_activator_bindings();
-            let seen: std::collections::HashSet<_> = bindings.iter().map(|binding| binding.activator.clone()).collect();
-            bindings.extend(fallback.describe_activator_bindings().into_iter().filter(|binding| !seen.contains(&binding.activator)));
+            let seen: std::collections::HashSet<_> = bindings
+                .iter()
+                .map(|binding| binding.activator.clone())
+                .collect();
+            bindings.extend(
+                fallback
+                    .describe_activator_bindings()
+                    .into_iter()
+                    .filter(|binding| !seen.contains(&binding.activator)),
+            );
             (None, bindings)
         });
         scope
@@ -201,7 +213,11 @@ impl ShortcutScope {
     pub fn debug_properties(&self) -> Vec<incular_core::DiagnosticsNode> {
         #[cfg(debug_assertions)]
         {
-            let snapshot = self.debug_bindings.as_ref().map(|inspect| inspect()).unwrap_or_default();
+            let snapshot = self
+                .debug_bindings
+                .as_ref()
+                .map(|inspect| inspect())
+                .unwrap_or_default();
             super::shortcut_scope_diagnostics::properties(self.debug_label.as_deref(), snapshot)
         }
         #[cfg(not(debug_assertions))]
@@ -535,7 +551,10 @@ impl Focus {
 
     /// Sets or clears the legacy callback for a regular Focus widget.
     #[must_use]
-    pub fn with_raw_key_handler(mut self, handler: Option<incular_gestures::FocusRawKeyEventHandler>) -> Self {
+    pub fn with_raw_key_handler(
+        mut self,
+        handler: Option<incular_gestures::FocusRawKeyEventHandler>,
+    ) -> Self {
         self.on_raw_key = handler;
         self
     }
@@ -1048,7 +1067,11 @@ impl NextFocusAction {
     }
 
     #[must_use]
-    pub const fn to_key_event_result(self, _intent: &NextFocusIntent, moved: bool) -> KeyEventResult {
+    pub const fn to_key_event_result(
+        self,
+        _intent: &NextFocusIntent,
+        moved: bool,
+    ) -> KeyEventResult {
         sequential_key_result(moved)
     }
 }
@@ -1061,18 +1084,30 @@ pub struct PreviousFocusIntent;
 pub struct PreviousFocusAction;
 
 impl PreviousFocusAction {
-    pub fn invoke(self, host: &mut impl SequentialFocusHost, _intent: &PreviousFocusIntent) -> bool {
+    pub fn invoke(
+        self,
+        host: &mut impl SequentialFocusHost,
+        _intent: &PreviousFocusIntent,
+    ) -> bool {
         host.traverse_sequential_focus(true)
     }
 
     #[must_use]
-    pub const fn to_key_event_result(self, _intent: &PreviousFocusIntent, moved: bool) -> KeyEventResult {
+    pub const fn to_key_event_result(
+        self,
+        _intent: &PreviousFocusIntent,
+        moved: bool,
+    ) -> KeyEventResult {
         sequential_key_result(moved)
     }
 }
 
 const fn sequential_key_result(moved: bool) -> KeyEventResult {
-    if moved { KeyEventResult::Handled } else { KeyEventResult::SkipRemainingHandlers }
+    if moved {
+        KeyEventResult::Handled
+    } else {
+        KeyEventResult::SkipRemainingHandlers
+    }
 }
 
 /// Requests spatial keyboard focus traversal.
@@ -1085,7 +1120,10 @@ pub struct DirectionalFocusIntent {
 impl DirectionalFocusIntent {
     #[must_use]
     pub const fn new(direction: incular_gestures::TraversalDirection) -> Self {
-        Self { direction, ignore_text_fields: true }
+        Self {
+            direction,
+            ignore_text_fields: true,
+        }
     }
 
     /// Set false to traverse away from an active editable control.
@@ -1107,7 +1145,10 @@ pub struct ExtendSelectionByCharacterIntent {
 impl ExtendSelectionByCharacterIntent {
     #[must_use]
     pub const fn new(forward: bool, collapse_selection: bool) -> Self {
-        Self { forward, collapse_selection }
+        Self {
+            forward,
+            collapse_selection,
+        }
     }
 }
 
@@ -1122,7 +1163,10 @@ pub struct ExtendSelectionToNextWordBoundaryIntent {
 impl ExtendSelectionToNextWordBoundaryIntent {
     #[must_use]
     pub const fn new(forward: bool, collapse_selection: bool) -> Self {
-        Self { forward, collapse_selection }
+        Self {
+            forward,
+            collapse_selection,
+        }
     }
 }
 
@@ -1138,7 +1182,11 @@ pub struct ExtendSelectionToLineBreakIntent {
 impl ExtendSelectionToLineBreakIntent {
     #[must_use]
     pub const fn new(forward: bool, collapse_selection: bool, continues_at_wrap: bool) -> Self {
-        Self { forward, collapse_selection, continues_at_wrap }
+        Self {
+            forward,
+            collapse_selection,
+            continues_at_wrap,
+        }
     }
 }
 
@@ -1203,7 +1251,10 @@ impl CopySelectionTextIntent {
 
     #[must_use]
     pub const fn cut(cause: incular_text::SelectionChangedCause) -> Self {
-        Self { cause, collapse_selection: true }
+        Self {
+            cause,
+            collapse_selection: true,
+        }
     }
 }
 
@@ -1230,7 +1281,10 @@ pub struct ExtendSelectionToDocumentBoundaryIntent {
 impl ExtendSelectionToDocumentBoundaryIntent {
     #[must_use]
     pub const fn new(forward: bool, collapse_selection: bool) -> Self {
-        Self { forward, collapse_selection }
+        Self {
+            forward,
+            collapse_selection,
+        }
     }
 }
 
@@ -1257,7 +1311,10 @@ pub struct ExtendSelectionVerticallyToAdjacentLineIntent {
 impl ExtendSelectionVerticallyToAdjacentLineIntent {
     #[must_use]
     pub const fn new(forward: bool, collapse_selection: bool) -> Self {
-        Self { forward, collapse_selection }
+        Self {
+            forward,
+            collapse_selection,
+        }
     }
 }
 
@@ -1271,7 +1328,10 @@ pub struct ExtendSelectionVerticallyToAdjacentPageIntent {
 impl ExtendSelectionVerticallyToAdjacentPageIntent {
     #[must_use]
     pub const fn new(forward: bool, collapse_selection: bool) -> Self {
-        Self { forward, collapse_selection }
+        Self {
+            forward,
+            collapse_selection,
+        }
     }
 }
 
@@ -1285,7 +1345,10 @@ pub struct ExtendSelectionToNextParagraphBoundaryIntent {
 impl ExtendSelectionToNextParagraphBoundaryIntent {
     #[must_use]
     pub const fn new(forward: bool, collapse_selection: bool) -> Self {
-        Self { forward, collapse_selection }
+        Self {
+            forward,
+            collapse_selection,
+        }
     }
 }
 
@@ -1338,13 +1401,18 @@ impl RawKeyboardListenerError {
     pub fn catch(event: &crate::RawKeyEvent, listener: impl FnOnce()) -> Option<Self> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(listener))
             .err()
-            .map(|payload| Self { event: event.clone(), payload })
+            .map(|payload| Self {
+                event: event.clone(),
+                payload,
+            })
     }
 
     /// Returns the panic's text when it was raised with a string payload.
     #[must_use]
     pub fn message(&self) -> &str {
-        self.payload.downcast_ref::<&str>().copied()
+        self.payload
+            .downcast_ref::<&str>()
+            .copied()
             .or_else(|| self.payload.downcast_ref::<String>().map(String::as_str))
             .unwrap_or("non-string panic payload")
     }
@@ -1573,27 +1641,29 @@ impl<C: CommandId> From<ActionListener<C>> for Widget {
                 let observed = action.clone();
                 action.add_action_listener(move || listener(&observed))
             });
-            let invocation = (on_action.is_some() || on_action_start.is_some() || on_action_end.is_some())
-                .then(|| {
-                    let on_action = on_action.clone();
-                    let on_action_start = on_action_start.clone();
-                    let on_action_end = on_action_end.clone();
-                    action.add_invocation_listener(move |phase| match phase {
-                        ActionInvocationPhase::Start => {
-                            if let Some(callback) = &on_action_start {
-                                callback();
-                            }
+            let invocation = (on_action.is_some()
+                || on_action_start.is_some()
+                || on_action_end.is_some())
+            .then(|| {
+                let on_action = on_action.clone();
+                let on_action_start = on_action_start.clone();
+                let on_action_end = on_action_end.clone();
+                action.add_invocation_listener(move |phase| match phase {
+                    ActionInvocationPhase::Start => {
+                        if let Some(callback) = &on_action_start {
+                            callback();
                         }
-                        ActionInvocationPhase::End => {
-                            if let Some(callback) = &on_action {
-                                callback();
-                            }
-                            if let Some(callback) = &on_action_end {
-                                callback();
-                            }
+                    }
+                    ActionInvocationPhase::End => {
+                        if let Some(callback) = &on_action {
+                            callback();
                         }
-                    })
-                });
+                        if let Some(callback) = &on_action_end {
+                            callback();
+                        }
+                    }
+                })
+            });
             (state, invocation)
         });
         Widget::from_kind(WidgetKind::Gesture {
@@ -1744,7 +1814,8 @@ impl FocusableActionDetector {
     /// Whether this detector is skipped in traversal.
     #[must_use]
     pub fn skips_traversal(&self) -> bool {
-        self.skip_traversal.unwrap_or_else(|| self.focus_node.skip_traversal())
+        self.skip_traversal
+            .unwrap_or_else(|| self.focus_node.skip_traversal())
     }
 
     /// Controls whether descendants can receive either explicit or traversal focus.
@@ -1891,7 +1962,10 @@ pub struct RawKeyboardListener {
 impl RawKeyboardListener {
     #[must_use]
     pub fn new(child: impl Into<Widget>) -> Self {
-        Self { listener: KeyboardListener::new(child), observer: None }
+        Self {
+            listener: KeyboardListener::new(child),
+            observer: None,
+        }
     }
 
     #[must_use]
@@ -1933,7 +2007,10 @@ impl From<RawKeyboardListener> for Widget {
         callbacks.on_raw_key_observer = value.observer;
         callbacks.annotates_focus = true;
         callbacks.owned_focus_permission = callbacks.focus_node.is_none().then_some(true);
-        let child = value.listener.child.unwrap_or_else(|| crate::SizedBox::shrink().into());
+        let child = value
+            .listener
+            .child
+            .unwrap_or_else(|| crate::SizedBox::shrink().into());
         Widget::from_kind(WidgetKind::Gesture {
             behavior: crate::gestures::HitTestBehavior::DeferToChild,
             callbacks: Box::new(callbacks),
@@ -2228,7 +2305,9 @@ impl FocusTraversalGroup {
 impl From<FocusTraversalGroup> for Widget {
     fn from(value: FocusTraversalGroup) -> Self {
         let policy = value.policy;
-        let child = value.child.unwrap_or_else(|| crate::SizedBox::shrink().into());
+        let child = value
+            .child
+            .unwrap_or_else(|| crate::SizedBox::shrink().into());
         Widget::from(
             Focus::new(child)
                 .can_request_focus(false)

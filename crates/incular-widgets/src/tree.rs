@@ -38,7 +38,11 @@ impl SemanticEventSink {
         self.0.borrow().is_some()
     }
 
-    pub(crate) fn emit(&self, node: Option<SemanticNodeId>, event: incular_platform::SemanticsEvent) {
+    pub(crate) fn emit(
+        &self,
+        node: Option<SemanticNodeId>,
+        event: incular_platform::SemanticsEvent,
+    ) {
         let handler = self.0.borrow().clone();
         if let Some(handler) = handler {
             handler(node, event);
@@ -72,9 +76,9 @@ use incular_rendering::{
 };
 use incular_scroll::{
     ActivityOrigin, AttachmentConflict, FlingSimulation, MetricAttachment, MetricOwner,
-    OwnedActivity, ScrollController, ScrollDragDetails, ScrollNotification, ScrollNotificationSubscription,
-    ScrollPhysics, ScrollbarGeometry, SliverConstraints, ViewportMetricsUpdate,
-    scrollbar_geometry_for_axis,
+    OwnedActivity, ScrollController, ScrollDragDetails, ScrollNotification,
+    ScrollNotificationSubscription, ScrollPhysics, ScrollbarGeometry, SliverConstraints,
+    ViewportMetricsUpdate, scrollbar_geometry_for_axis,
 };
 use incular_semantics::{
     Role as SemanticRole, SemanticActionKind, SemanticNode, SemanticNodeId, SemanticState,
@@ -128,16 +132,16 @@ use crate::selection::{
 
 mod autofill;
 mod back_route;
-mod builder_diagnostics;
 #[cfg(debug_assertions)]
 pub(crate) mod build_invalidation;
+mod builder_diagnostics;
 pub use builder_diagnostics::debug_widget_builder_value;
 mod context;
 pub(crate) use context::InheritedFocusNode;
 mod departing;
+mod descriptors;
 mod editable_overlays;
 mod explicit_scrollbar;
-mod descriptors;
 mod external_drop;
 mod flex_overflow;
 mod focus;
@@ -151,25 +155,25 @@ pub use global_keys::{
 mod object_keys;
 pub use object_keys::GlobalObjectKey;
 mod interaction;
-mod scroll_contacts;
-mod pan_zoom;
-pub(crate) mod password_echo;
 mod invariants;
 mod layout;
 mod painting;
+mod pan_zoom;
+pub(crate) mod password_echo;
+mod scroll_contacts;
 pub(crate) use painting::image_picture_bounds;
+mod custom_painter_repaints;
 mod raw_input;
 mod reconciliation;
-mod custom_painter_repaints;
-mod sliver_layer_scopes;
 mod rendering;
 mod retained;
 mod retained_state;
+mod sliver_layer_scopes;
 pub(crate) use retained_state::{RetainedSlot, RetainedState};
-mod semantics;
-mod selection_order;
-mod specs;
 mod selection_events;
+mod selection_order;
+mod semantics;
+mod specs;
 mod text;
 pub use text::FloatingCaretGeometry;
 pub use text::{TextEditingCallback, TextEditingCallbackError};
@@ -189,35 +193,37 @@ pub(super) fn with_recursive_tree_stack<R>(f: impl FnOnce() -> R) -> R {
 
 pub(crate) use context::LayoutBuilderCallback;
 pub(crate) use context::MediaQueryTextScale;
+pub(crate) use context::missing_widgets_localizations;
 pub use context::{
     BuildContext, DisposableBuildContext, DisposableBuildContextError, InheritedScopeValue,
     debug_check_has_media_query, debug_check_has_table, debug_check_has_widgets_localizations,
 };
-pub(crate) use context::missing_widgets_localizations;
 pub use descriptors::*;
 pub(crate) use specs::WidgetKind;
 pub use specs::{
     AnimationRetargetBridge, ButtonSpec, ExplicitSemantics, FrameDelegate, FrameGeometry,
     FrameTick, RasterSourceEffects, TextFieldSpec,
 };
-pub(crate) use specs::{ChildLayoutMode, DecorationHitGeometry, DirectionRequirement, GestureSemanticPolicy};
+pub(crate) use specs::{
+    ChildLayoutMode, DecorationHitGeometry, DirectionRequirement, GestureSemanticPolicy,
+};
 use specs::{SemanticCallbacks, SemanticProperties};
 
 use semantics::widget_text;
 pub(crate) use widget::WidgetType;
 use widget::{
-    fractional_constraints, physical_scroll_offset, scroll_constraints,
-    scroll_delta_for_axis, scroll_size, scroll_translation, scroll_viewport_extent, sliver_anchor,
-    sliver_viewport_size, unconstrained_constraints,
+    fractional_constraints, physical_scroll_offset, scroll_constraints, scroll_delta_for_axis,
+    scroll_size, scroll_translation, scroll_viewport_extent, sliver_anchor, sliver_viewport_size,
+    unconstrained_constraints,
 };
 
+pub use flex_overflow::{ConstraintOverflowDiagnostic, FlexOverflowDiagnostic};
 #[doc(hidden)]
 pub use invariants::{InvariantCategory, InvariantViolation};
-pub use flex_overflow::{ConstraintOverflowDiagnostic, FlexOverflowDiagnostic};
-#[cfg(debug_assertions)]
-mod debug_focus_boxes;
 #[cfg(debug_assertions)]
 mod debug_clip_shapes;
+#[cfg(debug_assertions)]
+mod debug_focus_boxes;
 #[cfg(debug_assertions)]
 mod debug_overflow_indicator;
 mod image_paint_diagnostics;
@@ -227,8 +233,8 @@ pub use image_paint_diagnostics::{
 };
 pub use painting::{PointerHitTest, SliverPaddingHit};
 pub use rendering::{image_fit_rects, image_repeat_destinations, render_kind};
-pub use retained::{PERFORMANCE_OVERLAY_KEY, performance_overlay_placeholder};
 pub(crate) use retained::performance_overlay_mount;
+pub use retained::{PERFORMANCE_OVERLAY_KEY, performance_overlay_placeholder};
 pub use values::*;
 pub use widget::Widget;
 
@@ -524,7 +530,8 @@ struct ViewportRestorationBinding {
 
 impl Drop for ViewportRestorationBinding {
     fn drop(&mut self) {
-        self.controller.unbind_restoration_if(&self.scope, &self.key);
+        self.controller
+            .unbind_restoration_if(&self.scope, &self.key);
     }
 }
 
@@ -1148,9 +1155,8 @@ pub enum RenderKind {
         controller: ScrollController,
         style: Rc<RawScrollbarStyle>,
         shape: Option<crate::advanced_scrolling::raw_scrollbar::ScrollbarThumbShape>,
-        notification_snapshot: Option<
-            crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot,
-        >,
+        notification_snapshot:
+            Option<crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot>,
         text_direction: TextDirection,
     },
     ListWheelScrollView {
@@ -1287,7 +1293,13 @@ pub(crate) fn has_planar_perspective(matrix: &incular_core::Matrix4) -> bool {
 impl RenderKind {
     pub(crate) fn projective_content(&self, size: Size) -> Option<incular_core::Matrix4> {
         use incular_core::Matrix4;
-        let Self::Transform { projection: Some(matrix), origin, alignment, .. } = self else {
+        let Self::Transform {
+            projection: Some(matrix),
+            origin,
+            alignment,
+            ..
+        } = self
+        else {
             return None;
         };
         let pivot = alignment
@@ -1295,9 +1307,11 @@ impl RenderKind {
             .or(*origin)
             .unwrap_or(Offset::new(size.width * 0.5, size.height * 0.5));
         let (x, y) = (f64::from(pivot.x), f64::from(pivot.y));
-        Some(Matrix4::translation(x, y, 0.)
-            .multiply(**matrix)
-            .multiply(Matrix4::translation(-x, -y, 0.)))
+        Some(
+            Matrix4::translation(x, y, 0.)
+                .multiply(**matrix)
+                .multiply(Matrix4::translation(-x, -y, 0.)),
+        )
     }
 }
 
@@ -1430,7 +1444,9 @@ enum ScrollTickerMotion {
     BuiltIn(FlingSimulation),
     Custom {
         simulation: Box<dyn incular_animation::Simulation>,
-        move_to: Option<Box<dyn Fn(incular_scroll::ScrollDriveSample) -> incular_scroll::ScrollDriveMove>>,
+        move_to: Option<
+            Box<dyn Fn(incular_scroll::ScrollDriveSample) -> incular_scroll::ScrollDriveMove>,
+        >,
     },
 }
 
@@ -1444,21 +1460,27 @@ impl ScrollTickerMotion {
     fn x(&self, seconds: f32) -> f32 {
         match self {
             Self::BuiltIn(value) => value.x(seconds),
-            Self::Custom { simulation, .. } => simulation.position(std::time::Duration::from_secs_f32(seconds)),
+            Self::Custom { simulation, .. } => {
+                simulation.position(std::time::Duration::from_secs_f32(seconds))
+            }
         }
     }
 
     fn dx(&self, seconds: f32) -> f32 {
         match self {
             Self::BuiltIn(value) => value.dx(seconds),
-            Self::Custom { simulation, .. } => simulation.velocity(std::time::Duration::from_secs_f32(seconds)),
+            Self::Custom { simulation, .. } => {
+                simulation.velocity(std::time::Duration::from_secs_f32(seconds))
+            }
         }
     }
 
     fn is_done(&self, seconds: f32) -> bool {
         match self {
             Self::BuiltIn(value) => value.is_done(seconds),
-            Self::Custom { simulation, .. } => simulation.is_done(std::time::Duration::from_secs_f32(seconds)),
+            Self::Custom { simulation, .. } => {
+                simulation.is_done(std::time::Duration::from_secs_f32(seconds))
+            }
         }
     }
 }
@@ -1624,7 +1646,6 @@ struct ParagraphTapMemory {
     recognizer: incular_text::TextSpanGesture,
     memory: Rc<Cell<incular_gestures::TapMemory>>,
 }
-
 
 struct ActiveTrackpadGesture {
     element: ElementId,
@@ -1884,8 +1905,7 @@ impl EditableLiteralSpans {
     }
 
     fn is_current(&self, controller: &TextEditingController) -> bool {
-        controller.preedit().is_none()
-            && controller.with_value(|value| value.text == self.plain)
+        controller.preedit().is_none() && controller.with_value(|value| value.text == self.plain)
     }
 
     fn leading_foreground_color(&self, inherited: &TextStyle) -> Option<Color> {
@@ -1959,13 +1979,17 @@ impl PartialEq for MouseSpanTarget {
                     && left.semantics_identifier == right.semantics_identifier
                     && left.mouse == right.mouse
                     && left.children.len() == right.children.len()
-                    && left.children.iter().zip(&right.children).all(|(left, right)| {
-                        match (left, right) {
-                            (InlineSpan::Text(left), InlineSpan::Text(right)) => span_eq(left, right),
+                    && left
+                        .children
+                        .iter()
+                        .zip(&right.children)
+                        .all(|(left, right)| match (left, right) {
+                            (InlineSpan::Text(left), InlineSpan::Text(right)) => {
+                                span_eq(left, right)
+                            }
                             (InlineSpan::Widget(left), InlineSpan::Widget(right)) => left == right,
                             _ => false,
-                        }
-                    })
+                        })
         }
 
         self.index == other.index && Arc::ptr_eq(&self.paragraph, &other.paragraph)
@@ -2062,7 +2086,8 @@ type BoxConstraintKey = [u32; 4];
 #[derive(Default)]
 struct RenderMeasurementMemo {
     intrinsics: FastHashMap<IntrinsicExtentKey, f32>,
-    baseline_metrics: FastHashMap<(BoxConstraintKey, incular_text::TextBaseline), (Size, Option<f32>)>,
+    baseline_metrics:
+        FastHashMap<(BoxConstraintKey, incular_text::TextBaseline), (Size, Option<f32>)>,
     dry_mapped_bounds: FastHashMap<BoxConstraintKey, Constraints>,
     last_layout_mapping: Option<(BoxConstraintKey, Constraints)>,
 }
@@ -2230,7 +2255,8 @@ pub struct WidgetTree {
     keyboard_selection_carets: FastHashMap<ElementId, KeyboardSelectionCarets>,
     /// Last command order for paint; it avoids sorting every selected leaf.
     selection_paint_order: FastHashMap<ElementId, Vec<SelectionMember>>,
-    selection_registrations: FastHashMap<ElementId, crate::selection_container::SelectionRegistration>,
+    selection_registrations:
+        FastHashMap<ElementId, crate::selection_container::SelectionRegistration>,
     dependency_root: DependencyContext,
     automatic_keep_alives: crate::advanced_slivers::AutomaticKeepAliveQueue,
     inherited_consumers: FastHashMap<ConsumerId, (ElementId, InheritedDependencyKind)>,
@@ -2413,21 +2439,38 @@ fn flatten_focus_group(
     use_custom_policy: bool,
     out: &mut Vec<ElementId>,
 ) {
-    let current = use_custom_policy.then(|| anchor.and_then(|id| tree.focus_node_at(id))).flatten();
+    let current = use_custom_policy
+        .then(|| anchor.and_then(|id| tree.focus_node_at(id)))
+        .flatten();
     let order_group = |mut group: FocusTraversalGroupMembers| {
         if use_custom_policy
-            && let Some(custom) = group.owner
-                .and_then(|id| tree.elements.get(id.0))
-                .and_then(|entry| entry.widget.semantic_properties().custom_focus_policy.as_ref())
+            && let Some(custom) =
+                group
+                    .owner
+                    .and_then(|id| tree.elements.get(id.0))
+                    .and_then(|entry| {
+                        entry
+                            .widget
+                            .semantic_properties()
+                            .custom_focus_policy
+                            .as_ref()
+                    })
         {
-            let candidates = group.members.iter().map(|member| crate::FocusTraversalCandidate {
-                node: member.direction_owner().and_then(|id| tree.focus_node_at(id)),
-                bounds: member.representative_bounds(),
-                is_group: matches!(member, FocusTraversalMember::Group(_)),
-            }).collect::<Vec<_>>();
+            let candidates = group
+                .members
+                .iter()
+                .map(|member| crate::FocusTraversalCandidate {
+                    node: member
+                        .direction_owner()
+                        .and_then(|id| tree.focus_node_at(id)),
+                    bounds: member.representative_bounds(),
+                    is_group: matches!(member, FocusTraversalMember::Group(_)),
+                })
+                .collect::<Vec<_>>();
             let indices = custom.sort(&candidates, current.as_ref());
             let mut slots: Vec<_> = group.members.into_iter().map(Some).collect();
-            return indices.into_iter()
+            return indices
+                .into_iter()
                 .filter_map(|index| slots.get_mut(index).and_then(Option::take))
                 .collect();
         }
@@ -2504,7 +2547,11 @@ impl TrackedElements {
     /// updating an ordinary element costs no index operation at all.
     fn track(&mut self, id: ElementId, element: &Element, render: &RenderKind) -> u16 {
         let kind = element.widget.kind();
-        if element.widget.environment_value::<incular_config::ContentSensitivity>().is_some() {
+        if element
+            .widget
+            .environment_value::<incular_config::ContentSensitivity>()
+            .is_some()
+        {
             self.sensitive_content_scopes.insert(id);
         } else if !self.sensitive_content_scopes.is_empty() {
             self.sensitive_content_scopes.remove(&id);
@@ -2629,9 +2676,12 @@ impl TrackedElements {
             ),
             (
                 &mut self.transient_portals,
-                element.environment_override.as_deref().is_some_and(|scope| {
-                    scope.value.is::<crate::transient::TransientPortalMarker>()
-                }),
+                element
+                    .environment_override
+                    .as_deref()
+                    .is_some_and(|scope| {
+                        scope.value.is::<crate::transient::TransientPortalMarker>()
+                    }),
             ),
             (
                 &mut self.sibling_blockers,

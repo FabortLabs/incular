@@ -4,7 +4,9 @@ use crate::{BoxShadow, Widget};
 use incular_config::EdgeInsets;
 use incular_config::TextDirection;
 use incular_core::finite_non_negative;
-use incular_core::{Color, ErrorDescription, FlutterError, FlutterErrorDetails, Offset, Rect, Size};
+use incular_core::{
+    Color, ErrorDescription, FlutterError, FlutterErrorDetails, Offset, Rect, Size,
+};
 use incular_text::{FontWeight, TextStyle};
 use std::{
     cell::RefCell,
@@ -88,7 +90,9 @@ impl ErrorWidget {
                 let message = widget_panic_message(payload.as_ref(), "ErrorWidget builder failed");
                 let fallback = FlutterErrorDetails::new(message)
                     .library("widgets library")
-                    .context(ErrorDescription::new("while building the ErrorWidget fallback"));
+                    .context(ErrorDescription::new(
+                        "while building the ErrorWidget fallback",
+                    ));
                 FlutterError::report_error(&fallback);
                 Self::with_message(message).into()
             }
@@ -97,7 +101,10 @@ impl ErrorWidget {
 
     pub(crate) fn recover_build(
         build: impl FnOnce() -> Widget,
-        describe: impl FnOnce() -> (ErrorDescription, Option<&'static std::panic::Location<'static>>),
+        describe: impl FnOnce() -> (
+            ErrorDescription,
+            Option<&'static std::panic::Location<'static>>,
+        ),
     ) -> Widget {
         Self::recover_build_result(build, describe, |fallback| fallback)
     }
@@ -111,7 +118,10 @@ impl ErrorWidget {
 
     fn recover_build_result<T>(
         build: impl FnOnce() -> T,
-        describe: impl FnOnce() -> (ErrorDescription, Option<&'static std::panic::Location<'static>>),
+        describe: impl FnOnce() -> (
+            ErrorDescription,
+            Option<&'static std::panic::Location<'static>>,
+        ),
         wrap_fallback: impl FnOnce(Widget) -> T,
     ) -> T {
         match catch_unwind(AssertUnwindSafe(build)) {
@@ -124,13 +134,15 @@ impl ErrorWidget {
                     .context(context);
                 let details = if let Some(source) = source {
                     details.information_collector(move || {
-                        vec![ErrorDescription::new(format!(
-                            "The builder was created at {}:{}:{}.",
-                            source.file(),
-                            source.line(),
-                            source.column(),
-                        ))
-                        .into()]
+                        vec![
+                            ErrorDescription::new(format!(
+                                "The builder was created at {}:{}:{}.",
+                                source.file(),
+                                source.line(),
+                                source.column(),
+                            ))
+                            .into(),
+                        ]
                     })
                 } else {
                     details
@@ -167,7 +179,9 @@ fn widget_panic_message<'a>(
     payload: &'a (dyn std::any::Any + Send),
     fallback: &'static str,
 ) -> &'a str {
-    payload.downcast_ref::<&str>().copied()
+    payload
+        .downcast_ref::<&str>()
+        .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
         .unwrap_or(fallback)
 }
@@ -176,7 +190,8 @@ impl From<ErrorWidget> for Widget {
     fn from(value: ErrorWidget) -> Self {
         // A fallback must not depend on an ambient Directionality or theme:
         // those may be missing precisely because an ancestor failed to build.
-        crate::CustomPaint::from_painter(Size::new(100_000., 100_000.), ErrorBoxPainter(value)).into()
+        crate::CustomPaint::from_painter(Size::new(100_000., 100_000.), ErrorBoxPainter(value))
+            .into()
     }
 }
 
@@ -622,7 +637,9 @@ impl From<PerformanceOverlay> for Widget {
                         HostPerformanceOverlay::widget_for_mask(mask),
                     ))
                 };
-                crate::IgnorePointer::new(crate::RepaintBoundary::new(panel)).ignoring(true).into()
+                crate::IgnorePointer::new(crate::RepaintBoundary::new(panel))
+                    .ignoring(true)
+                    .into()
             }
         }
     }

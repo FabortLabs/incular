@@ -159,7 +159,10 @@ fn requesting_the_canvas_starts_and_reuses_one_zero_bounds_recording() {
         panic!("requesting the canvas should append one picture before any draw");
     };
     assert_eq!(first_canvas, std::ptr::from_ref(context.canvas()));
-    assert_eq!(context.layers().depth_first_children(container), [first_picture]);
+    assert_eq!(
+        context.layers().depth_first_children(container),
+        [first_picture]
+    );
     assert_eq!(context.stop_recording().unwrap(), Some(first_picture));
     assert!(!context.is_recording());
     assert_eq!(context.stop_recording().unwrap(), None);
@@ -176,10 +179,13 @@ fn requesting_the_canvas_starts_and_reuses_one_zero_bounds_recording() {
 
     drop(context);
     let scene = tree.flatten();
-    assert!(scene.commands().iter().all(|command| matches!(
-        command,
-        PaintCommand::PushTransform { .. } | PaintCommand::PopTransform
-    )), "the retained empty picture slots must not emit drawing commands");
+    assert!(
+        scene.commands().iter().all(|command| matches!(
+            command,
+            PaintCommand::PushTransform { .. } | PaintCommand::PopTransform
+        )),
+        "the retained empty picture slots must not emit drawing commands"
+    );
     assert_eq!(
         tree.flattened_pictures()
             .iter()

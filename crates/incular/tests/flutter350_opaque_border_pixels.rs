@@ -171,7 +171,9 @@ fn original_opaque_border_spirals_keep_the_intended_opacity_differential() {
             let mut rgba = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
             for y in (0..600).step_by(50) {
                 let area = Rect::from_origin_size(Offset::new(0., y as f32), Size::new(800., 50.));
-                let scene = capture.record_offset_layer_for_image(root, area, 3.).unwrap();
+                let scene = capture
+                    .record_offset_layer_for_image(root, area, 3.)
+                    .unwrap();
                 let strip = renderer.capture_layer_image(&scene).unwrap();
                 assert_eq!((strip.width, strip.height), (WIDTH, 150));
                 rgba.extend(strip.rgba8);
@@ -208,6 +210,9 @@ fn original_opaque_border_spirals_keep_the_intended_opacity_differential() {
             .filter(|(a, b)| a[0] == 255 && a[3] == 255 && b[0] <= 215 && b[3] == 255)
             .count();
         eprintln!("circle={circle}, darkened overlap pixels: {seams}");
-        assert!(seams > 10_000, "the 254-alpha control must show overlap lines");
+        assert!(
+            seams > 10_000,
+            "the 254-alpha control must show overlap lines"
+        );
     }
 }

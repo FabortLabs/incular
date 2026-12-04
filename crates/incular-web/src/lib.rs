@@ -14,14 +14,14 @@
 #[cfg(target_arch = "wasm32")]
 mod clipboard;
 #[cfg(target_arch = "wasm32")]
-mod dom_views;
-#[cfg(target_arch = "wasm32")]
 mod dom_view_placement;
-mod html_element_view;
+#[cfg(target_arch = "wasm32")]
+mod dom_views;
 #[cfg(target_arch = "wasm32")]
 mod environment;
 mod fonts;
 mod history;
+mod html_element_view;
 #[cfg(target_arch = "wasm32")]
 mod page_events;
 #[cfg(target_arch = "wasm32")]
@@ -287,14 +287,16 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         let read = std::sync::Arc::downgrade(window);
         let write = read.clone();
         let mut browser = incular_platform::DomBrowserSelection::new(canvas.into());
-        browser.gate_host_context_menu(
-            move || read.upgrade().is_none_or(|window| window.prevent_default()),
-            move |value| {
-                if let Some(window) = write.upgrade() {
-                    window.set_prevent_default(value);
-                }
-            },
-        ).ok()?;
+        browser
+            .gate_host_context_menu(
+                move || read.upgrade().is_none_or(|window| window.prevent_default()),
+                move |value| {
+                    if let Some(window) = write.upgrade() {
+                        window.set_prevent_default(value);
+                    }
+                },
+            )
+            .ok()?;
         Some(Box::new(browser))
     }
 
@@ -342,7 +344,10 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
                 let _ = event_target.dispatch_event(&event);
             }
         });
-        if browser.request_animation_frame(ready.as_ref().unchecked_ref()).is_ok() {
+        if browser
+            .request_animation_frame(ready.as_ref().unchecked_ref())
+            .is_ok()
+        {
             self.first_frame_event_queued.set(true);
             ready.forget();
         }

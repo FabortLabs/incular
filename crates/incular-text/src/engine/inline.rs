@@ -87,7 +87,14 @@ impl TextStrut {
     /// Creates a strut with the supplied metrics and no extra leading.
     #[must_use]
     pub const fn from_metrics(ascent: f32, descent: f32, force: bool) -> Self {
-        Self { ascent, descent, force, box_ascent: ascent, box_descent: descent, raw_ascent: ascent }
+        Self {
+            ascent,
+            descent,
+            force,
+            box_ascent: ascent,
+            box_descent: descent,
+            raw_ascent: ascent,
+        }
     }
 
     pub(super) fn key(self) -> ([u32; 5], bool) {

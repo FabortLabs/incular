@@ -54,9 +54,14 @@ fn world_clips(list: &DisplayList) -> Vec<WorldClip> {
                     rrect.radii,
                 )));
             }
-            PaintCommand::PushClipOval { rect, clip_transform, .. } => {
+            PaintCommand::PushClipOval {
+                rect,
+                clip_transform,
+                ..
+            } => {
                 let paint_transform = *transforms.last().unwrap();
-                let oval_transform = clip_transform.map_or(paint_transform, |clip| paint_transform.then(clip));
+                let oval_transform =
+                    clip_transform.map_or(paint_transform, |clip| paint_transform.then(clip));
                 out.push(WorldClip::Oval(oval_transform.transform_rect_bbox(*rect)));
             }
             PaintCommand::PushClipPath { .. } => out.push(WorldClip::Path),
@@ -331,7 +336,11 @@ fn assert_curved_clip_coverage(oval: bool) {
                     assert!(!rotated && !oval);
                     Some(*coverage)
                 }
-                PaintCommand::PushClipOval { coverage, clip_transform, .. } => {
+                PaintCommand::PushClipOval {
+                    coverage,
+                    clip_transform,
+                    ..
+                } => {
                     assert!(oval);
                     assert_eq!(clip_transform.is_some(), rotated);
                     if rotated {
@@ -858,7 +867,11 @@ fn transformed_child_crossing_clip_boundary_keeps_picture() {
         other => panic!("expected plain rect clip, got {other:?}"),
     }
     let expected_child = Rect::from_origin_size(Offset::new(110., 0.), Size::new(40., 40.));
-    assert_rect_eq(tree.element_bounds(moved).unwrap(), expected_child, "retained child");
+    assert_rect_eq(
+        tree.element_bounds(moved).unwrap(),
+        expected_child,
+        "retained child",
+    );
     // Positive target: inside both the translated child and the clip node.
     let hit = tree
         .hit_test(Offset::new(115., 10.))

@@ -10,8 +10,8 @@ use incular_config::{
 use incular_core::{Color, InputEvent, KeyboardEvent, Offset, Rect, Size};
 use std::{fmt, path::PathBuf};
 
-mod application_locale;
 mod application_activation;
+mod application_locale;
 mod application_shell;
 pub mod autofill;
 mod back_gesture;
@@ -23,53 +23,53 @@ mod browser_tab_handoff;
 pub use browser_tab_handoff::DomTabHandoffGate;
 mod browser_iframe_drag;
 pub use browser_iframe_drag::{BrowserIframeDragGuard, suppress_browser_iframe_pointer_events};
+mod android_text_input;
 #[cfg(target_arch = "wasm32")]
 mod browser_input_action;
 mod capabilities;
+mod channel_buffer_control;
 mod clipboard_channel;
-mod android_text_input;
 mod content_sensitivity;
 mod data_transfer;
+mod deferred_component;
 mod display;
 mod file_dialog;
-mod haptic_feedback;
 mod flutter_app_exit;
-mod deferred_component;
+mod flutter_basic_message_channel;
+mod flutter_channel_profile;
+mod flutter_event_channel;
+mod flutter_floating_cursor;
+mod flutter_inbound_messenger;
 mod flutter_keyboard_state;
 mod flutter_lifecycle;
 mod flutter_lifecycle_listener;
-mod flutter_scribble;
-mod flutter_basic_message_channel;
-mod channel_buffer_control;
-mod flutter_inbound_messenger;
-mod flutter_event_channel;
-mod flutter_floating_cursor;
-mod flutter_channel_profile;
+mod flutter_mock_messenger;
 mod flutter_platform_channel;
 mod flutter_restoration;
 mod flutter_restoration_session;
-mod flutter_mock_messenger;
+mod flutter_scribble;
 mod flutter_text_input_config;
 mod flutter_text_input_controls;
 mod flutter_text_input_style;
 mod flutter_text_selection_actions;
+mod haptic_feedback;
 mod keyboard_inserted_content;
 pub use android_text_input::flutter_android_input_type;
-pub use keyboard_inserted_content::{KeyboardInsertedContent, KeyboardInsertedContentError};
 pub use flutter_text_input_config::FlutterTextInputConfiguration;
-pub use flutter_text_selection_actions::{TextSelectionAction, TextSelectionActionRequest};
 pub use flutter_text_input_controls::{
-    FlutterSelectionRect, FlutterTextInputClientEvent, FlutterTextInputControlUpdate,
-    FlutterTextInputControl, FlutterTextInputControls, FlutterTextInputControlsError,
+    FlutterSelectionRect, FlutterTextInputClientEvent, FlutterTextInputControl,
+    FlutterTextInputControlUpdate, FlutterTextInputControls, FlutterTextInputControlsError,
     FlutterTextInputWireCall, FlutterTextInputWireError,
 };
 pub use flutter_text_input_style::{
     FlutterTextInputAlignment, FlutterTextInputStyle, FlutterTextInputStyleSendError,
     FlutterTextInputWeight, InvalidFlutterTextInputStyleNumber,
 };
+pub use flutter_text_selection_actions::{TextSelectionAction, TextSelectionActionRequest};
+pub use keyboard_inserted_content::{KeyboardInsertedContent, KeyboardInsertedContentError};
+mod android_view_motion;
 pub mod message_codecs;
 mod operation;
-mod android_view_motion;
 mod platform_view;
 mod pointer;
 mod process_text;
@@ -85,7 +85,10 @@ mod system_ui_overlay_style;
 mod undo_manager;
 mod window_control;
 
-pub use incular_core::{AppBuildVersion, app_build_version};
+pub use android_view_motion::{
+    AndroidMotionPointer, AndroidPointerCoords, AndroidPointerProperties, AndroidViewMotionEvent,
+    AndroidViewMotionEventConverter, AndroidViewPointerSample,
+};
 pub use application_activation::{
     ApplicationActivation, GlobalShortcutChord, GlobalShortcutChordError, GlobalShortcutError,
     GlobalShortcutId, LaunchActivation, SingleInstancePolicy, SingleInstancePolicyError,
@@ -110,15 +113,8 @@ pub use capabilities::{
     DataTransferCapabilities, DisplayPlacementCapabilities, NativeMenuCapabilities,
     PlatformCapabilities, TransientSurfaceCapabilities, WindowControlCapabilities,
 };
+pub use channel_buffer_control::FlutterChannelControlError;
 pub use clipboard_channel::{ClipboardChannelError, FlutterClipboardCodec};
-pub use flutter_restoration::{
-    FlutterRestorationBucket, FlutterRestorationChannel, FlutterRestorationError,
-    FlutterRestorationGet, FlutterRestorationRoot, FlutterRestorationWritableRoot,
-};
-pub use flutter_restoration_session::{
-    FlutterRestorationBucketError, FlutterRestorationBucketHandle, FlutterRestorationDebugOwner,
-    FlutterRestorationSession, debug_is_serializable_for_restoration,
-};
 pub use content_sensitivity::{
     ContentSensitivityBackend, ContentSensitivityCapability, ContentSensitivityNoOpReason,
     ContentSensitivityOutcome, MemoryContentSensitivityBackend, NoopContentSensitivityBackend,
@@ -130,6 +126,7 @@ pub use data_transfer::{
     TransferFormatCapabilities, TransferImage, TransferItem, TransferOperation, TransferOperations,
     TransferReadRequest, TransferRepresentation,
 };
+pub use deferred_component::{DeferredComponent, DeferredComponentError};
 pub use display::{
     DisplayId, DisplayPlacementArea, DisplaySnapshot, LogicalDisplayPosition,
     LogicalScreenPosition, LogicalScreenRect, PhysicalDisplayPosition, PhysicalScreenPosition,
@@ -145,6 +142,24 @@ pub use flutter_app_exit::{
     AppExitObserverFailure, AppExitObservers, AppExitResponse, AppExitSubscription, AppExitType,
     FlutterAppExit,
 };
+pub use flutter_basic_message_channel::{
+    FlutterBasicMessageChannel, FlutterBasicMessageError, FlutterBasicMessageReply,
+    FlutterMessageCodec,
+};
+pub use flutter_channel_profile::{
+    PlatformChannelProfile, PlatformChannelProfiler, PlatformChannelStats,
+    ProfiledFlutterPlatformMessenger,
+};
+pub use flutter_event_channel::{
+    FlutterEventOperation, FlutterEventSubscription, FlutterEventTask, FlutterJsonBroadcast,
+    FlutterJsonEventChannel, FlutterJsonStreamEvent,
+};
+pub use flutter_floating_cursor::{
+    FloatingCursorDragState, FlutterFloatingCursorPoint, FlutterFloatingCursorPointError,
+};
+pub use flutter_inbound_messenger::{
+    FlutterBinaryPayload, FlutterBinaryReply, FlutterChannelMicrotask, FlutterInboundMessenger,
+};
 pub use flutter_keyboard_state::{FlutterKeyboardState, FlutterKeyboardSyncError};
 pub use flutter_lifecycle::{
     AppLifecycleBinding, AppLifecycleCallback, AppLifecycleError, AppLifecycleObservers,
@@ -153,33 +168,35 @@ pub use flutter_lifecycle::{
 pub use flutter_lifecycle_listener::{
     AppExitRequestCallback, AppLifecycleListener, AppLifecycleListenerOptions,
 };
-pub use flutter_basic_message_channel::{
-    FlutterBasicMessageChannel, FlutterBasicMessageError, FlutterBasicMessageReply, FlutterMessageCodec,
-};
-pub use channel_buffer_control::FlutterChannelControlError;
-pub use flutter_inbound_messenger::{
-    FlutterBinaryPayload, FlutterBinaryReply, FlutterChannelMicrotask, FlutterInboundMessenger,
-};
-pub use flutter_floating_cursor::{FloatingCursorDragState, FlutterFloatingCursorPoint, FlutterFloatingCursorPointError};
-pub use flutter_scribble::{
-    FlutterMountedScribbleTargets, FlutterScribbleClient, FlutterScribbleError, FlutterScribbleRegistry,
-};
-pub use deferred_component::{DeferredComponent, DeferredComponentError};
-pub use flutter_event_channel::{
-    FlutterEventOperation, FlutterEventSubscription, FlutterEventTask, FlutterJsonBroadcast,
-    FlutterJsonEventChannel, FlutterJsonStreamEvent,
-};
-pub use flutter_mock_messenger::{FlutterMockHandler, FlutterMockMessenger, FlutterMockNullTransport};
-pub use flutter_channel_profile::{
-    PlatformChannelProfile, PlatformChannelProfiler, PlatformChannelStats, ProfiledFlutterPlatformMessenger,
+pub use flutter_mock_messenger::{
+    FlutterMockHandler, FlutterMockMessenger, FlutterMockNullTransport,
 };
 pub use flutter_platform_channel::{
     FlutterJsonMethodChannel, FlutterJsonMethodReply, FlutterJsonMethodResult,
     FlutterPlatformChannelError, FlutterPlatformMessenger,
 };
+pub use flutter_restoration::{
+    FlutterRestorationBucket, FlutterRestorationChannel, FlutterRestorationError,
+    FlutterRestorationGet, FlutterRestorationRoot, FlutterRestorationWritableRoot,
+};
+pub use flutter_restoration_session::{
+    FlutterRestorationBucketError, FlutterRestorationBucketHandle, FlutterRestorationDebugOwner,
+    FlutterRestorationSession, debug_is_serializable_for_restoration,
+};
+pub use flutter_scribble::{
+    FlutterMountedScribbleTargets, FlutterScribbleClient, FlutterScribbleError,
+    FlutterScribbleRegistry,
+};
 pub use haptic_feedback::{HapticFeedback, HapticFeedbackError, HapticFeedbackType};
+pub use incular_config::{TransparencyMode, WindowSizePolicy};
+pub use incular_core::{AppBuildVersion, app_build_version};
+pub use operation::{
+    NativeOperationCompletion, NativeRequestId, PlatformOperationError, PlatformOperationErrorKind,
+    PlatformOperationResult,
+};
 pub use process_text::{
-    DefaultProcessTextService, ProcessTextAction, ProcessTextError, ProcessTextRequest, ProcessTextService,
+    DefaultProcessTextService, ProcessTextAction, ProcessTextError, ProcessTextRequest,
+    ProcessTextService,
 };
 pub use scribe::{Scribe, ScribeError};
 pub use semantics_messages::{
@@ -187,28 +204,20 @@ pub use semantics_messages::{
     AccessibilityMessenger, Assertiveness, CustomSemanticsEvent, SemanticsAnnouncement,
     SemanticsEvent, SemanticsMessageError, SemanticsNodeErrorReport, SemanticsService,
 };
-pub use incular_config::{TransparencyMode, WindowSizePolicy};
-pub use operation::{
-    NativeOperationCompletion, NativeRequestId, PlatformOperationError, PlatformOperationErrorKind,
-    PlatformOperationResult,
-};
-pub use android_view_motion::{
-    AndroidMotionPointer, AndroidPointerCoords, AndroidPointerProperties, AndroidViewMotionEvent,
-    AndroidViewMotionEventConverter, AndroidViewPointerSample,
-};
 mod flutter_android_view_creation;
 pub use flutter_android_view_creation::{
     AndroidViewCreateRequest, AndroidViewCreation, AndroidViewCreationError,
     AndroidViewCreationMode, FlutterAndroidViewCreation,
 };
 mod flutter_android_view_gestures;
+pub use application_locale::ApplicationLocale;
 pub use flutter_android_view_gestures::{
     AndroidGestureRejectionError, AndroidGestureRejectionProtocol, FlutterAndroidViewGestures,
 };
 pub use platform_view::{
-    PlatformViewCommand, PlatformViewCompositing, PlatformViewCreationError, PlatformViewFocusError,
-    PlatformViewFocusOperation, PlatformViewHostEvent, PlatformViewId, PlatformViewPointerEvent,
-    next_platform_view_id,
+    PlatformViewCommand, PlatformViewCompositing, PlatformViewCreationError,
+    PlatformViewFocusError, PlatformViewFocusOperation, PlatformViewHostEvent, PlatformViewId,
+    PlatformViewPointerEvent, next_platform_view_id,
 };
 pub use pointer::{
     CursorGrabMode, HoverDeviceChange, HoverDeviceEvent, LogicalWindowPosition,
@@ -218,16 +227,16 @@ pub use spell_check::{
     DefaultSpellCheckService, FLUTTER_SPELL_CHECK_CHANNEL, FlutterSpellCheckReply,
     SpellCheckCallback, SpellCheckResults, SpellCheckService, SuggestionSpan,
 };
-pub use system_context_menu::{
-    CheckedSystemContextMenuError, SystemContextMenuCommand, SystemContextMenuController, SystemContextMenuError,
-    SystemContextMenuItem, SystemContextMenuItemRequest, SystemContextMenus,
-};
 pub use system_chrome::{
     ApplicationSwitcherDescription, DeviceOrientation, SystemChrome, SystemUiChangeCallback,
     SystemUiChangeMessageError, SystemUiMode, SystemUiOverlay, SystemUiOverlayStyleError,
     SystemUiOverlayStyleErrorCallback, SystemUiOverlayTask,
 };
-pub use application_locale::ApplicationLocale;
+pub use system_context_menu::{
+    CheckedSystemContextMenuError, SystemContextMenuCommand, SystemContextMenuController,
+    SystemContextMenuError, SystemContextMenuItem, SystemContextMenuItemRequest,
+    SystemContextMenus,
+};
 pub use system_environment::{
     MemorySystemEnvironmentProvider, SystemEnvironmentPreferences, SystemEnvironmentProvider,
     canonicalize_system_locales,
@@ -811,8 +820,12 @@ impl TextInputType {
     #[must_use]
     pub const fn flutter_html_input_mode(self) -> &'static str {
         match self {
-            Self::Number { decimal: true, .. } | Self::NumberPassword { decimal: true, .. } => "decimal",
-            Self::Number { decimal: false, .. } | Self::NumberPassword { decimal: false, .. } => "numeric",
+            Self::Number { decimal: true, .. } | Self::NumberPassword { decimal: true, .. } => {
+                "decimal"
+            }
+            Self::Number { decimal: false, .. } | Self::NumberPassword { decimal: false, .. } => {
+                "numeric"
+            }
             Self::Phone => "tel",
             Self::Email => "email",
             Self::Url => "url",
@@ -841,9 +854,7 @@ impl TextInputType {
         }
     }
 
-    pub(crate) const fn flutter_number_options(
-        self,
-    ) -> (Option<bool>, Option<bool>, Option<bool>) {
+    pub(crate) const fn flutter_number_options(self) -> (Option<bool>, Option<bool>, Option<bool>) {
         match self {
             Self::Number { signed, decimal } => (Some(signed), Some(decimal), Some(false)),
             Self::NumberPassword { signed, decimal } => (Some(signed), Some(decimal), Some(true)),
@@ -919,7 +930,11 @@ impl TextInputAction {
     #[must_use]
     pub const fn android_ime_action(self) -> i32 {
         match self {
-            Self::Unspecified | Self::ContinueAction | Self::Join | Self::Route | Self::EmergencyCall => 0,
+            Self::Unspecified
+            | Self::ContinueAction
+            | Self::Join
+            | Self::Route
+            | Self::EmergencyCall => 0,
             Self::None | Self::Newline => 1,
             Self::Go => 2,
             Self::Search => 3,

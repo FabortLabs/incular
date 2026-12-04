@@ -45,7 +45,8 @@ fn semantic_state_and_explicit_actions_survive_widget_conversion() {
 
     let mut tree = WidgetTree::new();
     tree.mount(semantics.into()).unwrap();
-    tree.layout(Constraints::loose(Size::new(200., 100.))).unwrap();
+    tree.layout(Constraints::loose(Size::new(200., 100.)))
+        .unwrap();
     tree.update_semantics();
     let root = tree.semantics().root().unwrap();
     let retained = tree.semantics().node(root).unwrap();

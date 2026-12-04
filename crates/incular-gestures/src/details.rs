@@ -425,7 +425,8 @@ impl RawPointerEvent {
                 transform,
                 self.position + self.scroll_delta,
                 self.scroll_delta,
-            ).1;
+            )
+            .1;
         }
         self
     }
@@ -484,11 +485,7 @@ impl RawPointerEvent {
 
 /// Maps a pointer position and displacement to the local plane. Shared by
 /// the raw widget routes and borrowed projections of physical packets.
-pub fn project_motion(
-    transform: Matrix4,
-    position: Offset,
-    delta: Offset,
-) -> (Offset, Offset) {
+pub fn project_motion(transform: Matrix4, position: Offset, delta: Offset) -> (Offset, Offset) {
     if let Some(affine) = transform.affine_xy_plane() {
         return (
             affine.transform_point(position),

@@ -263,11 +263,16 @@ impl SliverChildDelegate for SliverChildListDelegate {
     }
 
     fn find_index_by_key(&self, key: &Key) -> Option<usize> {
-        self.key_indices.get_or_init(|| {
-            self.children.iter().enumerate()
-                .filter_map(|(index, child)| Some((child.key()?.clone(), index)))
-                .collect()
-        }).get(key).copied()
+        self.key_indices
+            .get_or_init(|| {
+                self.children
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, child)| Some((child.key()?.clone(), index)))
+                    .collect()
+            })
+            .get(key)
+            .copied()
     }
 
     fn has_explicit_children(&self) -> bool {

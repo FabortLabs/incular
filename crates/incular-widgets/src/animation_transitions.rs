@@ -19,7 +19,8 @@ use crate::implicit_animations::PropertyTween;
 use crate::tree::RetainedState;
 use crate::{
     Align, BoxDecoration, BuildContext, ClipRect, DecoratedBox, DecoratedShapeBox,
-    DecorationPosition, DefaultTextStyle, FlutterLogoDecoration, Positioned, ShapeDecoration, Transform, Widget,
+    DecorationPosition, DefaultTextStyle, FlutterLogoDecoration, Positioned, ShapeDecoration,
+    Transform, Widget,
 };
 
 /// Flutter's `RelativeRect`: a rectangle given by its distances from the
@@ -339,7 +340,10 @@ impl SizeTransition {
     /// Where the child sits along the axis while clipped. Defaults to 0.
     #[must_use]
     pub fn axis_alignment(mut self, alignment: f32) -> Self {
-        assert!(self.alignment.is_none(), "cannot set both axis alignment and alignment");
+        assert!(
+            self.alignment.is_none(),
+            "cannot set both axis alignment and alignment"
+        );
         self.axis_alignment = Some(alignment);
         self
     }
@@ -348,7 +352,10 @@ impl SizeTransition {
     /// Cannot be combined with the legacy single-axis alignment.
     #[must_use]
     pub fn alignment(mut self, alignment: impl Into<AlignmentGeometry>) -> Self {
-        assert!(self.axis_alignment.is_none(), "cannot set both axis alignment and alignment");
+        assert!(
+            self.axis_alignment.is_none(),
+            "cannot set both axis alignment and alignment"
+        );
         self.alignment = Some(alignment.into());
         self
     }
@@ -374,15 +381,17 @@ impl From<SizeTransition> for Widget {
         let parent = value.size_factor.clone();
         animated_widget_for(parent, move |context| {
             let factor = value.size_factor.value().max(0.0);
-            let alignment = value.alignment.unwrap_or_else(|| {
-                let axis_alignment = value.axis_alignment.unwrap_or(0.);
-                match value.axis {
-                    Axis::Horizontal => AlignmentDirectional::new(axis_alignment, -1.0),
-                    Axis::Vertical => AlignmentDirectional::new(-1.0, axis_alignment),
-                }
-                .into()
-            })
-            .resolve(context.text_direction().unwrap_or(TextDirection::Ltr));
+            let alignment = value
+                .alignment
+                .unwrap_or_else(|| {
+                    let axis_alignment = value.axis_alignment.unwrap_or(0.);
+                    match value.axis {
+                        Axis::Horizontal => AlignmentDirectional::new(axis_alignment, -1.0),
+                        Axis::Vertical => AlignmentDirectional::new(-1.0, axis_alignment),
+                    }
+                    .into()
+                })
+                .resolve(context.text_direction().unwrap_or(TextDirection::Ltr));
             let mut align = Align::new(alignment, value.child.clone());
             let (width, height) = match value.axis {
                 Axis::Horizontal => (Some(factor), value.fixed_cross_axis_size_factor),
@@ -523,10 +532,13 @@ impl From<FlutterLogoDecoration> for Decoration {
 impl Decoration {
     pub(crate) fn decorate(self, child: Widget, position: DecorationPosition) -> Widget {
         match self {
-            Self::Box(decoration) => DecoratedBox::new(child).decoration(decoration)
-                .position(position).into(),
+            Self::Box(decoration) => DecoratedBox::new(child)
+                .decoration(decoration)
+                .position(position)
+                .into(),
             Self::Shape(decoration) => DecoratedShapeBox::new(decoration, child)
-                .position(position).into(),
+                .position(position)
+                .into(),
             Self::Logo(decoration) => decoration.decorate(child, position),
         }
     }
@@ -549,9 +561,10 @@ impl Decoration {
                 match value {
                     Self::Box(value) => Some(Cow::Owned(Self::Box(value.scale(factor)))),
                     Self::Shape(value) => Some(Cow::Owned(Self::Shape(value.scaled(factor)))),
-                    Self::Logo(value) => FlutterLogoDecoration::lerp_optional(
-                        a.map(|_| value), b.map(|_| value), t,
-                    ).map(|logo| Cow::Owned(Self::Logo(logo.into_owned()))),
+                    Self::Logo(value) => {
+                        FlutterLogoDecoration::lerp_optional(a.map(|_| value), b.map(|_| value), t)
+                            .map(|logo| Cow::Owned(Self::Logo(logo.into_owned())))
+                    }
                 }
             }
         }
@@ -577,7 +590,11 @@ impl Lerp for Decoration {
             }
             (Self::Logo(a), Self::Logo(b)) => Self::Logo(a.lerp(b, t)),
             (Self::Logo(_), _) | (_, Self::Logo(_)) => {
-                if t < 0.5 { self.clone() } else { other.clone() }
+                if t < 0.5 {
+                    self.clone()
+                } else {
+                    other.clone()
+                }
             }
         }
     }
@@ -700,9 +717,11 @@ impl MatrixTransition {
         on_transform: impl Fn(f32) -> CoreTransform + 'static,
         child: impl Into<Widget>,
     ) -> Self {
-        Self::from_sampler(animation, move |value, child| {
-            Transform::new(on_transform(value), child)
-        }, child)
+        Self::from_sampler(
+            animation,
+            move |value, child| Transform::new(on_transform(value), child),
+            child,
+        )
     }
 
     /// Samples a full matrix while retaining its depth in paint transform
@@ -715,10 +734,14 @@ impl MatrixTransition {
         on_transform: impl Fn(f32) -> Matrix4 + 'static,
         child: impl Into<Widget>,
     ) -> Self {
-        Self::from_sampler(animation, move |value, child| {
-            Transform::from_matrix4(on_transform(value), child.clone())
-                .unwrap_or_else(|| Transform::new(CoreTransform::scale(0.), child))
-        }, child)
+        Self::from_sampler(
+            animation,
+            move |value, child| {
+                Transform::from_matrix4(on_transform(value), child.clone())
+                    .unwrap_or_else(|| Transform::new(CoreTransform::scale(0.), child))
+            },
+            child,
+        )
     }
 
     fn from_sampler(

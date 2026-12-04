@@ -80,8 +80,12 @@ fn point_actions_use_inverse_paint_order_even_when_traversal_is_sorted_different
             );
             let first_precedes_last = |order| {
                 let dump = runtime.tree().semantics_debug_dump_in_order(order);
-                let first = dump.find("label=Some(\"painted first\")").expect("first node in dump");
-                let last = dump.find("label=Some(\"painted last\")").expect("last node in dump");
+                let first = dump
+                    .find("label=Some(\"painted first\")")
+                    .expect("first node in dump");
+                let last = dump
+                    .find("label=Some(\"painted last\")")
+                    .expect("last node in dump");
                 first < last
             };
             assert_eq!(
@@ -93,20 +97,33 @@ fn point_actions_use_inverse_paint_order_even_when_traversal_is_sorted_different
                 !swap_paint,
             );
             if nested {
-                let inspected = runtime.flutter_semantics_node_json(tree.root().unwrap()).unwrap();
+                let inspected = runtime
+                    .flutter_semantics_node_json(tree.root().unwrap())
+                    .unwrap();
                 let id_for = |label| {
-                    let id = ids.iter().find(|&&id| tree.node(id).unwrap().label.as_deref() == Some(label)).unwrap();
+                    let id = ids
+                        .iter()
+                        .find(|&&id| tree.node(id).unwrap().label.as_deref() == Some(label))
+                        .unwrap();
                     (u64::from(id.0.generation()) << 32) | u64::from(id.0.index())
                 };
                 let first = id_for("painted first");
                 let last = id_for("painted last");
                 assert_eq!(
                     inspected["childrenInTraversalOrder"],
-                    if bottom < top { serde_json::json!([first, last]) } else { serde_json::json!([last, first]) },
+                    if bottom < top {
+                        serde_json::json!([first, last])
+                    } else {
+                        serde_json::json!([last, first])
+                    },
                 );
                 assert_eq!(
                     inspected["childrenInHitTestOrder"],
-                    if swap_paint { serde_json::json!([last, first]) } else { serde_json::json!([first, last]) },
+                    if swap_paint {
+                        serde_json::json!([last, first])
+                    } else {
+                        serde_json::json!([first, last])
+                    },
                 );
             }
             assert!(runtime.dispatch_semantic_action_at(center, SemanticAction::Activate));

@@ -541,7 +541,8 @@ pub fn aspect_ratio_size(constraints: Constraints, config: AspectRatio) -> Optio
         constraints.max_width(),
         constraints.min_height(),
         constraints.max_height(),
-    ].map(f64::from);
+    ]
+    .map(f64::from);
     let ratio = f64::from(config.effective_ratio());
     let (mut width, mut height) = if max_width.is_finite() {
         (max_width, max_width / ratio)
@@ -580,7 +581,10 @@ where
     let size = aspect_ratio_size(constraints, config).unwrap_or_else(|| {
         let ratio = config.effective_ratio();
         let wanted = if child.height > 0. {
-            Size::new(safe_mul(child.height, ratio).unwrap_or(child.width), child.height)
+            Size::new(
+                safe_mul(child.height, ratio).unwrap_or(child.width),
+                child.height,
+            )
         } else {
             let width = child.width.max(0.);
             Size::new(width, width / ratio)
@@ -1206,7 +1210,9 @@ pub fn positioned_axis_size(
             let extent = f64::from(parent) - f64::from(end) - f64::from(start);
             Some(extent.clamp(0., f64::from(f32::MAX)) as f32)
         }
-        _ => size.filter(|value| value.is_finite()).map(|value| value.max(0.)),
+        _ => size
+            .filter(|value| value.is_finite())
+            .map(|value| value.max(0.)),
     }
 }
 

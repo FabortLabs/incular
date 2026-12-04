@@ -112,7 +112,10 @@ impl DevWidgetId {
     #[must_use]
     pub const fn from_retained_tree(tree: u64, slot: u32, generation: u32) -> Self {
         let high_half = !(u32::MAX as u64);
-        Self::new((tree << 32) | slot as u64, (tree & high_half) | generation as u64)
+        Self::new(
+            (tree << 32) | slot as u64,
+            (tree & high_half) | generation as u64,
+        )
     }
 
     /// Recovers the owning tree, local slot and generation for the target.

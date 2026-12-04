@@ -57,10 +57,11 @@ fn widget_clips(widget: &WidgetKind) -> bool {
         | WidgetKind::IndexedStack { clip_behavior, .. }
         | WidgetKind::Scroll { clip_behavior, .. } => *clip_behavior != Clip::None,
         WidgetKind::SliverViewport { config } => config.clip_behavior != Clip::None,
-        WidgetKind::TwoDimensionalScrollView { config } | WidgetKind::TwoDimensionalViewport { config } =>
-            config.clip_behavior() != Clip::None,
-        WidgetKind::ListWheelScrollView { config } | WidgetKind::ListWheelViewport { config } =>
-            config.clip_behavior() != Clip::None,
+        WidgetKind::TwoDimensionalScrollView { config }
+        | WidgetKind::TwoDimensionalViewport { config } => config.clip_behavior() != Clip::None,
+        WidgetKind::ListWheelScrollView { config } | WidgetKind::ListWheelViewport { config } => {
+            config.clip_behavior() != Clip::None
+        }
         WidgetKind::CustomLayout { delegate, .. } => delegate
             .overflow_clip()
             .is_some_and(|clip| clip != Clip::None),
@@ -79,8 +80,13 @@ enum AttachmentSpec {
     Morphology,
     ViewportStretch,
     DropShadow,
-    BannerShadow { style: crate::BlurStyle, blurred: bool },
-    Paragraph { shadow: bool },
+    BannerShadow {
+        style: crate::BlurStyle,
+        blurred: bool,
+    },
+    Paragraph {
+        shadow: bool,
+    },
     Editable,
     ColorFilter,
     Blend,
@@ -114,9 +120,14 @@ impl LayerSpec {
                     AttachmentSpec::Transform
                 }
             }
-            WidgetKind::ListWheelScrollView { .. } | WidgetKind::ListWheelViewport { .. }
-            | WidgetKind::TwoDimensionalScrollView { .. } | WidgetKind::TwoDimensionalViewport { .. }
-                if widget_clips(widget) => AttachmentSpec::Clip,
+            WidgetKind::ListWheelScrollView { .. }
+            | WidgetKind::ListWheelViewport { .. }
+            | WidgetKind::TwoDimensionalScrollView { .. }
+            | WidgetKind::TwoDimensionalViewport { .. }
+                if widget_clips(widget) =>
+            {
+                AttachmentSpec::Clip
+            }
             WidgetKind::ClipRect { .. }
             | WidgetKind::ClipRRect { .. }
             | WidgetKind::ClipOval { .. }
@@ -132,8 +143,10 @@ impl LayerSpec {
             {
                 AttachmentSpec::Clip
             }
-            WidgetKind::Transform { source_matrix: Some(matrix), .. }
-                if crate::tree::has_planar_perspective(matrix) => AttachmentSpec::Projection,
+            WidgetKind::Transform {
+                source_matrix: Some(matrix),
+                ..
+            } if crate::tree::has_planar_perspective(matrix) => AttachmentSpec::Projection,
             WidgetKind::PersistentHeader { .. }
             | WidgetKind::Translate { .. }
             | WidgetKind::Transform { .. }
@@ -154,10 +167,14 @@ impl LayerSpec {
             WidgetKind::Banner { shadow, .. } if shadow.color.alpha != 0 => {
                 let blurred = shadow.blur_radius.is_finite() && shadow.blur_radius > 0.;
                 AttachmentSpec::BannerShadow {
-                    style: if blurred { shadow.blur_style } else { crate::BlurStyle::Normal },
+                    style: if blurred {
+                        shadow.blur_style
+                    } else {
+                        crate::BlurStyle::Normal
+                    },
                     blurred,
                 }
-            },
+            }
             WidgetKind::Text { style, .. } => AttachmentSpec::Paragraph {
                 shadow: crate::utilities::layered_text_shadow(&style.shadows).is_some(),
             },
@@ -604,7 +621,8 @@ impl RenderLayers {
                 compositor.set_children(root, std::iter::once(layer).chain(picture).collect());
                 LayerAttachment::Transform { layer }
             }
-            WidgetKind::ListWheelScrollView { config } | WidgetKind::ListWheelViewport { config }
+            WidgetKind::ListWheelScrollView { config }
+            | WidgetKind::ListWheelViewport { config }
                 if widget_clips(widget) =>
             {
                 let clip = compositor.create_clip_rect_with_coverage(
@@ -613,7 +631,8 @@ impl RenderLayers {
                 );
                 Self::create_clip_stage(compositor, root, picture, clip)
             }
-            WidgetKind::TwoDimensionalScrollView { config } | WidgetKind::TwoDimensionalViewport { config }
+            WidgetKind::TwoDimensionalScrollView { config }
+            | WidgetKind::TwoDimensionalViewport { config }
                 if widget_clips(widget) =>
             {
                 let clip = compositor.create_clip_rect_with_coverage(
@@ -689,9 +708,10 @@ impl RenderLayers {
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::Transform { layer }
             }
-            WidgetKind::Transform { source_matrix: Some(matrix), .. }
-                if crate::tree::has_planar_perspective(matrix) =>
-            {
+            WidgetKind::Transform {
+                source_matrix: Some(matrix),
+                ..
+            } if crate::tree::has_planar_perspective(matrix) => {
                 let layer = compositor.create_projective_transform(**matrix);
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::Projection { layer }
@@ -712,8 +732,12 @@ impl RenderLayers {
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::Transform { layer }
             }
-            WidgetKind::Opacity { alpha, controller, .. } => {
-                let alpha = controller.as_ref().map_or(*alpha, |controller| controller.opacity());
+            WidgetKind::Opacity {
+                alpha, controller, ..
+            } => {
+                let alpha = controller
+                    .as_ref()
+                    .map_or(*alpha, |controller| controller.opacity());
                 let alpha = incular_rendering::flutter_layer_opacity(alpha);
                 let layer = (alpha > 0.).then(|| {
                     let layer = compositor.create_opacity(alpha);
@@ -767,21 +791,20 @@ impl RenderLayers {
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::DropShadow { layer }
             }
-            WidgetKind::Banner { .. } => {
-                match spec.attachment {
-                    AttachmentSpec::BannerShadow { style, blurred } => {
-                        LayerAttachment::BannerShadow(Rc::new(BannerShadowLayers::new(
-                            compositor, style, blurred,
-                        )))
-                    }
-                    _ => LayerAttachment::Direct,
-                }
-            }
+            WidgetKind::Banner { .. } => match spec.attachment {
+                AttachmentSpec::BannerShadow { style, blurred } => LayerAttachment::BannerShadow(
+                    Rc::new(BannerShadowLayers::new(compositor, style, blurred)),
+                ),
+                _ => LayerAttachment::Direct,
+            },
             WidgetKind::Text { style, .. } => LayerAttachment::Paragraph {
                 // The optional shadow still isolates just the glyph picture.
-                shadow: crate::utilities::layered_text_shadow(&style.shadows)
-                    .map(|shadow| compositor.create_drop_shadow(text_shadow_effect(shadow)
-                        .glyph_clear_mask(style.effective_foreground_blend() == incular_text::TextForegroundBlend::Clear))),
+                shadow: crate::utilities::layered_text_shadow(&style.shadows).map(|shadow| {
+                    compositor.create_drop_shadow(text_shadow_effect(shadow).glyph_clear_mask(
+                        style.effective_foreground_blend()
+                            == incular_text::TextForegroundBlend::Clear,
+                    ))
+                }),
                 fade: None,
                 clip: None,
                 handle_leaders: None,
@@ -793,7 +816,11 @@ impl RenderLayers {
                     inline: None,
                 }
             }
-            WidgetKind::ColorFiltered { filter, source_bounded, .. } => {
+            WidgetKind::ColorFiltered {
+                filter,
+                source_bounded,
+                ..
+            } => {
                 let layer = compositor.create_color_filter_with_bounds(**filter, *source_bounded);
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::ColorFilter { layer }
@@ -821,7 +848,11 @@ impl RenderLayers {
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::Blend { layer }
             }
-            WidgetKind::ShaderMask { blend_mode, child: Some(_), .. } => {
+            WidgetKind::ShaderMask {
+                blend_mode,
+                child: Some(_),
+                ..
+            } => {
                 let layer = compositor.create_shader_mask(
                     Brush::Solid(Color::WHITE),
                     *blend_mode,
@@ -1049,10 +1080,10 @@ impl RenderLayers {
             };
             let source = if image.is_some() {
                 image_raster_sources(
-                        *source_effects,
-                        *blend_mode,
-                        opacity_animation.as_ref().map(untracked_image_opacity),
-                    )
+                    *source_effects,
+                    *blend_mode,
+                    opacity_animation.as_ref().map(untracked_image_opacity),
+                )
             } else {
                 RasterPaintSources {
                     blend: None,
@@ -1073,8 +1104,8 @@ impl RenderLayers {
         self.foreground_picture = fresh.foreground_picture;
         self.attachment = fresh.attachment;
         if let LayerAttachment::Clip { clip, .. }
-            | LayerAttachment::Transform { layer: clip }
-            | LayerAttachment::Projection { layer: clip } = self.attachment
+        | LayerAttachment::Transform { layer: clip }
+        | LayerAttachment::Projection { layer: clip } = self.attachment
         {
             // The temporary root is gone. A clip or transform stage gets
             // its children on the content layer, so bind the fresh stage
@@ -1123,7 +1154,12 @@ impl RenderLayers {
                 compositor.remove(content);
                 compositor.remove(clip);
             }
-            LayerAttachment::Paragraph { shadow, fade, clip, handle_leaders } => {
+            LayerAttachment::Paragraph {
+                shadow,
+                fade,
+                clip,
+                handle_leaders,
+            } => {
                 for (_, handle) in handle_leaders.as_deref().into_iter().flatten() {
                     compositor.remove(*handle);
                 }
@@ -1185,8 +1221,11 @@ impl RenderLayers {
             return false;
         };
         let active_clip = match &self.attachment {
-            LayerAttachment::Clip { clip, overflow_active, .. }
-                if overflow_active.get().unwrap_or(true) => Some(*clip),
+            LayerAttachment::Clip {
+                clip,
+                overflow_active,
+                ..
+            } if overflow_active.get().unwrap_or(true) => Some(*clip),
             _ => None,
         };
         let parent = active_clip.unwrap_or(self.root);
@@ -1340,14 +1379,19 @@ impl RenderLayers {
         };
         let previous = handle_leaders.as_deref().map_or(&[][..], Vec::as_slice);
         if previous.len() == endpoints.len()
-            && previous.iter().zip(&endpoints).all(|((old, _), (link, _))| old == link)
+            && previous
+                .iter()
+                .zip(&endpoints)
+                .all(|((old, _), (link, _))| old == link)
         {
             for ((_, id), (_, offset)) in previous.iter().zip(endpoints) {
                 compositor.update_leader_offset(*id, offset);
             }
             return false;
         }
-        let mut previous = handle_leaders.take().map_or_else(Vec::new, Rc::unwrap_or_clone);
+        let mut previous = handle_leaders
+            .take()
+            .map_or_else(Vec::new, Rc::unwrap_or_clone);
         let mut next = Vec::with_capacity(endpoints.len());
         for (link, offset) in endpoints {
             let id = match previous.iter().position(|(old, _)| *old == link) {
@@ -1369,7 +1413,9 @@ impl RenderLayers {
 
     pub(crate) fn paragraph_selection_picture(&self) -> Option<LayerId> {
         match &self.attachment {
-            LayerAttachment::Paragraph { fade: Some(fade), .. } => Some(fade.selection),
+            LayerAttachment::Paragraph {
+                fade: Some(fade), ..
+            } => Some(fade.selection),
             _ => None,
         }
     }
@@ -1431,7 +1477,11 @@ impl RenderLayers {
         let clip = compositor.create_clip_rect(bounds);
         let mask = compositor.create_shader_mask(brush, mode, size, CoreTransform::IDENTITY);
         let selection = compositor.create_picture(DisplayList::new(), bounds);
-        *fade = Some(Rc::new(ParagraphFadeLayers { mask, clip, selection }));
+        *fade = Some(Rc::new(ParagraphFadeLayers {
+            mask,
+            clip,
+            selection,
+        }));
         true
     }
 
@@ -1517,7 +1567,10 @@ impl RenderLayers {
                 );
             }
             (
-                LayerAttachment::Paragraph { shadow: Some(layer), .. },
+                LayerAttachment::Paragraph {
+                    shadow: Some(layer),
+                    ..
+                },
                 RenderKind::Text { style, .. },
             ) => {
                 // The resolved style may have dropped the blurred shadow the
@@ -1526,19 +1579,36 @@ impl RenderLayers {
                     *layer,
                     crate::utilities::layered_text_shadow(&style.shadows).map_or_else(
                         || DropShadowEffect::asymmetric(Offset::ZERO, 0.0, 0.0, Color::TRANSPARENT),
-                        |shadow| text_shadow_effect(shadow)
-                            .glyph_clear_mask(style.effective_foreground_blend() == incular_text::TextForegroundBlend::Clear),
+                        |shadow| {
+                            text_shadow_effect(shadow).glyph_clear_mask(
+                                style.effective_foreground_blend()
+                                    == incular_text::TextForegroundBlend::Clear,
+                            )
+                        },
                     ),
                 );
             }
             (
                 LayerAttachment::BannerShadow(layers),
-                RenderKind::Banner { location, layout_direction, shadow, .. },
+                RenderKind::Banner {
+                    location,
+                    layout_direction,
+                    shadow,
+                    ..
+                },
             ) => {
-                let geometry = crate::utilities::banner_geometry(size, *location, *layout_direction);
+                let geometry =
+                    crate::utilities::banner_geometry(size, *location, *layout_direction);
                 layers.update(compositor, geometry, *shadow);
             }
-            (LayerAttachment::ColorFilter { layer }, RenderKind::ColorFiltered { filter, source_bounded, .. }) => {
+            (
+                LayerAttachment::ColorFilter { layer },
+                RenderKind::ColorFiltered {
+                    filter,
+                    source_bounded,
+                    ..
+                },
+            ) => {
                 compositor.update_color_filter(*layer, **filter);
                 compositor.set_color_filter_source_bounded(*layer, *source_bounded);
             }
@@ -1553,10 +1623,7 @@ impl RenderLayers {
                     ..
                 },
             ) => layers.update(compositor, source_effects.raster_paint_sources(*blend_mode)),
-            (
-                LayerAttachment::ShaderMask { layer },
-                RenderKind::ShaderMask { blend_mode, .. },
-            ) => {
+            (LayerAttachment::ShaderMask { layer }, RenderKind::ShaderMask { blend_mode, .. }) => {
                 compositor.update_shader_mask_blend(*layer, *blend_mode);
             }
             (
@@ -1653,9 +1720,15 @@ impl RenderLayers {
             }
             (
                 LayerAttachment::BannerShadow(layers),
-                RenderKind::Banner { location, layout_direction, shadow, .. },
+                RenderKind::Banner {
+                    location,
+                    layout_direction,
+                    shadow,
+                    ..
+                },
             ) => {
-                let geometry = crate::utilities::banner_geometry(size, *location, *layout_direction);
+                let geometry =
+                    crate::utilities::banner_geometry(size, *location, *layout_direction);
                 layers.update(compositor, geometry, *shadow);
             }
             (
@@ -1771,19 +1844,29 @@ impl RenderLayers {
                 // separately retained inline children.
                 layers.insert(0, picture);
             }
-            if let LayerAttachment::Paragraph { fade: Some(fade), .. } = &self.attachment {
+            if let LayerAttachment::Paragraph {
+                fade: Some(fade), ..
+            } = &self.attachment
+            {
                 compositor.set_children(fade.clip, layers);
                 compositor.set_children(fade.mask, vec![fade.clip]);
                 compositor.set_children(
                     self.root,
-                    [fade.selection, fade.mask].into_iter()
-                        .chain(self.paragraph_handle_layer_ids()).collect(),
+                    [fade.selection, fade.mask]
+                        .into_iter()
+                        .chain(self.paragraph_handle_layer_ids())
+                        .collect(),
                 );
-            } else if let LayerAttachment::Paragraph { clip: Some(clip), .. } = &self.attachment {
+            } else if let LayerAttachment::Paragraph {
+                clip: Some(clip), ..
+            } = &self.attachment
+            {
                 compositor.set_children(*clip, layers);
                 compositor.set_children(
                     self.root,
-                    std::iter::once(*clip).chain(self.paragraph_handle_layer_ids()).collect(),
+                    std::iter::once(*clip)
+                        .chain(self.paragraph_handle_layer_ids())
+                        .collect(),
                 );
             } else {
                 layers.extend(self.paragraph_handle_layer_ids());
@@ -1818,7 +1901,9 @@ impl RenderLayers {
                     child_layers.extend(overlay);
                 }
                 let mut layers = Vec::with_capacity(
-                    child_layers.len() + 1 + usize::from(self.foreground_picture.is_some())
+                    child_layers.len()
+                        + 1
+                        + usize::from(self.foreground_picture.is_some())
                         + handles.iter().flatten().count(),
                 );
                 let paint_after_children = matches!(
@@ -1869,9 +1954,9 @@ impl RenderLayers {
         match (self.debug_image_filter, active) {
             (None, false) | (Some(_), true) => false,
             (None, true) => {
-                self.debug_image_filter = Some(compositor.create_color_filter(
-                    incular_rendering::ColorFilter::invert(1.),
-                ));
+                self.debug_image_filter = Some(
+                    compositor.create_color_filter(incular_rendering::ColorFilter::invert(1.)),
+                );
                 true
             }
             (Some(layer), false) => {
@@ -1923,7 +2008,13 @@ impl RenderLayers {
                 self.debug_foreground_picture = Some(id);
             }
         }
-        if let LayerAttachment::Clip { clip, content, overflow_active, .. } = &self.attachment {
+        if let LayerAttachment::Clip {
+            clip,
+            content,
+            overflow_active,
+            ..
+        } = &self.attachment
+        {
             let stage = if overflow_active.get().unwrap_or(true) {
                 *clip
             } else {
@@ -1968,7 +2059,10 @@ fn sync_backdrop_config(
 }
 
 fn needs_picture(widget: &WidgetKind) -> bool {
-    if let WidgetKind::Decorated { background, border, .. } = widget {
+    if let WidgetKind::Decorated {
+        background, border, ..
+    } = widget
+    {
         // A hit-only decoration uses its child's paint layers.
         return background.is_some() || border.is_some();
     }
@@ -2241,7 +2335,8 @@ impl RenderLayers {
                     .as_ref()
                     .map_or(BoxPaintClip::LayoutBounds, BoxPaintClip::Custom),
             ),
-            RenderKind::TwoDimensionalScrollView { config } | RenderKind::TwoDimensionalViewport { config }
+            RenderKind::TwoDimensionalScrollView { config }
+            | RenderKind::TwoDimensionalViewport { config }
                 if config.clip_behavior() != Clip::None && self.layout_overflow.get() =>
             {
                 Some(BoxPaintClip::LayoutBounds)
@@ -2405,7 +2500,11 @@ impl RenderLayers {
                     ClipGeometry::RSuperellipse(shape) => LayerClipGeometry::RSuperellipse(*shape),
                     ClipGeometry::Path(path) => LayerClipGeometry::Path(path.clone()),
                 };
-                compositor.update_clip_geometry(*clip, geometry, shape_clip_coverage(*clip_behavior));
+                compositor.update_clip_geometry(
+                    *clip,
+                    geometry,
+                    shape_clip_coverage(*clip_behavior),
+                );
             }
             return;
         }

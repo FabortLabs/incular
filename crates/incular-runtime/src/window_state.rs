@@ -177,7 +177,9 @@ impl WindowRecord {
         let delivery = if self.manages_content_sensitivity() {
             ContentSensitivityDelivery::Managed {
                 applied: self.applied_content_sensitivity,
-                pending: self.pending_content_sensitivity.map(|pending| pending.policy),
+                pending: self
+                    .pending_content_sensitivity
+                    .map(|pending| pending.policy),
             }
         } else {
             ContentSensitivityDelivery::Unmanaged
@@ -195,9 +197,8 @@ impl WindowRecord {
         self.native_focused = focused;
         self.refresh_window_scope(id);
         if !focused {
-            self.runtime.dismiss_transients(
-                incular_widgets::TransientDismissReason::ParentDeactivated,
-            );
+            self.runtime
+                .dismiss_transients(incular_widgets::TransientDismissReason::ParentDeactivated);
         }
         let mut environment = self.runtime.environment();
         environment.window_focused = focused;
@@ -205,17 +206,21 @@ impl WindowRecord {
     }
 
     pub(crate) fn refresh_window_scope(&mut self, id: WindowId) {
-        let observed = *self.observed_state.read().expect("window observed-state snapshot lock");
-        self.runtime.publish_window_scope(incular_widgets::WindowScopeData {
-            id,
-            title: self.options.title.as_str().into(),
-            content_size: self.observed_content_size,
-            is_activated: self.native_focused,
-            is_minimized: observed.minimized.unwrap_or(false),
-            is_maximized: observed.maximized.unwrap_or(false),
-            is_fullscreen: observed.fullscreen.unwrap_or(false),
-            is_destroyed: self.lifecycle == WindowLifecycle::Closed,
-        });
+        let observed = *self
+            .observed_state
+            .read()
+            .expect("window observed-state snapshot lock");
+        self.runtime
+            .publish_window_scope(incular_widgets::WindowScopeData {
+                id,
+                title: self.options.title.as_str().into(),
+                content_size: self.observed_content_size,
+                is_activated: self.native_focused,
+                is_minimized: observed.minimized.unwrap_or(false),
+                is_maximized: observed.maximized.unwrap_or(false),
+                is_fullscreen: observed.fullscreen.unwrap_or(false),
+                is_destroyed: self.lifecycle == WindowLifecycle::Closed,
+            });
     }
 }
 
@@ -556,9 +561,8 @@ impl WindowManager {
         let build = Rc::new(RefCell::new(build));
         let reactive = ReactiveQueue::new();
         let initial_dependencies = Rc::new(RefCell::new(InitialBuildDependencies::default()));
-        let first_frame = crate::FirstFrameController::new(
-            self.scheduler.borrow().visual_update_notifier(),
-        );
+        let first_frame =
+            crate::FirstFrameController::new(self.scheduler.borrow().visual_update_notifier());
         let mut build_context = BuildContext::new(
             spawner.clone(),
             first_frame.clone(),
@@ -659,7 +663,11 @@ impl WindowManager {
         if self.global_semantics.is_tracking() {
             runtime.register_global_semantics(&self.global_semantics);
         }
-        let lifecycle = if options.visible { WindowLifecycle::Visible } else { WindowLifecycle::Hidden };
+        let lifecycle = if options.visible {
+            WindowLifecycle::Visible
+        } else {
+            WindowLifecycle::Hidden
+        };
         runtime.set_host_view_lifecycle(lifecycle);
         runtime.publish_window_scope(incular_widgets::WindowScopeData {
             id,

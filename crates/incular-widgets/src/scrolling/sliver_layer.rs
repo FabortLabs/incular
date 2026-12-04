@@ -248,7 +248,9 @@ impl RenderSliver for OpacityRenderSliver {
         // ticking the viewport before layout. A monotonic local revision
         // also lets siblings move in opposite directions without canceling.
         self.inner.borrow().revision().wrapping_add(
-            self.animation.as_ref().map_or(0, LiveSliverOpacity::revision),
+            self.animation
+                .as_ref()
+                .map_or(0, LiveSliverOpacity::revision),
         )
     }
 
@@ -268,12 +270,12 @@ impl RenderSliver for OpacityRenderSliver {
 
     fn is_animating(&self) -> bool {
         self.inner.borrow().is_animating()
-            || self
-                .animation
-                .as_ref()
-                .is_some_and(|live| {
-                    live.animation.controllers().iter().any(AnimationController::is_active)
-                })
+            || self.animation.as_ref().is_some_and(|live| {
+                live.animation
+                    .controllers()
+                    .iter()
+                    .any(AnimationController::is_active)
+            })
     }
 
     fn set_reduced_motion(&mut self, reduced: bool) {

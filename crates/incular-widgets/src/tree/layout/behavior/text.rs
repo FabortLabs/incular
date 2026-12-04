@@ -94,13 +94,15 @@ impl WidgetTree {
     /// Measures the editable's minimum width, without the caret gap.
     #[must_use]
     pub fn editable_min_intrinsic_width(&mut self, element: ElementId) -> Option<f32> {
-        self.editable_intrinsic_widths(element).map(|widths| widths.min)
+        self.editable_intrinsic_widths(element)
+            .map(|widths| widths.min)
     }
 
     /// Measures the editable's maximum width, including the caret gap.
     #[must_use]
     pub fn editable_max_intrinsic_width(&mut self, element: ElementId) -> Option<f32> {
-        self.editable_intrinsic_widths(element).map(|widths| widths.max)
+        self.editable_intrinsic_widths(element)
+            .map(|widths| widths.max)
     }
 
     /// The minimum and maximum intrinsic heights of an editable coincide.
@@ -115,7 +117,8 @@ impl WidgetTree {
         let field = self.editable_measurement_field(element)?;
         let padding = field.content_padding;
         let measure_width = (width.is_finite() && field.max_lines != Some(1)).then(|| {
-            (width - padding.horizontal() - crate::tree::text::editable_caret_margin(&field)).max(0.)
+            (width - padding.horizontal() - crate::tree::text::editable_caret_margin(&field))
+                .max(0.)
         });
         let options = self.editable_measurement_options(&field, measure_width);
         let preferred_line_height = self
@@ -130,7 +133,10 @@ impl WidgetTree {
             .line_height;
         let min_lines = field.min_lines.or(field.max_lines).unwrap_or(0);
         let min_height = preferred_line_height * min_lines as f32;
-        let height = if field.max_lines.is_some_and(|max| max > 1 && max == min_lines) {
+        let height = if field
+            .max_lines
+            .is_some_and(|max| max > 1 && max == min_lines)
+        {
             min_height
         } else {
             let content_height = with_text_field_display(
@@ -139,9 +145,15 @@ impl WidgetTree {
                 field.obscure_text.then_some(field.obscuring_character),
                 |display| {
                     if field.max_lines.is_none() && width.is_infinite() {
-                        let lines = 1 + display.chars().filter(|&ch| {
-                            matches!(ch, '\n' | '\u{85}' | '\u{b}' | '\u{c}' | '\u{2028}' | '\u{2029}')
-                        }).count();
+                        let lines = 1 + display
+                            .chars()
+                            .filter(|&ch| {
+                                matches!(
+                                    ch,
+                                    '\n' | '\u{85}' | '\u{b}' | '\u{c}' | '\u{2028}' | '\u{2029}'
+                                )
+                            })
+                            .count();
                         preferred_line_height * lines as f32
                     } else {
                         self.text_engine
@@ -155,7 +167,9 @@ impl WidgetTree {
             );
             match field.max_lines {
                 Some(1) => content_height,
-                Some(max) => content_height.min(preferred_line_height * max as f32).max(min_height),
+                Some(max) => content_height
+                    .min(preferred_line_height * max as f32)
+                    .max(min_height),
                 None => content_height.max(min_height),
             }
         };
@@ -164,7 +178,8 @@ impl WidgetTree {
 
     fn editable_measurement_field(&self, element: ElementId) -> Option<Box<TextFieldRender>> {
         let render = self.render_id(element)?;
-        let RenderKind::TextField(field) = self.render_live(render, "mounted editable").object.kind()
+        let RenderKind::TextField(field) =
+            self.render_live(render, "mounted editable").object.kind()
         else {
             return None;
         };
@@ -172,7 +187,9 @@ impl WidgetTree {
     }
 
     fn editable_measurement_options(
-        &mut self, field: &TextFieldRender, width: Option<f32>,
+        &mut self,
+        field: &TextFieldRender,
+        width: Option<f32>,
     ) -> TextLayoutOptions {
         editable_paragraph_options(self.text_engine.get_mut(), field, width)
     }
@@ -190,24 +207,38 @@ impl WidgetTree {
             return Ok(());
         };
         let multiline = field.multiline;
-        let axis = if multiline { Axis::Vertical } else { Axis::Horizontal };
-        let old_controller = self.scroll_attachments.get(&element)
+        let axis = if multiline {
+            Axis::Vertical
+        } else {
+            Axis::Horizontal
+        };
+        let old_controller = self
+            .scroll_attachments
+            .get(&element)
             .and_then(|leases| leases.first())
             .map(|lease| lease.controller().clone());
         let previous = old_controller.as_ref().map_or_else(
             || {
                 let state = self.text_field_state_live(render);
-                if multiline { state.scroll_y } else { state.scroll_x }
+                if multiline {
+                    state.scroll_y
+                } else {
+                    state.scroll_x
+                }
             },
             ScrollController::offset,
         );
         if let Some(scroll) = &field.scroll_controller {
             let handoff = (old_controller.as_ref() != Some(scroll)
-                && self.render_live(render, "mounted editable").constraints.is_some())
-                .then_some(incular_scroll::ViewportPositionHandoff::Pixels(previous));
+                && self
+                    .render_live(render, "mounted editable")
+                    .constraints
+                    .is_some())
+            .then_some(incular_scroll::ViewportPositionHandoff::Pixels(previous));
             self.claim_scroll_viewport(element, scroll, None)?;
             let physics = field.scroll_physics.unwrap_or_else(|| {
-                self.elements.get(element.0)
+                self.elements
+                    .get(element.0)
                     .and_then(|node| node.render_context.read_shared::<crate::ScrollBehavior>())
                     .map_or_else(
                         || crate::ScrollBehavior::default().get_scroll_physics(),
@@ -258,7 +289,8 @@ impl WidgetTree {
                 (!child.parked).then_some(child.object.layers.root)
             })
             .collect();
-        let overlay = crate::tree::reconciliation::editable_overlay_child_layer(&self.renders, node);
+        let overlay =
+            crate::tree::reconciliation::editable_overlay_child_layer(&self.renders, node);
         let surface = node.object.layers.clone();
         let kind = node.object.shared_kind();
         if visibility_changed && let Some(current) = &visible {
@@ -343,20 +375,29 @@ impl WidgetTree {
                         || layout.overflowed);
                 let mask = if needs_clip && overflow == TextOverflow::Fade {
                     paragraph_overflow_mask(
-                        self.text_engine.get_mut(), style, text_direction, &layout, size,
+                        self.text_engine.get_mut(),
+                        style,
+                        text_direction,
+                        &layout,
+                        size,
                     )
                 } else {
                     None
                 };
-                let node = self.renders.get_mut(id.0).expect("retained text remains live");
-                let reconnect =
-                    node.object.layers.update_paragraph_overflow(
-                        &mut self.compositor, needs_clip, mask, size,
-                    );
+                let node = self
+                    .renders
+                    .get_mut(id.0)
+                    .expect("retained text remains live");
+                let reconnect = node.object.layers.update_paragraph_overflow(
+                    &mut self.compositor,
+                    needs_clip,
+                    mask,
+                    size,
+                );
                 node.set_text_layout(layout.clone());
-                node.set_fixed_text_alignment_width(width.filter(|width| {
-                    inline.is_none() && *width == constraints.min_width()
-                }));
+                node.set_fixed_text_alignment_width(
+                    width.filter(|width| inline.is_none() && *width == constraints.min_width()),
+                );
                 node.baseline = Some(layout.metrics.baseline);
                 // A placeholder with no laid-out box has no paint offset
                 // in Flutter. Retain the widget and its geometry but exclude
@@ -370,7 +411,9 @@ impl WidgetTree {
                         .enumerate()
                         .map(|(child_index, &slot)| {
                             let index = placeholders.get(slot).map(|placeholder| placeholder.index);
-                            let placement = layout.placeholders.iter()
+                            let placement = layout
+                                .placeholders
+                                .iter()
                                 .find(|placed| Some(placed.index) == index);
                             if let Some(placed) = placement {
                                 if let Some(visible) = &mut visible {
@@ -385,7 +428,10 @@ impl WidgetTree {
                     None => ChildOffsets::default(),
                 };
                 self.sync_inline_children(
-                    id, children, visible.map(Vec::into_boxed_slice), reconnect,
+                    id,
+                    children,
+                    visible.map(Vec::into_boxed_slice),
+                    reconnect,
                 );
                 (size, offsets)
             }
@@ -436,7 +482,9 @@ impl WidgetTree {
             RenderKind::TextField(ref field) => {
                 let all_children = children;
                 let (overlay, children) = if field.has_editable_overlays {
-                    all_children.split_last().map_or((None, all_children), |(&last, inline)| (Some(last), inline))
+                    all_children
+                        .split_last()
+                        .map_or((None, all_children), |(&last, inline)| (Some(last), inline))
                 } else {
                     (None, all_children)
                 };
@@ -519,7 +567,10 @@ impl WidgetTree {
                     let options = tree.editable_measurement_options(field, text_width);
                     if let (Some(echo), Some(mask)) = (echo, mask) {
                         return echo.with_display(controller, mask, |display| {
-                            let layout = tree.text_engine.get_mut().layout_ephemeral(display, style, options);
+                            let layout = tree
+                                .text_engine
+                                .get_mut()
+                                .layout_ephemeral(display, style, options);
                             (layout.metrics, Some(layout), None)
                         });
                     }
@@ -599,12 +650,14 @@ impl WidgetTree {
                     && !decorations.is_empty()
                 {
                     for run in Arc::make_mut(&mut decorations) {
-                        run.range = echo.display_byte(run.range.start)..echo.display_byte(run.range.end);
+                        run.range =
+                            echo.display_byte(run.range.start)..echo.display_byte(run.range.end);
                     }
                 }
                 let size = editable_size_for_metrics(field, constraints, width, metrics);
                 if field.scroll_controller.is_some()
-                    || self.element_for_render(id)
+                    || self
+                        .element_for_render(id)
                         .is_some_and(|element| self.scroll_attachments.contains_key(&element))
                 {
                     let viewport = if multiline {
@@ -615,7 +668,8 @@ impl WidgetTree {
                     let content = if multiline {
                         metrics.size.height
                     } else {
-                        let width = layout.as_ref()
+                        let width = layout
+                            .as_ref()
                             .and_then(|layout| layout.lines.first())
                             .map_or(0., |line| line.width);
                         width + crate::tree::text::editable_caret_margin(field)
@@ -658,7 +712,12 @@ impl WidgetTree {
                         visible.push(overlay);
                     }
                 }
-                self.sync_inline_children(id, all_children, visible.map(Vec::into_boxed_slice), false);
+                self.sync_inline_children(
+                    id,
+                    all_children,
+                    visible.map(Vec::into_boxed_slice),
+                    false,
+                );
                 let (revision, visual_revision) = controller.revisions();
                 {
                     let state = self.text_field_state_live_mut(id);
@@ -738,7 +797,11 @@ fn paragraph_overflow_mask(
         GradientStops::from_colors(&[Color::WHITE, Color::rgba(255, 255, 255, 0)], None)
             .expect("two valid fade colors")
     });
-    Some(Brush::LinearGradient(LinearGradient::new(start, end, stops.clone())))
+    Some(Brush::LinearGradient(LinearGradient::new(
+        start,
+        end,
+        stops.clone(),
+    )))
 }
 
 pub(in crate::tree::layout) fn shape_render_paragraph(
@@ -934,7 +997,9 @@ impl WidgetTree {
         // An unset Flutter selection has offset -1. The controller's
         // text value stores a safe collapsed end for editing operations,
         // but that surrogate must not suppress styling of the last word.
-        let caret = controller.selection_if_set().map(|selection| selection.base);
+        let caret = controller
+            .selection_if_set()
+            .map(|selection| selection.base);
         let span = crate::spell_check::build_spell_check_text_span(
             &value,
             out_of_range,
@@ -993,11 +1058,17 @@ fn text_field_decorations(
                 .collect();
         }
         let run = |range: std::ops::Range<usize>, style: TextStyle| {
-            display.get(range.clone()).filter(|text| !text.is_empty()).map(|text| {
-                StyledTextRun { text: text.to_owned(), style, range }
-            })
+            display
+                .get(range.clone())
+                .filter(|text| !text.is_empty())
+                .map(|text| StyledTextRun {
+                    text: text.to_owned(),
+                    style,
+                    range,
+                })
         };
-        if let Some(range) = composing.filter(|r| !r.is_empty() && display.get(r.clone()).is_some()) {
+        if let Some(range) = composing.filter(|r| !r.is_empty() && display.get(r.clone()).is_some())
+        {
             let mut decorations = Vec::with_capacity(if decorated(style) { 3 } else { 1 });
             if decorated(style) {
                 decorations.extend(run(0..range.start, style.clone()));

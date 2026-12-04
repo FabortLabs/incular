@@ -264,7 +264,9 @@ impl SwitcherState {
                 TransitionBuilder::Scalar(builder) => builder(child, entry.animation.value()),
                 TransitionBuilder::Animated(builder) => builder(child, entry.animation.clone()),
             };
-            let child = if let Some(primary) = primary.as_ref().filter(|scope| scope.controller.is_some()) {
+            let child = if let Some(primary) =
+                primary.as_ref().filter(|scope| scope.controller.is_some())
+            {
                 let scope = if outgoing {
                     let source = primary.position_controller().expect("a live primary");
                     let mut saved = entry.outgoing_primary.borrow_mut();
@@ -277,7 +279,8 @@ impl SwitcherState {
                         let mut scope = (**primary).clone();
                         scope.outgoing = Some(Rc::new(OutgoingPrimaryScrollPosition {
                             from: source.clone(),
-                            local: ScrollController::new().with_initial_scroll_offset(source.offset()),
+                            local: ScrollController::new()
+                                .with_initial_scroll_offset(source.offset()),
                         }));
                         *saved = Some((source.clone(), Rc::new(scope)));
                     }
@@ -306,7 +309,10 @@ impl SwitcherState {
             .filter(|entry| Some(entry.key) != current_key)
             .map(|entry| transition(entry, true))
             .collect();
-        (config.layout_builder)(current.as_ref().map(|entry| transition(entry, false)), previous)
+        (config.layout_builder)(
+            current.as_ref().map(|entry| transition(entry, false)),
+            previous,
+        )
     }
 }
 

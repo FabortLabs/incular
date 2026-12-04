@@ -134,7 +134,9 @@ fn layer_summary(kind: &LayerKind, world: Transform) -> (&'static str, String, O
         LayerKind::ClipRect { rect, .. } => ("ClipRect", String::new(), world_rect(*rect)),
         LayerKind::ClipRRect { rrect, .. } => ("ClipRRect", String::new(), world_rect(rrect.rect)),
         LayerKind::ClipOval { rect, .. } => ("ClipOval", String::new(), world_rect(*rect)),
-        LayerKind::ClipRSuperellipse { shape, .. } => ("ClipRSuperellipse", String::new(), world_rect(shape.rect)),
+        LayerKind::ClipRSuperellipse { shape, .. } => {
+            ("ClipRSuperellipse", String::new(), world_rect(shape.rect))
+        }
         LayerKind::ClipPath { path, .. } => (
             "ClipPath",
             String::new(),
@@ -148,7 +150,11 @@ fn layer_summary(kind: &LayerKind, world: Transform) -> (&'static str, String, O
             None,
         ),
         LayerKind::Morphology { filter } => ("Morphology", format!("{filter:?}"), None),
-        LayerKind::ViewportStretch { axis, strength, size } => (
+        LayerKind::ViewportStretch {
+            axis,
+            strength,
+            size,
+        } => (
             "ViewportStretch",
             format!("{axis:?}, strength={strength}, size={size:?}"),
             None,
@@ -253,8 +259,8 @@ impl WidgetTree {
                     .find(|placement| placement.layer == id)
                     .map(|placement| rect_array(placement.world_bounds));
             }
-            let projective_children = in_projective_source
-                || matches!(kind, LayerKind::ProjectiveTransform { .. });
+            let projective_children =
+                in_projective_source || matches!(kind, LayerKind::ProjectiveTransform { .. });
             let child_world = match kind {
                 LayerKind::Transform { transform, .. } => world.then(*transform),
                 _ => world,

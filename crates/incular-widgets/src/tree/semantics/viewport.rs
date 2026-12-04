@@ -126,7 +126,9 @@ impl WidgetTree {
             Collected::Bounds { .. } => self.semantics.node(old_content).unwrap().role,
         };
         let is_sliver = matches!(
-            self.element_live(element, "semantic scroll element remains live").widget.kind(),
+            self.element_live(element, "semantic scroll element remains live")
+                .widget
+                .kind(),
             WidgetKind::SliverViewport { .. }
         );
         let indexed_state = match &build {
@@ -134,7 +136,9 @@ impl WidgetTree {
             Collected::Bounds { .. } => &self.semantics.node(outer).unwrap().state,
         };
         let indexed_item = indexed_state.item_index.is_some()
-            && indexed_state.tags.contains(crate::Viewport::use_two_pane_semantics_tag());
+            && indexed_state
+                .tags
+                .contains(crate::Viewport::use_two_pane_semantics_tag());
         // A sliver viewport can introduce two panes. Separately, an indexed
         // item that is itself a scroll boundary needs an outer node for the
         // enclosing viewport's index and tags, not for its scrolling flags.
@@ -234,7 +238,9 @@ impl WidgetTree {
                     let outer_state = &self.semantics.node(outer).unwrap().state;
                     node.state.tags.clone_from(&outer_state.tags);
                     node.state.sort_key.clone_from(&outer_state.sort_key);
-                    node.state.custom_sort_key.clone_from(&outer_state.custom_sort_key);
+                    node.state
+                        .custom_sort_key
+                        .clone_from(&outer_state.custom_sort_key);
                     if indexed_item {
                         node.state.item_index = outer_state.item_index;
                         node.state.set_size = outer_state.set_size;
@@ -262,8 +268,16 @@ impl WidgetTree {
             tags: std::mem::take(&mut content.state.tags),
             sort_key: content.state.sort_key.take(),
             custom_sort_key: content.state.custom_sort_key.take(),
-            item_index: if indexed_item { content.state.item_index.take() } else { None },
-            set_size: if indexed_item { content.state.set_size.take() } else { None },
+            item_index: if indexed_item {
+                content.state.item_index.take()
+            } else {
+                None
+            },
+            set_size: if indexed_item {
+                content.state.set_size.take()
+            } else {
+                None
+            },
             ..SemanticState::default()
         };
         let inner = if let Some(inner) = old_inner {

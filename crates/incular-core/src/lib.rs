@@ -5,23 +5,22 @@ mod arena;
 mod bit_field;
 mod caching_iterable;
 mod change_notifier;
-mod compute;
-mod color_swatch;
 pub mod collections;
+mod color_swatch;
+mod compute;
+mod context;
 pub mod debug_double;
-mod debug_transform;
 pub mod debug_instrumentation;
-pub mod matrix4;
 pub mod debug_print;
 pub mod debug_timeline;
+mod debug_transform;
 pub mod diagnostic_property;
 pub mod diagnostic_tree;
-mod context;
 mod documentation_annotations;
 mod fast_hash;
 mod float_color;
-mod framework_errors;
 mod flutter_version;
+mod framework_errors;
 mod geometry;
 mod hardware_keyboard;
 pub mod hot_reload;
@@ -31,9 +30,10 @@ mod id;
 /// the crate root re-exports it as [`KeyboardKey`] to avoid colliding with the
 /// retained widget-key trait.
 pub mod input;
-pub mod licenses;
 mod key;
+pub mod licenses;
 mod math;
+pub mod matrix4;
 pub mod memory;
 mod merged_listenable;
 mod observer_list;
@@ -50,32 +50,33 @@ mod value_notifier;
 mod widget;
 
 pub use app_build_version::AppBuildVersion;
-pub use documentation_annotations::{Category, DocumentationIcon, Summary};
-pub use flutter_version::FlutterVersion;
 pub use arena::{Arena, ArenaId};
 pub use bit_field::{BitField, K_MAX_UNSIGNED_SMI};
 pub use caching_iterable::{CachingCursor, CachingIndexError, CachingIterable};
 pub use change_notifier::{ChangeNotifier, ChangeNotifierSubscription};
 pub use color_swatch::ColorSwatch;
 pub use compute::{ComputeError, ComputeOptions, ComputeTask, IS_WEB, compute};
+pub use context::{BuildContext, ConsumerId, ContextGuard, DependencySnapshot};
 pub use debug_double::{debug_double_precision, debug_format_double, set_debug_double_precision};
-pub use debug_transform::{TransformProperty, debug_describe_transform};
 pub use debug_instrumentation::{
     debug_instrument_action, debug_instrumentation_enabled, set_debug_instrumentation_enabled,
 };
 pub use debug_print::{DebugPrintBuffer, debug_print_synchronously, debug_word_wrap};
+pub use debug_timeline::{
+    AggregatedTimedBlock, AggregatedTimings, DebugTimeline, DebugTimelineError, TimedBlock,
+};
+pub use debug_transform::{TransformProperty, debug_describe_transform};
 pub use diagnostic_property::{
     DiagnosticCallback, DiagnosticEnum, DiagnosticFailure, DiagnosticFlagEntries, DiagnosticLevel,
-    DiagnosticValue,
-    DiagnosticsProperty, DiagnosticsTreeStyle, InvalidEnumDescription, describe_enum,
-    describe_legacy_enum,
+    DiagnosticValue, DiagnosticsProperty, DiagnosticsTreeStyle, InvalidEnumDescription,
+    describe_enum, describe_legacy_enum,
 };
 pub use diagnostic_tree::{
     DiagnosticsNode, DiagnosticsSerializationDelegate, DiagnosticsSerializationOptions,
 };
-pub use debug_timeline::{AggregatedTimedBlock, AggregatedTimings, DebugTimeline, DebugTimelineError, TimedBlock};
-pub use context::{BuildContext, ConsumerId, ContextGuard, DependencySnapshot};
+pub use documentation_annotations::{Category, DocumentationIcon, Summary};
 pub use float_color::{ColorSpace, FloatColor};
+pub use flutter_version::FlutterVersion;
 pub use framework_errors::{
     ErrorDescription, ErrorDiagnostic, FlutterError, FlutterErrorConsole, FlutterErrorDetails,
     FlutterStructuredErrorReporter, MalformedFlutterError, MalformedFlutterErrorKind,
@@ -85,30 +86,35 @@ pub use geometry::{
     Transform, finite_non_negative, finite_or_zero,
 };
 pub use hardware_keyboard::{
-    HardwareKeyDispatch, HardwareKeyHandlers, HardwareKeyOrigin, HardwareKeySubscription, HardwareKeyboardState,
-    IrregularKeyEvent,
+    HardwareKeyDispatch, HardwareKeyHandlers, HardwareKeyOrigin, HardwareKeySubscription,
+    HardwareKeyboardState, IrregularKeyEvent,
 };
 pub use id::IdGenerator;
 pub use input::{
     BACK_POINTER_BUTTON, Code, DeviceGestureSettings, DragStartBehavior, FORWARD_POINTER_BUTTON,
-    ImeEvent, InputEvent, Key as KeyboardKey, KeyState, KeyboardEvent, Location, Modifiers,
-    LogicalKeyboardKey, NamedKey, NormalizedPressure, PRIMARY_POINTER_BUTTON, PhysicalKeyboardKey,
-    PointerContactMetadata, PointerDeviceKind, PointerPanZoomEvent, PointerPanZoomPhase,
-    PointerPhase, PointerSampleMetadata, SECONDARY_POINTER_BUTTON, StylusMetadata,
-    StylusOrientation, TERTIARY_POINTER_BUTTON, TrackpadGesture, TrackpadGestureKind, TrackpadGesturePhase,
-    WindowResizeDirection, additional_pointer_button_mask,
+    ImeEvent, InputEvent, Key as KeyboardKey, KeyState, KeyboardEvent, Location,
+    LogicalKeyboardKey, Modifiers, NamedKey, NormalizedPressure, PRIMARY_POINTER_BUTTON,
+    PhysicalKeyboardKey, PointerContactMetadata, PointerDeviceKind, PointerPanZoomEvent,
+    PointerPanZoomPhase, PointerPhase, PointerSampleMetadata, SECONDARY_POINTER_BUTTON,
+    StylusMetadata, StylusOrientation, TERTIARY_POINTER_BUTTON, TrackpadGesture,
+    TrackpadGestureKind, TrackpadGesturePhase, WindowResizeDirection,
+    additional_pointer_button_mask,
 };
-pub use key::{Key, KeyHandle, KeyId, KeyObject, LocalKey, ObjectKey, StringKey, UniqueKey, ValueKey};
+pub use key::{
+    Key, KeyHandle, KeyId, KeyObject, LocalKey, ObjectKey, StringKey, UniqueKey, ValueKey,
+};
 pub use licenses::{LicenseEntry, LicenseParagraph, LicenseRegistry, LicenseStream};
 pub use math::{InvalidClampBounds, clamp_double, try_clamp_double};
 pub use merged_listenable::{MergedListenable, MergedSubscription};
 pub use observer_list::{HashedObserverList, ObserverList};
 pub use persistent_hash_map::PersistentHashMap;
-pub use restoration::{RestorationBackend, RestorationKey, RestorationKeyError, RestorationNamespaceLease, RestorationScope};
+pub use restoration::{
+    RestorationBackend, RestorationKey, RestorationKeyError, RestorationNamespaceLease,
+    RestorationScope,
+};
 pub use stack_diagnostics::{
-    debug_print_current_stack,
     DiagnosticStack, RepetitiveStackFrameFilter, StackFilter, StackFrameOrigin, StackFramePattern,
-    StackPackagePattern,
+    StackPackagePattern, debug_print_current_stack,
 };
 pub use stack_frame::{StackFrame, StackFrameFormat};
 pub use synchronous_future::SynchronousFuture;

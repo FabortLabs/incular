@@ -175,9 +175,7 @@ pub(crate) fn delegates_to_apple_ime(
         ),
         Code::ArrowUp | Code::ArrowDown => matches!(
             chord,
-            (false, false, false, false)
-                | (false, true, _, false)
-                | (false, false, false, true)
+            (false, false, false, false) | (false, true, _, false) | (false, false, false, true)
         ),
         Code::PageUp | Code::PageDown | Code::Tab => !control && !alt && !meta,
         Code::Home | Code::End => !alt && !meta && !(control && shift),
@@ -203,8 +201,16 @@ pub(crate) fn delegates_to_web_editor(
     };
     if matches!(
         event.code,
-        Code::Numpad0 | Code::Numpad1 | Code::Numpad2 | Code::Numpad3 | Code::Numpad4
-            | Code::Numpad5 | Code::Numpad6 | Code::Numpad7 | Code::Numpad8 | Code::Numpad9
+        Code::Numpad0
+            | Code::Numpad1
+            | Code::Numpad2
+            | Code::Numpad3
+            | Code::Numpad4
+            | Code::Numpad5
+            | Code::Numpad6
+            | Code::Numpad7
+            | Code::Numpad8
+            | Code::Numpad9
             | Code::NumpadDecimal
     ) {
         return platform == TextShortcutPlatform::Linux && linux(event.code, c).is_some();

@@ -113,8 +113,11 @@ fn closing_waits_for_contenders_and_only_publishes_a_default_win_once() {
     let second = arena.add(key, false);
     assert!(arena.close_sole_member(key).is_empty());
     arena.reject(key, second);
-    assert!(arena.close_sole_member(key).iter().any(|entry| {
-        entry.member == first && entry.disposition == Accepted
-    }));
+    assert!(
+        arena
+            .close_sole_member(key)
+            .iter()
+            .any(|entry| { entry.member == first && entry.disposition == Accepted })
+    );
     assert!(arena.close_sole_member(key).is_empty());
 }

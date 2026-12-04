@@ -1930,7 +1930,10 @@ fn mounted_platform_menu_install_and_disposal_failures_report_framework_context(
     let errors = errors.borrow();
     for (library, context, _) in errors.iter() {
         assert_eq!(library, "Exception caught by widget library");
-        assert!(context.contains("while setting the platform menu"), "{context}");
+        assert!(
+            context.contains("while setting the platform menu"),
+            "{context}"
+        );
     }
     assert!(errors[0].2.contains("rejected installing menus"));
     assert!(errors[1].2.contains("rejected clearing menus"));
@@ -1946,7 +1949,9 @@ fn platform_menu_diagnostics_describe_the_model_not_the_visual_child() {
         .tooltip("tooltip2")
         .shortcut(PlatformMenuShortcut::new("A"));
     let enabled = PlatformMenuItem::new("enabled").on_selected(|| {});
-    let blocked = PlatformMenuItem::new("blocked").on_selected(|| {}).disabled();
+    let blocked = PlatformMenuItem::new("blocked")
+        .on_selected(|| {})
+        .disabled();
     let menu = PlatformMenu::with_items("label", [leaf, enabled, blocked]);
     let bar = PlatformMenuBar::new([menu], Text::new("visual child"));
     let diagnostic = bar.diagnostics();
@@ -1966,8 +1971,16 @@ fn platform_menu_diagnostics_describe_the_model_not_the_visual_child() {
         leaf.to_string_shallow(DiagnosticLevel::Info),
         "PlatformMenuItem(label2)(label: \"label2\", tooltip: \"tooltip2\", shortcut: A, DISABLED)"
     );
-    assert!(!enabled.to_string_shallow(DiagnosticLevel::Info).contains("DISABLED"));
-    assert!(blocked.to_string_shallow(DiagnosticLevel::Info).contains("DISABLED"));
+    assert!(
+        !enabled
+            .to_string_shallow(DiagnosticLevel::Info)
+            .contains("DISABLED")
+    );
+    assert!(
+        blocked
+            .to_string_shallow(DiagnosticLevel::Info)
+            .contains("DISABLED")
+    );
     let outline = diagnostic.to_string_deep(DiagnosticLevel::Info);
     assert!(outline.contains("label2") && !outline.contains("visual child"));
 }

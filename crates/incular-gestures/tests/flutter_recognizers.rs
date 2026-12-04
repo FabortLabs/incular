@@ -732,7 +732,9 @@ fn pinned_multitap_replay(filter_touch: bool) {
     tap.poll(deadline + PRESS_TIMEOUT);
     assert_eq!(log.take(), [format!("long {other} (14, 13)")]);
 
-    let after = (deadline + PRESS_TIMEOUT).saturating_duration_since(base).as_millis() as u64;
+    let after = (deadline + PRESS_TIMEOUT)
+        .saturating_duration_since(base)
+        .as_millis() as u64;
     tap.handle_raw(touch(base, after + 1, other, Move, 40., 30.));
     assert_eq!(log.take(), [format!("cancel {other}")]);
     tap.handle_raw(touch(base, after + 2, other, Up, 40., 30.));
@@ -758,9 +760,15 @@ fn simultaneous_long_taps_are_delivered_by_deadline_and_then_registration_order(
     for (ms, id) in [(0, 40), (0, 7), (16, 2)] {
         tap.handle_raw(touch(base, ms, id, PointerPhase::Down, id as f32, 0.));
     }
-    assert_eq!(log.take(), ["down 40 (40, 0)", "down 7 (7, 0)", "down 2 (2, 0)"]);
+    assert_eq!(
+        log.take(),
+        ["down 40 (40, 0)", "down 7 (7, 0)", "down 2 (2, 0)"]
+    );
     tap.poll(base + Duration::from_millis(520));
-    assert_eq!(log.take(), ["long 40 (40, 0)", "long 7 (7, 0)", "long 2 (2, 0)"]);
+    assert_eq!(
+        log.take(),
+        ["long 40 (40, 0)", "long 7 (7, 0)", "long 2 (2, 0)"]
+    );
     tap.poll(base + Duration::from_millis(800));
     assert!(log.borrow().is_empty());
 }

@@ -64,14 +64,18 @@ impl WidgetTree {
             let new_parent = if let Some(name) = &properties.traversal_child {
                 targets.get(name).copied().flatten().unwrap_or(DETACHED)
             } else {
-                portal_targets.get(&child).and_then(|target| target.anchor).unwrap_or(parent)
+                portal_targets
+                    .get(&child)
+                    .and_then(|target| target.anchor)
+                    .unwrap_or(parent)
             };
             traversal_parent[by_element[&child] as usize] = new_parent;
             if parent != new_parent {
                 changed_parents.insert(parent);
                 changed_parents.insert(new_parent);
             }
-            if !browser && let Some(target) = portal_targets.get(&child)
+            if !browser
+                && let Some(target) = portal_targets.get(&child)
                 && target.painted_parent != parent
             {
                 changed_parents.insert(parent);
@@ -137,7 +141,8 @@ impl WidgetTree {
                 }
             }
             for &(physical_parent, sequence, child) in edges.iter() {
-                let point_parent = portal_targets.get(&child)
+                let point_parent = portal_targets
+                    .get(&child)
                     .map_or(physical_parent, |target| target.painted_parent);
                 if (point_parent == TOP_LEVEL || attached[point_parent as usize])
                     && attached[by_element[&child] as usize]
@@ -209,7 +214,8 @@ impl WidgetTree {
             }
         };
         for (_, _, _, _, anchor, popup) in self.transient_portal_entries() {
-            let Some(graft) = self.render_id(popup)
+            let Some(graft) = self
+                .render_id(popup)
                 .and_then(|render| self.rendered_overlay_spaces.get(&render))
                 .and_then(|space| space.graft)
             else {
@@ -233,7 +239,13 @@ impl WidgetTree {
             });
             let anchor = single.filter(|_| !multiple);
             logical_roots(popup, &mut |element| {
-                targets.insert(element, PortalSemanticTarget { anchor, painted_parent });
+                targets.insert(
+                    element,
+                    PortalSemanticTarget {
+                        anchor,
+                        painted_parent,
+                    },
+                );
             });
         }
         targets
@@ -253,7 +265,11 @@ impl WidgetTree {
             };
             // Explicit app-authored child links take precedence.
             if self.elements.get(child.0).is_some_and(|element| {
-                element.widget.semantic_properties().traversal_child.is_some()
+                element
+                    .widget
+                    .semantic_properties()
+                    .traversal_child
+                    .is_some()
             }) {
                 continue;
             }
@@ -266,14 +282,17 @@ impl WidgetTree {
                     child_identifier: None,
                 })
             });
-            let identifier = Arc::make_mut(parent_link).parent_identifier.get_or_insert_with(|| {
-                Arc::from(format!(
-                    "incular-portal-{}-{}-{}",
-                    self.tree_id(),
-                    parent.element.0.index(),
-                    parent.element.0.generation(),
-                ))
-            }).clone();
+            let identifier = Arc::make_mut(parent_link)
+                .parent_identifier
+                .get_or_insert_with(|| {
+                    Arc::from(format!(
+                        "incular-portal-{}-{}-{}",
+                        self.tree_id(),
+                        parent.element.0.index(),
+                        parent.element.0.generation(),
+                    ))
+                })
+                .clone();
             let Some(Collected::Full(child)) = builds.get_mut(by_element[&child] as usize) else {
                 continue;
             };

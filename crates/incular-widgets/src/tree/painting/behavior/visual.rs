@@ -62,7 +62,10 @@ impl WidgetTree {
                 cache.extend_from(display_list);
                 cache.set_picture_cache_hints(display_list.picture_cache_hints());
             }
-            RenderKind::Colored { color, is_anti_alias } => {
+            RenderKind::Colored {
+                color,
+                is_anti_alias,
+            } => {
                 if size.width > 0. && size.height > 0. {
                     let rect = Rect::from_origin_size(Offset::ZERO, size);
                     cache.push(if is_anti_alias {
@@ -99,7 +102,10 @@ impl WidgetTree {
                     });
                 }
                 if let Some(border) = border {
-                    cache.push(PaintCommand::Border { rrect: RRect::new(rect, radius), border });
+                    cache.push(PaintCommand::Border {
+                        rrect: RRect::new(rect, radius),
+                        border,
+                    });
                 }
             }
             RenderKind::Banner {

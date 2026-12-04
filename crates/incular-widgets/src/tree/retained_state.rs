@@ -69,9 +69,11 @@ impl Drop for RetainedSlot {
                 .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
                 .unwrap_or("mounted widget state cleanup panicked");
             FlutterError::report_error(
-                &FlutterErrorDetails::new(message).library("widgets library").context(
-                    ErrorDescription::new("while disposing mounted widget state"),
-                ),
+                &FlutterErrorDetails::new(message)
+                    .library("widgets library")
+                    .context(ErrorDescription::new(
+                        "while disposing mounted widget state",
+                    )),
             );
         }
     }

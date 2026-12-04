@@ -214,7 +214,10 @@ fn original_container_child_clip_keeps_its_whole_shadow() {
         capture_with_box_shadow_debug(&mut renderer, (800, 600), scene(Clip::HardEdge), true);
     let unclipped =
         capture_with_box_shadow_debug(&mut renderer, (800, 600), scene(Clip::None), true);
-    assert_eq!(clipped, unclipped, "the empty child's clip altered its decoration");
+    assert_eq!(
+        clipped, unclipped,
+        "the empty child's clip altered its decoration"
+    );
     if let Some(path) = std::env::var_os("INCULAR_CONTAINER_ORIGINAL_CAPTURE") {
         std::fs::write(path, &clipped).unwrap();
     }

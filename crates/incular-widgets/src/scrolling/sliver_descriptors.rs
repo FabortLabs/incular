@@ -213,7 +213,10 @@ impl SliverList {
     where
         W: ScrollItemBuilderResult + 'static,
     {
-        Self::from_lazy_builder(None, LazyBoxBuilder::from_items(builder).recover_child_errors(false))
+        Self::from_lazy_builder(
+            None,
+            LazyBoxBuilder::from_items(builder).recover_child_errors(false),
+        )
     }
 
     fn from_lazy_builder(item_count: Option<usize>, builder: LazyBoxBuilder) -> Self {
@@ -244,14 +247,18 @@ impl SliverList {
             if slot.is_multiple_of(2) {
                 item_builder(index).into()
             } else {
-                separator_builder(index).into().without_sliver_collection_index()
+                separator_builder(index)
+                    .into()
+                    .without_sliver_collection_index()
             }
         });
         Self {
             separated: true,
             ..Self::from_lazy_builder(
                 Some(super::scroll_views::separated_slot_count(item_count)),
-                LazyBoxBuilder::Required(super::scroll_views::automatic_keep_alive_builder(builder, true)),
+                LazyBoxBuilder::Required(super::scroll_views::automatic_keep_alive_builder(
+                    builder, true,
+                )),
             )
         }
     }
@@ -302,7 +309,9 @@ impl SliverList {
     /// Flutter's `SliverList.list`: uses the standard static child delegate.
     #[must_use]
     pub fn list(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
-        Self::delegate(SliverChildListDelegate::new(children.into_iter().map(Into::into)))
+        Self::delegate(SliverChildListDelegate::new(
+            children.into_iter().map(Into::into),
+        ))
     }
 
     /// Flutter's `SliverList(delegate:)`.
@@ -343,7 +352,12 @@ impl Sliver for SliverList {
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
         let index = self.item_count.map_or_else(
-            || MeasuredExtentIndex::new_sparse(SliverChildId::MAX_LAZY_SLOTS, DEFAULT_LAZY_ITEM_EXTENT),
+            || {
+                MeasuredExtentIndex::new_sparse(
+                    SliverChildId::MAX_LAZY_SLOTS,
+                    DEFAULT_LAZY_ITEM_EXTENT,
+                )
+            },
             |count| MeasuredExtentIndex::new(count, DEFAULT_LAZY_ITEM_EXTENT),
         );
         let mut sliver = VariableExtentRenderSliver::from_builder(index, self.builder.clone());
@@ -578,21 +592,18 @@ impl Sliver for SliverPadding {
         );
         match self.padding {
             crate::EdgeInsetsGeometry::Physical(padding) => Padding::new(padding, child).into(),
-            padding => {
-                crate::Builder::new(move |context| {
-                    Padding::new(
-                        padding
-                            .resolve(context.text_direction().expect("validated Directionality")),
-                        child.clone(),
-                    )
-                    .into()
-                })
-                .require_directionality(&crate::tree::DirectionRequirement {
-                    widget: "SliverPadding",
-                    reason: "resolving directional padding",
-                })
+            padding => crate::Builder::new(move |context| {
+                Padding::new(
+                    padding.resolve(context.text_direction().expect("validated Directionality")),
+                    child.clone(),
+                )
                 .into()
-            }
+            })
+            .require_directionality(&crate::tree::DirectionRequirement {
+                widget: "SliverPadding",
+                reason: "resolving directional padding",
+            })
+            .into(),
         }
     }
 
@@ -888,7 +899,6 @@ impl CustomScrollView {
         self
     }
 
-
     /// Sets the total indexed child count reported to assistive technology.
     #[must_use]
     pub fn semantic_child_count(mut self, count: usize) -> Self {
@@ -934,7 +944,6 @@ impl CustomScrollView {
         self.increment_calculator = Some(ScrollIncrementCalculator::new(calculator));
         self
     }
-
 
     /// Sets how the viewport clips its content (Flutter `clipBehavior`).
     /// `Clip::None` paints children that extend past the viewport.
@@ -1062,7 +1071,9 @@ impl CustomScrollView {
 impl From<CustomScrollView> for Widget {
     fn from(value: CustomScrollView) -> Self {
         let policy = value.keyboard_dismiss_behavior;
-        value.into_viewport(true).with_sliver_keyboard_dismissal(policy)
+        value
+            .into_viewport(true)
+            .with_sliver_keyboard_dismissal(policy)
     }
 }
 
@@ -1082,7 +1093,9 @@ impl CustomScrollView {
             PrimaryScrollSelection::Local
         };
         let controller = super::scroll_views::scroll_view_controller(
-            &mut self.controller, self.primary, self.scroll_direction,
+            &mut self.controller,
+            self.primary,
+            self.scroll_direction,
         );
         let key = self.page_storage_key.take();
         let restoration_id = self.restoration_id.take();
@@ -1138,11 +1151,18 @@ fn custom_scroll_view_widget(
                 .map(|sliver| sliver.create_render_sliver(controller, axis, reverse))
                 .collect();
             let keys = if slivers.iter().any(|sliver| sliver.sliver_key().is_some()) {
-                slivers.iter().map(|sliver| sliver.sliver_key().cloned()).collect()
+                slivers
+                    .iter()
+                    .map(|sliver| sliver.sliver_key().cloned())
+                    .collect()
             } else {
                 Box::default()
             };
-            Rc::new(SequenceViewportDelegate::centered(render_slivers, center, keys))
+            Rc::new(SequenceViewportDelegate::centered(
+                render_slivers,
+                center,
+                keys,
+            ))
         };
     let slivers: Rc<[Box<dyn Sliver>]> = Rc::from(value.slivers);
     let delegate = make_delegate(&slivers, &controller, reverse);
@@ -1281,7 +1301,6 @@ impl Scrollable {
         self.increment_calculator = Some(ScrollIncrementCalculator::new(calculator));
         self
     }
-
 }
 
 impl From<Scrollable> for Widget {
@@ -1310,12 +1329,19 @@ impl From<Scrollable> for Widget {
                 _ => {}
             }
             let viewport = match increment_calculator.clone() {
-                Some(calculator) if matches!(
-                    viewport.kind(),
-                    WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }
-                ) => viewport.with_scroll_increment_calculator(Some(calculator)),
+                Some(calculator)
+                    if matches!(
+                        viewport.kind(),
+                        WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }
+                    ) =>
+                {
+                    viewport.with_scroll_increment_calculator(Some(calculator))
+                }
                 Some(calculator) => Widget::environment_scope(
-                    ScopedScrollIncrement { controller: controller.clone(), calculator },
+                    ScopedScrollIncrement {
+                        controller: controller.clone(),
+                        calculator,
+                    },
                     viewport,
                 ),
                 None => viewport,
@@ -1437,7 +1463,6 @@ impl NestedScrollView {
         self.clip_behavior = behavior;
         self
     }
-
 }
 
 impl From<NestedScrollView> for Widget {
@@ -1484,7 +1509,12 @@ impl From<NestedScrollView> for Widget {
                     inner.has_clients() && inner.offset() > inner.min_offset()
                 });
                 if inner_scrolled.replace(next) != next {
-                    revision.set(revision.get().checked_add(1).expect("nested header revision exhausted"));
+                    revision.set(
+                        revision
+                            .get()
+                            .checked_add(1)
+                            .expect("nested header revision exhausted"),
+                    );
                 }
                 false
             })
@@ -1569,7 +1599,9 @@ impl Viewport {
     pub fn exclude_from_scrolling_tag() -> &'static incular_semantics::SemanticsTag {
         static TAG: std::sync::OnceLock<incular_semantics::SemanticsTag> =
             std::sync::OnceLock::new();
-        TAG.get_or_init(|| incular_semantics::SemanticsTag::new("RenderViewport.excludeFromScrolling"))
+        TAG.get_or_init(|| {
+            incular_semantics::SemanticsTag::new("RenderViewport.excludeFromScrolling")
+        })
     }
 
     #[must_use]
@@ -1577,7 +1609,9 @@ impl Viewport {
         Self {
             slivers: slivers.into_iter().collect(),
             controller: None,
-            scroll_cache_extent: ScrollCacheExtent::pixels(WidgetDefaults::DEFAULT.sliver_cache_extent),
+            scroll_cache_extent: ScrollCacheExtent::pixels(
+                WidgetDefaults::DEFAULT.sliver_cache_extent,
+            ),
             axis_direction: WidgetDefaults::DEFAULT.scroll_direction,
             cross_axis_direction: None,
             reverse: false,
@@ -1889,11 +1923,11 @@ pub struct SliverFixedExtentList {
 impl SliverFixedExtentList {
     /// Flutter's `SliverFixedExtentList.list`: supplied children share an extent.
     #[must_use]
-    pub fn list(
-        item_extent: f32,
-        children: impl IntoIterator<Item = impl Into<Widget>>,
-    ) -> Self {
-        Self::delegate(item_extent, SliverChildListDelegate::new(children.into_iter().map(Into::into)))
+    pub fn list(item_extent: f32, children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
+        Self::delegate(
+            item_extent,
+            SliverChildListDelegate::new(children.into_iter().map(Into::into)),
+        )
     }
 
     /// A fixed list whose child builder and wrapping policies are delegated.
@@ -1994,7 +2028,6 @@ impl SliverFixedExtentList {
     pub fn extent_metrics(&self) -> FixedExtentSliverMetrics {
         FixedExtentSliverMetrics::new(self.item_count, f64::from(self.item_extent))
     }
-
 }
 
 impl Sliver for SliverFixedExtentList {
@@ -2102,7 +2135,9 @@ impl Sliver for SliverWithLayoutExtents {
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
         Box::new(super::layout::LayoutExtentRenderSliver::new(
-            self.item_count, self.extents.clone(), self.builder.clone(),
+            self.item_count,
+            self.extents.clone(),
+            self.builder.clone(),
         ))
     }
 }
@@ -2191,12 +2226,18 @@ impl SliverPrototypeExtentList {
         prototype_item: impl Into<Widget>,
         children: impl IntoIterator<Item = impl Into<Widget>>,
     ) -> Self {
-        Self::delegate(prototype_item, SliverChildListDelegate::new(children.into_iter().map(Into::into)))
+        Self::delegate(
+            prototype_item,
+            SliverChildListDelegate::new(children.into_iter().map(Into::into)),
+        )
     }
 
     /// Delegates child creation, retention and wrapping.
     #[must_use]
-    pub fn delegate(prototype_item: impl Into<Widget>, delegate: impl SliverChildDelegate + 'static) -> Self {
+    pub fn delegate(
+        prototype_item: impl Into<Widget>,
+        delegate: impl SliverChildDelegate + 'static,
+    ) -> Self {
         let delegate: Rc<dyn SliverChildDelegate> = Rc::new(delegate);
         let find_child_index = delegate.can_find_index_by_key().then(|| {
             let include_active = !delegate.has_explicit_children();
@@ -2374,7 +2415,8 @@ impl SliverFillViewport {
             Rc::new(move |key: &WidgetKey| delegate.find_index_by_key(key)) as FindChildIndex
         });
         let (count, builder) = lazy_delegate_builder(delegate);
-        let mut sliver = Self::from_builder(count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS), builder);
+        let mut sliver =
+            Self::from_builder(count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS), builder);
         sliver.item_count = count;
         sliver.find_child_index = find_child_index;
         sliver
@@ -2503,7 +2545,8 @@ impl Sliver for SliverFillViewport {
         let item_count = self.materialization_limit();
         Box::new(ViewportExtentRenderSliver {
             item_count,
-            open_end_lower_bound: (self.builder.is_some() && self.item_count.is_none()).then_some(0),
+            open_end_lower_bound: (self.builder.is_some() && self.item_count.is_none())
+                .then_some(0),
             children: (!self.children.is_empty()).then(|| Rc::clone(&self.children)),
             builder: self.builder.clone(),
             find_child_index: self.find_child_index.clone(),
@@ -2856,7 +2899,10 @@ impl RenderSliver for CrossAxisGroupRenderSliver {
                 ..constraints
             });
             let reported = sliver.reported_cross_axis_extent();
-            debug_assert!(reported.is_some(), "a zero-flex sliver must report its cross extent");
+            debug_assert!(
+                reported.is_some(),
+                "a zero-flex sliver must report its cross extent"
+            );
             let extent = reported.unwrap_or(remaining).clamp(0., remaining);
             remaining -= extent;
             fixed.push((layout, extent));
@@ -3039,7 +3085,12 @@ impl Sliver for SliverConstrainedCrossAxis {
         self.build_with_config(controller, Axis::Vertical, false)
     }
 
-    fn build_with_config(&self, controller: &ScrollController, axis: Axis, reverse: bool) -> Widget {
+    fn build_with_config(
+        &self,
+        controller: &ScrollController,
+        axis: Axis,
+        reverse: bool,
+    ) -> Widget {
         let bounds = if axis.is_vertical() {
             Size::new(self.max_extent, f32::INFINITY)
         } else {
@@ -3048,7 +3099,8 @@ impl Sliver for SliverConstrainedCrossAxis {
         crate::layout::ConstrainedBox::new(
             Constraints::loose(bounds),
             self.sliver.build_with_config(controller, axis, reverse),
-        ).into()
+        )
+        .into()
     }
 
     fn cross_axis_flex(&self) -> Option<usize> {
@@ -3062,7 +3114,8 @@ impl Sliver for SliverConstrainedCrossAxis {
         reverse: bool,
     ) -> Box<dyn RenderSliver> {
         Box::new(super::layout::ConstrainedCrossAxisRenderSliver::new(
-            self.sliver.create_render_sliver(controller, axis, reverse), self.max_extent,
+            self.sliver.create_render_sliver(controller, axis, reverse),
+            self.max_extent,
         ))
     }
 }
@@ -3145,8 +3198,11 @@ impl DecoratedSliver {
         let decoration = self.decoration.clone();
         Rc::new(move |child| {
             Widget::decorated(
-                None, decoration.background.clone(), decoration.border,
-                decoration.border_radius, child,
+                None,
+                decoration.background.clone(),
+                decoration.border,
+                decoration.border_radius,
+                child,
             )
         })
     }
@@ -3157,9 +3213,9 @@ impl Sliver for DecoratedSliver {
         let child = self.sliver.build(controller);
         let decorate = self.decorator();
         if self.box_decoration.is_none() && self.position == crate::DecorationPosition::Foreground {
-            let decoration = crate::IgnorePointer::new(crate::ExcludeSemantics::new(
-                decorate(crate::SizedBox::shrink().into()),
-            ));
+            let decoration = crate::IgnorePointer::new(crate::ExcludeSemantics::new(decorate(
+                crate::SizedBox::shrink().into(),
+            )));
             crate::Stack::new([child, crate::Positioned::fill(decoration).into()]).into()
         } else {
             decorate(child)
@@ -3174,7 +3230,10 @@ impl Sliver for DecoratedSliver {
     ) -> Box<dyn RenderSliver> {
         let inner = self.sliver.create_render_sliver(controller, axis, reverse);
         Box::new(super::sliver_decoration::DecoratedRenderSliver::new(
-            inner, self.decorator(), self.position, self.painter_factory.clone(),
+            inner,
+            self.decorator(),
+            self.position,
+            self.painter_factory.clone(),
         ))
     }
 }
@@ -3421,7 +3480,8 @@ impl Sliver for SliverSafeArea {
                     if edges.bottom { data.bottom } else { 0. },
                 );
                 Padding::new(padding, child.clone()).into()
-            }).into();
+            })
+            .into();
         }
         crate::SafeArea::new(child)
             .sides(
@@ -4265,9 +4325,9 @@ impl Sliver for SliverResizingHeader {
             self.scroll_behavior,
             SliverHeaderScrollBehavior::Floating | SliverHeaderScrollBehavior::FloatingPinned
         );
-        let reveal_configuration = self.show_on_screen_configuration.filter(|_| {
-            floating || self.scroll_behavior == SliverHeaderScrollBehavior::Pinned
-        });
+        let reveal_configuration = self
+            .show_on_screen_configuration
+            .filter(|_| floating || self.scroll_behavior == SliverHeaderScrollBehavior::Pinned);
         let (snap_activity, snap_subscription) = snap_activity_subscription(
             controller,
             floating && (self.snap || reveal_configuration.is_some()),
@@ -4279,7 +4339,10 @@ impl Sliver for SliverResizingHeader {
             min_extent: self.min_extent(),
             max_extent: self.max_extent(),
             prototypes: self.extent_prototypes.as_ref().map(|(min, max)| {
-                Box::new(super::layout::ResizingHeaderPrototypes::new(min.clone(), max.clone()))
+                Box::new(super::layout::ResizingHeaderPrototypes::new(
+                    min.clone(),
+                    max.clone(),
+                ))
             }),
             scroll_behavior: self.scroll_behavior,
             overscroll_behavior: self.overscroll_behavior,

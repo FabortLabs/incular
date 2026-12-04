@@ -39,7 +39,12 @@ fn flutter350_service_evict_drops_parsed_data_without_loading_the_asset() {
             })
             .unwrap()
     };
-    let counts = || (loads.load(Ordering::Relaxed), parses.load(Ordering::Relaxed));
+    let counts = || {
+        (
+            loads.load(Ordering::Relaxed),
+            parses.load(Ordering::Relaxed),
+        )
+    };
     assert!(load(true));
     assert_eq!(counts(), (1, 1));
     assert!(load(false), "cache returns the original parsed result");

@@ -468,14 +468,20 @@ impl FlutterTextInputControls {
         id: TextInputClientId,
         rects: &[FlutterSelectionRect],
     ) -> Result<bool, FlutterTextInputControlsError> {
-        let Some(attachment) = self.attached.as_ref().filter(|attachment| attachment.id == id)
+        let Some(attachment) = self
+            .attached
+            .as_ref()
+            .filter(|attachment| attachment.id == id)
         else {
             return Ok(false);
         };
         if attachment.geometry.selection.as_deref() == Some(rects) {
             return Ok(false);
         }
-        self.update(id, FlutterTextInputControlUpdate::SelectionRects(rects.to_vec()))
+        self.update(
+            id,
+            FlutterTextInputControlUpdate::SelectionRects(rects.to_vec()),
+        )
     }
 
     /// Runs a scoped batch on this attachment. A batch suppresses ordinary
@@ -493,11 +499,24 @@ impl FlutterTextInputControls {
         id: TextInputClientId,
         edit: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let _batch = self.attached.as_mut().filter(|attached| attached.id == id).map(|attachment| {
-            let depth = Rc::clone(attachment.editing_batch_depth.get_or_insert_with(Rc::default));
-            depth.set(depth.get().checked_add(1).expect("text editing batch depth exhausted"));
-            EditingBatch(depth)
-        });
+        let _batch = self
+            .attached
+            .as_mut()
+            .filter(|attached| attached.id == id)
+            .map(|attachment| {
+                let depth = Rc::clone(
+                    attachment
+                        .editing_batch_depth
+                        .get_or_insert_with(Rc::default),
+                );
+                depth.set(
+                    depth
+                        .get()
+                        .checked_add(1)
+                        .expect("text editing batch depth exhausted"),
+                );
+                EditingBatch(depth)
+            });
         edit(self)
     }
 
@@ -505,7 +524,10 @@ impl FlutterTextInputControls {
     pub fn is_editing_batched(&self, id: TextInputClientId) -> bool {
         self.attached.as_ref().is_some_and(|attachment| {
             attachment.id == id
-                && attachment.editing_batch_depth.as_ref().is_some_and(|depth| depth.get() != 0)
+                && attachment
+                    .editing_batch_depth
+                    .as_ref()
+                    .is_some_and(|depth| depth.get() != 0)
         })
     }
 

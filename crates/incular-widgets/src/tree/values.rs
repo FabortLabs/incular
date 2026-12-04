@@ -42,9 +42,13 @@ impl ElementAddress {
 /// Why a retained element does not currently expose a render object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ElementRenderLookupError {
-    #[error("Cannot get render object of inactive element {element:?}; it is awaiting reattachment.")]
+    #[error(
+        "Cannot get render object of inactive element {element:?}; it is awaiting reattachment."
+    )]
     AwaitingReattachment { element: ElementId },
-    #[error("Cannot get render object of inactive element {element:?}; it was unmounted. Check the mounted state before using an element retained across an asynchronous callback.")]
+    #[error(
+        "Cannot get render object of inactive element {element:?}; it was unmounted. Check the mounted state before using an element retained across an asynchronous callback."
+    )]
     Unmounted { element: ElementId },
 }
 

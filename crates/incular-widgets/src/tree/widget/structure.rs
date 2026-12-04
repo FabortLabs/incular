@@ -32,7 +32,11 @@ impl std::fmt::Debug for WidgetKind {
                 .field("size", size)
                 .field("command_count", &display_list.len())
                 .finish(),
-            Self::Colored { color, is_anti_alias, .. } => f
+            Self::Colored {
+                color,
+                is_anti_alias,
+                ..
+            } => f
                 .debug_struct("ColoredBox")
                 .field("color", color)
                 .field("is_anti_alias", is_anti_alias)
@@ -112,7 +116,10 @@ impl std::fmt::Debug for WidgetKind {
                 .field("hyphens", hyphens)
                 .field("text_scaler", text_scaler)
                 .field("spans", &spans.as_ref().map(|runs| runs.len()))
-                .field("pointer_spans", &pointer_spans.as_ref().map(|spans| spans.ranges.len()))
+                .field(
+                    "pointer_spans",
+                    &pointer_spans.as_ref().map(|spans| spans.ranges.len()),
+                )
                 .field(
                     "inline",
                     &inline.as_ref().map(|inline| inline.0.placeholders.len()),
@@ -161,7 +168,11 @@ impl std::fmt::Debug for WidgetKind {
                 .field("padding", padding)
                 .field("child", child)
                 .finish(),
-            Self::Constrained { constraints, fill_axes, child } => f
+            Self::Constrained {
+                constraints,
+                fill_axes,
+                child,
+            } => f
                 .debug_struct("ConstrainedBox")
                 .field("constraints", constraints)
                 .field("fill_axes", fill_axes)
@@ -223,7 +234,11 @@ impl std::fmt::Debug for WidgetKind {
                 clip_behavior,
                 child,
             } => f
-                .debug_struct(if transform.is_some() { "ConstraintsTransformBox" } else { "UnconstrainedBox" })
+                .debug_struct(if transform.is_some() {
+                    "ConstraintsTransformBox"
+                } else {
+                    "UnconstrainedBox"
+                })
                 .field("clip_behavior", clip_behavior)
                 .field("constrained_axis", constrained_axis)
                 .field("alignment", alignment)
@@ -890,7 +905,10 @@ impl PartialEq for TextFieldSpec {
             && same_rc(&self.on_submit, &other.on_submit)
             && same_rc(&self.on_tap_outside, &other.on_tap_outside)
             && same_rc(&self.on_tap_up_outside, &other.on_tap_up_outside)
-            && same_rc(&self.on_selection_handle_tapped, &other.on_selection_handle_tapped)
+            && same_rc(
+                &self.on_selection_handle_tapped,
+                &other.on_selection_handle_tapped,
+            )
             && same_rc(&self.on_app_private_command, &other.on_app_private_command)
             && self.content_insertion == other.content_insertion
             && same_rc(&self.edit_transform, &other.edit_transform)
@@ -1000,7 +1018,13 @@ impl PartialEq for WidgetKind {
                     focus_node: h,
                     selection_handles: j,
                 },
-            ) => a == c && b == d && g == h && crate::util::same_rc(e, f) && crate::util::same_rc(i, j),
+            ) => {
+                a == c
+                    && b == d
+                    && g == h
+                    && crate::util::same_rc(e, f)
+                    && crate::util::same_rc(i, j)
+            }
             (
                 Self::SelectionContainer {
                     delegate: a,
@@ -1269,10 +1293,15 @@ impl PartialEq for WidgetKind {
                     hit_decoration: target_hit,
                 },
             ) => {
-                a == f && b == g && c == h && d == i && e == j
+                a == f
+                    && b == g
+                    && c == h
+                    && d == i
+                    && e == j
                     && source_directional_radius == target_directional_radius
                     && source_painter == target_painter
-                    && source_position == target_position && source_hit == target_hit
+                    && source_position == target_position
+                    && source_hit == target_hit
             }
             (
                 Self::Banner {
@@ -1435,9 +1464,11 @@ impl PartialEq for WidgetKind {
                     child: d,
                 },
             ) => {
-                a == c && std::mem::discriminant(a) == std::mem::discriminant(c)
-                    && a_border == c_border && b == d
-            },
+                a == c
+                    && std::mem::discriminant(a) == std::mem::discriminant(c)
+                    && a_border == c_border
+                    && b == d
+            }
             (
                 Self::Fractional {
                     width_factor: a,
@@ -1696,7 +1727,17 @@ impl PartialEq for WidgetKind {
                     filter_quality: r,
                     child: j,
                 },
-            ) => a == f && source_a == source_b && b == g && aa == af && c == h && d == i && k == l && q == r && e == j,
+            ) => {
+                a == f
+                    && source_a == source_b
+                    && b == g
+                    && aa == af
+                    && c == h
+                    && d == i
+                    && k == l
+                    && q == r
+                    && e == j
+            }
             (
                 Self::CustomLayout {
                     delegate: a,
@@ -1822,7 +1863,11 @@ impl PartialEq for WidgetKind {
                     && d == h
             }
             (
-                Self::ViewportStretch { axis, strength, child },
+                Self::ViewportStretch {
+                    axis,
+                    strength,
+                    child,
+                },
                 Self::ViewportStretch {
                     axis: next_axis,
                     strength: next_strength,
@@ -2180,7 +2225,13 @@ impl PartialEq for WidgetKind {
                     inherited_ticker: ticker_b,
                     child: d,
                 },
-            ) => a == c && b == d && policy_a == policy_b && report_a == report_b && ticker_a == ticker_b,
+            ) => {
+                a == c
+                    && b == d
+                    && policy_a == policy_b
+                    && report_a == report_b
+                    && ticker_a == ticker_b
+            }
             (
                 Self::AspectRatio { ratio: a, child: b },
                 Self::AspectRatio { ratio: c, child: d },
@@ -2614,7 +2665,9 @@ impl<'a> Iterator for WidgetChildrenIter<'a> {
         let len = match self {
             Self::None => 0,
             Self::One(child) => usize::from(child.is_some()),
-            Self::Pair(first, second) => usize::from(first.is_some()) + usize::from(second.is_some()),
+            Self::Pair(first, second) => {
+                usize::from(first.is_some()) + usize::from(second.is_some())
+            }
             Self::Many(children) => children.len(),
             Self::ManyWithTail(children, tail) => children.len() + usize::from(tail.is_some()),
         };
@@ -2647,7 +2700,9 @@ impl<'a> IntoIterator for WidgetChildren<'a> {
             Self::Single(child) => WidgetChildrenIter::One(Some(child)),
             Self::Pair(first, second) => WidgetChildrenIter::Pair(Some(first), Some(second)),
             Self::Many(children) => WidgetChildrenIter::Many(children.iter()),
-            Self::ManyWithTail(children, tail) => WidgetChildrenIter::ManyWithTail(children.iter(), Some(tail)),
+            Self::ManyWithTail(children, tail) => {
+                WidgetChildrenIter::ManyWithTail(children.iter(), Some(tail))
+            }
         }
     }
 }
@@ -2676,13 +2731,15 @@ impl WidgetKind {
                 Optional,
                 WidgetChildren::Optional(child.as_ref()),
             ),
-            WidgetKind::Decorated { child, paint_child, .. } => {
+            WidgetKind::Decorated {
+                child, paint_child, ..
+            } => {
                 let children = match (child.as_ref(), paint_child.as_ref()) {
                     (Some(child), Some(painter)) => WidgetChildren::Pair(child, painter),
                     (child, painter) => WidgetChildren::Optional(child.or(painter)),
                 };
                 (WidgetType::Decorated, Visual, children.shape(), children)
-            },
+            }
             WidgetKind::Banner { child, .. } => (
                 WidgetType::Banner,
                 Visual,
@@ -2734,15 +2791,23 @@ impl WidgetKind {
                 WidgetChildren::Single(child),
             ),
             WidgetKind::Image { .. } => (WidgetType::Image, Visual, None, NoChildren),
-            WidgetKind::TextField(spec) => {
-                match (&spec.inline, &spec.mounted_overlays) {
-                    (Some(inline), Some(overlays)) => (WidgetType::TextField, Visual, Many,
-                        WidgetChildren::ManyWithTail(&inline.1, &overlays.child)),
-                    (Some(inline), Option::None) => (WidgetType::TextField, Visual, Many, ManyChildren(&inline.1)),
-                    (Option::None, Some(overlays)) => (WidgetType::TextField, Visual, Single,
-                        WidgetChildren::Single(&overlays.child)),
-                    (Option::None, Option::None) => (WidgetType::TextField, Visual, None, NoChildren),
+            WidgetKind::TextField(spec) => match (&spec.inline, &spec.mounted_overlays) {
+                (Some(inline), Some(overlays)) => (
+                    WidgetType::TextField,
+                    Visual,
+                    Many,
+                    WidgetChildren::ManyWithTail(&inline.1, &overlays.child),
+                ),
+                (Some(inline), Option::None) => {
+                    (WidgetType::TextField, Visual, Many, ManyChildren(&inline.1))
                 }
+                (Option::None, Some(overlays)) => (
+                    WidgetType::TextField,
+                    Visual,
+                    Single,
+                    WidgetChildren::Single(&overlays.child),
+                ),
+                (Option::None, Option::None) => (WidgetType::TextField, Visual, None, NoChildren),
             },
 
             WidgetKind::Padding { child, .. } => (
@@ -2802,9 +2867,21 @@ impl WidgetKind {
                     (
                         ChildLayoutMode::IntrinsicWidth { .. } | ChildLayoutMode::IntrinsicHeight,
                         child,
-                    ) => (widget_type, Layout, Optional, WidgetChildren::Optional(child)),
-                    (_, Some(child)) => (widget_type, Layout, Single, WidgetChildren::Single(child)),
-                    (_, child) => (widget_type, Layout, Optional, WidgetChildren::Optional(child)),
+                    ) => (
+                        widget_type,
+                        Layout,
+                        Optional,
+                        WidgetChildren::Optional(child),
+                    ),
+                    (_, Some(child)) => {
+                        (widget_type, Layout, Single, WidgetChildren::Single(child))
+                    }
+                    (_, child) => (
+                        widget_type,
+                        Layout,
+                        Optional,
+                        WidgetChildren::Optional(child),
+                    ),
                 }
             }
             WidgetKind::Fractional { child, .. } => (
@@ -2965,9 +3042,10 @@ impl WidgetKind {
                     slot.is_state::<crate::stateful_builder::StatefulBuilderState>()
                 }) {
                     WidgetType::StatefulBuilder
-                } else if retained.as_ref().is_some_and(|slot| {
-                    slot.is_state::<crate::app_shell::MountedTitle>()
-                }) {
+                } else if retained
+                    .as_ref()
+                    .is_some_and(|slot| slot.is_state::<crate::app_shell::MountedTitle>())
+                {
                     WidgetType::Title
                 } else {
                     WidgetType::LayoutBuilder

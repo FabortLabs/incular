@@ -940,7 +940,15 @@ fn decoded_pixels_live_until_the_last_cache_listener_or_image_info_owner_release
         } else {
             [3, 2, 1, 1]
         };
-        assert_eq!([before_removal, before_eviction, after_eviction, final_consumer], counts);
+        assert_eq!(
+            [
+                before_removal,
+                before_eviction,
+                after_eviction,
+                final_consumer
+            ],
+            counts
+        );
         drop(frame);
         assert!(
             weak.is_dropped(),

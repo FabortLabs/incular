@@ -35,10 +35,10 @@ pub use animated::{
     AnimatedList, AnimatedListController, AnimatedRemovedItemBuilder, SliverAnimatedGrid,
     SliverAnimatedGridController,
 };
-pub(crate) use keep_alive::{AutomaticKeepAliveQueue, ImplicitAutomaticKeepAlive};
 pub use keep_alive::{
     AutomaticKeepAlive, KeepAlive, KeepAliveHandle, KeepAliveNotification, KeepAliveRegistry,
 };
+pub(crate) use keep_alive::{AutomaticKeepAliveQueue, ImplicitAutomaticKeepAlive};
 pub use keep_alive_client::{AutomaticKeepAliveClient, AutomaticKeepAliveClientController};
 pub use tree_sliver::{
     TreeRowAnimation, TreeSliver, TreeSliverController, TreeSliverIndentation, TreeSliverNode,

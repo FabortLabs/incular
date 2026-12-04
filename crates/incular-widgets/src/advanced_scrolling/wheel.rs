@@ -126,11 +126,20 @@ impl WheelSelectionReporter {
         };
         let signed = viewport.signed_builder.is_some();
         let (count, callback) = if signed {
-            (None, viewport.signed_selection_callback.clone()
-                .map(|callback| WheelSelectionCallback::Signed(callback, viewport.signed_loop_count)))
+            (
+                None,
+                viewport.signed_selection_callback.clone().map(|callback| {
+                    WheelSelectionCallback::Signed(callback, viewport.signed_loop_count)
+                }),
+            )
         } else {
-            (viewport.resolved_child_count(), viewport.on_selected_item_changed.clone()
-                .map(WheelSelectionCallback::Unsigned))
+            (
+                viewport.resolved_child_count(),
+                viewport
+                    .on_selected_item_changed
+                    .clone()
+                    .map(WheelSelectionCallback::Unsigned),
+            )
         };
         let item_extent = viewport.item_extent;
         if self.binding.as_ref().is_some_and(|binding| {
@@ -138,7 +147,9 @@ impl WheelSelectionReporter {
                 && binding.trigger == trigger
                 && binding.count == count
                 && binding.item_extent == item_extent
-                && callback.as_ref().is_some_and(|callback| binding.callback.same(callback))
+                && callback
+                    .as_ref()
+                    .is_some_and(|callback| binding.callback.same(callback))
         }) {
             return;
         }
@@ -152,7 +163,9 @@ impl WheelSelectionReporter {
                 viewport.controller.fixed_initial_item().unwrap_or(0) as i128
             });
         }
-        let Some(callback) = callback else { return; };
+        let Some(callback) = callback else {
+            return;
+        };
         let last_reported = Rc::new(Cell::new(self.last_reported));
         let subscription = viewport.controller.add_viewport_notification_listener({
             let last_reported = last_reported.clone();
@@ -163,10 +176,15 @@ impl WheelSelectionReporter {
                 }
                 let metrics = notification.metrics;
                 let index = if signed {
-                    let pixels = metrics.pixels.clamp(metrics.min_scroll_extent, metrics.max_scroll_extent);
-                    Some(i128::from((f64::from(pixels) / f64::from(item_extent)).round() as i64))
+                    let pixels = metrics
+                        .pixels
+                        .clamp(metrics.min_scroll_extent, metrics.max_scroll_extent);
+                    Some(i128::from(
+                        (f64::from(pixels) / f64::from(item_extent)).round() as i64,
+                    ))
                 } else {
-                    wheel_selected_index(metrics.pixels, item_extent, count).map(|index| index as i128)
+                    wheel_selected_index(metrics.pixels, item_extent, count)
+                        .map(|index| index as i128)
                 };
                 // Deduplicate by physical row, not the repeated label of a
                 // looping delegate. Jumping a full turn is a real change.
@@ -651,12 +669,17 @@ impl WheelRowGeometry {
         item_offset: f32,
         in_center: bool,
     ) -> WheelChildLayout<T, I> {
-        let top_margin = self.projection.top_scroll_margin(self.size, self.item_extent);
+        let top_margin = self
+            .projection
+            .top_scroll_margin(self.size, self.item_extent);
         let x = (self.size.width - child_size.width).max(0.) * 0.5;
         let y = item_offset - top_margin - self.scroll_offset;
-        let angle = self.projection.angle_for(y + self.item_extent * 0.5, self.size.height);
+        let angle = self
+            .projection
+            .angle_for(y + self.item_extent * 0.5, self.size.height);
         let transform = if let Some(scale) = self.magnifier.filter(|_| in_center) {
-            self.projection.transform_for(self.size, 0., true, scale, true)
+            self.projection
+                .transform_for(self.size, 0., true, scale, true)
         } else {
             // The cylinder rotates a row placed at its center plane.
             // Translating by the row's existing offset twice shifts it.
@@ -676,7 +699,11 @@ impl WheelRowGeometry {
             angle,
             transform,
             projected_rect,
-            opacity: if in_center { 1. } else { self.off_center_opacity },
+            opacity: if in_center {
+                1.
+            } else {
+                self.off_center_opacity
+            },
             visible: wheel_angle_faces_viewer(angle)
                 && (self.outside_viewport || projected_rect.intersects(viewport)),
             in_center,
@@ -818,7 +845,10 @@ impl<T: PartialEq> PartialEq for WheelViewportConfig<T> {
             && self.hit_test_behavior == other.hit_test_behavior
             && wheel_delegate_eq(&self.delegate, &other.delegate)
             && same_rc(&self.signed_builder, &other.signed_builder)
-            && same_rc(&self.signed_selection_callback, &other.signed_selection_callback)
+            && same_rc(
+                &self.signed_selection_callback,
+                &other.signed_selection_callback,
+            )
             && self.signed_loop_count == other.signed_loop_count
             && self.change_reporting_behavior == other.change_reporting_behavior
             && same_rc(
@@ -1429,11 +1459,18 @@ impl<T: Clone> WheelViewportConfig<T> {
         };
         if let Some(current) = current {
             current.update_shared(
-                &self.controller, self.item_extent, self.physics, self.projection, builder,
+                &self.controller,
+                self.item_extent,
+                self.physics,
+                self.projection,
+                builder,
             );
         } else {
             *current = Some(Box::new(super::SignedWheelViewport::with_shared(
-                self.controller.clone(), self.item_extent, self.physics, self.projection,
+                self.controller.clone(),
+                self.item_extent,
+                self.physics,
+                self.projection,
                 builder.clone(),
             )));
         }
@@ -1489,7 +1526,11 @@ impl<T> ListWheelScrollView<T> {
         item_extent: f32,
         children: impl IntoIterator<Item = T>,
     ) -> Self {
-        Self::new(controller, item_extent, WheelChildDelegate::children(children.into_iter().collect()))
+        Self::new(
+            controller,
+            item_extent,
+            WheelChildDelegate::children(children.into_iter().collect()),
+        )
     }
 
     /// Creates the wheel with an explicit child delegate.
@@ -1517,7 +1558,11 @@ impl<T> ListWheelScrollView<T> {
         builder: Rc<dyn Fn(i64) -> Option<T>>,
         selection: super::signed_wheel::SignedWheelSelection,
     ) -> Self {
-        let mut view = Self::new(controller, item_extent, WheelChildDelegate::children(Vec::new()));
+        let mut view = Self::new(
+            controller,
+            item_extent,
+            WheelChildDelegate::children(Vec::new()),
+        );
         view.viewport.physics = physics;
         view.viewport.projection = projection;
         view.viewport.signed_builder = Some(builder);

@@ -295,7 +295,10 @@ impl BackButtonDispatcher {
         is_current: impl Fn() -> bool + 'static,
         fallback: impl Fn() -> PopAttempt + 'static,
     ) -> Self {
-        Self::for_mounted_route_dispatch(is_current, move || BackHandlerResult::from_pop(fallback()))
+        Self::for_mounted_route_dispatch(
+            is_current,
+            move || BackHandlerResult::from_pop(fallback()),
+        )
     }
 
     /// Creates a mounted route scope whose navigation fallback can consume
@@ -375,7 +378,8 @@ impl BackButtonDispatcher {
     /// `BackDispatcher::dispatch_back` can be adapted here without a crate
     /// dependency cycle.
     pub fn set_fallback(&self, fallback: impl Fn() -> PopAttempt + 'static) {
-        self.state.borrow_mut().fallback = Some(Rc::new(move || BackHandlerResult::from_pop(fallback())));
+        self.state.borrow_mut().fallback =
+            Some(Rc::new(move || BackHandlerResult::from_pop(fallback())));
     }
 
     /// Removes the final navigation fallback.

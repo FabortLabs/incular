@@ -268,9 +268,11 @@ fn observers_receive_stack_and_active_route_lifecycle() {
             NavigationEvent::Popped { route, .. } => {
                 events.borrow_mut().push(format!("pop:{}", route.name));
             }
-            NavigationEvent::Removed { route, previous } => events.borrow_mut().push(
-                format!("remove:{}:{}", route.name, previous.map_or_else(String::new, |route| route.name)),
-            ),
+            NavigationEvent::Removed { route, previous } => events.borrow_mut().push(format!(
+                "remove:{}:{}",
+                route.name,
+                previous.map_or_else(String::new, |route| route.name)
+            )),
             NavigationEvent::Replaced { previous, route } => events
                 .borrow_mut()
                 .push(format!("replace:{}:{}", previous.name, route.name)),
@@ -1280,9 +1282,11 @@ fn event_log() -> (Rc<RefCell<Vec<String>>>, impl Fn(NavigationEvent) + Clone) {
             NavigationEvent::Popped { route, .. } => {
                 events.borrow_mut().push(format!("pop:{}", route.name));
             }
-            NavigationEvent::Removed { route, previous } => events.borrow_mut().push(
-                format!("remove:{}:{}", route.name, previous.map_or_else(String::new, |route| route.name)),
-            ),
+            NavigationEvent::Removed { route, previous } => events.borrow_mut().push(format!(
+                "remove:{}:{}",
+                route.name,
+                previous.map_or_else(String::new, |route| route.name)
+            )),
             NavigationEvent::Replaced { previous, route } => events
                 .borrow_mut()
                 .push(format!("replace:{}:{}", previous.name, route.name)),
@@ -1825,9 +1829,11 @@ fn commit_effects_deliver_identical_order_to_all_observers() {
             NavigationEvent::Popped { route, .. } => {
                 events.borrow_mut().push(format!("pop:{}", route.name));
             }
-            NavigationEvent::Removed { route, previous } => events.borrow_mut().push(
-                format!("remove:{}:{}", route.name, previous.map_or_else(String::new, |route| route.name)),
-            ),
+            NavigationEvent::Removed { route, previous } => events.borrow_mut().push(format!(
+                "remove:{}:{}",
+                route.name,
+                previous.map_or_else(String::new, |route| route.name)
+            )),
             NavigationEvent::Replaced { previous, route } => events
                 .borrow_mut()
                 .push(format!("replace:{}:{}", previous.name, route.name)),
@@ -2538,27 +2544,40 @@ fn a_restorable_bulk_replacement_keeps_its_recipe_and_never_mutates_on_bad_argum
     use std::cell::Cell;
 
     let registry = RouteRegistry::new();
-    let root = registry.register_restorable("/root", restorable_page).unwrap();
-    let replacement = registry.register_restorable("/replacement", restorable_page).unwrap();
+    let root = registry
+        .register_restorable("/root", restorable_page)
+        .unwrap();
+    let replacement = registry
+        .register_restorable("/replacement", restorable_page)
+        .unwrap();
     let navigator = Navigator::new();
     let first = registry
-        .navigate_restorable(&navigator, RestorableRoute::new(root, json!({"name": "root"})))
+        .navigate_restorable(
+            &navigator,
+            RestorableRoute::new(root, json!({"name": "root"})),
+        )
         .unwrap();
     let lower = navigator.push_with_result::<String>(Route::new("first outgoing", page()));
     let upper = navigator.push_with_result::<String>(Route::new("second outgoing", page()));
     let predicates = Cell::new(0);
     let invalid = RestorableRoute::new(replacement.clone(), json!({"unexpected": 1}));
-    assert!(registry.navigate_restorable_and_remove_until(&navigator, invalid, |_| {
-        predicates.set(predicates.get() + 1);
-        true
-    }).is_err());
+    assert!(
+        registry
+            .navigate_restorable_and_remove_until(&navigator, invalid, |_| {
+                predicates.set(predicates.get() + 1);
+                true
+            })
+            .is_err()
+    );
     assert_eq!(predicates.get(), 0);
     assert_eq!(navigator.current().unwrap().id, upper.id());
     assert!(!lower.is_complete() && !upper.is_complete());
 
     let recipe = RestorableRoute::new(replacement, json!({"name": "replacement"}))
         .state(json!({"draft": 42}));
-    let new = registry.navigate_restorable_and_remove_until(&navigator, recipe, |route| route.id == first).unwrap();
+    let new = registry
+        .navigate_restorable_and_remove_until(&navigator, recipe, |route| route.id == first)
+        .unwrap();
     assert_eq!(navigator.current().unwrap().id, new);
     assert!(lower.is_complete() && upper.is_complete());
     let snapshot = navigator.restoration_snapshot();
@@ -2570,10 +2589,22 @@ fn a_restorable_bulk_replacement_keeps_its_recipe_and_never_mutates_on_bad_argum
     let restored = Navigator::new();
     let wire = serde_json::to_value(snapshot).unwrap();
     let round_trip = serde_json::from_value(wire).unwrap();
-    assert_eq!(registry.restore_navigator(&restored, &round_trip).restored_routes, 2);
     assert_eq!(
-        restored.routes().into_iter().map(|route| route.name).collect::<Vec<_>>(),
+        registry
+            .restore_navigator(&restored, &round_trip)
+            .restored_routes,
+        2
+    );
+    assert_eq!(
+        restored
+            .routes()
+            .into_iter()
+            .map(|route| route.name)
+            .collect::<Vec<_>>(),
         ["root", "replacement"],
     );
-    assert_eq!(restored.current_restorable_route().unwrap().state, json!({"draft": 42}));
+    assert_eq!(
+        restored.current_restorable_route().unwrap().state,
+        json!({"draft": 42})
+    );
 }

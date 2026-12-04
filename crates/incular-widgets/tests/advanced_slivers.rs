@@ -220,7 +220,6 @@ fn keep_alive_notifications_bubble_and_release_only_their_own_retention() {
     assert!(keep_alive.request().keep_alive);
 }
 
-
 #[test]
 fn keep_alive_handles_detach_on_release_clear_and_last_registry_drop() {
     let handle = KeepAliveHandle::new();

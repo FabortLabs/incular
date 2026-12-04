@@ -79,10 +79,9 @@ impl LongPressGestureRecognizer {
     pub fn set_callbacks(&mut self, callbacks: GestureCallbacks) {
         self.callbacks = callbacks;
         if let Some(contact) = &mut self.contact {
-            contact.engine.set_callbacks(Self::long_press_callbacks(
-                &self.callbacks,
-                contact.buttons,
-            ).unwrap_or_default());
+            contact.engine.set_callbacks(
+                Self::long_press_callbacks(&self.callbacks, contact.buttons).unwrap_or_default(),
+            );
         }
     }
 
@@ -302,7 +301,9 @@ impl crate::ArenaRecognizer for LongPressGestureRecognizer {
 
     fn add_pointer(&mut self, event: RawPointerEvent) {
         if !LongPressGestureRecognizer::add_pointer(self, event) {
-            let _ = self.arena.resolve(event.pointer, GestureDisposition::Rejected);
+            let _ = self
+                .arena
+                .resolve(event.pointer, GestureDisposition::Rejected);
         }
     }
 
@@ -318,7 +319,11 @@ impl crate::ArenaRecognizer for LongPressGestureRecognizer {
         // Flutter's routed long press emits cancel when it withdraws its
         // own contact (release, motion or pointer cancellation), not when
         // a different arena member wins. That loss only stops tracking.
-        if self.contact.as_ref().is_some_and(|contact| contact.pointer == pointer) {
+        if self
+            .contact
+            .as_ref()
+            .is_some_and(|contact| contact.pointer == pointer)
+        {
             self.contact = None;
         }
     }
@@ -328,7 +333,10 @@ impl crate::ArenaRecognizer for LongPressGestureRecognizer {
     }
 
     fn deadline_for_pointer(&self, pointer: u64) -> Option<Instant> {
-        let contact = self.contact.as_ref().filter(|contact| contact.pointer == pointer)?;
+        let contact = self
+            .contact
+            .as_ref()
+            .filter(|contact| contact.pointer == pointer)?;
         if contact.routed_down
             && !contact.started
             && !matches!(contact.award, ArenaAward::Pending(Some(_)))

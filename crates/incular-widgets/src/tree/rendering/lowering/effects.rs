@@ -18,7 +18,10 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             ..
         } => RenderKind::Transform {
             transform: *transform,
-            projection: source_matrix.as_ref().filter(|matrix| crate::tree::has_planar_perspective(matrix)).cloned(),
+            projection: source_matrix
+                .as_ref()
+                .filter(|matrix| crate::tree::has_planar_perspective(matrix))
+                .cloned(),
             origin: *origin,
             alignment: *alignment,
             fraction: *fraction,
@@ -126,7 +129,10 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             controller: controller.clone(),
         },
         WidgetKind::ColorFiltered {
-            filter, controller, source_bounded, ..
+            filter,
+            controller,
+            source_bounded,
+            ..
         } => RenderKind::ColorFiltered {
             filter: filter.clone(),
             source_bounded: *source_bounded,
@@ -134,7 +140,9 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
         },
         WidgetKind::Blend { mode, .. } => RenderKind::Blend { mode: *mode },
         WidgetKind::ShaderMask {
-            shader, blend_mode, child,
+            shader,
+            blend_mode,
+            child,
         } => RenderKind::ShaderMask {
             shader: shader.clone(),
             blend_mode: *blend_mode,

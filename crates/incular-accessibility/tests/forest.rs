@@ -378,12 +378,26 @@ fn checked_publication_rejects_empty_children_and_does_not_emit_orphans() {
     semantic.update_geometry(orphan, empty, &[]);
     let mut published = Published::default();
     let issue = published.publish_visible_tree(&semantic).unwrap_err();
-    assert_eq!(issue.nodes(), &[InvisibleSemanticsNode { node: child, parent: Some(root), bounds: empty }]);
+    assert_eq!(
+        issue.nodes(),
+        &[InvisibleSemanticsNode {
+            node: child,
+            parent: Some(root),
+            bounds: empty
+        }]
+    );
     assert!(published.0.is_empty());
 
     semantic.update_geometry(child, rect(0., 0., 2., 2.), &[]);
     published.publish_visible_tree(&semantic).unwrap();
     assert_eq!(published.0.len(), 1);
     assert_eq!(published.0[0].root, Some(root));
-    assert_eq!(published.0[0].nodes.iter().map(|n| n.id).collect::<Vec<_>>(), [child, root]);
+    assert_eq!(
+        published.0[0]
+            .nodes
+            .iter()
+            .map(|n| n.id)
+            .collect::<Vec<_>>(),
+        [child, root]
+    );
 }

@@ -156,7 +156,9 @@ fn stack_accessibility_clip_tracks_layout_overflow_and_retained_clip_modes() {
                 expected_clip.then_some(Rect::from_origin_size(Offset::ZERO, size)),
                 "indexed={indexed}, {mode:?}, x={x}",
             );
-            let actual = tree.semantics().iter()
+            let actual = tree
+                .semantics()
+                .iter()
                 .find(|(_, node)| node.label.as_deref() == Some("stack child"))
                 .map(|(_, node)| node.bounds.size.width);
             assert_eq!(actual, expected_width, "indexed={indexed}, {mode:?}, x={x}");

@@ -127,7 +127,10 @@ pub trait RestorationBackend {
     /// Records a mounted namespace and optionally guards it against
     /// retirement by another mount. Value-only backends need no lease.
     #[doc(hidden)]
-    fn mount_namespace(&self, path: &[RestorationKey]) -> Option<Box<dyn RestorationNamespaceLease>> {
+    fn mount_namespace(
+        &self,
+        path: &[RestorationKey],
+    ) -> Option<Box<dyn RestorationNamespaceLease>> {
         self.remember_scope(path);
         None
     }

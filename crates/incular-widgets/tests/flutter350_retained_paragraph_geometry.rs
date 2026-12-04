@@ -236,8 +236,10 @@ fn changing_alignment_repositions_selection_and_glyphs_without_box_layout() {
     };
     let key = GlobalKey::new();
     let make = |align| {
-        Widget::from(RichText::new(TextSpan::new("A").style(style.clone().font_size(10.))).align(align))
-            .with_key(key)
+        Widget::from(
+            RichText::new(TextSpan::new("A").style(style.clone().font_size(10.))).align(align),
+        )
+        .with_key(key)
     };
     let root = Directionality::new(
         TextDirection::Ltr,
@@ -254,11 +256,18 @@ fn changing_alignment_repositions_selection_and_glyphs_without_box_layout() {
     let render = tree.render_id(field).unwrap();
     let before = tree.diagnostics().layouts;
 
-    for (align, x) in [(TextAlign::Left, 0.), (TextAlign::Right, 90.), (TextAlign::Center, 45.), (TextAlign::Left, 0.)] {
+    for (align, x) in [
+        (TextAlign::Left, 0.),
+        (TextAlign::Right, 90.),
+        (TextAlign::Center, 45.),
+        (TextAlign::Left, 0.),
+    ] {
         tree.update(field, make(align)).unwrap();
         tree.layout(limits).unwrap();
         let painted = tree.paint();
-        let bounds = tree.paragraph_selection_boxes(field, TextRange::new(0, 1)).unwrap();
+        let bounds = tree
+            .paragraph_selection_boxes(field, TextRange::new(0, 1))
+            .unwrap();
         assert_eq!(bounds.len(), 1);
         assert_eq!(edges(bounds[0].rect), [x, 0., x + 10., 10.]);
         let glyph = painted.commands().iter().find_map(|command| match command {
@@ -282,12 +291,25 @@ fn a_live_line_cap_changes_the_height_at_the_same_paragraph_width() {
     let field = tree.element_with_key(&key.into()).unwrap();
     let render = tree.render_id(field).unwrap();
     let constraints = Constraints::tight(Size::new(100., 600.));
-    for (max, height) in [(None, 130.), (Some(1), 10.), (Some(2), 20.), (Some(3), 30.), (None, 130.)] {
-        tree.update(field, Widget::from(RichText::new(span.clone()).max_lines(max)).with_key(key))
-            .unwrap();
+    for (max, height) in [
+        (None, 130.),
+        (Some(1), 10.),
+        (Some(2), 20.),
+        (Some(3), 30.),
+        (None, 130.),
+    ] {
+        tree.update(
+            field,
+            Widget::from(RichText::new(span.clone()).max_lines(max)).with_key(key),
+        )
+        .unwrap();
         tree.layout(constraints).unwrap();
         let layout = tree.text_layout(render).unwrap();
-        assert_eq!(tree.element_bounds(field).unwrap().size.height, height, "cap {max:?}");
+        assert_eq!(
+            tree.element_bounds(field).unwrap().size.height,
+            height,
+            "cap {max:?}"
+        );
         assert_eq!(layout.metrics.size.height, height);
         assert_eq!(layout.overflowed, max.is_some());
     }
@@ -307,12 +329,16 @@ fn laid_out_paragraph_maps_an_exact_glyph_boundary_to_the_next_visual_glyph() {
         let span = TextSpan::new(source).style(style.font_size(14.));
         let paragraph = Widget::from(RichText::new(span)).with_key(key);
         let mut tree = WidgetTree::with_text_engine(engine);
-        tree.mount(Directionality::new(direction, paragraph).into()).unwrap();
-        tree.layout(Constraints::loose(Size::new(800., 600.))).unwrap();
+        tree.mount(Directionality::new(direction, paragraph).into())
+            .unwrap();
+        tree.layout(Constraints::loose(Size::new(800., 600.)))
+            .unwrap();
         let field = tree.element_with_key(&key.into()).unwrap();
         let start = source.char_indices().nth(3).unwrap().0;
         let end = source.char_indices().nth(4).unwrap().0;
-        let boxes = tree.paragraph_selection_boxes(field, TextRange::new(start, end)).unwrap();
+        let boxes = tree
+            .paragraph_selection_boxes(field, TextRange::new(start, end))
+            .unwrap();
         let [rect] = boxes.as_slice() else {
             panic!("expected a single box for the boundary glyph");
         };
@@ -351,15 +377,22 @@ fn a_mounted_paragraph_defaults_to_manual_and_relayouts_only_when_hyphens_change
         (Hyphens::Manual, 4, true),
     ] {
         let old_layouts = tree.diagnostics().layouts;
-        tree.update(field, Widget::from(initial.clone().hyphens(mode)).with_key(key))
-            .unwrap();
+        tree.update(
+            field,
+            Widget::from(initial.clone().hyphens(mode)).with_key(key),
+        )
+        .unwrap();
         tree.layout(constraints).unwrap();
         assert_eq!(tree.diagnostics().layouts > old_layouts, dirty, "{mode:?}");
         let layout = tree.text_layout(render).unwrap();
         assert_eq!(layout.metrics.size.height, 20.);
         assert_eq!(layout.lines[0].width, 30.);
         assert_eq!(
-            layout.lines[0].glyphs.iter().filter(|g| g.advance > 0.).count(),
+            layout.lines[0]
+                .glyphs
+                .iter()
+                .filter(|g| g.advance > 0.)
+                .count(),
             expected_glyphs,
             "{mode:?}",
         );
@@ -367,9 +400,10 @@ fn a_mounted_paragraph_defaults_to_manual_and_relayouts_only_when_hyphens_change
         let painted = tree.paint();
         for command in painted.commands() {
             if let incular_rendering::PaintCommand::GlyphRun { run, .. } = command {
-                painted_mark |= run.glyphs.iter().any(|g| {
-                    g.cluster == 3 && g.advance > 0. && g.offset.x + run.origin.x == 30.
-                });
+                painted_mark |= run
+                    .glyphs
+                    .iter()
+                    .any(|g| g.cluster == 3 && g.advance > 0. && g.offset.x + run.origin.x == 30.);
             }
         }
         assert_eq!(painted_mark, mode == Hyphens::Manual);
@@ -401,14 +435,19 @@ fn ordinary_and_selectable_text_forward_the_discretionary_hyphen_policy() {
         let root = Directionality::new(TextDirection::Ltr, root);
         let mut tree = WidgetTree::with_text_engine(engine);
         tree.mount(root.into()).unwrap();
-        tree.layout(Constraints::loose(Size::new(90., 100.))).unwrap();
+        tree.layout(Constraints::loose(Size::new(90., 100.)))
+            .unwrap();
         let field = tree.element_with_key(&key.into()).unwrap();
         assert_eq!(tree.is_selectable_text(field), selectable);
         let layout = tree.text_layout(tree.render_id(field).unwrap()).unwrap();
         assert_eq!(layout.lines.len(), 2);
         assert_eq!(layout.lines[0].width, 20.);
         assert_eq!(
-            layout.lines[0].glyphs.iter().filter(|g| g.advance > 0.).count(),
+            layout.lines[0]
+                .glyphs
+                .iter()
+                .filter(|g| g.advance > 0.)
+                .count(),
             glyphs,
             "selectable={selectable}, hyphens={mode:?}",
         );
@@ -481,7 +520,8 @@ fn inline_selection_keeps_adjacent_placeholders_separate_with_tight_or_max_heigh
     let mut tree = WidgetTree::with_text_engine(engine);
     tree.mount(Directionality::new(TextDirection::Ltr, node).into())
         .unwrap();
-    tree.layout(Constraints::loose(Size::new(100., 100.))).unwrap();
+    tree.layout(Constraints::loose(Size::new(100., 100.)))
+        .unwrap();
     let field = tree.element_with_key(&key.into()).unwrap();
     let range = TextRange::new(0, source_end);
     for (style, text_y) in [(BoxHeightStyle::Tight, 4.), (BoxHeightStyle::Max, 0.)] {
@@ -540,10 +580,18 @@ fn tight_editable_selection_through_a_hard_break_stays_on_the_short_line_without
     assert_eq!(tree.focused_keyboard_element(), None);
     controller.set_selection(TextSelection::new(0, 4));
     tree.layout(constraints).unwrap();
-    let selection: Vec<_> = tree.paint().commands().iter().filter_map(|command| match command {
-        PaintCommand::Rect { rect, color: Color::BLACK } => Some(edges(*rect)),
-        _ => None,
-    }).collect();
+    let selection: Vec<_> = tree
+        .paint()
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Rect {
+                rect,
+                color: Color::BLACK,
+            } => Some(edges(*rect)),
+            _ => None,
+        })
+        .collect();
     assert_eq!(selection, [[0., 0., 30., 10.]]);
     assert_eq!(tree.focused_keyboard_element(), None);
     assert_eq!(tree.root(), Some(field));

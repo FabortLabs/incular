@@ -397,9 +397,9 @@ impl FadeInImage {
                 }
                 None => crate::SizedBox::new().into(),
             },
-            Source::Provider(provider) => {
-                self.provider_widget(provider, &self.placeholder_look, self.placeholder_options()).into()
-            }
+            Source::Provider(provider) => self
+                .provider_widget(provider, &self.placeholder_look, self.placeholder_options())
+                .into(),
         }
     }
 
@@ -597,7 +597,8 @@ impl From<FadeInImage> for Widget {
             // target loaded.
             Source::Provider(provider) => {
                 let fade_config = config.clone();
-                config.provider_widget(provider, &config.image_look, config.image_options())
+                config
+                    .provider_widget(provider, &config.image_look, config.image_options())
                     .frame_builder(move |_, child, frame, synchronous| {
                         fade(
                             fade_config.clone(),

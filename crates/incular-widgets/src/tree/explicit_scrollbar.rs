@@ -50,8 +50,7 @@ impl WidgetTree {
                 continue;
             };
             let movement = bar.take_unbacked_motion();
-            if !(bar.style().thumb_visibility == Some(true)
-                || bar.style().interactive && movement)
+            if !(bar.style().thumb_visibility == Some(true) || bar.style().interactive && movement)
                 || bar.controller().has_scrollbar_position()
             {
                 continue;
@@ -69,8 +68,9 @@ impl WidgetTree {
                     "The Scrollbar was not provided a ScrollController, and attempted to use ",
                     "the PrimaryScrollController, but none was found.",
                 ),
-                ScrollbarControllerSource::Explicit =>
-                    "The Scrollbar's ScrollController has no ScrollPosition attached. Use the same ScrollController for the scrollbar and its scroll view.",
+                ScrollbarControllerSource::Explicit => {
+                    "The Scrollbar's ScrollController has no ScrollPosition attached. Use the same ScrollController for the scrollbar and its scroll view."
+                }
             };
             return Err(super::TreeError::InvalidWidgetConfiguration {
                 widget: "RawScrollbar",
@@ -143,18 +143,24 @@ impl WidgetTree {
         if self.tracked.raw_scrollbars.is_empty() {
             return None;
         }
-        let hovered = self.explicit_scrollbar_on_path(point, hit, |bar, size, local| {
-            bar.over_scrollbar(size, local, PointerDeviceKind::Mouse, true).then_some(())
-        }).map(|(render, _, ())| render);
+        let hovered = self
+            .explicit_scrollbar_on_path(point, hit, |bar, size, local| {
+                bar.over_scrollbar(size, local, PointerDeviceKind::Mouse, true)
+                    .then_some(())
+            })
+            .map(|(render, _, ())| render);
         let candidate = hovered.or_else(|| {
             self.explicit_scrollbar_on_path(point, hit, |_, _, _| Some(()))
                 .map(|(render, _, ())| render)
         });
-        let dragged = if let Some(ExplicitScrollbarPress::Thumb(render)) = self.input.explicit_scrollbar_press
+        let dragged = if let Some(ExplicitScrollbarPress::Thumb(render)) =
+            self.input.explicit_scrollbar_press
             && (owns_press || candidate == Some(render))
             && let Some(node) = self.renders.get(render.0)
             && !node.parked
-            && node.raw_scrollbar_state().and_then(|state| state.scrollbar.as_ref())
+            && node
+                .raw_scrollbar_state()
+                .and_then(|state| state.scrollbar.as_ref())
                 .is_some_and(|bar| bar.captures_cursor(node.size))
         {
             Some(render)
@@ -163,7 +169,11 @@ impl WidgetTree {
         };
         let render = dragged.or(candidate)?;
         let element = self.elements.get(self.element_for_render(render)?.0)?;
-        let WidgetKind::RawScrollbar { cursor: Some(cursor), .. } = element.widget.kind() else {
+        let WidgetKind::RawScrollbar {
+            cursor: Some(cursor),
+            ..
+        } = element.widget.kind()
+        else {
             return None;
         };
         let node = self.renders.get(render.0)?;
@@ -284,7 +294,8 @@ impl WidgetTree {
                     self.input.explicit_scrollbar_press = None;
                     match press {
                         ExplicitScrollbarPress::Thumb(render) => {
-                            self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
+                            self.input.hover_hit_revision =
+                                self.input.hover_hit_revision.wrapping_add(1);
                             if let Some((scrollbar, _)) = self.explicit_scrollbar_mut(render)
                                 && let Some((activity, simulation)) =
                                     scrollbar.release_thumb_at(now, phase == PointerPhase::Cancel)
@@ -294,7 +305,9 @@ impl WidgetTree {
                                 self.input.scroll_flings.push(ScrollFlingDriver {
                                     _completion: None,
                                     geometry: None,
-                                    sample_initial_origin: controller.attached_physics().has_ballistic_factory(),
+                                    sample_initial_origin: controller
+                                        .attached_physics()
+                                        .has_ballistic_factory(),
                                     ignores_child_pointers: !controller.metrics().out_of_range(),
                                     overscroll: simulation.may_overscroll(),
                                     simulation: simulation.into(),
@@ -343,7 +356,8 @@ impl WidgetTree {
                             return false;
                         };
                         scrollbar.begin_thumb_drag_at(size, local, now);
-                        self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
+                        self.input.hover_hit_revision =
+                            self.input.hover_hit_revision.wrapping_add(1);
                         ExplicitScrollbarPress::Thumb(render)
                     }
                     RawScrollbarPart::Track => {

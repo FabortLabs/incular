@@ -158,9 +158,10 @@ impl AncestorViewport {
     /// and receives reveal requests first, independently of paint order.
     fn positions(&self) -> impl Iterator<Item = (&ScrollController, Axis, bool, ScrollPhysics)> {
         let primary = (&self.controller, self.axis, self.reverse, self.physics);
-        let cross = self.cross.as_ref().map(|(controller, axis, reverse, physics)| {
-            (controller, *axis, *reverse, *physics)
-        });
+        let cross = self
+            .cross
+            .as_ref()
+            .map(|(controller, axis, reverse, physics)| (controller, *axis, *reverse, *physics));
         if cross.is_some() && self.axis == Axis::Vertical {
             [cross, Some(primary)]
         } else {
@@ -211,12 +212,14 @@ impl WidgetTree {
                     || matches!(kind, Some(RenderKind::TwoDimensionalScrollView { .. })) =>
                 {
                     let [horizontal, vertical] = config.scroll_interactions();
-                    let ((controller, axis, reverse, physics), (other, cross_axis, cross_reverse, cross_physics)) =
-                        if config.main_axis() == Axis::Horizontal {
-                            (horizontal, vertical)
-                        } else {
-                            (vertical, horizontal)
-                        };
+                    let (
+                        (controller, axis, reverse, physics),
+                        (other, cross_axis, cross_reverse, cross_physics),
+                    ) = if config.main_axis() == Axis::Horizontal {
+                        (horizontal, vertical)
+                    } else {
+                        (vertical, horizontal)
+                    };
                     return Some(AncestorViewport {
                         element: candidate,
                         controller: controller.clone(),
@@ -278,9 +281,17 @@ impl WidgetTree {
             }
             let geometry = self.rect_in_viewport(target, handed_rect, viewport.element)?;
             let pixels = controller.offset();
-            let aligned = |alignment| offset_to_reveal(
-                geometry, size, axis, reverse, pixels, alignment, SliverRevealGeometry::default(),
-            );
+            let aligned = |alignment| {
+                offset_to_reveal(
+                    geometry,
+                    size,
+                    axis,
+                    reverse,
+                    pixels,
+                    alignment,
+                    SliverRevealGeometry::default(),
+                )
+            };
             let first = aligned(0.0);
             let last = aligned(1.0);
             if !first.is_finite() || !last.is_finite() {
@@ -507,7 +518,12 @@ impl Scrollable {
     pub fn describe_semantics_clip(tree: &WidgetTree, target: ElementId) -> Option<Rect> {
         let viewport = tree.enclosing_viewport(target, true)?;
         let render = tree.render_id(viewport.element)?;
-        let RenderKind::Scroll { controller, axis, reverse, .. } = tree.render_object_kind(render)?
+        let RenderKind::Scroll {
+            controller,
+            axis,
+            reverse,
+            ..
+        } = tree.render_object_kind(render)?
         else {
             return None;
         };
@@ -515,11 +531,21 @@ impl Scrollable {
         let minimum = controller.min_offset();
         let maximum = controller.max_offset();
         let pixels = controller.offset();
-        let leading = if *reverse { maximum - pixels } else { pixels - minimum };
+        let leading = if *reverse {
+            maximum - pixels
+        } else {
+            pixels - minimum
+        };
         let travel = maximum - minimum;
         let (origin, extent) = match axis {
-            Axis::Horizontal => (Offset::new(-leading, 0.), Size::maybe_new(size.width + travel, size.height)?),
-            Axis::Vertical => (Offset::new(0., -leading), Size::maybe_new(size.width, size.height + travel)?),
+            Axis::Horizontal => (
+                Offset::new(-leading, 0.),
+                Size::maybe_new(size.width + travel, size.height)?,
+            ),
+            Axis::Vertical => (
+                Offset::new(0., -leading),
+                Size::maybe_new(size.width, size.height + travel)?,
+            ),
         };
         Some(Rect::from_origin_size(origin, extent))
     }
@@ -585,7 +611,8 @@ impl Scrollable {
             ancestor_cursor = viewport.element;
             if viewport.cross.is_some() {
                 let before = moves.len();
-                let Some(rect) = tree.show_grid_rectangle(&viewport, object, request, &mut moves) else {
+                let Some(rect) = tree.show_grid_rectangle(&viewport, object, request, &mut moves)
+                else {
                     moves.truncate(before);
                     break;
                 };
@@ -755,8 +782,16 @@ impl Scrollable {
                 let min = controller.min_offset().min(0.0);
                 let max = controller.max_offset().max(0.0);
                 let reveal = |alignment| {
-                    offset_to_reveal(rect, viewport_size, axis, reverse, pixels, alignment, sliver)
-                        .clamp(min, max)
+                    offset_to_reveal(
+                        rect,
+                        viewport_size,
+                        axis,
+                        reverse,
+                        pixels,
+                        alignment,
+                        sliver,
+                    )
+                    .clamp(min, max)
                 };
                 // Flutter swaps the keep-visible policies for a reversed position.
                 let policy = match (reverse, options.alignment_policy) {

@@ -180,7 +180,10 @@ impl<'a> TextLineRef<'a> {
         let start = self.start();
         let end = self.caret_end();
         text.get(start..end).map_or(end, |line| {
-            start + line.trim_end_matches(crate::engine::hangs_at_flutter_line_end).len()
+            start
+                + line
+                    .trim_end_matches(crate::engine::hangs_at_flutter_line_end)
+                    .len()
         })
     }
 
@@ -244,7 +247,9 @@ impl<'a> TextLineRef<'a> {
     }
 
     /// Shaped cluster coverage in visual order; see [`TextClusterSpan`].
-    pub fn clusters(&self) -> impl ExactSizeIterator<Item = TextClusterSpan> + DoubleEndedIterator + 'a {
+    pub fn clusters(
+        &self,
+    ) -> impl ExactSizeIterator<Item = TextClusterSpan> + DoubleEndedIterator + 'a {
         let byte = self.byte as u32;
         self.line.clusters.iter().map(move |span| TextClusterSpan {
             start: span.start + byte,

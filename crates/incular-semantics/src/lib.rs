@@ -31,8 +31,8 @@ pub use child_configurations::{
     DuplicateChildSemanticsConfiguration,
 };
 pub use contrast::{
-    ContrastImage, ContrastSample, ContrastViolation, InvalidContrastImage,
-    TextContrastCandidate, TextContrastSettings, TextContrastViolation,
+    ContrastImage, ContrastSample, ContrastViolation, InvalidContrastImage, TextContrastCandidate,
+    TextContrastSettings, TextContrastViolation,
 };
 pub use custom_action::{CustomSemanticsAction, CustomSemanticsActionId};
 pub use detached::{
@@ -43,10 +43,10 @@ pub use evaluation::{AccessibilityEvaluation, AccessibilityIssue, AccessibilityV
 pub use incular_core::TextDirection;
 pub use label_builder::SemanticsLabelBuilder;
 pub use role_checks::{SemanticRoleIssue, SemanticRoleIssueKind};
-pub use visibility::{InvisibleSemanticsNode, InvisibleSemanticsNodes};
 pub use sort_key::{
     CustomSemanticsSortKey, IncompatibleSemanticsSortKeyTypes, SemanticsSortKeyRef,
 };
+pub use visibility::{InvisibleSemanticsNode, InvisibleSemanticsNodes};
 
 /// Framework-only metadata used to identify a node without changing what
 /// assistive technology says. The name is diagnostic; cloning a tag
@@ -210,7 +210,10 @@ impl SemanticActionKind {
     /// change input focus and survive a block of user actions.
     #[must_use]
     pub const fn is_accessibility_focus_notification(self) -> bool {
-        matches!(self, Self::DidGainAccessibilityFocus | Self::DidLoseAccessibilityFocus)
+        matches!(
+            self,
+            Self::DidGainAccessibilityFocus | Self::DidLoseAccessibilityFocus
+        )
     }
 
     /// Whether this action requests a physical rather than logical scroll.
@@ -325,10 +328,18 @@ pub enum SemanticAction {
     Paste,
     Expand,
     Collapse,
-    MoveCursorForwardByCharacter { extend_selection: bool },
-    MoveCursorBackwardByCharacter { extend_selection: bool },
-    MoveCursorForwardByWord { extend_selection: bool },
-    MoveCursorBackwardByWord { extend_selection: bool },
+    MoveCursorForwardByCharacter {
+        extend_selection: bool,
+    },
+    MoveCursorBackwardByCharacter {
+        extend_selection: bool,
+    },
+    MoveCursorForwardByWord {
+        extend_selection: bool,
+    },
+    MoveCursorBackwardByWord {
+        extend_selection: bool,
+    },
     DidGainAccessibilityFocus,
     DidLoseAccessibilityFocus,
 }
@@ -406,7 +417,11 @@ impl OrdinalSortKey {
     #[must_use]
     pub fn compare_to(&self, other: &Self) -> Ordering {
         sort_key::compare_names(self.name.as_deref(), other.name.as_deref()).then_with(|| {
-            if self.order == other.order { Ordering::Equal } else { self.order.total_cmp(&other.order) }
+            if self.order == other.order {
+                Ordering::Equal
+            } else {
+                self.order.total_cmp(&other.order)
+            }
         })
     }
 }
@@ -753,7 +768,10 @@ pub struct SemanticState {
 
 impl SemanticState {
     /// Unions a controls relation without reordering existing identifiers.
-    pub fn absorb_controls_nodes(target: &mut Option<std::sync::Arc<[String]>>, nodes: &std::sync::Arc<[String]>) {
+    pub fn absorb_controls_nodes(
+        target: &mut Option<std::sync::Arc<[String]>>,
+        nodes: &std::sync::Arc<[String]>,
+    ) {
         let Some(current) = target else {
             *target = Some(nodes.clone());
             return;
@@ -1437,11 +1455,16 @@ impl SemanticsTree {
             let _ = write!(
                 output,
                 "{indent}{:?}#{:?} label={:?} value={:?} bounds=({:.1},{:.1},{:.1},{:.1}) focused={} actions={:?}",
-                node.role, node.id,
+                node.role,
+                node.id,
                 truncate(node.label.as_deref(), max_text_chars),
                 truncate(node.value.as_deref(), max_text_chars),
-                node.bounds.origin.x, node.bounds.origin.y, node.bounds.size.width,
-                node.bounds.size.height, node.state.focused, node.actions,
+                node.bounds.origin.x,
+                node.bounds.origin.y,
+                node.bounds.size.width,
+                node.bounds.size.height,
+                node.state.focused,
+                node.actions,
             );
             if let Some(index) = node.state.item_index.or(index_in_parent) {
                 let _ = write!(output, " indexInParent: {index}");

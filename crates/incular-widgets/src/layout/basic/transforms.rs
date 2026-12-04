@@ -30,14 +30,19 @@ impl RotatedBox {
     /// An empty rotated box, with zero intrinsics and no paint child.
     #[must_use]
     pub const fn without_child(quarter_turns: i32) -> Self {
-        Self { quarter_turns, child: None }
+        Self {
+            quarter_turns,
+            child: None,
+        }
     }
 }
 
 impl From<RotatedBox> for Widget {
     fn from(value: RotatedBox) -> Self {
         let radians = value.quarter_turns.rem_euclid(4) as f32 * std::f32::consts::FRAC_PI_2;
-        let rotated = value.child.map(|child| crate::Transform::rotation(radians, child).into());
+        let rotated = value
+            .child
+            .map(|child| crate::Transform::rotation(radians, child).into());
         Widget::from_kind(WidgetKind::ProxyLayout {
             mode: ChildLayoutMode::QuarterTurns(value.quarter_turns),
             child: rotated,

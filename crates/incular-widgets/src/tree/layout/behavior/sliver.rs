@@ -1,5 +1,5 @@
-use crate::tree::reconciliation::ScrollActivityHandoff;
 use super::super::*;
+use crate::tree::reconciliation::ScrollActivityHandoff;
 use incular_config::{AxisDirection, TextDirection};
 use incular_scroll::{SliverUserScrollDirection, ViewportPositionHandoff};
 
@@ -59,7 +59,6 @@ impl WidgetTree {
         }
         config.delegate.sliver_layout_dimensions(sliver_index)
     }
-
 
     /// Reports the settings actually installed on a retained persistent header.
     #[must_use]
@@ -186,10 +185,9 @@ impl WidgetTree {
                     None => Size::ZERO,
                 };
                 if record_measurements {
-                    pass_changed |= config.delegate.set_child_extent(
-                        layout.id,
-                        config.axis.main_extent(measured),
-                    );
+                    pass_changed |= config
+                        .delegate
+                        .set_child_extent(layout.id, config.axis.main_extent(measured));
                 }
                 continue;
             }
@@ -230,10 +228,15 @@ impl WidgetTree {
                 let controller = &config.controller;
                 let scroll = f64::from(controller.offset());
                 let actual = f64::from(controller.viewport_extent())
-                    - (f64::from(position) - scroll) - f64::from(measured);
+                    - (f64::from(position) - scroll)
+                    - f64::from(measured);
                 let main = f64::from(physical_scroll_offset(controller, true)) + actual;
                 let cross = f64::from(layout.cross_offset);
-                let (x, y) = if config.axis.is_horizontal() { (main, cross) } else { (cross, main) };
+                let (x, y) = if config.axis.is_horizontal() {
+                    (main, cross)
+                } else {
+                    (cross, main)
+                };
                 Some(CoreTransform::from_coefficients([1., 0., 0., 1., x, y]))
             } else {
                 None
@@ -272,14 +275,19 @@ impl WidgetTree {
         Ok(match *kind {
             RenderKind::SliverViewport { ref config } => {
                 if cfg!(debug_assertions) {
-                    if config.cross_axis_direction.is_some_and(|cross| cross.axis() == config.axis) {
+                    if config
+                        .cross_axis_direction
+                        .is_some_and(|cross| cross.axis() == config.axis)
+                    {
                         return Err(TreeError::InvalidWidgetConfiguration {
                             widget: if config.shrink_wrap {
                                 "RenderShrinkWrappingViewport"
                             } else {
                                 "RenderViewport"
                             },
-                            reason: "The axis direction and cross-axis direction must be perpendicular.".into(),
+                            reason:
+                                "The axis direction and cross-axis direction must be perpendicular."
+                                    .into(),
                         });
                     }
                     incular_rendering::ViewportConstraintError::check(
@@ -287,13 +295,15 @@ impl WidgetTree {
                         constraints,
                         config.shrink_wrap,
                     )
-                    .map_err(|error| TreeError::InvalidWidgetConfiguration {
-                        widget: if config.shrink_wrap {
-                            "RenderShrinkWrappingViewport"
-                        } else {
-                            "RenderViewport"
-                        },
-                        reason: error.to_string(),
+                    .map_err(|error| {
+                        TreeError::InvalidWidgetConfiguration {
+                            widget: if config.shrink_wrap {
+                                "RenderShrinkWrappingViewport"
+                            } else {
+                                "RenderViewport"
+                            },
+                            reason: error.to_string(),
+                        }
                     })?;
                 }
                 // Axis context publishes with the geometry below — never
@@ -331,18 +341,22 @@ impl WidgetTree {
                         -cache_extent,
                     );
                     sliver.text_direction = config.text_direction;
-                    sliver.cross_axis_direction = config.cross_axis_direction.unwrap_or_else(|| {
-                        if config.axis.is_vertical() && config.text_direction == Some(TextDirection::Rtl) {
-                            AxisDirection::Left
-                        } else {
-                            sliver.cross_axis_direction
-                        }
-                    });
-                    sliver.user_scroll_direction = match config.controller.user_scroll_direction_sign() {
-                        -1 => SliverUserScrollDirection::Forward,
-                        1 => SliverUserScrollDirection::Reverse,
-                        _ => SliverUserScrollDirection::Idle,
-                    };
+                    sliver.cross_axis_direction =
+                        config.cross_axis_direction.unwrap_or_else(|| {
+                            if config.axis.is_vertical()
+                                && config.text_direction == Some(TextDirection::Rtl)
+                            {
+                                AxisDirection::Left
+                            } else {
+                                sliver.cross_axis_direction
+                            }
+                        });
+                    sliver.user_scroll_direction =
+                        match config.controller.user_scroll_direction_sign() {
+                            -1 => SliverUserScrollDirection::Forward,
+                            1 => SliverUserScrollDirection::Reverse,
+                            _ => SliverUserScrollDirection::Idle,
+                        };
                     sliver.safe_insets = config.safe_insets;
                     sliver
                 };
@@ -426,15 +440,19 @@ impl WidgetTree {
                     let preserve_driven_activity = config.start_fresh_scroll_position
                         && config.restoration_bucket.is_none()
                         && matches!(handoff, Some(ViewportPositionHandoff::Pixels(_)))
-                        && self.scroll_attachments.get(&viewport).and_then(|leases| leases.first())
+                        && self
+                            .scroll_attachments
+                            .get(&viewport)
+                            .and_then(|leases| leases.first())
                             .is_some_and(|lease| {
                                 let old = lease.controller();
                                 let direction = old.metrics().axis_direction;
                                 direction.axis() == config.axis
                                     && direction.is_reversed() == config.reverse
-                                    && old.attached_physics() == config.physics.with_device_pixel_ratio(
-                                        self.environment.scale_factor as f32,
-                                    )
+                                    && old.attached_physics()
+                                        == config.physics.with_device_pixel_ratio(
+                                            self.environment.scale_factor as f32,
+                                        )
                             });
                     self.claim_scroll_viewport_with_startup(
                         viewport,
@@ -466,42 +484,43 @@ impl WidgetTree {
                             self.scroll_attachments[&viewport][0].set_page_viewport(Some(true));
                         }
                     }
-
                 }
                 let mut last_published: Option<PublishedViewportAttempt> = None;
                 let structural_probe = std::cell::Cell::new(false);
-                let stabilize_range = |tree: &mut Self,
-                                       last_published: &mut Option<PublishedViewportAttempt>,
-                                       (size, viewport): (Size, f32),
-                                       candidate: crate::scrolling::SliverViewportLayout| {
-                    let offset = config.controller.offset();
-                    let estimated_end = (candidate.geometry.scroll_extent - viewport).max(0.);
-                    if !config.shrink_wrap
-                        && !uses_page_geometry
-                        && config.physics.is_range_maintaining()
-                        && offset <= config.controller.max_offset()
-                        && offset > estimated_end
-                    {
-                        // Reconciliation can invalidate a rebuilt lazy
-                        // delegate's retained estimates. Sample the reachable
-                        // end before a provisional clamp loses the old
-                        // pixels, then lay out again at the measured range.
-                        let probe = perform_layout(estimated_end, viewport)?;
-                        let (_, mapping) = tree.measure_sliver_children(id, config, &probe, true)?;
-                        structural_probe.set(structural_probe.get() || mapping);
-                        tree.publish_sliver_attempt(
-                            viewport_element,
-                            config,
-                            last_published,
-                            (size, viewport),
-                            None,
-                            perform_layout(estimated_end, viewport)?,
-                        );
-                        perform_layout(config.controller.offset(), viewport)
-                    } else {
-                        Ok(candidate)
-                    }
-                };
+                let stabilize_range =
+                    |tree: &mut Self,
+                     last_published: &mut Option<PublishedViewportAttempt>,
+                     (size, viewport): (Size, f32),
+                     candidate: crate::scrolling::SliverViewportLayout| {
+                        let offset = config.controller.offset();
+                        let estimated_end = (candidate.geometry.scroll_extent - viewport).max(0.);
+                        if !config.shrink_wrap
+                            && !uses_page_geometry
+                            && config.physics.is_range_maintaining()
+                            && offset <= config.controller.max_offset()
+                            && offset > estimated_end
+                        {
+                            // Reconciliation can invalidate a rebuilt lazy
+                            // delegate's retained estimates. Sample the reachable
+                            // end before a provisional clamp loses the old
+                            // pixels, then lay out again at the measured range.
+                            let probe = perform_layout(estimated_end, viewport)?;
+                            let (_, mapping) =
+                                tree.measure_sliver_children(id, config, &probe, true)?;
+                            structural_probe.set(structural_probe.get() || mapping);
+                            tree.publish_sliver_attempt(
+                                viewport_element,
+                                config,
+                                last_published,
+                                (size, viewport),
+                                None,
+                                perform_layout(estimated_end, viewport)?,
+                            );
+                            perform_layout(config.controller.offset(), viewport)
+                        } else {
+                            Ok(candidate)
+                        }
+                    };
                 if config.restoration_bucket.is_some()
                     && config.controller.offset() == 0.
                     && config.controller.has_pending_restored_offset()
@@ -839,8 +858,11 @@ impl WidgetTree {
                 #[cfg(debug_assertions)]
                 if self.viewport_needs_debug_padding(config)
                     || ((self.debug_paint_padding || self.debug_paint_size)
-                        && self.render_live(id, "debug sliver viewport remains live")
-                            .object.layers.has_debug_foreground_picture())
+                        && self
+                            .render_live(id, "debug sliver viewport remains live")
+                            .object
+                            .layers
+                            .has_debug_foreground_picture())
                 {
                     // Extents can change without changing the viewport size
                     // or scroll transform. Replace its retained debug picture

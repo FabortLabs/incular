@@ -213,7 +213,9 @@ fn a_declarative_page_can_cover_a_selectable_region_without_layout_errors() {
         Widget::from(Text::new("Foreground Page")).with_key("foreground label"),
     )
     .key(PageKey::new("foreground").unwrap());
-    navigator.set_declarative_pages([background.clone()]).unwrap();
+    navigator
+        .set_declarative_pages([background.clone()])
+        .unwrap();
 
     let mut runtime =
         Runtime::new(Directionality::new(TextDirection::Ltr, SizedBox::shrink()).into()).unwrap();
@@ -231,7 +233,10 @@ fn a_declarative_page_can_cover_a_selectable_region_without_layout_errors() {
     let now = Instant::now();
     runtime.run_frame_at(Constraints::tight(VIEW), now).unwrap();
     RouteOutlet::attach(&outlet, &mut runtime).unwrap();
-    let label = runtime.tree().element_with_key(&"covered text".into()).unwrap();
+    let label = runtime
+        .tree()
+        .element_with_key(&"covered text".into())
+        .unwrap();
     runtime
         .tree_mut()
         .dispatch_paragraph_selection_event(label, SelectionEvent::SelectAll)

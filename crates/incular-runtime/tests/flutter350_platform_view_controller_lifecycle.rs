@@ -261,7 +261,10 @@ fn linked_view_factory_cannot_issue_two_controllers_for_its_reserved_id() {
 
         let root = runtime.tree().root().unwrap();
         runtime
-            .schedule_update(root, Align::new(Alignment::CENTER, SizedBox::shrink()).into())
+            .schedule_update(
+                root,
+                Align::new(Alignment::CENTER, SizedBox::shrink()).into(),
+            )
             .unwrap();
         frame(&mut runtime);
         assert_eq!(

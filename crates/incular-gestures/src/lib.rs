@@ -5,8 +5,8 @@
 //! boundary.
 
 mod arena;
-mod arena_team;
 pub(crate) mod arena_member;
+mod arena_team;
 mod buttons;
 pub mod constants;
 mod details;
@@ -47,78 +47,75 @@ pub use arena::{
     GestureArena, GestureArenaEntry, GestureArenaKey, GestureArenaMember, GestureArenaSource,
     GestureDisposition,
 };
-#[doc(hidden)]
-pub use details::{ActionListenerRegistrations, MountActionListener};
+pub use details::GestureDetailDiagnostics;
 #[doc(hidden)]
 pub use details::project_motion as project_pointer_motion;
-pub use details::GestureDetailDiagnostics;
+#[doc(hidden)]
+pub use details::{ActionListenerRegistrations, MountActionListener};
 pub use details::{
-    ButtonGestureCallbacks, DragCallbacks, DragDownDetails, DragEndDetails, DragStartDetails, FocusKeyHandlerOwner,
-    DragUpdateDetails, GestureAction, GestureCallbacks, GestureDecision, LongPressDownDetails,
-    LongPressEndDetails, LongPressMoveUpdateDetails, LongPressStartDetails, MouseCursor, OffsetPair,
-    PointerButtonClass, PointerDeviceKind, PointerEvent, RawPointerEvent, TapDownDetails,
-    TapMoveDetails, TapUpDetails, Velocity,
+    ButtonGestureCallbacks, DragCallbacks, DragDownDetails, DragEndDetails, DragStartDetails,
+    DragUpdateDetails, FocusKeyHandlerOwner, GestureAction, GestureCallbacks, GestureDecision,
+    LongPressDownDetails, LongPressEndDetails, LongPressMoveUpdateDetails, LongPressStartDetails,
+    MouseCursor, OffsetPair, PointerButtonClass, PointerDeviceKind, PointerEvent, RawPointerEvent,
+    TapDownDetails, TapMoveDetails, TapUpDetails, Velocity,
+};
+pub use focus::{
+    DirectionalFocusCandidate, FocusBehavior, FocusExtent, FocusHighlightManager,
+    FocusHighlightMode, FocusHighlightStrategy, FocusHighlightSubscription, FocusManager,
+    FocusNode, FocusNodeAttachment, FocusNodeSubscription, FocusNodeWidgetProperties, FocusOrder,
+    FocusRect, FocusScopeNode, FocusScopeSubscription, FocusTraversalPolicy,
+    FocusTraversalPolicyKind, OrderedTraversalPolicy, ReadingOrderTraversalPolicy,
+    TraversalDirection, TraversalEdgeBehavior, UnfocusDisposition, WidgetOrderTraversalPolicy,
+    directional_focus_index, directional_focus_index_in_phase, focus_epoch, reading_order_by,
+    take_hosted_scope_autofocus,
+};
+pub use force_press::{
+    ForceInterpolation, ForcePressDetails, ForcePressGestureRecognizer, ForcePressureSample,
 };
 pub use hit_test::{
     BoxHitTestResult, HitTestEntry, HitTestResult, HitTestTransform, SharedHitTestResult,
     SliverHitTestResult,
 };
-pub use focus::{
-    DirectionalFocusCandidate, FocusBehavior, FocusExtent, FocusHighlightManager, FocusHighlightMode,
-    FocusHighlightStrategy, FocusHighlightSubscription, FocusManager, FocusNode,
-    FocusNodeAttachment, FocusNodeSubscription, FocusNodeWidgetProperties, FocusOrder, FocusRect, FocusScopeNode, FocusScopeSubscription,
-    UnfocusDisposition,
-    FocusTraversalPolicy, FocusTraversalPolicyKind, OrderedTraversalPolicy,
-    ReadingOrderTraversalPolicy, TraversalDirection, TraversalEdgeBehavior, WidgetOrderTraversalPolicy,
-    directional_focus_index, directional_focus_index_in_phase, focus_epoch, reading_order_by, take_hosted_scope_autofocus,
-};
-pub use force_press::{
-    ForceInterpolation, ForcePressDetails, ForcePressGestureRecognizer, ForcePressureSample,
-};
 pub use incular_core::DeviceGestureSettings;
-pub use keyboard::{PrioritizedIntents, ShortcutBindingDiagnostic};
+pub use incular_core::{PointerPanZoomEvent, PointerPanZoomPhase};
 pub use keyboard::{
-    ShortcutManager,
-    Action, ActionContext, ActionDispatchInvocation, ActionDispatcher, ActionInvocationPhase, ActionInvocationSubscription,
-    ActionListenerSubscription,
-    ActionOutput, ActionOverrideIntentError, ActionOverrideInvocation, ActionResult, Actions, CallbackAction, CharacterActivator, Command, CommandId, ErasedActionScope, EnabledShortcutAction, ErasedIntent,
-    ErasedShortcutScope, FocusKeyEventHandler, FocusRawKeyEventHandler, Intent, KeyEventResult,
-    CustomShortcutActivator, LockState, LogicalKeySet, LogicalShortcutKey, RawKeyDelivery, RawKeyEvent, ShortcutActivator, ShortcutKey,
-    ScopedActionDispatcher, ShortcutMatch, ShortcutTrigger, Shortcuts, SingleActivator,
+    Action, ActionContext, ActionDispatchInvocation, ActionDispatcher, ActionInvocationPhase,
+    ActionInvocationSubscription, ActionListenerSubscription, ActionOutput,
+    ActionOverrideIntentError, ActionOverrideInvocation, ActionResult, Actions, CallbackAction,
+    CharacterActivator, Command, CommandId, CustomShortcutActivator, EnabledShortcutAction,
+    ErasedActionScope, ErasedIntent, ErasedShortcutScope, FocusKeyEventHandler,
+    FocusRawKeyEventHandler, Intent, KeyEventResult, LockState, LogicalKeySet, LogicalShortcutKey,
+    RawKeyDelivery, RawKeyEvent, ScopedActionDispatcher, ShortcutActivator, ShortcutKey,
+    ShortcutManager, ShortcutMatch, ShortcutTrigger, Shortcuts, SingleActivator,
     VoidCallbackAction, VoidCallbackIntent, combine_key_event_results,
 };
+pub use keyboard::{PrioritizedIntents, ShortcutBindingDiagnostic};
 pub use least_squares::{LeastSquaresSolver, PolynomialFit};
 pub use long_press::LongPressGestureRecognizer;
 pub use managed_arena::{
     GestureArenaClient, GestureArenaConsoleHandler, GestureArenaManager, GestureArenaRegistration,
-    GestureArenaTrace,
-    GestureArenaTraceHandler, GestureArenaTracePhase, GestureArenaWinCause,
+    GestureArenaTrace, GestureArenaTraceHandler, GestureArenaTracePhase, GestureArenaWinCause,
 };
 pub use mouse::MouseRegion;
-pub use multidrag::{Drag, MultiDragGestureRecognizer, MultiDragPointerState, MultiDragStartCallback};
+pub use multidrag::{
+    Drag, MultiDragGestureRecognizer, MultiDragPointerState, MultiDragStartCallback,
+};
 pub use multitap::{
     MultiTapGestureRecognizer, SerialTapCancelDetails, SerialTapDownDetails,
     SerialTapGestureRecognizer, SerialTapUpDetails,
 };
-pub use tap_callback_error::{
-    TapCallbackError, TapCallbackErrorHandler, TapCallbackKind, TapCancelReason,
-    invoke_retained_tap, set_tap_callback_error_handler,
-    TapCallbackTraceHandler, set_tap_callback_trace_handler,
-};
 #[doc(hidden)]
 pub use pointer::DragBoundaryFrame;
+pub use pointer::{
+    DragAxis, DragGestureDetector, FlingLimits, GestureDetector, MonodragGestureRecognizer,
+    MultitouchDragStrategy, PendingTapRelease, PointerGestureRecognizer, TapMemory,
+    TapRecognizerDiagnostics, TapSlopTolerance, TapTrackingState, TrackpadDragAxis,
+    TrackpadDragRecognizer,
+};
 pub use pointer::{
     HorizontalDragGestureRecognizer, PanGestureRecognizer, TapGestureRecognizer,
     VerticalDragGestureRecognizer,
 };
-pub use pointer::{
-    DragAxis, DragGestureDetector, FlingLimits, GestureDetector, MonodragGestureRecognizer,
-    MultitouchDragStrategy,
-    PendingTapRelease, PointerGestureRecognizer, TapMemory, TapRecognizerDiagnostics,
-    TapSlopTolerance, TapTrackingState, TrackpadDragAxis,
-    TrackpadDragRecognizer,
-};
-pub use signal::{PointerSignalError, PointerSignalEvent, PointerSignalResolver};
 pub use pointer_converter::{
     ConvertedPointerChange, ConvertedPointerEvent, ConvertedPointerKind, PointerData,
     PointerDataChange, PointerDataSignal, PointerEventConverter, PointerEventProjection,
@@ -129,26 +126,32 @@ pub use pointer_router::{
     PointerRouteError, PointerRouteErrorHandler, PointerRouteId, PointerRouter, RoutedPointerEvent,
     WeakPointerRouter,
 };
-pub use raw_key_data::{
-    AndroidRawKeyData, AppleKeyPlatform, AppleRawKeyData, FuchsiaRawKeyData, LinuxKeyToolkit, LinuxRawKeyData, RawKeyPlatformData,
-    RawKeyboardModifier, RawKeyboardSide, WebRawKeyData, WindowsRawKeyData,
+pub use primary_pointer::{
+    GestureRecognizerState, GestureSlopTolerance, PrimaryPointerGestureHandler,
+    PrimaryPointerGestureOptions, PrimaryPointerGestureRecognizer,
 };
 pub use raw::GestureRecognizerSemantics;
 pub use raw::{
     ErasedGestureRecognizerFactory, GestureRecognizer, GestureRecognizerFactory,
     GestureRecognizerFactoryError, GestureRecognizerFactoryWithHandlers,
 };
-pub use incular_core::{PointerPanZoomEvent, PointerPanZoomPhase};
+pub use raw_key_data::{
+    AndroidRawKeyData, AppleKeyPlatform, AppleRawKeyData, FuchsiaRawKeyData, LinuxKeyToolkit,
+    LinuxRawKeyData, RawKeyPlatformData, RawKeyboardModifier, RawKeyboardSide, WebRawKeyData,
+    WindowsRawKeyData,
+};
 pub use scale::{
-    DEFAULT_TRACKPAD_SCROLL_TO_SCALE_FACTOR,
-    ScaleEndDetails, ScaleGestureDetector, ScaleStartDetails, ScaleUpdateDetails,
+    DEFAULT_TRACKPAD_SCROLL_TO_SCALE_FACTOR, ScaleEndDetails, ScaleGestureDetector,
+    ScaleStartDetails, ScaleUpdateDetails,
 };
-pub use primary_pointer::{
-    GestureRecognizerState, GestureSlopTolerance, PrimaryPointerGestureHandler,
-    PrimaryPointerGestureOptions, PrimaryPointerGestureRecognizer,
-};
+pub use signal::{PointerSignalError, PointerSignalEvent, PointerSignalResolver};
 pub use slop::{compute_hit_slop, compute_pan_slop, compute_scale_slop};
 pub use tap_and_drag::{
-    TapAndDragCallbacks, TapAndDragGestureRecognizer, TapDragDownDetails, TapDragEndDetails, TapDragStartDetails,
-    TapDragUpDetails, TapDragUpdateDetails,
+    TapAndDragCallbacks, TapAndDragGestureRecognizer, TapDragDownDetails, TapDragEndDetails,
+    TapDragStartDetails, TapDragUpDetails, TapDragUpdateDetails,
+};
+pub use tap_callback_error::{
+    TapCallbackError, TapCallbackErrorHandler, TapCallbackKind, TapCallbackTraceHandler,
+    TapCancelReason, invoke_retained_tap, set_tap_callback_error_handler,
+    set_tap_callback_trace_handler,
 };

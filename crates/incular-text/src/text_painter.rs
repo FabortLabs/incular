@@ -147,7 +147,11 @@ pub struct PlaceholderDimensions {
 impl PlaceholderDimensions {
     #[must_use]
     pub const fn new(size: Size, alignment: WidgetSpanAlignment) -> Self {
-        Self { size, alignment, baseline_offset: None }
+        Self {
+            size,
+            alignment,
+            baseline_offset: None,
+        }
     }
 
     #[must_use]
@@ -318,8 +322,11 @@ impl TextLayout {
                                 run.caret_ascent + (recipe.height - run.caret_height) / 2.
                             }
                             crate::TextLeadingDistribution::Proportional => {
-                                if run.caret_height == 0. { 0. }
-                                else { run.caret_ascent / run.caret_height * recipe.height }
+                                if run.caret_height == 0. {
+                                    0.
+                                } else {
+                                    run.caret_ascent / run.caret_height * recipe.height
+                                }
                             }
                         };
                         (line.baseline - ascent, recipe.height)
@@ -327,7 +334,11 @@ impl TextLayout {
                         (tight_top, tight_height)
                     }
                 });
-                let direction = if span.rtl { TextDirection::Rtl } else { TextDirection::Ltr };
+                let direction = if span.rtl {
+                    TextDirection::Rtl
+                } else {
+                    TextDirection::Ltr
+                };
                 let run_key = (
                     run.map(|run| (run.font, run.caret_ascent, run.caret_height)),
                     height_recipe.map(|height| (height.height, height.leading)),
@@ -397,7 +408,10 @@ impl TextLayout {
         }
         if style == BoxHeightStyle::Strut {
             return self.selection_strut.map(|strut| {
-                (line.baseline - strut.box_ascent, strut.box_ascent + strut.box_descent)
+                (
+                    line.baseline - strut.box_ascent,
+                    strut.box_ascent + strut.box_descent,
+                )
             });
         }
         // The selection starts at the rounded line's metric delta, which
@@ -414,15 +428,21 @@ impl TextLayout {
         };
         match style {
             BoxHeightStyle::IncludeLineSpacingTop => {
-                if first { top += spacing; }
+                if first {
+                    top += spacing;
+                }
             }
             BoxHeightStyle::IncludeLineSpacingMiddle => {
                 top += spacing * if first { 1. } else { 0.5 };
-                if !last { bottom += spacing * 0.5; }
+                if !last {
+                    bottom += spacing * 0.5;
+                }
             }
             BoxHeightStyle::IncludeLineSpacingBottom => {
                 top += spacing;
-                if !last { bottom += spacing; }
+                if !last {
+                    bottom += spacing;
+                }
             }
             _ => unreachable!("height style was handled above"),
         }
@@ -644,7 +664,11 @@ struct MeasuredText {
 }
 
 impl MeasuredText {
-    fn caret_context<'a>(&self, source: &'a str, direction: TextDirection) -> ParagraphCaretContext<'a> {
+    fn caret_context<'a>(
+        &self,
+        source: &'a str,
+        direction: TextDirection,
+    ) -> ParagraphCaretContext<'a> {
         ParagraphCaretContext {
             source,
             direction,
@@ -712,7 +736,8 @@ impl Default for TextPainter {
             disposed: false,
             #[cfg(debug_assertions)]
             allocation: Some(incular_core::memory::allocations::ObjectLifetime::new(
-                "painting", "TextPainter",
+                "painting",
+                "TextPainter",
             )),
         }
     }
@@ -775,7 +800,8 @@ impl TextPainter {
             self.plain = text.as_ref().map_or_else(String::new, TextSpan::plain_text);
             self.has_soft_hyphen = self.plain.contains('\u{00ad}');
             if !self.placeholder_dimensions.is_empty()
-                && text.as_ref().map_or(0, |span| span.placeholders().len()) != self.placeholder_dimensions.len()
+                && text.as_ref().map_or(0, |span| span.placeholders().len())
+                    != self.placeholder_dimensions.len()
             {
                 self.placeholder_dimensions.clear();
             }
@@ -799,7 +825,10 @@ impl TextPainter {
         if self.placeholder_dimensions == dimensions {
             return Ok(());
         }
-        let count = self.text.as_ref().map_or(0, |span| span.placeholders().len());
+        let count = self
+            .text
+            .as_ref()
+            .map_or(0, |span| span.placeholders().len());
         if count != dimensions.len() {
             return Err(TextPainterError::InvalidPlaceholderCount);
         }
@@ -1172,7 +1201,9 @@ impl TextPainter {
         }
         let measured_width = match self.width_basis {
             TextWidthBasis::Parent => intrinsic,
-            TextWidthBasis::LongestLine => hyphenated_width.unwrap_or_else(|| visual_width(&shaped)),
+            TextWidthBasis::LongestLine => {
+                hyphenated_width.unwrap_or_else(|| visual_width(&shaped))
+            }
         }
         .clamp(min_width, max_width);
         self.layout_invalidated = false;
@@ -1194,7 +1225,11 @@ impl TextPainter {
             preferred_baseline,
             strut,
             paint_offset: Offset::new(
-                if fraction == 0. { 0. } else { fraction * (measured_width - shaping_width) },
+                if fraction == 0. {
+                    0.
+                } else {
+                    fraction * (measured_width - shaping_width)
+                },
                 0.,
             ),
             lines: OnceLock::new(),

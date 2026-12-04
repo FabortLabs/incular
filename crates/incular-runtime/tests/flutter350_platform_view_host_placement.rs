@@ -269,7 +269,9 @@ fn changing_the_embedded_id_updates_only_the_existing_transparent_semantic_leaf(
     let first = leaf(&runtime, &original);
     assert!(projection.sync(runtime.tree().semantics()).is_some());
     let native_id = projection.native_node_id(first).unwrap();
-    runtime.tree_mut().mark_platform_view_semantics(original.id());
+    runtime
+        .tree_mut()
+        .mark_platform_view_semantics(original.id());
     runtime.request_frame();
     frame(&mut runtime);
     assert!(projection.sync(runtime.tree().semantics()).is_none());

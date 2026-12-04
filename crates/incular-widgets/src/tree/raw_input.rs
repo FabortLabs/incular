@@ -11,8 +11,7 @@ use incular_gestures::{
 
 use crate::raw_input::{
     ListenerCallbacks, MouseRegionCallbacks, MouseRegionDiagnostics, PointerListenerDiagnostics,
-    RawGestureDetectorDiagnostics, RawInputKind,
-    TapRegionCallbacks, TapRegionGroupId,
+    RawGestureDetectorDiagnostics, RawInputKind, TapRegionCallbacks, TapRegionGroupId,
     TapRegionRouteCurrent, WindowInteraction,
 };
 
@@ -230,42 +229,62 @@ impl WidgetTree {
         let Some(member) = raw.members.iter().find(|member| member.member == winner) else {
             return;
         };
-        let eligible = self.input.raw_recognizers.get(&member.element)
+        let eligible = self
+            .input
+            .raw_recognizers
+            .get(&member.element)
             .and_then(|recognizers| recognizers.get(&member.type_id))
             .is_some_and(|recognizer| recognizer.can_win_uncontested(event.pointer));
         if eligible {
             let entries = self.input.gesture_arena.accept(key, winner);
             self.apply_arena_entries(key, entries);
             self.dispatch_raw_gesture_action(
-                key, winner, GestureAction::ArenaAccepted { pointer: event.pointer },
+                key,
+                winner,
+                GestureAction::ArenaAccepted {
+                    pointer: event.pointer,
+                },
             );
         }
     }
 
     fn raw_gesture_deadlines(&self) -> impl Iterator<Item = RawGestureDeadline> + '_ {
-        self.input.raw_gesture_streams.iter().flat_map(move |(&key, stream)| {
-            stream.members.iter().filter_map(move |member| {
-                let incular_gestures::GestureArenaSource::Pointer { pointer, .. } = key.source else {
-                    return None;
-                };
-                if member.cancelled {
-                    return None;
-                }
-                let recognizer = self.input.raw_recognizers.get(&member.element)?.get(&member.type_id)?;
-                let when = recognizer.raw_deadline(pointer)?;
-                Some(RawGestureDeadline {
-                    when, key, member: member.member, element: member.element,
-                    recognizer: member.type_id, pointer,
+        self.input
+            .raw_gesture_streams
+            .iter()
+            .flat_map(move |(&key, stream)| {
+                stream.members.iter().filter_map(move |member| {
+                    let incular_gestures::GestureArenaSource::Pointer { pointer, .. } = key.source
+                    else {
+                        return None;
+                    };
+                    if member.cancelled {
+                        return None;
+                    }
+                    let recognizer = self
+                        .input
+                        .raw_recognizers
+                        .get(&member.element)?
+                        .get(&member.type_id)?;
+                    let when = recognizer.raw_deadline(pointer)?;
+                    Some(RawGestureDeadline {
+                        when,
+                        key,
+                        member: member.member,
+                        element: member.element,
+                        recognizer: member.type_id,
+                        pointer,
+                    })
                 })
             })
-        })
     }
 
     pub(super) fn pump_raw_gesture_timers(&mut self, now: Instant) -> bool {
         if self.input.raw_gesture_streams.is_empty() {
             return false;
         }
-        let mut due: Vec<_> = self.raw_gesture_deadlines()
+        let mut due: Vec<_> = self
+            .raw_gesture_deadlines()
             .filter(|deadline| deadline.when <= now)
             .collect();
         // A delayed frame may cover more than one deadline. Visiting in hit
@@ -292,15 +311,24 @@ impl WidgetTree {
                 previous_cutoff = Some(when);
             }
             let disposition = self.input.gesture_arena.disposition(key, member);
-            if !matches!(disposition, Some(GestureDisposition::Pending | GestureDisposition::Accepted)) {
+            if !matches!(
+                disposition,
+                Some(GestureDisposition::Pending | GestureDisposition::Accepted)
+            ) {
                 continue;
             }
-            let Some(recognizer) = self.input.raw_recognizers.get_mut(&element)
+            let Some(recognizer) = self
+                .input
+                .raw_recognizers
+                .get_mut(&element)
                 .and_then(|recognizers| recognizers.get_mut(&recognizer))
             else {
                 continue;
             };
-            if recognizer.raw_deadline(pointer).is_none_or(|deadline| deadline > when) {
+            if recognizer
+                .raw_deadline(pointer)
+                .is_none_or(|deadline| deadline > when)
+            {
                 continue;
             }
             match recognizer.poll_raw(pointer, when) {
@@ -325,9 +353,13 @@ impl WidgetTree {
     #[doc(hidden)]
     #[must_use]
     pub fn has_raw_pointer_contact(&self, window: u64, event: RawPointerEvent) -> bool {
-        self.input.raw_pointer_routes.contains_key(&GestureArenaKey::pointer_device(
-            window, event.device, event.pointer,
-        ))
+        self.input
+            .raw_pointer_routes
+            .contains_key(&GestureArenaKey::pointer_device(
+                window,
+                event.device,
+                event.pointer,
+            ))
     }
 
     /// Whether a consuming tap region owns this pointer rather than an
@@ -339,14 +371,17 @@ impl WidgetTree {
     }
 
     pub(super) fn raw_gesture_contests_pointer(&self, key: GestureArenaKey) -> bool {
-        self.input.raw_gesture_streams.get(&key).is_some_and(|active| {
-            active.members.iter().any(|member| {
-                matches!(
-                    self.input.gesture_arena.disposition(key, member.member),
-                    Some(GestureDisposition::Pending | GestureDisposition::Accepted)
-                )
+        self.input
+            .raw_gesture_streams
+            .get(&key)
+            .is_some_and(|active| {
+                active.members.iter().any(|member| {
+                    matches!(
+                        self.input.gesture_arena.disposition(key, member.member),
+                        Some(GestureDisposition::Pending | GestureDisposition::Accepted)
+                    )
+                })
             })
-        })
     }
 
     /// Seeds a host-positioned hover device without dispatching a mouse
@@ -449,7 +484,9 @@ impl WidgetTree {
             // accepts it. Nonselectable labels never install a cursor.
             WidgetKind::Text { .. } => {
                 return Some(
-                    entry.render_context.read::<crate::environment::DefaultSelectionData>()
+                    entry
+                        .render_context
+                        .read::<crate::environment::DefaultSelectionData>()
                         .and_then(|style| style.mouse_cursor)
                         .unwrap_or(MouseCursor::Text),
                 );
@@ -518,24 +555,38 @@ impl WidgetTree {
             self.text_field_group_id(editor)
                 .map(|id| (self.nearest_tap_surface(editor), id))
         });
-        field.into_iter().chain(hit.raw().iter().copied().filter_map(|element| {
-            match self.raw_input_kind(element)? {
-                RawInputKind::TextFieldTapRegion { enabled: true, group_id, .. } => {
-                    Some((self.nearest_tap_surface(element), group_id))
+        field
+            .into_iter()
+            .chain(hit.raw().iter().copied().filter_map(|element| {
+                match self.raw_input_kind(element)? {
+                    RawInputKind::TextFieldTapRegion {
+                        enabled: true,
+                        group_id,
+                        ..
+                    } => Some((self.nearest_tap_surface(element), group_id)),
+                    RawInputKind::TapRegion {
+                        enabled: true,
+                        group_id: Some(group_id),
+                        ..
+                    } => self
+                        .nearest_tap_surface(element)
+                        .map(|surface| (Some(surface), group_id)),
+                    _ => None,
                 }
-                RawInputKind::TapRegion { enabled: true, group_id: Some(group_id), .. } => {
-                    self.nearest_tap_surface(element).map(|surface| (Some(surface), group_id))
-                }
-                _ => None,
-            }
-        }))
+            }))
     }
 
     /// True when a hit belongs to this particular editor's tap group.
     #[doc(hidden)]
     #[must_use]
-    pub fn preserves_editable_group_with_hit(&self, editor: ElementId, hit: &PointerHitTest) -> bool {
-        let Some(group) = self.text_field_group_id(editor) else { return false; };
+    pub fn preserves_editable_group_with_hit(
+        &self,
+        editor: ElementId,
+        hit: &PointerHitTest,
+    ) -> bool {
+        let Some(group) = self.text_field_group_id(editor) else {
+            return false;
+        };
         let surface = self.nearest_tap_surface(editor);
         self.hit_editable_groups(hit)
             .any(|(hit_surface, hit_group)| hit_surface == surface && hit_group == group)
@@ -563,15 +614,21 @@ impl WidgetTree {
         event: RawPointerEvent,
     ) -> Option<ElementId> {
         let key = GestureArenaKey::pointer_device(window, event.device, event.pointer);
-        self.input.raw_pointer_routes.get_mut(&key)?.editable_outside_owner.take()
+        self.input
+            .raw_pointer_routes
+            .get_mut(&key)?
+            .editable_outside_owner
+            .take()
     }
 
     /// Dispatches a tap-outside notification to the editor identified
     /// when the pointer went down. A stale element does not receive it.
     #[doc(hidden)]
     pub fn dispatch_editable_tap_outside(&self, editor: ElementId, event: RawPointerEvent) -> bool {
-        let Some(WidgetKind::TextField(spec)) =
-            self.elements.get(editor.0).map(|element| element.widget.kind())
+        let Some(WidgetKind::TextField(spec)) = self
+            .elements
+            .get(editor.0)
+            .map(|element| element.widget.kind())
         else {
             return false;
         };
@@ -636,8 +693,7 @@ impl WidgetTree {
         region: ElementId,
         target: Option<RenderObjectId>,
     ) -> bool {
-        let Some(mut current) = target.and_then(|render| self.element_for_render(render))
-        else {
+        let Some(mut current) = target.and_then(|render| self.element_for_render(render)) else {
             return true;
         };
         loop {
@@ -756,13 +812,19 @@ impl WidgetTree {
     /// Diagnostics for a mounted mouse region and its live geometry.
     #[must_use]
     pub fn mouse_region_diagnostics(&self, element: ElementId) -> Option<MouseRegionDiagnostics> {
-        let RawInputKind::MouseRegion { callbacks, cursor, opaque, behavior, .. } =
-            self.raw_input_kind(element)?
+        let RawInputKind::MouseRegion {
+            callbacks,
+            cursor,
+            opaque,
+            behavior,
+            ..
+        } = self.raw_input_kind(element)?
         else {
             return None;
         };
         let render = self.renders.get(self.render_id(element)?.0)?;
-        let mut diagnostics = MouseRegionDiagnostics::for_region(callbacks, *behavior, *cursor, *opaque);
+        let mut diagnostics =
+            MouseRegionDiagnostics::for_region(callbacks, *behavior, *cursor, *opaque);
         diagnostics.parent_offset = render.parent.map(|_| render.offset);
         diagnostics.constraints = render.constraints;
         diagnostics.size = render.constraints.map(|_| render.size);
@@ -777,12 +839,24 @@ impl WidgetTree {
         element: ElementId,
     ) -> Option<RawGestureDetectorDiagnostics> {
         let RawInputKind::RawGestureDetector {
-            factories, semantics, behavior, behavior_explicit, exclude_from_semantics,
-        } = self.raw_input_kind(element)? else { return None };
+            factories,
+            semantics,
+            behavior,
+            behavior_explicit,
+            exclude_from_semantics,
+        } = self.raw_input_kind(element)?
+        else {
+            return None;
+        };
         let recognizers = self.input.raw_recognizers.get(&element);
-        let names = factories.iter().filter_map(|factory| {
-            recognizers?.get(&factory.type_id()).map(|recognizer| recognizer.debug_description())
-        }).collect();
+        let names = factories
+            .iter()
+            .filter_map(|factory| {
+                recognizers?
+                    .get(&factory.type_id())
+                    .map(|recognizer| recognizer.debug_description())
+            })
+            .collect();
         Some(RawGestureDetectorDiagnostics {
             recognizers: names,
             semantics_override: semantics.is_some(),
@@ -1018,14 +1092,22 @@ impl WidgetTree {
     ) -> Option<MouseTransitionCallback> {
         if let Some(span) = &entry.span {
             let annotation = span.annotation()?;
-            return if entering { &annotation.on_enter } else { &annotation.on_exit }
-                .as_ref()
-                .cloned()
-                .map(MouseTransitionCallback::Span);
+            return if entering {
+                &annotation.on_enter
+            } else {
+                &annotation.on_exit
+            }
+            .as_ref()
+            .cloned()
+            .map(MouseTransitionCallback::Span);
         }
         let (callbacks, ..) = self.mouse_region_config(entry.element)?;
-        if entering { callbacks.on_enter } else { callbacks.on_exit }
-            .map(MouseTransitionCallback::Region)
+        if entering {
+            callbacks.on_enter
+        } else {
+            callbacks.on_exit
+        }
+        .map(MouseTransitionCallback::Region)
     }
 
     /// Diffs the device's hovered regions against `hit` and runs their enter
@@ -1092,13 +1174,17 @@ impl WidgetTree {
                 };
                 Some(MouseHoverEntry {
                     element,
-                    world_to_local: self.render_id(element)
+                    world_to_local: self
+                        .render_id(element)
                         .and_then(|id| self.pointer_listener_mapping(id)),
                     span,
                 })
             }));
             for element in self.focus_behavior_elements(hit.target()) {
-                if !next.iter().any(|entry| entry.element == element && entry.span.is_none()) {
+                if !next
+                    .iter()
+                    .any(|entry| entry.element == element && entry.span.is_none())
+                {
                     next.push(MouseHoverEntry {
                         element,
                         world_to_local: None,
@@ -1445,7 +1531,10 @@ impl WidgetTree {
             let Some(disposition) = self.input.gesture_arena.disposition(key, member) else {
                 continue;
             };
-            if matches!(disposition, GestureDisposition::Rejected | GestureDisposition::Cancelled) {
+            if matches!(
+                disposition,
+                GestureDisposition::Rejected | GestureDisposition::Cancelled
+            ) {
                 continue;
             }
             let recognizer = self
@@ -1512,9 +1601,7 @@ impl WidgetTree {
     ) {
         let entries = self.input.gesture_arena.accept(key, member);
         self.apply_arena_entries(key, entries);
-        if self.input.gesture_arena.disposition(key, member)
-            == Some(GestureDisposition::Accepted)
-        {
+        if self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Accepted) {
             self.dispatch_raw_gesture_action(key, member, action);
         }
     }
@@ -1602,7 +1689,14 @@ impl WidgetTree {
         let members = active
             .members
             .iter()
-            .map(|member| (member.member, member.element, member.type_id, member.cancelled))
+            .map(|member| {
+                (
+                    member.member,
+                    member.element,
+                    member.type_id,
+                    member.cancelled,
+                )
+            })
             .collect::<Vec<_>>();
         let element = active.element;
         if self.input.active_gestures.contains_key(&key) {
@@ -1625,7 +1719,9 @@ impl WidgetTree {
                     .get_mut(&member_element)
                     .and_then(|recognizers| recognizers.get_mut(&type_id))
                 {
-                    if let incular_gestures::GestureArenaSource::Pointer { pointer, .. } = key.source {
+                    if let incular_gestures::GestureArenaSource::Pointer { pointer, .. } =
+                        key.source
+                    {
                         recognizer.cancel_pointer(pointer);
                     } else {
                         recognizer.cancel();
@@ -1678,7 +1774,9 @@ impl WidgetTree {
         // An empty captured route still marks a pressed contact. A later
         // buttonless move on that stream is not an independent hover.
         for route in self.input.raw_pointer_routes.values_mut() {
-            route.listeners.retain(|candidate| candidate.element != element);
+            route
+                .listeners
+                .retain(|candidate| candidate.element != element);
             route.tap_path.retain(|candidate| *candidate != element);
         }
         let mut detached_span = false;

@@ -1,4 +1,7 @@
-use super::super::{intrinsics::{IntrinsicKind, LayoutBuilderMeasure, forwards_intrinsic_child}, *};
+use super::super::{
+    intrinsics::{IntrinsicKind, LayoutBuilderMeasure, forwards_intrinsic_child},
+    *,
+};
 use crate::tree::widget::aligned_child_offset;
 
 fn invalid_constraint_transform(error: incular_config::ConstraintError) -> TreeError {
@@ -22,12 +25,17 @@ impl WidgetTree {
             // The callback can alter the retained tree. Only real layout
             // may run it, not a probe with artificial constraints.
             return if cfg!(debug_assertions) {
-                Err(TreeError::LayoutDiagnostics(LayoutBuilderMeasure::Intrinsic.diagnostic()))
+                Err(TreeError::LayoutDiagnostics(
+                    LayoutBuilderMeasure::Intrinsic.diagnostic(),
+                ))
             } else {
                 Ok(0.)
             };
         }
-        if matches!(node.object.kind(), RenderKind::LayoutBuilder | RenderKind::AnimationTicker { .. }) {
+        if matches!(
+            node.object.kind(),
+            RenderKind::LayoutBuilder | RenderKind::AnimationTicker { .. }
+        ) {
             let effective = self.parent_data_render(child, probe)?;
             if effective != child {
                 return with_recursive_tree_stack(|| {
@@ -50,9 +58,9 @@ impl WidgetTree {
                     let slot = self.parent_data_render(grandchild, probe)?;
                     let (factor, _) = self.flex_child_metadata(slot);
                     let measured = with_recursive_tree_stack(|| {
-                        if let Some(extent) = self.dry_intrinsic_extent(
-                            slot, dimension, IntrinsicKind::Max, cross,
-                        ) {
+                        if let Some(extent) =
+                            self.dry_intrinsic_extent(slot, dimension, IntrinsicKind::Max, cross)
+                        {
                             return Ok(extent);
                         }
                         self.probe_intrinsic_extent(slot, dimension, probe)
@@ -82,12 +90,15 @@ impl WidgetTree {
                 mode: ChildLayoutMode::QuarterTurns(_),
             } => {
                 let cross = dimension.cross_extent(probe.biggest());
-                if let Some(extent) = self.dry_intrinsic_extent(child, dimension, IntrinsicKind::Max, cross) {
+                if let Some(extent) =
+                    self.dry_intrinsic_extent(child, dimension, IntrinsicKind::Max, cross)
+                {
                     return Ok(extent);
                 }
                 self.layout_render(child, probe)?;
                 return Ok(dimension.main_extent(
-                    self.render_live(child, "rotated intrinsic child remains live").size,
+                    self.render_live(child, "rotated intrinsic child remains live")
+                        .size,
                 ));
             }
             RenderKind::Text { .. }
@@ -148,7 +159,11 @@ impl WidgetTree {
                 })
                 .map(|extent| extent * factor);
             }
-            RenderKind::Unconstrained { constrained_axis, transform, .. } => {
+            RenderKind::Unconstrained {
+                constrained_axis,
+                transform,
+                ..
+            } => {
                 let Some(&grandchild) = node.children.first() else {
                     return Ok(0.);
                 };
@@ -157,8 +172,12 @@ impl WidgetTree {
                     Axis::Vertical => probe.max_width(),
                 };
                 let child_probe = transformed_unconstrained_intrinsic_probe(
-                    dimension, cross, *constrained_axis, transform.as_ref(),
-                ).map_err(invalid_constraint_transform)?;
+                    dimension,
+                    cross,
+                    *constrained_axis,
+                    transform.as_ref(),
+                )
+                .map_err(invalid_constraint_transform)?;
                 return with_recursive_tree_stack(|| {
                     self.probe_intrinsic_extent(grandchild, dimension, child_probe)
                 });
@@ -263,13 +282,20 @@ impl WidgetTree {
             RenderKind::Colored { .. } => {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, constraints)?;
-                    let size = self.render_live(child, "colored child must remain live").size;
+                    let size = self
+                        .render_live(child, "colored child must remain live")
+                        .size;
                     (constraints.constrain(size), ChildOffsets::One(Offset::ZERO))
                 } else {
                     (constraints.smallest(), ChildOffsets::default())
                 }
             }
-            RenderKind::Decorated { desired, has_content, has_paint_child, .. } => {
+            RenderKind::Decorated {
+                desired,
+                has_content,
+                has_paint_child,
+                ..
+            } => {
                 let mut offsets = ChildOffsets::default();
                 let mut children = children.iter().copied();
                 // The content alone determines the geometry of the proxy box.
@@ -290,7 +316,8 @@ impl WidgetTree {
                 };
                 // RenderDecoratedBox is a proxy for the content baseline,
                 // not the painter's geometry or a stale removed child.
-                self.render_live_mut(id, "decorated render must remain live").baseline = baseline;
+                self.render_live_mut(id, "decorated render must remain live")
+                    .baseline = baseline;
                 let wanted = desired.unwrap_or(child_size);
                 let size = constraints.constrain(Size::new(
                     wanted.width.max(child_size.width),
@@ -386,11 +413,16 @@ impl WidgetTree {
                 fill_axes,
             } => {
                 if self.preview_layout_active
-                    && let Some(dimension) = preview_unbounded_axis(constraints, fill_axes.0, fill_axes.1)
+                    && let Some(dimension) =
+                        preview_unbounded_axis(constraints, fill_axes.0, fill_axes.1)
                 {
-                    return Err(TreeError::UnboundedPreviewLayout { widget: "SizedBox", dimension });
+                    return Err(TreeError::UnboundedPreviewLayout {
+                        widget: "SizedBox",
+                        dimension,
+                    });
                 }
-                let child_constraints = fitted_additional_constraints(constraints, additional, fill_axes);
+                let child_constraints =
+                    fitted_additional_constraints(constraints, additional, fill_axes);
                 if let Some(&child) = children.first() {
                     self.layout_render(child, child_constraints)?;
                     let child = self.render_live(child, "retained render must remain live");
@@ -402,14 +434,18 @@ impl WidgetTree {
                 } else {
                     self.render_live_mut(id, "constrained render must remain live")
                         .baseline = None;
-                    (child_constraints.constrain(Size::ZERO), ChildOffsets::default())
+                    (
+                        child_constraints.constrain(Size::ZERO),
+                        ChildOffsets::default(),
+                    )
                 }
             }
             RenderKind::Limited {
                 max_width,
                 max_height,
             } => {
-                let child_constraints = limited_child_constraints(constraints, max_width, max_height);
+                let child_constraints =
+                    limited_child_constraints(constraints, max_width, max_height);
                 if let Some(&child) = children.first() {
                     self.layout_render(child, child_constraints)?;
                     let size = self
@@ -500,9 +536,15 @@ impl WidgetTree {
                 clip_behavior,
             } => {
                 let measured = if let Some(&child) = children.first() {
-                    let child_constraints = self.memoized_unconstrained_bounds(
-                        id, constraints, constrained_axis, transform.as_ref(), ConstraintMeasurement::Layout,
-                    ).map_err(invalid_constraint_transform)?;
+                    let child_constraints = self
+                        .memoized_unconstrained_bounds(
+                            id,
+                            constraints,
+                            constrained_axis,
+                            transform.as_ref(),
+                            ConstraintMeasurement::Layout,
+                        )
+                        .map_err(invalid_constraint_transform)?;
                     self.layout_render(child, child_constraints)?;
                     let child = self.render_live(child, "retained render must remain live");
                     Some((child.size, child.baseline))
@@ -580,9 +622,11 @@ impl WidgetTree {
                     // The bottom-edge fallback positions a child without
                     // inventing a baseline. Both real child metrics move
                     // by the same offset, even if one was not used to place it.
-                    let alphabetic = child.selected_baseline(incular_text::TextBaseline::Alphabetic)
+                    let alphabetic = child
+                        .selected_baseline(incular_text::TextBaseline::Alphabetic)
                         .map(|value| value + offset.y);
-                    let ideographic = child.selected_baseline(incular_text::TextBaseline::Ideographic)
+                    let ideographic = child
+                        .selected_baseline(incular_text::TextBaseline::Ideographic)
                         .map(|value| value + offset.y);
                     self.render_live_mut(id, "baseline render must remain live")
                         .set_baseline_metrics(alphabetic, ideographic);

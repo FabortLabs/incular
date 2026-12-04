@@ -175,7 +175,9 @@ fn mounted_rich_paragraph_scales_text_runs_once() {
         let layout = tree.text_layout(render).unwrap();
         (
             layout.metrics,
-            (0..3).map(|i| layout.lines[0].selection_spans(i, i + 1)).collect::<Vec<_>>(),
+            (0..3)
+                .map(|i| layout.lines[0].selection_spans(i, i + 1))
+                .collect::<Vec<_>>(),
             layout.line_caret_positions(0).to_vec(),
         )
     };

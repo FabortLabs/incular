@@ -1534,12 +1534,8 @@ fn declarative_navigators_dispose_cleanly_during_a_nonadjacent_page_warp() {
             .unwrap();
         runtime.tree().verify_invariants().unwrap();
     };
-    let present = |runtime: &Runtime, name: &str| {
-        runtime
-            .tree()
-            .element_with_key(&Key::from(name))
-            .is_some()
-    };
+    let present =
+        |runtime: &Runtime, name: &str| runtime.tree().element_with_key(&Key::from(name)).is_some();
 
     draw(&mut runtime, Some(view([0, 1, 2])), 0);
     assert!(present(&runtime, "route 0"));

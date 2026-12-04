@@ -26,8 +26,9 @@ pub use animations::{
     animation_min,
 };
 pub use controller::{
-    AnimationBehavior, AnimationController, AnimationControllerDisposeError, AnimationListenerChannel,
-    AnimationListenerError, AnimationStatus, RepeatOptions, disable_animations, set_disable_animations,
+    AnimationBehavior, AnimationController, AnimationControllerDisposeError,
+    AnimationListenerChannel, AnimationListenerError, AnimationStatus, RepeatOptions,
+    disable_animations, set_disable_animations,
 };
 pub use curve2d::{
     CatmullRomCurve, CatmullRomSpline, CatmullRomSplineError, Curve2D, Curve2DSample,
@@ -45,10 +46,10 @@ pub use physics::{
     ScrollSpringSimulation, Simulation, SpringDescription, SpringSimulation, SpringType, Tolerance,
 };
 pub use scheduler::{
-    ActiveTimeDilation, FrameCallbackId, FrameCallbackOptions, InvalidTimeDilation, PerformanceMode,
-    PerformanceModeRequestHandle, Priority, Ticker, TickerAbsorbError, TickerCanceled, TickerFuture, TickerOrCancel, TickerStream,
-    TickerProvider, TickerProviderError, TickerProviderErrorKind, TickerStartDiagnostic,
-    TickerStartError,
+    ActiveTimeDilation, FrameCallbackId, FrameCallbackOptions, InvalidTimeDilation,
+    PerformanceMode, PerformanceModeRequestHandle, Priority, Ticker, TickerAbsorbError,
+    TickerCanceled, TickerFuture, TickerOrCancel, TickerProvider, TickerProviderError,
+    TickerProviderErrorKind, TickerStartDiagnostic, TickerStartError, TickerStream,
     add_persistent_frame_callback, add_post_frame_callback, cancel_frame_callback,
     current_frame_time, current_system_frame_time,
     debug_assert_no_pending_performance_mode_requests, debug_assert_no_time_dilation,

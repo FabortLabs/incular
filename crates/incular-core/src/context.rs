@@ -285,7 +285,11 @@ impl TrackerInner {
                 .inherited_projections
                 .borrow()
                 .get(&consumer)
-                .is_some_and(|groups| groups.iter().any(|(_, group)| group.sources.contains(source)))
+                .is_some_and(|groups| {
+                    groups
+                        .iter()
+                        .any(|(_, group)| group.sources.contains(source))
+                })
     }
 
     fn dependency_count(&self, consumer: ConsumerId) -> usize {
@@ -818,10 +822,13 @@ impl BuildContext {
     #[doc(hidden)]
     pub fn retain_inherited_source(&self, source: &DependencySource) {
         with_active_scope(|scope| {
-            scope.tracker.record_source_in(&scope.tracker.pinned_sources, scope.consumer, source);
+            scope
+                .tracker
+                .record_source_in(&scope.tracker.pinned_sources, scope.consumer, source);
         })
         .unwrap_or_else(|| {
-            self.tracker.record_source_in(&self.tracker.pinned_sources, self.consumer, source);
+            self.tracker
+                .record_source_in(&self.tracker.pinned_sources, self.consumer, source);
         });
     }
 

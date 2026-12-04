@@ -793,14 +793,18 @@ fn an_open_trailing_report_changes_metrics_without_removing_the_pixel_bound() {
 #[test]
 fn a_released_list_retires_only_its_own_unmeasured_start_pixels() {
     let controller = ScrollController::new().with_initial_scroll_offset(91.);
-    let first = controller.try_attach_fresh_scroll_position(owner(1)).unwrap();
+    let first = controller
+        .try_attach_fresh_scroll_position(owner(1))
+        .unwrap();
     controller.configure_initial_scroll_offset(420.);
     first.update_extents(extents(2_000., 0.)).unwrap();
     assert_eq!(controller.pending_initial_pixel_offset(), Some(420.));
     assert!(first.release());
     assert_eq!(controller.pending_initial_pixel_offset(), Some(91.));
 
-    let next = controller.try_attach_fresh_scroll_position(owner(1)).unwrap();
+    let next = controller
+        .try_attach_fresh_scroll_position(owner(1))
+        .unwrap();
     controller.configure_initial_scroll_offset(600.);
     assert!(!first.release());
     assert_eq!(controller.pending_initial_pixel_offset(), Some(600.));
@@ -846,17 +850,19 @@ fn centered_page_bounds_notify_without_rewriting_content_geometry() {
     let controller = ScrollController::new();
     let lease = controller.try_attach(owner(1)).unwrap();
     let raw = extents(750., 100.);
-    let page = ViewportMetricsUpdate::new(
-        750.,
-        100.,
-        ScrollPhysics::PAGE.with_page_geometry(1.25),
-    );
+    let page = ViewportMetricsUpdate::new(750., 100., ScrollPhysics::PAGE.with_page_geometry(1.25));
     lease.update_extents(raw).unwrap();
-    assert_eq!((controller.min_offset(), controller.max_offset()), (0., 650.));
+    assert_eq!(
+        (controller.min_offset(), controller.max_offset()),
+        (0., 650.)
+    );
     let (log, _guard) = notification_log(&controller);
 
     lease.update_extents(page).unwrap();
-    assert_eq!((controller.min_offset(), controller.max_offset()), (12.5, 637.5));
+    assert_eq!(
+        (controller.min_offset(), controller.max_offset()),
+        (12.5, 637.5)
+    );
     assert_eq!(controller.content_extent(), 750.);
     assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
 
@@ -865,7 +871,10 @@ fn centered_page_bounds_notify_without_rewriting_content_geometry() {
     assert!(log.borrow().is_empty());
 
     lease.update_extents(raw).unwrap();
-    assert_eq!((controller.min_offset(), controller.max_offset()), (0., 650.));
+    assert_eq!(
+        (controller.min_offset(), controller.max_offset()),
+        (0., 650.)
+    );
     assert_eq!(controller.content_extent(), 750.);
     assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
 }

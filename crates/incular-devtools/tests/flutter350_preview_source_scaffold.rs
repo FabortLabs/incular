@@ -826,8 +826,14 @@ fn web_startup_replaces_stale_custom_files_but_native_startup_does_not_copy_them
 
     let first = project.prepare_web_source_scaffold("sdk", HOST).unwrap();
     assert_eq!(first.preview_count, 1);
-    assert_eq!(fs::read(output.join("index.html")).unwrap(), b"<html>custom index</html>");
-    assert_eq!(fs::read(output.join("stale.js")).unwrap(), b"console.log(\"stale\");");
+    assert_eq!(
+        fs::read(output.join("index.html")).unwrap(),
+        b"<html>custom index</html>"
+    );
+    assert_eq!(
+        fs::read(output.join("stale.js")).unwrap(),
+        b"console.log(\"stale\");"
+    );
     let registry = fs::read(&first.registry_path).unwrap();
 
     fs::remove_file(root.join("web/stale.js")).unwrap();
@@ -837,8 +843,14 @@ fn web_startup_replaces_stale_custom_files_but_native_startup_does_not_copy_them
     assert!(!second.registry_changed);
     assert_eq!(fs::read(second.registry_path).unwrap(), registry);
     assert!(!output.join("stale.js").exists());
-    assert_eq!(fs::read(output.join("new.js")).unwrap(), b"console.log(\"new\");");
-    assert_eq!(fs::read(output.join("index.html")).unwrap(), b"<html>custom index</html>");
+    assert_eq!(
+        fs::read(output.join("new.js")).unwrap(),
+        b"console.log(\"new\");"
+    );
+    assert_eq!(
+        fs::read(output.join("index.html")).unwrap(),
+        b"<html>custom index</html>"
+    );
 }
 
 #[cfg(unix)]
@@ -866,6 +878,9 @@ fn a_failed_web_asset_refresh_leaves_the_previous_registry_and_web_files() {
         Err(PreviewSourceScaffoldError::WebAssets(_))
     ));
     assert_eq!(fs::read(first.registry_path).unwrap(), registry);
-    assert_eq!(fs::read(output.join("index.html")).unwrap(), b"<html>initial</html>");
+    assert_eq!(
+        fs::read(output.join("index.html")).unwrap(),
+        b"<html>initial</html>"
+    );
     assert!(!output.join("outside").exists());
 }

@@ -33,7 +33,11 @@ pub struct OverscrollIndicatorNotification {
 impl OverscrollIndicatorNotification {
     #[must_use]
     pub const fn new(leading: bool) -> Self {
-        Self { leading, paint_offset: Cell::new(0.), accepted: Cell::new(true) }
+        Self {
+            leading,
+            paint_offset: Cell::new(0.),
+            accepted: Cell::new(true),
+        }
     }
 
     /// How far the glow paints inward from the affected edge.
@@ -44,7 +48,8 @@ impl OverscrollIndicatorNotification {
 
     /// Offsets a glowing indicator; stretching ignores this value.
     pub fn set_paint_offset(&self, offset: f32) {
-        self.paint_offset.set(if offset.is_finite() { offset } else { 0. });
+        self.paint_offset
+            .set(if offset.is_finite() { offset } else { 0. });
     }
 
     #[must_use]
@@ -120,11 +125,19 @@ impl From<StretchEffect> for Widget {
         let (transform, pivot) = match value.axis {
             Axis::Vertical => (
                 CoreTransform::scale_non_uniform(1., scale),
-                if forward { Alignment::TOP_CENTER } else { Alignment::BOTTOM_CENTER },
+                if forward {
+                    Alignment::TOP_CENTER
+                } else {
+                    Alignment::BOTTOM_CENTER
+                },
             ),
             Axis::Horizontal => (
                 CoreTransform::scale_non_uniform(scale, 1.),
-                if forward { Alignment::CENTER_LEFT } else { Alignment::CENTER_RIGHT },
+                if forward {
+                    Alignment::CENTER_LEFT
+                } else {
+                    Alignment::CENTER_RIGHT
+                },
             ),
         };
         // Keep this wrapper even at identity so scroll contents, position,
@@ -335,7 +348,8 @@ impl StretchState {
                 // In the pinned Flutter implementation the guard compares
                 // a runtime Type with an OverscrollNotification instance,
                 // so each delivered overscroll sends a fresh confirmation.
-                let confirmation = OverscrollIndicatorNotification::new(notification.overscroll < 0.);
+                let confirmation =
+                    OverscrollIndicatorNotification::new(notification.overscroll < 0.);
                 dispatcher.dispatch(&confirmation);
                 self.accepted.set(confirmation.accepted());
                 if !confirmation.accepted() {
@@ -361,13 +375,18 @@ impl StretchState {
                 self.total_overscroll.set(0.);
                 if self.accepted.get() {
                     let mut velocity = match notification.drag_details {
-                        Some(ScrollDragDetails::End { velocity, .. }) => match notification.metrics.axis {
-                            Axis::Vertical => velocity.y,
-                            Axis::Horizontal => velocity.x,
-                        },
+                        Some(ScrollDragDetails::End { velocity, .. }) => {
+                            match notification.metrics.axis {
+                                Axis::Vertical => velocity.y,
+                                Axis::Horizontal => velocity.x,
+                            }
+                        }
                         _ => 0.,
                     };
-                    if matches!(notification.metrics.axis_direction, AxisDirection::Up | AxisDirection::Left) {
+                    if matches!(
+                        notification.metrics.axis_direction,
+                        AxisDirection::Up | AxisDirection::Left
+                    ) {
                         velocity = -velocity;
                     }
                     self.scroll_end(velocity);
@@ -870,12 +889,12 @@ impl GlowIndicatorState {
             return;
         }
         let metrics = notification.metrics;
-        self.leading
-            .paint_offset_scroll_pixels
-            .set(-(metrics.pixels - metrics.min_scroll_extent).min(self.leading.paint_offset.get()));
-        self.trailing
-            .paint_offset_scroll_pixels
-            .set(-(metrics.max_scroll_extent - metrics.pixels).min(self.trailing.paint_offset.get()));
+        self.leading.paint_offset_scroll_pixels.set(
+            -(metrics.pixels - metrics.min_scroll_extent).min(self.leading.paint_offset.get()),
+        );
+        self.trailing.paint_offset_scroll_pixels.set(
+            -(metrics.max_scroll_extent - metrics.pixels).min(self.trailing.paint_offset.get()),
+        );
         match notification.kind {
             ScrollNotificationType::Overscroll => {
                 let is_leading = notification.overscroll < 0.;
@@ -1200,14 +1219,24 @@ impl ScrollOverscrollIndicator {
     }
 
     pub(crate) fn shader_stretch(&self) -> Option<(Axis, f32)> {
-        matches!(self.style.get(), OverscrollStyle::Stretch { shader_filter: true })
-            .then(|| self.stretch_strength())
+        matches!(
+            self.style.get(),
+            OverscrollStyle::Stretch {
+                shader_filter: true
+            }
+        )
+        .then(|| self.stretch_strength())
     }
 
     /// The desktop matrix fallback, anchored at the pulled edge.
     /// Paint-only: layout and hit testing keep the plain scroll translation.
     pub(crate) fn stretch_transform(&self, viewport: Size) -> Option<CoreTransform> {
-        if !matches!(self.style.get(), OverscrollStyle::Stretch { shader_filter: false }) {
+        if !matches!(
+            self.style.get(),
+            OverscrollStyle::Stretch {
+                shader_filter: false
+            }
+        ) {
             return None;
         }
         let (axis, strength) = self.stretch_strength();

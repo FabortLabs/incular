@@ -554,7 +554,8 @@ impl<T> TreeSliverController<T> {
         node: TreeSliverNodeId,
         inspect: impl FnOnce(&TreeSliverNode<T>) -> R,
     ) -> Option<R> {
-        self.with_state(|state| state.find_node(node).map(inspect)).flatten()
+        self.with_state(|state| state.find_node(node).map(inspect))
+            .flatten()
     }
 
     #[must_use]

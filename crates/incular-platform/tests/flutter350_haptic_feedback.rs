@@ -27,7 +27,9 @@ impl FlutterPlatformMessenger for Messenger {
         channel: &'static str,
         payload: Option<Vec<u8>>,
     ) -> impl Future<Output = Result<Option<Vec<u8>>, Self::Error>> {
-        self.calls.borrow_mut().push((channel, payload.expect("method call bytes")));
+        self.calls
+            .borrow_mut()
+            .push((channel, payload.expect("method call bytes")));
         ready(self.reply.clone())
     }
 }
@@ -205,15 +207,28 @@ fn framework_back_ownership_sends_exact_booleans_only_to_native_android() {
         reply: Ok(Some(b"[null]".to_vec())),
     });
     for handles in [false, true, false] {
-        finish(navigator.set_framework_handles_back_for(TargetPlatform::Android, false, handles)).unwrap();
-        check_command(&log, "flutter/platform", "SystemNavigator.setFrameworkHandlesBack", json!(handles));
+        finish(navigator.set_framework_handles_back_for(TargetPlatform::Android, false, handles))
+            .unwrap();
+        check_command(
+            &log,
+            "flutter/platform",
+            "SystemNavigator.setFrameworkHandlesBack",
+            json!(handles),
+        );
     }
-    for platform in [TargetPlatform::Android, TargetPlatform::Linux, TargetPlatform::Ios] {
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Linux,
+        TargetPlatform::Ios,
+    ] {
         finish(navigator.set_framework_handles_back_for(platform, true, true)).unwrap();
     }
     for platform in [
-        TargetPlatform::Linux, TargetPlatform::Ios, TargetPlatform::Windows,
-        TargetPlatform::MacOs, TargetPlatform::Fuchsia,
+        TargetPlatform::Linux,
+        TargetPlatform::Ios,
+        TargetPlatform::Windows,
+        TargetPlatform::MacOs,
+        TargetPlatform::Fuchsia,
     ] {
         finish(navigator.set_framework_handles_back_for(platform, false, true)).unwrap();
     }

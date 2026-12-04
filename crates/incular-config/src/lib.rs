@@ -21,12 +21,14 @@ pub use alignment::{
     WrapCrossAlignment,
 };
 pub use alignment_geometry::{AlignmentGeometry, AlignmentResolutionError};
-pub use constraints::{BoxConstraintValidationError, ConstraintError, Constraints, ViewConstraints};
+pub use constraints::{
+    BoxConstraintValidationError, ConstraintError, Constraints, ViewConstraints,
+};
 pub use defaults::{ApplicationDefaults, TransparencyMode, WidgetDefaults, WindowSizePolicy};
 pub use environment::{
-    Brightness, ContentSensitivity, DeviceGestureSettings, DisplayCornerRadii, DisplayFeature, DisplayFeatureState,
-    DisplayFeatureType, InputCapabilities, MediaQueryEdges, NavigationMode, RuntimeEnvironment,
-    TargetPlatform,
+    Brightness, ContentSensitivity, DeviceGestureSettings, DisplayCornerRadii, DisplayFeature,
+    DisplayFeatureState, DisplayFeatureType, InputCapabilities, MediaQueryEdges, NavigationMode,
+    RuntimeEnvironment, TargetPlatform,
 };
 pub use icu_locale::Locale;
 pub use incular_core::TextDirection;

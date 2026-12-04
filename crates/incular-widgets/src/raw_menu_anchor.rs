@@ -470,7 +470,10 @@ impl MenuController {
     /// Opens the menu, at `position` relative to the anchor when given.
     /// Open sibling menus close. A group cannot be opened.
     pub fn open(&self, position: Option<Offset>) {
-        let request = MenuControllerOpen { controller: self, position };
+        let request = MenuControllerOpen {
+            controller: self,
+            position,
+        };
         if let Some(delegate) = &self.delegate {
             delegate.open(request);
         } else {
@@ -926,7 +929,6 @@ impl RawMenuAnchorGroup {
         DiagnosticsNode::new("RawMenuAnchorGroup", "RawMenuAnchorGroup")
             .with_properties(vec![object_flag("controller", Some(&self.controller))])
     }
-
 }
 
 impl From<RawMenuAnchorGroup> for Widget {

@@ -12,7 +12,9 @@ use std::{
 use incular_core::reactivity::DependencySource;
 use incular_widgets::BuildContext;
 
-use super::{NavigationEvent, Navigator, NavigatorObserver, Route, RouteId, RoutePresentation, RouteSettings};
+use super::{
+    NavigationEvent, Navigator, NavigatorObserver, Route, RouteId, RoutePresentation, RouteSettings,
+};
 use crate::navigator::{RoutePairChange, RoutePairObserver, WeakNavigator};
 use crate::route_data::ObservedRouteSettings;
 
@@ -278,7 +280,10 @@ impl ModalRoute {
     /// The most recent transition received from the route above this scope.
     #[must_use]
     pub fn received_transition(&self) -> Option<crate::DelegatedTransition> {
-        self.route.transition.route_animation()?.received_transition()
+        self.route
+            .transition
+            .route_animation()?
+            .received_transition()
     }
 
     /// The observable restoration scope ID of this mounted route.

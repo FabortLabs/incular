@@ -16,10 +16,10 @@ mod gallery;
 pub use gallery::{PreviewGallery, PreviewGalleryEntry};
 pub mod ide_theme;
 mod inspector;
-pub(crate) use inspector::{InspectorBoundary, InspectorSource};
 pub use inspector::PreviewInspectorSelection;
-pub mod search;
+pub(crate) use inspector::{InspectorBoundary, InspectorSource};
 pub mod restart;
+pub mod search;
 
 use std::rc::Rc;
 
@@ -546,11 +546,17 @@ impl From<ZoomablePreviewArea> for Widget {
         let vertical = area.vertical.unwrap_or_default();
         Builder::new(move |_| {
             let scale = area.controller.value().coefficients()[0] as f32;
-            let scale = if scale.is_finite() && scale > 0. { scale } else { 1. };
-            let layout = ChildSizedLayout::new(move |_, size| (
-                Size::new(size.width * scale, size.height * scale),
-                Offset::ZERO,
-            ));
+            let scale = if scale.is_finite() && scale > 0. {
+                scale
+            } else {
+                1.
+            };
+            let layout = ChildSizedLayout::new(move |_, size| {
+                (
+                    Size::new(size.width * scale, size.height * scale),
+                    Offset::ZERO,
+                )
+            });
             let sized = Widget::from_kind(WidgetKind::CustomLayout {
                 delegate: CustomLayoutDelegate::ChildSized(layout),
                 children: vec![

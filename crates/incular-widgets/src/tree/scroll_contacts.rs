@@ -152,26 +152,31 @@ impl WidgetTree {
         };
         match axis {
             Some(Axis::Horizontal) => {
-                let resolved = group.update(key, self.input.scroll_drag_frame_time, details.delta.x)?;
+                let resolved =
+                    group.update(key, self.input.scroll_drag_frame_time, details.delta.x)?;
                 details.primary_delta = Some(resolved);
                 details.delta.x = resolved;
                 Some(GestureAction::HorizontalDrag(details))
             }
             Some(Axis::Vertical) => {
-                let resolved = group.update(key, self.input.scroll_drag_frame_time, details.delta.y)?;
+                let resolved =
+                    group.update(key, self.input.scroll_drag_frame_time, details.delta.y)?;
                 details.primary_delta = Some(resolved);
                 details.delta.y = resolved;
                 Some(GestureAction::VerticalDrag(details))
             }
             None if bracket.parallel_grid.is_some() => {
-                if group.strategy == MultitouchDragStrategy::LatestPointer && group.active != Some(key) {
+                if group.strategy == MultitouchDragStrategy::LatestPointer
+                    && group.active != Some(key)
+                {
                     return None;
                 }
                 if let Some(frame) = &mut group.boundary {
                     if let Some(stamp) = self.input.scroll_drag_frame_time {
                         frame.begin(stamp);
                     }
-                    details.delta = frame.update_scroll_pan(key, details.delta, group.members.len());
+                    details.delta =
+                        frame.update_scroll_pan(key, details.delta, group.members.len());
                 }
                 Some(GestureAction::Pan(details))
             }
@@ -190,9 +195,10 @@ impl WidgetTree {
             bracket.attachment == previous.id()
                 && bracket.parallel_grid.is_none()
                 && bracket.nested_header_activity.is_none()
-                && bracket.activity.as_mut().is_some_and(|activity| {
-                    activity.try_retarget_drag(previous, next)
-                })
+                && bracket
+                    .activity
+                    .as_mut()
+                    .is_some_and(|activity| activity.try_retarget_drag(previous, next))
         });
         if !moved {
             return;
@@ -201,15 +207,22 @@ impl WidgetTree {
             if bracket.attachment == previous.id() {
                 bracket.attachment = next.id();
                 bracket.controller = next.controller().clone();
-                bracket.drag_driver.controller.replace(bracket.controller.clone());
+                bracket
+                    .drag_driver
+                    .controller
+                    .replace(bracket.controller.clone());
             }
         }
-        let windows: Vec<_> = input.scroll_contact_groups.keys()
+        let windows: Vec<_> = input
+            .scroll_contact_groups
+            .keys()
             .filter_map(|&(window, id)| (id == previous.id()).then_some(window))
             .collect();
         for window in windows {
             if let Some(group) = input.scroll_contact_groups.remove(&(window, previous.id())) {
-                input.scroll_contact_groups.insert((window, next.id()), group);
+                input
+                    .scroll_contact_groups
+                    .insert((window, next.id()), group);
             }
         }
     }

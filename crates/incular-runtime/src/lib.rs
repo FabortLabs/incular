@@ -8,46 +8,47 @@ mod application_types;
 mod auxiliary_view_host;
 pub use auxiliary_view_host::NativeAuxiliaryPlacement;
 mod context;
+mod debug_view_paint;
 #[cfg(feature = "devtools")]
 mod devtools_inspection;
 mod environment;
-mod debug_view_paint;
 pub use debug_view_paint::DebugViewPaintSubscription;
 mod executor;
 pub use executor::sleep;
 mod file_dialogs;
 mod flutter_accessibility_evaluation;
 mod flutter_accessibility_inspector;
-mod flutter_inspector_selection;
 mod flutter_app_exit;
+mod flutter_inspector_selection;
 mod flutter_key_transit;
 mod flutter_navigation;
 pub use flutter_navigation::{
-    FlutterNavigationTask, FlutterRouteMessageError, FlutterRouteObservers, FlutterRouteSubscription,
+    FlutterNavigationTask, FlutterRouteMessageError, FlutterRouteObservers,
+    FlutterRouteSubscription,
 };
+mod first_frame;
 mod flutter_restoration_binding;
 mod flutter_text_input;
 mod focus_keys;
-mod first_frame;
 mod frame;
-mod render_debug;
 mod global_shortcuts;
 mod image_playback;
 mod profile_overlay;
 mod profiling;
 mod raw_keyboard;
 mod reactive;
+mod render_debug;
 mod request_admission;
 mod request_channel;
 mod request_registry;
 mod restoration;
-mod semantics_inspection;
 mod route_accessibility;
 mod route_focus;
 mod route_outlet;
 mod route_outlet_observers;
 mod route_tasks;
 mod semantics_activation;
+mod semantics_inspection;
 mod semantics_publication;
 mod simulation;
 mod system_assets;
@@ -96,6 +97,7 @@ pub use file_dialogs::{
     FileDialogCompletionStatus, FileDialogRequest, FileDialogService, MemoryFileDialogAdapter,
     NativeFileDialogCompletion, NativeFileDialogRequest,
 };
+pub use first_frame::FirstFrameController;
 pub use flutter_accessibility_evaluation::{
     FlutterAccessibilityEvaluationError, FlutterAccessibilityEvaluationResult,
     FlutterAccessibilityFinding,
@@ -109,25 +111,25 @@ pub use flutter_restoration_binding::FlutterRestorationBinding;
 pub use flutter_text_input::{
     FlutterDeltaTextInputConnection, FlutterDeltaTextInputError, FlutterKeyboardContentError,
     FlutterTextInputBinding, FlutterTextInputEditingError, FlutterTextInputFloatingCursorError,
-    FlutterTextInputLifecycleError, FlutterTextInputPrivateCommandError, FlutterTextInputSelectorError,
+    FlutterTextInputLifecycleError, FlutterTextInputPrivateCommandError,
+    FlutterTextInputSelectorError,
 };
-pub use semantics_activation::{GlobalSemanticsHandle, SemanticsEnabledSubscription, SemanticsHandle};
-pub use semantics_publication::{SemanticsPublicationError, SemanticsUpdate};
 pub use focus_keys::FocusKeySubscription;
-pub use first_frame::FirstFrameController;
 pub use render_debug::{RenderDebugFlags, RenderDebugFlagsEnabled};
-mod widget_debug;
-pub use widget_debug::{WidgetDebugFlags, WidgetDebugFlagsEnabled};
-pub use frame::{
-    EditingDiagnostics, EditorClipboardError, EditorClipboardOperation, EventTarget, FocusDiagnostics, FrameStats, HardwareKeyHandlerError,
-    KeyMessage, KeyMessageHandlerError, MouseCursorUpdate, PointerPacketCancellation,
-    PointerPacketDispatchError, Runtime, ViewFrameGeometry,
+pub use semantics_activation::{
+    GlobalSemanticsHandle, SemanticsEnabledSubscription, SemanticsHandle,
 };
-pub use incular_widgets::RawKeyboardListenerError;
+pub use semantics_publication::{SemanticsPublicationError, SemanticsUpdate};
+mod widget_debug;
 pub use flutter_key_transit::{
     FlutterEngineKeyData, FlutterEngineKeyEvent, FlutterKeyTransit, FlutterKeyTransitMode,
 };
-pub use raw_keyboard::{LegacyRawKeyboardError, LegacyRawKeyboardState, RawKeyboardSubscription};
+pub use frame::{
+    EditingDiagnostics, EditorClipboardError, EditorClipboardOperation, EventTarget,
+    FocusDiagnostics, FrameStats, HardwareKeyHandlerError, KeyMessage, KeyMessageHandlerError,
+    MouseCursorUpdate, PointerPacketCancellation, PointerPacketDispatchError, Runtime,
+    ViewFrameGeometry,
+};
 pub use global_shortcuts::{
     GlobalShortcutCompletionStatus, GlobalShortcutRegistration, GlobalShortcutRegistrationRequest,
     GlobalShortcutRequestId, GlobalShortcutService, GlobalShortcutUnregistrationRequest,
@@ -137,37 +139,38 @@ pub use global_shortcuts::{
 pub use incular_accessibility::AccessibilityDiagnostics;
 #[cfg(feature = "hot-reload")]
 pub use incular_core::hot_reload::{HotPatch, HotPatchError, aslr_reference};
+pub use incular_widgets::RawKeyboardListenerError;
+pub use incular_widgets::{TextEditingCallback, TextEditingCallbackError};
 pub use profiling::{
     AccessibilitySnapshot, BudgetStatistics, FrameHistory, FrameRecord, FrameStatistics,
     FrameTimings, FrameWork, GpuResourceSummary, GpuSample, PerformanceHub, PerformanceProfiler,
     PerformanceSnapshot, ProfilerMode, RenderFrameMetrics, SchedulerCounters, TextCacheSnapshot,
     WidgetWorkSnapshot, WindowPerformance,
 };
+pub use raw_keyboard::{LegacyRawKeyboardError, LegacyRawKeyboardState, RawKeyboardSubscription};
 pub use reactive::{
     Action, ActionDispatchError, ActionError, ActionState, Effect, Memo, MemoCycleError,
 };
 #[cfg(target_arch = "wasm32")]
 pub use restoration::BrowserRestorationStore;
-pub use semantics_inspection::{flutter_semantics_data_json, flutter_semantics_node_json};
 pub use restoration::{
     ClaimedRestorationScope, DEFAULT_RESTORATION_DEBOUNCE, DEFAULT_RESTORATION_SNAPSHOT_LIMIT,
     FRAMEWORK_RESTORATION_FORMAT_VERSION, FileRestorationStore, InMemoryRestorationStore,
     MAX_RESTORATION_SAVE_RETRIES, PendingRestorationScope, RESTORATION_RETRY_BACKOFF, Restorable,
-    RestorableBool, RestorableBoolN, RestorableDateTime, RestorableDateTimeN,
-    RestorableDouble, RestorableDoubleN, RestorableEnum,
-    RestorableEnumError, RestorableEnumN, RestorableInt,
+    RestorableBool, RestorableBoolN, RestorableDateTime, RestorableDateTimeN, RestorableDouble,
+    RestorableDoubleN, RestorableEnum, RestorableEnumError, RestorableEnumN, RestorableInt,
     RestorableIntN, RestorablePropertyDisposed, RestorableString, RestorableStringN,
-    RestorableTextEditingController, RestorableValueAccessError, RestorationDateOutOfRange,
-    RestorationDateTime,
-    RestorationConfig, RestorationDiagnostics,
-    RestorationHandle, RestorationHandoffError, RestorationMigration, RestorationOwnershipConflict, RestorationPropertyRegistry, RestorationRegistrationError,
-    RestorationRelocationError,
+    RestorableTextEditingController, RestorableValueAccessError, RestorationConfig,
+    RestorationDateOutOfRange, RestorationDateTime, RestorationDiagnostics, RestorationHandle,
+    RestorationHandoffError, RestorationMigration, RestorationOwnershipConflict,
+    RestorationPropertyRegistry, RestorationRegistrationError, RestorationRelocationError,
     RestorationStore, RestorationStoreError,
 };
 pub use route_focus::{RouteFocusOwner, RouteFocusState};
 pub use route_outlet::{OutletAttachError, OutletError, OutletId, OutletPlacement, RouteOutlet};
 pub use route_outlet_observers::RouteOutletObservers;
 pub use route_tasks::RouteTaskBinding;
+pub use semantics_inspection::{flutter_semantics_data_json, flutter_semantics_node_json};
 pub use simulation::{PointSpace, Screenshot, Simulation, SimulationError};
 #[cfg(not(target_arch = "wasm32"))]
 pub use tasks::TokioHandle;
@@ -175,7 +178,6 @@ pub use tasks::{
     AsyncState, AsyncValue, RuntimeDiagnostics, RuntimeSpawner, RuntimeWake, Task, TaskFailure,
     TaskHandle, TaskScope, UiDispatcher,
 };
-pub use incular_widgets::{TextEditingCallback, TextEditingCallbackError};
 pub use text_shortcuts::TextShortcutPlatform;
 pub use timing_callbacks::{
     FrameTimelineEvent, FrameTimingCallbackError, FrameTimingCallbacks, FrameTimingSubscription,
@@ -185,6 +187,7 @@ pub use transient_presentation::{
     ResolvedTransientPresentation, TransientFallbackReason, TransientPresentationResolution,
 };
 pub use undo::{UndoHistoryController, UndoHistoryState};
+pub use widget_debug::{WidgetDebugFlags, WidgetDebugFlagsEnabled};
 pub use window_commands::{
     NativeOperationCompletionStatus, NativeOperationRequest, NativeWindowCommand,
     WindowCommandEnqueueError, WindowHandle, WindowOpener, WindowPlacementError,

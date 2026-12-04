@@ -368,10 +368,14 @@ impl ColorFilter {
     #[must_use]
     pub const fn stage(self) -> ColorFilterStage {
         match self.stage {
-            StoredColorFilterStage::None | StoredColorFilterStage::AffineBlend { .. } => ColorFilterStage::None,
+            StoredColorFilterStage::None | StoredColorFilterStage::AffineBlend { .. } => {
+                ColorFilterStage::None
+            }
             StoredColorFilterStage::LinearToSrgbGamma => ColorFilterStage::LinearToSrgbGamma,
             StoredColorFilterStage::SrgbToLinearGamma => ColorFilterStage::SrgbToLinearGamma,
-            StoredColorFilterStage::Blend { color, mode } => ColorFilterStage::Blend { color, mode },
+            StoredColorFilterStage::Blend { color, mode } => {
+                ColorFilterStage::Blend { color, mode }
+            }
         }
     }
 
@@ -381,7 +385,11 @@ impl ColorFilter {
     pub fn blend_parameters(self) -> Option<(Color, BlendMode)> {
         match self.stage {
             StoredColorFilterStage::AffineBlend { color, mode } => Some((color, mode)),
-            StoredColorFilterStage::Blend { color, mode } if self.matrix == Self::identity().matrix => Some((color, mode)),
+            StoredColorFilterStage::Blend { color, mode }
+                if self.matrix == Self::identity().matrix =>
+            {
+                Some((color, mode))
+            }
             _ => None,
         }
     }
@@ -1127,7 +1135,10 @@ impl ImageFilter {
     }
     /// Same affine matrix constructor with Flutter's explicit filter quality.
     #[must_use]
-    pub fn matrix_with_quality(transform: incular_core::Transform, quality: crate::FilterQuality) -> Self {
+    pub fn matrix_with_quality(
+        transform: incular_core::Transform,
+        quality: crate::FilterQuality,
+    ) -> Self {
         if quality == crate::FilterQuality::Medium {
             Self::matrix(transform)
         } else {
