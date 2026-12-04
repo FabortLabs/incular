@@ -165,7 +165,7 @@ fn source_backdrop_frame(
     soft: bool,
     child: SourceChild,
 ) -> Result<(Vec<u8>, usize), String> {
-    source_backdrop_frame_with_opacity(mode, soft, child, false)
+    source_backdrop_frame_with_opacity(mode, soft, child, false, false)
 }
 
 fn source_backdrop_frame_with_opacity(
@@ -173,6 +173,7 @@ fn source_backdrop_frame_with_opacity(
     soft: bool,
     child: SourceChild,
     with_opacity: bool,
+    overlap: bool,
 ) -> Result<(Vec<u8>, usize), String> {
     use incular_core::{Offset, Rect};
     use incular_widgets::{ClipShape, CustomClipper};
@@ -241,7 +242,22 @@ fn source_backdrop_frame_with_opacity(
         panel
     };
     let panel: Widget = if with_opacity {
-        incular_widgets::Opacity::new(0.5, panel).into()
+        let children: Widget = if overlap {
+            Stack::new([
+                Widget::from(panel),
+                Positioned::new(colored(0xffffff00))
+                    .left(4.)
+                    .top(3.)
+                    .width(3.)
+                    .height(4.)
+                    .into(),
+            ])
+            .fit(StackFit::Expand)
+            .into()
+        } else {
+            panel.into()
+        };
+        incular_widgets::Opacity::new(0.5, children).into()
     } else {
         panel.into()
     };
@@ -349,18 +365,33 @@ fn isolated_backdrop_multiply_and_screen_blend_the_complete_group() {
 #[test]
 fn backdrop_restore_inside_parent_opacity_matches_flutter() {
     use incular_rendering::BlendMode;
+    assert_backdrop_parent_opacity(BlendMode::Src, false, 0);
+    assert_backdrop_parent_opacity(BlendMode::Multiply, false, 1);
+}
+
+#[test]
+#[ignore = "Current wgpu opacity group hides ancestor backdrop; pinned exact-pixel reproducer"]
+fn backdrop_restore_inside_parent_opacity_with_overlapping_sibling_matches_flutter() {
+    use incular_rendering::BlendMode;
+    assert_backdrop_parent_opacity(BlendMode::Src, true, 2);
+    assert_backdrop_parent_opacity(BlendMode::Multiply, true, 3);
+}
+
+fn assert_backdrop_parent_opacity(mode: incular_rendering::BlendMode, overlap: bool, index: usize) {
     let expected = include_bytes!(
         "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/backdrop-source-layer/parent-opacity.rgba"
     );
-    for (index, mode) in [BlendMode::Src, BlendMode::Multiply].into_iter().enumerate() {
-        let (actual, _) =
-            source_backdrop_frame_with_opacity(mode, false, SourceChild::Marker, true).unwrap();
-        let reference = &expected[index * 1024..(index + 1) * 1024];
-        let difference = actual
-            .chunks_exact(4)
-            .zip(reference.chunks_exact(4))
-            .enumerate()
-            .find(|(_, (a, b))| a != b);
-        assert_eq!(difference, None, "backdrop {mode:?} under Opacity");
-    }
+    let (actual, _) =
+        source_backdrop_frame_with_opacity(mode, false, SourceChild::Marker, true, overlap).unwrap();
+    let reference = &expected[index * 1024..(index + 1) * 1024];
+    assert_eq!(actual.len(), reference.len());
+    let difference = actual
+        .chunks_exact(4)
+        .zip(reference.chunks_exact(4))
+        .enumerate()
+        .find(|(_, (a, b))| a != b);
+    assert_eq!(
+        difference, None,
+        "backdrop {mode:?} under Opacity, overlap: {overlap}"
+    );
 }

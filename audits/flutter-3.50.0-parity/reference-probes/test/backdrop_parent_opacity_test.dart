@@ -9,7 +9,32 @@ void main() {
   testWidgets('Backdrop restore inside an opacity group', (tester) async {
     final key = GlobalKey();
     final frames = <int>[];
-    for (final mode in [ui.BlendMode.src, ui.BlendMode.multiply]) {
+    for (final (mode, overlap) in [
+      (ui.BlendMode.src, false),
+      (ui.BlendMode.multiply, false),
+      (ui.BlendMode.src, true),
+      (ui.BlendMode.multiply, true),
+    ]) {
+      final panel = ClipRect(
+        child: BackdropFilter(
+          filter: const ui.ColorFilter.mode(
+            ui.Color(0x80ff0000),
+            ui.BlendMode.src,
+          ),
+          blendMode: mode,
+          child: const Stack(
+            children: [
+              Positioned(
+                left: 4,
+                top: 3,
+                width: 3,
+                height: 4,
+                child: ColoredBox(color: ui.Color(0xff00ff00)),
+              ),
+            ],
+          ),
+        ),
+      );
       await tester.pumpWidget(
         Directionality(
           textDirection: TextDirection.ltr,
@@ -29,28 +54,23 @@ void main() {
                       height: 10,
                       child: Opacity(
                         opacity: 0.5,
-                        child: ClipRect(
-                          child: BackdropFilter(
-                            filter: const ui.ColorFilter.mode(
-                              ui.Color(0x80ff0000),
-                              ui.BlendMode.src,
-                            ),
-                            blendMode: mode,
-                            child: const Stack(
-                              children: [
-                                Positioned(
-                                  left: 4,
-                                  top: 3,
-                                  width: 3,
-                                  height: 4,
-                                  child: ColoredBox(
-                                    color: ui.Color(0xff00ff00),
+                        child: overlap
+                            ? Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  panel,
+                                  const Positioned(
+                                    left: 4,
+                                    top: 3,
+                                    width: 3,
+                                    height: 4,
+                                    child: ColoredBox(
+                                      color: ui.Color(0xffffff00),
+                                    ),
                                   ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                                ],
+                              )
+                            : panel,
                       ),
                     ),
                   ],
@@ -81,11 +101,19 @@ void main() {
       expect(pixel(0, 0), [0, 0, 255, 255]);
       expect(
         pixel(8, 7),
-        mode == ui.BlendMode.src ? [0, 255, 0, 128] : [0, 0, 127, 255],
+        overlap
+            ? [128, 128, 126, 255]
+            : mode == ui.BlendMode.src
+            ? [0, 255, 0, 128]
+            : [0, 0, 127, 255],
       );
       expect(
         pixel(4, 4),
-        mode == ui.BlendMode.src ? [255, 0, 0, 64] : [0, 0, 191, 255],
+        overlap
+            ? [64, 0, 191, 255]
+            : mode == ui.BlendMode.src
+            ? [255, 0, 0, 64]
+            : [0, 0, 191, 255],
       );
       frames.addAll(rgba);
     }

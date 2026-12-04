@@ -63,3 +63,16 @@ now accepts the inherited opacity on restoration, and paints its
 filter and child at their original opacity internally. The ordinary
 opacity-isolation path remains in place for additional sibling draws.
 Both complete 16 × 16 frames match Flutter on Vulkan and GL.
+
+### Overlapping sibling under parent opacity
+
+A separate control places an opaque yellow sibling above the filter's
+green marker inside the same half-opacity group. In pinned Flutter,
+both Source and Multiply retain the filtered ancestor at (4, 4),
+with (64, 0, 191, 255). The sibling covers the green marker and the
+outer group fades it once, producing (128, 128, 126, 255) at (8, 7).
+The Vulkan and GL Source baselines first differ at (3, 3): (0, 0, 255, 255)
+instead of (64, 0, 191, 255). A regular wgpu opacity group has no
+ancestor backdrop when it paints into its own transparent target.
+The exact native test is ignored pending a fix; run it explicitly
+with `--ignored`. These scenes are additional authored probes.
