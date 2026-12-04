@@ -251,7 +251,13 @@ fn a_bad_custom_curve_names_the_endpoint_it_maps_incorrectly() {
 fn valid_custom_curve_samples_the_interior_but_keeps_the_exact_animation_endpoints() {
     let controller = AnimationController::without_duration();
     let curve = Curve::custom("NearEndpointCurve", |t| {
-        if t == 0. { 0.001 } else if t == 1. { 0.999 } else { t * t }
+        if t == 0. {
+            0.001
+        } else if t == 1. {
+            0.999
+        } else {
+            t * t
+        }
     });
     assert_eq!(curve.transform(0.), 0.001);
     assert_eq!(curve.apply(0.), 0.);

@@ -131,7 +131,10 @@ impl PartialEq for CustomCurve {
 
 impl std::fmt::Debug for CustomCurve {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_tuple("CustomCurve").field(&self.name).finish()
+        formatter
+            .debug_tuple("CustomCurve")
+            .field(&self.name)
+            .finish()
     }
 }
 
@@ -166,7 +169,11 @@ impl Hash for Curve {
                 curve.hash(state);
             }
             Self::SawTooth(count) => count.hash(state),
-            Self::Split { split, begin_curve, end_curve } => {
+            Self::Split {
+                split,
+                begin_curve,
+                end_curve,
+            } => {
                 hash_curve_values(&[*split], state);
                 begin_curve.hash(state);
                 end_curve.hash(state);
@@ -179,7 +186,13 @@ impl Hash for Curve {
                     hash_curve_values(&[point.x, point.y], state);
                 }
             }
-            Self::ThreePointCubic { a1, b1, midpoint, a2, b2 } => {
+            Self::ThreePointCubic {
+                a1,
+                b1,
+                midpoint,
+                a2,
+                b2,
+            } => {
                 for (x, y) in [a1, b1, midpoint, a2, b2] {
                     hash_curve_values(&[*x, *y], state);
                 }
@@ -560,7 +573,10 @@ impl Curve {
     /// The name is used in diagnostics.
     #[must_use]
     pub fn custom(name: &'static str, sample: impl Fn(f32) -> f32 + Send + Sync + 'static) -> Self {
-        Self::Custom(CustomCurve { name, sample: Arc::new(sample) })
+        Self::Custom(CustomCurve {
+            name,
+            sample: Arc::new(sample),
+        })
     }
 
     #[must_use]
@@ -655,10 +671,15 @@ impl std::fmt::Display for Curve {
                 }
                 Ok(())
             }
-            Self::Split { split, begin_curve, end_curve } =>
-                write!(f, "Split({split:?}, {begin_curve}, {end_curve})"),
+            Self::Split {
+                split,
+                begin_curve,
+                end_curve,
+            } => write!(f, "Split({split:?}, {begin_curve}, {end_curve})"),
             Self::Flipped(curve) => write!(f, "FlippedCurve({curve})"),
-            Self::Blend(pair) => write!(f, "Blend({}, {}, {})", pair.first, pair.second, pair.weight),
+            Self::Blend(pair) => {
+                write!(f, "Blend({}, {}, {})", pair.first, pair.second, pair.weight)
+            }
             rest => write!(f, "{rest:?}"),
         }
     }
