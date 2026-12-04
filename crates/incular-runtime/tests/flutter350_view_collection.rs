@@ -1,0 +1,241 @@
+//! Flutter view collection ownership through Incular's live window command boundary.
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use incular_config::{Constraints, RuntimeEnvironment};
+use incular_core::{Color, FlutterError, Size, time::Instant};
+use incular_platform::{WindowId, WindowOperation};
+use incular_rendering::{DisplayList, PaintCommand};
+use incular_runtime::{Application, NativeWindowCommand, Signal};
+use incular_widgets::{View, ViewCollection, ViewController, ViewId, ViewMetrics, Widget};
+
+const ROOT: Size = Size {
+    width: 800.,
+    height: 600.,
+};
+const LEFT: Size = Size {
+    width: 64.,
+    height: 40.,
+};
+const RIGHT: Size = Size {
+    width: 80.,
+    height: 60.,
+};
+const PARENT_COLOR: Color = Color::rgba(37, 61, 97, 255);
+const LEFT_COLOR: Color = Color::rgba(103, 55, 11, 255);
+const RIGHT_COLOR: Color = Color::rgba(9, 107, 77, 255);
+
+fn frame(app: &mut Application, id: WindowId, size: Size) -> DisplayList {
+    app.run_window_frame_at(id, Constraints::tight(size), Instant::now())
+        .unwrap()
+        .expect("the view must still produce a frame")
+        .0
+}
+
+fn colors(frame: &DisplayList) -> Vec<Color> {
+    frame
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. } => {
+                Some(*color)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct Mounts {
+    mounted: Cell<u32>,
+    retired: Cell<u32>,
+}
+
+struct Mount(Rc<Mounts>);
+impl Drop for Mount {
+    fn drop(&mut self) {
+        self.0.retired.set(self.0.retired.get() + 1);
+    }
+}
+
+fn colored_view(view: ViewId, size: Size, color: Color, mounts: Rc<Mounts>) -> View {
+    let controller = ViewController::new(
+        view,
+        ViewMetrics::new(size.width as u32, size.height as u32, 1.),
+        RuntimeEnvironment::default(),
+    );
+    let child = Widget::with_mounted_value(
+        move || {
+            mounts.mounted.set(mounts.mounted.get() + 1);
+            Mount(mounts.clone())
+        },
+        move |_, context| {
+            assert_eq!(View::of(context).id, view);
+            Widget::box_(size, color)
+        },
+    );
+    View::with_controller(controller, child)
+}
+
+#[test]
+fn empty_collection_may_mount_without_content_or_auxiliary_windows() {
+    let collection = ViewCollection::new([]);
+    assert!(collection.views().is_empty());
+    let mut app = Application::new(move |_| collection.clone().into()).unwrap();
+    let primary = app.primary_window();
+    let _ = app.take_native_window_commands();
+    assert!(colors(&frame(&mut app, primary, ROOT)).is_empty());
+    assert_eq!(app.active_window_ids(), [primary]);
+    assert!(app.auxiliary_window_ids(primary).is_empty());
+    assert!(
+        !app.take_native_window_commands()
+            .iter()
+            .any(|command| matches!(command, NativeWindowCommand::Create { .. }))
+    );
+}
+
+#[test]
+fn root_collection_keeps_independent_window_content_through_reorder_and_removal() {
+    let stage = Signal::new(0_u8);
+    let primary_mounts = Rc::new(Mounts::default());
+    let left_mounts = Rc::new(Mounts::default());
+    let right_mounts = Rc::new(Mounts::default());
+    let main = colored_view(ViewId::PRIMARY, ROOT, PARENT_COLOR, primary_mounts.clone());
+    let left = colored_view(ViewId::new(21), LEFT, LEFT_COLOR, left_mounts.clone());
+    let right = colored_view(ViewId::new(22), RIGHT, RIGHT_COLOR, right_mounts.clone());
+    let mut app = Application::new({
+        let stage = stage.clone();
+        move |_| {
+            let views = match stage.get() {
+                0 => vec![main.clone(), left.clone(), right.clone()],
+                1 => vec![right.clone(), main.clone(), left.clone()],
+                2 => vec![main.clone(), right.clone()],
+                _ => vec![],
+            };
+            ViewCollection::new(views).into()
+        }
+    })
+    .unwrap();
+    let primary = app.primary_window();
+    let _ = app.take_native_window_commands();
+    assert_eq!(colors(&frame(&mut app, primary, ROOT)), [PARENT_COLOR]);
+    let creates: Vec<_> = app
+        .take_native_window_commands()
+        .into_iter()
+        .filter_map(|command| match command {
+            NativeWindowCommand::Create { window_id, options } => {
+                Some((window_id, options.initial_logical_size))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(creates.len(), 2);
+    let left_id = creates.iter().find(|(_, size)| *size == LEFT).unwrap().0;
+    let right_id = creates.iter().find(|(_, size)| *size == RIGHT).unwrap().0;
+    assert_ne!(left_id, right_id);
+    assert_eq!(colors(&frame(&mut app, left_id, LEFT)), [LEFT_COLOR]);
+    assert_eq!(colors(&frame(&mut app, right_id, RIGHT)), [RIGHT_COLOR]);
+
+    stage.set(1);
+    assert_eq!(colors(&frame(&mut app, primary, ROOT)), [PARENT_COLOR]);
+    assert_eq!(colors(&frame(&mut app, left_id, LEFT)), [LEFT_COLOR]);
+    assert_eq!(colors(&frame(&mut app, right_id, RIGHT)), [RIGHT_COLOR]);
+    assert!(
+        !app.take_native_window_commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                NativeWindowCommand::Create { .. }
+                    | NativeWindowCommand::Operate(incular_platform::WindowCommand {
+                        operation: WindowOperation::Close,
+                        ..
+                    })
+            ))
+    );
+    for mounts in [&primary_mounts, &left_mounts, &right_mounts] {
+        assert_eq!(mounts.mounted.get(), 1);
+        assert_eq!(mounts.retired.get(), 0);
+    }
+
+    stage.set(2);
+    assert_eq!(colors(&frame(&mut app, primary, ROOT)), [PARENT_COLOR]);
+    let commands = app.take_native_window_commands();
+    let closed: Vec<_> = commands
+        .iter()
+        .filter_map(|command| match command {
+            NativeWindowCommand::Operate(command)
+                if command.operation == WindowOperation::Close =>
+            {
+                Some(command.window_id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(closed, [left_id]);
+    assert_eq!(app.auxiliary_window_ids(primary), [right_id]);
+    assert_eq!(left_mounts.retired.get(), 1);
+    assert_eq!(colors(&frame(&mut app, right_id, RIGHT)), [RIGHT_COLOR]);
+    assert_eq!(right_mounts.mounted.get(), 1);
+
+    stage.set(3);
+    assert!(colors(&frame(&mut app, primary, ROOT)).is_empty());
+    let _ = app.take_native_window_commands();
+    assert_eq!(app.active_window_ids(), [primary]);
+    assert_eq!(primary_mounts.retired.get(), 1);
+    assert_eq!(right_mounts.retired.get(), 1);
+}
+
+fn rejected_collection(root: Widget, error: &str) {
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || {
+            let mut app = Application::new(move |_| root.clone()).unwrap();
+            let primary = app.primary_window();
+            let _ = app.take_native_window_commands();
+            let _ = frame(&mut app, primary, ROOT);
+            assert!(app.auxiliary_window_ids(primary).is_empty());
+            assert!(
+                !app.take_native_window_commands()
+                    .iter()
+                    .any(|command| { matches!(command, NativeWindowCommand::Create { .. }) })
+            );
+        },
+    );
+    assert_eq!(*reports.borrow(), [error]);
+}
+
+#[test]
+fn collection_rejects_an_explicit_view_ancestor() {
+    rejected_collection(
+        View::primary(ViewCollection::new([View::new(
+            ViewId::new(21),
+            Widget::box_(LEFT, LEFT_COLOR),
+        )]))
+        .into(),
+        "ViewCollection cannot be mounted within an explicit View",
+    );
+}
+
+#[test]
+fn duplicate_view_ids_are_rejected_before_requesting_an_auxiliary_window() {
+    let id = ViewId::new(21);
+    rejected_collection(
+        ViewCollection::new([
+            View::new(id, Widget::box_(LEFT, LEFT_COLOR)),
+            View::new(id, Widget::box_(RIGHT, RIGHT_COLOR)),
+        ])
+        .into(),
+        "ViewCollection contains view 21 more than once",
+    );
+}

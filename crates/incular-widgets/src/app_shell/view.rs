@@ -627,6 +627,80 @@ impl From<View> for Widget {
     }
 }
 
+struct CollectionMemberKey;
+
+/// A root-level collection of independently owned views.
+///
+/// The primary view, if present, uses the application's existing host window.
+/// Other views use the same native host and lifetime rules as [`ViewAnchor`].
+/// An empty collection does not request a window or paint any content; the
+/// application still owns its primary host window.
+#[derive(Clone, Debug, Default)]
+pub struct ViewCollection {
+    views: Vec<View>,
+}
+
+impl ViewCollection {
+    /// Collects an ordered snapshot of view descriptors.
+    ///
+    /// An ordinary render widget cannot occupy a view slot:
+    ///
+    /// ```compile_fail
+    /// use incular_widgets::{Color, ColoredBox, ViewCollection};
+    /// let _ = ViewCollection::new([ColoredBox::empty(Color::WHITE)]);
+    /// ```
+    #[must_use]
+    pub fn new(views: impl IntoIterator<Item = View>) -> Self {
+        Self {
+            views: views.into_iter().collect(),
+        }
+    }
+
+    /// The view descriptors in their declared order.
+    #[must_use]
+    pub fn views(&self) -> &[View] {
+        &self.views
+    }
+
+    /// Mounts the collection. An explicit [`View`] ancestor or a repeated
+    /// ID reports a framework build error before a new member is attached.
+    /// Use [`ViewAnchor`] to open a side view from inside an explicit View.
+    #[must_use]
+    pub fn into_widget(self) -> Widget {
+        let mut ids = std::collections::HashSet::new();
+        let duplicate = self.views.iter().map(View::id).find(|id| !ids.insert(*id));
+        crate::Builder::new(move |context| {
+            assert!(
+                context.find::<ViewController>().is_none(),
+                "ViewCollection cannot be mounted within an explicit View",
+            );
+            if let Some(id) = duplicate {
+                panic!("ViewCollection contains view {} more than once", id.get());
+            }
+            let children = self.views.iter().cloned().map(|view| {
+                let key =
+                    GlobalObjectKey::for_class::<CollectionMemberKey>(view.controller.state.clone());
+                let child = if view.id() == ViewId::PRIMARY {
+                    view.into_widget()
+                } else {
+                    ViewAnchor::with_view(view, crate::SizedBox::shrink()).into_widget()
+                };
+                child.with_key(key)
+            });
+            crate::Stack::new(children)
+                .fit(incular_config::StackFit::Expand)
+                .into()
+        })
+        .into()
+    }
+}
+
+impl From<ViewCollection> for Widget {
+    fn from(value: ViewCollection) -> Self {
+        value.into_widget()
+    }
+}
+
 /// Request sent to an auxiliary-view host for a view anchor.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AuxiliaryViewRequest {

@@ -484,7 +484,7 @@ pub mod prelude {
         UiStreamController, UiStreamSubscription, UnconstrainedBox, UndoHistory, UndoHistoryOptions,
         UndoHistoryValue,
         UnmanagedRestorationScope, View, ViewAnchor, ViewAnchorController, ViewAnchorData,
-        ViewAnchorSubscription, ViewController, ViewData, ViewEvent, ViewId, ViewLifecycle,
+        ViewAnchorSubscription, ViewCollection, ViewController, ViewData, ViewEvent, ViewId, ViewLifecycle,
         ViewMetrics, ViewSubscription, Viewport, Visibility, VoidCallbackAction, VoidCallbackIntent,
         WheelChildDelegate, WheelChildLayout,
         WheelLayout, WheelMatrix, WheelProjection, Widget, WidgetOrderTraversalPolicy, WidgetsApp,

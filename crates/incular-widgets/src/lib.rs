@@ -213,7 +213,7 @@ pub use app_shell::{
     RouteInformationProvider, RouteInformationReportingType, RouteInformationSubscription, RouteWork, Router,
     RouterConfig, RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription,
     RouterError, RouterHistory, StringRouteInformationParser, Title, TitleController, TitleData, TitleError, View,
-    ViewAnchor, ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewController,
+    ViewAnchor, ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewCollection, ViewController,
     ViewData, ViewEvent, ViewId, ViewLifecycle, ViewMetrics, ViewSubscription, WidgetsApp,
     WidgetsAppController, WidgetsAppData, WidgetsAppRouterOptions, WindowChromeSink, WindowDragRegion, WindowResizeRegion,
     WindowPositioner, WindowPositionerAnchor, WindowPositionerConstraintAdjustment,

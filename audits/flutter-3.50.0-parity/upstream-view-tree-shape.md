@@ -148,9 +148,9 @@ GlyphRun output, mounted render text or per-window semantics.
 - **:12:** exact Hello → World → World → FooBar sequence. Text element,
   render object and state survive both insertion and removal of a
   transparent SizedBox around the explicit View. Flutter uses
-  ViewCollection rather than a layout wrapper; native has no ViewCollection
-  descriptor, so this is an API/topology difference despite the retained
-  text behavior matching.
+  ViewCollection rather than a layout wrapper. The matching text behavior
+  here was checked with a wrapper, not the later native root collection;
+  this remains a topology difference.
 - **:38:** independent native windows match the exact updates
   (Hello/Hello, Guten/Tag, Guten/Abend, Guten/Morgen). Wrapping the
   second retained View inside its own window does not recreate either
@@ -225,10 +225,12 @@ Pinned :246, :259, :278, :291, and :311 all executed successfully.
 They respectively verify a collection at the root, reject it under a
 rendering View, allow it in the anchor's non-rendering side slot, reject
 a render-object child, and move keyed views across nested collections.
-The current native ViewAnchor takes one typed View; independent native
-windows are not one non-rendering collection subtree. These five are
-reference-only rather than implied matches or failures of some other
-native widget. All 27 focused native view/tree/window tests passed.
+At this pass the native ViewAnchor took one typed View and
+independent native windows were not one non-rendering collection
+subtree. The initial root and nesting registrations are superseded
+by the mounted checks below. The ordinary render-child rejection is also compared below.
+Collection-valued anchor slots and reparenting across nested
+collections remain reference-only.
 
 ## Independent view branches and anchor removal
 
@@ -247,11 +249,11 @@ uses separate window trees; the side is never an ordinary retained
 descendant of the surrounding anchor. All 16 selected native
 window, focus, and auxiliary-host cases passed.
 
-Pinned :143 and :332 passed as reference-only cases. Incular does not
-have a Flutter-style non-rendering ViewCollection to instantiate empty,
-or a switch between deprecated and newly allocated engine pipeline
-owners. The pinned runApp :18 was rechecked without changing its
-previous partial disposition.
+Pinned :143 and :332 initially passed as reference-only cases.
+The mounted empty-collection check below supersedes :143.
+Switching between deprecated and newly allocated engine pipeline
+owners remains reference-only. The pinned runApp :18 was rechecked
+without changing its previous partial disposition.
 
 ## Binding entry points and adopting a root
 
@@ -317,3 +319,44 @@ its render object, and the same leaf still paints. Incular's bare
 offscreen Runtime and explicit view do not have Flutter's separate
 global binding entry points. The difference is paired on :27.
 The targeted native view-tree and implicit-host controls passed.
+
+
+## A root view collection owns independent windows
+
+Three unchanged Flutter 3.50.0 originals passed: the empty descriptor
+(`view_test.dart:143`), a collection at the root (`tree_shape_test.dart:246`),
+and rejecting a collection inside an explicit View (`tree_shape_test.dart:259`).
+
+The native empty collection constructs and mounts without content
+or auxiliary window commands. This matches the original's constructor
+assertion. The application's existing primary host still exists.
+
+A root collection with one primary and two secondary views paints
+exactly each view's marker in its own frame. The two auxiliary
+windows request their own logical sizes. Reordering all three
+preserves the native window IDs and their mounted content; there
+are no replacement create or close commands. Removing the first
+secondary closes only that window, and returning to an empty
+collection removes the remaining secondary and all app content.
+Flutter's primary child in its root collection is a separate engine
+view; Incular uses the existing primary host and one independent
+runtime per auxiliary view. This is a paired ownership difference.
+
+An explicit View ancestor reports one framework build error and
+requests no auxiliary window. The error message identifies the
+collection rather than Flutter's incompatible element slot. A
+separate native control rejects a duplicate view ID before it can
+request any window, including two distinct controllers with the same
+ID. These tests observe the actual application command and frame
+boundary, not a physical desktop window.
+
+The `tree_shape_test.dart:291` original passes by reporting a mounted
+ColoredBox that cannot attach to a render parent. The equivalent Rust
+program cannot put a ColoredBox in the typed collection at all: the
+compiler rejects it as a non-View member. A valid View member compiles
+against the same crate artifact. This is a paired rejection difference,
+not a native runtime error or identical diagnostic.
+
+The first collection does not claim arbitrary non-rendering child
+widgets, nested collection moves, or a collection in ViewAnchor's
+side slot.
