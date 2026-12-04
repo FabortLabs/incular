@@ -1385,6 +1385,13 @@ impl WidgetTree {
         let horizontal = viewport.horizontal_controller();
         let vertical = viewport.vertical_controller();
         self.claim_2d_viewport(element_id, &horizontal, &vertical)?;
+        let old_pan_admission = (!self.input.scroll_brackets.is_empty()).then(|| {
+            let never = incular_scroll::Scrollability::Never;
+            (
+                horizontal.attached_physics().scrollability != never,
+                vertical.attached_physics().scrollability != never,
+            )
+        });
         let (restoration_bucket, scroll_options) =
             match self.render_live(id, "mounted grid").object.kind() {
                 RenderKind::TwoDimensionalScrollView { config } => {
@@ -1471,6 +1478,22 @@ impl WidgetTree {
         }
         self.reconcile_advanced_children_with_parked(element_id, desired, Some(&layout.children))?;
         self.two_dimensional_state_live_mut(id).layout = Some(layout);
+        if let Some((was_horizontal, was_vertical)) = old_pan_admission {
+            let never = incular_scroll::Scrollability::Never;
+            let horizontal = horizontal.attached_physics().scrollability != never;
+            let admits_vertical = vertical.attached_physics().scrollability != never;
+            // The outer vertical recognizer is replaced when its own
+            // admission changes or the inner axis reenables the shared pan.
+            // Unlike Flutter, when both axes reject input don't retain an
+            // earlier recognizer that would keep both moving anyway.
+            if (was_vertical != admits_vertical
+                || (!was_horizontal && horizontal)
+                || (!horizontal && !admits_vertical))
+                && let Some(attachment) = vertical.attachment_id()
+            {
+                self.retire_grid_pan_contact(attachment);
+            }
+        }
         Ok(())
     }
 

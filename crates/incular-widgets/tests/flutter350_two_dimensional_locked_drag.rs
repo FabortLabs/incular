@@ -92,3 +92,119 @@ fn default_drag_locks_to_the_first_axis_crossing_slop_like_flutter() {
         );
     }
 }
+
+#[test]
+fn free_pan_routes_both_positions_until_the_shared_recognizer_retires() {
+    use incular_config::Axis;
+    use incular_scroll::{ScrollController, ScrollPhysics};
+    use incular_widgets::DiagonalDragBehavior;
+
+    for disabled_axes in [
+        &[][..],
+        &[Axis::Horizontal],
+        &[Axis::Vertical],
+        &[Axis::Horizontal, Axis::Vertical],
+    ] {
+        for timed in [false, true] {
+            let horizontal = ScrollController::new();
+            let vertical = ScrollController::new();
+            let view = |disabled| -> Widget {
+                let delegate = TwoDimensionalChildDelegate::new(10, 10, |_| {
+                    Some(Widget::box_(Size::new(200., 200.), Color::WHITE))
+                });
+                let mut view = TwoDimensionalScrollView::with_controllers(
+                    delegate,
+                    horizontal.clone(),
+                    vertical.clone(),
+                    200.,
+                    200.,
+                );
+                let scrollable = view.scrollable_mut();
+                scrollable.set_diagonal_drag_behavior(DiagonalDragBehavior::Free);
+                scrollable.set_physics(ScrollPhysics::clamping(), ScrollPhysics::clamping());
+                if disabled {
+                    for &axis in disabled_axes {
+                        scrollable.set_axis_physics(axis, Some(ScrollPhysics::NEVER_SCROLLABLE));
+                    }
+                }
+                view.into()
+            };
+            let sample = || {
+                (
+                    horizontal.offset(),
+                    vertical.offset(),
+                    horizontal.current_activity_id().is_some(),
+                    vertical.current_activity_id().is_some(),
+                )
+            };
+            let mut tree = WidgetTree::new();
+            let root = tree.mount(view(false)).expect("mount");
+            frame(&mut tree);
+            let start = Instant::now();
+            let event = |tree: &mut WidgetTree, pointer, phase, x, y, ms| {
+                tree.dispatch_pointer_gesture_in_window(
+                    0,
+                    1,
+                    PointerDeviceKind::Touch,
+                    PointerEvent {
+                        pointer,
+                        position: Offset::new(x, y),
+                        phase,
+                        time: start + Duration::from_millis(if timed { ms } else { 0 }),
+                    },
+                )
+            };
+            event(&mut tree, 1, PointerPhase::Down, 240., 200., 0);
+            event(&mut tree, 1, PointerPhase::Move, 215., 175., 20);
+            frame(&mut tree);
+            event(&mut tree, 1, PointerPhase::Move, 190., 150., 40);
+            frame(&mut tree);
+            assert_eq!(sample(), (50., 50., true, true));
+            let retires = disabled_axes.contains(&Axis::Vertical);
+            let blocks_all_pan = disabled_axes.len() == 2;
+            let moved = if retires { 50. } else { 75. };
+            tree.update(root, view(true)).expect("disable axis");
+            frame(&mut tree);
+            assert_eq!(
+                sample(),
+                (50., 50., !retires, !retires),
+                "{disabled_axes:?}"
+            );
+            event(&mut tree, 1, PointerPhase::Move, 165., 125., 60);
+            frame(&mut tree);
+            assert_eq!(
+                sample(),
+                (moved, moved, !retires, !retires),
+                "{disabled_axes:?}"
+            );
+            event(&mut tree, 1, PointerPhase::Cancel, 165., 125., 80);
+            frame(&mut tree);
+            let ballistic = timed && !retires;
+            assert_eq!(sample(), (moved, moved, ballistic, ballistic));
+            event(&mut tree, 2, PointerPhase::Down, 240., 200., 100);
+            event(&mut tree, 2, PointerPhase::Move, 215., 175., 120);
+            frame(&mut tree);
+            event(&mut tree, 2, PointerPhase::Move, 190., 150., 140);
+            frame(&mut tree);
+            let next = moved + if blocks_all_pan { 0. } else { 50. };
+            assert_eq!(
+                sample(),
+                (next, next, !blocks_all_pan, !blocks_all_pan),
+                "{disabled_axes:?}"
+            );
+            tree.update(root, view(false)).expect("reenable axes");
+            frame(&mut tree);
+            let survives = disabled_axes.is_empty();
+            assert_eq!(
+                sample(),
+                (next, next, survives, survives),
+                "{disabled_axes:?}"
+            );
+            event(&mut tree, 2, PointerPhase::Move, 165., 125., 160);
+            frame(&mut tree);
+            let final_offset = next + if survives { 25. } else { 0. };
+            assert_eq!(sample(), (final_offset, final_offset, survives, survives));
+            event(&mut tree, 2, PointerPhase::Cancel, 165., 125., 180);
+        }
+    }
+}

@@ -132,3 +132,33 @@ axis remains at zero. Holding the contact before release keeps both
 positions at zero throughout. Both controllers finish idle in all
 four cases. This verifies an unexpected but shared gesture outcome,
 not a fix or a newly counted upstream registration.
+
+## Reconfiguring one axis during a shared pan
+
+In the pinned free-pan probe, the first two moves reach (50, 50).
+Disabling horizontal scrolling does not disband the already-admitted
+vertical-owned pan: one more 25 px sample reaches (75, 75). Disabling
+vertical scrolling alone retires the old pan immediately, so (50, 50)
+does not move. After either single-axis change, a fresh shared pan
+continues to drive both positions. Reenabling the disabled axis
+replaces the recognizer, so that contact cannot start moving again.
+The native gesture route now honors this ownership without changing
+either position's stored wheel, keyboard, or accessibility policy.
+
+A physical cancel is not the same as replacing the recognizer. With
+identical zero pointer timestamps both positions stop on cancel. With
+the same 20 ms spacing in both frameworks, the accepted cancel carries
+a release velocity and both positions remain ballistic. Pumping the
+Flutter test clock alone does not advance its pointer-event timestamps.
+
+Both axes disabled is a deliberate difference. Flutter retains an
+earlier pan recognizer in that test transition, allowing both the old
+and a fresh contact to move both positions. Incular stops the old pan
+and leaves the grid idle on a fresh touch when neither axis admits
+input. Ordinary locked-axis drags keep independent admission.
+
+Evidence: `reference-probes/test/two_dimensional_live_disabled_axis_test.dart`
+and `flutter350_two_dimensional_locked_drag`. These authored variants
+do not change the upstream registration count.
+
+All eight pinned variants and 141 focused native input, semantics, and performance checks passed.

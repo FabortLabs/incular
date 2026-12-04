@@ -850,6 +850,15 @@ impl WidgetTree {
             })
     }
 
+    pub(super) fn retire_grid_pan_contact(&mut self, attachment: u64) {
+        let retired = self.input.scroll_brackets.iter().filter_map(|(&key, bracket)| {
+            (bracket.attachment == attachment && bracket.parallel_grid.is_some()).then_some(key)
+        }).collect::<Vec<_>>();
+        for key in retired {
+            self.cancel_gesture_stream(key, true);
+        }
+    }
+
     /// Opens the scroll bracket for an accepted motion action on this
     /// stream's scroll member — unless a live token already owns it.
     /// Takeover by another driver simply leaves a stale token behind;
@@ -1718,13 +1727,21 @@ impl WidgetTree {
                         .then_some(chain)
                     })
                     .unwrap_or_else(|| self.scrollable_drag_viewport_chain(hit));
-                // A viewport that rejects this drag device, or explicitly
-                // disables user scrolling, cannot compete in the gesture
-                // arena. In particular, a custom sheet position must not
-                // claim the gesture and resize ahead of its list's physics.
+                chain.retain(|(viewport, ..)| self.viewport_scroll_behavior(*viewport).accepts_drag(kind));
+                let never = incular_scroll::Scrollability::Never;
+                // A combined 2D pan is owned by the vertical scrollable,
+                // but either axis can admit the shared recognizer. Once
+                // admitted, it sends actual pan deltas to both positions.
+                // An ordinary independent position must still admit itself.
+                let shared_owner = chain.iter()
+                    .find(|(_, _, _, _, physics)| physics.scrollability != never)
+                    .and_then(|(viewport, ..)| {
+                        self.grid_drag_mode(*viewport)
+                            .filter(|mode| *mode != crate::DiagonalDragBehavior::None)
+                            .map(|_| *viewport)
+                    });
                 chain.retain(|(viewport, _, _, _, physics)| {
-                    physics.scrollability != incular_scroll::Scrollability::Never
-                        && self.viewport_scroll_behavior(*viewport).accepts_drag(kind)
+                    physics.scrollability != never || shared_owner == Some(*viewport)
                 });
                 let pan_mode = chain.first().and_then(|first| {
                     self.grid_drag_mode(first.0).filter(|&mode| {
@@ -1732,9 +1749,18 @@ impl WidgetTree {
                             && chain.get(1).is_some_and(|second| second.0 == first.0 && second.2 != first.2)
                     })
                 });
-                if pan_mode.is_some() && chain[0].2 == Axis::Horizontal {
-                    // Flutter's outer vertical dimension owns the pan.
-                    chain.swap(0, 1);
+                if pan_mode.is_some() {
+                    if chain[0].2 == Axis::Horizontal {
+                        chain.swap(0, 1);
+                    }
+                    for (_, _, _, _, physics) in &mut chain[..2] {
+                        if physics.scrollability == never {
+                            // Override admission on this captured pan only.
+                            // Keep native axis physics, semantics and wheel
+                            // policy unchanged outside this recognizer.
+                            *physics = physics.always_scrollable();
+                        }
+                    }
                 }
                 // A NestedScrollView body joins its coordinator (Flutter inner
                 // `PrimaryScrollController`).
