@@ -10,7 +10,7 @@ use crate::paths::Path;
 use incular_config::Axis;
 use incular_core::{Color, IdGenerator, Matrix4, Offset, Rect, Size, Transform};
 use incular_image::ImageHandle;
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 /// Flutter's `BackdropKey`: backdrop filters sharing a key in one frame
 /// sample the backdrop once, as it is when the first of them is reached,
@@ -925,6 +925,23 @@ enum SaveKind {
     Transform,
     Clip,
 }
+fn canvas_paint_brush(paint: &Paint) -> Cow<'_, Brush> {
+    let brush = paint.brush_value();
+    let (Brush::Solid(color), Some(filter)) = (brush, paint.color_filter_value()) else {
+        return Cow::Borrowed(brush);
+    };
+    if filter.is_identity() {
+        return Cow::Borrowed(brush);
+    }
+    // A constant brush can be filtered once before any coverage is
+    // evaluated. Filtering its rendered bounds instead would tint the
+    // transparent pixels outside the geometry.
+    let [r, g, b, a] = filter
+        .apply(crate::working_rgba(*color))
+        .map(|component| (component * 255.).round() as u8);
+    Cow::Owned(Brush::Solid(Color::rgba(r, g, b, a)))
+}
+
 fn sorted_canvas_rect(rect: Rect) -> Option<Rect> {
     let a = rect.origin;
     let b = a + Offset::new(rect.size.width, rect.size.height);
@@ -967,27 +984,30 @@ impl Canvas {
     }
     /// Lowers a [`Paint`] to the existing renderer-neutral path command.
     ///
-    /// Blend and color-filter metadata remain available on the paint for a
-    /// compositor/backend that needs them; the retained path geometry itself
-    /// is never duplicated into a second command representation.
+    /// A solid color filter is applied before geometric coverage. Shader
+    /// color filters and nondefault blend modes are not lowered here.
     pub fn draw_path(&mut self, path: Arc<Path>, paint: &Paint, fill_rule: FillRule) {
         match paint.style_value() {
-            PaintStyle::Fill => self.fill_path(path, paint.brush_value().clone(), fill_rule),
-            PaintStyle::Stroke => {
-                self.stroke_path(path, paint.brush_value().clone(), paint.stroke_value())
+            PaintStyle::Fill => {
+                self.fill_path(path, canvas_paint_brush(paint).into_owned(), fill_rule)
             }
+            PaintStyle::Stroke => self.stroke_path(
+                path,
+                canvas_paint_brush(paint).into_owned(),
+                paint.stroke_value(),
+            ),
         }
     }
     /// Draws one segment. A line always uses the paint's stroke settings,
     /// regardless of its shape style.
     pub fn draw_line(&mut self, start: Offset, end: Offset, paint: &Paint) {
-        self.draw_segment(start, end, paint.brush_value(), paint.stroke_value());
+        self.draw_segment(start, end, &canvas_paint_brush(paint), paint.stroke_value());
     }
 
     /// Draws point marks or independent segments. Both butt and square
     /// caps make square marks in point mode.
     pub fn draw_points(&mut self, mode: PointMode, points: &[Offset], paint: &Paint) {
-        let brush = paint.brush_value();
+        let brush = canvas_paint_brush(paint);
         let mut stroke = paint.stroke_value();
         match mode {
             PointMode::Points => {
@@ -995,17 +1015,17 @@ impl Canvas {
                     stroke.cap = LineCap::Square;
                 }
                 for &at in points {
-                    self.draw_segment(at, at, brush, stroke);
+                    self.draw_segment(at, at, &brush, stroke);
                 }
             }
             PointMode::Lines => {
                 for pair in points.chunks_exact(2) {
-                    self.draw_segment(pair[0], pair[1], brush, stroke);
+                    self.draw_segment(pair[0], pair[1], &brush, stroke);
                 }
             }
             PointMode::Polygon => {
                 for pair in points.windows(2) {
-                    self.draw_segment(pair[0], pair[1], brush, stroke);
+                    self.draw_segment(pair[0], pair[1], &brush, stroke);
                 }
             }
         }
@@ -1034,12 +1054,13 @@ impl Canvas {
             return;
         }
         if paint.style_value() == PaintStyle::Fill {
-            if let Brush::Solid(color) = paint.brush_value() {
+            let brush = canvas_paint_brush(paint);
+            if let Brush::Solid(color) = brush.as_ref() {
                 self.rect(rect, *color);
             } else {
                 self.rrect(
                     RRect::new(rect, crate::CornerRadii::ZERO),
-                    paint.brush_value().clone(),
+                    brush.into_owned(),
                 );
             }
         } else {
@@ -1059,7 +1080,7 @@ impl Canvas {
             self.draw_segment(
                 start,
                 end,
-                paint.brush_value(),
+                &canvas_paint_brush(paint),
                 Stroke {
                     cap: LineCap::Butt,
                     ..paint.stroke_value()
@@ -1074,7 +1095,7 @@ impl Canvas {
         if rounded.radii.is_zero() {
             self.draw_rect(rounded.rect, paint);
         } else if paint.style_value() == PaintStyle::Fill {
-            self.rrect(rounded, paint.brush_value().clone());
+            self.rrect(rounded, canvas_paint_brush(paint).into_owned());
         } else {
             let mut path = Path::builder();
             path.rounded_rect(rounded.rect, rounded.radii);
@@ -1185,7 +1206,7 @@ impl Canvas {
         if wide_stroke {
             self.fill_path(
                 Arc::new(path),
-                paint.brush_value().clone(),
+                canvas_paint_brush(paint).into_owned(),
                 FillRule::NonZero,
             );
         } else {
