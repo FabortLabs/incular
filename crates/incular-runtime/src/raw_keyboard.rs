@@ -1,7 +1,7 @@
 //! Passive window-level subscriptions for the legacy raw-key route.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     rc::{Rc, Weak},
 };
@@ -15,7 +15,12 @@ use incular_widgets::{
     RawKeyboardSide,
 };
 
-type Listener = Rc<dyn Fn(&RawKeyEvent)>;
+struct Registration<F: ?Sized> {
+    active: Cell<bool>,
+    callback: F,
+}
+
+type Listener = Rc<Registration<dyn Fn(&RawKeyEvent)>>;
 type List = RefCell<Rc<Vec<Listener>>>;
 
 #[derive(Default)]
@@ -27,7 +32,10 @@ impl RawKeyboardListeners {
         listener: impl Fn(&RawKeyEvent) + 'static,
     ) -> RawKeyboardSubscription {
         let listeners = self.0.get_or_insert_with(Rc::default);
-        let listener: Listener = Rc::new(listener);
+        let listener: Listener = Rc::new(Registration {
+            active: Cell::new(true),
+            callback: listener,
+        });
         Rc::make_mut(&mut listeners.borrow_mut()).push(listener.clone());
         RawKeyboardSubscription {
             listener,
@@ -58,7 +66,12 @@ impl RawKeyboardListeners {
             }
         };
         for listener in listeners.iter() {
-            if let Some(error) = RawKeyboardListenerError::catch(raw, || listener(raw)) {
+            // A snapshot fixes the order, but a raw listener removed
+            // before its turn must not receive this event.
+            if listener.active.get()
+                && let Some(error) =
+                    RawKeyboardListenerError::catch(raw, || (listener.callback)(raw))
+            {
                 report(error);
             }
         }
@@ -75,6 +88,7 @@ pub struct RawKeyboardSubscription {
 
 impl Drop for RawKeyboardSubscription {
     fn drop(&mut self) {
+        self.listener.active.set(false);
         if let Some(registry) = self.registry.upgrade() {
             Rc::make_mut(&mut registry.borrow_mut())
                 .retain(|listener| !Rc::ptr_eq(listener, &self.listener));

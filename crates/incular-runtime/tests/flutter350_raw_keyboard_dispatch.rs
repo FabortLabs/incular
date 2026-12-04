@@ -142,3 +142,73 @@ fn mounted_raw_observer_panics_are_also_reported_without_stopping_the_window_lis
             .is_empty()
     );
 }
+
+#[test]
+fn removing_a_later_raw_listener_skips_it_for_the_current_packet() {
+    use incular_runtime::RawKeyboardSubscription;
+
+    for paired in [false, true] {
+        let mut runtime = mount(|_| {});
+        let trace = Rc::new(RefCell::new(Vec::new()));
+        let later = Rc::new(RefCell::new(None::<RawKeyboardSubscription>));
+        let _first = runtime.add_raw_keyboard_listener({
+            let trace = trace.clone();
+            let later = later.clone();
+            move |event| {
+                trace.borrow_mut().push(("first", event.is_key_down()));
+                drop(later.borrow_mut().take());
+            }
+        });
+        later.replace(Some(runtime.add_raw_keyboard_listener({
+            let trace = trace.clone();
+            move |event| trace.borrow_mut().push(("removed", event.is_key_down()))
+        })));
+        let _last = runtime.add_raw_keyboard_listener({
+            let trace = trace.clone();
+            move |event| trace.borrow_mut().push(("last", event.is_key_down()))
+        });
+
+        assert!(!dispatch(&mut runtime, Code::KeyA, "a", true, paired));
+        assert_eq!(trace.take(), [("first", true), ("last", true)]);
+        assert!(!dispatch(&mut runtime, Code::KeyA, "a", false, paired));
+        assert_eq!(trace.take(), [("first", false), ("last", false)]);
+        assert!(
+            runtime
+                .hardware_keyboard()
+                .physical_keys_pressed()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn removing_a_later_hardware_handler_takes_effect_after_the_current_event() {
+    use incular_core::{HardwareKeySubscription, KeyState};
+
+    let mut runtime = mount(|_| {});
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let later = Rc::new(RefCell::new(None::<HardwareKeySubscription>));
+    let _first = runtime.add_hardware_key_handler({
+        let trace = trace.clone();
+        let later = later.clone();
+        move |event| {
+            trace.borrow_mut().push(("first", event.state));
+            drop(later.borrow_mut().take());
+            false
+        }
+    });
+    later.replace(Some(runtime.add_hardware_key_handler({
+        let trace = trace.clone();
+        move |event| {
+            trace.borrow_mut().push(("removed", event.state));
+            false
+        }
+    })));
+    assert!(!runtime.dispatch_key_message(KeyMessage::Typed(key(Code::KeyA, "a", true))));
+    assert_eq!(
+        trace.take(),
+        [("first", KeyState::Down), ("removed", KeyState::Down)]
+    );
+    assert!(!runtime.dispatch_key_message(KeyMessage::Typed(key(Code::KeyA, "a", false))));
+    assert_eq!(trace.take(), [("first", KeyState::Up)]);
+}

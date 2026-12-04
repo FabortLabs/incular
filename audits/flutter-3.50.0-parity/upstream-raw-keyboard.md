@@ -157,3 +157,20 @@ families to both sides. The original GLFW and GTK payload equality
 registrations (:2687, :2939) also agree with the native value comparison:
 numeric fields and the Linux toolkit participate in equality. All ten
 focused native dispatch and modifier controls passed.
+
+## Removing a listener before its turn
+
+The authored `raw_keyboard_listener_removal_test.dart` removes the
+second of three raw listeners from the first listener's callback.
+Only the first and third receive that same key-down and its later
+key-up in both Flutter key transit modes. The unchanged native
+snapshot incorrectly sent the key-down to the removed listener.
+
+Each native subscription now marks its own registration inactive
+before removing it from the live list. The dispatch snapshot still
+fixes event order, but skips inactive entries. No per-callback list
+scan is needed; independently registered duplicates remain distinct.
+The modern hardware path intentionally keeps its current event
+snapshot: a removed modern handler sees the current down but not
+the next up. This comparison adds no original registration.
+Three pinned variants and all 22 focused native tests passed.
