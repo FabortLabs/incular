@@ -58,10 +58,8 @@ impl<M: FlutterPlatformMessenger> BrowserContextMenu<M> {
         &mut self,
         enabled: bool,
     ) -> Result<(), FlutterPlatformChannelError<M::Error>> {
-        debug_assert!(
-            cfg!(target_arch = "wasm32"),
-            "This has no effect on platforms other than web."
-        );
+        #[cfg(not(target_arch = "wasm32"))]
+        debug_assert!(false, "This has no effect on platforms other than web.");
         invoke_optional_json(
             &mut self.messenger,
             Self::CHANNEL,
