@@ -1,7 +1,7 @@
 //! Text-field editing, selectable text, caret geometry, and static selection.
 
-use super::*;
 use super::selection_order::{ScreenSelectable, sort_in_screen_order};
+use super::*;
 use crate::render_object::{FieldLayout, VerticalCaretRun};
 use crate::selection::{
     SelectedContentRange, SelectionGeometry, SelectionHandleType, SelectionPoint, SelectionStatus,
@@ -63,13 +63,16 @@ pub(super) fn call_editing_callback<T>(
     match catch_unwind(AssertUnwindSafe(callback)) {
         Ok(value) => Some(value),
         Err(payload) => {
-        let message = payload
-            .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-            .unwrap_or("non-string panic payload")
-            .to_owned();
-            report(TextEditingCallbackError { callback: kind, message });
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("non-string panic payload")
+                .to_owned();
+            report(TextEditingCallbackError {
+                callback: kind,
+                message,
+            });
             None
         }
     }
@@ -95,8 +98,8 @@ pub(super) fn editable_caret_margin(field: &TextFieldRender) -> f32 {
 /// Single-line caret positions remain scrollable on the horizontal axis.
 pub(super) fn editable_caret_x(field: &TextFieldRender, width: f32, x: f32) -> f32 {
     if field.multiline {
-        let limit = (width - field.content_padding.horizontal() - editable_caret_margin(field))
-            .max(0.);
+        let limit =
+            (width - field.content_padding.horizontal() - editable_caret_margin(field)).max(0.);
         x.clamp(0., limit)
     } else {
         x
@@ -159,8 +162,8 @@ impl WidgetTree {
         use incular_config::TargetPlatform;
         let previous = self.editable_target_platform;
         let caret_changed = previous.is_apple() != target.is_apple();
-        let fragment_mode_changed = (previous == TargetPlatform::MacOs)
-            != (target == TargetPlatform::MacOs);
+        let fragment_mode_changed =
+            (previous == TargetPlatform::MacOs) != (target == TargetPlatform::MacOs);
         let autocorrect_changed = !cfg!(target_arch = "wasm32")
             && (previous == TargetPlatform::Ios) != (target == TargetPlatform::Ios)
             && self.elements.iter().any(|(_, element)| {
@@ -239,7 +242,9 @@ impl TextFieldRender {
 
     pub(in crate::tree) fn implicit_scroll_enabled(&self) -> bool {
         self.allow_implicit_caret_scrolling
-            && self.scroll_physics.is_none_or(|physics| physics.allows_implicit_scrolling())
+            && self
+                .scroll_physics
+                .is_none_or(|physics| physics.allows_implicit_scrolling())
     }
 }
 
@@ -277,8 +282,9 @@ pub(super) fn editable_content_clip(
     } else {
         editable_horizontal_max_scroll(field, layout, width) > 0.
     };
-    (overflowing || scroll != Offset::ZERO)
-        .then(|| Rect::from_origin_size(Offset::new(padding.left, 0.), Size::new(width, size.height)))
+    (overflowing || scroll != Offset::ZERO).then(|| {
+        Rect::from_origin_size(Offset::new(padding.left, 0.), Size::new(width, size.height))
+    })
 }
 
 /// Finds the first or last visual selection box without allocating boxes for
@@ -324,7 +330,11 @@ fn editor_selection_edge(
             }
         }
         let height = line.shaped().height;
-        let direction = if edge.rtl { TextDirection::Rtl } else { TextDirection::Ltr };
+        let direction = if edge.rtl {
+            TextDirection::Rtl
+        } else {
+            TextDirection::Ltr
+        };
         Some((x, line.top() + height, height, direction))
     }
 
@@ -333,13 +343,14 @@ fn editor_selection_edge(
     }
     let indices = layout.line_for_offset(start)..=layout.line_for_offset(end - 1);
     if first {
-        indices.filter_map(|index| layout.get_line(index)).find_map(|line| {
-            line_edge(line, line.clusters(), start, end, true)
-        })
+        indices
+            .filter_map(|index| layout.get_line(index))
+            .find_map(|line| line_edge(line, line.clusters(), start, end, true))
     } else {
-        indices.rev().filter_map(|index| layout.get_line(index)).find_map(|line| {
-            line_edge(line, line.clusters().rev(), start, end, false)
-        })
+        indices
+            .rev()
+            .filter_map(|index| layout.get_line(index))
+            .find_map(|line| line_edge(line, line.clusters().rev(), start, end, false))
     }
 }
 
@@ -443,8 +454,14 @@ impl WidgetTree {
         anchor: Option<(usize, incular_text::TextAffinity)>,
     ) {
         let cursor = rect.map(|rect| crate::render_object::FloatingCaretPaint { rect, anchor });
-        let Some(render) = self.render_id(id) else { return; };
-        let Some(state) = self.renders.get(render.0).and_then(|node| node.text_field_state()) else {
+        let Some(render) = self.render_id(id) else {
+            return;
+        };
+        let Some(state) = self
+            .renders
+            .get(render.0)
+            .and_then(|node| node.text_field_state())
+        else {
             return;
         };
         if state.floating_cursor != cursor {
@@ -455,12 +472,7 @@ impl WidgetTree {
 
     /// Sets the editor's host autocorrection prompt using exact UTF-16 offsets.
     #[doc(hidden)]
-    pub fn set_autocorrection_prompt(
-        &mut self,
-        id: ElementId,
-        start: usize,
-        end: usize,
-    ) -> bool {
+    pub fn set_autocorrection_prompt(&mut self, id: ElementId, start: usize, end: usize) -> bool {
         let Some(render) = self.render_id(id) else {
             return false;
         };
@@ -635,7 +647,9 @@ impl WidgetTree {
             if let RenderKind::TextField(field) = node.object.kind() {
                 editor_geometry_changed |= !field.read_only
                     && !field.obscure_text
-                    && (field.controller.with_value(|value| value.composing.is_some())
+                    && (field
+                        .controller
+                        .with_value(|value| value.composing.is_some())
                         || field.controller.preedit().is_some());
                 if focused {
                     // EditableText._handleFocusChanged: gaining focus with an
@@ -887,7 +901,12 @@ impl WidgetTree {
         } else {
             let (display, affinity) = caret_for_line_position(&layout, target_line, x);
             (
-                text_field_source_offset(&controller, layout.masked_byte_for_display(display), affinity, mask),
+                text_field_source_offset(
+                    &controller,
+                    layout.masked_byte_for_display(display),
+                    affinity,
+                    mask,
+                ),
                 affinity,
             )
         };
@@ -1007,7 +1026,11 @@ impl WidgetTree {
         let Some(controller) = self.text_controller(id) else {
             return false;
         };
-        let offset = if forward { controller.with_value(|value| value.text.len()) } else { 0 };
+        let offset = if forward {
+            controller.with_value(|value| value.text.len())
+        } else {
+            0
+        };
         self.scroll_text_field_to_position(id, offset, incular_text::TextAffinity::Downstream)
     }
 
@@ -1025,15 +1048,23 @@ impl WidgetTree {
         else {
             return false;
         };
-        if !spec.controller.with_value(|value| value.text.is_char_boundary(offset)) {
+        if !spec
+            .controller
+            .with_value(|value| value.text.is_char_boundary(offset))
+        {
             return false;
         }
         let moved = spec.allow_implicit_caret_scrolling
-            && spec.scroll_physics.is_none_or(|physics| physics.allows_implicit_scrolling())
+            && spec
+                .scroll_physics
+                .is_none_or(|physics| physics.allows_implicit_scrolling())
             && self.scroll_text_field_to_position(id, offset, affinity);
-        let outer_moved = self.editable_local_caret_rect(id, offset, affinity).is_some_and(|rect| {
-            crate::Scrollable::show_on_screen(self, id, crate::ShowOnScreen::new().rect(rect)) != 0
-        });
+        let outer_moved = self
+            .editable_local_caret_rect(id, offset, affinity)
+            .is_some_and(|rect| {
+                crate::Scrollable::show_on_screen(self, id, crate::ShowOnScreen::new().rect(rect))
+                    != 0
+            });
         moved || outer_moved
     }
 
@@ -1080,8 +1111,8 @@ impl WidgetTree {
                 target.y = caret_y + caret_height - viewport;
             }
         } else if let Some((cursor_width, max)) = horizontal {
-            target.x = reveal_horizontal_caret(target.x, caret, cursor_width, available)
-                .clamp(0., max);
+            target.x =
+                reveal_horizontal_caret(target.x, caret, cursor_width, available).clamp(0., max);
         } else if caret - target.x > available {
             target.x = caret - available;
         } else if caret < target.x {
@@ -1100,7 +1131,8 @@ impl WidgetTree {
             return false;
         };
         let changed = if let Some(scroll) = field.scroll_controller.clone() {
-            if !self.element_for_render(render)
+            if !self
+                .element_for_render(render)
                 .is_some_and(|element| self.viewport_lease_live(element, &scroll))
             {
                 return false;
@@ -1164,15 +1196,15 @@ impl WidgetTree {
             let max = if field.text_direction == TextDirection::Ltr {
                 editable_horizontal_max_scroll(field, &layout, available)
             } else {
-                let (left, right) =
-                    layout
-                        .lines()
-                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(left, right), line| {
-                            (
-                                left.min(line.offset()),
-                                right.max(line.offset() + line.width()),
-                            )
-                        });
+                let (left, right) = layout.lines().fold(
+                    (f32::INFINITY, f32::NEG_INFINITY),
+                    |(left, right), line| {
+                        (
+                            left.min(line.offset()),
+                            right.max(line.offset() + line.width()),
+                        )
+                    },
+                );
                 if right - left > available {
                     right - available
                 } else {
@@ -1211,7 +1243,10 @@ impl WidgetTree {
 
     /// The retained editor's configured scroll and handle drag origin.
     #[doc(hidden)]
-    pub fn editable_drag_start_behavior(&self, id: ElementId) -> Option<incular_core::DragStartBehavior> {
+    pub fn editable_drag_start_behavior(
+        &self,
+        id: ElementId,
+    ) -> Option<incular_core::DragStartBehavior> {
         match self.elements.get(id.0)?.widget.kind() {
             WidgetKind::TextField(spec) => Some(spec.drag_start_behavior),
             _ => None,
@@ -1239,8 +1274,11 @@ impl WidgetTree {
         }
         let max = self.editable_max_scroll_extent(id)?;
         let physics = self.editable_scroll_physics(id, field, ios);
-        (max > 0. && physics.should_accept_user_offset(0., 0., max))
-            .then_some(if field.multiline { Axis::Vertical } else { Axis::Horizontal })
+        (max > 0. && physics.should_accept_user_offset(0., 0., max)).then_some(if field.multiline {
+            Axis::Vertical
+        } else {
+            Axis::Horizontal
+        })
     }
 
     fn editable_scroll_physics(
@@ -1274,7 +1312,13 @@ impl WidgetTree {
 
     /// Applies a pointer drag in the editor's private viewport coordinates.
     #[doc(hidden)]
-    pub fn editable_drag_scroll(&mut self, id: ElementId, axis: Axis, from: Offset, to: Offset) -> bool {
+    pub fn editable_drag_scroll(
+        &mut self,
+        id: ElementId,
+        axis: Axis,
+        from: Offset,
+        to: Offset,
+    ) -> bool {
         if self.editable_drag_scroll_axis(id) != Some(axis) {
             return false;
         }
@@ -1282,12 +1326,17 @@ impl WidgetTree {
             return false;
         };
         let world = self.render_world_transform(render);
-        let (Some(from), Some(to)) =
-            (world.inverse_transform_point(from), world.inverse_transform_point(to))
-        else {
+        let (Some(from), Some(to)) = (
+            world.inverse_transform_point(from),
+            world.inverse_transform_point(to),
+        ) else {
             return false;
         };
-        let delta = if axis.is_vertical() { from.y - to.y } else { from.x - to.x };
+        let delta = if axis.is_vertical() {
+            from.y - to.y
+        } else {
+            from.x - to.x
+        };
         if !delta.is_finite() {
             return false;
         }
@@ -1301,7 +1350,11 @@ impl WidgetTree {
         };
         let state = self.text_field_state_live(render);
         let mut target = field.scroll_offset(state.scroll_x, state.scroll_y);
-        let offset = if axis.is_vertical() { &mut target.y } else { &mut target.x };
+        let offset = if axis.is_vertical() {
+            &mut target.y
+        } else {
+            &mut target.x
+        };
         *offset = (*offset + delta).clamp(0., maximum);
         self.update_editor_scroll(render, target)
     }
@@ -1560,7 +1613,9 @@ impl WidgetTree {
         let state = node.text_field_state()?;
         let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
         let padding = field.content_padding;
-        let local = self.render_world_transform(render).inverse_transform_point(point)?;
+        let local = self
+            .render_world_transform(render)
+            .inverse_transform_point(point)?;
         Some(Offset::new(
             local.x - padding.left + scroll.x,
             local.y - if field.multiline { padding.top } else { 0. } + scroll.y,
@@ -1596,7 +1651,9 @@ impl WidgetTree {
                             caret_for_line_position(layout, line_index, x)
                         })
                 });
-        let index = layout.as_ref().map_or(index, |layout| layout.masked_byte_for_display(index));
+        let index = layout
+            .as_ref()
+            .map_or(index, |layout| layout.masked_byte_for_display(index));
         Some((
             text_field_source_offset(&field.controller, index, affinity, mask),
             affinity,
@@ -1680,7 +1737,9 @@ impl WidgetTree {
     ) -> Option<Rc<crate::TextSelectionHandlesState>> {
         let area = self.selection_area_ancestor(target)?;
         match self.elements.get(area.0)?.widget.kind() {
-            WidgetKind::SelectionArea { selection_handles, .. } => selection_handles.clone(),
+            WidgetKind::SelectionArea {
+                selection_handles, ..
+            } => selection_handles.clone(),
             _ => None,
         }
     }
@@ -1709,7 +1768,9 @@ impl WidgetTree {
             let line = Rect::from_origin_size(Offset::new(x, y - height), Size::new(0., height));
             Some(crate::TextSelectionHandle {
                 handle_type: match (first, direction) {
-                    (true, TextDirection::Ltr) | (false, TextDirection::Rtl) => SelectionHandleType::Left,
+                    (true, TextDirection::Ltr) | (false, TextDirection::Rtl) => {
+                        SelectionHandleType::Left
+                    }
                     _ => SelectionHandleType::Right,
                 },
                 anchor: transform.transform_point(Offset::new(x, y)),
@@ -1717,7 +1778,10 @@ impl WidgetTree {
                 direction,
             })
         };
-        Some(crate::TextSelectionHandles { start: handle(first, true)?, end: Some(handle(last, false)?) })
+        Some(crate::TextSelectionHandles {
+            start: handle(first, true)?,
+            end: Some(handle(last, false)?),
+        })
     }
 
     /// Maps the visually first handle to its retained directed edge.
@@ -1798,10 +1862,18 @@ impl WidgetTree {
         hit: Option<ElementId>,
     ) -> Option<bool> {
         let mut selection = *self.static_selections.get(&area)?;
-        let edge = if moves_anchor { &mut selection.anchor } else { &mut selection.extent };
+        let edge = if moves_anchor {
+            &mut selection.anchor
+        } else {
+            &mut selection.extent
+        };
         let target = self.selectable_pointer_drag_target(area, edge.element, hit, point);
         let (byte, affinity, _) = self.selectable_text_affinity_at(target, point, true)?;
-        let next = StaticSelectionPoint { element: target, byte, affinity };
+        let next = StaticSelectionPoint {
+            element: target,
+            byte,
+            affinity,
+        };
         let changed = *edge != next;
         if !changed && edge.affinity == next.affinity {
             return Some(false);
@@ -1823,15 +1895,22 @@ impl WidgetTree {
         down: Offset,
     ) -> Option<ElementId> {
         let selection = self.static_selections.get(&area)?;
-        let edge = if moves_anchor { selection.anchor } else { selection.extent };
-        self.selection_edge_scroll_owner(edge.element, down).map(|(viewport, _)| viewport)
+        let edge = if moves_anchor {
+            selection.anchor
+        } else {
+            selection.extent
+        };
+        self.selection_edge_scroll_owner(edge.element, down)
+            .map(|(viewport, _)| viewport)
     }
 
     /// Retained paragraph device pixels per logical pixel.
     #[must_use]
     pub fn paragraph_device_pixel_ratio(&self, element: ElementId) -> Option<f64> {
         let render = self.render_id(element)?;
-        let RenderKind::Text { device_pixel_ratio, .. } = self.renders.get(render.0)?.object.kind()
+        let RenderKind::Text {
+            device_pixel_ratio, ..
+        } = self.renders.get(render.0)?.object.kind()
         else {
             return None;
         };
@@ -1857,7 +1936,10 @@ impl WidgetTree {
         range: TextRange,
     ) -> Option<Vec<incular_text::TextPainterBox>> {
         self.paragraph_selection_boxes_with_style(
-            id, range, incular_text::BoxHeightStyle::Tight, incular_text::BoxWidthStyle::Tight,
+            id,
+            range,
+            incular_text::BoxHeightStyle::Tight,
+            incular_text::BoxWidthStyle::Tight,
         )
     }
 
@@ -1875,7 +1957,10 @@ impl WidgetTree {
         let RenderKind::Text { .. } = node.object.kind() else {
             return None;
         };
-        Some(node.text_layout()?.boxes_for_selection(range, height_style, width_style))
+        Some(
+            node.text_layout()?
+                .boxes_for_selection(range, height_style, width_style),
+        )
     }
 
     /// Local caret origin and full height for a laid-out paragraph. Uses
@@ -1899,8 +1984,14 @@ impl WidgetTree {
         let layout = node.text_layout_cloned()?;
         let width = node.size.width;
         let kind = node.object.shared_kind();
-        let RenderKind::Text { text, style, text_direction, height_behavior, strut, .. } =
-            kind.as_ref()
+        let RenderKind::Text {
+            text,
+            style,
+            text_direction,
+            height_behavior,
+            strut,
+            ..
+        } = kind.as_ref()
         else {
             return None;
         };
@@ -2025,7 +2116,9 @@ impl WidgetTree {
         id: ElementId,
     ) -> Option<(bool, Option<crate::ToolbarOptions>)> {
         match self.elements.get(id.0)?.widget.kind() {
-            WidgetKind::TextField(spec) => Some((spec.legacy_selection_controls, spec.toolbar_options)),
+            WidgetKind::TextField(spec) => {
+                Some((spec.legacy_selection_controls, spec.toolbar_options))
+            }
             _ => None,
         }
     }
@@ -2069,8 +2162,13 @@ impl WidgetTree {
                     line_boundary(&layout, &value.text, position, affinity, true, false),
                 )
             });
-            let start = self.editable_local_caret_rect(id, start?.0, incular_text::TextAffinity::Downstream)?;
-            let end = self.editable_local_caret_rect(id, end?.0, incular_text::TextAffinity::Upstream)?;
+            let start = self.editable_local_caret_rect(
+                id,
+                start?.0,
+                incular_text::TextAffinity::Downstream,
+            )?;
+            let end =
+                self.editable_local_caret_rect(id, end?.0, incular_text::TextAffinity::Upstream)?;
             let caret = self.editable_local_caret_rect(id, position, affinity)?;
             let left = start.origin.x + start.size.width * 0.5;
             let right = end.origin.x + end.size.width * 0.5;
@@ -2094,7 +2192,8 @@ impl WidgetTree {
     /// Removes any magnifier without detaching the editor or its handles.
     #[doc(hidden)]
     pub fn hide_text_field_magnifier(&self, id: ElementId) -> bool {
-        self.text_field_magnifier(id).is_some_and(|state| state.set_info(None))
+        self.text_field_magnifier(id)
+            .is_some_and(|state| state.set_info(None))
     }
 
     /// Invokes the current callback on a tap, returning false when the
@@ -2113,7 +2212,11 @@ impl WidgetTree {
         }) else {
             return false;
         };
-        run_editing_callback(TextEditingCallback::SelectionHandleTapped, || callback(), &mut report);
+        run_editing_callback(
+            TextEditingCallback::SelectionHandleTapped,
+            || callback(),
+            &mut report,
+        );
         true
     }
 
@@ -2135,7 +2238,9 @@ impl WidgetTree {
             let WidgetKind::TextField(spec) = element.widget.kind() else {
                 return false;
             };
-            spec.context_menu.as_ref().is_some_and(|menu| menu.is_spell_check_showing())
+            spec.context_menu
+                .as_ref()
+                .is_some_and(|menu| menu.is_spell_check_showing())
         })
     }
 
@@ -2147,7 +2252,11 @@ impl WidgetTree {
         id: ElementId,
     ) -> Option<Rc<crate::context_menu::TextContextMenuState>> {
         let element = self.elements.get(id.0)?;
-        element.auxiliary_state.as_ref()?.spell_check_session.as_ref()?;
+        element
+            .auxiliary_state
+            .as_ref()?
+            .spell_check_session
+            .as_ref()?;
         match element.widget.kind() {
             WidgetKind::TextField(spec) if spec.allows_spell_check_toolbar() => {
                 spec.context_menu.clone()
@@ -2173,9 +2282,10 @@ impl WidgetTree {
     #[must_use]
     pub fn text_field_collapses_suggestion_selection(&self, id: ElementId) -> bool {
         match self.elements.get(id.0).map(|element| element.widget.kind()) {
-            Some(WidgetKind::TextField(spec)) => spec.spell_check.as_ref().is_some_and(
-                crate::SpellCheckConfiguration::collapses_suggestion_selection,
-            ),
+            Some(WidgetKind::TextField(spec)) => spec
+                .spell_check
+                .as_ref()
+                .is_some_and(crate::SpellCheckConfiguration::collapses_suggestion_selection),
             _ => false,
         }
     }
@@ -2249,7 +2359,10 @@ impl WidgetTree {
         let hit = self.element_for_render(hit.target()?)?;
         let (viewport, _, _, _, _) = self.scrollable_viewport_chain(hit).into_iter().next()?;
         let (boundary, policy) = std::iter::successors(Some(viewport), |&id| self.parent(id))
-            .find_map(|id| self.selection_boundary_policy(id).map(|policy| (id, policy)))?;
+            .find_map(|id| {
+                self.selection_boundary_policy(id)
+                    .map(|policy| (id, policy))
+            })?;
         if !policy.accepts_children() {
             return None;
         }
@@ -2258,23 +2371,35 @@ impl WidgetTree {
         if !viewport_bounds.contains(point) {
             return None;
         }
-        self.selectable_texts_in_area(area).into_iter().filter_map(|member| {
-            if !self.is_ancestor(viewport, member.element) {
-                return None;
-            }
-            let bounds = self.element_bounds(member.element)?.intersection(viewport_bounds)?;
-            if bounds.size.width <= 0. || bounds.size.height <= 0. {
-                return None;
-            }
-            let dx = (bounds.size.width * 0.5).min(0.5);
-            let dy = (bounds.size.height * 0.5).min(0.5);
-            let probe = Offset::new(
-                point.x.clamp(bounds.origin.x + dx, bounds.origin.x + bounds.size.width - dx),
-                point.y.clamp(bounds.origin.y + dy, bounds.origin.y + bounds.size.height - dy),
-            );
-            let distance = (probe.x - point.x).hypot(probe.y - point.y);
-            Some((member.element, probe, distance))
-        }).min_by(|a, b| a.2.total_cmp(&b.2)).map(|(label, probe, _)| (label, probe))
+        self.selectable_texts_in_area(area)
+            .into_iter()
+            .filter_map(|member| {
+                if !self.is_ancestor(viewport, member.element) {
+                    return None;
+                }
+                let bounds = self
+                    .element_bounds(member.element)?
+                    .intersection(viewport_bounds)?;
+                if bounds.size.width <= 0. || bounds.size.height <= 0. {
+                    return None;
+                }
+                let dx = (bounds.size.width * 0.5).min(0.5);
+                let dy = (bounds.size.height * 0.5).min(0.5);
+                let probe = Offset::new(
+                    point.x.clamp(
+                        bounds.origin.x + dx,
+                        bounds.origin.x + bounds.size.width - dx,
+                    ),
+                    point.y.clamp(
+                        bounds.origin.y + dy,
+                        bounds.origin.y + bounds.size.height - dy,
+                    ),
+                );
+                let distance = (probe.x - point.x).hypot(probe.y - point.y);
+                Some((member.element, probe, distance))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(label, probe, _)| (label, probe))
     }
 
     #[must_use]
@@ -2319,7 +2444,9 @@ impl WidgetTree {
     ) -> Option<ElementId> {
         let area = self.selection_area_ancestor(current)?;
         let target = self.selectable_pointer_drag_target(area, current, hit, point);
-        let target = self.selectable_inline_drag_edge(area, target, point).unwrap_or(target);
+        let target = self
+            .selectable_inline_drag_edge(area, target, point)
+            .unwrap_or(target);
         self.selectable_text_set_selection(target, point, true)
             .then_some(target)
     }
@@ -2335,7 +2462,12 @@ impl WidgetTree {
         point: Offset,
     ) -> Option<ElementId> {
         let element = self.elements.get(target.0)?;
-        let WidgetKind::Text { text, inline: Some(_), .. } = element.widget.kind() else {
+        let WidgetKind::Text {
+            text,
+            inline: Some(_),
+            ..
+        } = element.widget.kind()
+        else {
             return None;
         };
         if !text.starts_with('\u{fffc}') && !text.ends_with('\u{fffc}') {
@@ -2383,7 +2515,8 @@ impl WidgetTree {
     ) -> Option<ElementId> {
         let area = self.selection_area_ancestor(label)?;
         let selection = *self.static_selections.get(&area)?;
-        let target = self.selectable_pointer_drag_target(area, selection.extent.element, hit, point);
+        let target =
+            self.selectable_pointer_drag_target(area, selection.extent.element, hit, point);
         let (byte, affinity, inside) = self.selectable_text_affinity_at(target, point, true)?;
         let entries = self.selectable_texts_in_area(area);
         let target_index = selection_member_index(
@@ -2463,8 +2596,11 @@ impl WidgetTree {
             return None;
         }
         let area = self.selection_area_ancestor(target)?;
-        matches!(self.elements.get(area.0)?.widget.kind(), WidgetKind::SelectionArea { .. })
-            .then_some(area)
+        matches!(
+            self.elements.get(area.0)?.widget.kind(),
+            WidgetKind::SelectionArea { .. }
+        )
+        .then_some(area)
     }
 
     /// Extends one selection edge across the region's ordered fragments.
@@ -2483,7 +2619,11 @@ impl WidgetTree {
         let adjusting_extent = adjusting_extent.unwrap_or_else(|| {
             self.selectable_edge_matching_direction(area, members, selection, forward)
         });
-        let edge = if adjusting_extent { &mut selection.extent } else { &mut selection.anchor };
+        let edge = if adjusting_extent {
+            &mut selection.extent
+        } else {
+            &mut selection.anchor
+        };
         let mut position = *edge;
         let mut index = selection_member_index(members, position)?;
         let mut touched = Vec::new();
@@ -2491,7 +2631,11 @@ impl WidgetTree {
             let member = members[index];
             let (byte, affinity, result) =
                 self.extend_paragraph_granularly(position, member.range, forward, granularity)?;
-            *edge = StaticSelectionPoint { element: member.element, byte, affinity };
+            *edge = StaticSelectionPoint {
+                element: member.element,
+                byte,
+                affinity,
+            };
             touched.push(*edge);
             let adjacent = match result {
                 SelectionResult::Next if forward => index.checked_add(1),
@@ -2506,8 +2650,16 @@ impl WidgetTree {
             index = next_index;
             position = StaticSelectionPoint {
                 element: next.element,
-                byte: if forward { next.range.start } else { next.range.end },
-                affinity: if forward { TextAffinity::Downstream } else { TextAffinity::Upstream },
+                byte: if forward {
+                    next.range.start
+                } else {
+                    next.range.end
+                },
+                affinity: if forward {
+                    TextAffinity::Downstream
+                } else {
+                    TextAffinity::Upstream
+                },
             };
         }
         self.record_keyboard_selection_carets(area, selection, touched);
@@ -2533,26 +2685,43 @@ impl WidgetTree {
         let adjusting_extent = adjusting_extent.unwrap_or_else(|| {
             self.selectable_edge_matching_direction(area, members, selection, forward)
         });
-        let old_edge = if adjusting_extent { selection.extent } else { selection.anchor };
+        let old_edge = if adjusting_extent {
+            selection.extent
+        } else {
+            selection.anchor
+        };
         let baseline = if let Some(baseline) = baseline {
             baseline
         } else {
             let point = self.selection_point(
-                area, members, selection, old_edge, SelectionHandleType::Collapsed,
+                area,
+                members,
+                selection,
+                old_edge,
+                SelectionHandleType::Collapsed,
             )?;
             let render = self.render_id(area)?;
             self.render_world_transform(render)
                 .transform_point(Offset::new(point.local_position.x, 0.))
                 .x
         };
-        let edge = if adjusting_extent { &mut selection.extent } else { &mut selection.anchor };
+        let edge = if adjusting_extent {
+            &mut selection.extent
+        } else {
+            &mut selection.anchor
+        };
         let index = selection_member_index(members, old_edge)?;
         let (byte, affinity, result) = self.extend_paragraph_directionally(
-            old_edge, members[index].range,
+            old_edge,
+            members[index].range,
             if forward { NextLine } else { PreviousLine },
             baseline,
         )?;
-        *edge = StaticSelectionPoint { byte, affinity, ..old_edge };
+        *edge = StaticSelectionPoint {
+            byte,
+            affinity,
+            ..old_edge
+        };
         let mut touched = vec![*edge];
         let adjacent = match result {
             SelectionResult::Next if forward => index.checked_add(1),
@@ -2562,15 +2731,28 @@ impl WidgetTree {
         if let Some(next) = adjacent.and_then(|index| members.get(index)) {
             let position = StaticSelectionPoint {
                 element: next.element,
-                byte: if forward { next.range.start } else { next.range.end },
-                affinity: if forward { TextAffinity::Downstream } else { TextAffinity::Upstream },
+                byte: if forward {
+                    next.range.start
+                } else {
+                    next.range.end
+                },
+                affinity: if forward {
+                    TextAffinity::Downstream
+                } else {
+                    TextAffinity::Upstream
+                },
             };
             let (byte, affinity, _) = self.extend_paragraph_directionally(
-                position, next.range,
+                position,
+                next.range,
                 if forward { Forward } else { Backward },
                 baseline,
             )?;
-            *edge = StaticSelectionPoint { byte, affinity, ..position };
+            *edge = StaticSelectionPoint {
+                byte,
+                affinity,
+                ..position
+            };
             touched.push(*edge);
         }
         self.record_keyboard_selection_carets(area, selection, touched);
@@ -2593,12 +2775,16 @@ impl WidgetTree {
         } else {
             (selection.anchor, selection.extent)
         };
-        let Some(render) = self.render_id(edge.element) else { return false; };
+        let Some(render) = self.render_id(edge.element) else {
+            return false;
+        };
         let Some(layout) = self.renders.get(render.0).and_then(RenderNode::text_layout) else {
             return false;
         };
         let line_index = line_for_caret(layout.as_ref(), edge.byte, edge.affinity);
-        let Some(line) = layout.get_line(line_index) else { return false; };
+        let Some(line) = layout.get_line(line_index) else {
+            return false;
+        };
         let x = line_caret_x_for_affinity(layout.as_ref(), line_index, edge.byte, edge.affinity);
         let transform = self.render_world_transform(render);
         let Some((viewport, controller, axis, reverse, _)) = self
@@ -2611,16 +2797,23 @@ impl WidgetTree {
         let Some((placement, viewport_size)) = self.element_geometry(viewport) else {
             return false;
         };
-        let Some(inverse) = placement.inverse() else { return false; };
-        if !viewport_size.width.is_finite() || !viewport_size.height.is_finite()
-            || viewport_size.width <= 0. || viewport_size.height <= 0.
+        let Some(inverse) = placement.inverse() else {
+            return false;
+        };
+        if !viewport_size.width.is_finite()
+            || !viewport_size.height.is_finite()
+            || viewport_size.width <= 0.
+            || viewport_size.height <= 0.
         {
             return false;
         }
         let into_viewport = inverse.then(transform);
         let top = into_viewport.transform_point(Offset::new(x, line.top()));
         let bottom = into_viewport.transform_point(Offset::new(x, line.top() + line.height()));
-        if ![top.x, top.y, bottom.x, bottom.y].into_iter().all(f32::is_finite) {
+        if ![top.x, top.y, bottom.x, bottom.y]
+            .into_iter()
+            .all(f32::is_finite)
+        {
             return false;
         }
         let excess = match axis {
@@ -2651,10 +2844,17 @@ impl WidgetTree {
         forward: bool,
     ) -> bool {
         let locate = |point| {
-            self.selection_point(area, members, selection, point, SelectionHandleType::Collapsed)
-                .map(|point| point.local_position)
+            self.selection_point(
+                area,
+                members,
+                selection,
+                point,
+                SelectionHandleType::Collapsed,
+            )
+            .map(|point| point.local_position)
         };
-        let reversed = locate(selection.anchor).zip(locate(selection.extent))
+        let reversed = locate(selection.anchor)
+            .zip(locate(selection.extent))
             .is_some_and(|(start, end)| start.y > end.y || (start.y == end.y && start.x > end.x));
         forward != reversed
     }
@@ -2666,8 +2866,12 @@ impl WidgetTree {
         touched: Vec<StaticSelectionPoint>,
     ) {
         let previous = self.keyboard_selection_carets.remove(&area);
-        let Some(members) = self.selection_paint_order.get(&area) else { return; };
-        let Some(slice) = SelectionSlice::new(self, members, selection) else { return; };
+        let Some(members) = self.selection_paint_order.get(&area) else {
+            return;
+        };
+        let Some(slice) = SelectionSlice::new(self, members, selection) else {
+            return;
+        };
         // A visited fragment whose range is now empty retains its endpoint
         // for the render-paragraph selection API, without painting a box.
         let mut collapsed = previous.map_or_else(Vec::new, |state| state.collapsed);
@@ -2682,10 +2886,13 @@ impl WidgetTree {
             })
         });
         if !collapsed.is_empty() {
-            self.keyboard_selection_carets.insert(area, KeyboardSelectionCarets {
-                selection,
-                collapsed,
-            });
+            self.keyboard_selection_carets.insert(
+                area,
+                KeyboardSelectionCarets {
+                    selection,
+                    collapsed,
+                },
+            );
         }
     }
 
@@ -2701,7 +2908,8 @@ impl WidgetTree {
         label: ElementId,
     ) -> Option<crate::SelectableRegionSelectionStatusNotifier> {
         let area = self.selection_area_ancestor(label)?;
-        self.selection_area_controller(area).map(|controller| controller.selection_status_notifier())
+        self.selection_area_controller(area)
+            .map(|controller| controller.selection_status_notifier())
     }
 
     fn selectable_pointer_drag_target(
@@ -2723,7 +2931,9 @@ impl WidgetTree {
         point: Offset,
     ) -> Option<ElementId> {
         let entries = self.selectable_texts_in_area(area);
-        let mut index = self.static_selections.get(&area)
+        let mut index = self
+            .static_selections
+            .get(&area)
             .and_then(|selection| selection_member_index(&entries, selection.extent))
             .filter(|&index| entries[index].element == current)
             .or_else(|| entries.iter().position(|entry| entry.element == current))?;
@@ -2809,7 +3019,8 @@ impl WidgetTree {
         point: Offset,
     ) -> Option<TextSelection> {
         let selection = self.selectable_text_word_at(id, point)?;
-        self.selectable_text_select(id, selection).then_some(selection)
+        self.selectable_text_select(id, selection)
+            .then_some(selection)
     }
 
     /// Reports whether the local caret hit belongs to an active, noncollapsed
@@ -2828,13 +3039,15 @@ impl WidgetTree {
         byte: usize,
         affinity: TextAffinity,
     ) -> bool {
-        self.retained_paragraph_selections(id).into_iter().any(|selection| {
-            !selection.is_collapsed()
-                && (selection.start() < byte
-                    || (selection.start() == byte && affinity == TextAffinity::Downstream))
-                && (byte < selection.end()
-                    || (byte == selection.end() && affinity == TextAffinity::Upstream))
-        })
+        self.retained_paragraph_selections(id)
+            .into_iter()
+            .any(|selection| {
+                !selection.is_collapsed()
+                    && (selection.start() < byte
+                        || (selection.start() == byte && affinity == TextAffinity::Downstream))
+                    && (byte < selection.end()
+                        || (byte == selection.end() && affinity == TextAffinity::Upstream))
+            })
     }
 
     /// Tests the view-space bounds of a region's current visual selection.
@@ -2850,13 +3063,17 @@ impl WidgetTree {
             return false;
         };
         let transform = self.render_world_transform(render);
-        controller.selection_geometry().selection_rects.into_iter().any(|rect| {
-            let bounds = transform.transform_rect_bbox(rect);
-            point.x >= bounds.origin.x
-                && point.x < bounds.origin.x + bounds.size.width
-                && point.y >= bounds.origin.y
-                && point.y < bounds.origin.y + bounds.size.height
-        })
+        controller
+            .selection_geometry()
+            .selection_rects
+            .into_iter()
+            .any(|rect| {
+                let bounds = transform.transform_rect_bbox(rect);
+                point.x >= bounds.origin.x
+                    && point.x < bounds.origin.x + bounds.size.width
+                    && point.y >= bounds.origin.y
+                    && point.y < bounds.origin.y + bounds.size.height
+            })
     }
 
     pub(super) fn selectable_text_word_at(
@@ -2867,7 +3084,8 @@ impl WidgetTree {
         let (byte, affinity) = self.selectable_text_affinity_position_at(id, point)?;
         let text = self.selectable_text_value(id)?;
         let probe = match affinity {
-            incular_text::TextAffinity::Upstream => text.get(..byte)?
+            incular_text::TextAffinity::Upstream => text
+                .get(..byte)?
                 .char_indices()
                 .next_back()
                 .map_or(0, |(index, _)| index),
@@ -2900,7 +3118,8 @@ impl WidgetTree {
         point: Offset,
     ) -> Option<TextSelection> {
         let selection = self.selectable_text_paragraph_at(id, point)?;
-        self.selectable_text_select(id, selection).then_some(selection)
+        self.selectable_text_select(id, selection)
+            .then_some(selection)
     }
 
     /// Extends a static selection from a fixed anchor word to the word under
@@ -2935,15 +3154,28 @@ impl WidgetTree {
         let Some(text) = self.selectable_text_value(id) else {
             return false;
         };
-        let Some((byte, affinity, inside)) = self.selectable_text_affinity_at(id, point, true) else {
+        let Some((byte, affinity, inside)) = self.selectable_text_affinity_at(id, point, true)
+        else {
             return false;
         };
         let entries = self.selectable_texts_in_area(area);
         let (Some(anchor_index), Some(target_index)) = (
-            selection_member_index(&entries, StaticSelectionPoint {
-                element: anchor, byte: anchor_unit.start(), affinity: TextAffinity::Downstream,
-            }),
-            selection_member_index(&entries, StaticSelectionPoint { element: id, byte, affinity }),
+            selection_member_index(
+                &entries,
+                StaticSelectionPoint {
+                    element: anchor,
+                    byte: anchor_unit.start(),
+                    affinity: TextAffinity::Downstream,
+                },
+            ),
+            selection_member_index(
+                &entries,
+                StaticSelectionPoint {
+                    element: id,
+                    byte,
+                    affinity,
+                },
+            ),
         ) else {
             return false;
         };
@@ -3133,10 +3365,16 @@ impl WidgetTree {
         };
         let len = text.len();
         let has_inline = self.elements.get(id.0).is_some_and(|element| {
-            matches!(element.widget.kind(), WidgetKind::Text { inline: Some(_), .. })
+            matches!(
+                element.widget.kind(),
+                WidgetKind::Text {
+                    inline: Some(_),
+                    ..
+                }
+            )
         });
-        let entries = (has_inline && !selection.is_collapsed())
-            .then(|| self.selectable_texts_in_area(area));
+        let entries =
+            (has_inline && !selection.is_collapsed()).then(|| self.selectable_texts_in_area(area));
         let point = |byte: usize| {
             let byte = valid_boundary(text, byte.min(len));
             if let Some(entries) = &entries
@@ -3155,19 +3393,42 @@ impl WidgetTree {
                     }
                     false
                 });
-                if let Some(member) = if byte == 0 { group.next() } else { group.next_back() } {
+                if let Some(member) = if byte == 0 {
+                    group.next()
+                } else {
+                    group.next_back()
+                } {
                     return StaticSelectionPoint {
                         element: member.element,
-                        byte: if byte == 0 { member.range.start } else { member.range.end },
-                        affinity: if byte == 0 { TextAffinity::Downstream } else { TextAffinity::Upstream },
+                        byte: if byte == 0 {
+                            member.range.start
+                        } else {
+                            member.range.end
+                        },
+                        affinity: if byte == 0 {
+                            TextAffinity::Downstream
+                        } else {
+                            TextAffinity::Upstream
+                        },
                     };
                 }
             }
-            StaticSelectionPoint { element: id, byte, affinity: TextAffinity::Downstream }
+            StaticSelectionPoint {
+                element: id,
+                byte,
+                affinity: TextAffinity::Downstream,
+            }
         };
         let anchor = point(selection.base);
         let extent = point(selection.extent);
-        self.static_selections.insert(area, StaticSelection { area, anchor, extent });
+        self.static_selections.insert(
+            area,
+            StaticSelection {
+                area,
+                anchor,
+                extent,
+            },
+        );
         self.sync_static_selection(area);
         true
     }
@@ -3294,16 +3555,24 @@ impl WidgetTree {
     /// Whether this mounted element owns the region's independent focus.
     #[doc(hidden)]
     pub fn is_selectable_region_focus(&self, id: ElementId) -> bool {
-        self.elements.get(id.0).is_some_and(|entry| matches!(
-            entry.widget.kind(), WidgetKind::SelectionArea { focus_node: Some(_), .. },
-        ))
+        self.elements.get(id.0).is_some_and(|entry| {
+            matches!(
+                entry.widget.kind(),
+                WidgetKind::SelectionArea {
+                    focus_node: Some(_),
+                    ..
+                },
+            )
+        })
     }
 
     pub(super) fn selection_area_ancestor(&self, mut id: ElementId) -> Option<ElementId> {
         let selectable = id;
-        if self.elements.get(id.0).is_some_and(|entry| {
-            matches!(entry.widget.kind(), WidgetKind::SelectionArea { .. })
-        }) {
+        if self
+            .elements
+            .get(id.0)
+            .is_some_and(|entry| matches!(entry.widget.kind(), WidgetKind::SelectionArea { .. }))
+        {
             return Some(id);
         }
         if !self.is_selection_label(id) {
@@ -3311,7 +3580,9 @@ impl WidgetTree {
         }
         loop {
             if let Some(policy) = self.selection_boundary_policy(id) {
-                return policy.accepts_children().then(|| self.selection_command_owner(id));
+                return policy
+                    .accepts_children()
+                    .then(|| self.selection_command_owner(id));
             }
             let Some(parent) = self.parent(id) else {
                 // A standalone SelectableText is its own one-label region.
@@ -3375,10 +3646,15 @@ impl WidgetTree {
         }
     }
     fn push_visible_inline_selection_children(&self, element: &Element, work: &mut Vec<ElementId>) {
-        let visible = self.renders.get(element.render.0).and_then(|render| render.inline_visible_children());
+        let visible = self
+            .renders
+            .get(element.render.0)
+            .and_then(|render| render.inline_visible_children());
         work.extend(element.children.iter().rev().copied().filter(|child| {
             visible.is_none_or(|visible| {
-                self.elements.get(child.0).is_some_and(|entry| visible.contains(&entry.render))
+                self.elements
+                    .get(child.0)
+                    .is_some_and(|entry| visible.contains(&entry.render))
             })
         }));
     }
@@ -3389,22 +3665,25 @@ impl WidgetTree {
 
     fn selection_viewport_group(&self, element: &Element) -> bool {
         self.renders.get(element.render.0).is_some_and(|render| {
-            matches!(render.object.kind(), RenderKind::Scroll { .. }
-                | RenderKind::SliverViewport { .. } | RenderKind::ListWheelScrollView { .. })
+            matches!(
+                render.object.kind(),
+                RenderKind::Scroll { .. }
+                    | RenderKind::SliverViewport { .. }
+                    | RenderKind::ListWheelScrollView { .. }
+            )
         })
     }
 
     /// Orders only direct selectable members. A nested container or viewport
     /// is one spatial group; its descendants are ordered within that group.
-    fn selection_command_children(
-        &self,
-        area: ElementId,
-        visual_order: bool,
-    ) -> Vec<ElementId> {
+    fn selection_command_children(&self, area: ElementId, visual_order: bool) -> Vec<ElementId> {
         let Some(element) = self.elements.get(area.0) else {
             return Vec::new();
         };
-        self.selection_command_children_from(element.children.iter().rev().copied().collect(), visual_order)
+        self.selection_command_children_from(
+            element.children.iter().rev().copied().collect(),
+            visual_order,
+        )
     }
 
     fn selection_command_children_from(
@@ -3439,7 +3718,10 @@ impl WidgetTree {
         if visual_order && direct.len() > 1 {
             let mut spatial: Vec<_> = direct
                 .iter()
-                .map(|&id| ScreenSelectable { id, bounds: self.element_bounds(id).unwrap_or_default() })
+                .map(|&id| ScreenSelectable {
+                    id,
+                    bounds: self.element_bounds(id).unwrap_or_default(),
+                })
                 .collect();
             sort_in_screen_order(&mut spatial);
             for (id, item) in direct.iter_mut().zip(spatial) {
@@ -3469,7 +3751,8 @@ impl WidgetTree {
         let Some(policy) = self.selection_boundary_policy(area) else {
             let standalone = match element.widget.kind() {
                 WidgetKind::SelectableText { text, .. } => vec![SelectionMember {
-                    element: area, range: TextRange::new(0, text.len()),
+                    element: area,
+                    range: TextRange::new(0, text.len()),
                 }],
                 _ => Vec::new(),
             };
@@ -3481,8 +3764,12 @@ impl WidgetTree {
 
         let mut entries = Vec::new();
         let mut proxies = Vec::new();
-        let mut work: Vec<_> = self.selection_command_children(area, visual_order)
-            .into_iter().rev().map(Work::Enter).collect();
+        let mut work: Vec<_> = self
+            .selection_command_children(area, visual_order)
+            .into_iter()
+            .rev()
+            .map(Work::Enter)
+            .collect();
         while let Some(next) = work.pop() {
             let id = match next {
                 Work::Enter(id) => id,
@@ -3499,11 +3786,19 @@ impl WidgetTree {
                 continue;
             };
             match element.widget.kind() {
-                WidgetKind::Text { text, inline: Some(_), .. } => {
+                WidgetKind::Text {
+                    text,
+                    inline: Some(_),
+                    ..
+                } => {
                     let Some(render) = self.renders.get(element.render.0) else {
                         continue;
                     };
-                    let RenderKind::Text { inline: Some(inline), .. } = render.object.kind() else {
+                    let RenderKind::Text {
+                        inline: Some(inline),
+                        ..
+                    } = render.object.kind()
+                    else {
                         continue;
                     };
                     let mut end = text.len();
@@ -3514,37 +3809,56 @@ impl WidgetTree {
                         let after = span.index + '\u{fffc}'.len_utf8();
                         if after < end {
                             work.push(Work::Text(SelectionMember {
-                                element: id, range: TextRange::new(after, end),
+                                element: id,
+                                range: TextRange::new(after, end),
                             }));
                         }
-                        if let Some(child) = self.placed_inline_selection_child(element, render, inline, slot) {
-                            work.extend(self.selection_command_children_from(vec![child], visual_order)
-                                .into_iter().rev().map(Work::Enter));
+                        if let Some(child) =
+                            self.placed_inline_selection_child(element, render, inline, slot)
+                        {
+                            work.extend(
+                                self.selection_command_children_from(vec![child], visual_order)
+                                    .into_iter()
+                                    .rev()
+                                    .map(Work::Enter),
+                            );
                         }
                         end = span.index;
                     }
                     if end > 0 {
                         work.push(Work::Text(SelectionMember {
-                            element: id, range: TextRange::new(0, end),
+                            element: id,
+                            range: TextRange::new(0, end),
                         }));
                     }
                 }
                 WidgetKind::SelectableText { text, .. } | WidgetKind::Text { text, .. } => {
-                    entries.push(SelectionMember { element: id, range: TextRange::new(0, text.len()) });
+                    entries.push(SelectionMember {
+                        element: id,
+                        range: TextRange::new(0, text.len()),
+                    });
                 }
                 WidgetKind::SelectionContainer { .. } => {
                     if project_to_proxies {
                         work.push(Work::Finish(id, entries.len()));
                     }
-                    work.extend(self.selection_command_children(id, visual_order)
-                        .into_iter().rev().map(Work::Enter));
+                    work.extend(
+                        self.selection_command_children(id, visual_order)
+                            .into_iter()
+                            .rev()
+                            .map(Work::Enter),
+                    );
                 }
                 _ if self.selection_viewport_group(element) => {
                     // A cached row can have a world position before a sibling
                     // above the viewport. Do not let it escape the viewport's
                     // ordered selection group, even though it still registers.
-                    work.extend(self.selection_command_children(id, visual_order)
-                        .into_iter().rev().map(Work::Enter));
+                    work.extend(
+                        self.selection_command_children(id, visual_order)
+                            .into_iter()
+                            .rev()
+                            .map(Work::Enter),
+                    );
                 }
                 _ => {}
             }
@@ -3559,19 +3873,20 @@ impl WidgetTree {
         inline: &InlinePlaceholders,
         slot: usize,
     ) -> Option<ElementId> {
-        let child = *element.children.get(inline.slots.iter().position(|&index| index == slot)?)?;
+        let child = *element
+            .children
+            .get(inline.slots.iter().position(|&index| index == slot)?)?;
         let visible = render.inline_visible_children();
         let child_render = self.render_id(child)?;
-        visible.is_none_or(|visible| visible.contains(&child_render)).then_some(child)
+        visible
+            .is_none_or(|visible| visible.contains(&child_render))
+            .then_some(child)
     }
 
     /// Direct label entries and, optionally, child proxy containers. An owned
     /// SelectionArea remains an independent region, and a disabled container
     /// blocks both its own registration and its descendants.
-    fn selection_registry_members(
-        &self,
-        area: ElementId,
-    ) -> (Vec<ElementId>, Vec<ElementId>) {
+    fn selection_registry_members(&self, area: ElementId) -> (Vec<ElementId>, Vec<ElementId>) {
         let Some(element) = self.elements.get(area.0) else {
             return (Vec::new(), Vec::new());
         };
@@ -3596,7 +3911,13 @@ impl WidgetTree {
                 WidgetKind::SelectableText { text, .. } | WidgetKind::Text { text, .. } => {
                     if !text.is_empty() {
                         entries.push(current);
-                        if matches!(element.widget.kind(), WidgetKind::Text { inline: Some(_), .. }) {
+                        if matches!(
+                            element.widget.kind(),
+                            WidgetKind::Text {
+                                inline: Some(_),
+                                ..
+                            }
+                        ) {
                             self.push_visible_inline_selection_children(element, &mut work);
                         }
                     }
@@ -3615,7 +3936,8 @@ impl WidgetTree {
     }
 
     fn sync_selection_keep_alive(&mut self, area: ElementId, selection: Option<StaticSelection>) {
-        let Some(selection) = selection.filter(|selection| selection.anchor != selection.extent) else {
+        let Some(selection) = selection.filter(|selection| selection.anchor != selection.extent)
+        else {
             self.selection_keep_alives.remove(&area);
             return;
         };
@@ -3633,18 +3955,22 @@ impl WidgetTree {
             // The row's automatic scope can be on the endpoint itself,
             // or above a nested paragraph. Regular, non-lazy selections
             // have no use for the notification or its lease.
-            let has_row_scope = std::iter::successors(Some(id), |&id| self.parent(id))
-                .any(|id| self.elements.get(id.0)
-                    .is_some_and(|entry| entry.widget.has_automatic_keep_alive_scope()));
+            let has_row_scope = std::iter::successors(Some(id), |&id| self.parent(id)).any(|id| {
+                self.elements
+                    .get(id.0)
+                    .is_some_and(|entry| entry.widget.has_automatic_keep_alive_scope())
+            });
             if !has_row_scope {
                 leases.retain(|lease| lease.element != id);
                 continue;
             }
             let context = BuildContext::new(&element.build_context);
             let dispatcher = crate::NotificationDispatcher::of(&context);
-            if leases.iter().any(|lease| lease.element == id
-                && lease.handle.has_listeners() && lease.route.matches(&dispatcher))
-            {
+            if leases.iter().any(|lease| {
+                lease.element == id
+                    && lease.handle.has_listeners()
+                    && lease.route.matches(&dispatcher)
+            }) {
                 continue;
             }
             let handle = crate::KeepAliveHandle::new();
@@ -3652,7 +3978,11 @@ impl WidgetTree {
             dispatcher.dispatch(&crate::KeepAliveNotification::new(handle.clone()));
             leases.retain(|lease| lease.element != id);
             if handle.has_listeners() {
-                leases.push(SelectionKeepAlive { element: id, handle, route });
+                leases.push(SelectionKeepAlive {
+                    element: id,
+                    handle,
+                    route,
+                });
             }
         }
         if !leases.is_empty() {
@@ -3663,7 +3993,9 @@ impl WidgetTree {
     pub(super) fn sync_static_selection(&mut self, area: ElementId) {
         let selection = self.static_selections.get(&area).copied();
         self.sync_selection_keep_alive(area, selection);
-        if self.keyboard_selection_carets.get(&area)
+        if self
+            .keyboard_selection_carets
+            .get(&area)
             .is_some_and(|state| Some(state.selection) != selection)
         {
             self.keyboard_selection_carets.remove(&area);
@@ -3679,7 +4011,11 @@ impl WidgetTree {
         } else {
             selection.and_then(|selection| {
                 let locate = |point: StaticSelectionPoint| selection_member_index(&entries, point);
-                Some((selection, locate(selection.anchor)?, locate(selection.extent)?))
+                Some((
+                    selection,
+                    locate(selection.anchor)?,
+                    locate(selection.extent)?,
+                ))
             })
         };
         let mut fragments = selection.and_then(|selection| {
@@ -3689,11 +4025,16 @@ impl WidgetTree {
                     .any(|(proxy, _)| self.selection_content_combiner(*proxy).is_some());
             custom.then(|| {
                 let slice = SelectionSlice::new(self, &entries, selection);
-                entries.iter().enumerate().map(|(index, member)| {
-                    let range = slice?.range(index, member.range)?;
-                    self.selectable_text_value(member.element)
-                        .and_then(|text| text.get(range.start..range.end)).map(Cow::Borrowed)
-                }).collect::<Vec<_>>()
+                entries
+                    .iter()
+                    .enumerate()
+                    .map(|(index, member)| {
+                        let range = slice?.range(index, member.range)?;
+                        self.selectable_text_value(member.element)
+                            .and_then(|text| text.get(range.start..range.end))
+                            .map(Cow::Borrowed)
+                    })
+                    .collect::<Vec<_>>()
             })
         });
         // Child delegates receive their local range, not all the parent's
@@ -3718,7 +4059,9 @@ impl WidgetTree {
             });
             self.update_selection_snapshot(proxy, children, local, content);
         }
-        let content = fragments.as_ref().map(|parts| self.combine_selection_fragments(area, parts));
+        let content = fragments
+            .as_ref()
+            .map(|parts| self.combine_selection_fragments(area, parts));
         self.update_selection_snapshot(area, &entries, selection, content);
         drop(fragments);
         for member in entries {
@@ -3760,9 +4103,12 @@ impl WidgetTree {
         selection: Option<StaticSelection>,
         content: Option<String>,
     ) {
-        let Some(controller) = self.selection_area_controller(area) else { return; };
+        let Some(controller) = self.selection_area_controller(area) else {
+            return;
+        };
         if let Some(selection) = selection.filter(|_| !entries.is_empty()) {
-            let content = content.unwrap_or_else(|| static_selection_text(self, entries, selection));
+            let content =
+                content.unwrap_or_else(|| static_selection_text(self, entries, selection));
             let geometry = self.selection_geometry(area, entries, selection);
             let range = selection_content_range(self, entries, selection);
             controller.set_selection_snapshot(content, range, geometry);
@@ -3788,7 +4134,11 @@ impl WidgetTree {
         }
         let clip = |point: StaticSelectionPoint, index: usize| {
             if index < first_index {
-                StaticSelectionPoint { element: first.element, byte: first.range.start, affinity: TextAffinity::Downstream }
+                StaticSelectionPoint {
+                    element: first.element,
+                    byte: first.range.start,
+                    affinity: TextAffinity::Downstream,
+                }
             } else if index > last_index {
                 StaticSelectionPoint {
                     element: last.element,
@@ -3809,14 +4159,12 @@ impl WidgetTree {
         let area = self.selection_area_ancestor(element)?;
         let selection = self.static_selections.get(&area).copied()?;
         if let Some(entries) = self.selection_paint_order.get(&area) {
-            return selected_member_ranges(self, entries, selection, element).reduce(|a, b| {
-                TextRange::new(a.start.min(b.start), a.end.max(b.end))
-            });
+            return selected_member_ranges(self, entries, selection, element)
+                .reduce(|a, b| TextRange::new(a.start.min(b.start), a.end.max(b.end)));
         }
         let entries = self.selectable_texts_in_area(selection.area);
-        selected_member_ranges(self, &entries, selection, element).reduce(|a, b| {
-            TextRange::new(a.start.min(b.start), a.end.max(b.end))
-        })
+        selected_member_ranges(self, &entries, selection, element)
+            .reduce(|a, b| TextRange::new(a.start.min(b.start), a.end.max(b.end)))
     }
 
     /// Current individual retained render-paragraph selections, in UTF-8
@@ -3824,15 +4172,25 @@ impl WidgetTree {
     /// paragraph owning a collapsed selection reports its zero-width range.
     #[doc(hidden)]
     pub fn retained_paragraph_selections(&self, element: ElementId) -> Vec<TextSelection> {
-        let Some(area) = self.selection_area_ancestor(element) else { return Vec::new(); };
-        let Some(selection) = self.static_selections.get(&area).copied() else { return Vec::new(); };
-        let Some(entries) = self.selection_paint_order.get(&area) else { return Vec::new(); };
-        let Some(slice) = SelectionSlice::new(self, entries, selection) else { return Vec::new(); };
+        let Some(area) = self.selection_area_ancestor(element) else {
+            return Vec::new();
+        };
+        let Some(selection) = self.static_selections.get(&area).copied() else {
+            return Vec::new();
+        };
+        let Some(entries) = self.selection_paint_order.get(&area) else {
+            return Vec::new();
+        };
+        let Some(slice) = SelectionSlice::new(self, entries, selection) else {
+            return Vec::new();
+        };
         let mut ranges: Vec<_> = selected_member_ranges(self, entries, selection, element)
-            .map(|range| if slice.backward {
-                TextSelection::new(range.end, range.start)
-            } else {
-                TextSelection::new(range.start, range.end)
+            .map(|range| {
+                if slice.backward {
+                    TextSelection::new(range.end, range.start)
+                } else {
+                    TextSelection::new(range.start, range.end)
+                }
             })
             .collect();
         if slice.first == slice.last && entries[slice.first.0].element == element {
@@ -3870,16 +4228,28 @@ impl WidgetTree {
         let mut rects = Vec::new();
         if let Some(slice) = SelectionSlice::new(self, entries, selection) {
             for (index, member) in entries.iter().enumerate() {
-                let Some(range) = slice.range(index, member.range) else { continue; };
-                let Some(render) = self.render_id(member.element) else { continue; };
-                let Some(layout) = self.renders.get(render.0).and_then(RenderNode::text_layout_cloned)
-                else { continue; };
+                let Some(range) = slice.range(index, member.range) else {
+                    continue;
+                };
+                let Some(render) = self.render_id(member.element) else {
+                    continue;
+                };
+                let Some(layout) = self
+                    .renders
+                    .get(render.0)
+                    .and_then(RenderNode::text_layout_cloned)
+                else {
+                    continue;
+                };
                 let transform = area_transform.then(self.render_world_transform(render));
-                rects.extend(selection_rects(&layout, range, 0., 0., 0.)
-                    .map(|rect| transform.transform_rect_bbox(rect)));
+                rects.extend(
+                    selection_rects(&layout, range, 0., 0., 0.)
+                        .map(|rect| transform.transform_rect_bbox(rect)),
+                );
             }
         }
-        let backward = SelectionSlice::new(self, entries, selection).is_some_and(|slice| slice.backward);
+        let backward =
+            SelectionSlice::new(self, entries, selection).is_some_and(|slice| slice.backward);
         let start_selection_point = self.selection_point(
             area,
             entries,
@@ -3955,7 +4325,11 @@ impl WidgetTree {
 
     fn external_selection_registrar(&self, id: ElementId) -> Option<crate::SelectionRegistrar> {
         let element = self.elements.get(id.0)?;
-        let WidgetKind::SelectionContainer { delegate, registrar, .. } = element.widget.kind()
+        let WidgetKind::SelectionContainer {
+            delegate,
+            registrar,
+            ..
+        } = element.widget.kind()
         else {
             return None;
         };
@@ -3971,9 +4345,11 @@ impl WidgetTree {
             if self.selection_boundary_policy(parent).is_some() {
                 return None;
             }
-            if let Some(registrar) = element.environment_override.as_deref().and_then(|scope| {
-                scope.value.downcast_ref::<crate::SelectionRegistrar>()
-            }) {
+            if let Some(registrar) = element
+                .environment_override
+                .as_deref()
+                .and_then(|scope| scope.value.downcast_ref::<crate::SelectionRegistrar>())
+            {
                 return Some(registrar.clone());
             }
             current = element.parent;
@@ -3982,15 +4358,21 @@ impl WidgetTree {
     }
 
     fn sync_external_selection_registration(&mut self, id: ElementId, has_content: bool) {
-        let registrar = has_content.then(|| self.external_selection_registrar(id)).flatten();
-        if self.selection_registrations.get(&id).map(|lease| &lease.registrar)
+        let registrar = has_content
+            .then(|| self.external_selection_registrar(id))
+            .flatten();
+        if self
+            .selection_registrations
+            .get(&id)
+            .map(|lease| &lease.registrar)
             == registrar.as_ref()
         {
             return;
         }
         self.selection_registrations.remove(&id);
         if let Some(registrar) = registrar {
-            self.selection_registrations.insert(id, registrar.register(self.tree_id, id));
+            self.selection_registrations
+                .insert(id, registrar.register(self.tree_id, id));
         }
     }
 
@@ -4023,15 +4405,21 @@ impl WidgetTree {
                             .iter()
                             .filter(|&&proxy| {
                                 !self.selection_registrations.contains_key(&proxy)
-                                    && self.selection_area_controller(proxy)
+                                    && self
+                                        .selection_area_controller(proxy)
                                         .is_some_and(|child| child.registered_child_count() != 0)
                             })
                             .count();
-                        let total = entries.iter().map(|entry| {
-                            let len = self.selectable_text_value(*entry).map_or(0, str::len);
-                            self.render_id(*entry)
-                                .map_or(0, |render| self.paragraph_fragment_ranges(render, len).count())
-                        }).sum::<usize>() + nested;
+                        let total = entries
+                            .iter()
+                            .map(|entry| {
+                                let len = self.selectable_text_value(*entry).map_or(0, str::len);
+                                self.render_id(*entry).map_or(0, |render| {
+                                    self.paragraph_fragment_ranges(render, len).count()
+                                })
+                            })
+                            .sum::<usize>()
+                            + nested;
                         controller.set_registered_child_count(total);
                         self.sync_external_selection_registration(area, total != 0);
                     }
@@ -4060,9 +4448,15 @@ impl WidgetTree {
         if !self.text_field_keyboard_selection_enabled(id) {
             return false;
         }
-        let Some(element) = self.elements.get(id.0) else { return false };
-        let WidgetKind::TextField(spec) = element.widget.kind() else { return false };
-        let Some(selection) = spec.controller.selection_if_set() else { return false };
+        let Some(element) = self.elements.get(id.0) else {
+            return false;
+        };
+        let WidgetKind::TextField(spec) = element.widget.kind() else {
+            return false;
+        };
+        let Some(selection) = spec.controller.selection_if_set() else {
+            return false;
+        };
         let target = spec.controller.with_value(|value| {
             let text = value.text.as_str();
             let caret = text.floor_char_boundary(selection.extent);
@@ -4070,9 +4464,15 @@ impl WidgetTree {
                 if by_word {
                     incular_text::accessibility_word_cursor(text, caret, forward)
                 } else if forward {
-                    text.get(caret..)?.chars().next().map(|ch| caret + ch.len_utf8())
+                    text.get(caret..)?
+                        .chars()
+                        .next()
+                        .map(|ch| caret + ch.len_utf8())
                 } else {
-                    text.get(..caret)?.char_indices().next_back().map(|(offset, _)| offset)
+                    text.get(..caret)?
+                        .char_indices()
+                        .next_back()
+                        .map(|(offset, _)| offset)
                 }
             };
             if !spec.obscure_text {
@@ -4082,13 +4482,18 @@ impl WidgetTree {
             // reveal the placement of whitespace in a password.
             let mask = spec.obscuring_character;
             let displayed = utf16_units(&text[..caret]) * mask.len_utf8();
-            let boundary = with_obscured(mask, utf16_units(text), |masked| target(masked, displayed))?;
+            let boundary =
+                with_obscured(mask, utf16_units(text), |masked| target(masked, displayed))?;
             let affinity = if forward {
                 incular_text::TextAffinity::Downstream
             } else {
                 incular_text::TextAffinity::Upstream
             };
-            Some(source_byte_at_utf16(text, boundary / mask.len_utf8(), affinity))
+            Some(source_byte_at_utf16(
+                text,
+                boundary / mask.len_utf8(),
+                affinity,
+            ))
         });
         if let Some(target) = target {
             spec.controller.move_cursor(target, extend);
@@ -4109,7 +4514,10 @@ impl WidgetTree {
 
     /// The optional widget controller for this particular editor.
     #[doc(hidden)]
-    pub fn text_undo_action_controller(&self, id: ElementId) -> Option<crate::UndoHistoryController> {
+    pub fn text_undo_action_controller(
+        &self,
+        id: ElementId,
+    ) -> Option<crate::UndoHistoryController> {
         self.elements
             .get(id.0)?
             .widget
@@ -4139,8 +4547,11 @@ impl WidgetTree {
     /// Stable mounted client identifier without taking an editing snapshot.
     #[must_use]
     pub fn text_field_client_id(&self, id: ElementId) -> Option<u64> {
-        matches!(self.elements.get(id.0)?.widget.kind(), WidgetKind::TextField(_))
-            .then_some((u64::from(id.0.generation()) << 32) | u64::from(id.0.index()))
+        matches!(
+            self.elements.get(id.0)?.widget.kind(),
+            WidgetKind::TextField(_)
+        )
+        .then_some((u64::from(id.0.generation()) << 32) | u64::from(id.0.index()))
     }
 
     /// Local size and world transform of the laid-out editable. The
@@ -4307,7 +4718,7 @@ impl WidgetTree {
         let empty = field.controller.with_value(|value| {
             (value.text.is_char_boundary(selection.start())
                 && value.text.is_char_boundary(selection.end()))
-                .then_some(value.text.is_empty())
+            .then_some(value.text.is_empty())
         })?;
         let layout = node.field_layout()?;
         let state = node.text_field_state()?;
@@ -4319,7 +4730,8 @@ impl WidgetTree {
         let local = Offset::new(padding.left - scroll.x, top - scroll.y);
         if !selection.is_collapsed() && field.controller.preedit().is_none() {
             let mask = field.obscure_text.then_some(field.obscuring_character);
-            let start = text_field_display_offset(&field.controller, selection.start(), mask, &layout);
+            let start =
+                text_field_display_offset(&field.controller, selection.start(), mask, &layout);
             let end = text_field_display_offset(&field.controller, selection.end(), mask, &layout);
             let width = layout
                 .metrics()
@@ -4337,7 +4749,8 @@ impl WidgetTree {
                 return Some(vec![start, end]);
             }
         }
-        let (x, y, _) = text_field_caret_geometry(&layout, selection.extent, affinity, empty, field);
+        let (x, y, _) =
+            text_field_caret_geometry(&layout, selection.extent, affinity, empty, field);
         Some(vec![TextSelectionPoint::new(
             local + Offset::new(x, y + preferred_height),
             None,
@@ -4387,7 +4800,10 @@ impl WidgetTree {
             direction: field_direction,
         };
         if selection.is_collapsed() {
-            return Some(TextSelectionHandles { start: fallback, end: None });
+            return Some(TextSelectionHandles {
+                start: fallback,
+                end: None,
+            });
         }
 
         let layout = node.field_layout()?;
@@ -4400,7 +4816,11 @@ impl WidgetTree {
             layout.metrics().line_height,
             padding,
         );
-        let width = layout.metrics().size.width.max((node.size.width - padding.horizontal()).max(0.));
+        let width = layout
+            .metrics()
+            .size
+            .width
+            .max((node.size.width - padding.horizontal()).max(0.));
         let mask = field.obscure_text.then_some(field.obscuring_character);
         let start = text_field_display_offset(&field.controller, selection.start(), mask, &layout);
         let end = text_field_display_offset(&field.controller, selection.end(), mask, &layout);
@@ -4411,8 +4831,12 @@ impl WidgetTree {
                 return None;
             }
             let (x, bottom, height, direction) = editor_selection_edge(&layout, start, end, first)?;
-            let anchor = Offset::new(x.clamp(0., width) + padding.left - scroll.x, bottom + top - scroll.y);
-            let line = Rect::from_origin_size(anchor - Offset::new(0., height), Size::new(0., height));
+            let anchor = Offset::new(
+                x.clamp(0., width) + padding.left - scroll.x,
+                bottom + top - scroll.y,
+            );
+            let line =
+                Rect::from_origin_size(anchor - Offset::new(0., height), Size::new(0., height));
             Some(TextSelectionHandle {
                 handle_type: SelectionHandleType::Collapsed,
                 anchor: world.transform_point(anchor),
@@ -4426,7 +4850,11 @@ impl WidgetTree {
             (fallback, fallback)
         };
         let art_direction = |point: TextSelectionHandle| {
-            if use_field_direction { field_direction } else { point.direction }
+            if use_field_direction {
+                field_direction
+            } else {
+                point.direction
+            }
         };
         start.handle_type = match art_direction(start) {
             TextDirection::Ltr => SelectionHandleType::Left,
@@ -4436,7 +4864,10 @@ impl WidgetTree {
             TextDirection::Ltr => SelectionHandleType::Right,
             TextDirection::Rtl => SelectionHandleType::Left,
         };
-        Some(TextSelectionHandles { start, end: Some(end) })
+        Some(TextSelectionHandles {
+            start,
+            end: Some(end),
+        })
     }
 
     /// Local viewport visibility and clipped leader positions of the
@@ -4448,9 +4879,8 @@ impl WidgetTree {
         id: ElementId,
         use_field_direction: bool,
     ) -> Option<crate::TextSelectionHandleViewport> {
-        let mut handles = self.text_field_selection_handle_geometry_with_field_direction(
-            id, use_field_direction,
-        )?;
+        let mut handles = self
+            .text_field_selection_handle_geometry_with_field_direction(id, use_field_direction)?;
         let render = self.render_id(id)?;
         let node = self.renders.get(render.0)?;
         let RenderKind::TextField(field) = node.object.kind() else {
@@ -4465,8 +4895,10 @@ impl WidgetTree {
             self.text_field_local_offset_rect_with(id, offset, affinity, EditableCaret::Visual)
                 .is_some_and(|(_, caret)| {
                     let point = caret.origin;
-                    point.x >= -0.5 && point.x < size.width + 0.5
-                        && point.y >= -0.5 && point.y < size.height + 0.5
+                    point.x >= -0.5
+                        && point.x < size.width + 0.5
+                        && point.y >= -0.5
+                        && point.y < size.height + 0.5
                 })
         };
         let world = self.render_world_transform(render);
@@ -4508,31 +4940,38 @@ impl WidgetTree {
         let (selection, empty, edge_clusters) = field.controller.with_value(|value| {
             let selection = value.selection;
             let range = selection.range();
-            let clusters = value.text.get(range.as_range()).filter(|s| !s.is_empty()).map(|_| {
-                (
-                    TextRange::new(range.start, next_grapheme_boundary(&value.text, range.start)),
-                    TextRange::new(previous_grapheme_boundary(&value.text, range.end), range.end),
-                )
-            });
+            let clusters = value
+                .text
+                .get(range.as_range())
+                .filter(|s| !s.is_empty())
+                .map(|_| {
+                    (
+                        TextRange::new(
+                            range.start,
+                            next_grapheme_boundary(&value.text, range.start),
+                        ),
+                        TextRange::new(
+                            previous_grapheme_boundary(&value.text, range.end),
+                            range.end,
+                        ),
+                    )
+                });
             (selection, value.text.is_empty(), clusters)
         });
         let glyph_height = |range| {
             self.editable_composing_rect(id, range)
                 .map_or(preferred_height, |rect| rect.size.height)
         };
-        let (start_height, end_height) = edge_clusters.map_or(
-            (preferred_height, preferred_height),
-            |(start, end)| (glyph_height(start), glyph_height(end)),
-        );
+        let (start_height, end_height) = edge_clusters
+            .map_or((preferred_height, preferred_height), |(start, end)| {
+                (glyph_height(start), glyph_height(end))
+            });
         let padding = field.content_padding;
-        let content_top = text_field_content_top(
-            field.multiline,
-            node.size.height,
-            preferred_height,
-            padding,
-        );
+        let content_top =
+            text_field_content_top(field.multiline, node.size.height, preferred_height, padding);
         let endpoint = |byte, affinity| {
-            let (x, y, line_height) = text_field_caret_geometry(&layout, byte, affinity, empty, field);
+            let (x, y, line_height) =
+                text_field_caret_geometry(&layout, byte, affinity, empty, field);
             Offset::new(
                 x + padding.left - scroll.x,
                 y + line_height + content_top - scroll.y,
@@ -4542,7 +4981,10 @@ impl WidgetTree {
             let point = endpoint(selection.extent, field.controller.caret_affinity());
             (point, point)
         } else {
-            (endpoint(selection.start(), Downstream), endpoint(selection.end(), Upstream))
+            (
+                endpoint(selection.start(), Downstream),
+                endpoint(selection.end(), Upstream),
+            )
         };
 
         let world = self.render_world_transform(render);
@@ -4610,16 +5052,19 @@ impl WidgetTree {
             let mut ancestor = self.renders.get(render.0)?.parent;
             while let Some(id) = ancestor {
                 let parent = self.renders.get(id.0)?;
-                if matches!(parent.object.kind(),
+                if matches!(
+                    parent.object.kind(),
                     RenderKind::Scroll { .. }
-                    | RenderKind::SliverViewport { .. }
-                    | RenderKind::ListWheelScrollView { .. }
-                    | RenderKind::ListWheelViewport { .. }
-                    | RenderKind::TwoDimensionalScrollView { .. }
-                    | RenderKind::TwoDimensionalViewport { .. }
+                        | RenderKind::SliverViewport { .. }
+                        | RenderKind::ListWheelScrollView { .. }
+                        | RenderKind::ListWheelViewport { .. }
+                        | RenderKind::TwoDimensionalScrollView { .. }
+                        | RenderKind::TwoDimensionalViewport { .. }
                 ) {
                     let local = Rect::from_origin_size(Offset::ZERO, parent.size);
-                    let bounds = self.render_world_transform(id).try_transform_rect_bbox(local)?;
+                    let bounds = self
+                        .render_world_transform(id)
+                        .try_transform_rect_bbox(local)?;
                     clip = clip.intersection(bounds)?;
                 }
                 ancestor = parent.parent;
@@ -4664,7 +5109,10 @@ impl WidgetTree {
         mode: EditableCaret,
     ) -> Option<Rect> {
         let (render, rect) = self.text_field_local_offset_rect_with(id, offset, affinity, mode)?;
-        Some(self.render_world_transform(render).transform_rect_bbox(rect))
+        Some(
+            self.render_world_transform(render)
+                .transform_rect_bbox(rect),
+        )
     }
 
     fn text_field_local_offset_rect_with(
@@ -4696,8 +5144,7 @@ impl WidgetTree {
             field.content_padding,
         );
         let local = Offset::new(
-            editable_caret_x(field, node.size.width, x) - scroll.x
-                + field.content_padding.left,
+            editable_caret_x(field, node.size.width, x) - scroll.x + field.content_padding.left,
             y - scroll.y + top,
         );
         let rect = match mode {
@@ -4886,21 +5333,24 @@ impl WidgetTree {
             .filter(|&id| self.flutter_handwriting_eligible(id))
             .filter_map(|id| {
                 let bounds = self.element_bounds(id)?;
-                if bounds.size.width <= 0.
-                    || bounds.size.height <= 0.
-                    || !bounds.intersects(query)
+                if bounds.size.width <= 0. || bounds.size.height <= 0. || !bounds.intersects(query)
                 {
                     return None;
                 }
                 let common = bounds.intersection(query)?;
-                let center = common.origin + Offset::new(
-                    common.size.width * 0.5,
-                    common.size.height * 0.5,
-                );
-                (self.text_field_at(center) == Some(id)).then(|| (
-                    format!("incular-editable:{}:{}:{}", self.tree_id, id.0.index(), id.0.generation()),
-                    bounds,
-                ))
+                let center =
+                    common.origin + Offset::new(common.size.width * 0.5, common.size.height * 0.5);
+                (self.text_field_at(center) == Some(id)).then(|| {
+                    (
+                        format!(
+                            "incular-editable:{}:{}:{}",
+                            self.tree_id,
+                            id.0.index(),
+                            id.0.generation()
+                        ),
+                        bounds,
+                    )
+                })
             })
             .collect()
     }
@@ -5037,9 +5487,10 @@ impl WidgetTree {
         let bounds = self.element_bounds(id).unwrap_or_default();
         let (offset, affinity) = match caret {
             EditableCaret::Visual => (value.selection.extent, spec.controller.caret_affinity()),
-            EditableCaret::ImeAnchor => {
-                (value.selection.range().start, incular_text::TextAffinity::Downstream)
-            }
+            EditableCaret::ImeAnchor => (
+                value.selection.range().start,
+                incular_text::TextAffinity::Downstream,
+            ),
         };
         let caret_rect = self
             .text_field_offset_rect_with(id, offset, affinity, caret)
@@ -5253,7 +5704,10 @@ impl WidgetTree {
         let Some(configuration) = &spec.content_insertion else {
             return false;
         };
-        if !configuration.allowed_mime_types.contains(&content.mime_type) {
+        if !configuration
+            .allowed_mime_types
+            .contains(&content.mime_type)
+        {
             return false;
         }
         run_editing_callback(
@@ -5268,7 +5722,10 @@ impl WidgetTree {
     /// `on_submit` with the committed text. Focus is owned by the caller.
     pub fn submit_text_field(&self, id: ElementId) -> bool {
         self.submit_text_field_with_errors(id, |error| {
-            eprintln!("Editable text callback {:?} failed: {}", error.callback, error.message);
+            eprintln!(
+                "Editable text callback {:?} failed: {}",
+                error.callback, error.message
+            );
         })
     }
 
@@ -5287,7 +5744,11 @@ impl WidgetTree {
             return false;
         };
         if let Some(callback) = &spec.on_editing_complete {
-            run_editing_callback(TextEditingCallback::EditingComplete, || callback(), &mut report);
+            run_editing_callback(
+                TextEditingCallback::EditingComplete,
+                || callback(),
+                &mut report,
+            );
         }
         if let Some(callback) = &spec.on_submit {
             run_editing_callback(
@@ -5604,7 +6065,12 @@ pub(super) fn caret_for_line_position(
         return (0, incular_text::TextAffinity::Downstream);
     };
     layout.closest_caret_for_line(line, x).map_or_else(
-        || (caret_for_line_x(line_data, x), incular_text::TextAffinity::Downstream),
+        || {
+            (
+                caret_for_line_x(line_data, x),
+                incular_text::TextAffinity::Downstream,
+            )
+        },
         |position| (position.offset, position.affinity),
     )
 }
@@ -5701,7 +6167,9 @@ pub(super) fn line_for_caret(
         && layout
             .get_line(index)
             .is_some_and(|line| line.end() == byte && line.caret_end() == byte)
-        && layout.get_line(index + 1).is_some_and(|next| next.start() == byte)
+        && layout
+            .get_line(index + 1)
+            .is_some_and(|next| next.start() == byte)
     {
         // A soft wrap shares one byte offset between its two lines. Do
         // not move a caret across a hard newline that the selection owns.
@@ -5829,7 +6297,9 @@ fn composing_text_bounds(layout: &dyn TextGeometry, range: TextRange, text: &str
         for cluster in line.clusters() {
             let source = cluster.range();
             // A shaped glyph crossing either endpoint is not selected.
-            if cluster.left < cluster.right && range.start <= source.start && source.end <= range.end
+            if cluster.left < cluster.right
+                && range.start <= source.start
+                && source.end <= range.end
             {
                 line_left = line_left.min(cluster.left);
                 line_right = line_right.max(cluster.right);
@@ -5856,11 +6326,17 @@ fn composing_text_bounds(layout: &dyn TextGeometry, range: TextRange, text: &str
         }
     }
     (left <= right).then(|| {
-        Rect::from_origin_size(Offset::new(left, top), Size::new(right - left, bottom - top))
+        Rect::from_origin_size(
+            Offset::new(left, top),
+            Size::new(right - left, bottom - top),
+        )
     })
 }
 
-pub(super) fn intersect_paragraph_selection(fragment: TextRange, selection: TextRange) -> Option<TextRange> {
+pub(super) fn intersect_paragraph_selection(
+    fragment: TextRange,
+    selection: TextRange,
+) -> Option<TextRange> {
     let start = fragment.start.max(selection.start);
     let end = fragment.end.min(selection.end);
     (start < end).then(|| TextRange::new(start, end))
@@ -5891,17 +6367,31 @@ pub(super) fn selection_rects<'a>(
     })
 }
 
-fn selection_member_index(entries: &[SelectionMember], point: StaticSelectionPoint) -> Option<usize> {
+fn selection_member_index(
+    entries: &[SelectionMember],
+    point: StaticSelectionPoint,
+) -> Option<usize> {
     // Exact source boundaries always win, including a caret just before
     // or after a placeholder. A point inside a placeholder clamps to the
     // nearest literal member of the same paragraph.
-    entries.iter().position(|member| {
-        member.element == point.element && (member.range.start..=member.range.end).contains(&point.byte)
-    }).or_else(|| {
-        entries.iter().enumerate().filter(|(_, member)| member.element == point.element)
-            .min_by_key(|(_, member)| point.byte.abs_diff(point.byte.clamp(member.range.start, member.range.end)))
-            .map(|(index, _)| index)
-    })
+    entries
+        .iter()
+        .position(|member| {
+            member.element == point.element
+                && (member.range.start..=member.range.end).contains(&point.byte)
+        })
+        .or_else(|| {
+            entries
+                .iter()
+                .enumerate()
+                .filter(|(_, member)| member.element == point.element)
+                .min_by_key(|(_, member)| {
+                    point
+                        .byte
+                        .abs_diff(point.byte.clamp(member.range.start, member.range.end))
+                })
+                .map(|(index, _)| index)
+        })
 }
 
 #[derive(Clone, Copy)]
@@ -5912,7 +6402,11 @@ struct SelectionSlice {
 }
 
 impl SelectionSlice {
-    fn new(tree: &WidgetTree, entries: &[SelectionMember], selection: StaticSelection) -> Option<Self> {
+    fn new(
+        tree: &WidgetTree,
+        entries: &[SelectionMember],
+        selection: StaticSelection,
+    ) -> Option<Self> {
         let locate = |point: StaticSelectionPoint| {
             let index = selection_member_index(entries, point)?;
             let member = entries.get(index)?;
@@ -5922,15 +6416,27 @@ impl SelectionSlice {
         };
         let anchor = locate(selection.anchor)?;
         let extent = locate(selection.extent)?;
-        Some(Self { first: anchor.min(extent), last: anchor.max(extent), backward: anchor > extent })
+        Some(Self {
+            first: anchor.min(extent),
+            last: anchor.max(extent),
+            backward: anchor > extent,
+        })
     }
 
     fn range(self, index: usize, member: TextRange) -> Option<TextRange> {
         if !(self.first.0..=self.last.0).contains(&index) {
             return None;
         }
-        let start = if index == self.first.0 { self.first.1 } else { member.start };
-        let end = if index == self.last.0 { self.last.1 } else { member.end };
+        let start = if index == self.first.0 {
+            self.first.1
+        } else {
+            member.start
+        };
+        let end = if index == self.last.0 {
+            self.last.1
+        } else {
+            member.end
+        };
         (start < end).then_some(TextRange::new(start, end))
     }
 }
@@ -5942,10 +6448,13 @@ fn selected_member_ranges<'a>(
     element: ElementId,
 ) -> impl Iterator<Item = TextRange> + 'a {
     let slice = SelectionSlice::new(tree, entries, selection);
-    entries.iter().enumerate().filter_map(move |(index, member)| {
-        (member.element == element).then_some(())?;
-        slice?.range(index, member.range)
-    })
+    entries
+        .iter()
+        .enumerate()
+        .filter_map(move |(index, member)| {
+            (member.element == element).then_some(())?;
+            slice?.range(index, member.range)
+        })
 }
 
 /// Reports directed UTF-16 offsets in the concatenated selectable members.
@@ -5966,7 +6475,11 @@ fn selection_content_range(
             };
             let text = tree.selectable_text_value(member.element)?;
             let text = text.get(member.range.start..valid_boundary(text, end.min(text.len())))?;
-            offset += if text.is_ascii() { text.len() } else { text.encode_utf16().count() };
+            offset += if text.is_ascii() {
+                text.len()
+            } else {
+                text.encode_utf16().count()
+            };
         }
         Some(offset)
     });
@@ -5978,11 +6491,18 @@ fn static_selection_text(
     entries: &[SelectionMember],
     selection: StaticSelection,
 ) -> String {
-    let Some(slice) = SelectionSlice::new(tree, entries, selection) else { return String::new(); };
-    entries.iter().enumerate().filter_map(|(index, member)| {
-        let range = slice.range(index, member.range)?;
-        tree.selectable_text_value(member.element)?.get(range.start..range.end)
-    }).collect()
+    let Some(slice) = SelectionSlice::new(tree, entries, selection) else {
+        return String::new();
+    };
+    entries
+        .iter()
+        .enumerate()
+        .filter_map(|(index, member)| {
+            let range = slice.range(index, member.range)?;
+            tree.selectable_text_value(member.element)?
+                .get(range.start..range.end)
+        })
+        .collect()
 }
 
 /// The y of a text field's first line inside the field: the top content
@@ -6007,12 +6527,13 @@ fn selectable_paragraph_boundary(
     affinity: incular_text::TextAffinity,
 ) -> (usize, usize) {
     let boundary = incular_text::TextBoundaryKind::Paragraph;
-    let leading_pos = byte as isize - isize::from(
-        byte == text.len() || affinity == incular_text::TextAffinity::Upstream,
-    );
+    let leading_pos = byte as isize
+        - isize::from(byte == text.len() || affinity == incular_text::TextAffinity::Upstream);
     (
         boundary.leading_at(text, leading_pos).unwrap_or(0),
-        boundary.trailing_at(text, byte as isize).unwrap_or(text.len()),
+        boundary
+            .trailing_at(text, byte as isize)
+            .unwrap_or(text.len()),
     )
 }
 

@@ -549,7 +549,10 @@ impl Semantics {
 
     /// Flutter's platform hit-test override for this semantic node.
     #[must_use]
-    pub fn hit_test_behavior(mut self, behavior: incular_semantics::SemanticsHitTestBehavior) -> Self {
+    pub fn hit_test_behavior(
+        mut self,
+        behavior: incular_semantics::SemanticsHitTestBehavior,
+    ) -> Self {
         self.state.hit_test_behavior = behavior;
         self
     }
@@ -664,8 +667,17 @@ impl Semantics {
     #[must_use]
     pub fn min_value(mut self, value: impl Into<String>) -> Self {
         let value = value.into();
-        self.state.numeric_min = value.trim().parse::<f64>().ok().filter(|number| number.is_finite());
-        Arc::make_mut(self.state.value_bounds_text.get_or_insert_with(Arc::default)).min = Some(value);
+        self.state.numeric_min = value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite());
+        Arc::make_mut(
+            self.state
+                .value_bounds_text
+                .get_or_insert_with(Arc::default),
+        )
+        .min = Some(value);
         self
     }
 
@@ -673,8 +685,17 @@ impl Semantics {
     #[must_use]
     pub fn max_value(mut self, value: impl Into<String>) -> Self {
         let value = value.into();
-        self.state.numeric_max = value.trim().parse::<f64>().ok().filter(|number| number.is_finite());
-        Arc::make_mut(self.state.value_bounds_text.get_or_insert_with(Arc::default)).max = Some(value);
+        self.state.numeric_max = value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite());
+        Arc::make_mut(
+            self.state
+                .value_bounds_text
+                .get_or_insert_with(Arc::default),
+        )
+        .max = Some(value);
         self
     }
 
@@ -889,12 +910,11 @@ impl Semantics {
     /// Receives a request to move the accessibility cursor forward by
     /// a character, with the original selection-extension flag.
     #[must_use]
-    pub fn on_move_cursor_forward_by_character(
-        self,
-        callback: impl Fn(bool) + 'static,
-    ) -> Self {
+    pub fn on_move_cursor_forward_by_character(self, callback: impl Fn(bool) + 'static) -> Self {
         self.with_bound_callback(
-            SemanticAction::MoveCursorForwardByCharacter { extend_selection: false },
+            SemanticAction::MoveCursorForwardByCharacter {
+                extend_selection: false,
+            },
             move |action| {
                 if let SemanticAction::MoveCursorForwardByCharacter { extend_selection } = action {
                     callback(extend_selection);
@@ -906,12 +926,11 @@ impl Semantics {
     /// Receives a request to move the accessibility cursor backward by
     /// a character, with the original selection-extension flag.
     #[must_use]
-    pub fn on_move_cursor_backward_by_character(
-        self,
-        callback: impl Fn(bool) + 'static,
-    ) -> Self {
+    pub fn on_move_cursor_backward_by_character(self, callback: impl Fn(bool) + 'static) -> Self {
         self.with_bound_callback(
-            SemanticAction::MoveCursorBackwardByCharacter { extend_selection: false },
+            SemanticAction::MoveCursorBackwardByCharacter {
+                extend_selection: false,
+            },
             move |action| {
                 if let SemanticAction::MoveCursorBackwardByCharacter { extend_selection } = action {
                     callback(extend_selection);
@@ -925,7 +944,9 @@ impl Semantics {
     #[must_use]
     pub fn on_move_cursor_forward_by_word(self, callback: impl Fn(bool) + 'static) -> Self {
         self.with_bound_callback(
-            SemanticAction::MoveCursorForwardByWord { extend_selection: false },
+            SemanticAction::MoveCursorForwardByWord {
+                extend_selection: false,
+            },
             move |action| {
                 if let SemanticAction::MoveCursorForwardByWord { extend_selection } = action {
                     callback(extend_selection);
@@ -939,7 +960,9 @@ impl Semantics {
     #[must_use]
     pub fn on_move_cursor_backward_by_word(self, callback: impl Fn(bool) + 'static) -> Self {
         self.with_bound_callback(
-            SemanticAction::MoveCursorBackwardByWord { extend_selection: false },
+            SemanticAction::MoveCursorBackwardByWord {
+                extend_selection: false,
+            },
             move |action| {
                 if let SemanticAction::MoveCursorBackwardByWord { extend_selection } = action {
                     callback(extend_selection);
@@ -965,13 +988,17 @@ impl Semantics {
     /// Notifies the handler when assistive technology focuses this node.
     #[must_use]
     pub fn on_did_gain_accessibility_focus(self, callback: impl Fn() + 'static) -> Self {
-        self.with_bound_callback(SemanticAction::DidGainAccessibilityFocus, move |_| callback())
+        self.with_bound_callback(SemanticAction::DidGainAccessibilityFocus, move |_| {
+            callback()
+        })
     }
 
     /// Notifies the handler when assistive technology leaves this node.
     #[must_use]
     pub fn on_did_lose_accessibility_focus(self, callback: impl Fn() + 'static) -> Self {
-        self.with_bound_callback(SemanticAction::DidLoseAccessibilityFocus, move |_| callback())
+        self.with_bound_callback(SemanticAction::DidLoseAccessibilityFocus, move |_| {
+            callback()
+        })
     }
 
     fn with_bound_callback(
@@ -980,8 +1007,7 @@ impl Semantics {
         callback: impl Fn(SemanticAction) + 'static,
     ) -> Self {
         let kind = action.kind();
-        self.bound_callbacks
-            .retain(|binding| binding.kind != kind);
+        self.bound_callbacks.retain(|binding| binding.kind != kind);
         self.bound_callbacks.push(BoundSemanticAction {
             kind,
             callback: Rc::new(callback),
@@ -1013,11 +1039,14 @@ impl Semantics {
     /// annotated widget to own a built-in scroll controller.
     #[must_use]
     pub fn on_scroll_to_offset(self, callback: impl Fn(f64, f64) + 'static) -> Self {
-        self.with_bound_callback(SemanticAction::ScrollToOffset { x: 0., y: 0. }, move |action| {
-            if let SemanticAction::ScrollToOffset { x, y } = action {
-                callback(x, y);
-            }
-        })
+        self.with_bound_callback(
+            SemanticAction::ScrollToOffset { x: 0., y: 0. },
+            move |action| {
+                if let SemanticAction::ScrollToOffset { x, y } = action {
+                    callback(x, y);
+                }
+            },
+        )
     }
 
     #[must_use]
@@ -1070,7 +1099,10 @@ impl Semantics {
     #[must_use]
     pub fn explicit(&self) -> Option<crate::ExplicitSemantics> {
         debug_assert!(
-            self.state.annotation_flags.get(SemanticAnnotationFlag::ScopesRoute) != Some(true)
+            self.state
+                .annotation_flags
+                .get(SemanticAnnotationFlag::ScopesRoute)
+                != Some(true)
                 || self.state.explicit_child_nodes,
             "explicit_child_nodes must be true if scopes_route is true",
         );
@@ -1092,7 +1124,11 @@ impl Semantics {
         }
         let role = self.role.unwrap_or_else(|| {
             if cfg!(all(target_arch = "wasm32", target_os = "unknown"))
-                && self.state.annotation_flags.get(SemanticAnnotationFlag::Header) == Some(true)
+                && self
+                    .state
+                    .annotation_flags
+                    .get(SemanticAnnotationFlag::Header)
+                    == Some(true)
             {
                 SemanticRole::Heading
             } else {
@@ -1107,8 +1143,10 @@ impl Semantics {
         if self.traversal_parent_identifier.is_some() || self.traversal_child_identifier.is_some() {
             state.container = true;
         }
-        let mut configured_attributes =
-            state.text_attributes.take().map_or_else(SemanticTextAttributes::default, |data| {
+        let mut configured_attributes = state
+            .text_attributes
+            .take()
+            .map_or_else(SemanticTextAttributes::default, |data| {
                 Arc::unwrap_or_clone(data)
             });
         configured_attributes.label = attributes(&self.label);
@@ -1198,8 +1236,8 @@ impl From<Semantics> for Widget {
             .any(|binding| binding.kind == SemanticActionKind::Focus)
             && matches!(widget.kind(), WidgetKind::Gesture { callbacks, .. }
                 if callbacks.annotates_focus && callbacks.include_semantics && callbacks.focus_node.is_some());
-        let keeps_container_annotation = value.container_configured
-            && !widget.blocks_preceding_semantic_siblings();
+        let keeps_container_annotation =
+            value.container_configured && !widget.blocks_preceding_semantic_siblings();
         if tags_children
             || configures_exclusion
             || keeps_container_annotation
@@ -1228,7 +1266,8 @@ impl From<Semantics> for Widget {
         if let Some(explicit) = explicit {
             widget = widget.semantics(explicit);
         }
-        if value.traversal_parent_identifier.is_some() || value.traversal_child_identifier.is_some() {
+        if value.traversal_parent_identifier.is_some() || value.traversal_child_identifier.is_some()
+        {
             let properties = widget.semantic_properties_mut();
             properties.traversal_parent = value.traversal_parent_identifier;
             properties.traversal_child = value.traversal_child_identifier;

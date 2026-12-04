@@ -7,10 +7,10 @@
 //! snapshot, reporting policy, and back transaction.
 
 use super::Widget;
-use crate::{BuildContext, UiFuture};
 use crate::back_gesture::{
     BackGestureObserver, BackGestureObserverRegistration, add_shared_back_gesture_observer,
 };
+use crate::{BuildContext, UiFuture};
 use incular_animation::scheduler::{add_post_frame_callback, schedule_frame};
 #[cfg(debug_assertions)]
 use incular_core::FlutterErrorDetails;
@@ -167,12 +167,17 @@ impl RouteInformation {
             .get("location")
             .and_then(Value::as_str)
             .ok_or_else(|| RouterError::Restoration("route information has no location".into()))?;
-        let state = object.get("state").cloned().filter(|state| !state.is_null());
-        Ok(if let Some(uri) = object.get("uri").and_then(Value::as_str) {
-            Self::from_platform_uri(uri.to_owned(), location.to_owned(), state)
-        } else {
-            Self::with_state(location, state)
-        })
+        let state = object
+            .get("state")
+            .cloned()
+            .filter(|state| !state.is_null());
+        Ok(
+            if let Some(uri) = object.get("uri").and_then(Value::as_str) {
+                Self::from_platform_uri(uri.to_owned(), location.to_owned(), state)
+            } else {
+                Self::with_state(location, state)
+            },
+        )
     }
 }
 
@@ -243,7 +248,9 @@ pub struct RouteInformationSubscription {
 
 impl RouteInformationSubscription {
     pub(super) fn new(listener: RouteInformationListener) -> Self {
-        Self { _listener: Some(listener) }
+        Self {
+            _listener: Some(listener),
+        }
     }
 }
 

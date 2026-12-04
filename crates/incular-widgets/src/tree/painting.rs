@@ -1,8 +1,8 @@
 //! Display-list painting, compositing, hit testing, and scrollbar geometry.
 
-use incular_semantics::SemanticAction;
-use crate::advanced_scrolling::scrollbar_rect_contains;
 use super::*;
+use crate::advanced_scrolling::scrollbar_rect_contains;
+use incular_semantics::SemanticAction;
 
 mod behavior;
 pub(super) mod snapshot;
@@ -93,7 +93,10 @@ pub(super) fn children_hidden_by_empty_extent(node: &RenderNode) -> bool {
 fn visible_paint_children(node: &RenderNode) -> &[RenderObjectId] {
     if children_hidden_by_empty_extent(node) {
         &[]
-    } else if let Some(order) = node.ordered_paint_children().or_else(|| node.inline_visible_children()) {
+    } else if let Some(order) = node
+        .ordered_paint_children()
+        .or_else(|| node.inline_visible_children())
+    {
         order
     } else if let Some(wheel) = node.wheel_state() {
         &wheel.front_facing_children
@@ -162,12 +165,20 @@ impl PointerHitTest {
         self.pointer_spans.iter().map(|hit| hit.span.text_span())
     }
 
-    pub(super) fn paragraph_gesture(&self, phase: incular_core::PointerPhase) -> Option<ParagraphGestureHit> {
+    pub(super) fn paragraph_gesture(
+        &self,
+        phase: incular_core::PointerPhase,
+    ) -> Option<ParagraphGestureHit> {
         if phase != incular_core::PointerPhase::Down {
             return None;
         }
         let hit = self.pointer_spans.first()?;
-        let gesture = hit.span.text_span().gesture.as_ref().filter(|gesture| gesture.has_handler())?;
+        let gesture = hit
+            .span
+            .text_span()
+            .gesture
+            .as_ref()
+            .filter(|gesture| gesture.has_handler())?;
         Some(ParagraphGestureHit {
             owner: hit.element,
             span: hit.span.index,
@@ -286,7 +297,9 @@ fn claims_own_bounds(kind: Option<&WidgetKind>) -> bool {
 
 fn scroll_view_hit_policy(kind: Option<&WidgetKind>) -> Option<crate::HitTestBehavior> {
     match kind? {
-        WidgetKind::Scroll { hit_test_behavior, .. } => Some(*hit_test_behavior),
+        WidgetKind::Scroll {
+            hit_test_behavior, ..
+        } => Some(*hit_test_behavior),
         WidgetKind::SliverViewport { config } => Some(config.hit_test_behavior),
         WidgetKind::ListWheelScrollView { config } => Some(config.hit_test_behavior()),
         WidgetKind::TwoDimensionalScrollView { config } => Some(config.hit_test_behavior),
@@ -341,10 +354,18 @@ fn self_hit_after_children(
     local: Offset,
     direction: impl FnOnce() -> Option<TextDirection>,
 ) -> bool {
-    if let Some(WidgetKind::CustomPaint { painter, display_list, foreground, .. }) = kind {
-        return painter.as_ref().map_or(!display_list.is_empty(), |painter| {
-            painter.hit_test(local).unwrap_or(!foreground)
-        });
+    if let Some(WidgetKind::CustomPaint {
+        painter,
+        display_list,
+        foreground,
+        ..
+    }) = kind
+    {
+        return painter
+            .as_ref()
+            .map_or(!display_list.is_empty(), |painter| {
+                painter.hit_test(local).unwrap_or(!foreground)
+            });
     }
     if let Some(WidgetKind::Decorated {
         hit_decoration: Some(decoration),
@@ -412,9 +433,15 @@ fn paragraph_pointer_annotation(
     local: Offset,
 ) -> Option<usize> {
     let layout = node.text_layout()?;
-    let row = layout.lines.partition_point(|line| line.top <= local.y).checked_sub(1)?;
+    let row = layout
+        .lines
+        .partition_point(|line| line.top <= local.y)
+        .checked_sub(1)?;
     let line = &layout.lines[row];
-    let cluster = line.clusters.iter().find(|span| span.left <= local.x && local.x < span.right)?;
+    let cluster = line
+        .clusters
+        .iter()
+        .find(|span| span.left <= local.x && local.x < span.right)?;
     let byte = cluster.start as usize;
     if byte >= layout.retained_source_end() {
         return None;
@@ -427,13 +454,13 @@ fn paragraph_pointer_annotation(
 
     // Paragraph hit-testing uses glyph bounds, not the whole line box.
     // In particular, inter-line spacing should not trigger the cursor.
-    let (top, bottom) = layout.font_run_at(byte).map_or(
-        (line.top, line.top + line.height),
-        |run| {
-            let top = line.baseline - run.caret_ascent;
-            (top, top + run.caret_height)
-        },
-    );
+    let (top, bottom) =
+        layout
+            .font_run_at(byte)
+            .map_or((line.top, line.top + line.height), |run| {
+                let top = line.baseline - run.caret_ascent;
+                (top, top + run.caret_height)
+            });
     (top <= local.y && local.y < bottom).then_some(index)
 }
 
@@ -464,7 +491,11 @@ pub(super) fn effective_opacity(kind: &RenderKind) -> Option<f32> {
     let RenderKind::Opacity { alpha, controller } = kind else {
         return None;
     };
-    Some(controller.as_ref().map_or(*alpha, OpacityController::opacity))
+    Some(
+        controller
+            .as_ref()
+            .map_or(*alpha, OpacityController::opacity),
+    )
 }
 
 impl WidgetTree {
@@ -530,7 +561,9 @@ impl WidgetTree {
     pub fn debug_paint_focus_boxes_enabled(&self) -> bool {
         #[cfg(debug_assertions)]
         {
-            self.debug_focus_boxes.as_ref().is_some_and(|state| state.enabled)
+            self.debug_focus_boxes
+                .as_ref()
+                .is_some_and(|state| state.enabled)
         }
         #[cfg(not(debug_assertions))]
         {
@@ -543,8 +576,15 @@ impl WidgetTree {
     pub fn set_debug_paint_focus_boxes(&mut self, enabled: bool) -> bool {
         #[cfg(debug_assertions)]
         {
-            if self.debug_focus_boxes.as_ref().is_some_and(|state| state.enabled) != enabled {
-                self.debug_focus_boxes.get_or_insert_with(Box::default).enabled = enabled;
+            if self
+                .debug_focus_boxes
+                .as_ref()
+                .is_some_and(|state| state.enabled)
+                != enabled
+            {
+                self.debug_focus_boxes
+                    .get_or_insert_with(Box::default)
+                    .enabled = enabled;
                 return true;
             }
         }
@@ -588,7 +628,9 @@ impl WidgetTree {
     pub fn set_debug_disable_physical_shadows(&mut self, disabled: bool) -> bool {
         if cfg!(debug_assertions) {
             self.dependency_root
-                .set(crate::painting_effects::DebugDisablePhysicalShadows(disabled))
+                .set(crate::painting_effects::DebugDisablePhysicalShadows(
+                    disabled,
+                ))
         } else {
             false
         }
@@ -666,9 +708,16 @@ impl WidgetTree {
                 return false;
             };
             self.viewport_needs_debug_padding(config)
-                && self.element_for_render(id).and_then(|element| {
-                    self.elements.get(element.0)?.scrolling_state.as_ref()?.sliver_layout_offset
-                }).is_some_and(|offset| offset != config.controller.offset())
+                && self
+                    .element_for_render(id)
+                    .and_then(|element| {
+                        self.elements
+                            .get(element.0)?
+                            .scrolling_state
+                            .as_ref()?
+                            .sliver_layout_offset
+                    })
+                    .is_some_and(|offset| offset != config.controller.offset())
         });
         if stale_sliver {
             // While the overlay was off, the cache could have scrolled
@@ -699,9 +748,13 @@ impl WidgetTree {
     #[must_use]
     pub fn debug_paint_size_enabled(&self) -> bool {
         #[cfg(debug_assertions)]
-        { self.debug_paint_size }
+        {
+            self.debug_paint_size
+        }
         #[cfg(not(debug_assertions))]
-        { false }
+        {
+            false
+        }
     }
 
     /// Toggles measured render box outlines and their padding diagnostics.
@@ -711,10 +764,15 @@ impl WidgetTree {
             if std::mem::replace(&mut self.debug_paint_size, enabled) == enabled {
                 return false;
             }
-            let changed = self.renders.iter().filter_map(|(id, node)| {
-                (node.constraints.is_some() || node.object.layers.has_debug_foreground_picture())
+            let changed = self
+                .renders
+                .iter()
+                .filter_map(|(id, node)| {
+                    (node.constraints.is_some()
+                        || node.object.layers.has_debug_foreground_picture())
                     .then_some(RenderObjectId(id))
-            }).collect::<Vec<_>>();
+                })
+                .collect::<Vec<_>>();
             for id in changed {
                 self.refresh_debug_padding_target(id);
             }
@@ -731,9 +789,13 @@ impl WidgetTree {
     #[must_use]
     pub fn debug_paint_baselines_enabled(&self) -> bool {
         #[cfg(debug_assertions)]
-        { self.debug_paint_baselines }
+        {
+            self.debug_paint_baselines
+        }
         #[cfg(not(debug_assertions))]
-        { false }
+        {
+            false
+        }
     }
 
     /// Enables baseline diagrams without invalidating layout or changing
@@ -744,10 +806,14 @@ impl WidgetTree {
             if std::mem::replace(&mut self.debug_paint_baselines, enabled) == enabled {
                 return false;
             }
-            let changed = self.renders.iter().filter_map(|(id, node)| {
-                (node.baseline.is_some() || node.object.layers.has_debug_foreground_picture())
-                    .then_some(RenderObjectId(id))
-            }).collect::<Vec<_>>();
+            let changed = self
+                .renders
+                .iter()
+                .filter_map(|(id, node)| {
+                    (node.baseline.is_some() || node.object.layers.has_debug_foreground_picture())
+                        .then_some(RenderObjectId(id))
+                })
+                .collect::<Vec<_>>();
             for id in changed {
                 self.mark_render_paint(id);
             }
@@ -771,11 +837,16 @@ impl WidgetTree {
         ] {
             if let Some(y) = node.selected_baseline(policy).filter(|y| y.is_finite()) {
                 let mut path = incular_rendering::PathBuilder::default();
-                path.move_to(Offset::new(0., y)).line_to(Offset::new(width, y));
-                canvas.stroke_path(Arc::new(path.build()), color, incular_rendering::Stroke {
-                    width: 0.25,
-                    ..Default::default()
-                });
+                path.move_to(Offset::new(0., y))
+                    .line_to(Offset::new(width, y));
+                canvas.stroke_path(
+                    Arc::new(path.build()),
+                    color,
+                    incular_rendering::Stroke {
+                        width: 0.25,
+                        ..Default::default()
+                    },
+                );
             }
         }
         picture.extend_from(&canvas.finish());
@@ -837,14 +908,17 @@ impl WidgetTree {
         }
         let layer = repaint_boundary_layer(node)?;
         let bounds = Rect::from_origin_size(Offset::ZERO, node.size);
-        self.compositor.record_offset_layer_for_image(layer, bounds, pixel_ratio)
+        self.compositor
+            .record_offset_layer_for_image(layer, bounds, pixel_ratio)
     }
 
     fn release_closed_detached_overlay_layers(
         &mut self,
         detached: &[super::retained::DetachedOverlayRoot],
     ) {
-        let Some(mut host) = self.detached_overlay_compositor.take() else { return };
+        let Some(mut host) = self.detached_overlay_compositor.take() else {
+            return;
+        };
         host.popup_layers.retain(|popup, (stack, layer)| {
             if detached.iter().any(|candidate| candidate.popup == *popup) {
                 return true;
@@ -859,7 +933,8 @@ impl WidgetTree {
         if detached.is_empty() {
             self.compositor.set_children(host.root, Vec::new());
             if let Some(root) = self.root.and_then(|id| self.render_id(id)) {
-                self.compositor.set_root(self.render_live(root, "live view root").object.layers.root);
+                self.compositor
+                    .set_root(self.render_live(root, "live view root").object.layers.root);
             }
             self.compositor.remove(host.root);
         } else {
@@ -877,17 +952,28 @@ impl WidgetTree {
         }
         let mut host = self.detached_overlay_compositor.take().unwrap_or_else(|| {
             Box::new(super::retained::DetachedOverlayCompositor {
-                root: self.compositor.create_transform(incular_core::Transform::IDENTITY),
+                root: self
+                    .compositor
+                    .create_transform(incular_core::Transform::IDENTITY),
                 popup_layers: std::collections::HashMap::new(),
             })
         });
         let mut children = vec![self.render_live(root, "live view root").object.layers.root];
         for entry in detached {
-            let Some(popup) = self.render_id(entry.popup) else { continue };
+            let Some(popup) = self.render_id(entry.popup) else {
+                continue;
+            };
             self.paint_render(popup);
-            let layer = self.render_live(popup, "live detached overlay").object.layers.root;
+            let layer = self
+                .render_live(popup, "live detached overlay")
+                .object
+                .layers
+                .root;
             let (_, parent) = *host.popup_layers.entry(entry.popup).or_insert_with(|| {
-                (entry.stack, self.compositor.create_transform(entry.parent_world))
+                (
+                    entry.stack,
+                    self.compositor.create_transform(entry.parent_world),
+                )
             });
             self.compositor.update_transform(parent, entry.parent_world);
             self.compositor.set_children(parent, vec![layer]);
@@ -899,10 +985,13 @@ impl WidgetTree {
     }
 
     fn graft_measured_overlay_layers(&mut self) {
-        if self.rendered_overlay_spaces.is_empty() && self.measured_overlay_declarations.is_empty() {
+        if self.rendered_overlay_spaces.is_empty() && self.measured_overlay_declarations.is_empty()
+        {
             return;
         }
-        let declarations: FastHashMap<_, _> = self.rendered_overlay_spaces.iter()
+        let declarations: FastHashMap<_, _> = self
+            .rendered_overlay_spaces
+            .iter()
             .filter_map(|(&popup, space)| Some((popup, space.graft?.declaration)))
             .collect();
         let previous = std::mem::replace(&mut self.measured_overlay_declarations, declarations);
@@ -931,14 +1020,23 @@ impl WidgetTree {
                 {
                     layers.push(entry_node.object.layers.root);
                     layers.extend(popups.iter().filter_map(|(owner, popup)| {
-                        (*owner == entry).then(|| {
-                            self.renders.get(popup.0).map(|node| node.object.layers.root)
-                        }).flatten()
+                        (*owner == entry)
+                            .then(|| {
+                                self.renders
+                                    .get(popup.0)
+                                    .map(|node| node.object.layers.root)
+                            })
+                            .flatten()
                     }));
                 }
             }
             let overlay = super::reconciliation::editable_overlay_child_layer(&self.renders, node);
-            node.object.layers.set_render_children(&mut self.compositor, node.object.kind(), layers, overlay);
+            node.object.layers.set_render_children(
+                &mut self.compositor,
+                node.object.kind(),
+                layers,
+                overlay,
+            );
         }
     }
 
@@ -989,13 +1087,14 @@ impl WidgetTree {
             self.lifted_scene = Some((scene, lifted.clone(), show_order));
             lifted
         };
-        let overlay_semantics = if self.has_semantics_debugger() && self.has_pending_semantics_update() {
-            // Paint-time positioning must agree with the graph that the
-            // debugger will use to route the next pointer action.
-            self.try_update_semantics()
-        } else {
-            Ok(())
-        };
+        let overlay_semantics =
+            if self.has_semantics_debugger() && self.has_pending_semantics_update() {
+                // Paint-time positioning must agree with the graph that the
+                // debugger will use to route the next pointer action.
+                self.try_update_semantics()
+            } else {
+                Ok(())
+            };
         if overlay_semantics.is_ok() {
             self.paint_semantics_debugger_overlay(&mut output);
         }
@@ -1018,7 +1117,8 @@ impl WidgetTree {
         let mut reveals = std::mem::take(&mut self.pending_editable_scroll_reveals);
         for (render, scroll, revision, target) in reveals.drain(..) {
             if scroll.revision() == revision
-                && self.element_for_render(render)
+                && self
+                    .element_for_render(render)
                     .is_some_and(|element| self.viewport_lease_live(element, &scroll))
             {
                 scroll.reveal_at(target);
@@ -1081,15 +1181,16 @@ impl WidgetTree {
         // layout bounds. Test visible transient roots first so Clip::None popup
         // content remains interactive without weakening ordinary ancestor hit
         // testing for the rest of the tree.
-        for (_, _, _, stack, _, popup) in
-            self.ordered_transient_portal_entries().into_iter().rev()
+        for (_, _, _, stack, _, popup) in self.ordered_transient_portal_entries().into_iter().rev()
         {
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
             if self.popup_is_grafted(render)
                 || (!self.rendered_overlay_spaces.contains_key(&render)
-                    && !self.element_bounds(popup).is_some_and(|bounds| bounds.contains(point)))
+                    && !self
+                        .element_bounds(popup)
+                        .is_some_and(|bounds| bounds.contains(point)))
             {
                 continue;
             }
@@ -1147,7 +1248,11 @@ impl WidgetTree {
     /// wrappers or underlying viewports that do not own a scroll gesture.
     #[must_use]
     pub fn scroll_hit_test_behavior(&self, element: ElementId) -> Option<crate::HitTestBehavior> {
-        scroll_view_hit_policy(self.elements.get(element.0).map(|entry| entry.widget.kind()))
+        scroll_view_hit_policy(
+            self.elements
+                .get(element.0)
+                .map(|entry| entry.widget.kind()),
+        )
     }
 
     /// View-space popup hits start at the popup render root, bypassing
@@ -1167,7 +1272,10 @@ impl WidgetTree {
             if matches!(
                 kind,
                 WidgetKind::IgnorePointer { ignoring: true, .. }
-                    | WidgetKind::AbsorbPointer { absorbing: true, .. }
+                    | WidgetKind::AbsorbPointer {
+                        absorbing: true,
+                        ..
+                    }
                     | WidgetKind::SemanticsDebugger { .. }
             ) {
                 return false;
@@ -1210,8 +1318,7 @@ impl WidgetTree {
         let mut pointer_spans = Vec::new();
         let mut target = None;
         let mut coincident_gestures = Vec::new();
-        for (_, _, _, stack, _, popup) in
-            self.ordered_transient_portal_entries().into_iter().rev()
+        for (_, _, _, stack, _, popup) in self.ordered_transient_portal_entries().into_iter().rev()
         {
             if raw.is_some() && target.is_some() {
                 break;
@@ -1221,7 +1328,9 @@ impl WidgetTree {
             };
             if self.popup_is_grafted(render)
                 || (!self.rendered_overlay_spaces.contains_key(&render)
-                    && !self.element_bounds(popup).is_some_and(|bounds| bounds.contains(point)))
+                    && !self
+                        .element_bounds(popup)
+                        .is_some_and(|bounds| bounds.contains(point)))
             {
                 continue;
             }
@@ -1287,14 +1396,18 @@ impl WidgetTree {
     #[doc(hidden)]
     #[must_use]
     pub fn hits_text_toolbar(&self, hit: &PointerHitTest) -> bool {
-        let mut element = hit.target().and_then(|target| self.element_for_render(target));
+        let mut element = hit
+            .target()
+            .and_then(|target| self.element_for_render(target));
         while let Some(id) = element {
             let Some(node) = self.elements.get(id.0) else {
                 break;
             };
-            if node.environment_override.as_deref().is_some_and(|scope| {
-                scope.value.is::<crate::context_menu::TextToolbarSurface>()
-            }) {
+            if node
+                .environment_override
+                .as_deref()
+                .is_some_and(|scope| scope.value.is::<crate::context_menu::TextToolbarSurface>())
+            {
                 return true;
             }
             element = node.parent;
@@ -1374,9 +1487,12 @@ impl WidgetTree {
         {
             return;
         }
-        let point = incular_core::Point64::new(f64::from(event.position.x), f64::from(event.position.y));
+        let point =
+            incular_core::Point64::new(f64::from(event.position.x), f64::from(event.position.y));
         for &id in &self.tracked.platform_views {
-            let Some(element) = self.elements.get(id.0) else { continue };
+            let Some(element) = self.elements.get(id.0) else {
+                continue;
+            };
             // A transparent view can leave metadata in the raw path without
             // owning a gesture arena member or buffering the down.
             if hit.raw().contains(&id)
@@ -1392,13 +1508,16 @@ impl WidgetTree {
             {
                 continue;
             }
-            let Some(marker) = crate::platform_view::platform_view_marker(element.widget.kind()) else {
+            let Some(marker) = crate::platform_view::platform_view_marker(element.widget.kind())
+            else {
                 continue;
             };
             if !marker.presentation || !marker.controller.intercepts_native_touches() {
                 continue;
             }
-            let Some(render) = self.renders.get(element.render.0) else { continue };
+            let Some(render) = self.renders.get(element.render.0) else {
+                continue;
+            };
             if render.geometry.constraints.is_none() || !render.participates_in_paint() {
                 continue;
             }
@@ -1421,7 +1540,8 @@ impl WidgetTree {
         hit: &'a PointerHitTest,
     ) -> impl Iterator<Item = Rc<T>> + 'a {
         hit.raw.iter().filter_map(|element| {
-            let WidgetKind::RawInput { kind, .. } = self.elements.get(element.0)?.widget.kind() else {
+            let WidgetKind::RawInput { kind, .. } = self.elements.get(element.0)?.widget.kind()
+            else {
                 return None;
             };
             let RawInputKind::MetaData { data, .. } = &**kind else {
@@ -1456,15 +1576,16 @@ impl WidgetTree {
     /// visual child, while ordinary retained hit testing continues to return
     /// one target for buttons and text editing.
     pub(super) fn raw_hit_elements(&self, point: Offset) -> Vec<ElementId> {
-        for (_, _, _, stack, _, popup) in
-            self.ordered_transient_portal_entries().into_iter().rev()
+        for (_, _, _, stack, _, popup) in self.ordered_transient_portal_entries().into_iter().rev()
         {
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
             if self.popup_is_grafted(render)
                 || (!self.rendered_overlay_spaces.contains_key(&render)
-                    && !self.element_bounds(popup).is_some_and(|bounds| bounds.contains(point)))
+                    && !self
+                        .element_bounds(popup)
+                        .is_some_and(|bounds| bounds.contains(point)))
             {
                 continue;
             }
@@ -1475,13 +1596,8 @@ impl WidgetTree {
                 continue;
             }
             let precise = self.layout_overlay_popups.contains(&render);
-            let (result, _) = self.collect_pointer_hit_render(
-                render,
-                point,
-                origin,
-                false,
-                precise,
-            );
+            let (result, _) =
+                self.collect_pointer_hit_render(render, point, origin, false, precise);
             if claims_overlay_hit(precise, &result) {
                 return result.elements;
             }
@@ -1581,10 +1697,12 @@ impl WidgetTree {
         if stale_navigation_fence(kind)
             || matches!(
                 kind,
-                Some(WidgetKind::AbsorbPointer {
-                    absorbing: true,
-                    ..
-                } | WidgetKind::SemanticsDebugger { .. })
+                Some(
+                    WidgetKind::AbsorbPointer {
+                        absorbing: true,
+                        ..
+                    } | WidgetKind::SemanticsDebugger { .. }
+                )
             )
         {
             if !half_open_hit(node.size, point - self.hit_origin(id, node, origin)) {
@@ -1680,7 +1798,10 @@ impl WidgetTree {
         if let (Some(element), Some((ranges, index))) = (element, span_hit) {
             result.pointer_spans.push(SpanPointerHit {
                 element,
-                span: MouseSpanTarget { paragraph: ranges.clone(), index },
+                span: MouseSpanTarget {
+                    paragraph: ranges.clone(),
+                    index,
+                },
                 raw_before: result.elements.len(),
             });
             // A hit on a literal span is a real paragraph child hit.
@@ -1725,8 +1846,7 @@ impl WidgetTree {
                     RawInputKind::TapRegionSurface
                         | RawInputKind::TapRegion { .. }
                         | RawInputKind::TextFieldTapRegion { .. }
-                )
-            {
+                ) {
                 // These annotations defer to a child that actually
                 // accepted the hit, not to a proxy that only occupies
                 // the point over a non-hitting child.
@@ -1761,14 +1881,25 @@ impl WidgetTree {
         } else {
             use crate::gestures::HitTestBehavior::{Opaque, Translucent};
             let scroll_behavior = scroll_view_hit_policy(kind);
-            if let (Some(element), Some(WidgetKind::Gesture { behavior, callbacks, .. })) =
-                (element, kind)
+            if let (
+                Some(element),
+                Some(WidgetKind::Gesture {
+                    behavior,
+                    callbacks,
+                    ..
+                }),
+            ) = (element, kind)
                 && (*behavior == Translucent || callbacks.on_any_tap.is_some())
             {
                 result.coincident_gestures.push(element);
             }
-            if let (Some(element), Some(WidgetKind::Draggable { behavior: Translucent, .. })) =
-                (element, kind)
+            if let (
+                Some(element),
+                Some(WidgetKind::Draggable {
+                    behavior: Translucent,
+                    ..
+                }),
+            ) = (element, kind)
             {
                 result.coincident_gestures.push(element);
             }
@@ -1782,9 +1913,18 @@ impl WidgetTree {
             // contender without blocking the hit behind an empty child.
             result.blocks_siblings |= matches!(
                 kind,
-                Some(WidgetKind::Gesture { behavior: Opaque, .. }
-                    | WidgetKind::Draggable { behavior: Opaque, .. }
-                    | WidgetKind::DragTarget { behavior: Opaque, .. })
+                Some(
+                    WidgetKind::Gesture {
+                        behavior: Opaque,
+                        ..
+                    } | WidgetKind::Draggable {
+                        behavior: Opaque,
+                        ..
+                    } | WidgetKind::DragTarget {
+                        behavior: Opaque,
+                        ..
+                    }
+                )
             );
             result.accepts_hit |= if let Some(policy) = scroll_behavior {
                 policy == Opaque
@@ -1799,7 +1939,10 @@ impl WidgetTree {
             // paint alpha. A filled primitive Box is the same; a layout-only
             // transparent Box does not claim a hit in the first place.
             result.blocks_siblings |= self_hit
-                && matches!(kind, Some(WidgetKind::Colored { .. } | WidgetKind::Box { .. }));
+                && matches!(
+                    kind,
+                    Some(WidgetKind::Colored { .. } | WidgetKind::Box { .. })
+                );
         }
         // Flutter's rule for overlays: leaves hit themselves, and a widget
         // with children only through them unless its hit-test behavior
@@ -1835,8 +1978,13 @@ impl WidgetTree {
             let Some(child_point) = wheel_child_hit_point(wheel, *child, point, origin) else {
                 continue;
             };
-            let (child_result, child_target) =
-                self.collect_pointer_hit_render(*child, child_point, origin, want_target, precise || grafted_here);
+            let (child_result, child_target) = self.collect_pointer_hit_render(
+                *child,
+                child_point,
+                origin,
+                want_target,
+                precise || grafted_here,
+            );
             if grafted_here && !child_result.content_hit {
                 continue;
             }
@@ -1846,17 +1994,21 @@ impl WidgetTree {
                 child_result.subtree_hit
             };
             if !coincident_path_blocked {
-                result.coincident_gestures.extend(child_result.coincident_gestures);
+                result
+                    .coincident_gestures
+                    .extend(child_result.coincident_gestures);
                 coincident_path_blocked = child_result.accepts_hit;
             }
             result.content_hit |= child_result.content_hit;
             result.accepts_hit |= child_result.accepts_hit;
             result.has_tooltip_annotation |= child_result.has_tooltip_annotation;
             let before = result.elements.len();
-            result.pointer_spans.extend(child_result.pointer_spans.into_iter().map(|mut span| {
-                span.raw_before += before;
-                span
-            }));
+            result
+                .pointer_spans
+                .extend(child_result.pointer_spans.into_iter().map(|mut span| {
+                    span.raw_before += before;
+                    span
+                }));
             result.elements.extend(child_result.elements);
             if child_target.is_some() {
                 target = child_target;
@@ -1892,10 +2044,12 @@ impl WidgetTree {
                 effective_opacity(kind).is_some_and(incular_rendering::opacity_is_transparent)
             }
             RenderKind::FittedBox { .. } => !self.fitted_content_is_visible(id),
-            RenderKind::Transform { .. } => flow_child_hidden(kind) || self.hides_transform_paint(id),
-            RenderKind::Affine { .. }
-            | RenderKind::Scale { .. }
-            | RenderKind::Rotation { .. } => self.hides_transform_paint(id),
+            RenderKind::Transform { .. } => {
+                flow_child_hidden(kind) || self.hides_transform_paint(id)
+            }
+            RenderKind::Affine { .. } | RenderKind::Scale { .. } | RenderKind::Rotation { .. } => {
+                self.hides_transform_paint(id)
+            }
             _ => false,
         }
     }
@@ -1903,7 +2057,9 @@ impl WidgetTree {
     pub(super) fn resume_geometry_paint(&mut self, id: RenderObjectId, kind: &RenderKind) {
         if !matches!(
             kind,
-            RenderKind::Transform { .. } | RenderKind::Affine { .. } | RenderKind::Scale { .. }
+            RenderKind::Transform { .. }
+                | RenderKind::Affine { .. }
+                | RenderKind::Scale { .. }
                 | RenderKind::Rotation { .. }
         ) {
             // FittedBox geometry changes go through layout, which already
@@ -1936,7 +2092,11 @@ impl WidgetTree {
 
     pub(super) fn update_render_opacity(&mut self, id: RenderObjectId, alpha: f32) -> bool {
         let alpha = incular_rendering::flutter_layer_opacity(alpha);
-        let layer = self.render_live(id, "opacity render remains live").object.layers.opacity();
+        let layer = self
+            .render_live(id, "opacity render remains live")
+            .object
+            .layers
+            .opacity();
         match (layer, alpha == 0.) {
             (None, true) => return false,
             (Some(layer), false) => return self.compositor.update_opacity(layer, alpha),
@@ -1944,8 +2104,12 @@ impl WidgetTree {
         }
         let next = (alpha != 0.).then(|| self.compositor.create_opacity(alpha));
         self.render_live_mut(id, "opacity render remains live")
-            .object.layers.set_opacity_layer(next);
-        let element = self.element_for_render(id).expect("opacity has a live element");
+            .object
+            .layers
+            .set_opacity_layer(next);
+        let element = self
+            .element_for_render(id)
+            .expect("opacity has a live element");
         self.sync_render_children(element);
         if let Some(retired) = layer {
             // Detach its children, not their retained pictures. The next
@@ -1962,7 +2126,10 @@ impl WidgetTree {
             }
             #[cfg(debug_assertions)]
             {
-                let widget = self.element_live(element, "opacity remains live").widget.clone();
+                let widget = self
+                    .element_live(element, "opacity remains live")
+                    .widget
+                    .clone();
                 self.register_layer_debug_creator(element, &widget);
             }
         }
@@ -1981,12 +2148,20 @@ impl WidgetTree {
         }
         // A finite singular ImageFilter.matrix has no raster output, but
         // Flutter still records its untransformed child in the filter layer.
-        !self.renders.get(id.0)
+        !self
+            .renders
+            .get(id.0)
             .and_then(|node| node.object.layers.content())
             .and_then(|layer| self.compositor.layer(layer))
-            .is_some_and(|(kind, _)| matches!(
-                kind, incular_rendering::LayerKind::Transform { sampling: Some(_), .. }
-            ))
+            .is_some_and(|(kind, _)| {
+                matches!(
+                    kind,
+                    incular_rendering::LayerKind::Transform {
+                        sampling: Some(_),
+                        ..
+                    }
+                )
+            })
     }
 
     /// Whether a render object paints the given direct child at its
@@ -1996,7 +2171,10 @@ impl WidgetTree {
     pub fn paints_child(&self, parent: RenderObjectId, child: RenderObjectId) -> bool {
         self.renders.get(parent.0).is_some_and(|node| {
             let visible = match node.object.kind() {
-                RenderKind::Opacity { controller: Some(controller), .. } => controller.opacity() > 0.,
+                RenderKind::Opacity {
+                    controller: Some(controller),
+                    ..
+                } => controller.opacity() > 0.,
                 kind => !self.hides_render_paint(parent, kind),
             };
             node.participates_in_paint()
@@ -2023,10 +2201,12 @@ impl WidgetTree {
         let _node_guard = self.guard_render(FramePhase::Paint, id, constraints);
         self.diagnostics.paint_visits += 1;
         let node = self.render_live(id, "retained render must remain live");
-        if self.parks_hidden_child_paint(id, node.object.kind()) || node.sliver_scope_hides_paint() {
+        if self.parks_hidden_child_paint(id, node.object.kind()) || node.sliver_scope_hides_paint()
+        {
             // Keep the branch's dirty flags for reveal, but do not
             // leave visible ancestor boundaries waiting on it.
-            self.render_live_mut(id, "hidden render must remain live").subtree_needs_paint = false;
+            self.render_live_mut(id, "hidden render must remain live")
+                .subtree_needs_paint = false;
             return;
         }
         let needs_snapshot = matches!(node.object.kind(), RenderKind::RepaintBoundary)
@@ -2065,10 +2245,8 @@ impl WidgetTree {
         // Invoke child painters in the same back-to-front order that the
         // compositor uses for their layers. Only mixed sliver viewports
         // whose children need reordering allocate a slot list.
-        let slots = self.viewport_paint_slots(
-            id,
-            self.render_live(id, "retained render must remain live"),
-        );
+        let slots =
+            self.viewport_paint_slots(id, self.render_live(id, "retained render must remain live"));
         for index in 0.. {
             let slot = match &slots {
                 Some(slots) => match slots.get(index) {
@@ -2119,12 +2297,16 @@ impl WidgetTree {
         else {
             return;
         };
-        let RenderKind::Text { selection_color, text, .. } =
-            self.render_live(id, "selected paragraph").object.kind()
+        let RenderKind::Text {
+            selection_color,
+            text,
+            ..
+        } = self.render_live(id, "selected paragraph").object.kind()
         else {
             return;
         };
-        for rect in self.paragraph_fragment_ranges(id, text.len())
+        for rect in self
+            .paragraph_fragment_ranges(id, text.len())
             .filter_map(|fragment| super::text::intersect_paragraph_selection(fragment, selection))
             .flat_map(|range| selection_rects(layout, range, 0., 0., 0.))
         {
@@ -2148,18 +2330,24 @@ impl WidgetTree {
         let kind = node.object.shared_kind();
         let size = node.size;
         let layer = node.object.layers.picture.expect("editor picture layer");
-        let Some((LayerKind::Picture { display_list, .. }, _)) = self.compositor.layer(layer) else {
+        let Some((LayerKind::Picture { display_list, .. }, _)) = self.compositor.layer(layer)
+        else {
             self.repaint_pictures(id);
             return;
         };
         let source = display_list.clone();
-        let RenderKind::TextField(field) = &*kind else { unreachable!() };
+        let RenderKind::TextField(field) = &*kind else {
+            unreachable!()
+        };
         let Some(painters) = &field.painters else {
             self.repaint_pictures(id);
             return;
         };
         let state = self.text_field_state_live_mut(id);
-        let mut recording = state.editable_paint.take().expect("recorded editor painter passes");
+        let mut recording = state
+            .editable_paint
+            .take()
+            .expect("recorded editor painter passes");
         let generation = recording.isolated_clip.map(|_| {
             state.clip_picture_generation = state.clip_picture_generation.wrapping_add(1);
             state.clip_picture_generation
@@ -2171,7 +2359,10 @@ impl WidgetTree {
                 let mut command = source.commands()[i].clone();
                 if recording.isolated_clip == Some(i)
                     && let Some(generation) = generation
-                    && let PaintCommand::PushClipRRect { isolation: Some(ref mut clip), .. } = command
+                    && let PaintCommand::PushClipRRect {
+                        isolation: Some(ref mut clip),
+                        ..
+                    } = command
                 {
                     clip.generation = generation;
                 }
@@ -2181,7 +2372,8 @@ impl WidgetTree {
         let old = recording.slots.clone();
         copy(&mut picture, 0..old[0].start);
         for (slot, delegate) in [painters.background.as_ref(), painters.foreground.as_ref()]
-            .into_iter().enumerate()
+            .into_iter()
+            .enumerate()
         {
             let start = picture.commands().len();
             if recording.pending & (1 << slot) == 0 {
@@ -2190,13 +2382,18 @@ impl WidgetTree {
                 delegate.record(recording.context, &mut picture);
             }
             recording.slots[slot] = start..picture.commands().len();
-            let next = if slot == 0 { old[1].start } else { source.commands().len() };
+            let next = if slot == 0 {
+                old[1].start
+            } else {
+                source.commands().len()
+            };
             copy(&mut picture, old[slot].end..next);
         }
         recording.pending = 0;
         self.text_field_state_live_mut(id).editable_paint = Some(recording);
         let bounds = painted_bounds(picture.commands(), size);
-        self.compositor.update_picture_if_changed(layer, &picture, bounds);
+        self.compositor
+            .update_picture_if_changed(layer, &picture, bounds);
         self.paint_scratch = picture;
     }
 
@@ -2237,9 +2434,11 @@ impl WidgetTree {
             .renders
             .get_mut(id.0)
             .expect("editable remains live during painting");
-        if node.object.layers.update_editable_handle_leaders(
-            &mut self.compositor, links, positions,
-        ) {
+        if node
+            .object
+            .layers
+            .update_editable_handle_leaders(&mut self.compositor, links, positions)
+        {
             self.sync_render_children(element);
         }
     }
@@ -2253,7 +2452,14 @@ impl WidgetTree {
             return;
         };
         let bindings = state.paragraph_handle_bindings().cloned();
-        if bindings.is_none() && node.object.layers.paragraph_handle_layer_ids().next().is_none() {
+        if bindings.is_none()
+            && node
+                .object
+                .layers
+                .paragraph_handle_layer_ids()
+                .next()
+                .is_none()
+        {
             return;
         }
         let Some(element) = self.element_for_render(id) else {
@@ -2263,16 +2469,22 @@ impl WidgetTree {
             self.paragraph_handle_owner(element).as_ref() != Some(&bindings.owner)
         });
         let selections = self.retained_paragraph_selections(element);
-        let logical_edges = self.selection_area_ancestor(element)
+        let logical_edges = self
+            .selection_area_ancestor(element)
             .and_then(|area| self.static_selections.get(&area).copied());
         let mut endpoints = Vec::new();
-        for binding in bindings.as_deref().filter(|_| !retired)
-            .into_iter().flat_map(|bindings| &bindings.ranges)
+        for binding in bindings
+            .as_deref()
+            .filter(|_| !retired)
+            .into_iter()
+            .flat_map(|bindings| &bindings.ranges)
         {
             let range = binding.range;
             let Some(selection) = selections.iter().find_map(|selection| {
                 if selection.is_collapsed() {
-                    (range.start..=range.end).contains(&selection.extent).then_some(*selection)
+                    (range.start..=range.end)
+                        .contains(&selection.extent)
+                        .then_some(*selection)
                 } else {
                     let intersection = super::text::intersect_paragraph_selection(
                         range,
@@ -2292,26 +2504,44 @@ impl WidgetTree {
             } else {
                 [TextAffinity::Upstream, TextAffinity::Downstream]
             };
-            for (index, (link, byte)) in binding.links.iter()
-                .zip([selection.base, selection.extent]).enumerate()
+            for (index, (link, byte)) in binding
+                .links
+                .iter()
+                .zip([selection.base, selection.extent])
+                .enumerate()
             {
-                let Some(link) = link else { continue; };
+                let Some(link) = link else {
+                    continue;
+                };
                 let affinity = logical_edges
                     .and_then(|edges| {
-                        let point = if index == 0 || selection.is_collapsed() { edges.anchor } else { edges.extent };
+                        let point = if index == 0 || selection.is_collapsed() {
+                            edges.anchor
+                        } else {
+                            edges.extent
+                        };
                         (point.element == element && point.byte == byte).then_some(point.affinity)
                     })
                     .unwrap_or(fallbacks[if selection.is_collapsed() { 0 } else { index }]);
-                if let Some((point, height)) = self.paragraph_caret_metrics(element, byte, affinity, 0.) {
+                if let Some((point, height)) =
+                    self.paragraph_caret_metrics(element, byte, affinity, 0.)
+                {
                     endpoints.push((link.clone(), point + Offset::new(0., height)));
                 }
             }
         }
-        let node = self.renders.get_mut(id.0).expect("paragraph remains live during painting");
+        let node = self
+            .renders
+            .get_mut(id.0)
+            .expect("paragraph remains live during painting");
         if retired && let RenderFeatureState::Text(state) = &mut node.object.feature {
             state.set_paragraph_handle_bindings(None);
         }
-        if node.object.layers.update_paragraph_handle_leaders(&mut self.compositor, endpoints) {
+        if node
+            .object
+            .layers
+            .update_paragraph_handle_leaders(&mut self.compositor, endpoints)
+        {
             self.sync_render_children(element);
         }
     }
@@ -2329,12 +2559,14 @@ impl WidgetTree {
         picture.clear();
         #[cfg(debug_assertions)]
         let debug_image_flip = match kind.as_ref() {
-            RenderKind::Image { image: Some(image), debug_image_label, .. }
-                if self.report_image_paint(image, size, debug_image_label.as_ref()) =>
-            {
-                Some(CoreTransform::translation(Offset::new(0., size.height))
-                    .then(CoreTransform::scale_non_uniform(1., -1.)))
-            }
+            RenderKind::Image {
+                image: Some(image),
+                debug_image_label,
+                ..
+            } if self.report_image_paint(image, size, debug_image_label.as_ref()) => Some(
+                CoreTransform::translation(Offset::new(0., size.height))
+                    .then(CoreTransform::scale_non_uniform(1., -1.)),
+            ),
             _ => None,
         };
         #[cfg(debug_assertions)]
@@ -2361,7 +2593,8 @@ impl WidgetTree {
             #[cfg(debug_assertions)]
             let bounds = if let Some(transform) = debug_image_flip {
                 let commands = picture.commands();
-                transform.transform_rect_bbox(image_picture_bounds(&commands[1..commands.len() - 1]))
+                transform
+                    .transform_rect_bbox(image_picture_bounds(&commands[1..commands.len() - 1]))
             } else {
                 image_picture_bounds(picture.commands())
             };
@@ -2385,11 +2618,16 @@ impl WidgetTree {
         }
         #[cfg(debug_assertions)]
         if matches!(&*kind, RenderKind::Image { .. }) {
-            let node = self.renders.get_mut(id.0).expect("image remains live while painting");
-            if node.object.layers.update_debug_image_filter(
-                &mut self.compositor,
-                debug_image_flip.is_some(),
-            ) && let Some(element) = self.element_for_render(id) {
+            let node = self
+                .renders
+                .get_mut(id.0)
+                .expect("image remains live while painting");
+            if node
+                .object
+                .layers
+                .update_debug_image_filter(&mut self.compositor, debug_image_flip.is_some())
+                && let Some(element) = self.element_for_render(id)
+            {
                 self.sync_render_children(element);
             }
         }
@@ -2406,7 +2644,8 @@ impl WidgetTree {
             if picture.commands().len() == 2 {
                 picture.clear();
             }
-            self.compositor.update_picture_if_changed(layer, &picture, bounds);
+            self.compositor
+                .update_picture_if_changed(layer, &picture, bounds);
         }
         if let Some(layer) = foreground_layer {
             picture.clear();
@@ -2481,7 +2720,10 @@ impl WidgetTree {
             let debug_size = self.debug_paint_size && size.width > 1. && size.height > 1.;
             let debug_baselines = self.debug_paint_baselines
                 && size.width > 0.
-                && self.render_live(id, "debug baseline render remains live").baseline.is_some();
+                && self
+                    .render_live(id, "debug baseline render remains live")
+                    .baseline
+                    .is_some();
             if overflow
                 || focus_color.is_some()
                 || existing
@@ -2492,14 +2734,16 @@ impl WidgetTree {
                 || debug_baselines
             {
                 picture.clear();
-                let clip_label = clip_outline.map(|outline| self.paint_debug_clip_shape(outline, &mut picture));
+                let clip_label =
+                    clip_outline.map(|outline| self.paint_debug_clip_shape(outline, &mut picture));
                 if debug_size || debug_padding.is_some() {
                     Self::paint_debug_box_outline(bounds, &mut picture);
                 }
                 if let Some(padding) = debug_padding {
                     self.paint_debug_padding_box(id, bounds, padding, &mut picture);
                 }
-                if debug_sliver_padding && let RenderKind::SliverViewport { config } = kind.as_ref() {
+                if debug_sliver_padding && let RenderKind::SliverViewport { config } = kind.as_ref()
+                {
                     let mut canvas = incular_rendering::Canvas::default();
                     config.delegate.visit_debug_padding(&mut |outer, inner| {
                         incular_rendering::debug_paint_padding(&mut canvas, outer, inner);
@@ -2534,7 +2778,10 @@ impl WidgetTree {
                         Size::new(right - left, bottom - top),
                     );
                 }
-                let node = self.renders.get_mut(id.0).expect("render remains live while painting");
+                let node = self
+                    .renders
+                    .get_mut(id.0)
+                    .expect("render remains live while painting");
                 let resync = node.object.layers.update_debug_foreground_picture(
                     &mut self.compositor,
                     &picture,
@@ -2963,13 +3210,17 @@ impl WidgetTree {
             .and_then(|element| self.elements.get(element.0));
         let kind = mounted.map(|element| element.widget.kind());
         if stale_navigation_fence(kind) {
-            return half_open_hit(node.size, point - self.hit_origin(id, node, origin)).then_some(id);
+            return half_open_hit(node.size, point - self.hit_origin(id, node, origin))
+                .then_some(id);
         }
         match kind {
             Some(WidgetKind::IgnorePointer { ignoring: true, .. }) => return None,
-            Some(WidgetKind::AbsorbPointer {
-                absorbing: true, ..
-            } | WidgetKind::SemanticsDebugger { .. }) => {
+            Some(
+                WidgetKind::AbsorbPointer {
+                    absorbing: true, ..
+                }
+                | WidgetKind::SemanticsDebugger { .. },
+            ) => {
                 return half_open_hit(node.size, point - self.hit_origin(id, node, origin))
                     .then_some(id);
             }
@@ -3020,13 +3271,14 @@ impl WidgetTree {
         };
         let hit_children = self.hit_children(id, node);
         for child in hit_children.iter().rev() {
-            let Some(child_point) = wheel_child_hit_point(node.wheel_state(), *child, point, child_origin) else {
+            let Some(child_point) =
+                wheel_child_hit_point(node.wheel_state(), *child, point, child_origin)
+            else {
                 continue;
             };
             if self.popup_is_grafted_in(*child, id) {
-                let (result, target) = self.collect_pointer_hit_render(
-                    *child, child_point, child_origin, true, true,
-                );
+                let (result, target) =
+                    self.collect_pointer_hit_render(*child, child_point, child_origin, true, true);
                 if result.content_hit && target.is_some() {
                     return target;
                 }
@@ -3071,7 +3323,9 @@ impl WidgetTree {
             && matches!(node.object.kind(), RenderKind::LayoutBuilder)
             && self.element_for_render(id).is_some_and(|element| {
                 matches!(
-                    self.elements.get(element.0).map(|entry| entry.widget.kind()),
+                    self.elements
+                        .get(element.0)
+                        .map(|entry| entry.widget.kind()),
                     Some(WidgetKind::LayoutBuilder {
                         constraint_dependent: false,
                         environment: None,
@@ -3105,12 +3359,14 @@ impl WidgetTree {
         let local = if hit_test_transforms_children(kind) {
             if let Some(matrix) = kind.projective_content(node.size) {
                 let position = matrix.unproject_xy_plane(incular_core::Point64::new(
-                    f64::from(local.x), f64::from(local.y),
+                    f64::from(local.x),
+                    f64::from(local.y),
                 ))?;
                 let values = matrix.columns();
                 let w = values[3] * position.x + values[7] * position.y + values[15];
                 let local = Offset::new(position.x as f32, position.y as f32);
-                return (w > 0. && local.x.is_finite() && local.y.is_finite()).then_some((local, false));
+                return (w > 0. && local.x.is_finite() && local.y.is_finite())
+                    .then_some((local, false));
             }
             let transform = self.child_content_transform(id);
             let unprojected = transform.inverse_transform_point(local)?;
@@ -3171,17 +3427,33 @@ impl WidgetTree {
             if self.misses_outside_bounds(id, node, point, origin)
                 || flow_child_hidden(kind)
                 || matches!(kind, RenderKind::Follower { .. }) && !self.follower_content_visible(id)
-                || matches!(kind, RenderKind::Visibility { visible: false, interactive: false, .. })
+                || matches!(
+                    kind,
+                    RenderKind::Visibility {
+                        visible: false,
+                        interactive: false,
+                        ..
+                    }
+                )
             {
                 return None;
             }
-            let widget = self.element_for_render(id)
+            let widget = self
+                .element_for_render(id)
                 .and_then(|element| self.elements.get(element.0))
                 .map(|element| element.widget.kind());
-            if stale_navigation_fence(widget) || matches!(widget, Some(
-                WidgetKind::IgnorePointer { ignoring: true, .. }
-                | WidgetKind::AbsorbPointer { absorbing: true, .. }
-            )) {
+            if stale_navigation_fence(widget)
+                || matches!(
+                    widget,
+                    Some(
+                        WidgetKind::IgnorePointer { ignoring: true, .. }
+                            | WidgetKind::AbsorbPointer {
+                                absorbing: true,
+                                ..
+                            }
+                    )
+                )
+            {
                 return None;
             }
             let Some(&next) = path.last() else {
@@ -3199,7 +3471,9 @@ impl WidgetTree {
                 let current = self.hit_origin(id, node, origin);
                 origin = match kind {
                     RenderKind::TextField(field) => {
-                        current + super::text::editable_inline_origin(node, field).unwrap_or(Offset::ZERO)
+                        current
+                            + super::text::editable_inline_origin(node, field)
+                                .unwrap_or(Offset::ZERO)
                     }
                     _ => hit_child_origin(kind, current),
                 };
@@ -3247,13 +3521,17 @@ impl WidgetTree {
             } else {
                 CoreTransform::translation(hit_child_origin(node.object.kind(), origin))
             };
-            if let Some(projection) = node.object.kind().projective_content(node.size)
+            if let Some(projection) = node
+                .object
+                .kind()
+                .projective_content(node.size)
                 .filter(|_| hit_test_transforms_children(node.object.kind()))
             {
                 if !allow_projective {
                     return None;
                 }
-                let projection = incular_gestures::RawPointerEvent::remove_perspective_transform(projection);
+                let projection =
+                    incular_gestures::RawPointerEvent::remove_perspective_transform(projection);
                 projective = Some(
                     Matrix4::translation(f64::from(origin.x), f64::from(origin.y), 0.)
                         .multiply(projection)
@@ -3264,9 +3542,10 @@ impl WidgetTree {
                     .wheel_state()
                     .and_then(|wheel| wheel.projected_rows.iter().find(|row| row.render == child))
             {
-                let row_projection = incular_gestures::RawPointerEvent::remove_perspective_transform(
-                    Matrix4::from_columns(row.flat_to_paint.values.map(f64::from)),
-                );
+                let row_projection =
+                    incular_gestures::RawPointerEvent::remove_perspective_transform(
+                        Matrix4::from_columns(row.flat_to_paint.values.map(f64::from)),
+                    );
                 projective = Some(
                     Matrix4::from_affine(to_parent)
                         .multiply(row_projection)
@@ -3303,8 +3582,10 @@ impl WidgetTree {
     /// Position of `node` in its parent's hit-test space, including the
     /// translations that place translated and persistent-header content.
     fn hit_origin(&self, id: RenderObjectId, node: &RenderNode, origin: Offset) -> Offset {
-        let placed = self.precise_sliver_placement(id, node)
-            .map_or_else(|| origin + node.offset, |placement| placement.transform_point(origin));
+        let placed = self.precise_sliver_placement(id, node).map_or_else(
+            || origin + node.offset,
+            |placement| placement.transform_point(origin),
+        );
         match node.object.kind() {
             RenderKind::Translate { controller } => placed + controller.offset(),
             RenderKind::PersistentHeader {
@@ -3313,7 +3594,8 @@ impl WidgetTree {
                 reverse,
                 pinned,
             } => {
-                placed + self.persistent_header_translation(id, controller, *axis, *reverse, *pinned)
+                placed
+                    + self.persistent_header_translation(id, controller, *axis, *reverse, *pinned)
             }
             _ => placed,
         }
@@ -3349,9 +3631,12 @@ impl WidgetTree {
             RenderKind::SliverViewport { config } => &config.controller,
             RenderKind::ListWheelScrollView { config } => config.scroll_interaction().0,
             RenderKind::TwoDimensionalScrollView { config } => {
-                return config.scroll_interactions().iter().any(|(controller, _, _, _)| {
-                    self.scroll_position_ignores_child_pointers(id, controller)
-                });
+                return config
+                    .scroll_interactions()
+                    .iter()
+                    .any(|(controller, _, _, _)| {
+                        self.scroll_position_ignores_child_pointers(id, controller)
+                    });
             }
             _ => return false,
         };
@@ -3370,13 +3655,15 @@ impl WidgetTree {
                     && driver.controller == *controller
                     && driver.activity.is_current()
                     && driver.expected_revision == controller.revision()
-            })) && self
-            .element_for_render(id)
-            .is_some_and(|element| self.viewport_lease_live(element, controller))
+            }))
+            && self
+                .element_for_render(id)
+                .is_some_and(|element| self.viewport_lease_live(element, controller))
     }
 
     fn popup_is_grafted_in(&self, popup: RenderObjectId, parent: RenderObjectId) -> bool {
-        self.rendered_overlay_spaces.get(&popup)
+        self.rendered_overlay_spaces
+            .get(&popup)
             .and_then(|space| space.graft)
             .is_some_and(|graft| graft.stack == parent)
     }
@@ -3398,17 +3685,23 @@ impl WidgetTree {
             let mut combined = Vec::with_capacity(visible.len() + popups.len());
             for &entry in visible {
                 combined.push(entry);
-                combined.extend(popups.iter().filter_map(|&(owner, popup)| {
-                    (owner == entry).then_some(popup)
-                }));
+                combined.extend(
+                    popups
+                        .iter()
+                        .filter_map(|&(owner, popup)| (owner == entry).then_some(popup)),
+                );
             }
             return std::borrow::Cow::Owned(combined);
         }
         if matches!(node.object.kind(), RenderKind::Stack { .. })
             && let Some(popup) = self.independent_overlay_popup_child(id)
         {
-            return visible_paint_children(node).iter()
-                .copied().filter(|&child| child != popup).collect::<Vec<_>>().into();
+            return visible_paint_children(node)
+                .iter()
+                .copied()
+                .filter(|&child| child != popup)
+                .collect::<Vec<_>>()
+                .into();
         }
         if let Some(slots) = self.viewport_paint_slots(id, node) {
             slots
@@ -3560,8 +3853,13 @@ fn wheel_child_hit_point(
     let Some(wheel) = wheel else {
         return Some(point);
     };
-    let row = wheel.projected_rows.iter().find(|row| row.render == child)?;
-    let flat = row.flat_to_paint.inverse_transform_point(point - viewport_origin)?;
+    let row = wheel
+        .projected_rows
+        .iter()
+        .find(|row| row.render == child)?;
+    let flat = row
+        .flat_to_paint
+        .inverse_transform_point(point - viewport_origin)?;
     Some(viewport_origin + flat)
 }
 
@@ -3681,18 +3979,24 @@ fn flow_child_hidden(kind: &RenderKind) -> bool {
 pub(crate) fn image_picture_bounds(commands: &[PaintCommand]) -> Rect {
     let zero = Rect::from_origin_size(Offset::ZERO, Size::ZERO);
     let (images, clip) = match commands {
-        [PaintCommand::PushClip { rect }, images @ .., PaintCommand::PopClip] => (images, Some(*rect)),
-        [PaintCommand::PushClipRRect { rrect, .. }, images @ .., PaintCommand::PopClip]
-            if rrect.radii == incular_rendering::CornerRadii::ZERO =>
-        {
-            (images, Some(rrect.rect))
-        }
+        [
+            PaintCommand::PushClip { rect },
+            images @ ..,
+            PaintCommand::PopClip,
+        ] => (images, Some(*rect)),
+        [
+            PaintCommand::PushClipRRect { rrect, .. },
+            images @ ..,
+            PaintCommand::PopClip,
+        ] if rrect.radii == incular_rendering::CornerRadii::ZERO => (images, Some(rrect.rect)),
         _ => (commands, None),
     };
     let (images, transform) = match images {
-        [PaintCommand::PushTransform { transform }, images @ .., PaintCommand::PopTransform] => {
-            (images, Some(*transform))
-        }
+        [
+            PaintCommand::PushTransform { transform },
+            images @ ..,
+            PaintCommand::PopTransform,
+        ] => (images, Some(*transform)),
         _ => (images, None),
     };
     images
@@ -3715,7 +4019,10 @@ pub(crate) fn image_picture_bounds(commands: &[PaintCommand]) -> Rect {
             let top = a.origin.y.min(b.origin.y);
             let right = (a.origin.x + a.size.width).max(b.origin.x + b.size.width);
             let bottom = (a.origin.y + a.size.height).max(b.origin.y + b.size.height);
-            Rect::from_origin_size(Offset::new(left, top), Size::new(right - left, bottom - top))
+            Rect::from_origin_size(
+                Offset::new(left, top),
+                Size::new(right - left, bottom - top),
+            )
         })
         .unwrap_or(zero)
 }

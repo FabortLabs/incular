@@ -19,8 +19,9 @@ use incular_core::{
 use crate::animation_transitions::AnimationListenerState;
 use crate::tree::{FrameDelegate, FrameGeometry, FrameTick, RetainedState};
 use crate::{
-    AnimationController, AnimationStatus, BuildContext, Builder, ConstrainedBox, Curve, CurvedAnimation, DoubleAnimation, IgnorePointer, Offstage, Opacity,
-    MediaQuery, MediaQueryData, Positioned, SizedBox, Stack, TickerMode, Widget,
+    AnimationController, AnimationStatus, BuildContext, Builder, ConstrainedBox, Curve,
+    CurvedAnimation, DoubleAnimation, IgnorePointer, MediaQuery, MediaQueryData, Offstage, Opacity,
+    Positioned, SizedBox, Stack, TickerMode, Widget,
 };
 
 /// A hero's identity: heroes with the same tag in the routes of a
@@ -322,7 +323,9 @@ impl From<HeroMode> for Widget {
             // Flutter stops traversal at the first disabled HeroMode. A
             // descendant cannot opt back in beneath that disabled subtree.
             let enabled = value.enabled
-                && context.depend_on::<HeroModeScope>().is_none_or(|mode| mode.0);
+                && context
+                    .depend_on::<HeroModeScope>()
+                    .is_none_or(|mode| mode.0);
             let scope = HERO_MODES.with(|modes| modes[usize::from(enabled)].clone());
             Widget::shared_environment_scope(scope, value.child.clone())
         })
@@ -487,9 +490,11 @@ impl From<Hero> for Widget {
                 let entry = &state.0;
                 *entry.config.borrow_mut() = value.clone();
                 *entry.media.borrow_mut() = context.depend_on_shared::<MediaQueryData>();
-                entry
-                    .enabled
-                    .set(context.depend_on::<HeroModeScope>().is_none_or(|mode| mode.0));
+                entry.enabled.set(
+                    context
+                        .depend_on::<HeroModeScope>()
+                        .is_none_or(|mode| mode.0),
+                );
                 let mut registrations = entry.routes.borrow_mut();
                 registrations.clear();
                 let mut scope = context.depend_on_shared::<RouteHeroesScope>();
@@ -581,7 +586,8 @@ impl RouteHeroesInner {
     }
 
     fn heroes(self: &Rc<Self>) -> HashMap<HeroTag, Rc<HeroEntry>> {
-        self.collect_heroes(false, false).expect("only flight collection reports duplicates")
+        self.collect_heroes(false, false)
+            .expect("only flight collection reports duplicates")
     }
 
     /// `Hero._allHeroesFor`: validate each enabled tag at flight collection
@@ -610,7 +616,6 @@ impl RouteHeroesInner {
         }
         Ok(by_tag)
     }
-
 }
 
 fn duplicated_hero_tag(tag: &HeroTag) -> FlutterError {
@@ -770,12 +775,17 @@ impl ShuttleMedia {
     fn from_endpoints(from: &HeroEntry, to: &HeroEntry) -> Option<Self> {
         let departing_padding = from.media.borrow().as_ref()?.safe_insets;
         let arrival = to.media.borrow().clone()?;
-        Some(Self { departing_padding, arrival })
+        Some(Self {
+            departing_padding,
+            arrival,
+        })
     }
 
     fn wrap(&self, progress: f32, child: Widget) -> Widget {
         let mut data = self.arrival.as_ref().clone();
-        data.safe_insets = self.departing_padding.lerp(&self.arrival.safe_insets, progress);
+        data.safe_insets = self
+            .departing_padding
+            .lerp(&self.arrival.safe_insets, progress);
         MediaQuery::new(data, child).into()
     }
 }
@@ -871,7 +881,6 @@ impl Manifest {
             ),
         }
     }
-
 }
 
 /// `_HeroFlight`.
@@ -1007,7 +1016,10 @@ impl Flight {
         {
             None
         } else {
-            self.manifest.to_hero.location(&self.manifest.to_route.0).map(|rect| rect.origin)
+            self.manifest
+                .to_hero
+                .location(&self.manifest.to_route.0)
+                .map(|rect| rect.origin)
         };
         match origin {
             Some(origin) => {
@@ -1037,11 +1049,14 @@ impl Flight {
     }
 
     fn is_animating(&self) -> bool {
-        self.manifest.gesture.as_ref().is_some_and(|active| active.get())
+        self.manifest
+            .gesture
+            .as_ref()
+            .is_some_and(|active| active.get())
             || matches!(
-            self.manifest.animation.status(),
-            AnimationStatus::Forward | AnimationStatus::Reverse
-        )
+                self.manifest.animation.status(),
+                AnimationStatus::Forward | AnimationStatus::Reverse
+            )
     }
 
     /// `_performAnimationUpdate` at a stop. A pop drives the flight through
@@ -1106,7 +1121,6 @@ impl Default for HeroFlights {
             revision: RefCell::new(Rc::new(Cell::new(0))),
         }))
     }
-
 }
 
 impl HeroFlights {
@@ -1138,7 +1152,8 @@ impl HeroFlights {
         } else {
             self.set_driver(animation.clone());
             self.invalidate_overlay();
-            let preparation = (direction == Some(HeroFlightDirection::Push) && animation.value() == 0.)
+            let preparation = (direction == Some(HeroFlightDirection::Push)
+                && animation.value() == 0.)
                 .then(|| pending.to.prepare_flight());
             let flights = Rc::downgrade(&self.0);
             // A controller may call its listeners several times in a
@@ -1189,7 +1204,9 @@ impl HeroFlights {
         } else {
             let flights = Rc::downgrade(&self.0);
             add_post_frame_callback(move |_| {
-                if gesture.get() && let Some(flights) = flights.upgrade() {
+                if gesture.get()
+                    && let Some(flights) = flights.upgrade()
+                {
                     let flights = Self(flights);
                     flights.start(&pending);
                     flights.invalidate_overlay();
@@ -1254,8 +1271,13 @@ impl HeroFlights {
             .from
             .0
             .collect_heroes(true, user_gesture)
-            .and_then(|from| pending.to.0.collect_heroes(true, user_gesture).map(|to| (from, to)))
-        {
+            .and_then(|from| {
+                pending
+                    .to
+                    .0
+                    .collect_heroes(true, user_gesture)
+                    .map(|to| (from, to))
+            }) {
             Ok(heroes) => heroes,
             Err(error) => {
                 FlutterError::report_error(

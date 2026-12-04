@@ -212,7 +212,12 @@ pub(super) fn with_region_accessories(
         },
         move |state, _| {
             let position = |portal| {
-                Positioned::new(portal).left(0.).top(0.).width(0.).height(0.).into()
+                Positioned::new(portal)
+                    .left(0.)
+                    .top(0.)
+                    .width(0.)
+                    .height(0.)
+                    .into()
             };
             Stack::new([
                 child(state.menu.clone(), state.handles.clone()),
@@ -222,7 +227,11 @@ pub(super) fn with_region_accessories(
                     collapsed,
                     &magnifier,
                 )),
-                position(editable_toolbar_portal(&state.menu, Some(&menu_builder), None)),
+                position(editable_toolbar_portal(
+                    &state.menu,
+                    Some(&menu_builder),
+                    None,
+                )),
             ])
             .fit(StackFit::Passthrough)
             .clip_behavior(incular_config::Clip::None)

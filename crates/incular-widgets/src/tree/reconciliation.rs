@@ -30,8 +30,13 @@ pub(super) fn editable_overlay_child_layer(
 }
 
 fn uses_primary_scope(kind: &RenderKind) -> bool {
-    matches!(kind, RenderKind::Scroll { uses_primary_scope: true, .. })
-        || matches!(kind, RenderKind::SliverViewport { config } if config.uses_primary_scope)
+    matches!(
+        kind,
+        RenderKind::Scroll {
+            uses_primary_scope: true,
+            ..
+        }
+    ) || matches!(kind, RenderKind::SliverViewport { config } if config.uses_primary_scope)
         || matches!(kind, RenderKind::TwoDimensionalScrollView { config } if config.uses_primary_scope)
 }
 
@@ -88,13 +93,17 @@ fn keyboard_dismiss_sources(
 ) -> Option<(&ScrollController, Option<&ScrollController>)> {
     use crate::ScrollViewKeyboardDismissBehavior::OnDrag;
     match kind {
-        RenderKind::Scroll { controller, behavior, .. } if behavior.keyboard_dismiss == OnDrag => {
-            Some((controller, None))
-        }
+        RenderKind::Scroll {
+            controller,
+            behavior,
+            ..
+        } if behavior.keyboard_dismiss == OnDrag => Some((controller, None)),
         RenderKind::SliverViewport { config } if config.behavior.keyboard_dismiss == OnDrag => {
             Some((&config.controller, None))
         }
-        RenderKind::TwoDimensionalScrollView { config } if config.keyboard_dismiss == Some(OnDrag) => {
+        RenderKind::TwoDimensionalScrollView { config }
+            if config.keyboard_dismiss == Some(OnDrag) =>
+        {
             let [(x, ..), (y, ..)] = config.scroll_interactions();
             Some((x, Some(y)))
         }
@@ -183,13 +192,14 @@ fn element_environment(
                                     .downcast_ref::<crate::scrolling::ScopedScrollableBehavior>()
                                     == Some(behavior)
                             })
-                        || previous.value.downcast_ref::<crate::IconTheme>().is_some_and(
-                            |theme| {
+                        || previous
+                            .value
+                            .downcast_ref::<crate::IconTheme>()
+                            .is_some_and(|theme| {
                                 next.value
                                     .downcast_ref::<crate::IconTheme>()
                                     .is_some_and(|next| next.data() == theme.data())
-                            },
-                        )
+                            })
                         || previous
                             .value
                             .downcast_ref::<crate::environment::DefaultTextParagraph>()
@@ -242,9 +252,14 @@ fn element_environment(
         }
         WidgetKind::Gesture { callbacks, .. } if callbacks.action_scope.is_some() => {
             use super::context::MountedActionScope;
-            let scope = callbacks.action_scope.as_ref().expect("action scope was matched");
+            let scope = callbacks
+                .action_scope
+                .as_ref()
+                .expect("action scope was matched");
             if let Some(previous) = previous
-                && previous.value.downcast_ref::<MountedActionScope>()
+                && previous
+                    .value
+                    .downcast_ref::<MountedActionScope>()
                     .is_some_and(|mounted| mounted.scope.same_mapping(scope))
             {
                 return (Some(previous.clone()), false);
@@ -283,7 +298,9 @@ fn element_environment(
             // a render or element between the region and its child.
             let status = controller.selection_status_notifier();
             return if let Some(previous) = previous
-                && previous.value.downcast_ref::<crate::SelectableRegionSelectionStatusNotifier>()
+                && previous
+                    .value
+                    .downcast_ref::<crate::SelectableRegionSelectionStatusNotifier>()
                     == Some(&status)
             {
                 (Some(previous.clone()), false)
@@ -291,10 +308,21 @@ fn element_environment(
                 (Some(InheritedScopeValue::new(status)), false)
             };
         }
-        WidgetKind::Scroll { controller, axis, reverse, physics, inherit_physics, .. } =>
-            (controller, *axis, *reverse, *physics, *inherit_physics),
-        WidgetKind::SliverViewport { config } =>
-            (&config.controller, config.axis, config.reverse, config.physics, config.inherit_physics),
+        WidgetKind::Scroll {
+            controller,
+            axis,
+            reverse,
+            physics,
+            inherit_physics,
+            ..
+        } => (controller, *axis, *reverse, *physics, *inherit_physics),
+        WidgetKind::SliverViewport { config } => (
+            &config.controller,
+            config.axis,
+            config.reverse,
+            config.physics,
+            config.inherit_physics,
+        ),
         _ => return (None, false),
     };
     let declared = ScrollableState::new(controller.clone(), axis, reverse, physics);
@@ -306,13 +334,20 @@ fn element_environment(
     {
         return (Some(previous.clone()), false);
     }
-    (Some(InheritedScopeValue::new(ScrollableScope::new(declared, inherited))), false)
+    (
+        Some(InheritedScopeValue::new(ScrollableScope::new(
+            declared, inherited,
+        ))),
+        false,
+    )
 }
 
 fn bind_scrollable_scope_to_owner(scope: Option<&InheritedScopeValue>, owner: ElementId) {
-    if let Some(scope) = scope.and_then(|scope|
-        scope.value.downcast_ref::<crate::scroll_aware_image_provider::ScrollableScope>()
-    ) {
+    if let Some(scope) = scope.and_then(|scope| {
+        scope
+            .value
+            .downcast_ref::<crate::scroll_aware_image_provider::ScrollableScope>()
+    }) {
         scope.bind_owner(owner);
     }
 }
@@ -367,11 +402,14 @@ impl SliverScopedMediaRows {
         if key.is_some() {
             scoped.set_key(key);
         }
-        self.descriptors.insert(id, ScopedMediaRow {
-            unscoped,
-            scoped: scoped.clone(),
-            seen: self.sweep,
-        });
+        self.descriptors.insert(
+            id,
+            ScopedMediaRow {
+                unscoped,
+                scoped: scoped.clone(),
+                seen: self.sweep,
+            },
+        );
         scoped
     }
 
@@ -462,14 +500,13 @@ impl WidgetTree {
             element
                 .auxiliary_state
                 .get_or_insert_with(|| Box::new(ElementAuxiliaryState::default()))
-                .edit_changed_subscription =
-                Some(controller.observe_user_edits(move |value| {
-                    super::text::call_editing_callback(
-                        TextEditingCallback::Changed,
-                        || changed(&value.text),
-                        &mut |error| errors.borrow_mut().push(error),
-                    );
-                }));
+                .edit_changed_subscription = Some(controller.observe_user_edits(move |value| {
+                super::text::call_editing_callback(
+                    TextEditingCallback::Changed,
+                    || changed(&value.text),
+                    &mut |error| errors.borrow_mut().push(error),
+                );
+            }));
         }
         self.sync_spell_check(id);
     }
@@ -485,14 +522,20 @@ impl WidgetTree {
             return;
         }
         self.default_spell_check_provider = provider;
-        let affected: Vec<_> = self.tracked.text_fields.iter().copied().filter(|id| {
-            self.elements.get(id.0).is_some_and(|element| {
-                matches!(element.widget.kind(), WidgetKind::TextField(spec)
+        let affected: Vec<_> = self
+            .tracked
+            .text_fields
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.elements.get(id.0).is_some_and(|element| {
+                    matches!(element.widget.kind(), WidgetKind::TextField(spec)
                     if spec.spell_check.as_ref().is_some_and(|config|
                         config.active_style().is_some() && config.service().is_none()
                     ) && !spec.spell_check_suppressed)
+                })
             })
-        }).collect();
+            .collect();
         for id in affected {
             let element = self.element_live_mut(id, "mounted editor must remain live");
             if let Some(auxiliary) = element.auxiliary_state.as_mut() {
@@ -514,7 +557,10 @@ impl WidgetTree {
     /// results survive widget updates; a disabled configuration drops them.
     fn sync_spell_check(&mut self, id: ElementId) {
         let fallback = self.default_spell_check_provider.as_ref();
-        let element = self.elements.get_mut(id.0).expect("editing owner must remain live");
+        let element = self
+            .elements
+            .get_mut(id.0)
+            .expect("editing owner must remain live");
         if let Some(auxiliary) = element.auxiliary_state.as_mut() {
             auxiliary.spell_check_subscription = None;
         }
@@ -538,11 +584,20 @@ impl WidgetTree {
             auxiliary.native_spell_checker = None;
             return;
         }
-        let configuration = spec.spell_check.as_ref().filter(|config| config.active_style().is_some());
+        let configuration = spec
+            .spell_check
+            .as_ref()
+            .filter(|config| config.active_style().is_some());
         let custom = configuration.and_then(crate::SpellCheckConfiguration::service);
-        let native = if configuration.is_some() && custom.is_none() { fallback } else { None };
+        let native = if configuration.is_some() && custom.is_none() {
+            fallback
+        } else {
+            None
+        };
         if custom.is_none() && native.is_none() {
-            if let Some(menu) = &spec.context_menu && menu.is_spell_check_showing() {
+            if let Some(menu) = &spec.context_menu
+                && menu.is_spell_check_showing()
+            {
                 menu.hide();
             }
             #[cfg(debug_assertions)]
@@ -578,7 +633,8 @@ impl WidgetTree {
         // locale update changes a retained binding without replacing the field.
         let locale = move || {
             let context = BuildContext::new(&context);
-            explicit_locale.clone()
+            explicit_locale
+                .clone()
                 .or_else(|| crate::Localizations::maybe_locale_of(&context))
                 .or_else(|| context.locales().into_iter().next())
                 .unwrap_or(incular_config::Locale::UNKNOWN)
@@ -593,7 +649,10 @@ impl WidgetTree {
             custom
         } else {
             let provider = native.expect("the active configuration has a native provider");
-            auxiliary.native_spell_checker.get_or_insert_with(|| provider()).clone()
+            auxiliary
+                .native_spell_checker
+                .get_or_insert_with(|| provider())
+                .clone()
         };
         let refresh = std::mem::take(&mut auxiliary.spell_check_refresh_on_enable);
         let session = auxiliary
@@ -713,11 +772,13 @@ impl WidgetTree {
                 })
             });
         if !boundary
-            && parent.and_then(|id| self.elements.get(id.0)).is_some_and(|element| {
-                self.renders.get(element.render.0).is_some_and(|render| {
-                    uses_primary_scope(render.object.kind())
+            && parent
+                .and_then(|id| self.elements.get(id.0))
+                .is_some_and(|element| {
+                    self.renders
+                        .get(element.render.0)
+                        .is_some_and(|render| uses_primary_scope(render.object.kind()))
                 })
-            })
         {
             // The selected view can use the inherited position, but its
             // descendants must not attach to that same controller.
@@ -771,14 +832,15 @@ impl WidgetTree {
                     (build_consumer, render_consumer),
                     indexed_visible,
                 );
-            let old_implicit = element.auxiliary_state.as_ref()
+            let old_implicit = element
+                .auxiliary_state
+                .as_ref()
                 .and_then(|aux| aux.implicit_keep_alive.as_ref());
             let wants_implicit = widget.has_implicit_keep_alive_scope();
-            let new_implicit = (wants_implicit && old_implicit.is_none())
-                .then(|| ImplicitAutomaticKeepAlive::new(&self.automatic_keep_alives, build_consumer));
-            if wants_implicit
-                && let Some(scope) = old_implicit.or(new_implicit.as_ref())
-            {
+            let new_implicit = (wants_implicit && old_implicit.is_none()).then(|| {
+                ImplicitAutomaticKeepAlive::new(&self.automatic_keep_alives, build_consumer)
+            });
+            if wants_implicit && let Some(scope) = old_implicit.or(new_implicit.as_ref()) {
                 build_context = scope.inherit(&build_context);
             }
             let (new_kind, insets) =
@@ -806,9 +868,7 @@ impl WidgetTree {
                 element.render_context = render_context;
                 if let Some(scope) = new_implicit {
                     element.auxiliary_state_mut().implicit_keep_alive = Some(scope);
-                } else if !wants_implicit
-                    && let Some(aux) = element.auxiliary_state.as_mut()
-                {
+                } else if !wants_implicit && let Some(aux) = element.auxiliary_state.as_mut() {
                     aux.implicit_keep_alive = None;
                 }
                 if let Some(binding) = indexed_visibility {
@@ -833,7 +893,9 @@ impl WidgetTree {
                 }
             }
             if reactivated {
-                if !self.snapshot_boundaries.is_empty() && self.snapshot_boundaries.contains(&render) {
+                if !self.snapshot_boundaries.is_empty()
+                    && self.snapshot_boundaries.contains(&render)
+                {
                     self.forget_frozen_snapshot(render);
                     self.mark_render_dirty(render, DirtyFlags::PAINT, false);
                 }
@@ -908,7 +970,11 @@ impl WidgetTree {
         // descendants after reconciliation had just avoided that work.
         if changed {
             if old_request != new_request {
-                self.apply_materialized_keep_alive(id, new_request, SliverKeepAliveSource::Explicit);
+                self.apply_materialized_keep_alive(
+                    id,
+                    new_request,
+                    SliverKeepAliveSource::Explicit,
+                );
             }
             self.refresh_notification_listeners();
         }
@@ -934,12 +1000,14 @@ impl WidgetTree {
             return;
         };
         let render = self.element_live(parent, "updated child's parent").render;
-        if let Some(state) = self.renders
+        if let Some(state) = self
+            .renders
             .get_mut(render.0)
             .and_then(|node| node.two_dimensional_state_mut())
         {
             let accept = source != SliverKeepAliveSource::Focus
-                || self.elements
+                || self
+                    .elements
                     .get(id.0)
                     .is_some_and(|cell| cell.widget.has_automatic_keep_alive_scope());
             if accept && state.update_keep_alive(id, source, keep_alive) {
@@ -984,14 +1052,21 @@ impl WidgetTree {
 
     pub(super) fn apply_automatic_keep_alive_changes(&mut self) {
         for (consumer, keep_alive) in self.automatic_keep_alives.take() {
-            let Some(&(id, InheritedDependencyKind::Build)) = self.inherited_consumers.get(&consumer)
+            let Some(&(id, InheritedDependencyKind::Build)) =
+                self.inherited_consumers.get(&consumer)
             else {
                 continue;
             };
-            if self.elements.get(id.0).is_some_and(|element| {
-                element.widget.has_automatic_keep_alive_scope()
-            }) {
-                self.apply_materialized_keep_alive(id, keep_alive, SliverKeepAliveSource::Automatic);
+            if self
+                .elements
+                .get(id.0)
+                .is_some_and(|element| element.widget.has_automatic_keep_alive_scope())
+            {
+                self.apply_materialized_keep_alive(
+                    id,
+                    keep_alive,
+                    SliverKeepAliveSource::Automatic,
+                );
             }
         }
     }
@@ -1146,7 +1221,9 @@ impl WidgetTree {
         );
         let implicit_keep_alive = widget.has_implicit_keep_alive_scope().then(|| {
             ImplicitAutomaticKeepAlive::new(
-                &self.automatic_keep_alives, build_context.consumer_id())
+                &self.automatic_keep_alives,
+                build_context.consumer_id(),
+            )
         });
         if let Some(scope) = &implicit_keep_alive {
             build_context = scope.inherit(&build_context);
@@ -1161,8 +1238,7 @@ impl WidgetTree {
             });
         self.check_widget_child_keys(None, &widget)?;
         let layers = RenderLayers::create(&mut self.compositor, widget.kind());
-        let (kind, insets) =
-            render_context.build(|context| render_configuration(&widget, context));
+        let (kind, insets) = render_context.build(|context| render_configuration(&widget, context));
         let render = self.renders.insert(RenderNode {
             parent: None,
             children: Vec::new(),
@@ -1182,14 +1258,17 @@ impl WidgetTree {
             object: RenderObjectPayload::new(kind, layers),
         });
         if let Some(insets) = insets {
-            self.semantic_bounds_insets.insert(RenderObjectId(render), insets);
+            self.semantic_bounds_insets
+                .insert(RenderObjectId(render), insets);
         }
         self.update_content_sensitivity_registration(None, environment_override.as_ref());
         #[cfg(debug_assertions)]
         let auxiliary_state = {
             let mut state = auxiliary_state;
             if let Some(allocation) =
-                incular_core::memory::allocations::ObjectLifetime::new_if_observed("widgets", "Element")
+                incular_core::memory::allocations::ObjectLifetime::new_if_observed(
+                    "widgets", "Element",
+                )
             {
                 state.get_or_insert_with(Default::default).allocation = Some(allocation);
             }
@@ -1217,9 +1296,14 @@ impl WidgetTree {
             self.build_invalidation.set_parent(id, parent);
             self.register_layer_debug_creator(id, &widget);
         }
-        if matches!(widget.kind(), WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }) {
+        if matches!(
+            widget.kind(),
+            WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }
+        ) {
             bind_scrollable_scope_to_owner(
-                self.element_live(id, "mounted scroll scope").environment_override.as_deref(),
+                self.element_live(id, "mounted scroll scope")
+                    .environment_override
+                    .as_deref(),
                 id,
             );
         }
@@ -1246,7 +1330,8 @@ impl WidgetTree {
         self.sync_edit_callbacks(id);
         if let Some(binding) = platform_menu_binding {
             binding.set_intent_sink(
-                self.dependency_root.read::<crate::platform_widgets::PlatformMenuIntentSink>(),
+                self.dependency_root
+                    .read::<crate::platform_widgets::PlatformMenuIntentSink>(),
             );
             binding.install_if_bound();
         }
@@ -1388,7 +1473,9 @@ impl WidgetTree {
                     let (new_kind, insets) =
                         context.build(|context| render_configuration(&widget, context));
                     let primary_scope_changed = uses_primary_scope(&new_kind)
-                        != uses_primary_scope(self.render_live(render, "inherited render").object.kind());
+                        != uses_primary_scope(
+                            self.render_live(render, "inherited render").object.kind(),
+                        );
                     self.check_scroll_notification_source_change(render, &new_kind);
                     self.update_semantic_bounds_insets(render, insets);
                     let invalidation = self
@@ -1411,7 +1498,10 @@ impl WidgetTree {
                     }
                     self.apply_inherited_composite_update(render, invalidation);
                     if primary_scope_changed {
-                        let children = self.element_live(id, "inherited scroll scope").children.clone();
+                        let children = self
+                            .element_live(id, "inherited scroll scope")
+                            .children
+                            .clone();
                         for child in children {
                             self.rebind_inherited_subtree(child, false);
                         }
@@ -1494,7 +1584,9 @@ impl WidgetTree {
             // descendants and independently scheduled layout work remain live.
             let element = self.element_live_mut(id, "skipped element must remain live");
             #[cfg(feature = "devtools")]
-            element.widget.set_inspector_source(widget.inspector_source());
+            element
+                .widget
+                .set_inspector_source(widget.inspector_source());
             element.dirty.remove(DirtyFlags::BUILD);
             self.diagnostics.identical_child_bailouts += 1;
             return Ok(false);
@@ -1575,8 +1667,12 @@ impl WidgetTree {
             new_notifier.register();
         }
         if let (
-            WidgetKind::SelectionArea { controller: old, .. },
-            WidgetKind::SelectionArea { controller: new, .. },
+            WidgetKind::SelectionArea {
+                controller: old, ..
+            },
+            WidgetKind::SelectionArea {
+                controller: new, ..
+            },
         ) = (old.kind(), widget.kind())
             && old != new
         {
@@ -1609,8 +1705,8 @@ impl WidgetTree {
         bind_scrollable_scope_to_owner(new_override.as_ref(), id);
         let old_type = old_override.as_ref().map(|scope| scope.value_type());
         let new_type = new_override.as_ref().map(|scope| scope.value_type());
-        let implicit_scope_changed = old.has_implicit_keep_alive_scope()
-            != widget.has_implicit_keep_alive_scope();
+        let implicit_scope_changed =
+            old.has_implicit_keep_alive_scope() != widget.has_implicit_keep_alive_scope();
         let environment_topology_changed =
             old_boundary != new_boundary || old_type != new_type || implicit_scope_changed;
         let environment_value_changed = !environment_topology_changed
@@ -1651,22 +1747,42 @@ impl WidgetTree {
         };
         let decoration_hit_changed = match (old.kind(), widget.kind()) {
             (
-                WidgetKind::Decorated { hit_decoration: before, .. },
-                WidgetKind::Decorated { hit_decoration: after, .. },
+                WidgetKind::Decorated {
+                    hit_decoration: before,
+                    ..
+                },
+                WidgetKind::Decorated {
+                    hit_decoration: after,
+                    ..
+                },
             ) => before != after,
             _ => false,
         };
         let painter_hit_changed = match (old.kind(), widget.kind()) {
             (
-                WidgetKind::CustomPaint { painter: old, foreground: old_foreground, .. },
-                WidgetKind::CustomPaint { painter: new, foreground: new_foreground, .. },
+                WidgetKind::CustomPaint {
+                    painter: old,
+                    foreground: old_foreground,
+                    ..
+                },
+                WidgetKind::CustomPaint {
+                    painter: new,
+                    foreground: new_foreground,
+                    ..
+                },
             ) => old != new || old_foreground != new_foreground,
             _ => false,
         };
         let paragraph_pointer_changed = match (old.kind(), widget.kind()) {
             (
-                WidgetKind::Text { pointer_spans: before, .. },
-                WidgetKind::Text { pointer_spans: after, .. },
+                WidgetKind::Text {
+                    pointer_spans: before,
+                    ..
+                },
+                WidgetKind::Text {
+                    pointer_spans: after,
+                    ..
+                },
             ) => before != after,
             _ => false,
         };
@@ -1675,18 +1791,32 @@ impl WidgetTree {
         }
         let scrollbar_configuration_changed = match (old.kind(), widget.kind()) {
             (
-                WidgetKind::RawScrollbar { cursor: old, style: old_style, .. },
-                WidgetKind::RawScrollbar { cursor: new, style: new_style, .. },
+                WidgetKind::RawScrollbar {
+                    cursor: old,
+                    style: old_style,
+                    ..
+                },
+                WidgetKind::RawScrollbar {
+                    cursor: new,
+                    style: new_style,
+                    ..
+                },
             ) => old != new || old_style != new_style,
             _ => false,
         };
         let inherited_selection_cursor = |scope: Option<&super::context::InheritedScopeValue>| {
             scope
-                .and_then(|scope| scope.value.downcast_ref::<crate::environment::DefaultSelectionData>())
+                .and_then(|scope| {
+                    scope
+                        .value
+                        .downcast_ref::<crate::environment::DefaultSelectionData>()
+                })
                 .map(|style| style.mouse_cursor)
         };
         let raw_hit_policy = |kind: &WidgetKind| match kind {
-            WidgetKind::RawInput { kind, .. } if kind.is_enabled() => Some(kind.hit_test_behavior()),
+            WidgetKind::RawInput { kind, .. } if kind.is_enabled() => {
+                Some(kind.hit_test_behavior())
+            }
             _ => None,
         };
         if before_mouse != after_mouse
@@ -1695,7 +1825,8 @@ impl WidgetTree {
             || decoration_hit_changed
             || painter_hit_changed
             || paragraph_pointer_changed
-            || inherited_selection_cursor(old_override.as_ref()) != inherited_selection_cursor(new_override.as_ref())
+            || inherited_selection_cursor(old_override.as_ref())
+                != inherited_selection_cursor(new_override.as_ref())
             || control_cursor(old.kind()) != control_cursor(widget.kind())
             || resize_cursor(old.kind()) != resize_cursor(widget.kind())
         {
@@ -1762,10 +1893,15 @@ impl WidgetTree {
             self.render_live_mut(render, "updated render must remain live")
                 .object
                 .layers = layers;
-            if let (RenderKind::TextField(previous), RenderKind::TextField(next)) = (&*old_kind, &new_kind)
-                && (previous.obscure_text != next.obscure_text || previous.controller != next.controller
-                    || !next.enabled || next.read_only)
-                && self.text_field_state_live_mut(render).retire_password_echo()
+            if let (RenderKind::TextField(previous), RenderKind::TextField(next)) =
+                (&*old_kind, &new_kind)
+                && (previous.obscure_text != next.obscure_text
+                    || previous.controller != next.controller
+                    || !next.enabled
+                    || next.read_only)
+                && self
+                    .text_field_state_live_mut(render)
+                    .retire_password_echo()
             {
                 self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
             }
@@ -1821,7 +1957,8 @@ impl WidgetTree {
             }
         }
         #[cfg(debug_assertions)]
-        if self.debug_paint_clip_shapes && super::debug_clip_shapes::is_debug_clip_proxy(&new_kind) {
+        if self.debug_paint_clip_shapes && super::debug_clip_shapes::is_debug_clip_proxy(&new_kind)
+        {
             // The child or clip mode can change without a normal picture repaint.
             self.invalidate_debug_clip_shape(render);
         }
@@ -1851,10 +1988,7 @@ impl WidgetTree {
         {
             self.mark_render_semantics(parent, SemanticsDirty::Subtree);
         }
-        self.update_content_sensitivity_registration(
-            old_override.as_ref(),
-            new_override.as_ref(),
-        );
+        self.update_content_sensitivity_registration(old_override.as_ref(), new_override.as_ref());
         {
             let element = self.element_live_mut(id, "retained element must remain live");
             element.widget = widget.clone();
@@ -1958,11 +2092,14 @@ impl WidgetTree {
                     element.render_context.clone(),
                     element
                         .environment_override
-                        .as_deref().cloned()
+                        .as_deref()
+                        .cloned()
                         .expect("value change retains a scope"),
                 )
             };
-            let notify = old_override.as_ref().is_none_or(|previous| scope.notifies_from(previous));
+            let notify = old_override
+                .as_ref()
+                .is_none_or(|previous| scope.notifies_from(previous));
             if notify && let Some(previous) = old_override.as_ref() {
                 super::context::update_scope_aspects(&build_context, previous, &scope);
                 super::context::update_scope_aspects(&render_context, previous, &scope);
@@ -1982,8 +2119,14 @@ impl WidgetTree {
             && matches!(
                 (old.kind(), widget.kind()),
                 (
-                    WidgetKind::LayoutBuilder { static_child: Some(_), .. },
-                    WidgetKind::LayoutBuilder { static_child: Some(_), .. },
+                    WidgetKind::LayoutBuilder {
+                        static_child: Some(_),
+                        ..
+                    },
+                    WidgetKind::LayoutBuilder {
+                        static_child: Some(_),
+                        ..
+                    },
                 )
             )
             && (self.tracked.pending_static_scope_updates.contains(&id)
@@ -2391,7 +2534,11 @@ impl WidgetTree {
             element.sliver_child_ids().to_vec()
         };
         let mut scope = {
-            let state = self.elements.get_mut(element_id.0).unwrap().scrolling_state_mut();
+            let state = self
+                .elements
+                .get_mut(element_id.0)
+                .unwrap()
+                .scrolling_state_mut();
             if config.media_axis_padding == crate::scrolling::MediaAxisPadding::Scoped {
                 let scope = state.scoped_media_rows.get_or_insert_with(|| {
                     Box::new(SliverScopedMediaRows {
@@ -2415,12 +2562,16 @@ impl WidgetTree {
             .map(|(index, child)| {
                 let mut widget = child.widget.clone();
                 if let Some(clips) = widget.take_sliver_layers() {
-                    placements.get_or_insert_with(|| vec![None; layout.children.len()])[index] = Some(clips);
+                    placements.get_or_insert_with(|| vec![None; layout.children.len()])[index] =
+                        Some(clips);
                 }
                 if let Some(scope) = scope.as_mut() {
                     widget = scope.scope(child.id, widget);
                 }
-                DesiredDynamicChild { key: child.id, widget }
+                DesiredDynamicChild {
+                    key: child.id,
+                    widget,
+                }
             })
             .collect::<Vec<_>>();
         if let Some(scope) = scope {
@@ -2474,7 +2625,9 @@ impl WidgetTree {
             }
         }
 
-        for (index, (&element, layout)) in reconciled.children.iter().zip(&layout.children).enumerate() {
+        for (index, (&element, layout)) in
+            reconciled.children.iter().zip(&layout.children).enumerate()
+        {
             let render = self
                 .element_live(element, "materialized sliver child")
                 .render;
@@ -2482,9 +2635,14 @@ impl WidgetTree {
             let placement = placements.as_ref().and_then(|p| p[index].clone());
             let layer_changed = node.parent_sliver_layers != placement;
             let hit_clip_changed = layer_changed
-                && node.parent_sliver_layers.iter().flat_map(|scopes| scopes.iter())
+                && node
+                    .parent_sliver_layers
+                    .iter()
+                    .flat_map(|scopes| scopes.iter())
                     .filter_map(|scope| scope.hit_clip())
-                    .ne(placement.iter().flat_map(|scopes| scopes.iter())
+                    .ne(placement
+                        .iter()
+                        .flat_map(|scopes| scopes.iter())
                         .filter_map(|scope| scope.hit_clip()));
             let reveals_sliver_paint = if layer_changed {
                 let was_hidden = node.sliver_scope_hides_paint();
@@ -2528,14 +2686,20 @@ impl WidgetTree {
             }
             let semantic_index = if child.placement.is_measurement() {
                 None
-            } else if child.widget.semantic_properties().sliver_collection_index_excluded {
+            } else if child
+                .widget
+                .semantic_properties()
+                .sliver_collection_index_excluded
+            {
                 child.widget.semantic_index()
             } else if config.semantic_indices_skip_separators {
-                child.semantic_index.or_else(|| child_id.item_index()).and_then(|slot| {
-                    (slot % 2 == 0).then_some(slot / 2)
-                })
+                child
+                    .semantic_index
+                    .or_else(|| child_id.item_index())
+                    .and_then(|slot| (slot % 2 == 0).then_some(slot / 2))
             } else {
-                child.semantic_index
+                child
+                    .semantic_index
                     .or_else(|| child.widget.semantic_index())
                     .or_else(|| child_id.item_index())
             };
@@ -2564,7 +2728,9 @@ impl WidgetTree {
         &mut self,
         element_id: ElementId,
         desired: Vec<(AdvancedChildKey, Widget)>,
-        active_grid: Option<&[crate::advanced_scrolling::two_dimensional::TwoDimensionalChildLayout<Widget>]>,
+        active_grid: Option<
+            &[crate::advanced_scrolling::two_dimensional::TwoDimensionalChildLayout<Widget>],
+        >,
     ) -> Result<(), TreeError> {
         let old_keys = {
             let element =
@@ -2581,12 +2747,16 @@ impl WidgetTree {
             })?;
 
         if let Some(active_grid) = active_grid {
-            let render = self.element_live(element_id, "2D viewport cell owner").render;
+            let render = self
+                .element_live(element_id, "2D viewport cell owner")
+                .render;
             for (index, &child) in reconciled.children.iter().enumerate() {
                 let child_render = self.element_live(child, "mounted 2D cell").render;
                 let node = self.render_live_mut(child_render, "mounted 2D cell render");
                 let parked = index >= active_grid.len();
-                let cache_only = active_grid.get(index).is_some_and(|geometry| !geometry.visible);
+                let cache_only = active_grid
+                    .get(index)
+                    .is_some_and(|geometry| !geometry.visible);
                 if node.parked != parked || node.sliver_cache_only != cache_only {
                     node.parked = parked;
                     node.sliver_cache_only = cache_only;
@@ -2595,11 +2765,15 @@ impl WidgetTree {
                 }
             }
             let elements = &self.elements;
-            let state = self.renders.get_mut(render.0)
+            let state = self
+                .renders
+                .get_mut(render.0)
                 .and_then(|node| node.two_dimensional_state_mut())
                 .expect("2D viewport owns its cell retention");
             state.keep_alive.retain(|cell, _| {
-                elements.get(cell.0).is_some_and(|entry| entry.parent == Some(element_id))
+                elements
+                    .get(cell.0)
+                    .is_some_and(|entry| entry.parent == Some(element_id))
             });
         }
         let element =
@@ -2647,7 +2821,9 @@ impl WidgetTree {
         // child, even when reconciliation skips the first child's subtree.
         let mut static_global_keys = HashMap::new();
         let check_mounted_owners = matches!(
-            self.element_live(owner, "dynamic child owner must remain live").widget.kind(),
+            self.element_live(owner, "dynamic child owner must remain live")
+                .widget
+                .kind(),
             WidgetKind::LayoutBuilder { .. },
         );
         for child in &desired {
@@ -2769,7 +2945,12 @@ impl WidgetTree {
                 if account_items {
                     self.diagnostics.items_mounted += 1;
                 }
-                (child, ChildProvenance::Fresh { replaces_slot: old_at_key.is_some() })
+                (
+                    child,
+                    ChildProvenance::Fresh {
+                        replaces_slot: old_at_key.is_some(),
+                    },
+                )
             };
             retained.insert(child);
             next_keys.push(key);
@@ -2956,7 +3137,10 @@ impl WidgetTree {
             {
                 return Ok(());
             }
-            let sensitivity = element.widget.environment_value::<incular_config::ContentSensitivity>().copied();
+            let sensitivity = element
+                .widget
+                .environment_value::<incular_config::ContentSensitivity>()
+                .copied();
             (
                 builder.clone(),
                 element.build_context.clone(),
@@ -3028,8 +3212,7 @@ impl WidgetTree {
         let owner = &self
             .element_live(element_id, "layout-builder element must remain live")
             .widget;
-        let child = match super::builder_diagnostics::validate_layout_builder_child(owner, &child)
-        {
+        let child = match super::builder_diagnostics::validate_layout_builder_child(owner, &child) {
             Ok(()) => child,
             Err(error) if preview_constraint_callback => {
                 return Err(TreeError::LayoutDiagnostics(error));
@@ -3062,10 +3245,11 @@ impl WidgetTree {
             self.invalidate_enclosing_sliver_measurement(element_id);
         }
         let confirmed = sensitivity.filter(|_| {
-            sensitivity_ready && matches!(
-                self.content_sensitivity_delivery,
-                crate::environment::ContentSensitivityDelivery::Managed { .. }
-            )
+            sensitivity_ready
+                && matches!(
+                    self.content_sensitivity_delivery,
+                    crate::environment::ContentSensitivityDelivery::Managed { .. }
+                )
         });
         let element = self.element_live_mut(element_id, "layout-builder element must remain live");
         let auxiliary = element.auxiliary_state_mut();
@@ -3300,7 +3484,9 @@ impl WidgetTree {
                         .and_then(|state| state.state.as_ref())
                         .is_some_and(|state| state.take_layout_dirty()),
                     RenderKind::TwoDimensionalScrollView { .. }
-                    | RenderKind::TwoDimensionalViewport { .. } => Self::two_dimensional_scroll_dirty(render),
+                    | RenderKind::TwoDimensionalViewport { .. } => {
+                        Self::two_dimensional_scroll_dirty(render)
+                    }
                     _ => false,
                 };
                 changed.then_some(element.render)
@@ -3312,12 +3498,17 @@ impl WidgetTree {
     }
 
     pub(super) fn two_dimensional_scroll_dirty(render: &RenderNode) -> bool {
-        render.two_dimensional_state()
+        render
+            .two_dimensional_state()
             .and_then(|state| state.viewport.as_ref())
             .is_some_and(|viewport| viewport.scroll_window_is_dirty())
     }
 
-    fn check_scroll_notification_source_change(&mut self, render: RenderObjectId, next: &RenderKind) {
+    fn check_scroll_notification_source_change(
+        &mut self,
+        render: RenderObjectId,
+        next: &RenderKind,
+    ) {
         let previous = self
             .render_live(render, "updated render must remain live")
             .object
@@ -3330,8 +3521,14 @@ impl WidgetTree {
             || (cfg!(debug_assertions)
                 && match (previous, next) {
                     (
-                        RenderKind::RawScrollbar { notification_snapshot: old, .. },
-                        RenderKind::RawScrollbar { notification_snapshot: new, .. },
+                        RenderKind::RawScrollbar {
+                            notification_snapshot: old,
+                            ..
+                        },
+                        RenderKind::RawScrollbar {
+                            notification_snapshot: new,
+                            ..
+                        },
                     ) => old != new,
                     _ => false,
                 })
@@ -3405,7 +3602,11 @@ impl WidgetTree {
                 controller,
                 notification_snapshot: Some(snapshot),
                 ..
-            }) = self.elements.get(owner.0).map(|element| element.widget.kind()) else {
+            }) = self
+                .elements
+                .get(owner.0)
+                .map(|element| element.widget.kind())
+            else {
                 continue;
             };
             // A custom predicate already uses a NotificationListener wrapper.
@@ -3451,7 +3652,8 @@ impl WidgetTree {
                 .map(|(controller, depth, viewport)| {
                     let callback = callback.clone();
                     let context = incular_scroll::ScrollNotificationContext::from_viewport(
-                        self.tree_id(), viewport.0,
+                        self.tree_id(),
+                        viewport.0,
                     );
                     controller.add_listener(move |mut notification| {
                         notification.depth = depth;
@@ -3497,9 +3699,11 @@ impl WidgetTree {
                 continue;
             };
             let controller = controller.clone();
-            let dispatcher = (style != OverscrollStyle::None).then(|| {
-                crate::NotificationDispatcher::of(&BuildContext::new(&element.build_context))
-            }).unwrap_or_default();
+            let dispatcher = (style != OverscrollStyle::None)
+                .then(|| {
+                    crate::NotificationDispatcher::of(&BuildContext::new(&element.build_context))
+                })
+                .unwrap_or_default();
             let Some(element) = self.elements.get_mut(id.0) else {
                 continue;
             };
@@ -3656,36 +3860,51 @@ impl WidgetTree {
             return false;
         }
         let Some((owner, slot)) = self.scroll_attachments.iter().find_map(|(&owner, leases)| {
-            leases.iter().position(|lease| {
-                lease.id() == conflict.attachment_id() && lease.controller() == controller
-            }).map(|slot| (owner, slot))
+            leases
+                .iter()
+                .position(|lease| {
+                    lease.id() == conflict.attachment_id() && lease.controller() == controller
+                })
+                .map(|slot| (owner, slot))
         }) else {
             return false;
         };
         let Some(element) = self.elements.get(owner.0) else {
             return false;
         };
-        let Some(scope) = element.render_context.read_shared::<crate::environment::PrimaryScrollScope>()
+        let Some(scope) = element
+            .render_context
+            .read_shared::<crate::environment::PrimaryScrollScope>()
         else {
             return false;
         };
         // Keep the normal ownership rule: only a render now resolved to
         // a private outgoing position can release a transition's primary.
-        let Some(outgoing) = scope.outgoing.as_ref().filter(|outgoing| &outgoing.from == controller)
+        let Some(outgoing) = scope
+            .outgoing
+            .as_ref()
+            .filter(|outgoing| &outgoing.from == controller)
         else {
             return false;
         };
         let shadow = &outgoing.local;
         let render = self.render_live(element.render, "outgoing viewport render must remain live");
         let (page, two_dimensional) = match render.object.kind() {
-            RenderKind::Scroll { controller: resolved, .. } if resolved == shadow => (None, false),
+            RenderKind::Scroll {
+                controller: resolved,
+                ..
+            } if resolved == shadow => (None, false),
             RenderKind::SliverViewport { config } if &config.controller == shadow => {
                 (config.physics.page_geometry_fraction().map(|_| true), false)
             }
             RenderKind::TwoDimensionalScrollView { config }
-                if config.scroll_interactions().get(slot).is_some_and(
-                    |(resolved, ..)| *resolved == shadow
-                ) => (None, true),
+                if config
+                    .scroll_interactions()
+                    .get(slot)
+                    .is_some_and(|(resolved, ..)| *resolved == shadow) =>
+            {
+                (None, true)
+            }
             _ => return false,
         };
         let Ok(replacement) = shadow.try_attach_position(MetricOwner::of_tree(self.tree_id), page)
@@ -3696,7 +3915,10 @@ impl WidgetTree {
             // The other axis still belongs to the outgoing viewport. Do
             // not replace the complete pair or disturb its scroll state.
             let previous = std::mem::replace(
-                &mut self.scroll_attachments.get_mut(&owner).expect("outgoing lease owner")[slot],
+                &mut self
+                    .scroll_attachments
+                    .get_mut(&owner)
+                    .expect("outgoing lease owner")[slot],
                 replacement,
             );
             previous.detach();
@@ -3764,7 +3986,11 @@ impl WidgetTree {
                 return;
             };
             match render.object.kind() {
-                RenderKind::Scroll { controller: position, axis: Axis::Vertical, .. } => {
+                RenderKind::Scroll {
+                    controller: position,
+                    axis: Axis::Vertical,
+                    ..
+                } => {
                     if outer.as_ref() == Some(position) {
                         coordinator.mount_body_position(controller);
                     }
@@ -3831,8 +4057,7 @@ impl WidgetTree {
         let mut inherited_measurement = false;
         if !matches!(activity_handoff, ScrollActivityHandoff::None)
             && let Some([detached]) = previous.as_deref()
-            && let Some([replacement]) =
-                self.scroll_attachments.get(&element).map(Vec::as_slice)
+            && let Some([replacement]) = self.scroll_attachments.get(&element).map(Vec::as_slice)
         {
             let new_revision = replacement.controller().revision();
             detached.announce_detach();
@@ -3843,10 +4068,15 @@ impl WidgetTree {
                     replacement,
                     matches!(
                         activity_handoff,
-                        ScrollActivityHandoff::SingleChildPosition { released_fling: true }
+                        ScrollActivityHandoff::SingleChildPosition {
+                            released_fling: true
+                        }
                     ),
                 );
-                if matches!(activity_handoff, ScrollActivityHandoff::SingleChildPosition { .. }) {
+                if matches!(
+                    activity_handoff,
+                    ScrollActivityHandoff::SingleChildPosition { .. }
+                ) {
                     Self::retarget_scroll_contact(&mut self.input, detached, replacement);
                     inherited_measurement = replacement.inherit_measured_box_position(detached);
                 }
@@ -3867,11 +4097,15 @@ impl WidgetTree {
     }
 
     fn refresh_reparented_scroll_storage(&mut self, element: ElementId, render: RenderObjectId) {
-        let Some(leases) = self.scroll_attachments.get(&element) else { return };
+        let Some(leases) = self.scroll_attachments.get(&element) else {
+            return;
+        };
         let [lease] = leases.as_slice() else { return };
         let ordinary = match self.renders.get(render.0).map(|node| node.object.kind()) {
             Some(RenderKind::Scroll { .. }) => true,
-            Some(RenderKind::SliverViewport { config }) => config.physics.page_geometry_fraction().is_none(),
+            Some(RenderKind::SliverViewport { config }) => {
+                config.physics.page_geometry_fraction().is_none()
+            }
             _ => false,
         };
         if ordinary {
@@ -3891,16 +4125,24 @@ impl WidgetTree {
         if !controller.has_drive_delegate() {
             return;
         }
-        let ancestors = || std::iter::successors(self.parent(viewport), |parent| self.parent(*parent));
+        let ancestors =
+            || std::iter::successors(self.parent(viewport), |parent| self.parent(*parent));
         let Some(sheet) = ancestors().find_map(|ancestor| {
             let render = self.render_id(ancestor)?;
-            let state = self.renders.get(render.0)?.draggable_sheet_state()?.state.as_ref()?;
+            let state = self
+                .renders
+                .get(render.0)?
+                .draggable_sheet_state()?
+                .state
+                .as_ref()?;
             (state.inner_controller() == *controller).then(|| state.clone())
         }) else {
             return;
         };
         let route = std::iter::once(viewport)
-            .chain(ancestors().filter(|parent| self.scroll_controller_for_element(*parent).is_some()))
+            .chain(
+                ancestors().filter(|parent| self.scroll_controller_for_element(*parent).is_some()),
+            )
             .filter_map(|id| {
                 let element = self.elements.get(id.0)?;
                 let context = BuildContext::new(&element.build_context);
@@ -3923,9 +4165,11 @@ impl WidgetTree {
             if let Some(Key::PageStorage(key)) = entry.widget.key() {
                 keys.push(key.clone());
             }
-            if entry.environment_override.as_deref().is_some_and(|scope| {
-                scope.value.is::<crate::PageStorageBucket>()
-            }) {
+            if entry
+                .environment_override
+                .as_deref()
+                .is_some_and(|scope| scope.value.is::<crate::PageStorageBucket>())
+            {
                 return (!keys.is_empty()).then(|| crate::PageStorageIdentifier::new(keys));
             }
             current = entry.parent;
@@ -3943,10 +4187,15 @@ impl WidgetTree {
         if !controller.keep_scroll_offset() {
             return;
         }
-        let Some(entry) = self.elements.get(element.0) else { return };
+        let Some(entry) = self.elements.get(element.0) else {
+            return;
+        };
         let context = entry.build_context.clone();
-        let Some(bucket) = context.read::<crate::PageStorageBucket>() else { return };
-        if entry.parent
+        let Some(bucket) = context.read::<crate::PageStorageBucket>() else {
+            return;
+        };
+        if entry
+            .parent
             .and_then(|parent| self.elements.get(parent.0))
             .and_then(|parent| parent.environment_override.as_deref())
             .is_some_and(|scope| scope.value.is::<crate::scrolling::ExplicitScrollStorage>())
@@ -3957,7 +4206,9 @@ impl WidgetTree {
             return;
         };
         if restore_initial
-            && let Some(offset) = bucket.read_state(key.clone()).and_then(|value| value.as_f64())
+            && let Some(offset) = bucket
+                .read_state(key.clone())
+                .and_then(|value| value.as_f64())
         {
             // A saved value replaces initialScrollOffset; a deferred jump
             // leaves the old initial value queued for the next metrics pass.
@@ -3967,7 +4218,9 @@ impl WidgetTree {
         let subscription = controller.add_listener(move |notification| {
             let settled = match notification.kind {
                 incular_scroll::ScrollNotificationType::End => true,
-                incular_scroll::ScrollNotificationType::Update => live.current_activity_id().is_none(),
+                incular_scroll::ScrollNotificationType::Update => {
+                    live.current_activity_id().is_none()
+                }
                 _ => false,
             };
             // In-place bucket updates change this retained scope's value,
@@ -4125,7 +4378,9 @@ impl WidgetTree {
         // extents are published, rather than losing that metrics event.
         self.refresh_notification_listeners();
         let update = ViewportMetricsUpdate {
-            physics: update.physics.with_device_pixel_ratio(self.environment.scale_factor as f32),
+            physics: update
+                .physics
+                .with_device_pixel_ratio(self.environment.scale_factor as f32),
             ..update
         };
         match element.and_then(|element| {
@@ -4200,7 +4455,10 @@ impl WidgetTree {
                     out.push((controller.clone(), depth, current));
                 }
             };
-            let rendered = self.renders.get(element.render.0).map(|node| node.object.kind());
+            let rendered = self
+                .renders
+                .get(element.render.0)
+                .map(|node| node.object.kind());
             let next_depth = if let Some(controllers) =
                 rendered.and_then(two_dimensional_notification_controllers)
             {
@@ -4242,7 +4500,11 @@ impl WidgetTree {
     pub(super) fn unmount_element(&mut self, id: ElementId) {
         enum UnmountWork {
             Enter(ElementId, bool),
-            Exit(ElementId, RenderObjectId, Option<incular_platform::autofill::AutofillContextAction>),
+            Exit(
+                ElementId,
+                RenderObjectId,
+                Option<incular_platform::autofill::AutofillContextAction>,
+            ),
         }
 
         // Attachments whose viewports go away below: an app-driven
@@ -4282,18 +4544,20 @@ impl WidgetTree {
                         element.environment_override.as_deref(),
                         None,
                     );
-                    if let Some(layers) = element.scrolling_state.as_mut()
+                    if let Some(layers) = element
+                        .scrolling_state
+                        .as_mut()
                         .and_then(|state| state.sliver_layer_scopes.take())
                     {
                         layers.remove_all(&mut self.compositor);
                     }
                     if let WidgetKind::LayoutBuilder {
-                        retained: Some(slot), ..
+                        retained: Some(slot),
+                        ..
                     } = element.widget.kind()
                     {
-                        self.retiring_image_streams.extend(
-                            crate::provider_image::take_retiring_image_stream(slot),
-                        );
+                        self.retiring_image_streams
+                            .extend(crate::provider_image::take_retiring_image_stream(slot));
                         slot.dispose();
                     }
                     super::editable_overlays::dispose(&element.widget);
@@ -4301,7 +4565,9 @@ impl WidgetTree {
                     let completion = group.filter(|_| {
                         !ancestor_group_removed
                             && !*outside_group.get_or_insert_with(|| {
-                                outside_parent.and_then(|parent| self.autofill_scope(parent)).is_some()
+                                outside_parent
+                                    .and_then(|parent| self.autofill_scope(parent))
+                                    .is_some()
                             })
                     });
                     let nested = ancestor_group_removed || group.is_some();
@@ -4346,7 +4612,13 @@ impl WidgetTree {
                             let _ = self.semantics.remove(node);
                         }
                     }
-                    if matches!(element.widget.kind(), WidgetKind::Text { pointer_spans: Some(_), .. }) {
+                    if matches!(
+                        element.widget.kind(),
+                        WidgetKind::Text {
+                            pointer_spans: Some(_),
+                            ..
+                        }
+                    ) {
                         self.forget_paragraph_gestures(id);
                     }
                     if let Some(parts) = self.paragraph_semantic_nodes.remove(&id) {
@@ -4426,7 +4698,13 @@ impl WidgetTree {
                     self.input.scale_gestures.remove(&id);
 
                     work.push(UnmountWork::Exit(id, render, completion));
-                    work.extend(element.children.into_iter().rev().map(|child| UnmountWork::Enter(child, nested)));
+                    work.extend(
+                        element
+                            .children
+                            .into_iter()
+                            .rev()
+                            .map(|child| UnmountWork::Enter(child, nested)),
+                    );
                 }
                 UnmountWork::Exit(id, render_id, autofill) => {
                     if let Some(action) = autofill {
@@ -4657,7 +4935,10 @@ impl WidgetTree {
             {
                 return Err(TreeError::InvalidWidgetConfiguration {
                     widget: "IndexedStack",
-                    reason: format!("index {index} is outside the range of {} children; pass None to hide all children", children.len()),
+                    reason: format!(
+                        "index {index} is outside the range of {} children; pass None to hide all children",
+                        children.len()
+                    ),
                 });
             }
             if let WidgetKind::TextField(field) = current.kind()
@@ -4767,12 +5048,17 @@ impl WidgetTree {
             let changed = node.children != render_children;
             if changed {
                 node.children.clone_from(&render_children);
-                if let crate::render_object::RenderFeatureState::Flow(order) = &mut node.object.feature {
+                if let crate::render_object::RenderFeatureState::Flow(order) =
+                    &mut node.object.feature
+                {
                     order.clear();
                 }
                 node.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT);
             }
-            if matches!(node.object.feature, crate::render_object::RenderFeatureState::Slotted(_)) {
+            if matches!(
+                node.object.feature,
+                crate::render_object::RenderFeatureState::Slotted(_)
+            ) {
                 let kind = node.object.shared_kind();
                 if let (
                     RenderKind::CustomLayout {
@@ -4784,7 +5070,9 @@ impl WidgetTree {
                     order.clear();
                     if let Some(slots) = slotted.paint_order() {
                         order.extend(
-                            slots.iter().filter_map(|&index| render_children.get(index).copied()),
+                            slots
+                                .iter()
+                                .filter_map(|&index| render_children.get(index).copied()),
                         );
                     } else {
                         order.extend_from_slice(&render_children);
@@ -4868,11 +5156,17 @@ impl WidgetTree {
                     if child.parent != Some(render) || !child.participates_in_paint() {
                         return None;
                     }
-                    wheel.projected_rows.iter().find(|row| row.render == *id).map(|row| row.layer)
+                    wheel
+                        .projected_rows
+                        .iter()
+                        .find(|row| row.render == *id)
+                        .map(|row| row.layer)
                 })
                 .collect()
         } else if matches!(
-            self.render_live(render, "decorated render must remain live").object.kind(),
+            self.render_live(render, "decorated render must remain live")
+                .object
+                .kind(),
             RenderKind::Decorated {
                 paint_position: crate::DecorationPosition::Background,
                 has_content: true,
@@ -4904,7 +5198,10 @@ impl WidgetTree {
         if !measuring_sliver && scoped {
             child_layers = self.arrange_sliver_layer_scopes(id, &render_children, child_layers);
         }
-        let node = self.renders.get(render.0).expect("render verified live above");
+        let node = self
+            .renders
+            .get(render.0)
+            .expect("render verified live above");
         let object = &node.object;
         match *object.kind() {
             RenderKind::SliverViewport { .. } | RenderKind::Flex { .. }
@@ -4928,10 +5225,16 @@ impl WidgetTree {
         }
         if !measuring_sliver || !scoped {
             if let Some(picture) = self.snapshot_output_picture(render) {
-                self.compositor.set_children(object.layers.root, vec![picture]);
+                self.compositor
+                    .set_children(object.layers.root, vec![picture]);
             } else {
                 let overlay = editable_overlay_child_layer(&self.renders, node);
-                object.layers.set_render_children(&mut self.compositor, object.kind(), child_layers, overlay);
+                object.layers.set_render_children(
+                    &mut self.compositor,
+                    object.kind(),
+                    child_layers,
+                    overlay,
+                );
             }
         }
         // Do not move pictures out of retained clip/opacity scopes for
@@ -4976,15 +5279,25 @@ fn direction_need(kind: &WidgetKind) -> Option<DirectionNeed> {
     };
     match kind {
         WidgetKind::Decorated {
-            hit_decoration: Some(DecorationHitGeometry::Box { decoration, is_container_background }),
+            hit_decoration:
+                Some(DecorationHitGeometry::Box {
+                    decoration,
+                    is_container_background,
+                }),
             ..
-        } => decoration.direction_requirement(*is_container_background).map(|requirement| DirectionNeed {
-            widget: requirement.widget,
-            reason: requirement.reason,
-            always: true,
-        }),
+        } => decoration
+            .direction_requirement(*is_container_background)
+            .map(|requirement| DirectionNeed {
+                widget: requirement.widget,
+                reason: requirement.reason,
+                always: true,
+            }),
         WidgetKind::Decorated {
-            hit_decoration: Some(DecorationHitGeometry::Shape { needs_direction: true, .. }),
+            hit_decoration:
+                Some(DecorationHitGeometry::Shape {
+                    needs_direction: true,
+                    ..
+                }),
             ..
         } => Some(DirectionNeed {
             widget: "DecoratedShapeBox",
@@ -5008,33 +5321,45 @@ fn direction_need(kind: &WidgetKind) -> Option<DirectionNeed> {
                 always: true,
             })
         }
-        WidgetKind::Align { alignment, child: Some(_), .. }
-            if !matches!(alignment, crate::AlignmentGeometry::Physical(_)) =>
-        {
-            Some(DirectionNeed {
-                widget: "Align",
-                reason: "a logical alignment requires an inherited text direction",
-                always: true,
-            })
-        }
-        WidgetKind::Fractional { alignment, child: Some(_), .. }
-        | WidgetKind::Overflow { alignment, child: Some(_), .. }
-            if !matches!(alignment, crate::AlignmentGeometry::Physical(_)) =>
-        {
-            Some(DirectionNeed {
-                widget: if matches!(kind, WidgetKind::Fractional { .. }) {
-                    "FractionallySizedBox"
-                } else {
-                    "OverflowBox"
-                },
-                reason: "a logical alignment requires an inherited text direction",
-                always: true,
-            })
-        }
-        WidgetKind::Unconstrained {
-            alignment, text_direction: None, transform, child: Some(_), ..
+        WidgetKind::Align {
+            alignment,
+            child: Some(_),
+            ..
         } if !matches!(alignment, crate::AlignmentGeometry::Physical(_)) => Some(DirectionNeed {
-            widget: if transform.is_some() { "ConstraintsTransformBox" } else { "UnconstrainedBox" },
+            widget: "Align",
+            reason: "a logical alignment requires an inherited text direction",
+            always: true,
+        }),
+        WidgetKind::Fractional {
+            alignment,
+            child: Some(_),
+            ..
+        }
+        | WidgetKind::Overflow {
+            alignment,
+            child: Some(_),
+            ..
+        } if !matches!(alignment, crate::AlignmentGeometry::Physical(_)) => Some(DirectionNeed {
+            widget: if matches!(kind, WidgetKind::Fractional { .. }) {
+                "FractionallySizedBox"
+            } else {
+                "OverflowBox"
+            },
+            reason: "a logical alignment requires an inherited text direction",
+            always: true,
+        }),
+        WidgetKind::Unconstrained {
+            alignment,
+            text_direction: None,
+            transform,
+            child: Some(_),
+            ..
+        } if !matches!(alignment, crate::AlignmentGeometry::Physical(_)) => Some(DirectionNeed {
+            widget: if transform.is_some() {
+                "ConstraintsTransformBox"
+            } else {
+                "UnconstrainedBox"
+            },
             reason: "a logical alignment requires an explicit or inherited text direction",
             always: true,
         }),
@@ -5046,8 +5371,12 @@ fn direction_need(kind: &WidgetKind) -> Option<DirectionNeed> {
             reason: "Text/RichText resolve their paragraph direction with Directionality.of",
             always: true,
         }),
-        WidgetKind::Image { alignment, match_text_direction, .. }
-            if *match_text_direction || !matches!(alignment, crate::AlignmentGeometry::Physical(_)) =>
+        WidgetKind::Image {
+            alignment,
+            match_text_direction,
+            ..
+        } if *match_text_direction
+            || !matches!(alignment, crate::AlignmentGeometry::Physical(_)) =>
         {
             Some(DirectionNeed {
                 widget: "RawImage",

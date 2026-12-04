@@ -251,7 +251,10 @@ impl TooltipGestureFeedback {
         }
         controller.queue_gesture_semantics(long_press);
         crate::feedback::play_platform_feedback(
-            self.platform, self.sound.as_ref(), self.haptics.as_ref(), long_press,
+            self.platform,
+            self.sound.as_ref(),
+            self.haptics.as_ref(),
+            long_press,
         );
     }
 }
@@ -347,7 +350,11 @@ impl RawTooltipController {
 
     fn queue_gesture_semantics(&self, long_press: bool) {
         let mut state = self.state.borrow_mut();
-        if state.accessibility.as_ref().is_some_and(|(sink, _)| sink.is_bound()) {
+        if state
+            .accessibility
+            .as_ref()
+            .is_some_and(|(sink, _)| sink.is_bound())
+        {
             state.pending_semantics.push(if long_press {
                 SemanticsEvent::LongPress
             } else {
@@ -529,10 +536,7 @@ impl RawTooltipController {
                     state.pending = None;
                 }
                 false
-            } else if handoff
-                || reopening
-                || same_packet
-                || state.durations.wait_duration.is_zero()
+            } else if handoff || reopening || same_packet || state.durations.wait_duration.is_zero()
             {
                 state.pending = None;
                 set_visible(&mut state, true)
@@ -652,8 +656,8 @@ impl RawTooltipController {
             // The anchor Listener ran first. Leave this down for its tap or
             // long-press recognizer; unrelated downs dismiss pending or open
             // content even when there is no TapRegionSurface.
-            let starts_trigger = state.anchor_trigger_down.take()
-                == Some((event.device, event.pointer, event.time));
+            let starts_trigger =
+                state.anchor_trigger_down.take() == Some((event.device, event.pointer, event.time));
             !starts_trigger && (state.visible || state.pending.is_some())
         };
         if dismiss {
@@ -961,11 +965,17 @@ fn set_visible(state: &mut ControllerState, visible: bool) -> bool {
     if state.visible == visible {
         return false;
     }
-    if visible && !state.presentation.as_ref().is_some_and(|presentation| presentation.mounted.get())
+    if visible
+        && !state
+            .presentation
+            .as_ref()
+            .is_some_and(|presentation| presentation.mounted.get())
         && let Some((sink, message)) = &state.accessibility
         && sink.is_bound()
     {
-        state.pending_semantics.push(SemanticsEvent::Tooltip(message.clone()));
+        state
+            .pending_semantics
+            .push(SemanticsEvent::Tooltip(message.clone()));
     }
     state.visible = visible;
     if state.animation_style.is_some() {
@@ -1691,7 +1701,9 @@ impl RawTooltip {
                 down_time.set(event.time);
                 if dismissible
                     && is_trigger_pointer(mode, event.kind)
-                    && event.button.is_none_or(|button| button == incular_core::PRIMARY_POINTER_BUTTON)
+                    && event
+                        .button
+                        .is_none_or(|button| button == incular_core::PRIMARY_POINTER_BUTTON)
                 {
                     down_controller.note_anchor_trigger_down(event);
                 }
@@ -1913,9 +1925,9 @@ impl From<RawTooltip> for Widget {
                         state.detached = false;
                         state.tap_to_dismiss = value.enable_tap_to_dismiss;
                         state.accessibility = if value.has_overlay_content() {
-                            context.find::<crate::tree::SemanticEventSink>().map(
-                                |sink| (sink, value.semantic_value().unwrap_or_default()),
-                            )
+                            context
+                                .find::<crate::tree::SemanticEventSink>()
+                                .map(|sink| (sink, value.semantic_value().unwrap_or_default()))
                         } else {
                             state.pending_semantics.clear();
                             None

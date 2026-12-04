@@ -177,7 +177,10 @@ impl<T, E> Drop for UiFutureSubscription<T, E> {
         if let Some(cell) = self.cell.upgrade() {
             let callback = {
                 let mut entries = cell.callbacks.borrow_mut();
-                entries.iter().position(|(id, _)| *id == self.id).map(|slot| entries.remove(slot))
+                entries
+                    .iter()
+                    .position(|(id, _)| *id == self.id)
+                    .map(|slot| entries.remove(slot))
             };
             drop(callback);
         }
@@ -260,7 +263,11 @@ impl<T: Clone, E: Clone> UiFuture<T, E> {
     #[must_use]
     pub fn outcome(&self) -> Option<Result<T, E>> {
         self.cell.changes.track();
-        self.cell.completion.borrow().as_ref().map(|completion| completion.outcome.clone())
+        self.cell
+            .completion
+            .borrow()
+            .as_ref()
+            .map(|completion| completion.outcome.clone())
     }
 
     fn completion(&self) -> Option<FutureCompletion<T, E>> {
@@ -288,8 +295,14 @@ impl<T: Clone, E: Clone> UiFuture<T, E> {
         }
         static NEXT_SUBSCRIPTION: incular_core::IdGenerator = incular_core::IdGenerator::new();
         let id = NEXT_SUBSCRIPTION.next();
-        self.cell.callbacks.borrow_mut().push((id, Box::new(callback)));
-        Some(UiFutureSubscription { cell: Rc::downgrade(&self.cell), id })
+        self.cell
+            .callbacks
+            .borrow_mut()
+            .push((id, Box::new(callback)));
+        Some(UiFutureSubscription {
+            cell: Rc::downgrade(&self.cell),
+            id,
+        })
     }
 
     #[must_use]
@@ -332,7 +345,9 @@ impl<T: Clone, E: Clone> UiFuture<T, E> {
                 }
             };
             let source = cell.from_future.as_ref().expect("future-backed stream");
-            let controller = UiStreamController { stream: UiStream { cell: cell.clone() } };
+            let controller = UiStreamController {
+                stream: UiStream { cell: cell.clone() },
+            };
             if source.listened.get() {
                 controller.dispatch(&event);
             } else {
@@ -342,7 +357,13 @@ impl<T: Clone, E: Clone> UiFuture<T, E> {
             source.forwarding.take();
             source.source.take();
         });
-        *stream.cell.from_future.as_ref().unwrap().forwarding.borrow_mut() = forwarding;
+        *stream
+            .cell
+            .from_future
+            .as_ref()
+            .unwrap()
+            .forwarding
+            .borrow_mut() = forwarding;
         stream
     }
 }
@@ -385,7 +406,10 @@ impl<T: Clone, E: Clone> UiCompleter<T, E> {
             return false;
         }
         let callbacks = cell.callbacks.take();
-        let completion = FutureCompletion { outcome, stack_trace };
+        let completion = FutureCompletion {
+            outcome,
+            stack_trace,
+        };
         let value = (!callbacks.is_empty()).then(|| completion.clone());
         *cell.completion.borrow_mut() = Some(completion);
         cell.changes.notify();
@@ -641,10 +665,7 @@ impl<T: Clone + 'static, E: Clone + 'static> From<FutureBuilder<T, E>> for Widge
 pub enum StreamEvent<T, E> {
     Data(T),
     Error(E),
-    ErrorWithStackTrace {
-        error: E,
-        stack_trace: Rc<str>,
-    },
+    ErrorWithStackTrace { error: E, stack_trace: Rc<str> },
     Done,
 }
 
@@ -728,7 +749,8 @@ impl<T, E> UiStream<T, E> {
         &self,
         listener: impl Fn(&StreamEvent<T, E>) + 'static,
     ) -> UiStreamSubscription<T, E> {
-        self.try_listen(listener).expect("a future-backed stream can be subscribed to once")
+        self.try_listen(listener)
+            .expect("a future-backed stream can be subscribed to once")
     }
 
     /// Listens, checking the single-subscription contract for future streams.

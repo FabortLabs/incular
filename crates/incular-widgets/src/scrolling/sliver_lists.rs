@@ -3,7 +3,9 @@ use super::{
     layout::{LayoutExtentPrefix, PrototypeExtent},
     reorderable,
 };
-use crate::advanced_slivers::{AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase, AnimatedRemovedItemBuilder};
+use crate::advanced_slivers::{
+    AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase, AnimatedRemovedItemBuilder,
+};
 use incular_animation::DoubleAnimation;
 use incular_config::TextDirection;
 use incular_core::Offset;
@@ -1965,14 +1967,17 @@ impl AnimatedExtentRenderSliver {
     }
 
     fn cached_keyed_rows(&self) -> Vec<(WidgetKey, Option<f32>)> {
-        self.positions.iter().filter_map(|&position| {
-            let entry = self.entries.get(position)?;
-            if entry.removing {
-                return None;
-            }
-            let key = self.widgets.get(&entry.id)?.1.key()?.clone();
-            Some((key, self.base_extents.get(&entry.id).copied()))
-        }).collect()
+        self.positions
+            .iter()
+            .filter_map(|&position| {
+                let entry = self.entries.get(position)?;
+                if entry.removing {
+                    return None;
+                }
+                let key = self.widgets.get(&entry.id)?.1.key()?.clone();
+                Some((key, self.base_extents.get(&entry.id).copied()))
+            })
+            .collect()
     }
 
     pub(super) fn adopt_keyed_rows(&mut self, retained: &Self) {
@@ -1982,13 +1987,17 @@ impl AnimatedExtentRenderSliver {
     }
 
     fn remap_keyed_rows(&mut self, next: &[AnimatedListEntrySnapshot]) {
-        let Some(find_index) = self.find_child_index.clone() else { return; };
+        let Some(find_index) = self.find_child_index.clone() else {
+            return;
+        };
         let mut previous = std::mem::take(&mut self.previous_keyed_rows);
         previous.extend(self.cached_keyed_rows());
         if previous.is_empty() {
             return;
         }
-        let live_slots: Vec<_> = next.iter().enumerate()
+        let live_slots: Vec<_> = next
+            .iter()
+            .enumerate()
             .filter(|(_, entry)| !entry.removing)
             .map(|(position, entry)| (position, entry.id))
             .collect();

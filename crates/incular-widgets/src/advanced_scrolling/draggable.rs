@@ -420,9 +420,9 @@ impl Default for DraggableScrollableController {
                 #[cfg(debug_assertions)]
                 _allocation: {
                     use incular_core::memory::allocations::{MemoryAllocations, ObjectLifetime};
-                    MemoryAllocations::current().has_listeners().then(|| {
-                        ObjectLifetime::new("widgets", "DraggableScrollableController")
-                    })
+                    MemoryAllocations::current()
+                        .has_listeners()
+                        .then(|| ObjectLifetime::new("widgets", "DraggableScrollableController"))
                 },
             })),
         }
@@ -659,7 +659,9 @@ impl DraggableSizeAnimation {
     }
 
     fn schedule(&self) {
-        let Some(state) = self.current_sheet() else { return };
+        let Some(state) = self.current_sheet() else {
+            return;
+        };
         let handle = self.clone();
         let ticker = Ticker::new(move |elapsed| {
             let delta = elapsed.saturating_sub(handle.driver.elapsed.get());
@@ -701,7 +703,9 @@ impl DraggableSizeAnimation {
             return outcome;
         }
         let Some(state) = self.current_sheet() else {
-            driver.outcome.set(Some(DraggableAnimationStep::Interrupted));
+            driver
+                .outcome
+                .set(Some(DraggableAnimationStep::Interrupted));
             return DraggableAnimationStep::Interrupted;
         };
         let elapsed = driver.elapsed.get().saturating_add(delta);
@@ -1751,8 +1755,7 @@ fn sheet_drag_resizes(extent: DraggableSheetExtent, offset: f32, delta: f32) -> 
     let at_max = extent.is_at_max();
     // A positive logical offset grows the sheet. Once the list has
     // moved from its leading edge, its own position handles the sample.
-    offset <= 0.
-        && (!(at_min || at_max) || (at_min && delta > 0.) || (at_max && delta < 0.))
+    offset <= 0. && (!(at_min || at_max) || (at_min && delta > 0.) || (at_max && delta < 0.))
 }
 
 impl incular_scroll::ScrollDriveDelegate for SheetDrive {

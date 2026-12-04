@@ -356,7 +356,12 @@ impl Widget {
     ) -> Self {
         let properties = self.semantic_properties_mut();
         let mut chain = vec![placement];
-        chain.extend(properties.sliver_layer_placements.iter().flat_map(|old| old.iter().cloned()));
+        chain.extend(
+            properties
+                .sliver_layer_placements
+                .iter()
+                .flat_map(|old| old.iter().cloned()),
+        );
         properties.sliver_layer_placements = Some(chain.into());
         self
     }
@@ -364,8 +369,12 @@ impl Widget {
     pub(crate) fn take_sliver_layers(
         &mut self,
     ) -> Option<Rc<[crate::scrolling::sliver_layer::SliverLayerPlacement]>> {
-        self.semantic_properties().sliver_layer_placements.as_ref()?;
-        self.semantic_properties_mut().sliver_layer_placements.take()
+        self.semantic_properties()
+            .sliver_layer_placements
+            .as_ref()?;
+        self.semantic_properties_mut()
+            .sliver_layer_placements
+            .take()
     }
 
     pub(crate) fn restore_sliver_layers(
@@ -379,7 +388,8 @@ impl Widget {
     }
 
     pub(crate) fn with_semantic_child_order(mut self) -> Self {
-        self.semantic_properties_mut().preserves_semantic_child_order = true;
+        self.semantic_properties_mut()
+            .preserves_semantic_child_order = true;
         self
     }
 
@@ -421,7 +431,8 @@ impl Widget {
 
     #[must_use]
     pub(crate) fn has_automatic_keep_alive_scope(&self) -> bool {
-        self.semantic_properties().automatic_keep_alive_scope || self.has_implicit_keep_alive_scope()
+        self.semantic_properties().automatic_keep_alive_scope
+            || self.has_implicit_keep_alive_scope()
     }
 
     /// Attaches the delegate's listener without replacing the descriptor's
@@ -477,11 +488,19 @@ impl Widget {
     /// The runtime consumes this metadata without making Widgets depend on
     /// the runtime crate.
     #[doc(hidden)]
-    pub(crate) fn autofill_action(&self) -> Option<incular_platform::autofill::AutofillContextAction> {
-        self.node().semantics.as_deref().and_then(|properties| properties.autofill_group)
+    pub(crate) fn autofill_action(
+        &self,
+    ) -> Option<incular_platform::autofill::AutofillContextAction> {
+        self.node()
+            .semantics
+            .as_deref()
+            .and_then(|properties| properties.autofill_group)
     }
 
-    pub(crate) fn with_autofill_group(mut self, action: incular_platform::autofill::AutofillContextAction) -> Self {
+    pub(crate) fn with_autofill_group(
+        mut self,
+        action: incular_platform::autofill::AutofillContextAction,
+    ) -> Self {
         self.semantic_properties_mut().autofill_group = Some(action);
         self
     }
@@ -742,10 +761,11 @@ impl Widget {
     /// even when sizing or margin wraps that descriptor.
     pub(crate) fn as_container_background(mut self, resolve_directional_radius: bool) -> Self {
         if let WidgetKind::Decorated {
-            hit_decoration: Some(DecorationHitGeometry::Box {
-                is_container_background,
-                ..
-            }),
+            hit_decoration:
+                Some(DecorationHitGeometry::Box {
+                    is_container_background,
+                    ..
+                }),
             resolve_paint_radius,
             ..
         } = self.kind_mut()
@@ -989,7 +1009,14 @@ impl Widget {
         child: Self,
         builder: crate::EditableTextContextMenuBuilder,
     ) -> Self {
-        Self::configured_selection_area(controller, child, None, Some(builder), None, Default::default())
+        Self::configured_selection_area(
+            controller,
+            child,
+            None,
+            Some(builder),
+            None,
+            Default::default(),
+        )
     }
 
     pub(crate) fn configured_selection_area(
@@ -1026,7 +1053,9 @@ impl Widget {
                 let create = create.clone();
                 crate::text_selection_handles::with_text_selection_handles(
                     move |state| create(menu.clone(), Some(state)),
-                    crate::text_selection_handles::HandleOverlayBuilder::Individual(builder.clone()),
+                    crate::text_selection_handles::HandleOverlayBuilder::Individual(
+                        builder.clone(),
+                    ),
                     None,
                     magnifier.clone(),
                 )
@@ -1036,7 +1065,8 @@ impl Widget {
         };
         if let Some(builder) = builder {
             crate::context_menu::with_text_context_menu(
-                move |state| with_handles(Some(state)), builder,
+                move |state| with_handles(Some(state)),
+                builder,
             )
         } else {
             with_handles(None)
@@ -1053,7 +1083,11 @@ impl Widget {
     ) -> Self {
         Self::from_node(WidgetNode {
             key: None,
-            kind: WidgetKind::SelectionContainer { delegate, registrar, child },
+            kind: WidgetKind::SelectionContainer {
+                delegate,
+                registrar,
+                child,
+            },
             semantics: None,
         })
     }
@@ -1096,7 +1130,8 @@ impl Widget {
         })
     }
     pub(crate) fn without_sliver_collection_index(mut self) -> Self {
-        self.semantic_properties_mut().sliver_collection_index_excluded = true;
+        self.semantic_properties_mut()
+            .sliver_collection_index_excluded = true;
         self
     }
 
@@ -1190,7 +1225,11 @@ impl Widget {
     ) -> Self {
         Self::from_node(WidgetNode {
             key: None,
-            kind: WidgetKind::RepaintBoundary { child, enabled, snapshot },
+            kind: WidgetKind::RepaintBoundary {
+                child,
+                enabled,
+                snapshot,
+            },
             semantics: None,
         })
     }
@@ -1310,7 +1349,11 @@ impl Widget {
     ) -> Self {
         Self::from_node(WidgetNode {
             key: None,
-            kind: WidgetKind::Draggable { source, behavior, child },
+            kind: WidgetKind::Draggable {
+                source,
+                behavior,
+                child,
+            },
             semantics: None,
         })
     }
@@ -1321,7 +1364,11 @@ impl Widget {
     ) -> Self {
         Self::from_node(WidgetNode {
             key: None,
-            kind: WidgetKind::DragTarget { target, behavior, child },
+            kind: WidgetKind::DragTarget {
+                target,
+                behavior,
+                child,
+            },
             semantics: None,
         })
     }
@@ -1388,7 +1435,10 @@ impl Widget {
         child: Self,
         should_notify: impl Fn(&T, &T) -> bool + 'static,
     ) -> Self {
-        Self::scope_value(InheritedScopeValue::with_notification(value, should_notify), child)
+        Self::scope_value(
+            InheritedScopeValue::with_notification(value, should_notify),
+            child,
+        )
     }
 
     fn scope_value(scope: InheritedScopeValue, child: Self) -> Self {
@@ -1420,7 +1470,10 @@ impl Widget {
     #[must_use]
     #[doc(hidden)]
     pub fn with_drag_feedback_host(mut self, host: crate::DragFeedbackHost) -> Self {
-        let WidgetKind::LayoutBuilder { environment: Some(scope), .. } = self.kind_mut()
+        let WidgetKind::LayoutBuilder {
+            environment: Some(scope),
+            ..
+        } = self.kind_mut()
         else {
             panic!("drag feedback requires an inherited overlay scope");
         };
@@ -1429,7 +1482,11 @@ impl Widget {
     }
 
     pub(crate) fn drag_feedback_host(&self) -> Option<&crate::DragFeedbackHost> {
-        if let WidgetKind::LayoutBuilder { environment: Some(scope), .. } = self.kind() {
+        if let WidgetKind::LayoutBuilder {
+            environment: Some(scope),
+            ..
+        } = self.kind()
+        {
             scope.drag_feedback.as_ref()
         } else {
             None
@@ -1440,7 +1497,11 @@ impl Widget {
         mut self,
         wrap: impl Fn(Widget) -> Widget + 'static,
     ) -> Self {
-        let WidgetKind::LayoutBuilder { environment: Some(scope), .. } = self.kind_mut() else {
+        let WidgetKind::LayoutBuilder {
+            environment: Some(scope),
+            ..
+        } = self.kind_mut()
+        else {
             panic!("theme capture requires an inherited scope");
         };
         scope.theme_capture = Some(Rc::new(crate::inherited_data::ThemeCapture {
@@ -1451,7 +1512,11 @@ impl Widget {
     }
 
     pub(crate) fn theme_capture(&self) -> Option<&crate::inherited_data::ThemeCapture> {
-        if let WidgetKind::LayoutBuilder { environment: Some(scope), .. } = self.kind() {
+        if let WidgetKind::LayoutBuilder {
+            environment: Some(scope),
+            ..
+        } = self.kind()
+        {
             scope.theme_capture.as_deref()
         } else {
             None
@@ -1631,7 +1696,11 @@ impl Widget {
         init: impl Fn(Rc<Cell<u64>>) -> S + 'static,
         build: impl for<'a> Fn(&Rc<S>, &BuildContext<'a>) -> Self + 'static,
     ) -> Self {
-        Self::mount_scoped_layout_builder(init, move |state, context, _| build(state, context), false)
+        Self::mount_scoped_layout_builder(
+            init,
+            move |state, context, _| build(state, context),
+            false,
+        )
     }
 
     /// A mount-scoped builder that can also react to the current constraints.
@@ -2007,7 +2076,9 @@ impl Widget {
         mut self,
         direction: Option<AxisDirection>,
     ) -> Self {
-        if direction.is_some() && let WidgetKind::SliverViewport { config } = self.kind_mut() {
+        if direction.is_some()
+            && let WidgetKind::SliverViewport { config } = self.kind_mut()
+        {
             Rc::make_mut(config).cross_axis_direction = direction;
         }
         self
@@ -2031,8 +2102,10 @@ impl Widget {
     ) -> Self {
         use crate::scrolling::SliverKeyboardDismissal;
         if let WidgetKind::SliverViewport { config } = self.kind_mut() {
-            Rc::make_mut(config).keyboard_dismissal = policy
-                .map_or(SliverKeyboardDismissal::Inherited, SliverKeyboardDismissal::Explicit);
+            Rc::make_mut(config).keyboard_dismissal = policy.map_or(
+                SliverKeyboardDismissal::Inherited,
+                SliverKeyboardDismissal::Explicit,
+            );
         }
         self
     }
@@ -2043,7 +2116,10 @@ impl Widget {
     ) -> Self {
         if calculator.is_some() {
             match self.kind_mut() {
-                WidgetKind::Scroll { increment_calculator, .. } => *increment_calculator = calculator,
+                WidgetKind::Scroll {
+                    increment_calculator,
+                    ..
+                } => *increment_calculator = calculator,
                 WidgetKind::SliverViewport { config } => {
                     Rc::make_mut(config).increment_calculator = calculator;
                 }
@@ -2064,7 +2140,9 @@ impl Widget {
         mut self,
         observer: Option<Rc<dyn crate::SliverChildDelegate>>,
     ) -> Self {
-        if observer.is_some() && let WidgetKind::SliverViewport { config } = self.kind_mut() {
+        if observer.is_some()
+            && let WidgetKind::SliverViewport { config } = self.kind_mut()
+        {
             Rc::make_mut(config).child_layout_observer = observer;
         }
         self
@@ -2383,7 +2461,11 @@ impl Widget {
         Self::drop_shadow_with_mode(offset, sigma, color, false, child)
     }
     pub(crate) fn drop_shadow_with_mode(
-        offset: Offset, sigma: f32, color: Color, shadow_only: bool, child: Self,
+        offset: Offset,
+        sigma: f32,
+        color: Color,
+        shadow_only: bool,
+        child: Self,
     ) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -2590,7 +2672,8 @@ impl Widget {
     #[doc(hidden)]
     #[must_use]
     pub fn with_navigation_barrier_after_content(mut self) -> Self {
-        self.semantic_properties_mut().navigation_barrier_after_content = true;
+        self.semantic_properties_mut()
+            .navigation_barrier_after_content = true;
         self
     }
 
@@ -2619,7 +2702,8 @@ impl Widget {
         self.type_().name()
     }
     pub(crate) fn with_container_diagnostic_identity(mut self) -> Self {
-        Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle")).is_container = true;
+        Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle")).is_container =
+            true;
         self
     }
 
@@ -2712,7 +2796,8 @@ impl RawScrollbar {
         let predicate = self.notification_predicate_callback();
         let snapshot = (predicate.is_some() || cfg!(debug_assertions)).then(|| {
             crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot::new(
-                predicate.is_some(), source,
+                predicate.is_some(),
+                source,
             )
         });
         let scrollbar = Widget::raw_scrollbar_with_style(

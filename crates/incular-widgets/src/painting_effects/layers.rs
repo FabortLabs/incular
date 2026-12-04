@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use incular_config::{Clip, TextDirection};
 use incular_core::{Color, Offset, Rect, Size};
-use incular_rendering::{Canvas, CornerRadii, DisplayList, FillRule, PaintCommand, Path, RRect, RSuperellipse, Stroke};
+use incular_rendering::{
+    Canvas, CornerRadii, DisplayList, FillRule, PaintCommand, Path, RRect, RSuperellipse, Stroke,
+};
 use typed_builder::TypedBuilder;
 
 use super::{
@@ -12,8 +14,8 @@ use super::{
     decoration::{BorderSide, BoxShape},
 };
 use crate::{
-    ClipPath, ClipRRect, ClipShape, CustomClipper, CustomPaint, CustomPainter, Positioned,
-    Stack, StackFit, Widget,
+    ClipPath, ClipRRect, ClipShape, CustomClipper, CustomPaint, CustomPainter, Positioned, Stack,
+    StackFit, Widget,
 };
 
 /// Controls capture when an embedded platform surface cannot be rasterized.
@@ -182,9 +184,20 @@ struct SuperellipseClipper(crate::BorderRadius);
 impl CustomClipper for SuperellipseClipper {
     fn get_clip(&self, size: Size) -> ClipShape {
         let radius = self.0;
-        let radii = [radius.top_left, radius.top_right, radius.bottom_right, radius.bottom_left]
-            .map(|corner| Size { width: corner.x.max(0.), height: corner.y.max(0.) });
-        ClipShape::RSuperellipse(RSuperellipse::new(Rect::from_origin_size(Offset::ZERO, size), radii))
+        let radii = [
+            radius.top_left,
+            radius.top_right,
+            radius.bottom_right,
+            radius.bottom_left,
+        ]
+        .map(|corner| Size {
+            width: corner.x.max(0.),
+            height: corner.y.max(0.),
+        });
+        ClipShape::RSuperellipse(RSuperellipse::new(
+            Rect::from_origin_size(Offset::ZERO, size),
+            radii,
+        ))
     }
 
     fn should_reclip(&self, old: &Self) -> bool {
@@ -194,7 +207,8 @@ impl CustomClipper for SuperellipseClipper {
 
 impl From<ClipRSuperellipse> for Widget {
     fn from(value: ClipRSuperellipse) -> Self {
-        let radius = value.border_radius
+        let radius = value
+            .border_radius
             .unwrap_or_else(|| BorderRadiusGeometry::circular(value.radius));
         crate::Builder::new(move |context| {
             let direction = match radius {
@@ -202,11 +216,17 @@ impl From<ClipRSuperellipse> for Widget {
                 _ => context.text_direction().unwrap_or(TextDirection::Ltr),
             };
             // The default clip changes painted corners, not the box hit area.
-            let clipper = crate::layout::ClipDelegate::new(SuperellipseClipper(radius.resolve(direction)))
-                .with_hit_testing(false);
-            ClipPath::builder().clipper(clipper).clip_behavior(value.clip_behavior)
-                .child(value.child.clone()).build().into()
-        }).into()
+            let clipper =
+                crate::layout::ClipDelegate::new(SuperellipseClipper(radius.resolve(direction)))
+                    .with_hit_testing(false);
+            ClipPath::builder()
+                .clipper(clipper)
+                .clip_behavior(value.clip_behavior)
+                .child(value.child.clone())
+                .build()
+                .into()
+        })
+        .into()
     }
 }
 
@@ -215,7 +235,10 @@ pub(crate) struct DebugDisablePhysicalShadows(pub(crate) bool);
 
 #[derive(Clone, PartialEq)]
 enum PhysicalShadowOutline {
-    Model { shape: BoxShape, corners: CornerRadii },
+    Model {
+        shape: BoxShape,
+        corners: CornerRadii,
+    },
     Path(Arc<Path>),
 }
 
@@ -236,7 +259,9 @@ impl CustomPainter for PhysicalShadowStroke {
             PhysicalShadowOutline::Model { shape, corners } => {
                 let rect = Rect::from_origin_size(Offset::ZERO, size);
                 match shape {
-                    BoxShape::Circle => Arc::new(OvalBorder::new(BorderSide::NONE).outer_path(rect)),
+                    BoxShape::Circle => {
+                        Arc::new(OvalBorder::new(BorderSide::NONE).outer_path(rect))
+                    }
                     BoxShape::Rectangle => {
                         let mut path = Path::builder();
                         path.rounded_rect(rect, *corners);
@@ -246,7 +271,14 @@ impl CustomPainter for PhysicalShadowStroke {
             }
         };
         let mut canvas = Canvas::default();
-        canvas.stroke_path(path, self.color, Stroke { width: self.width, ..Stroke::default() });
+        canvas.stroke_path(
+            path,
+            self.color,
+            Stroke {
+                width: self.width,
+                ..Stroke::default()
+            },
+        );
         canvas.finish()
     }
 
@@ -271,19 +303,28 @@ fn physical_debug_shadow(
     }
     let stroke = CustomPaint::from_painter(
         Size::ZERO,
-        PhysicalShadowStroke { outline, color, width: 2. * elevation },
-    ).into();
+        PhysicalShadowStroke {
+            outline,
+            color,
+            width: 2. * elevation,
+        },
+    )
+    .into();
     let hard: Widget = Stack::new([stroke, fill()])
         .fit(StackFit::Passthrough)
         .clip_behavior(Clip::None)
         .into();
     crate::Builder::new(move |context| {
-        if context.depend_on::<DebugDisablePhysicalShadows>().is_some_and(|setting| setting.0) {
+        if context
+            .depend_on::<DebugDisablePhysicalShadows>()
+            .is_some_and(|setting| setting.0)
+        {
             hard.clone()
         } else {
             normal.clone()
         }
-    }).into()
+    })
+    .into()
 }
 
 /// A physical layer widget with elevation, shadow, and corner radius.
@@ -357,7 +398,11 @@ impl PhysicalModel {
 impl From<PhysicalModel> for Widget {
     fn from(value: PhysicalModel) -> Self {
         let isolated = value.clip_behavior == Clip::AntiAliasWithSaveLayer;
-        let fill_inside = if isolated { value.color } else { Color::TRANSPARENT };
+        let fill_inside = if isolated {
+            value.color
+        } else {
+            Color::TRANSPARENT
+        };
         let child = physical_fill_in_clip(fill_inside, None, value.child);
         // The default physical outline clips paint but does not restrict
         // hit testing. Neither changing the clip mode nor adding a shadow
@@ -370,17 +415,26 @@ impl From<PhysicalModel> for Widget {
         let surface = |color| {
             CustomPaint::from_painter(
                 Size::ZERO,
-                PhysicalModelSurface { shape: value.shape, corners: value.border_radius, color },
+                PhysicalModelSurface {
+                    shape: value.shape,
+                    corners: value.border_radius,
+                    color,
+                },
             )
             .into()
         };
-        let fill = (!isolated).then_some(value.color).unwrap_or(Color::TRANSPARENT);
+        let fill = (!isolated)
+            .then_some(value.color)
+            .unwrap_or(Color::TRANSPARENT);
         let background = physical_elevation_background(
             value.elevation,
             value.shadow_color,
             || surface(Color::WHITE),
             surface(fill),
-            PhysicalShadowOutline::Model { shape: value.shape, corners: value.border_radius },
+            PhysicalShadowOutline::Model {
+                shape: value.shape,
+                corners: value.border_radius,
+            },
         );
         Stack::new([Positioned::fill(background).into(), child])
             .fit(StackFit::Passthrough)
@@ -444,13 +498,8 @@ fn physical_elevation_background(
         move |context| {
             let z = elevation * context.scale_factor() as f32;
             let (ambient, spot) = physical_shadow_tints(color);
-            let ambient = Widget::drop_shadow_with_mode(
-                Offset::ZERO,
-                z * 0.22,
-                ambient,
-                true,
-                mask.clone(),
-            );
+            let ambient =
+                Widget::drop_shadow_with_mode(Offset::ZERO, z * 0.22, ambient, true, mask.clone());
             let spot = Widget::drop_shadow_with_mode(
                 Offset::new(0., z),
                 z * (800. / 600. / 2.),
@@ -463,7 +512,8 @@ fn physical_elevation_background(
                 .clip_behavior(Clip::None)
                 .into()
         }
-    }).into();
+    })
+    .into();
     physical_debug_shadow(normal, || fill, outline, elevation, color)
 }
 
@@ -485,10 +535,16 @@ fn physical_shadow_tints(color: Color) -> (Color, Color) {
     let gray_alpha = alpha * (1. - 0.4 * luminance);
     let color_scale = (alpha_adjust * tonal).clamp(0., 1.) * (1. - gray_alpha);
     let spot_alpha = color_scale + gray_alpha;
-    let rgb_scale = if spot_alpha > 0. { color_scale / spot_alpha } else { 0. };
+    let rgb_scale = if spot_alpha > 0. {
+        color_scale / spot_alpha
+    } else {
+        0.
+    };
     let channel = |input| (f32::from(input) * rgb_scale).round() as u8;
     let spot = Color::rgba(
-        channel(color.red), channel(color.green), channel(color.blue),
+        channel(color.red),
+        channel(color.green),
+        channel(color.blue),
         (spot_alpha * 255.).round() as u8,
     );
     (ambient, spot)
@@ -574,8 +630,12 @@ impl From<PhysicalShape> for Widget {
         let surface = |color| {
             CustomPaint::from_painter(
                 Size::ZERO,
-                PhysicalPathSurface { path: clipper.clone(), color },
-            ).into()
+                PhysicalPathSurface {
+                    path: clipper.clone(),
+                    color,
+                },
+            )
+            .into()
         };
         let fill = physical_elevation_background(
             elevation,
@@ -611,9 +671,14 @@ impl CustomPainter for PhysicalGroupFill {
         if self.color.alpha == 0 {
             return list;
         }
-        let bounds = self.path_bounds.unwrap_or(Rect::from_origin_size(Offset::ZERO, size));
+        let bounds = self
+            .path_bounds
+            .unwrap_or(Rect::from_origin_size(Offset::ZERO, size));
         if bounds.size.width > 0. && bounds.size.height > 0. {
-            list.push(PaintCommand::HardEdgeRect { rect: bounds, color: self.color });
+            list.push(PaintCommand::HardEdgeRect {
+                rect: bounds,
+                color: self.color,
+            });
         }
         list
     }

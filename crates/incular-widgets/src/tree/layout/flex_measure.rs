@@ -86,7 +86,10 @@ impl WidgetTree {
                 }
                 match widget.kind() {
                     WidgetKind::Flexible { flex, fit, .. } => return (*flex, *fit),
-                    WidgetKind::LayoutBuilder { constraint_dependent: false, .. }
+                    WidgetKind::LayoutBuilder {
+                        constraint_dependent: false,
+                        ..
+                    }
                     | WidgetKind::AnimationTicker { .. } => {}
                     _ => return (0, FlexFit::Loose),
                 }
@@ -268,14 +271,8 @@ impl WidgetTree {
         };
         let (measured, _) = measure_flex_children(constraints, flex, &metadata, |index, bounds| {
             let child = children[index];
-            with_recursive_tree_stack(|| {
-                self.dry_size_and_selected_baseline(
-                    child,
-                    bounds,
-                    policy,
-                )
-            })
-            .ok_or(())
+            with_recursive_tree_stack(|| self.dry_size_and_selected_baseline(child, bounds, policy))
+                .ok_or(())
         })
         .ok()?;
         let positioned = incular_layout::layout_flex(constraints, &measured, flex);

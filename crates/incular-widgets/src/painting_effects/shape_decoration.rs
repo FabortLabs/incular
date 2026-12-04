@@ -16,16 +16,16 @@ use incular_rendering::{Brush, Canvas, CornerRadii, DisplayList, FillRule, Gradi
 
 use super::box_painter::DecorationPosition;
 use super::decoration::{
-    BorderSide, BorderStyle, BoxDecoration, BoxLinearGradient, BoxRadialGradient, BoxShadow, BoxShape,
-    BoxSweepGradient, DecorationImage, faded_brush, faded_decoration_image,
+    BorderSide, BorderStyle, BoxDecoration, BoxLinearGradient, BoxRadialGradient, BoxShadow,
+    BoxShape, BoxSweepGradient, DecorationImage, faded_brush, faded_decoration_image,
     lerp_raw_brush,
 };
 use super::geometry::BorderRadiusGeometry;
 use super::shape_borders::{CircleBorder, RoundedRectangleBorder, ShapeBorder, lerp_shape_border};
 use crate::layout::ClipDelegate;
 use crate::{
-    Builder, ClipPath, ClipShape, CustomClipper, CustomPaint, LayoutBuilder,
-    Positioned, Stack, Widget,
+    Builder, ClipPath, ClipShape, CustomClipper, CustomPaint, LayoutBuilder, Positioned, Stack,
+    Widget,
 };
 
 /// A gradient whose coordinates are relative to a shape's paint box.
@@ -106,7 +106,8 @@ pub struct ShapeDecoration {
 
 impl std::fmt::Debug for ShapeDecoration {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("ShapeDecoration")
+        formatter
+            .debug_struct("ShapeDecoration")
             .field("color", &self.color)
             .field("gradient", &self.gradient)
             .field("aligned_gradient", &self.aligned_gradient)
@@ -161,10 +162,15 @@ impl ShapeDecoration {
     pub fn from_box_decoration(source: &BoxDecoration) -> Self {
         let custom = source.custom_border.as_ref();
         let logical = source.directional_border.as_deref();
-        let uniform = custom.map_or_else(|| logical.map_or_else(
-            || source.border.is_none_or(|border| border.is_uniform()),
-            |border| border.is_uniform(),
-        ), |border| border.behavior().is_uniform());
+        let uniform = custom.map_or_else(
+            || {
+                logical.map_or_else(
+                    || source.border.is_none_or(|border| border.is_uniform()),
+                    |border| border.is_uniform(),
+                )
+            },
+            |border| border.behavior().is_uniform(),
+        );
         let side = custom
             .map(|border| border.behavior().top())
             .or_else(|| logical.map(|border| border.top))
@@ -522,8 +528,8 @@ fn lerp_shape_decoration(a: &ShapeDecoration, b: &ShapeDecoration, t: f32) -> Sh
         };
         (gradient, None)
     };
-    let shape = lerp_shape_border(Some(&a.shape), Some(&b.shape), t)
-        .expect("two present shape outlines");
+    let shape =
+        lerp_shape_border(Some(&a.shape), Some(&b.shape), t).expect("two present shape outlines");
     ShapeDecoration {
         color: if gradient.is_none() && aligned_gradient.is_none() {
             OptionalColorTween::new(a.color, b.color).lerp(t)
@@ -641,8 +647,11 @@ impl From<DecoratedShapeBox> for Widget {
             let mut layers: Vec<Widget> = Vec::with_capacity(decoration.shadows.len() + 3);
             layers.extend(decoration.shadows.iter().map(|shadow| {
                 if disable_shadow_blur {
-                    return CustomPaint::new(size, decoration.paint_shadow(size, shadow, direction))
-                        .into();
+                    return CustomPaint::new(
+                        size,
+                        decoration.paint_shadow(size, shadow, direction),
+                    )
+                    .into();
                 }
                 super::box_shadow_values::styled_shadow(size, shadow, None, |paint| {
                     decoration.paint_shadow(size, paint, direction)

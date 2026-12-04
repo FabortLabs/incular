@@ -13,9 +13,7 @@ use std::{
 use incular_animation::{
     AnimationController, AnimationStatus, Channel, Curve, MotionValue, Transition,
 };
-use incular_config::{
-    Alignment, Clip, Constraints, EdgeInsets, TextDirection,
-};
+use incular_config::{Alignment, Clip, Constraints, EdgeInsets, TextDirection};
 use incular_core::{Color, Lerp, Offset, Rect, Size, Transform as CoreTransform};
 use incular_text::{TextAlign, TextHeightBehavior, TextOverflow, TextStyle};
 
@@ -683,7 +681,11 @@ impl AnimatedPadding {
     #[must_use]
     pub fn without_child(padding: impl Into<EdgeInsetsGeometry>, duration: Duration) -> Self {
         let padding = padding.into();
-        debug_assert_eq!(padding, padding.non_negative(), "padding must be non-negative");
+        debug_assert_eq!(
+            padding,
+            padding.non_negative(),
+            "padding must be non-negative"
+        );
         Self {
             padding,
             child: None,
@@ -784,10 +786,7 @@ impl AnimatedAlign {
 
     /// Creates the Flutter default of an alignment widget with no child.
     #[must_use]
-    pub fn without_child(
-        alignment: impl Into<AlignmentGeometry>,
-        duration: Duration,
-    ) -> Self {
+    pub fn without_child(alignment: impl Into<AlignmentGeometry>, duration: Duration) -> Self {
         Self {
             alignment: alignment.into(),
             width_factor: None,

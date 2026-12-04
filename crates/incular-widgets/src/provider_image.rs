@@ -14,16 +14,14 @@ use std::{
 use incular_core::{Size, reactivity::DependencySource};
 use incular_image::{
     AnyImageProvider, ImageChunkEvent, ImageChunkSubscription, ImageConfiguration, ImageError,
-    ImageHandle, ImageInfo,
-    ImageLoadState, ImagePlayback, ImagePlaybackKeepAlive, ImagePlaybackSubscription,
-    ImageProvider, ImageResizeOptions, ImageStream, ImageStreamLiveUse, ResizeImage,
+    ImageHandle, ImageInfo, ImageLoadState, ImagePlayback, ImagePlaybackKeepAlive,
+    ImagePlaybackSubscription, ImageProvider, ImageResizeOptions, ImageStream, ImageStreamLiveUse,
+    ResizeImage,
 };
 
 use crate::scroll_aware_image_provider::{ScrollAwareContext, ScrollAwareImageProvider};
 use crate::tree::{ImageOptions, RetainedState, image_option_setters};
-use crate::{
-    BuildContext, DefaultAssetBundle, ExcludeSemantics, Image, Semantics, Widget,
-};
+use crate::{BuildContext, DefaultAssetBundle, ExcludeSemantics, Image, Semantics, Widget};
 
 /// Flutter's `ImageFrameBuilder`: wraps the image once per frame. `frame` is
 /// `None` until the first frame is ready, then counts delivered frames
@@ -117,7 +115,9 @@ impl ProviderImage {
     pub fn image_provider(&self) -> Option<&AnyImageProvider> {
         match &self.source {
             ImageWidgetSource::Provider(provider)
-            | ImageWidgetSource::AnimatedMemory { fallback: provider, .. } => Some(provider),
+            | ImageWidgetSource::AnimatedMemory {
+                fallback: provider, ..
+            } => Some(provider),
             ImageWidgetSource::Playback(_) => None,
         }
     }
@@ -481,7 +481,8 @@ impl ProviderImageState {
         let synchronous = next.has_ready_frame();
         self.complete_on_subscribe.set(synchronous);
         self.last_frames_seen.set(
-            next.frames_published().saturating_sub(u64::from(synchronous)),
+            next.frames_published()
+                .saturating_sub(u64::from(synchronous)),
         );
         *resolved = Some(key);
         *stream = Some(next.clone());
@@ -589,7 +590,8 @@ impl ProviderImageState {
                         || delta.saturating_sub(1),
                         |previous| u64::from(previous).saturating_add(delta),
                     );
-                    self.frame.set(Some(u32::try_from(index).unwrap_or(u32::MAX)));
+                    self.frame
+                        .set(Some(u32::try_from(index).unwrap_or(u32::MAX)));
                     self.synchronous.set(
                         self.synchronous.get() || self.complete_on_subscribe.get() || resuming,
                     );
@@ -620,10 +622,18 @@ impl ProviderImageState {
             config.raw(
                 displayed.as_ref().map(|frame| frame.image.clone()),
                 None,
-                displayed.as_ref().and_then(|frame| frame.debug_label.clone()),
+                displayed
+                    .as_ref()
+                    .and_then(|frame| frame.debug_label.clone()),
             )
         };
-        config.decorate(context, raw, self.frame.get(), self.synchronous.get(), progress)
+        config.decorate(
+            context,
+            raw,
+            self.frame.get(),
+            self.synchronous.get(),
+            progress,
+        )
     }
 }
 
@@ -662,7 +672,9 @@ fn debug_image_failure(error: &ImageError, report: bool) -> Widget {
     use incular_rendering::Shadow;
     use incular_text::{TextAlign, TextStyle};
 
-    use crate::{Alignment, FittedBox, Padding, Placeholder, Positioned, Stack, Text, TextDirection};
+    use crate::{
+        Alignment, FittedBox, Padding, Placeholder, Positioned, Stack, Text, TextDirection,
+    };
 
     let message = error.to_string();
     if report {
@@ -821,10 +833,8 @@ impl PlaybackImageState {
             }
             #[cfg(debug_assertions)]
             {
-                let report = !std::mem::replace(
-                    &mut self.displayed.borrow_mut().debug_reported,
-                    true,
-                );
+                let report =
+                    !std::mem::replace(&mut self.displayed.borrow_mut().debug_reported, true);
                 return debug_image_failure(error, report);
             }
         }

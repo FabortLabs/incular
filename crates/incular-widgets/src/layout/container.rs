@@ -16,9 +16,7 @@ use typed_builder::TypedBuilder;
 use crate::layout::basic::{
     Align, ClipRRect, ClipRect, ConstrainedBox, FractionallySizedBox, Padding, SizedBox,
 };
-use crate::{
-    AlignmentGeometry, Decoration, DecorationPosition, Transform, Widget,
-};
+use crate::{AlignmentGeometry, Decoration, DecorationPosition, Transform, Widget};
 
 /// A convenience composition widget combining sizing, constraints, margin,
 /// padding, background color/decoration, alignment, transforms, and clipping.
@@ -274,8 +272,8 @@ impl Container {
         // A ShapeDecoration can provide directional insets and a
         // direction-sensitive clip path. Resolve both from the same scope.
         if let Some(Decoration::Shape(shape)) = decoration {
-            let effective_padding =
-                value.padding.unwrap_or(EdgeInsetsGeometry::ZERO) + shape.shape.dimensions_geometry();
+            let effective_padding = value.padding.unwrap_or(EdgeInsetsGeometry::ZERO)
+                + shape.shape.dimensions_geometry();
             if needs_padding(effective_padding) {
                 current = Padding::new(effective_padding, current).into();
             }
@@ -364,8 +362,14 @@ impl Container {
                 current = decoration.decorate(current, DecorationPosition::Background);
             }
             None if background.is_some() || border.is_some() || !radius.is_zero() => {
-                current =
-                    Widget::decorated_with_hit(None, background, border, radius, Some(current), None);
+                current = Widget::decorated_with_hit(
+                    None,
+                    background,
+                    border,
+                    radius,
+                    Some(current),
+                    None,
+                );
             }
             None => {}
         }

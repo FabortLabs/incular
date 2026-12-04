@@ -304,7 +304,9 @@ impl RequiredListCacheWindow {
         // The new delegate runs the previous cached builders before
         // layout discards rows outside the updated scroll window.
         for index in std::mem::take(&mut self.pending) {
-            widgets.entry(index).or_insert_with(|| builder.required(index));
+            widgets
+                .entry(index)
+                .or_insert_with(|| builder.required(index));
         }
     }
 }
@@ -400,7 +402,6 @@ impl FixedExtentRenderSliver {
         }
         None
     }
-
 }
 
 impl RenderSliver for FixedExtentRenderSliver {
@@ -422,7 +423,9 @@ impl RenderSliver for FixedExtentRenderSliver {
     }
 
     fn child_count(&self) -> Option<usize> {
-        self.open_end_lower_bound.is_none().then_some(self.item_count)
+        self.open_end_lower_bound
+            .is_none()
+            .then_some(self.item_count)
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
@@ -465,15 +468,21 @@ impl RenderSliver for FixedExtentRenderSliver {
                     ..SliverGeometry::ZERO
                 });
             }
-            if let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
+            if let Some(end) = self
+                .builder
+                .materialize_until_end(range.clone(), &mut self.widgets)
+            {
                 self.item_count = match self.open_end_lower_bound.take() {
-                    Some(known) if end == range.start => self.builder.resolve_contiguous_end(
-                        known.min(end), end, &mut self.widgets,
-                    ),
+                    Some(known) if end == range.start => {
+                        self.builder
+                            .resolve_contiguous_end(known.min(end), end, &mut self.widgets)
+                    }
                     _ => end,
                 };
             } else {
-                if let Some(known) = self.open_end_lower_bound.as_mut() && !range.is_empty() {
+                if let Some(known) = self.open_end_lower_bound.as_mut()
+                    && !range.is_empty()
+                {
                     *known = (*known).max(range.end);
                 }
                 break (metrics, range);
@@ -638,7 +647,11 @@ impl LayoutExtentRenderSliver {
         extent_for_layout: ExtentForLayout,
         builder: Rc<dyn Fn(usize) -> Widget>,
     ) -> Self {
-        Self::from_builder(item_count, extent_for_layout, LazyBoxBuilder::Required(builder))
+        Self::from_builder(
+            item_count,
+            extent_for_layout,
+            LazyBoxBuilder::Required(builder),
+        )
     }
 
     pub(super) fn from_builder(
@@ -660,7 +673,10 @@ impl RenderSliver for LayoutExtentRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let (range, total) = loop {
             let (range, total) = self.extents.resolve(self.item_count, constraints);
-            if let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
+            if let Some(end) = self
+                .builder
+                .materialize_until_end(range.clone(), &mut self.widgets)
+            {
                 self.item_count = end;
                 self.extents.truncate_at(end);
             } else {
@@ -765,7 +781,12 @@ impl GridRenderSliver {
         builder: Rc<dyn Fn(usize) -> Widget>,
         axis: Axis,
     ) -> Self {
-        Self::from_builder(item_count, delegate, LazyBoxBuilder::Required(builder), axis)
+        Self::from_builder(
+            item_count,
+            delegate,
+            LazyBoxBuilder::Required(builder),
+            axis,
+        )
     }
 
     pub(super) fn from_builder(
@@ -806,14 +827,20 @@ impl RenderSliver for GridRenderSliver {
         source: super::SliverKeepAliveSource,
         keep_alive: bool,
     ) -> bool {
-        let tile = if self.layout_keyed_tiles { child.item_index() } else { grid_tile };
+        let tile = if self.layout_keyed_tiles {
+            child.item_index()
+        } else {
+            grid_tile
+        };
         tile.is_some_and(|index| {
             set_cached_keep_alive(&mut self.widgets, index, source, keep_alive)
         })
     }
 
     fn child_count(&self) -> Option<usize> {
-        self.open_end_lower_bound.is_none().then_some(self.item_count)
+        self.open_end_lower_bound
+            .is_none()
+            .then_some(self.item_count)
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
@@ -839,15 +866,21 @@ impl RenderSliver for GridRenderSliver {
                 .min(self.item_count)
                 .max(first);
             let range = first..last;
-            if let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
+            if let Some(end) = self
+                .builder
+                .materialize_until_end(range.clone(), &mut self.widgets)
+            {
                 self.item_count = match self.open_end_lower_bound.take() {
-                    Some(known) if end == range.start => self.builder.resolve_contiguous_end(
-                        known.min(end), end, &mut self.widgets,
-                    ),
+                    Some(known) if end == range.start => {
+                        self.builder
+                            .resolve_contiguous_end(known.min(end), end, &mut self.widgets)
+                    }
                     _ => end,
                 };
             } else {
-                if let Some(known) = self.open_end_lower_bound.as_mut() && !range.is_empty() {
+                if let Some(known) = self.open_end_lower_bound.as_mut()
+                    && !range.is_empty()
+                {
                     *known = (*known).max(range.end);
                 }
                 break range;
@@ -870,10 +903,11 @@ impl RenderSliver for GridRenderSliver {
                         widget,
                         offset: tile.scroll_offset,
                         cross_offset: tile.cross_axis_offset,
-                        constraints: Constraints::tight(constraints.axis.size(
-                            tile.main_axis_extent,
-                            tile.cross_axis_extent,
-                        )),
+                        constraints: Constraints::tight(
+                            constraints
+                                .axis
+                                .size(tile.main_axis_extent, tile.cross_axis_extent),
+                        ),
                         extent: tile.main_axis_extent,
                         placement,
                     }
@@ -881,7 +915,11 @@ impl RenderSliver for GridRenderSliver {
                 .collect();
             let mut geometry = SliverGeometry::from_scroll_extent(constraints, total);
             geometry.has_visual_overflow |= constraints.overlap != 0.;
-            return SliverLayout { geometry, children, absorbed_overlap: 0. };
+            return SliverLayout {
+                geometry,
+                children,
+                absorbed_overlap: 0.,
+            };
         }
         let start_row = active.start / columns;
         let row_range = if active.is_empty() {
@@ -933,14 +971,22 @@ impl RenderSliver for GridRenderSliver {
                     } else {
                         incular_config::TextDirection::Ltr
                     };
-                    Widget::from(Row::new(cells).spacing(cross_spacing).text_direction(direction))
+                    Widget::from(
+                        Row::new(cells)
+                            .spacing(cross_spacing)
+                            .text_direction(direction),
+                    )
                 } else {
                     let direction = if reverse_cross {
                         incular_config::VerticalDirection::Up
                     } else {
                         incular_config::VerticalDirection::Down
                     };
-                    Widget::from(Column::new(cells).spacing(cross_spacing).vertical_direction(direction))
+                    Widget::from(
+                        Column::new(cells)
+                            .spacing(cross_spacing)
+                            .vertical_direction(direction),
+                    )
                 }
                 .with_keep_alive_request(keep_row);
                 SliverChildLayout {
@@ -987,19 +1033,30 @@ impl RenderSliver for CustomGridRenderSliver {
         let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
         let cache_end = cache_start + constraints.remaining_cache_extent.max(0.);
         let active = loop {
-            let first = layout.min_child_index_for_scroll_offset(cache_start).min(self.item_count);
-            let last = layout.max_child_index_for_scroll_offset(cache_end)
-                .saturating_add(1).min(self.item_count).max(first);
+            let first = layout
+                .min_child_index_for_scroll_offset(cache_start)
+                .min(self.item_count);
+            let last = layout
+                .max_child_index_for_scroll_offset(cache_end)
+                .saturating_add(1)
+                .min(self.item_count)
+                .max(first);
             let range = first..last;
-            if let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
+            if let Some(end) = self
+                .builder
+                .materialize_until_end(range.clone(), &mut self.widgets)
+            {
                 self.item_count = match self.open_end_lower_bound.take() {
                     Some(known) if end == range.start => {
-                        self.builder.resolve_contiguous_end(known.min(end), end, &mut self.widgets)
+                        self.builder
+                            .resolve_contiguous_end(known.min(end), end, &mut self.widgets)
                     }
                     _ => end,
                 };
             } else {
-                if let Some(known) = self.open_end_lower_bound.as_mut() && !range.is_empty() {
+                if let Some(known) = self.open_end_lower_bound.as_mut()
+                    && !range.is_empty()
+                {
                     *known = (*known).max(range.end);
                 }
                 break range;
@@ -1009,21 +1066,33 @@ impl RenderSliver for CustomGridRenderSliver {
         let children = fixed_cache_slots(active, &parked)
             .map(|(index, placement)| {
                 let tile = layout.geometry_for_child_index(index);
-                let widget = self.widgets.entry(index)
-                    .or_insert_with(|| self.builder.required(index)).clone();
+                let widget = self
+                    .widgets
+                    .entry(index)
+                    .or_insert_with(|| self.builder.required(index))
+                    .clone();
                 let extent = finite_non_negative(tile.main_axis_extent);
                 let cross = finite_non_negative(tile.cross_axis_extent);
                 SliverChildLayout {
                     id: SliverChildId::list_item(index),
                     semantic_index: widget.semantic_index().or(Some(index)),
                     widget,
-                    offset: if tile.scroll_offset.is_finite() { tile.scroll_offset } else { 0. },
-                    cross_offset: if tile.cross_axis_offset.is_finite() { tile.cross_axis_offset } else { 0. },
+                    offset: if tile.scroll_offset.is_finite() {
+                        tile.scroll_offset
+                    } else {
+                        0.
+                    },
+                    cross_offset: if tile.cross_axis_offset.is_finite() {
+                        tile.cross_axis_offset
+                    } else {
+                        0.
+                    },
                     constraints: Constraints::tight(constraints.axis.size(extent, cross)),
                     extent,
                     placement,
                 }
-            }).collect();
+            })
+            .collect();
         let total = finite_non_negative(layout.compute_max_scroll_offset(self.item_count));
         SliverLayout {
             geometry: SliverGeometry::from_scroll_extent(constraints, total),
@@ -1049,14 +1118,15 @@ impl RenderSliver for CustomGridRenderSliver {
     }
 
     fn child_count(&self) -> Option<usize> {
-        self.open_end_lower_bound.is_none().then_some(self.item_count)
+        self.open_end_lower_bound
+            .is_none()
+            .then_some(self.item_count)
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
         Some(self)
     }
 }
-
 
 /// Extrapolates from a contiguous measured sample using Flutter's default
 /// SliverMultiBoxAdaptorElement policy. The end of a counted list is exact.
@@ -1070,7 +1140,10 @@ pub(super) fn estimate_sliver_list_scroll_extent(
     let Some(count) = count else {
         return Some(f64::INFINITY);
     };
-    if first > last || last >= count || !leading.is_finite() || !trailing.is_finite()
+    if first > last
+        || last >= count
+        || !leading.is_finite()
+        || !trailing.is_finite()
         || trailing < leading
     {
         return None;
@@ -1332,7 +1405,11 @@ impl RenderSliver for VariableExtentRenderSliver {
         let slots = self.index.len();
         self.open_end_lower_bound
             .is_none()
-            .then_some(if self.separated { slots.div_ceil(2) } else { slots })
+            .then_some(if self.separated {
+                slots.div_ceil(2)
+            } else {
+                slots
+            })
     }
 
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
@@ -1525,15 +1602,16 @@ impl RenderSliver for VariableExtentRenderSliver {
                 agreed_extent(Some(0))
                     .zip(agreed_extent(Some(1)))
                     .is_some_and(|(item, separator)| {
-                        self.index.set_alternating_unmeasured_estimate(item, separator)
+                        self.index
+                            .set_alternating_unmeasured_estimate(item, separator)
                     })
             } else {
                 agreed_extent(None).is_some_and(|extent| {
                     // A tiny first tile says nothing about subsequent rows.
                     // Keep the fallback until a second real row agrees
                     // before widening an uncounted list's cold window.
-                    let confirmed = !transferred.contains(&1)
-                        && self.index.measured_extent(1) == Some(extent);
+                    let confirmed =
+                        !transferred.contains(&1) && self.index.measured_extent(1) == Some(extent);
                     (!sample_open_leading || extent >= self.index.estimated_extent() || confirmed)
                         && self.index.set_unmeasured_estimate(extent)
                 })
@@ -1542,17 +1620,23 @@ impl RenderSliver for VariableExtentRenderSliver {
                 range = materialized_range(bias);
             }
         }
-        while let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
+        while let Some(end) = self
+            .builder
+            .materialize_until_end(range.clone(), &mut self.widgets)
+        {
             let end = match self.open_end_lower_bound.take() {
                 Some(known) if end == range.start => {
-                    self.builder.resolve_contiguous_end(known.min(end), end, &mut self.widgets)
+                    self.builder
+                        .resolve_contiguous_end(known.min(end), end, &mut self.widgets)
                 }
                 _ => end,
             };
             self.index.set_len(end);
             range = materialized_range(bias);
         }
-        if let Some(known) = self.open_end_lower_bound.as_mut() && !range.is_empty() {
+        if let Some(known) = self.open_end_lower_bound.as_mut()
+            && !range.is_empty()
+        {
             *known = (*known).max(range.end);
         }
         if self.known_static_bias.is_none()
@@ -1831,7 +1915,10 @@ impl FloatingHeaderRenderSliver {
                 let (duration, curve) = if signal.ended_direction == UserScrollDirection::Forward {
                     (self.snap_style.duration, &self.snap_style.curve)
                 } else {
-                    (self.snap_style.reverse_duration, &self.snap_style.reverse_curve)
+                    (
+                        self.snap_style.reverse_duration,
+                        &self.snap_style.reverse_curve,
+                    )
                 };
                 self.scroll_state.begin_snap(
                     signal.ended_direction,
@@ -3047,14 +3134,20 @@ impl ViewportExtentRenderSliver {
         self.children
             .as_ref()
             .and_then(|children| children.get(index).cloned())
-            .or_else(|| self.builder.as_ref().and_then(|builder| builder.build(index)))
+            .or_else(|| {
+                self.builder
+                    .as_ref()
+                    .and_then(|builder| builder.build(index))
+            })
     }
 
     fn child_widget(&mut self, index: usize) -> Widget {
         if let Some(widget) = self.widgets.get(&index) {
             return widget.clone();
         }
-        let widget = self.build_child(index).expect("page index covered by the active range");
+        let widget = self
+            .build_child(index)
+            .expect("page index covered by the active range");
         self.widgets.insert(index, widget.clone());
         widget
     }
@@ -3066,23 +3159,35 @@ impl ViewportExtentRenderSliver {
         // An app callback observes the previous cache in original index
         // order. For static children only parked-state candidates need a
         // lookup; construct the key map once, and only if one has a key.
-        let mut indices: Vec<_> = previous.widgets.iter().filter_map(|(&index, widget)| {
-            (find_index.is_some() || widget.keep_alive_request()).then_some(index)
-        }).collect();
+        let mut indices: Vec<_> = previous
+            .widgets
+            .iter()
+            .filter_map(|(&index, widget)| {
+                (find_index.is_some() || widget.keep_alive_request()).then_some(index)
+            })
+            .collect();
         indices.sort_unstable();
         for index in indices {
             let old = &previous.widgets[&index];
-            let destination = old.key().and_then(|key| {
-                if let Some(find) = &find_index {
-                    return super::child_delegates::lookup_child_index(find, key);
-                }
-                let children = children.as_ref()?;
-                static_indices.get_or_init(|| {
-                    children.iter().enumerate().filter_map(|(i, child)| {
-                        Some((child.key()?.clone(), i))
-                    }).collect()
-                }).get(key).copied()
-            }).unwrap_or(index);
+            let destination = old
+                .key()
+                .and_then(|key| {
+                    if let Some(find) = &find_index {
+                        return super::child_delegates::lookup_child_index(find, key);
+                    }
+                    let children = children.as_ref()?;
+                    static_indices
+                        .get_or_init(|| {
+                            children
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(i, child)| Some((child.key()?.clone(), i)))
+                                .collect()
+                        })
+                        .get(key)
+                        .copied()
+                })
+                .unwrap_or(index);
             if !old.keep_alive_request()
                 || destination >= self.item_count
                 || self.widgets.contains_key(&destination)
@@ -3124,7 +3229,9 @@ impl RenderSliver for ViewportExtentRenderSliver {
     }
 
     fn child_count(&self) -> Option<usize> {
-        self.open_end_lower_bound.is_none().then_some(self.item_count)
+        self.open_end_lower_bound
+            .is_none()
+            .then_some(self.item_count)
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
@@ -3178,7 +3285,9 @@ impl RenderSliver for ViewportExtentRenderSliver {
                     _ => end,
                 };
             } else {
-                if let Some(known) = self.open_end_lower_bound.as_mut() && !range.is_empty() {
+                if let Some(known) = self.open_end_lower_bound.as_mut()
+                    && !range.is_empty()
+                {
                     *known = (*known).max(range.end);
                 }
                 break (metrics, range);
@@ -3285,7 +3394,9 @@ impl RenderSliver for ResizingHeaderRenderSliver {
     }
 
     fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
-        self.prototypes.as_mut().is_some_and(|model| model.record(child, extent))
+        self.prototypes
+            .as_mut()
+            .is_some_and(|model| model.record(child, extent))
     }
 
     fn invalidate_child_measurement(&mut self, child: SliverChildId) {
@@ -3375,13 +3486,24 @@ impl RenderSliver for ResizingHeaderRenderSliver {
             + stretch)
             .min(f32::MAX);
         let (child_constraints, current) = self.prototypes.as_mut().map_or_else(
-            || (
-                sliver_child_constraints(constraints.axis, constraints.cross_axis_extent, Some(requested_extent)),
-                requested_extent,
-            ),
-            |model| model.visible_child_layout(
-                constraints.axis, constraints.cross_axis_extent, self.min_extent, requested_extent,
-            ),
+            || {
+                (
+                    sliver_child_constraints(
+                        constraints.axis,
+                        constraints.cross_axis_extent,
+                        Some(requested_extent),
+                    ),
+                    requested_extent,
+                )
+            },
+            |model| {
+                model.visible_child_layout(
+                    constraints.axis,
+                    constraints.cross_axis_extent,
+                    self.min_extent,
+                    requested_extent,
+                )
+            },
         );
         // Pinned persistent headers trim their leading edge even without
         // a floating expansion configuration or an animation provider.
@@ -3404,7 +3526,9 @@ impl RenderSliver for ResizingHeaderRenderSliver {
             SliverHeaderScrollBehavior::Pinned if self.prototypes.is_some() => {
                 let remaining = constraints.remaining_paint_extent;
                 let paint_extent = current.min(remaining);
-                let layout_extent = current.min(self.max_extent - scroll_offset).clamp(0., remaining);
+                let layout_extent = current
+                    .min(self.max_extent - scroll_offset)
+                    .clamp(0., remaining);
                 (
                     SliverGeometry {
                         scroll_extent: self.max_extent,
@@ -3420,7 +3544,11 @@ impl RenderSliver for ResizingHeaderRenderSliver {
                         scroll_offset_correction: None,
                     },
                     0.,
-                    if paint_extent > 0. { SliverChildPlacement::Pinned } else { SliverChildPlacement::CacheOnly },
+                    if paint_extent > 0. {
+                        SliverChildPlacement::Pinned
+                    } else {
+                        SliverChildPlacement::CacheOnly
+                    },
                 )
             }
             SliverHeaderScrollBehavior::Pinned | SliverHeaderScrollBehavior::FloatingPinned => (
@@ -5115,8 +5243,11 @@ impl SequenceRenderSliver {
                     };
                     if main.is_finite() {
                         let offset = axis.offset(main, 0.);
-                        let place = |rect: Rect| Rect::from_origin_size(rect.origin + offset, rect.size);
-                        self.debug_padding_regions.borrow_mut().push((place(outer), inner.map(place)));
+                        let place =
+                            |rect: Rect| Rect::from_origin_size(rect.origin + offset, rect.size);
+                        self.debug_padding_regions
+                            .borrow_mut()
+                            .push((place(outer), inner.map(place)));
                     }
                 }
             }
@@ -5258,7 +5389,9 @@ impl RenderSliver for SequenceRenderSliver {
     }
 
     fn can_sample_startup_extents(&self) -> bool {
-        self.children.iter().any(|child| child.borrow().can_sample_startup_extents())
+        self.children
+            .iter()
+            .any(|child| child.borrow().can_sample_startup_extents())
     }
 
     fn seed_uniform_scroll_positions(&mut self) {
@@ -5549,12 +5682,12 @@ fn adopt_indexed_keep_alives(
     probes: &mut u64,
 ) -> bool {
     if let (Some(fresh), Some(retained)) = (
-        fresh
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<crate::advanced_slivers::AnimatedCollectionRenderSliver>()),
-        retained
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<crate::advanced_slivers::AnimatedCollectionRenderSliver>()),
+        fresh.as_any_mut().and_then(|any| {
+            any.downcast_mut::<crate::advanced_slivers::AnimatedCollectionRenderSliver>()
+        }),
+        retained.as_any_mut().and_then(|any| {
+            any.downcast_mut::<crate::advanced_slivers::AnimatedCollectionRenderSliver>()
+        }),
     ) {
         fresh.adopt_grid_keys(retained);
         return true;
@@ -5609,9 +5742,10 @@ fn adopt_indexed_keep_alives(
     ) {
         if fresh.item_extent == retained.item_extent {
             fresh.last_cache_range = retained.last_cache_range.clone();
-            if let (Some(fresh), Some(retained)) =
-                (&mut fresh.required_cache_window, &retained.required_cache_window)
-            {
+            if let (Some(fresh), Some(retained)) = (
+                &mut fresh.required_cache_window,
+                &retained.required_cache_window,
+            ) {
                 fresh.adopt(retained);
             }
         }
@@ -5667,8 +5801,12 @@ fn adopt_indexed_keep_alives(
         return true;
     }
     if let (Some(fresh), Some(retained)) = (
-        fresh.as_any_mut().and_then(|any| any.downcast_mut::<CustomGridRenderSliver>()),
-        retained.as_any_mut().and_then(|any| any.downcast_mut::<CustomGridRenderSliver>()),
+        fresh
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<CustomGridRenderSliver>()),
+        retained
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<CustomGridRenderSliver>()),
     ) {
         transfer_keep_alives(
             &retained.widgets,
@@ -5700,8 +5838,10 @@ fn adopt_variable_extent_measurements(
         return false;
     };
     if preserve_anchor
-        && let (Some(fresh), Some(retained)) =
-            (&mut fresh.required_cache_window, &retained.required_cache_window)
+        && let (Some(fresh), Some(retained)) = (
+            &mut fresh.required_cache_window,
+            &retained.required_cache_window,
+        )
     {
         fresh.adopt(retained);
     }
@@ -5724,8 +5864,8 @@ fn adopt_variable_extent_measurements(
     // descriptor around the very same uncounted child builder. Keep its
     // learned seek scale in that case, even without a requested anchor.
     // The end itself stays provisional and is checked against live rows.
-    let same_open_source = fresh.open_end_lower_bound.is_some()
-        && fresh.builder.same_source(&retained.builder);
+    let same_open_source =
+        fresh.open_end_lower_bound.is_some() && fresh.builder.same_source(&retained.builder);
     if (preserve_anchor || same_open_source)
         && fresh.sample_scroll_extent
         && retained.sample_scroll_extent
@@ -5746,7 +5886,9 @@ fn adopt_variable_extent_measurements(
             if let Some((even, odd)) = retained.index.alternating_unmeasured_estimate() {
                 fresh.index.set_alternating_unmeasured_estimate(even, odd);
             } else {
-                fresh.index.set_unmeasured_estimate(retained.index.estimated_extent());
+                fresh
+                    .index
+                    .set_unmeasured_estimate(retained.index.estimated_extent());
             }
         }
     }
@@ -5763,7 +5905,10 @@ fn adopt_variable_extent_measurements(
         && !fresh.seed_uniform_placement
         && !retained.seed_uniform_placement
         && (retained.reflow_prefix_first.is_some()
-            || (fresh.leading_anchor.as_ref().is_some_and(|anchor| anchor.index > 0)
+            || (fresh
+                .leading_anchor
+                .as_ref()
+                .is_some_and(|anchor| anchor.index > 0)
                 && retained
                     .widgets
                     .keys()
@@ -5779,7 +5924,11 @@ fn adopt_variable_extent_measurements(
         let (index, offset) = (anchor.index, anchor.offset);
         let key = anchor.key.clone();
         let kind = anchor.kind;
-        let child = fresh.widgets.get(&index).cloned().or_else(|| fresh.builder.build(index));
+        let child = fresh
+            .widgets
+            .get(&index)
+            .cloned()
+            .or_else(|| fresh.builder.build(index));
         if let Some(child) = child {
             if child.key() == key.as_ref() && std::mem::discriminant(child.kind()) == kind {
                 fresh.rebuilt_prefix_anchor = Some((index, offset));
@@ -6167,7 +6316,10 @@ impl SequenceViewportDelegate {
         let mut indices = HashMap::new();
         for (index, key) in self.sliver_keys.iter().enumerate() {
             if let Some(key) = key {
-                indices.entry(key).and_modify(|other| *other = None).or_insert(Some(index));
+                indices
+                    .entry(key)
+                    .and_modify(|other| *other = None)
+                    .or_insert(Some(index));
             }
         }
         indices
@@ -6184,7 +6336,8 @@ impl SequenceViewportDelegate {
     /// and reverse children mirror before it.
     fn layout_centered(&self, constraints: SliverConstraints) -> SliverViewportLayout {
         let sequence = self.sequence.borrow();
-        let mut handoff = (sequence.layout_builders.len() > 1).then(|| SliverBuilderHandoff::new(&sequence));
+        let mut handoff =
+            (sequence.layout_builders.len() > 1).then(|| SliverBuilderHandoff::new(&sequence));
         let extent = constraints.viewport_main_axis_extent;
         let cache = (-constraints.cache_origin).max(0.);
         let pixels = constraints.scroll_offset + constraints.overlap;
@@ -6222,7 +6375,8 @@ impl SequenceViewportDelegate {
         if has_reverse {
             let mut reverse_constraints = side(center_offset - extent, 0.);
             reverse_constraints.growth_direction = SliverGrowthDirection::Reverse;
-            reverse_constraints.user_scroll_direction = constraints.user_scroll_direction.reversed();
+            reverse_constraints.user_scroll_direction =
+                constraints.user_scroll_direction.reversed();
             let reverse = sequence.layout_run(
                 reverse_constraints,
                 (0..self.center.index).rev(),
@@ -6304,12 +6458,23 @@ impl SliverViewportDelegate for SequenceViewportDelegate {
 
     fn has_open_trailing_extent(&self) -> bool {
         let sequence = self.sequence.borrow();
-        self.center.is_leading() && matches!(sequence.children.as_slice(), [child]
+        self.center.is_leading()
+            && matches!(sequence.children.as_slice(), [child]
             if child.borrow().has_open_trailing_extent())
     }
 
-    fn sliver_layout_dimensions(&self, index: usize) -> Option<incular_scroll::SliverLayoutDimensions> {
-        self.sequence.try_borrow().ok()?.children.get(index)?.try_borrow().ok()?.layout_dimensions()
+    fn sliver_layout_dimensions(
+        &self,
+        index: usize,
+    ) -> Option<incular_scroll::SliverLayoutDimensions> {
+        self.sequence
+            .try_borrow()
+            .ok()?
+            .children
+            .get(index)?
+            .try_borrow()
+            .ok()?
+            .layout_dimensions()
     }
 
     fn persistent_header_settings(&self, index: usize) -> Option<PersistentHeaderLayoutSettings> {
@@ -6603,9 +6768,13 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
         WidgetKind::Colored { child, .. } => child
             .as_ref()
             .map_or(Some(0.), |child| widget_main_extent_hint(child, axis)),
-        WidgetKind::Decorated { size, child, .. } => size
-            .and_then(|size| dimension(size, axis))
-            .or_else(|| child.as_ref().map_or(Some(0.), |child| widget_main_extent_hint(child, axis))),
+        WidgetKind::Decorated { size, child, .. } => {
+            size.and_then(|size| dimension(size, axis)).or_else(|| {
+                child
+                    .as_ref()
+                    .map_or(Some(0.), |child| widget_main_extent_hint(child, axis))
+            })
+        }
         WidgetKind::Banner { child, .. } => child
             .as_ref()
             .and_then(|child| widget_main_extent_hint(child, axis)),
@@ -6636,7 +6805,11 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
         })
         .filter(|extent| *extent > 0.),
         WidgetKind::TextField(spec) => dimension(spec.size, axis),
-        WidgetKind::Padding { padding, custom_border, child } => {
+        WidgetKind::Padding {
+            padding,
+            custom_border,
+            child,
+        } => {
             // A custom callback needs the mounted context; do not call it
             // with a guessed direction to produce a virtual extent hint.
             if custom_border.is_some() {
@@ -6972,8 +7145,7 @@ mod flutter350_sliver_reentry_corrections {
         let list = VariableExtentRenderSliver::new(
             MeasuredExtentIndex::new(5, 400.),
             Rc::new(|index| {
-                Widget::from(SizedBox::new().width(100.).height(400.))
-                    .with_key(index as u64)
+                Widget::from(SizedBox::new().width(100.).height(400.)).with_key(index as u64)
             }),
         );
         let delegate = SequenceViewportDelegate::new(vec![Box::new(ObserveReentry {
@@ -6999,7 +7171,10 @@ mod flutter350_sliver_reentry_corrections {
         (tree, position, bias, corrections)
     }
 
-    const VIEW: Size = Size { width: 800., height: 600. };
+    const VIEW: Size = Size {
+        width: 800.,
+        height: 600.,
+    };
 
     fn check_reentry(perturbation: f32) {
         let (mut tree, position, bias, corrections) = fixture();
@@ -7012,7 +7187,10 @@ mod flutter350_sliver_reentry_corrections {
         bias.set(Some(perturbation));
         assert!(position.jump_to(900.));
         tree.layout(bounds).unwrap();
-        assert!(bias.get().is_none(), "the perturbation reached actual layout");
+        assert!(
+            bias.get().is_none(),
+            "the perturbation reached actual layout"
+        );
         assert!(!tree.element_exists(original));
         let second = tree.element_with_key(&WidgetKey::Value(2)).unwrap();
         let painted = tree.element_bounds(second).unwrap().origin.y;
@@ -7047,7 +7225,8 @@ mod flutter350_sliver_reentry_corrections {
         assert!(position.jump_to(0.0005));
         // This tiny move stays in the same cache window and may be
         // compositor-only. Resize to force the actual layout callback.
-        tree.layout(Constraints::tight(Size::new(800., 599.))).unwrap();
+        tree.layout(Constraints::tight(Size::new(800., 599.)))
+            .unwrap();
         assert!(bias.get().is_none());
         assert_eq!(corrections.borrow().as_slice(), &[-0.0005]);
         assert_eq!(position.offset(), 0.);

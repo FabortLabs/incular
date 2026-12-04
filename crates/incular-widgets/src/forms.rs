@@ -146,7 +146,10 @@ impl FieldState {
 
     fn observe_controller(self: &Rc<Self>, form: Weak<RefCell<FormRegistry>>) {
         let controller = self.controller();
-        let generation = self.controller_generation.get().checked_add(1)
+        let generation = self
+            .controller_generation
+            .get()
+            .checked_add(1)
             .expect("form controller generation exhausted");
         self.controller_generation.set(generation);
         let field = Rc::downgrade(self);
@@ -169,9 +172,14 @@ impl FieldState {
 
     fn record_user_interaction(&self, form: Option<Rc<RefCell<FormRegistry>>>) {
         let first = !self.interacted.replace(true);
-        let form_validated = form.as_ref().is_some_and(|form| auto_validate_form_after_edit(form));
+        let form_validated = form
+            .as_ref()
+            .is_some_and(|form| auto_validate_form_after_edit(form));
         let local_validation = !form_validated
-            && self.autovalidate.get().validates_on_edit(self.has_error_entry());
+            && self
+                .autovalidate
+                .get()
+                .validates_on_edit(self.has_error_entry());
         if local_validation {
             let _ = validate_field(self);
         }
@@ -217,7 +225,11 @@ impl RegisteredFormField {
     #[must_use]
     pub fn value<T: 'static>(&self) -> Option<T> {
         let (_, field) = self.live_entry()?;
-        field.value_entry()?.downcast::<T>().ok().map(|value| *value)
+        field
+            .value_entry()?
+            .downcast::<T>()
+            .ok()
+            .map(|value| *value)
     }
 
     /// Updates a matching field as an edit, applying its validation policy.
@@ -452,7 +464,11 @@ impl Form {
         if let (Some(target), Some(message)) = (target, message) {
             let pair = target.borrow().clone();
             if let Some((target, direction)) = pair {
-                target.announce(message, direction, incular_platform::Assertiveness::Assertive);
+                target.announce(
+                    message,
+                    direction,
+                    incular_platform::Assertiveness::Assertive,
+                );
             }
         }
         notify_form_listeners(&self.state);
@@ -526,7 +542,10 @@ impl Form {
         self.state.borrow().changes.track();
         self.live_fields()
             .into_iter()
-            .map(|(id, _)| RegisteredFormField { id, form: Rc::downgrade(&self.state) })
+            .map(|(id, _)| RegisteredFormField {
+                id,
+                form: Rc::downgrade(&self.state),
+            })
             .collect()
     }
 
@@ -599,7 +618,10 @@ fn auto_validate_form_after_edit(registry: &RefCell<FormRegistry>) -> bool {
         }
         state.autovalidate_mode
     };
-    if matches!(mode, AutovalidateMode::Disabled | AutovalidateMode::OnUnfocus) {
+    if matches!(
+        mode,
+        AutovalidateMode::Disabled | AutovalidateMode::OnUnfocus
+    ) {
         return false;
     }
     let fields = live_form_fields(registry);
@@ -683,9 +705,13 @@ impl FormField {
     /// selection and composing range, and stops observing the old editor.
     /// The supplied editor should use the returned controller on its next
     /// build. The field's registered reset default is unchanged.
-    pub fn replace_controller(&self, controller: Option<TextEditingController>) -> TextEditingController {
+    pub fn replace_controller(
+        &self,
+        controller: Option<TextEditingController>,
+    ) -> TextEditingController {
         let previous = self.controller();
-        let next = controller.unwrap_or_else(|| TextEditingController::from_value(previous.value()));
+        let next =
+            controller.unwrap_or_else(|| TextEditingController::from_value(previous.value()));
         if previous != next {
             self.field.controller.replace(next.clone());
             self.field.observe_controller(self.form.clone());
@@ -857,10 +883,16 @@ impl From<Form> for Widget {
         let child = Widget::mount_scoped_builder(
             |_| MountedFormAnnouncements::default(),
             move |mounted, context| {
-                let target = crate::semantics_announcement_host::AnnouncementTarget::for_context(context);
+                let target =
+                    crate::semantics_announcement_host::AnnouncementTarget::for_context(context);
                 let can_announce = target.is_some();
                 mounted.0.replace(target.map(|target| {
-                    (target, context.text_direction().unwrap_or(incular_config::TextDirection::Ltr))
+                    (
+                        target,
+                        context
+                            .text_direction()
+                            .unwrap_or(incular_config::TextDirection::Ltr),
+                    )
                 }));
                 if let Some(registry) = registry.upgrade() {
                     registry.borrow_mut().announcement = if can_announce {
@@ -873,10 +905,10 @@ impl From<Form> for Widget {
             },
         );
         crate::Semantics::new(Widget::environment_scope(FormValidationScope(value), child))
-        .role(SemanticRole::Form)
-        .container(true)
-        .explicit_child_nodes(true)
-        .into()
+            .role(SemanticRole::Form)
+            .container(true)
+            .explicit_child_nodes(true)
+            .into()
     }
 }
 
@@ -903,7 +935,9 @@ fn wrap_form_field_semantics(
     if let Some(wrapper) = wrapper {
         wrapper(child, result)
     } else {
-        crate::Semantics::new(child).validation_result(result).into()
+        crate::Semantics::new(child)
+            .validation_result(result)
+            .into()
     }
 }
 
@@ -1331,7 +1365,7 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
     pub fn async_options_builder(
         mut self,
         builder: impl Fn(&TextEditingValue) -> crate::UiFuture<Vec<T>, std::convert::Infallible>
-            + 'static,
+        + 'static,
     ) -> Self {
         self.options_builder = None;
         self.async_options_builder = Some(Rc::new(builder));
@@ -1644,10 +1678,10 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                 move |revision| RawAutocompleteState::<T> {
                     revision: RefCell::new(revision),
                     controller: config.controller.clone().unwrap_or_else(|| {
-                        config
-                            .initial_value
-                            .clone()
-                            .map_or_else(TextEditingController::new, TextEditingController::from_value)
+                        config.initial_value.clone().map_or_else(
+                            TextEditingController::new,
+                            TextEditingController::from_value,
+                        )
                     }),
                     focus_node: config.focus_node.clone().unwrap_or_default(),
                     options: RefCell::new(Rc::from([])),
@@ -1672,7 +1706,10 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                     .clone()
                     .unwrap_or_else(|| state.focus_node.clone());
                 if let Some(results_available) = state.sync(&config, &controller, &focus) {
-                    crate::semantics_announcement_host::announce_autocomplete_results(context, results_available);
+                    crate::semantics_announcement_host::announce_autocomplete_results(
+                        context,
+                        results_available,
+                    );
                 }
 
                 let weak = Rc::downgrade(state);
@@ -1713,9 +1750,10 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                 let field = match (&config.field_view_builder, &config.child) {
                     (Some(builder), _) => builder(context, &controller, &focus, submitted),
                     (None, Some(child)) => child.clone(),
-                    (None, None) if config.split_submit.is_some() => {
-                        crate::SizedBox::new().width(f32::INFINITY).height(0.).into()
-                    }
+                    (None, None) if config.split_submit.is_some() => crate::SizedBox::new()
+                        .width(f32::INFINITY)
+                        .height(0.)
+                        .into(),
                     (None, None) => {
                         let submitted = submitted.clone();
                         crate::Focus::new(
@@ -1919,7 +1957,10 @@ impl AutofillGroup {
     /// Controls whether the outermost context is saved or cancelled when
     /// the group is removed. Defaults to commit.
     #[must_use]
-    pub fn on_dispose_action(mut self, action: incular_platform::autofill::AutofillContextAction) -> Self {
+    pub fn on_dispose_action(
+        mut self,
+        action: incular_platform::autofill::AutofillContextAction,
+    ) -> Self {
         self.action = action;
         self
     }
@@ -1964,7 +2005,9 @@ struct GenericFieldState<T> {
 
 impl<T: Clone + 'static> GenericFieldState<T> {
     fn autovalidate_mode(&self) -> AutovalidateMode {
-        self.widget_autovalidate.get().unwrap_or_else(|| self.autovalidate.get())
+        self.widget_autovalidate
+            .get()
+            .unwrap_or_else(|| self.autovalidate.get())
     }
 
     fn invalidate_view(&self) {
@@ -2022,9 +2065,14 @@ impl<T: Clone + 'static> GenericFieldState<T> {
         self.value.replace(Some(value));
         self.interacted.set(true);
         let form = self.form.borrow().as_ref().and_then(Weak::upgrade);
-        let form_validated = form.as_ref().is_some_and(|form| auto_validate_form_after_edit(form));
+        let form_validated = form
+            .as_ref()
+            .is_some_and(|form| auto_validate_form_after_edit(form));
         if !form_validated {
-            if self.autovalidate_mode().validates_on_edit(self.has_error_entry()) {
+            if self
+                .autovalidate_mode()
+                .validates_on_edit(self.has_error_entry())
+            {
                 let _ = self.validate_value();
             } else {
                 self.invalidate_view();
@@ -2053,7 +2101,10 @@ impl<T: Clone + 'static> FormEntry for GenericFieldState<T> {
     }
 
     fn value_entry(&self) -> Option<Box<dyn Any>> {
-        self.value.borrow().clone().map(|value| Box::new(value) as Box<dyn Any>)
+        self.value
+            .borrow()
+            .clone()
+            .map(|value| Box::new(value) as Box<dyn Any>)
     }
 
     fn key_entry(&self) -> Option<crate::tree::Key> {
@@ -2128,7 +2179,11 @@ impl<T: Clone + 'static> FormFieldState<T> {
 
     fn attach(&self, form: Option<&Form>) {
         let prior = self.inner.form.borrow().as_ref().and_then(Weak::upgrade);
-        if prior.as_ref().zip(form).is_some_and(|(prior, form)| Rc::ptr_eq(prior, &form.state)) {
+        if prior
+            .as_ref()
+            .zip(form)
+            .is_some_and(|(prior, form)| Rc::ptr_eq(prior, &form.state))
+        {
             return;
         }
         let prior_id = self.inner.registration.take();
@@ -2144,7 +2199,10 @@ impl<T: Clone + 'static> FormFieldState<T> {
             self.inner.registration.set(Some(id));
             self.inner.form.replace(Some(Rc::downgrade(&form.state)));
             let entry: Rc<dyn FormEntry> = self.inner.clone();
-            form.state.borrow_mut().fields.insert(id, Rc::downgrade(&entry));
+            form.state
+                .borrow_mut()
+                .fields
+                .insert(id, Rc::downgrade(&entry));
             notify_form_listeners(&form.state);
         }
     }

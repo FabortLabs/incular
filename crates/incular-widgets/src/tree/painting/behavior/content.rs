@@ -81,7 +81,10 @@ impl WidgetTree {
                     push_text_backgrounds(cache, &layout, style.effective_background_color());
                     push_text_shadows(cache, &layout, &style.shadows, false);
                     push_foreground_runs(
-                        cache, &layout, style.effective_foreground_color(), style.effective_foreground_blend(),
+                        cache,
+                        &layout,
+                        style.effective_foreground_color(),
+                        style.effective_foreground_blend(),
                     );
                 } else if let Some(layout) = self
                     .render_live(id, "retained render must remain live")
@@ -90,7 +93,10 @@ impl WidgetTree {
                     push_text_backgrounds(cache, &layout, style.effective_background_color());
                     push_text_shadows(cache, &layout, &style.shadows, false);
                     push_foreground_runs(
-                        cache, &layout, style.effective_foreground_color(), style.effective_foreground_blend(),
+                        cache,
+                        &layout,
+                        style.effective_foreground_color(),
+                        style.effective_foreground_blend(),
                     );
                 }
             }
@@ -198,7 +204,17 @@ impl WidgetTree {
                     spell_check_selection_color,
                     ..
                 } = **field;
-                let (layout, focused, scroll_x, scroll_y, revealed, decorations, cursor_frame, floating_cursor, autocorrection_prompt) = {
+                let (
+                    layout,
+                    focused,
+                    scroll_x,
+                    scroll_y,
+                    revealed,
+                    decorations,
+                    cursor_frame,
+                    floating_cursor,
+                    autocorrection_prompt,
+                ) = {
                     let node = self.render_live(id, "retained render must remain live");
                     let state = self.text_field_state_live(id);
                     (
@@ -210,9 +226,11 @@ impl WidgetTree {
                         state.decorations.clone(),
                         state.cursor_frame,
                         state.floating_cursor,
-                        state.autocorrection_prompt.as_ref().and_then(|(owner, revision, range)| {
-                            (owner == controller).then_some((*revision, *range))
-                        }),
+                        state.autocorrection_prompt.as_ref().and_then(
+                            |(owner, revision, range)| {
+                                (owner == controller).then_some((*revision, *range))
+                            },
+                        ),
                     )
                 };
                 let alternate_selection_color = spell_check_selection_color.filter(|_| {
@@ -465,7 +483,11 @@ impl WidgetTree {
                                 (background_cursor_color, floating.anchor)
                             {
                                 let (x, y, height) = text_field_caret_geometry(
-                                    &layout, position, affinity, value_empty, field,
+                                    &layout,
+                                    position,
+                                    affinity,
+                                    value_empty,
+                                    field,
                                 );
                                 let anchor = shape_caret(x, y, height);
                                 let dx = floating.rect.origin.x - anchor.origin.x
@@ -489,7 +511,10 @@ impl WidgetTree {
                         } else if caret_alpha > 0 {
                             caret_command = regular_caret(
                                 shape_caret(caret, caret_y, caret_height),
-                                Color { alpha: caret_alpha, ..cursor_color },
+                                Color {
+                                    alpha: caret_alpha,
+                                    ..cursor_color
+                                },
                             );
                         }
                     }
@@ -505,14 +530,18 @@ impl WidgetTree {
                         content_padding.left - active_scroll_x,
                         top - active_scroll_y,
                     );
-                    let painter_context = field.painters.as_ref().map(|_| crate::EditableTextPaintContext {
-                        size,
-                        text_origin,
-                        scroll_offset: Offset::new(active_scroll_x, active_scroll_y),
-                        caret: shape_caret(caret, caret_y, caret_height),
-                        selection: controller.selection_if_set(),
-                        focused,
-                    });
+                    let painter_context =
+                        field
+                            .painters
+                            .as_ref()
+                            .map(|_| crate::EditableTextPaintContext {
+                                size,
+                                text_origin,
+                                scroll_offset: Offset::new(active_scroll_x, active_scroll_y),
+                                caret: shape_caret(caret, caret_y, caret_height),
+                                selection: controller.selection_if_set(),
+                                focused,
+                            });
                     let background_start = cache.commands().len();
                     if let (Some(painter), Some(context)) = (
                         field.painters.as_ref().and_then(|p| p.background.as_ref()),
@@ -568,7 +597,13 @@ impl WidgetTree {
                         let mut metrics = DecorationMetricsCache::default();
                         with_text_field_display(controller, placeholder, mask, |display| {
                             for line in lines() {
-                                push_line_decorations(cache, line, display, &decorations, &mut metrics);
+                                push_line_decorations(
+                                    cache,
+                                    line,
+                                    display,
+                                    &decorations,
+                                    &mut metrics,
+                                );
                             }
                         });
                     }
@@ -589,8 +624,10 @@ impl WidgetTree {
                     painter_recording = painter_context.map(|context| {
                         crate::editable_paint::EditorPaintRecording {
                             context,
-                            slots: [background_start..background_end,
-                                    foreground_start..cache.commands().len()],
+                            slots: [
+                                background_start..background_end,
+                                foreground_start..cache.commands().len(),
+                            ],
                             isolated_clip,
                             pending: 0,
                         }
@@ -613,11 +650,21 @@ impl WidgetTree {
                         border,
                     });
                 }
-                if reveal && has_layout && let Some(scroll) = &field.scroll_controller {
-                    let target = if multiline { active_scroll_y } else { active_scroll_x };
+                if reveal
+                    && has_layout
+                    && let Some(scroll) = &field.scroll_controller
+                {
+                    let target = if multiline {
+                        active_scroll_y
+                    } else {
+                        active_scroll_x
+                    };
                     if target != scroll.offset() {
                         self.pending_editable_scroll_reveals.push((
-                            id, scroll.clone(), scroll.revision(), target,
+                            id,
+                            scroll.clone(),
+                            scroll.revision(),
+                            target,
                         ));
                     }
                 }
@@ -655,7 +702,10 @@ fn push_text_backgrounds(cache: &mut DisplayList, layout: &TextLayout, color: Op
         if let Some(color) = background.color_override.or(color)
             && color.alpha > 0
         {
-            cache.push(PaintCommand::Rect { rect: background.rect, color });
+            cache.push(PaintCommand::Rect {
+                rect: background.rect,
+                color,
+            });
         }
     }
 }
@@ -859,7 +909,10 @@ fn push_outline_foregrounds(
 }
 
 fn push_foreground_runs(
-    cache: &mut DisplayList, layout: &TextLayout, color: Color, blend: TextForegroundBlend,
+    cache: &mut DisplayList,
+    layout: &TextLayout,
+    color: Color,
+    blend: TextForegroundBlend,
 ) {
     if blend == TextForegroundBlend::SrcOver {
         push_layout_runs(cache, layout, color);
@@ -929,14 +982,21 @@ fn push_colored_line_runs(
             .checked_sub(1)
             .map(|index| &color_runs[index])
             .filter(|run| byte < run.range.end)
-            .map_or((color, TextForegroundBlend::SrcOver), |run| (run.color, run.blend))
+            .map_or((color, TextForegroundBlend::SrcOver), |run| {
+                (run.color, run.blend)
+            })
     };
     let origin = line.paint_origin();
     for run in line.runs() {
         let mut placed = (**run).clone();
         placed.origin.x += origin.x;
         placed.origin.y += origin.y;
-        push_glyph_segments(cache, &Arc::new(placed), (color, TextForegroundBlend::SrcOver), paint_at);
+        push_glyph_segments(
+            cache,
+            &Arc::new(placed),
+            (color, TextForegroundBlend::SrcOver),
+            paint_at,
+        );
     }
 }
 

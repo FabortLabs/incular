@@ -9,9 +9,9 @@ use crate::util::truncate;
 use incular_config::{Alignment, Axis};
 use incular_core::{ArenaId, Rect, Size};
 use incular_devtools_protocol::{
-    DebugValue, DevSemanticsId, DevWidgetId, DevWindowId, ElementState, FlexChildInspection,
-    ErrorCode, FlexParentData, FlexParentFit, InspectorNode, InspectorPathNode, InvalidationReason, LayoutDetails,
-    LayoutHistoryEntry, LayoutInspection, NodeDetails,
+    DebugValue, DevSemanticsId, DevWidgetId, DevWindowId, ElementState, ErrorCode,
+    FlexChildInspection, FlexParentData, FlexParentFit, InspectorNode, InspectorPathNode,
+    InvalidationReason, LayoutDetails, LayoutHistoryEntry, LayoutInspection, NodeDetails,
     StackChildInspection, WidgetNode, WorkReasons,
 };
 
@@ -133,7 +133,10 @@ impl WidgetTree {
             type_name: inspector_type_name(element),
             key: element.widget.key().map(key_display),
             label: leaf_label(element.widget.kind()),
-            child_ids: children.iter().map(|&child| dev_id(self.tree_id(), child)).collect(),
+            child_ids: children
+                .iter()
+                .map(|&child| dev_id(self.tree_id(), child))
+                .collect(),
             revision: dev_revision(element),
         });
 
@@ -294,7 +297,8 @@ impl WidgetTree {
 
     /// Opaque DevTools identity for a currently mounted element.
     pub fn devtools_id_for_element(&self, id: ElementId) -> Option<DevWidgetId> {
-        self.element_exists(id).then_some(dev_id(self.tree_id(), id))
+        self.element_exists(id)
+            .then_some(dev_id(self.tree_id(), id))
     }
 
     /// Bounded world bounds from existing retained geometry. The caller owns
@@ -329,7 +333,13 @@ impl WidgetTree {
 
     /// Type label for a retained target without serializing its properties.
     pub fn devtools_node_type_name(&self, id: ElementId) -> Option<String> {
-        Some(self.dev_elements().get(id.0)?.widget.kind().dev_type_name_widget())
+        Some(
+            self.dev_elements()
+                .get(id.0)?
+                .widget
+                .kind()
+                .dev_type_name_widget(),
+        )
     }
 
     /// Exact stored baseline and clip geometry for a selected node. Baselines
@@ -598,13 +608,15 @@ impl WidgetTree {
             padding,
             clip: render.object.layers.clip().map(|_| world_bounds),
             baseline: render.baseline,
-            parent_flex: self.devtools_flex_parent_data(id).map(|(factor, fit)| FlexParentData {
-                factor,
-                fit: match fit {
-                    incular_config::FlexFit::Tight => FlexParentFit::Tight,
-                    incular_config::FlexFit::Loose => FlexParentFit::Loose,
-                },
-            }),
+            parent_flex: self
+                .devtools_flex_parent_data(id)
+                .map(|(factor, fit)| FlexParentData {
+                    factor,
+                    fit: match fit {
+                        incular_config::FlexFit::Tight => FlexParentFit::Tight,
+                        incular_config::FlexFit::Loose => FlexParentFit::Loose,
+                    },
+                }),
             details,
         })
     }
@@ -753,11 +765,13 @@ impl WidgetTree {
             .filter_map(|(index, child_id)| {
                 let child = self.dev_elements().get(child_id.0)?;
                 let render = self.dev_renders().get(child.render.0)?;
-                let (flex, fit) = self.devtools_flex_slot(*child_id).map_or(
-                    (None, None),
-                    |(_, flex, fit)| (Some(flex), Some(format!("{fit:?}"))),
-                );
-                let allocated_main_extent = render.constraints
+                let (flex, fit) = self
+                    .devtools_flex_slot(*child_id)
+                    .map_or((None, None), |(_, flex, fit)| {
+                        (Some(flex), Some(format!("{fit:?}")))
+                    });
+                let allocated_main_extent = render
+                    .constraints
                     .map(|constraints| match axis {
                         Axis::Horizontal => constraints.max_width(),
                         Axis::Vertical => constraints.max_height(),
@@ -800,9 +814,8 @@ impl WidgetTree {
         // As in flex layout, independently rounded flexible shares do not
         // constitute an overflow. Only fixed children and gaps can exceed
         // the bounded main-axis budget.
-        let overflow = available_main.map_or(0., |maximum| {
-            (fixed_occupancy as f32 - maximum).max(0.)
-        });
+        let overflow =
+            available_main.map_or(0., |maximum| (fixed_occupancy as f32 - maximum).max(0.));
         LayoutDetails::Flex {
             axis: if axis.is_horizontal() {
                 "horizontal"

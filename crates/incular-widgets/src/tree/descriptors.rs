@@ -278,7 +278,11 @@ impl Image {
         options: ImageAssetOptions,
     ) -> crate::ProviderImage {
         let asset = asset.into();
-        let ImageAssetOptions { package, scale, bundle } = options;
+        let ImageAssetOptions {
+            package,
+            scale,
+            bundle,
+        } = options;
         if let Some(scale) = scale {
             let mut provider = crate::ExactAssetImage::new(asset).scale(scale);
             if let Some(package) = package {
@@ -475,9 +479,14 @@ impl From<Icon> for Widget {
                 .size
                 .or_else(|| theme.as_ref().and_then(|theme| theme.icon_size()))
                 .unwrap_or(24.);
-            let apply_text_scaling = value.apply_text_scaling.or_else(|| {
-                theme.as_ref().and_then(|theme| theme.icon_applies_text_scaling())
-            }).unwrap_or(false);
+            let apply_text_scaling = value
+                .apply_text_scaling
+                .or_else(|| {
+                    theme
+                        .as_ref()
+                        .and_then(|theme| theme.icon_applies_text_scaling())
+                })
+                .unwrap_or(false);
             let size = if apply_text_scaling {
                 crate::MediaQuery::text_scaler_of(context).scale(size)
             } else {
@@ -820,7 +829,9 @@ impl From<DecoratedBox> for Widget {
             && decoration.needs_full_painter()
         {
             return crate::painting_effects::decorated_box(
-                value.decoration.expect("description of the full decoration"),
+                value
+                    .decoration
+                    .expect("description of the full decoration"),
                 value.position,
                 value.size,
                 value.child,
@@ -846,7 +857,11 @@ impl From<DecoratedBox> for Widget {
         });
         let radius = value
             .radius
-            .or_else(|| decoration?.border_radius.map(|radius| radius.to_corner_radii()))
+            .or_else(|| {
+                decoration?
+                    .border_radius
+                    .map(|radius| radius.to_corner_radii())
+            })
             .unwrap_or(CornerRadii::ZERO);
         let resolve_paint_radius = value.radius.is_none()
             && decoration.is_some_and(|decoration| decoration.directional_border_radius.is_some());
@@ -862,7 +877,8 @@ impl From<DecoratedBox> for Widget {
             paint_position,
             resolve_paint_radius: resolve,
             ..
-        } = widget.kind_mut() {
+        } = widget.kind_mut()
+        {
             *paint_position = value.position;
             *resolve = resolve_paint_radius;
         }
@@ -1155,10 +1171,12 @@ impl From<Text> for Widget {
         }
         if let Some(identifier) = value.semantics_identifier {
             widget = widget.semantics(
-                crate::ExplicitSemantics::new(SemanticRole::GenericContainer).state(SemanticState {
-                    identifier: Some(identifier),
-                    ..SemanticState::default()
-                }),
+                crate::ExplicitSemantics::new(SemanticRole::GenericContainer).state(
+                    SemanticState {
+                        identifier: Some(identifier),
+                        ..SemanticState::default()
+                    },
+                ),
             );
         }
         if let Some(label) = value.semantics_label {
@@ -1310,8 +1328,16 @@ struct SpanParagraphConfig {
     locale: Option<String>,
 }
 
-fn inline_widget_scale(child: Widget, font_size: Option<f32>, scaler: Option<TextScaler>) -> Widget {
-    Widget::from_kind(WidgetKind::InlineScale { font_size, scaler, child })
+fn inline_widget_scale(
+    child: Widget,
+    font_size: Option<f32>,
+    scaler: Option<TextScaler>,
+) -> Widget {
+    Widget::from_kind(WidgetKind::InlineScale {
+        font_size,
+        scaler,
+        child,
+    })
 }
 
 fn span_text_widget(
@@ -1358,10 +1384,15 @@ fn span_text_widget(
         ))
     });
     let style = root_style.unwrap_or_else(|| {
-        let mut paragraph = runs.first().map_or_else(TextStyle::default, |run| run.style.clone());
+        let mut paragraph = runs
+            .first()
+            .map_or_else(TextStyle::default, |run| run.style.clone());
         // The first styled span can supply representative font metrics, but
         // its language must not become the locale of unrelated siblings.
-        paragraph.locale = span.style.as_ref().and_then(|style| style.locale.clone())
+        paragraph.locale = span
+            .style
+            .as_ref()
+            .and_then(|style| style.locale.clone())
             .or(config.locale);
         Arc::new(paragraph)
     });
@@ -1397,7 +1428,9 @@ fn span_text_widget(
         properties.merge_inline_paragraph = merge_inline;
         widget
     } else if let Some(pronunciation) = pronunciation {
-        crate::Semantics::new(widget).attributed_label(pronunciation).into()
+        crate::Semantics::new(widget)
+            .attributed_label(pronunciation)
+            .into()
     } else if let Some(label) = label {
         widget.accessibility_label(label)
     } else {
@@ -1420,7 +1453,10 @@ fn paragraph_hit_spans(root: incular_text::TextSpan) -> Option<Arc<ParagraphMous
                 path: path.clone(),
                 annotation: if span.gesture.is_some()
                     && span.mouse_cursor_override.is_none()
-                    && span.mouse.as_ref().is_none_or(|mouse| mouse.cursor == MouseCursor::Defer)
+                    && span
+                        .mouse
+                        .as_ref()
+                        .is_none_or(|mouse| mouse.cursor == MouseCursor::Defer)
                 {
                     let mut annotation = span.mouse.clone().unwrap_or_default();
                     Arc::make_mut(&mut annotation).cursor = MouseCursor::Click;
@@ -1457,9 +1493,10 @@ fn paragraph_pronunciation(
     fn has_pronunciation(span: &incular_text::TextSpan) -> bool {
         span.locale.is_some()
             || span.spell_out == Some(true)
-            || span.children.iter().any(|child| {
-                matches!(child, InlineSpan::Text(span) if has_pronunciation(span))
-            })
+            || span
+                .children
+                .iter()
+                .any(|child| matches!(child, InlineSpan::Text(span) if has_pronunciation(span)))
     }
 
     if !has_pronunciation(span) {
@@ -1475,7 +1512,10 @@ fn paragraph_pronunciation(
     if fragment.string_attributes.is_empty() {
         return None;
     }
-    let attributes = fragment.string_attributes.drain(..).map(paragraph_string_attribute);
+    let attributes = fragment
+        .string_attributes
+        .drain(..)
+        .map(paragraph_string_attribute);
     AttributedString::try_with_attributes(std::mem::take(&mut fragment.label), attributes).ok()
 }
 
@@ -1568,7 +1608,9 @@ impl EditableTextController for TextEditingController {
     }
 }
 
-fn editable_literal_spans(span: incular_text::TextSpan) -> Option<Arc<super::EditableLiteralSpans>> {
+fn editable_literal_spans(
+    span: incular_text::TextSpan,
+) -> Option<Arc<super::EditableLiteralSpans>> {
     if !span.placeholders().is_empty() {
         return None;
     }
@@ -1866,17 +1908,18 @@ impl EditableText {
     #[must_use]
     pub fn painter(mut self, painter: impl crate::EditableTextPainter + 'static) -> Self {
         let painters = self.painters.get_or_insert_with(Rc::default);
-        Rc::make_mut(painters).background =
-            Some(crate::EditableTextPainterDelegate::new(painter));
+        Rc::make_mut(painters).background = Some(crate::EditableTextPainterDelegate::new(painter));
         self
     }
 
     /// Paints after the text and any foreground caret, inside the viewport clip.
     #[must_use]
-    pub fn foreground_painter(mut self, painter: impl crate::EditableTextPainter + 'static) -> Self {
+    pub fn foreground_painter(
+        mut self,
+        painter: impl crate::EditableTextPainter + 'static,
+    ) -> Self {
         let painters = self.painters.get_or_insert_with(Rc::default);
-        Rc::make_mut(painters).foreground =
-            Some(crate::EditableTextPainterDelegate::new(painter));
+        Rc::make_mut(painters).foreground = Some(crate::EditableTextPainterDelegate::new(painter));
         self
     }
 
@@ -1888,7 +1931,10 @@ impl EditableText {
         foreground: Option<crate::EditableTextPainterDelegate>,
     ) -> Self {
         self.painters = (background.is_some() || foreground.is_some()).then(|| {
-            Rc::new(crate::editable_paint::EditorPainters { background, foreground })
+            Rc::new(crate::editable_paint::EditorPainters {
+                background,
+                foreground,
+            })
         });
         self
     }
@@ -2008,7 +2054,10 @@ impl EditableText {
     /// Configures the editor's selection magnifier. By default the neutral
     /// editor has no magnifier builder.
     #[must_use]
-    pub fn magnifier_configuration(mut self, configuration: crate::TextMagnifierConfiguration) -> Self {
+    pub fn magnifier_configuration(
+        mut self,
+        configuration: crate::TextMagnifierConfiguration,
+    ) -> Self {
         self.magnifier_configuration = configuration;
         self
     }
@@ -2213,7 +2262,10 @@ impl EditableText {
     /// Handles pointer-down outside the text-field group while this editor
     /// has focus. A supplied callback replaces the default outside blur.
     #[must_use]
-    pub fn on_tap_outside(mut self, callback: impl Fn(incular_gestures::RawPointerEvent) + 'static) -> Self {
+    pub fn on_tap_outside(
+        mut self,
+        callback: impl Fn(incular_gestures::RawPointerEvent) + 'static,
+    ) -> Self {
         self.on_tap_outside = Some(Rc::new(callback));
         self
     }
@@ -2221,7 +2273,10 @@ impl EditableText {
     /// Handles pointer-up outside the text-field group if this editor
     /// still has focus. Without a callback, release does nothing.
     #[must_use]
-    pub fn on_tap_up_outside(mut self, callback: impl Fn(incular_gestures::RawPointerEvent) + 'static) -> Self {
+    pub fn on_tap_up_outside(
+        mut self,
+        callback: impl Fn(incular_gestures::RawPointerEvent) + 'static,
+    ) -> Self {
         self.on_tap_up_outside = Some(Rc::new(callback));
         self
     }
@@ -2605,7 +2660,8 @@ impl EditableText {
         builder: impl for<'a> Fn(&crate::BuildContext<'a>, &crate::TextSelectionHandles) -> Widget
         + 'static,
     ) -> Self {
-        self.selection_handles_builder = Some(crate::text_selection_handles::HandleOverlayBuilder::Together(Rc::new(builder)));
+        self.selection_handles_builder =
+            Some(crate::text_selection_handles::HandleOverlayBuilder::Together(Rc::new(builder)));
         self
     }
 
@@ -2640,7 +2696,8 @@ impl EditableText {
         mut self,
         builder: Option<crate::TextSelectionHandlesBuilder>,
     ) -> Self {
-        self.selection_handles_builder = builder.map(crate::text_selection_handles::HandleOverlayBuilder::Together);
+        self.selection_handles_builder =
+            builder.map(crate::text_selection_handles::HandleOverlayBuilder::Together);
         self
     }
 
@@ -2883,8 +2940,8 @@ impl From<EditableText> for Widget {
         let selection_handles_builder = value.selection_handles_builder.clone();
         let collapsed_selection_handle_layout = value.collapsed_selection_handle_layout;
         let magnifier_configuration = value.magnifier_configuration;
-        let legacy_selection_controls = context_menu_builder.is_none()
-            && selection_handles_builder.is_none();
+        let legacy_selection_controls =
+            context_menu_builder.is_none() && selection_handles_builder.is_none();
         let edit_transform = compose_edit_transform(
             value.max_lines == Some(1),
             value.input_formatters,
@@ -2896,7 +2953,9 @@ impl From<EditableText> for Widget {
         let keyboard_selection_enabled = value
             .enable_interactive_selection
             .unwrap_or(can_select_with_pointer);
-        let content_mime_types = value.content_insertion.as_ref()
+        let content_mime_types = value
+            .content_insertion
+            .as_ref()
             .map(|configuration| configuration.allowed_mime_types.clone());
         let has_context_menu_builder = context_menu_builder.is_some();
         let overlays = super::editable_overlays::EditableOverlayConfiguration {
@@ -2917,7 +2976,9 @@ impl From<EditableText> for Widget {
                 .zip(placeholders.slots.iter().copied())
                 .map(|(child, slot)| {
                     let font_size = runs
-                        .binary_search_by_key(&placeholders.placeholders[slot].index, |run| run.range.start)
+                        .binary_search_by_key(&placeholders.placeholders[slot].index, |run| {
+                            run.range.start
+                        })
                         .ok()
                         .map_or(value.style.size, |index| runs[index].style.size);
                     inline_widget_scale(child, Some(font_size), value.text_scaler)
@@ -3051,8 +3112,12 @@ impl From<EditableText> for Widget {
                         let value = spec.controller.value();
                         let with_composing =
                             spec.enabled && !spec.read_only && focus.has_primary_focus();
-                        let span =
-                            controller.build_text_span(context, &value, &spec.style, with_composing);
+                        let span = controller.build_text_span(
+                            context,
+                            &value,
+                            &spec.style,
+                            with_composing,
+                        );
                         spec.literal_spans =
                             editable_literal_spans(span).filter(|spans| spans.plain == value.text);
                         spec.inline = None;
@@ -3400,11 +3465,13 @@ impl From<Transform> for Widget {
             }
             None => None,
         };
-        let origin = value.origin.or_else(|| (!value.centered).then_some(Offset::ZERO));
+        let origin = value
+            .origin
+            .or_else(|| (!value.centered).then_some(Offset::ZERO));
         Widget::transform_optional(value.transform, origin, value.child)
-        .with_transform_filter_quality(value.filter_quality)
-        .with_transform_source_matrix(value.source_matrix)
-        .with_transform_hit_geometry(alignment, value.transform_hit_tests)
+            .with_transform_filter_quality(value.filter_quality)
+            .with_transform_source_matrix(value.source_matrix)
+            .with_transform_hit_geometry(alignment, value.transform_hit_tests)
     }
 }
 

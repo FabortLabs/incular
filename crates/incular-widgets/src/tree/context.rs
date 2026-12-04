@@ -5,8 +5,10 @@
 use super::*;
 
 mod debug_checks;
-pub use debug_checks::{debug_check_has_media_query, debug_check_has_table, debug_check_has_widgets_localizations};
 pub(crate) use debug_checks::missing_widgets_localizations;
+pub use debug_checks::{
+    debug_check_has_media_query, debug_check_has_table, debug_check_has_widgets_localizations,
+};
 use incular_config::{
     Brightness, DisplayFeature, InputCapabilities, Locale, LocaleResolver, RuntimeEnvironment,
     TextDirection,
@@ -22,7 +24,11 @@ impl MountedActionScope {
     pub(super) fn new(scope: Rc<incular_gestures::ErasedActionScope>) -> Self {
         let changed = incular_core::reactivity::DependencySource::default();
         let subscriptions = scope.observe_changes(&changed);
-        Self { scope, changed, _subscriptions: subscriptions }
+        Self {
+            scope,
+            changed,
+            _subscriptions: subscriptions,
+        }
     }
 }
 
@@ -281,7 +287,9 @@ pub(super) fn install_scope_aspects(context: &DependencyContext, scope: &Inherit
         );
         context.set_erased(
             TypeId::of::<crate::environment::TickerModeScope>(),
-            Rc::new(crate::environment::TickerModeScope::visibility(scope.ticks_enabled)),
+            Rc::new(crate::environment::TickerModeScope::visibility(
+                scope.ticks_enabled,
+            )),
         );
     }
 }
@@ -310,7 +318,9 @@ pub(super) fn update_scope_aspects(
         if previous.ticks_enabled != next.ticks_enabled {
             context.set_erased(
                 TypeId::of::<crate::environment::TickerModeScope>(),
-                Rc::new(crate::environment::TickerModeScope::visibility(next.ticks_enabled)),
+                Rc::new(crate::environment::TickerModeScope::visibility(
+                    next.ticks_enabled,
+                )),
             );
         }
     }
@@ -334,7 +344,8 @@ impl WidgetTree {
             return false;
         };
         matches!(element.widget.kind(), WidgetKind::TextField(spec) if spec.enabled && !spec.read_only)
-            && element.build_context
+            && element
+                .build_context
                 .read::<RuntimeSupportsShowingSystemContextMenu>()
                 .is_some_and(|value| value.0)
     }
@@ -357,7 +368,10 @@ impl WidgetTree {
 pub(crate) struct InheritedFocusNode(pub incular_gestures::FocusNode);
 
 pub(crate) enum LayoutConfigurationFailure {
-    Message { widget: &'static str, reason: &'static str },
+    Message {
+        widget: &'static str,
+        reason: &'static str,
+    },
     Diagnostic(incular_core::FlutterError),
 }
 
@@ -833,17 +847,15 @@ impl<'a> BuildContext<'a> {
     }
 
     pub(crate) fn scrollable_state_for_owner(
-        &self, owner: ElementId,
+        &self,
+        owner: ElementId,
     ) -> Option<crate::scroll_aware_image_provider::ScrollableState> {
         use crate::scroll_aware_image_provider::ScrollableState;
 
         ScrollableState::for_viewport(self.location?.tree, owner, None)
     }
 
-    pub(crate) fn visit_inherited_scopes<T: Any>(
-        &self,
-        visit: impl FnMut(&T, &dyn Fn()) -> bool,
-    ) {
+    pub(crate) fn visit_inherited_scopes<T: Any>(&self, visit: impl FnMut(&T, &dyn Fn()) -> bool) {
         self.inner.visit_inherited::<T>(visit);
     }
 
@@ -851,7 +863,10 @@ impl<'a> BuildContext<'a> {
         self.inner.inherited_dependency_consumer()
     }
 
-    pub(crate) fn retain_inherited_source(&self, source: &incular_core::reactivity::DependencySource) {
+    pub(crate) fn retain_inherited_source(
+        &self,
+        source: &incular_core::reactivity::DependencySource,
+    ) {
         self.inner.retain_inherited_source(source);
     }
 
@@ -880,7 +895,8 @@ impl<'a> BuildContext<'a> {
     /// from another retained scope are not interchangeable.
     #[must_use]
     pub fn depends_on_provider<T: Any>(&self, provider: &crate::InheritedProvider<T>) -> bool {
-        self.inner.observes_inherited_provider::<T>(provider.owner())
+        self.inner
+            .observes_inherited_provider::<T>(provider.owner())
     }
 
     pub(crate) fn provider_below_lookup_boundary<T: Any>(
@@ -903,7 +919,11 @@ impl<'a> BuildContext<'a> {
     #[must_use]
     pub fn current_widget(&self) -> Option<&Widget> {
         let location = self.location?;
-        location.tree.elements.get(location.element.0).map(|element| &element.widget)
+        location
+            .tree
+            .elements
+            .get(location.element.0)
+            .map(|element| &element.widget)
     }
 
     pub(crate) fn page_storage_identifier(&self) -> Option<crate::PageStorageIdentifier> {
@@ -956,26 +976,29 @@ impl<'a> BuildContext<'a> {
         &self,
         intent: &incular_gestures::Intent<C>,
     ) -> Option<incular_gestures::Action<C>> {
-        let (action, owner) = self.inner.depend_mapped::<MountedActionScope, _>(|mounted| {
-            let action = mounted.scope.action(intent)?;
-            mounted.changed.track();
-            Some((action, mounted.changed.id()))
-        })?;
+        let (action, owner) = self
+            .inner
+            .depend_mapped::<MountedActionScope, _>(|mounted| {
+                let action = mounted.scope.action(intent)?;
+                mounted.changed.track();
+                Some((action, mounted.changed.id()))
+            })?;
         let resolved = action.resolve_ancestor_overrides(&|visit| {
             let mut above_owner = false;
-            self.inner.visit_inherited::<MountedActionScope>(|mounted, track| {
-                if !above_owner {
-                    above_owner = mounted.changed.id() == owner;
-                    return true;
-                }
-                // Register the map even if it does not yet contain this
-                // command: a replacement can insert another override.
-                track();
-                if mounted.scope.contains_action(intent) {
-                    mounted.changed.track();
-                }
-                visit(&mounted.scope)
-            });
+            self.inner
+                .visit_inherited::<MountedActionScope>(|mounted, track| {
+                    if !above_owner {
+                        above_owner = mounted.changed.id() == owner;
+                        return true;
+                    }
+                    // Register the map even if it does not yet contain this
+                    // command: a replacement can insert another override.
+                    track();
+                    if mounted.scope.contains_action(intent) {
+                        mounted.changed.track();
+                    }
+                    visit(&mounted.scope)
+                });
         });
         Some(resolved.unwrap_or(action))
     }
@@ -991,9 +1014,11 @@ impl<'a> BuildContext<'a> {
     }
 
     pub(crate) fn ticker_mode_force_frames(&self) -> bool {
-        !self.inner.all_inherited_filtered::<crate::environment::TickerModeScope, _>(
-            |scope| !scope.force_frames,
-        )
+        !self
+            .inner
+            .all_inherited_filtered::<crate::environment::TickerModeScope, _>(|scope| {
+                !scope.force_frames
+            })
     }
 
     /// The window's operating-system sound service, when mounted in a runtime.
@@ -1010,7 +1035,10 @@ impl<'a> BuildContext<'a> {
 
     pub(crate) fn feedback_target(&self) -> Option<Rc<crate::feedback::FeedbackTarget>> {
         let ContextLocation { tree, element, .. } = self.location?;
-        Some(tree.feedback_targets.bind(element, || tree.feedback_semantic_nodes(element)))
+        Some(
+            tree.feedback_targets
+                .bind(element, || tree.feedback_semantic_nodes(element)),
+        )
     }
 
     pub(crate) fn haptic_feedback(&self) -> Option<super::HapticFeedbackSink> {
@@ -1240,7 +1268,8 @@ impl<'a> BuildContext<'a> {
     /// reduced-motion setting as the fallback outside any MediaQuery.
     #[must_use]
     pub fn disable_animations(&self) -> bool {
-        self.media_query_disable_animations().unwrap_or_else(|| self.reduced_motion())
+        self.media_query_disable_animations()
+            .unwrap_or_else(|| self.reduced_motion())
     }
 
     pub(crate) fn host_view_environment(&self) -> RuntimeEnvironment {
@@ -1318,35 +1347,49 @@ impl<'a> BuildContext<'a> {
     /// native preference remains available separately via `reduced_motion`.
     #[must_use]
     pub fn media_query_disable_animations(&self) -> Option<bool> {
-        self.inner.depend::<MediaQueryDisableAnimations>().map(|value| value.0)
+        self.inner
+            .depend::<MediaQueryDisableAnimations>()
+            .map(|value| value.0)
     }
 
     pub(crate) fn has_media_query_scope(&self) -> bool {
         self.inner.depend::<MediaQueryScope>().is_some()
     }
 
-    pub(crate) fn media_query_gesture_settings(&self) -> Option<incular_config::DeviceGestureSettings> {
-        self.inner.depend::<MediaQueryGestureSettings>().map(|settings| settings.0)
+    pub(crate) fn media_query_gesture_settings(
+        &self,
+    ) -> Option<incular_config::DeviceGestureSettings> {
+        self.inner
+            .depend::<MediaQueryGestureSettings>()
+            .map(|settings| settings.0)
     }
 
     pub(crate) fn media_query_text_scaler(&self) -> Option<incular_text::TextScaler> {
-        self.inner.depend::<MediaQueryTextScale>().map(|scaler| scaler.0)
+        self.inner
+            .depend::<MediaQueryTextScale>()
+            .map(|scaler| scaler.0)
     }
 
     pub(crate) fn media_query_reduce_motion(&self) -> Option<bool> {
-        self.inner.depend::<MediaQueryReduceMotion>().map(|value| value.0)
+        self.inner
+            .depend::<MediaQueryReduceMotion>()
+            .map(|value| value.0)
     }
 
     pub(crate) fn media_query_display_corner_radii(
         &self,
     ) -> Option<Option<incular_config::DisplayCornerRadii>> {
-        self.inner.depend::<MediaQueryDisplayCornerRadii>().map(|radii| radii.0)
+        self.inner
+            .depend::<MediaQueryDisplayCornerRadii>()
+            .map(|radii| radii.0)
     }
 
     /// Scoped navigation behavior, independent of other media fields.
     #[must_use]
     pub fn media_query_navigation_mode(&self) -> Option<incular_config::NavigationMode> {
-        self.inner.depend::<MediaQueryNavigationMode>().map(|value| value.0)
+        self.inner
+            .depend::<MediaQueryNavigationMode>()
+            .map(|value| value.0)
     }
 
     /// Flutter's `MediaQuery.paddingOf`, aspect-scoped.
@@ -1603,8 +1646,11 @@ impl InheritedScopeValue {
         let mut scope = Self::new(value);
         scope.update_condition = Some(Rc::new(move |previous, next| {
             should_notify(
-                previous.downcast_ref::<T>().expect("matching previous inherited type"),
-                next.downcast_ref::<T>().expect("matching replacement inherited type"),
+                previous
+                    .downcast_ref::<T>()
+                    .expect("matching previous inherited type"),
+                next.downcast_ref::<T>()
+                    .expect("matching replacement inherited type"),
             )
         }));
         scope

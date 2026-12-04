@@ -60,11 +60,16 @@ impl SelectionExtendDirection {
 pub enum SelectionEvent {
     Clear,
     SelectAll,
-    SelectWord { position: Offset },
+    SelectWord {
+        position: Offset,
+    },
     /// Selects the logical paragraph under a point in view coordinates.
     /// With `absorb`, selects the entire addressed fragment and returns
     /// `SelectionResult::Next`, irrespective of the point.
-    SelectParagraph { position: Offset, absorb: bool },
+    SelectParagraph {
+        position: Offset,
+        absorb: bool,
+    },
     GranularlyExtend {
         forward: bool,
         is_end: bool,
@@ -254,7 +259,10 @@ impl SelectableRegionSelectionStatusNotifier {
     }
 
     /// As in Flutter, another update during the same drag notifies again.
-    pub fn add_listener(&self, listener: impl Fn() + 'static) -> incular_core::ChangeNotifierSubscription {
+    pub fn add_listener(
+        &self,
+        listener: impl Fn() + 'static,
+    ) -> incular_core::ChangeNotifierSubscription {
         self.change.add_listener(listener)
     }
 
@@ -266,7 +274,9 @@ impl SelectableRegionSelectionStatusNotifier {
 
     #[doc(hidden)]
     pub fn finalize(&self) {
-        if self.value.replace(SelectableRegionSelectionStatus::Finalized)
+        if self
+            .value
+            .replace(SelectableRegionSelectionStatus::Finalized)
             == SelectableRegionSelectionStatus::Changing
         {
             self.change.notify_listeners();
@@ -286,7 +296,9 @@ pub struct SelectableRegionSelectionStatusScope;
 
 impl SelectableRegionSelectionStatusScope {
     #[must_use]
-    pub fn maybe_of(context: &crate::BuildContext<'_>) -> Option<SelectableRegionSelectionStatusNotifier> {
+    pub fn maybe_of(
+        context: &crate::BuildContext<'_>,
+    ) -> Option<SelectableRegionSelectionStatusNotifier> {
         context.depend_on()
     }
 }
