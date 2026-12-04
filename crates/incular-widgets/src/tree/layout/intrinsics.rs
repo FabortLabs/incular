@@ -709,6 +709,9 @@ impl WidgetTree {
             } => self
                 .dry_size_and_baseline(id, constraints, false)
                 .map(|(size, _)| size),
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Multi(delegate),
+            } => delegate.get().get_dry_size(constraints).map(|size| constraints.constrain(size)),
             RenderKind::ProxyLayout {
                 mode: mode @ (ChildLayoutMode::IntrinsicWidth { .. }
                     | ChildLayoutMode::IntrinsicHeight

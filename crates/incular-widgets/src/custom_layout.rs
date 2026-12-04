@@ -119,6 +119,13 @@ pub trait MultiChildLayoutDelegate: 'static {
         constraints.biggest()
     }
 
+    /// Optionally measures the box without running live size or placement
+    /// callbacks. The result is constrained by the caller. Return `None`
+    /// when the size cannot be computed without live context.
+    fn get_dry_size(&self, _constraints: Constraints) -> Option<Size> {
+        None
+    }
+
     /// Lays out every child through `children` and positions them.
     fn perform_layout(&self, size: Size, children: &mut MultiChildLayoutContext<'_>);
 

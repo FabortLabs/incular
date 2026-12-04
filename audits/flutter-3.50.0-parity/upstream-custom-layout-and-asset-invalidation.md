@@ -59,3 +59,9 @@ path without running the delegate's live size, layout, or placement
 callbacks. A delegate that declines dry measurement still returns
 no size, rather than speculatively executing application code.
 This authored comparison adds no original registration.
+
+The paired multi-child probe exercises the same two outer bounds.
+Only the dry size policy runs for a dry request; neither slot layout
+nor positioning runs. The new optional multi-child delegate hook
+mirrors the single-child hook and defaults to unavailable. An actual
+layout still visits its named slot once with the real delegate result.
