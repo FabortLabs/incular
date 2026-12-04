@@ -858,6 +858,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Exact half-covered opaque path pixels now match Flutter’s byte rounding at
+  mixed-color border joins without changing other path coverage.
+
 - A labelled group with one editable field exposes its current value and
   editing actions to accessibility while preserving password masking.
 

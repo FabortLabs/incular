@@ -75,6 +75,10 @@ fn stable_sample(i: Out) -> vec2<f32> {
 fn draw_color(i: Out) -> vec4<f32> {
   // Solid fills, the common case, never touch the gradient texture.
   var c=i.color; if(i.options.x>0.) { c=gradient_sample(stable_sample(i),i.options.x,i.gradient,i.gradient_ext); }
-  return vec4(c.rgb,c.a*clamp(i.coverage,0.,1.)); }
+  let a = clamp(i.coverage, 0., 1.);
+  // Choose the byte-mask tie consistently at an exact half-covered
+  // sample. The path coverage at other locations remains continuous.
+  let coverage = select(a, 128. / 255., a == .5 && i.options.x == 0. && c.a == 1.);
+  return vec4(c.rgb, c.a * coverage); }
 
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> { return draw_color(input); }
