@@ -260,7 +260,7 @@ pub mod prelude {
         WindowLifecycle, WindowObservedState, WindowOperation, WindowOptions, WindowOptionsError,
         WindowRequestedState,
     };
-    pub use incular_rendering::{PathBooleanError, PathOperation};
+    pub use incular_rendering::{PathBooleanError, PathMetric, PathMetrics, PathOperation, PathTangent};
     pub use incular_rendering::{
         ArcToPointOptions, BackdropKey, BlendMode, Border as RenderBorder, Brush, Canvas,
         ColorFilter, ColorMatrix, CornerRadii, Decoration, DisplayList, DropShadowEffect, Effect,

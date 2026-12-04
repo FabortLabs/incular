@@ -6,6 +6,10 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
 
+#[path = "path_metrics.rs"]
+mod metrics;
+pub use metrics::{PathMetric, PathMetrics, PathTangent};
+
 static NEXT_PATH_ID: IdGenerator = IdGenerator::new();
 
 fn next_path_id() -> PathId {
@@ -43,6 +47,7 @@ struct ConicSpan {
     first: usize,
     end: usize,
     control: Point,
+    weight: f32,
 }
 
 #[derive(Debug)]
@@ -280,6 +285,13 @@ impl Path {
     pub fn bez_path(&self) -> &BezPath {
         &self.geometry.path
     }
+    /// Lazily measures successive contours. Forced closure contributes to
+    /// measurement only; the retained path and its stroke are unchanged.
+    #[must_use]
+    pub fn compute_metrics(&self, force_closed: bool) -> PathMetrics {
+        PathMetrics::new(self.clone(), force_closed)
+    }
+
     /// Flutter's `Path.getBounds`: encloses the endpoints and Bézier control
     /// points. Returns no rectangle for an empty or non-finite path.
     #[must_use]
@@ -755,7 +767,7 @@ impl PathBuilder {
         let first = self.path.elements().len();
         let control = point(control);
         append_conic(&mut self.path, start, control, point(end), weight, 2);
-        self.conics.push(ConicSpan { first, end: self.path.elements().len(), control });
+        self.conics.push(ConicSpan { first, end: self.path.elements().len(), control, weight: weight as f32 });
         self
     }
 
