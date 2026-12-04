@@ -948,6 +948,9 @@ impl WgpuRenderer {
         self.evict_unused_destination_targets();
         self.trim_instance_staging();
         self.idle_trim_at = Some(Instant::now() + IDLE_TRIM_DELAY);
+        self.counters.rectangle_instances += rectangles as u64;
+        self.counters.glyph_instances += glyphs as u64;
+        self.counters.image_instances += images as u64;
         let after = self.counters;
         Ok(FrameOutcome::Presented(RenderStats {
             draw_calls,

@@ -898,6 +898,12 @@ a version and date when publishing.
 
 ### Fixed
 
+- `GpuCounters::draw_calls` and `text_draw_calls` count again, now for
+  every encoded pass (window frames, offscreen groups and layer-image
+  captures). `rectangle_instances`, `glyph_instances` and
+  `image_instances` again add up each presented frame. All five had
+  stayed at zero since the transparent-presentation rework.
+
 - A LinearBorder now reserves a Container's logical start or end space
   on the same side it paints, including during a live RTL change.
 

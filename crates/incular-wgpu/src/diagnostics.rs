@@ -20,9 +20,14 @@ impl GpuCounters {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GpuCounters {
     pub frames: u64,
+    /// Draws encoded in every pass: window frames, offscreen groups and
+    /// layer-image captures.
     pub draw_calls: u64,
+    /// Rectangle instances in presented window frames.
     pub rectangle_instances: u64,
+    /// Glyph instances in presented window frames.
     pub glyph_instances: u64,
+    /// Image instances in presented window frames.
     pub image_instances: u64,
     /// Rectangle instance-buffer reallocations (legacy name retained).
     pub buffer_reallocations: u64,
@@ -63,6 +68,7 @@ pub struct GpuCounters {
     /// Stale placements (evicted page generations) detected at resolve
     /// time and re-rasterized instead of drawn.
     pub glyph_stale_refreshes: u64,
+    /// The text share of [`Self::draw_calls`].
     pub text_draw_calls: u64,
     pub text_pipeline_creations: u64,
     pub rectangle_pipeline_creations: u64,

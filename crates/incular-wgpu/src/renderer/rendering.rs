@@ -783,6 +783,8 @@ impl WgpuRenderer {
             self.gpu_profiler.end_query(encoder, query);
             self.gpu_profiler.resolve_queries(encoder);
         }
+        self.counters.draw_calls += u64::from(draw_calls);
+        self.counters.text_draw_calls += u64::from(text_draw_calls);
         Ok((draw_calls, text_draw_calls))
     }
 }
