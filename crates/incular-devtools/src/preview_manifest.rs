@@ -138,7 +138,10 @@ impl PreviewManifest {
         host_template: &str,
     ) -> Result<(), crate::preview_dependencies::PreviewDependenciesError> {
         let projects = std::iter::once(self.root_manifest.as_path()).chain(
-            self.members.iter().map(PathBuf::as_path).filter(|member| member.is_file()),
+            self.members
+                .iter()
+                .map(PathBuf::as_path)
+                .filter(|member| member.is_file()),
         );
         crate::preview_dependencies::write_from_template(
             &self.scaffold.join("Cargo.toml"),
@@ -224,10 +227,15 @@ impl PreviewManifest {
     fn seed_host_lockfile(&self, host_lock: &Path) -> Result<(), PreviewManifestError> {
         match fs::symlink_metadata(host_lock) {
             Ok(metadata) if metadata.is_file() => return Ok(()),
-            Ok(_) => return Err(Self::io(
-                host_lock,
-                io::Error::new(io::ErrorKind::InvalidInput, "expected a regular preview lockfile"),
-            )),
+            Ok(_) => {
+                return Err(Self::io(
+                    host_lock,
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "expected a regular preview lockfile",
+                    ),
+                ));
+            }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => return Err(Self::io(host_lock, err)),
         }
@@ -259,7 +267,10 @@ impl PreviewManifest {
     }
 
     #[cfg(feature = "preview-discovery")]
-    pub(crate) fn write_preview_registry(&self, source: &str) -> Result<bool, PreviewManifestError> {
+    pub(crate) fn write_preview_registry(
+        &self,
+        source: &str,
+    ) -> Result<bool, PreviewManifestError> {
         self.write_generated_preview_source("generated_previews.rs", source)
     }
 
@@ -280,7 +291,15 @@ impl PreviewManifest {
         let directory = self.scaffold.join("src");
         let output = directory.join(filename);
         let require_kind = |path: &Path, is_dir: bool| match fs::symlink_metadata(path) {
-            Ok(metadata) if if is_dir { metadata.is_dir() } else { metadata.is_file() } => Ok(true),
+            Ok(metadata)
+                if if is_dir {
+                    metadata.is_dir()
+                } else {
+                    metadata.is_file()
+                } =>
+            {
+                Ok(true)
+            }
             Ok(_) => Err(Self::io(
                 path,
                 io::Error::new(
@@ -359,10 +378,11 @@ impl PreviewManifest {
             ));
         }
         let marker = scaffold.join(Self::FILE_NAME);
-        if !fs::symlink_metadata(&marker)
-            .is_ok_and(|metadata| metadata.file_type().is_file())
-        {
-            return Err(Self::invalid_web_path(&marker, "not a generated preview scaffold"));
+        if !fs::symlink_metadata(&marker).is_ok_and(|metadata| metadata.file_type().is_file()) {
+            return Err(Self::invalid_web_path(
+                &marker,
+                "not a generated preview scaffold",
+            ));
         }
         let replace = match fs::symlink_metadata(&destination) {
             Ok(metadata) if metadata.file_type().is_dir() => true,
@@ -409,7 +429,10 @@ impl PreviewManifest {
         Self::io(path, io::Error::new(io::ErrorKind::InvalidInput, reason))
     }
 
-    pub(crate) fn copy_web_directory(source: &Path, destination: &Path) -> Result<(), PreviewManifestError> {
+    pub(crate) fn copy_web_directory(
+        source: &Path,
+        destination: &Path,
+    ) -> Result<(), PreviewManifestError> {
         let mut folders = vec![(source.to_owned(), destination.to_owned())];
         while let Some((source, destination)) = folders.pop() {
             fs::create_dir(&destination).map_err(|error| Self::io(&destination, error))?;
@@ -586,7 +609,6 @@ impl PreviewManifest {
         }
     }
 }
-
 
 // FNV-1a is a stable cache fingerprint, not an identity proof or a
 // security digest.
