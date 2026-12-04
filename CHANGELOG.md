@@ -380,9 +380,11 @@ a version and date when publishing.
 - Desktop windows render and present on a compositor thread, so the UI
   thread no longer waits for the swapchain: with D3D11 it spent about 14 ms
   of every 16.7 ms frame blocked in present. At most two frames per window are
-  queued or presenting, so vsync still paces the application. A frame whose
-  build takes 16 ms now holds 60 fps (58.8 before), and an unpaced Vulkan
-  surface with 8 ms builds runs at 122 fps instead of 100. Set
+  queued or presenting, so vsync still paces the application. Rendering now
+  overlaps the next frame's build: an unpaced Vulkan surface with 8 ms builds
+  runs at 121 fps instead of 101 (15 ms builds: 65 instead of 58), and a
+  vsync-paced D3D11 window whose GPU work nearly fills the frame gains
+  2–7 fps. Light frames that already hold the refresh rate are unchanged. Set
   `INCULAR_COMPOSITOR_THREAD=0` to present on the UI thread; browsers, popups
   and the mobile embedder still do.
 
