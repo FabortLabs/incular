@@ -934,6 +934,14 @@ impl Application {
             .collect()
     }
 
+    /// Changes only when the retained window set changes, including when
+    /// a replacement takes the same slot as a closed window.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_window_membership_revision(&self) -> u64 {
+        let registry = self.registry.borrow();
+        registry.windows_created + registry.windows_closed
+    }
+
     /// Extracts one window's retained widget tree for DevTools.  The method
     /// performs no layout, paint, or allocation proportional to the entire
     /// application beyond the explicit bounded protocol snapshot.

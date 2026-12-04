@@ -758,8 +758,11 @@ async fn apply_message<S>(
                 );
                 return;
             }
-            let window = if let Ok(mut state) = model.lock() {
-                state.transition(ConnectionState::Connected, None, None);
+            let (window, load_tree, starting) = if let Ok(mut state) = model.lock() {
+                let starting = request_id == 0 || state.active_window.is_none();
+                if starting {
+                    state.transition(ConnectionState::Connected, None, None);
+                }
                 state.target_protocol = Some(info.protocol_version);
                 state.target = format!("pid {} · {}", info.pid, info.platform);
                 state.windows = info.windows.clone();
@@ -776,23 +779,24 @@ async fn apply_message<S>(
                     .active_window
                     .filter(|active| live.contains(active))
                     .or_else(|| state.windows.first().map(|window| window.id));
-                state.switch_window(window);
-                state.tree_retry_sent = false;
-                state.push_console(
-                    "info",
-                    "devtools",
-                    format!("connected to {} ({})", info.executable, info.platform),
-                );
+                let switched = state.switch_window(window);
+                if request_id == 0 {
+                    state.push_console(
+                        "info",
+                        "devtools",
+                        format!("connected to {} ({})", info.executable, info.platform),
+                    );
+                }
                 state.target_info = Some(info);
-                state.active_window
+                (window, switched || starting, starting)
             } else {
-                None
+                (None, false, false)
             };
             if request_id == 0 && window.is_none() {
                 let _ =
                     send_internal_request(model, sink, next, pending, RequestMethod::GetTargetInfo)
                         .await;
-            } else if let Some(window) = window {
+            } else if load_tree && let Some(window) = window {
                 let _ = send_internal_request(
                     model,
                     sink,
@@ -801,22 +805,24 @@ async fn apply_message<S>(
                     RequestMethod::GetWidgetTree { window },
                 )
                 .await;
-                let _ =
-                    send_internal_request(model, sink, next, pending, RequestMethod::ListSignals)
-                        .await;
-                send_request(
-                    model,
-                    sink,
-                    next,
-                    pending,
-                    RequestTicket(0),
-                    RequestMethod::TakeMemorySnapshot {
-                        label: "connected".into(),
-                    },
-                    None,
-                )
-                .await
-                .ok();
+                if starting {
+                    let _ =
+                        send_internal_request(model, sink, next, pending, RequestMethod::ListSignals)
+                            .await;
+                    send_request(
+                        model,
+                        sink,
+                        next,
+                        pending,
+                        RequestTicket(0),
+                        RequestMethod::TakeMemorySnapshot {
+                            label: "connected".into(),
+                        },
+                        None,
+                    )
+                    .await
+                    .ok();
+                }
             }
         }
         Message::Response {
@@ -1641,6 +1647,116 @@ mod tests {
     use incular::prelude::{Column, Constraints, Size, Text, TextDirection};
     use incular::runtime::Application;
     use incular_devtools_protocol::{DevWindowId, TreeDelta};
+
+    #[test]
+    fn opening_another_window_keeps_the_selection_and_closing_it_switches_cleanly() {
+        use incular::prelude::{SizedBox, Widget};
+        use incular_devtools_protocol::TargetInfo;
+
+        let mut app = Application::new(|_| SizedBox::square(20.).into()).unwrap();
+        let primary = app.primary_window();
+        let first = DevWindowId::new(
+            u64::from(primary.index()) + 1,
+            u64::from(primary.generation()),
+        );
+        app.run_window_frame_at(
+            primary,
+            Constraints::tight(Size::new(200., 100.)),
+            Instant::now(),
+        )
+        .unwrap();
+        let original = app.devtools_widget_tree(first).unwrap();
+        let TreeDelta::Snapshot { root, .. } = &original[0] else {
+            panic!("first window snapshot");
+        };
+        let id = root.id;
+        let before = app.devtools_node_details(id).unwrap();
+        let mut state = InspectorModel::default();
+        state.transition(ConnectionState::Connected, None, None);
+        state.apply_tree(1, original);
+        state.windows = app.devtools_windows();
+        state.details = Some(before.clone());
+        let selection_revision = state.selection_revision;
+
+        let auxiliary = app
+            .open_window(
+                incular::platform::WindowOptions::default(),
+                Widget::from(SizedBox::square(30.)),
+            )
+            .unwrap()
+            .id();
+        let second = DevWindowId::new(
+            u64::from(auxiliary.index()) + 1,
+            u64::from(auxiliary.generation()),
+        );
+        app.run_window_frame_at(
+            auxiliary,
+            Constraints::tight(Size::new(210., 110.)),
+            Instant::now(),
+        )
+        .unwrap();
+        let info = |app: &Application| {
+            Box::new(TargetInfo {
+                protocol_version: PROTOCOL_VERSION,
+                framework_version: "test".into(),
+                pid: 1,
+                executable: "devtools-target".into(),
+                platform: "test".into(),
+                windows: app.devtools_windows(),
+            })
+        };
+        let opened = info(&app);
+        assert!(app.close_window(primary));
+        let closed = info(&app);
+        let replacement = app.devtools_widget_tree(second).unwrap();
+
+        let model = Arc::new(crate::inspector::ModelCell::new(state));
+        let updates = Arc::new(tokio::sync::Notify::new());
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let mut sink = futures_util::sink::drain();
+            let mut next = 1;
+            let mut pending = HashMap::new();
+            for (info, change) in [(opened, false), (closed, true)] {
+                let request_id = next;
+                apply_message(
+                    &model, &updates, Message::Event(TargetEvent::WindowsChanged),
+                    0, &mut sink, &mut next, &mut pending,
+                ).await;
+                assert!(matches!(pending[&request_id].body, RequestMethod::GetTargetInfo));
+                apply_message(
+                    &model, &updates,
+                    Message::Response { request_id, payload: Ok(ResponsePayload::TargetInfo(info)) },
+                    0, &mut sink, &mut next, &mut pending,
+                ).await;
+                let state = model.lock().unwrap();
+                if change {
+                    assert_eq!(state.active_window, Some(second));
+                    assert_eq!(state.windows.len(), 1);
+                    assert!(state.selected.is_none() && state.details.is_none());
+                    assert!(state.rows.is_empty());
+                    assert_eq!(pending.len(), 1);
+                    assert!(matches!(pending[&(next - 1)].body, RequestMethod::GetWidgetTree { window } if window == second));
+                } else {
+                    assert_eq!(state.active_window, Some(first));
+                    assert_eq!(state.windows.len(), 2);
+                    assert_eq!(state.selected_node(), Some(id));
+                    assert_eq!(state.details, Some(before.clone()));
+                    assert_eq!(state.selection_revision, selection_revision);
+                    assert!(pending.is_empty(), "opening an unrelated window does not refetch the active tree");
+                }
+            }
+            let request_id = next - 1;
+            apply_message(
+                &model, &updates,
+                Message::Response { request_id, payload: Ok(ResponsePayload::WidgetTree { deltas: replacement, tree_revision: 1 }) },
+                0, &mut sink, &mut next, &mut pending,
+            ).await;
+            let state = model.lock().unwrap();
+            assert_eq!(state.active_window, Some(second));
+            assert!(!state.rows.is_empty());
+            assert_ne!(state.selected_node(), Some(id));
+        });
+    }
 
     #[test]
     fn repeated_selected_descriptor_refetches_details_without_changing_selection() {

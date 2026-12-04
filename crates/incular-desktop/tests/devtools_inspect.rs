@@ -2316,3 +2316,146 @@ fn assert_resize_updates_selected_details(
         client.join().unwrap();
     });
 }
+
+#[test]
+fn inspector_reports_window_membership_changes_without_redraws() {
+    use incular_desktop::devtools_runner::RendererMemory;
+    use incular_devtools::{discovery::list_sessions, session::SessionConfig};
+    use incular_devtools_protocol::{
+        DEVTOOLS_VERSION, Hello, Message, PROTOCOL_VERSION, PeerKind, RequestMethod,
+        ResponsePayload, TargetEvent,
+    };
+    use std::{
+        net::TcpStream,
+        sync::{Arc, mpsc},
+    };
+    use tungstenite::Message as Frame;
+
+    let (mut app, primary) = application();
+    let first = protocol_window(primary);
+    let name = format!(
+        "inspector-window-membership-{}",
+        incular_devtools::session::generate_token().unwrap()
+    );
+    let (wake, wakes) = mpsc::channel();
+    let agent = incular_devtools::spawn(
+        SessionConfig {
+            app_name: name.clone(),
+        },
+        app.tokio_handle(),
+        Arc::new(move || {
+            let _ = wake.send(());
+        }),
+    )
+    .unwrap();
+    let (record, _) = list_sessions()
+        .into_iter()
+        .find(|(record, _)| record.app_name == name)
+        .unwrap();
+    let mut state = DevToolsState::new(Some(agent));
+    std::thread::scope(|scope| {
+        let (change, changes) = mpsc::channel();
+        let client = scope.spawn(move || {
+            let timeout = Duration::from_secs(2);
+            let tcp =
+                TcpStream::connect_timeout(&([127, 0, 0, 1], record.port).into(), timeout).unwrap();
+            tcp.set_read_timeout(Some(timeout)).unwrap();
+            let (mut socket, _) =
+                tungstenite::client(format!("ws://127.0.0.1:{}/", record.port), tcp).unwrap();
+            let mut exchange = |outgoing: Option<String>| {
+                if let Some(outgoing) = outgoing {
+                    socket.send(Frame::Text(outgoing.into())).unwrap();
+                }
+                serde_json::from_str::<Message>(
+                    socket
+                        .read()
+                        .expect("expected window membership event or reply")
+                        .to_text()
+                        .unwrap(),
+                )
+                .unwrap()
+            };
+            assert!(matches!(
+                exchange(Some(
+                    serde_json::to_string(&Hello {
+                        protocol_version: PROTOCOL_VERSION,
+                        devtools_version: DEVTOOLS_VERSION.into(),
+                        kind: PeerKind::Devtools,
+                        auth_token: record.auth_token,
+                        take_over: false,
+                    })
+                    .unwrap()
+                )),
+                Message::Response {
+                    request_id: 0,
+                    payload: Ok(ResponsePayload::TargetInfo(_))
+                }
+            ));
+            let mut prior: Option<DevWindowId> = None;
+            for (step, expected_count) in [1, 2, 2, 1].into_iter().enumerate() {
+                if step != 0 {
+                    change.send(step).unwrap();
+                    assert_eq!(exchange(None), Message::Event(TargetEvent::WindowsChanged));
+                }
+                let request_id = step as u64 + 1;
+                let reply = exchange(Some(
+                    serde_json::to_string(&Message::Request {
+                        request_id,
+                        body: RequestMethod::GetTargetInfo,
+                    })
+                    .unwrap(),
+                ));
+                let Message::Response {
+                    request_id: actual,
+                    payload: Ok(ResponsePayload::TargetInfo(info)),
+                } = reply
+                else {
+                    panic!("one membership notification, then a fresh target reply, got {reply:?}");
+                };
+                assert_eq!(request_id, actual);
+                assert_eq!(info.windows.len(), expected_count);
+                assert!(info.windows.iter().any(|win| win.id == first));
+                if expected_count == 2 {
+                    let other = info.windows.iter().find(|win| win.id != first).unwrap().id;
+                    if let Some(old) = prior {
+                        assert_eq!(other.index(), old.index());
+                        assert_ne!(other.generation(), old.generation());
+                    }
+                    prior = Some(other);
+                }
+            }
+        });
+        let mut auxiliary = None;
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !client.is_finished() {
+            assert!(
+                Instant::now() < deadline,
+                "Inspector window test did not finish"
+            );
+            if wakes.recv_timeout(Duration::from_millis(10)).is_ok() {
+                let _ = state.drain(&mut app, &RendererMemory::default);
+            }
+            if let Ok(step) = changes.try_recv() {
+                if step > 1 {
+                    assert!(app.close_window(auxiliary.take().unwrap()));
+                }
+                if step < 3 {
+                    auxiliary = Some(
+                        app.open_window(
+                            incular_platform::WindowOptions::default(),
+                            Widget::box_(Size::new(20., 20.), Color::WHITE),
+                        )
+                        .unwrap()
+                        .id(),
+                    );
+                }
+            }
+            assert!(
+                state
+                    .flush_deferred_tree_updates(&app, Instant::now())
+                    .is_none()
+            );
+        }
+        client.join().unwrap();
+    });
+}

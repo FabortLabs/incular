@@ -139,6 +139,7 @@ pub struct DevToolsState {
         std::collections::HashMap<DevWindowId, std::collections::HashMap<DevWidgetId, WidgetNode>>,
     last_tree_sample: Option<Instant>,
     deferred_tree_sample: Option<Instant>,
+    reported_window_membership: Option<u64>,
     inspected_layout: Option<InspectedLayout>,
     property_overrides:
         std::collections::HashMap<DevWidgetId, std::collections::HashMap<String, PropertyOverride>>,
@@ -342,12 +343,13 @@ impl DevToolsState {
                     }
                     Ok(ResponsePayload::Ok)
                 }
-                RequestMethod::GetTargetInfo => Ok(ResponsePayload::TargetInfo(Box::new(
-                    incular_devtools::target_info(
-                        env!("CARGO_PKG_VERSION"),
-                        application.devtools_windows(),
-                    ),
-                ))),
+                RequestMethod::GetTargetInfo => {
+                    let membership = application.devtools_window_membership_revision();
+                    self.reported_window_membership = Some(membership);
+                    Ok(ResponsePayload::TargetInfo(Box::new(
+                        incular_devtools::target_info(env!("CARGO_PKG_VERSION"), application.devtools_windows()),
+                    )))
+                }
                 RequestMethod::GetWidgetTree { window } => {
                     match application.devtools_widget_tree(window) {
                         Ok(deltas) => {
@@ -547,6 +549,7 @@ impl DevToolsState {
         self.tree_cache.clear();
         self.last_tree_sample = None;
         self.deferred_tree_sample = None;
+        self.reported_window_membership = None;
         self.inspected_layout = None;
         self.window_map.clear();
         self.layout_bounds.clear();
@@ -1086,7 +1089,8 @@ impl DevToolsState {
         }
     }
 
-    /// Flushes one scan skipped by the redraw throttle. The runtime can
+    /// Publishes window membership changes and flushes one tree scan
+    /// skipped by the redraw throttle. The runtime can
     /// go idle immediately after a resize, so do not wait for another frame
     /// to publish the final layout. This never schedules a redraw or polls
     /// again until a new frame defers another scan.
@@ -1095,6 +1099,25 @@ impl DevToolsState {
         application: &incular_runtime::Application,
         now: Instant,
     ) -> Option<Instant> {
+        if let Some(reported) = self.reported_window_membership {
+            let current = application.devtools_window_membership_revision();
+            if reported != current && self.push_frame(TargetEvent::WindowsChanged) {
+                self.reported_window_membership = Some(current);
+                // A retired window may never redraw again. Discard its
+                // retained tree cache on this idle-safe membership path.
+                let live: std::collections::HashSet<_> = application
+                    .active_window_ids()
+                    .into_iter()
+                    .map(|id| DevWindowId::new(u64::from(id.index()) + 1, u64::from(id.generation())))
+                    .collect();
+                self.window_map.retain(|id, _| live.contains(id));
+                self.tree_subscriptions.retain(|id| live.contains(id));
+                self.tree_cache.retain(|id, _| live.contains(id));
+                if self.inspected_layout.as_ref().is_some_and(|watch| !live.contains(&watch.window)) {
+                    self.inspected_layout = None;
+                }
+            }
+        }
         let pending = self.deferred_tree_sample?;
         if now < pending {
             return Some(pending);

@@ -673,3 +673,18 @@ compared only bounds. It now compares the selected element's measured
 constraints, size, offset, world bounds, baseline, and clip. That read
 uses retained state, not a full details query, and ignores counters so
 paint or build statistics alone do not trigger a refresh.
+
+## Live window membership without a redraw
+
+The desktop protocol already named a window-list change but never
+emitted it. An authenticated local session now receives one update when
+an auxiliary window opens, when that window is replaced in the same
+slot with a different generation, and when the replacement closes.
+The target reports actual retained membership without rendering a frame
+or polling for one. It also releases cached trees for retired windows.
+
+Opening an unrelated window updates the menu without changing the
+selected widget or refetching its active tree. Closing the active
+window clears its rows and details and requests the surviving window's
+tree once. This is native transport coverage and adds no upstream
+registration credit.
