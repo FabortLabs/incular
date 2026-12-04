@@ -17,10 +17,10 @@ const WEB_HOST: &str = r#"
 mod generated_previews;
 
 use incular::{
-    config::TextDirection,
+    config::{Constraints, TextDirection},
     runtime::Application,
     widget_previews::PreviewGallery,
-    widgets::Directionality,
+    widgets::{ConstrainedBox, Directionality, LayoutBuilder, ScrollController, SingleChildScrollView},
 };
 use wasm_bindgen::prelude::*;
 
@@ -29,7 +29,19 @@ pub fn launch() {
     let app = Application::new(|_| {
         let entries = generated_previews::PREVIEWS.iter().map(|entry| entry.gallery_entry());
         let gallery = PreviewGallery::new(entries, "https://github.com/FabortLabs/incular");
-        Directionality::new(TextDirection::Ltr, gallery).into()
+        let scroll = ScrollController::new();
+        let viewport = LayoutBuilder::new(move |_, bounds| {
+            // Keep the gallery's viewport-width alignment. Only the height
+            // can grow beyond the browser viewport.
+            let width = bounds.max_width();
+            let min_width = if width.is_finite() { width } else { bounds.min_width() };
+            let content = ConstrainedBox::new(
+                Constraints::new(min_width, width, bounds.min_height(), f32::INFINITY),
+                gallery.clone(),
+            );
+            SingleChildScrollView::new(content).controller(scroll.clone()).into()
+        });
+        Directionality::new(TextDirection::Ltr, viewport).into()
     }).expect("create the preview application");
     incular::run(app).expect("run the WebGPU preview application");
 }

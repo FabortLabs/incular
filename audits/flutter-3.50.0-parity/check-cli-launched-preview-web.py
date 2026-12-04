@@ -33,7 +33,7 @@ def browser_address(profile_path):
                 return address[:2]
 
 
-def main(profile_path, url, red=113, expected_target=None):
+def main(profile_path, url, red=113, expected_target=None, reveal=False):
     port, path = wait_for(lambda: browser_address(profile_path))
     browser = smoke.Chrome.__new__(smoke.Chrome)
     browser.socket = smoke.WebSocket("127.0.0.1", int(port), path)
@@ -51,7 +51,7 @@ def main(profile_path, url, red=113, expected_target=None):
             "targetId": target, "flatten": True,
         })["sessionId"]
 
-        def screenshot_with_preview():
+        def screenshot_with_preview(verify_top=False):
             ready_frames = generated.first_frame.evaluate(
                 browser, session, "window.__previewReadyFrames"
             )
@@ -67,18 +67,36 @@ def main(profile_path, url, red=113, expected_target=None):
                 return "empty"
             color = bytes((red, 9, 15))
             pixels = sum(row[i:i + 3] == color for row in rows for i in range(0, len(row), stride))
+            if verify_top:
+                top = bytes((11, 93, 162))
+                if not any(row[i:i + 3] == top for row in rows
+                           for i in range(0, len(row), stride)):
+                    return None
+                return (pixels,)
             if red != 113 and pixels:
                 previous = bytes((113, 9, 15))
                 assert not any(row[i:i + 3] == previous for row in rows
                                for i in range(0, len(row), stride))
+            if pixels and pixels != 34 * 20:
+                points = [(i // stride, y) for y, row in enumerate(rows)
+                          for i in range(0, len(row), stride) if row[i:i + 3] == color]
+                xs, ys = zip(*points)
+                print(f"Preview pixels: {pixels}; bounds {(min(xs), min(ys), max(xs), max(ys))}",
+                      flush=True)
             return pixels if pixels else None
 
+        if reveal:
+            assert wait_for(lambda: screenshot_with_preview(verify_top=True)) == (0,)
+            print("The first preview is visible and the last starts offscreen.", flush=True)
+            browser.call("Input.dispatchMouseEvent", {
+                "type": "mouseWheel", "x": 400, "y": 300, "deltaX": 0, "deltaY": 1200,
+            }, session=session)
         rendered = wait_for(screenshot_with_preview)
         if red is None:
             assert rendered == "empty"
             print("CLI-launched Chromium rendered an empty gallery without stale preview pixels.")
         else:
-            assert rendered == 34 * 20
+            assert rendered == 34 * 20, f"expected 680 exact preview pixels, got {rendered}"
             print("CLI-launched Chromium rendered all 680 preview pixels without external navigation.")
         print(f"target={target}")
     finally:
@@ -86,6 +104,9 @@ def main(profile_path, url, red=113, expected_target=None):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), sys.argv[2],
-         (None if sys.argv[3] == "empty" else int(sys.argv[3])) if len(sys.argv) > 3 else 113,
-         sys.argv[4] if len(sys.argv) > 4 else None)
+    reveal = len(sys.argv) > 3 and sys.argv[3] == "--reveal"
+    red = 113
+    if len(sys.argv) > 3 and not reveal:
+        red = None if sys.argv[3] == "empty" else int(sys.argv[3])
+    main(Path(sys.argv[1]), sys.argv[2], red,
+         sys.argv[4] if len(sys.argv) > 4 else None, reveal=reveal)

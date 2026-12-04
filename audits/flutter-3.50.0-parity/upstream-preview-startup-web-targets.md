@@ -346,3 +346,23 @@ requests hot restart through the Dart Tooling Daemon and observes a
 second scaffold connection. Incular requests it through its CLI and
 observes a new browser first frame in the original tab. Native does
 not implement the Dart Tooling Daemon or claim its event schema.
+
+## Scroll through the actual browser gallery
+
+Flutter's production `WidgetPreviews` renders its groups in a vertical
+`ListView.builder`. Incular's generated WebGPU host previously mounted
+the gallery column directly. The real Chromium regression starts with a
+920-pixel-tall blue preview and a small red preview below the viewport.
+The first card was visible, but sending a wheel event did not reveal
+any pixels of the last card.
+
+The generated host now mounts the neutral gallery in a vertical scroll
+view with its own retained controller. It keeps the gallery aligned to
+the viewport width rather than letting the short gallery adopt an
+intrinsic width. Without that width constraint the one-card control
+lost one fully colored 20-pixel edge column (660 instead of 680 pixels).
+The ordinary one-card control and the tall gallery now both render all
+680 sentinel pixels in the actual CLI-launched Chromium tab; the tall
+case exposes them only after the wheel input and never navigates or
+loads a replacement tab. No design-system UI or additional original
+Flutter registration is credited by this replay.

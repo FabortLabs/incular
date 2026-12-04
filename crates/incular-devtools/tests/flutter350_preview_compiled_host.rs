@@ -470,7 +470,14 @@ fn browser_machine_start_opens_the_preview_and_renders_webgpu() {
 #[test]
 #[ignore = "compiles and opens the selected preview from its working directory"]
 fn browser_machine_start_from_cwd_reports_one_timing_and_renders_its_factory() {
-    exercise_machine_start_in(true, MachineReload::None, true);
+    exercise_machine_start_in(true, MachineReload::None, MachineProject::CurrentDirectory);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles a large gallery and scrolls the real Chromium preview"]
+fn browser_preview_gallery_scroll_reveals_the_last_factory() {
+    exercise_machine_start_in(true, MachineReload::None, MachineProject::TallGallery);
 }
 
 #[test]
@@ -502,10 +509,17 @@ enum MachineReload {
 }
 
 fn exercise_machine_start(launch_browser: bool, reload: MachineReload) {
-    exercise_machine_start_in(launch_browser, reload, false);
+    exercise_machine_start_in(launch_browser, reload, MachineProject::Explicit);
 }
 
-fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, implicit: bool) {
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum MachineProject {
+    Explicit,
+    CurrentDirectory,
+    TallGallery,
+}
+
+fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, project: MachineProject) {
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::{Ipv4Addr, TcpStream},
@@ -541,6 +555,20 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, implic
         "CLI selected",
         113,
     );
+    let tall = project == MachineProject::TallGallery;
+    if tall {
+        let cards = selected.join("custom/cards.rs");
+        let final_card = fs::read_to_string(&cards).unwrap();
+        fs::write(&cards, format!(r#"
+            incular::widget_preview! {{ "Tall first preview"; pub fn tall() {{
+                incular::widgets::Widget::box_(
+                    incular::core::Size::new(600., 920.),
+                    incular::core::Color::rgba(11, 93, 162, 255),
+                )
+            }} }}
+            {final_card}
+        "#)).unwrap();
+    }
     let declaration = selected.join("custom/entry.rs");
     let card = watching.then(|| {
         let sample = fs::read_to_string(selected.join("custom/cards.rs")).unwrap();
@@ -558,6 +586,7 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, implic
         .unwrap_or_else(|| temp.path().join("cache"));
     let diagnostics = temp.path().join("stderr");
     let mut command = Command::new(env!("CARGO_BIN_EXE_incular-preview"));
+    let implicit = project == MachineProject::CurrentDirectory;
     command
         .current_dir(if implicit { &selected } else { &invocation })
         .args(["start", "--machine"]);
@@ -618,7 +647,7 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, implic
     assert!(reported_ms > 0.);
     assert!(reported_ms <= startup.elapsed().as_secs_f64() * 1000.);
     if !watching {
-        assert_eq!(started["params"]["previewCount"], 1);
+        assert_eq!(started["params"]["previewCount"], if tall { 2 } else { 1 });
         let registry = fs::read_to_string(selected.join(".widget_preview/src/generated_previews.rs"))
             .unwrap();
         assert!(registry.contains("use ::actual_library_name::cards as _i1;"));
@@ -844,13 +873,15 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, implic
     assert!(!invocation.join(".widget_preview").exists());
     assert_eq!(fs::read(selected.join("Cargo.lock")).unwrap(), source_lock);
     if launch_browser && reload == MachineReload::None {
-        let output = Command::new("python3")
-            .env("PYTHONDONTWRITEBYTECODE", "1")
+        let mut verify = Command::new("python3");
+        verify.env("PYTHONDONTWRITEBYTECODE", "1")
             .arg(repo.join("audits/flutter-3.50.0-parity/check-cli-launched-preview-web.py"))
             .arg(&profile_path)
-            .arg(url.as_str())
-            .output()
-            .unwrap();
+            .arg(url.as_str());
+        if tall {
+            verify.arg("--reveal");
+        }
+        let output = verify.output().unwrap();
         let stopped = child.0.try_wait().unwrap().is_none();
         if stopped {
             let status = Command::new("kill")
