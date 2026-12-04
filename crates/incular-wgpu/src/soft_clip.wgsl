@@ -335,10 +335,14 @@ fn advance_scan(slope: i32, quarter_rows: i32) -> i32 {
   return slope * (quarter_rows >> 2u) + ((slope * (quarter_rows & 3)) >> 2u);
 }
 
-fn linear_crossings(data: SoftClip, origin: vec2<f32>, top: f32, rows: i32) -> vec4<i32> {
+fn linear_crossings(data: SoftClip, origin: vec2<f32>, top: f32, rows: i32, prefix: vec2<i32>) -> vec4<i32> {
   let slope = bitcast<i32>(data.link.x);
   let delta_y = i32((top - data.rect.y) * 4.);
-  let u = i32((data.rect.x - origin.x) * 65536.) + advance_scan(slope, delta_y);
+  let splits = prefix - vec2<i32>(data.radii.xy);
+  // Moving in separate half and quarter steps drops low slope bits.
+  // Recover that accumulated loss from the edge and row prefixes.
+  let loss = ((slope & 3) * splits.x + 2 * (slope & 1) * splits.y) >> 2u;
+  let u = i32((data.rect.x - origin.x) * 65536.) + advance_scan(slope, delta_y) - loss;
   let v = u + advance_scan(slope, rows);
   return vec4(u, v, i32(data.link.y), slope);
 }
@@ -357,14 +361,27 @@ fn scan_inside(winding: i32, even_odd: bool) -> bool {
   return select(winding != 0, (winding & 1) != 0, even_odd);
 }
 
-fn linear_quantized_weight(point: vec2<f32>, first: u32, count: u32, even_odd: bool) -> f32 {
+fn linear_quantized_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
+  let first = mask.link.z;
+  let count = mask.link.w;
+  let even_odd = mask.radii.x != 0.;
   let origin = point - vec2(0.5);
   let finish = origin.y + 1.;
+  let scheduled = mask.rect.y != 0.;
+  var prefix = vec2<i32>(0);
+  var cuts = 0u;
+  if (scheduled) {
+    let row = origin.y - mask.rect.x;
+    if (row < 0. || row >= mask.rect.y) { return 0.; }
+    let phase = soft_clips[first + count + u32(row)].link;
+    prefix = vec2<i32>(phase.xy);
+    cuts = phase.z;
+  }
   // Interior and empty pixels are the common cases. If the row crosses
   // neither a vertex nor an edge at this cell, a winding test is enough.
-  var simple_pixel = true;
+  var simple_pixel = cuts == 0u;
   var right_winding = 0;
-  for (var i = 0u; i < count; i += 1u) {
+  for (var i = 0u; simple_pixel && i < count; i += 1u) {
     let data = soft_clips[first + i];
     if ((data.rect.y > origin.y && data.rect.y < finish) ||
         (data.rect.w > origin.y && data.rect.w < finish)) {
@@ -372,7 +389,7 @@ fn linear_quantized_weight(point: vec2<f32>, first: u32, count: u32, even_odd: b
       break;
     }
     if (data.rect.y > origin.y || data.rect.w < finish) { continue; }
-    let e = linear_crossings(data, origin, origin.y, 4);
+    let e = linear_crossings(data, origin, origin.y, 4, prefix);
     if (max(e.x, e.y) <= 0) { continue; }
     if (min(e.x, e.y) >= 65536) {
       right_winding += bitcast<i32>(data.link.z);
@@ -387,19 +404,25 @@ fn linear_quantized_weight(point: vec2<f32>, first: u32, count: u32, even_odd: b
   var alpha = 0;
   for (var band = 0u; band < 4u && top < finish; band += 1u) {
     var bottom = finish;
-    for (var i = 0u; i < count; i += 1u) {
-      let data = soft_clips[first + i].rect;
-      if (data.y > top && data.y < bottom) { bottom = data.y; }
-      if (data.w > top && data.w < bottom) { bottom = data.w; }
+    if (scheduled) {
+      let passed = u32((top - origin.y) * 4.);
+      let future = (cuts | 16u) & (0xffffffffu << (passed + 1u));
+      bottom = origin.y + 0.25 * f32(firstTrailingBit(future));
+    } else {
+      for (var i = 0u; i < count; i += 1u) {
+        let data = soft_clips[first + i].rect;
+        if (data.y > top && data.y < bottom) { bottom = data.y; }
+        if (data.w > top && data.w < bottom) { bottom = data.w; }
+      }
+      if (bottom - top == 0.75) { bottom = top + 0.25; }
     }
-    if (bottom - top == 0.75) { bottom = top + 0.25; }
     var sorted: array<DirectedCrossing, 8>;
     var n = 0u;
     var quarters = i32((bottom - top) * 4.);
     for (var i = 0u; i < count; i += 1u) {
       let data = soft_clips[first + i];
       if (top < data.rect.y || top >= data.rect.w) { continue; }
-      let entry = linear_crossings(data, origin, top, quarters);
+      let entry = linear_crossings(data, origin, top, quarters, prefix);
       var j = n;
       while (j > 0u) {
         let prev = sorted[j - 1u];
@@ -413,7 +436,7 @@ fn linear_quantized_weight(point: vec2<f32>, first: u32, count: u32, even_odd: b
     // A one-row lookahead can reorder close edges even if their
     // actual meeting lies outside this strip. The pinned scan takes
     // a quarter-row step when that reordering is possible.
-    if (quarters > 1) {
+    if (!scheduled && quarters > 1) {
       for (var i = 1u; i < n; i += 1u) {
         let left = sorted[i - 1u].coords;
         let right = sorted[i].coords;
@@ -443,6 +466,10 @@ fn linear_quantized_weight(point: vec2<f32>, first: u32, count: u32, even_odd: b
         }
       }
     }
+    if (scheduled) {
+      if (quarters == 1) { prefix.x += 1; }
+      if (quarters == 2) { prefix.y += 1; }
+    }
     top = bottom;
   }
   if (alpha < 8) { return 0.; }
@@ -466,7 +493,7 @@ fn clip_weight(point: vec2<f32>) -> f32 {
     } else if (mask.link.y == 8u) {
       weight *= paired_rect_clip_weight(point, mask);
     } else if (mask.link.y == 9u) {
-      weight *= linear_quantized_weight(point, mask.link.z, mask.link.w, mask.radii.x != 0.);
+      weight *= linear_quantized_weight(point, mask);
     } else {
       weight *= analytic_coverage(point, mask.rect, mask.radii, mask.link.y);
     }

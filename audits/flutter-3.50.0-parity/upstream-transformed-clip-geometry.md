@@ -750,3 +750,40 @@ To regenerate, set `INCULAR_CONCAVE_PHASE_OUTPUT` to a writable
 directory and run `run-reference-linux.sh probe compound_clip_phase_test.dart`;
 copy the generated `phases.alpha` to `reference-probes/fixtures/compound-clip/`.
 These are authored comparisons and do not change the original test ledger.
+
+#### Small overlapping straight contours
+
+Two small polygons that cross transversely can also retain ordinary
+and saved antialiasing. The fill rule still decides whether their
+overlap is solid or a hole. The bounded scan reserves at most one
+compact record per device row, with a 64-row limit; it does not
+allocate an alpha texture or an additional pass. The shape must fit
+inside its target and any hard ancestor clip. Touching or coincident
+edges, self intersections, curves, long crossing shapes and cropped
+crossing shapes keep the previous stencil path.
+
+The scan walker [advances each edge incrementally][pinned-line-advance].
+Computing an edge from its initial position and the total height is
+not numerically identical: advancing three quarter steps can drop
+more low bits. The row record carries the cumulative quarter and half
+advances, and the GPU uses those counts to reproduce the effective
+crossings before evaluating the alpha. A newly inserted edge may also
+look ahead to a not-yet-active edge when arrivals straddle the old
+active list; this can subdivide an entire row even at a distant tip.
+The pinned reference shows that omitting this step changes alpha 25
+to 22 at the tip in the fourth fixture.
+
+The four pinned overlap layouts include a triangle crossing a
+quadrilateral, two crossing quadrilaterals, and two concave
+crossings. At 18 × 18 with two rules and both windings of the second
+contour, all 5,184 alpha bytes match in each coverage mode on Vulkan
+and GL. Independent pinned readbacks confirm that drawing a single
+white field through ordinary and saved clips produces the same mask.
+Existing crop, rectangle, single-contour, and physical-shape checks
+retain their own assertions. The original registration tally is
+unchanged.
+
+The same `compound_clip_phase_test.dart` reference probe regenerates
+the original `phases.alpha` and the new `overlap.alpha` together.
+
+[pinned-line-advance]: https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkAnalyticEdge.h#L56-L73

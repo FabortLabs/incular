@@ -260,6 +260,7 @@ pub(crate) struct QuantizedContour {
     pub(crate) edges: [QuantizedLine; 8],
     pub(crate) len: usize,
     pub(crate) even_odd: bool,
+    pub(crate) crossing_rows: Option<CrossingRows>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -268,10 +269,18 @@ pub(crate) struct QuantizedLine {
     pub(crate) slope: i32,
     pub(crate) reciprocal: u32,
     pub(crate) winding: i32,
+    pub(crate) phase_start: [u32; 2],
+}
+
+/// Per device row: cumulative quarter steps, cumulative half steps,
+/// and the positions of sub-row boundaries in a four-bit mask.
+pub(crate) struct CrossingRows {
+    pub(crate) first_row: i32,
+    pub(crate) phases: Vec<[u32; 3]>,
 }
 
 impl QuantizedContour {
-    fn new(first: &[Point], second: &[Point], even_odd: bool) -> Option<Self> {
+    fn new(first: &[Point], second: &[Point], even_odd: bool, crossing: bool) -> Option<Self> {
         use crate::render_plan::convex_edge_ratio;
         let mut points = [Point::ZERO; 8];
         for (point, source) in points.iter_mut().zip(first.iter().chain(second)) {
@@ -287,7 +296,7 @@ impl QuantizedContour {
         simple_contour_area(first)?;
         if !second.is_empty() {
             simple_contour_area(second)?;
-            if contours_meet(first, second) {
+            if contours_cross(first, second)? != crossing {
                 return None;
             }
         }
@@ -295,6 +304,7 @@ impl QuantizedContour {
             edges: [QuantizedLine::default(); 8],
             len: 0,
             even_odd,
+            crossing_rows: None,
         };
         // Even edges that do not change the fill divide a scan row at their endpoints.
         for (mut a, mut b) in linear_edges(first).chain(linear_edges(second)) {
@@ -325,10 +335,109 @@ impl QuantizedContour {
                 slope: slope as i32,
                 reciprocal: inv as u32,
                 winding,
+                phase_start: [0; 2],
             };
             scan.len += 1;
         }
-        (scan.len >= 2).then_some(scan)
+        if scan.len < 2 {
+            return None;
+        }
+        if crossing {
+            scan.crossing_rows = Some(CrossingRows::new(&mut scan.edges[..scan.len])?);
+        }
+        Some(scan)
+    }
+}
+
+impl CrossingRows {
+    fn new(edges: &mut [QuantizedLine]) -> Option<Self> {
+        // Scan only small crossing shapes on the CPU. The shader evaluates
+        // alpha from one compact phase record per row, not a raster mask.
+        const MAX_ROWS: i32 = 64;
+        let first_row = edges.iter().map(|e| e.points[1].floor() as i32).min()?;
+        let end_row = edges.iter().map(|e| e.points[3].ceil() as i32).max()?;
+        if !(1..=MAX_ROWS).contains(&(end_row - first_row)) {
+            return None;
+        }
+        let mut starts = [0; 8];
+        let mut ends = [0; 8];
+        let mut x = [0; 8];
+        for (i, edge) in edges.iter().enumerate() {
+            starts[i] = (edge.points[1] * 4.) as i32;
+            ends[i] = (edge.points[3] * 4.) as i32;
+            x[i] = (edge.points[0] * 65_536.) as i32;
+        }
+        let mut phases = Vec::with_capacity((end_row - first_row) as usize);
+        let mut prefix = [0, 0];
+        for row in first_row..end_row {
+            let mut top = row * 4;
+            let end = top + 4;
+            let mut record = [prefix[0], prefix[1], 0];
+            while top < end {
+                let mut active = [0; 8];
+                let mut count = 0;
+                let mut bottom = end;
+                for (i, edge) in edges.iter_mut().enumerate() {
+                    if starts[i] == top {
+                        edge.phase_start = prefix;
+                    }
+                    for event in [starts[i], ends[i]] {
+                        if event > top {
+                            bottom = bottom.min(event);
+                        }
+                    }
+                    if top >= starts[i] && top < ends[i] {
+                        active[count] = i;
+                        count += 1;
+                    }
+                }
+                active[..count].sort_unstable_by_key(|&i| (x[i], edges[i].slope, i));
+                let active = &active[..count];
+                let projected = |i: usize| x[i] + edges[i].slope;
+                let mut may_cross = active
+                    .windows(2)
+                    .any(|pair| projected(pair[0]) > projected(pair[1]));
+                if !may_cross {
+                    let mut arriving = active.iter().copied().filter(|&i| starts[i] == top);
+                    let first = arriving.next();
+                    let last = arriving.next_back();
+                    let carried = active.iter().rfind(|&&i| starts[i] < top).copied();
+                    if let (Some(first), Some(last), Some(carried)) = (first, last, carried)
+                        && x[first] < x[carried]
+                        && x[carried] < x[last]
+                    {
+                        // Inserting new edges on both sides of the active
+                        // list can compare the rightmost arrival with the
+                        // first future edge before it joins the scan.
+                        may_cross = (0..edges.len())
+                            .filter(|&i| starts[i] > top)
+                            .min_by_key(|&i| (starts[i], x[i], edges[i].slope, i))
+                            .is_some_and(|next| projected(last) > projected(next));
+                    }
+                }
+                let step = if bottom - top == 3 || may_cross {
+                    1
+                } else {
+                    bottom - top
+                };
+                // Advance rather than project each edge anew. Three
+                // quarter steps can truncate differently from one 3/4 step.
+                for &i in active {
+                    x[i] += (edges[i].slope * step) >> 2;
+                }
+                if step == 1 {
+                    prefix[0] += 1;
+                } else if step == 2 {
+                    prefix[1] += 1;
+                }
+                top += step;
+                if top < end {
+                    record[2] |= 1 << (top - row * 4);
+                }
+            }
+            phases.push(record);
+        }
+        Some(Self { first_row, phases })
     }
 }
 
@@ -381,10 +490,10 @@ impl LinearClip {
         let first_area = simple_contour_area(first)?;
         let mut first_direction = first_area.signum();
         let mut second_direction = 0.;
+        let even_odd = rule == incular_rendering::FillRule::EvenOdd;
         if split.is_some() {
             let second_area = simple_contour_area(second)?;
-            let makes_hole = rule == incular_rendering::FillRule::EvenOdd
-                || first_area.signum() != second_area.signum();
+            let makes_hole = even_odd || first_area.signum() != second_area.signum();
             if let (Some(first), Some(second)) = (axis_rectangle(first), axis_rectangle(second)) {
                 return Some(Self {
                     bounds: transform.try_transform_rect_bbox(path.tight_bounds()?)?,
@@ -398,8 +507,14 @@ impl LinearClip {
                     }),
                 });
             }
-            if contours_meet(first, second) {
-                return None;
+            if contours_cross(first, second)? {
+                return Some(Self {
+                    bounds: transform.try_transform_rect_bbox(path.tight_bounds()?)?,
+                    edges: [[0.; 4]; 8],
+                    len: 0,
+                    quantized: Some(QuantizedContour::new(first, second, even_odd, true)?),
+                    rectangles: None,
+                });
             }
             if contour_contains(first, second[0]) {
                 if makes_hole {
@@ -417,11 +532,7 @@ impl LinearClip {
             bounds: transform.try_transform_rect_bbox(path.tight_bounds()?)?,
             edges: [[0.; 4]; 8],
             rectangles: None,
-            quantized: QuantizedContour::new(
-                first,
-                second,
-                rule == incular_rendering::FillRule::EvenOdd,
-            ),
+            quantized: QuantizedContour::new(first, second, even_odd, false),
             len: 0,
         };
         for (vertices, direction) in [(first, first_direction), (second, second_direction)] {
@@ -463,8 +574,21 @@ fn segments_meet(a: Point, b: Point, c: Point, d: Point) -> bool {
         && side(c, d, a) * side(c, d, b) <= 0.
 }
 
-fn contours_meet(first: &[Point], second: &[Point]) -> bool {
-    linear_edges(first).any(|(a, b)| linear_edges(second).any(|(c, d)| segments_meet(a, b, c, d)))
+// Only proper crossings are admitted. Endpoint contacts and shared edges
+// can have ambiguous ordering or cancel when quantized.
+fn contours_cross(first: &[Point], second: &[Point]) -> Option<bool> {
+    let mut crossing = false;
+    for (a, b) in linear_edges(first) {
+        for (c, d) in linear_edges(second) {
+            if segments_meet(a, b, c, d) {
+                if side(a, b, c) * side(a, b, d) >= 0. || side(c, d, a) * side(c, d, b) >= 0. {
+                    return None;
+                }
+                crossing = true;
+            }
+        }
+    }
+    Some(crossing)
 }
 
 fn simple_contour_area(points: &[Point]) -> Option<f64> {
@@ -532,8 +656,31 @@ mod tests {
         ];
         let lower = |top| [Point::new(6., top), Point::new(9., 9.), Point::new(3., 9.)];
         let touching = lower(5.09);
-        assert!(!contours_meet(&upper, &touching));
-        assert!(QuantizedContour::new(&upper, &touching, false).is_none());
-        assert!(QuantizedContour::new(&upper, &lower(5.3), false).is_some());
+        assert_eq!(contours_cross(&upper, &touching), Some(false));
+        assert!(QuantizedContour::new(&upper, &touching, false, false).is_none());
+        assert!(QuantizedContour::new(&upper, &lower(5.3), false, false).is_some());
+    }
+
+    #[test]
+    fn crossing_row_work_is_bounded() {
+        let edges = [
+            QuantizedLine {
+                points: [4., 0., 9., 64.],
+                slope: 5_120,
+                ..QuantizedLine::default()
+            },
+            QuantizedLine {
+                points: [9., 0., 4., 64.],
+                slope: -5_120,
+                ..QuantizedLine::default()
+            },
+        ];
+        assert_eq!(
+            CrossingRows::new(&mut edges.clone()).unwrap().phases.len(),
+            64
+        );
+        let mut edges = edges;
+        edges[1].points[3] = 64.25;
+        assert!(CrossingRows::new(&mut edges).is_none());
     }
 }

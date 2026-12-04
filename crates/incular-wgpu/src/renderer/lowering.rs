@@ -224,20 +224,7 @@ impl WgpuRenderer {
     }
 
     #[cfg(not(incular_d3d11))]
-    fn push_analytic_path_clip(
-        &mut self,
-        parent: ClipState,
-        shape: AnalyticPathClip,
-        scale: f32,
-    ) -> ClipState {
-        let shape = match shape {
-            AnalyticPathClip::Convex(convex) => return self.push_convex_clip(parent, convex, scale),
-            AnalyticPathClip::Linear(linear) => linear,
-        };
-        let bounds = crate::compositor::uniform_outset(shape.bounds, 1. / scale);
-        if intersect_clip_with_rect(parent, ClipRect::hard(bounds)) == ClipState::Empty {
-            return ClipState::Empty;
-        }
+    fn can_scan_path_clip(&self, bounds: Rect, parent: ClipState, scale: f32) -> bool {
         // The fixed scan establishes edge slopes from the original
         // endpoints. Do not use it when an ancestor or target might
         // crop those endpoints before quantization.
@@ -254,14 +241,60 @@ impl WgpuRenderer {
                 self.target_height as f32 / scale,
             ),
         );
-        let fixed_scan = self.target_width <= 16_384
+        self.target_width <= 16_384
             && self.target_height <= 16_384
             && contains(target)
             && match parent {
                 ClipState::Unbounded => true,
                 ClipState::Rect(ClipRect { rect, soft: 0 }) => contains(rect),
                 _ => false,
-            };
+            }
+    }
+
+    #[cfg(not(incular_d3d11))]
+    fn plan_analytic_path_clip(
+        &self,
+        path: &Path,
+        rule: FillRule,
+        transform: Transform,
+        parent: ClipState,
+        scale: f32,
+    ) -> Option<(AnalyticPathClip, bool)> {
+        let shape = AnalyticPathClip::new(path, rule, transform, scale)?;
+        let fixed_scan = if let AnalyticPathClip::Linear(linear) = &shape {
+            let fixed = linear.quantized.is_some()
+                && self.can_scan_path_clip(
+                    crate::compositor::uniform_outset(linear.bounds, 1. / scale),
+                    parent,
+                    scale,
+                );
+            if !fixed && linear.rectangles.is_none() && linear.edges().is_empty() {
+                // Crossing shapes have no geometric soft-clip representation.
+                return None;
+            }
+            fixed
+        } else {
+            false
+        };
+        Some((shape, fixed_scan))
+    }
+
+    #[cfg(not(incular_d3d11))]
+    fn push_analytic_path_clip(
+        &mut self,
+        parent: ClipState,
+        shape: AnalyticPathClip,
+        fixed_scan: bool,
+        scale: f32,
+    ) -> ClipState {
+        let shape = match shape {
+            AnalyticPathClip::Convex(convex) => return self.push_convex_clip(parent, convex, scale),
+            AnalyticPathClip::Linear(linear) => linear,
+        };
+        let bounds = crate::compositor::uniform_outset(shape.bounds, 1. / scale);
+        if intersect_clip_with_rect(parent, ClipRect::hard(bounds)) == ClipState::Empty {
+            return ClipState::Empty;
+        }
         if let Some(pair) = shape.rectangles {
             self.soft_clips.push(GpuSoftClip {
                 rect: pair.first,
@@ -272,11 +305,25 @@ impl WgpuRenderer {
             let first = self.soft_clips.len() as u32 + 1;
             self.soft_clips.extend(scan.edges[..scan.len].iter().map(|edge| GpuSoftClip {
                 rect: edge.points,
-                radii: [0.; 4],
+                radii: [edge.phase_start[0] as f32, edge.phase_start[1] as f32, 0., 0.],
                 link: [edge.slope as u32, edge.reciprocal, edge.winding as u32, 0],
             }));
+            let (first_row_y, row_count) = if let Some(rows) = scan.crossing_rows {
+                let row_count = rows.phases.len() as f32;
+                self.soft_clips.extend(
+                    rows.phases.into_iter().map(|[quarters, halves, cuts]| GpuSoftClip {
+                        rect: [0.; 4],
+                        radii: [0.; 4],
+                        link: [quarters, halves, cuts, 0],
+                    }),
+                );
+                (rows.first_row as f32, row_count)
+            } else {
+                (0., 0.)
+            };
+            // Crossing row records start immediately after the edge table.
             self.soft_clips.push(GpuSoftClip {
-                rect: [0.; 4],
+                rect: [first_row_y, row_count, 0., 0.],
                 radii: [f32::from(u8::from(scan.even_odd)), 0., 0., 0.],
                 link: [parent.soft_index(), 9, first, scan.len as u32],
             });
@@ -1610,7 +1657,9 @@ impl WgpuRenderer {
                     #[cfg(not(incular_d3d11))]
                     if *coverage == incular_painting::ClipCoverage::AntiAliasWithSaveLayer
                         && let Some(isolation) = isolation
-                        && let Some(shape) = AnalyticPathClip::new(path, *fill_rule, transform, scale)
+                        && let Some((shape, fixed_scan)) = self.plan_analytic_path_clip(
+                            path, *fill_rule, transform, parent, scale,
+                        )
                     {
                         let end = crate::compositor::find_clip_end(commands, command_index)?;
                         let visible = Rect::from_origin_size(
@@ -1622,7 +1671,7 @@ impl WgpuRenderer {
                             shape.bounds().size,
                         );
                         if let Some(bounds) = world_bounds.intersection(visible) {
-                            let final_clip = self.push_analytic_path_clip(parent, shape, scale);
+                            let final_clip = self.push_analytic_path_clip(parent, shape, fixed_scan, scale);
                             // Rasterize the source without the path. The
                             // final compositor samples it exactly once with
                             // the path and its ancestors as the parent clip.
@@ -1652,8 +1701,8 @@ impl WgpuRenderer {
                         ))
                         && let Some(state) = path.elliptical_rrect_clip()
                             .and_then(|shape| self.push_elliptical_rrect_clip(parent, shape, transform, scale))
-                            .or_else(|| AnalyticPathClip::new(path, *fill_rule, transform, scale)
-                                .map(|shape| self.push_analytic_path_clip(parent, shape, scale)))
+                            .or_else(|| self.plan_analytic_path_clip(path, *fill_rule, transform, parent, scale)
+                                .map(|(shape, fixed_scan)| self.push_analytic_path_clip(parent, shape, fixed_scan, scale)))
                     {
                         clips.push(state);
                         clip_masks.push(None);

@@ -414,7 +414,7 @@ fn fractional_path_holes_respect_fill_rule_orientation_and_contour_order() {
 }
 
 #[test]
-fn overlapping_rotated_contours_still_use_the_existing_fill_rule_stencil() {
+fn cropped_overlapping_rotated_contours_still_use_the_existing_fill_rule_stencil() {
     let Some(mut renderer) = headless() else {
         return;
     };
@@ -436,20 +436,23 @@ fn overlapping_rotated_contours_still_use_the_existing_fill_rule_stencil() {
         builder.close();
     }
     let path = Arc::new(builder.build());
+    let scissor = Some(Rect::from_origin_size(Offset::ZERO, Size::new(12., 18.)));
     for (rule, middle) in [(FillRule::NonZero, 255), (FillRule::EvenOdd, 0)] {
-        let hard = capture_with_rule(
+        let hard = capture_under_scissor(
             &mut renderer,
             path.clone(),
             rule,
             ClipCoverage::HardEdge,
             &[Color::WHITE],
+            scissor,
         );
-        let aa = capture_with_rule(
+        let aa = capture_under_scissor(
             &mut renderer,
             path.clone(),
             rule,
             ClipCoverage::AntiAlias,
             &[Color::WHITE],
+            scissor,
         );
         assert_eq!(aa.rgba8, hard.rgba8);
         assert_eq!(alpha(&aa, 7, 7), middle);
@@ -693,13 +696,9 @@ fn a_scissor_that_trims_concave_endpoints_keeps_the_geometric_fallback() {
 
 #[test]
 fn compound_polygon_rows_match_pinned_flutter_with_both_fill_rules() {
-    let Some(mut renderer) = headless() else {
-        return;
-    };
     let pinned = include_bytes!(
         "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/compound-clip/phases.alpha"
     );
-    type Contour = &'static [(f32, f32)];
     let cases: [(Contour, Contour); 3] = [
         (
             &[(2.25, 2.1), (14.1, 1.75), (15.2, 14.2), (2.8, 14.75)],
@@ -714,6 +713,58 @@ fn compound_polygon_rows_match_pinned_flutter_with_both_fill_rules() {
             &[(6.5, 5.25), (11.625, 6.5), (10.5, 10.75), (6., 10.)],
         ),
     ];
+    check_compound_phase_masks(cases, pinned);
+}
+
+#[test]
+fn overlapping_polygon_rows_match_pinned_flutter_with_both_fill_rules() {
+    let pinned = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/compound-clip/overlap.alpha"
+    );
+    let cases: [(Contour, Contour); 4] = [
+        (
+            &[(2.25, 2.1), (14.1, 3.75), (13.2, 14.2), (2.8, 13.75)],
+            &[(8.35, 1.4), (15.3, 9.05), (5.85, 10.1)],
+        ),
+        (
+            &[
+                (2.125, 2.25),
+                (11.375, 3.875),
+                (9.125, 12.25),
+                (1.75, 8.625),
+            ],
+            &[
+                (6.375, 6.25),
+                (15.125, 7.125),
+                (14.125, 14.375),
+                (5.375, 13.25),
+            ],
+        ),
+        (
+            &[(2., 2.), (14., 2.), (14., 14.), (9., 8.), (2., 14.)],
+            &[(8., 7.25), (13., 10.125), (8.625, 15.25)],
+        ),
+        (
+            &[
+                (1.109375, 5.890625),
+                (6.96875, 1.484375),
+                (10.734375, 8.546875),
+                (8.515625, 7.953125),
+                (6.25, 12.609375),
+            ],
+            &[(6.78125, 8.421875), (14.203125, 6.), (14., 13.)],
+        ),
+    ];
+    check_compound_phase_masks(cases, pinned);
+}
+
+type Contour = &'static [(f32, f32)];
+
+fn check_compound_phase_masks<const N: usize>(cases: [(Contour, Contour); N], pinned: &[u8]) {
+    assert_eq!(pinned.len(), N * 4 * 324);
+    let Some(mut renderer) = headless() else {
+        return;
+    };
     for (case, (first, second)) in cases.into_iter().enumerate() {
         for (mode, rule) in [FillRule::NonZero, FillRule::EvenOdd]
             .into_iter()
