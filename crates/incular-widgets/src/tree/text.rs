@@ -1727,26 +1727,8 @@ impl WidgetTree {
             let layout = self.renders.get(render.0)?.text_layout()?;
             let (x, y, height, direction) =
                 editor_selection_edge(layout.as_ref(), range.start, range.end, first)?;
-            let line = Rect::from_origin_size(Offset::new(x, y - height), Size::new(0., height));
-            let (anchor, line_height) = if self.has_projective_paint_ancestor(render, true) {
-                let matrix = self.render_world_paint_matrix_with_wheel_projection(render, true);
-                let point = matrix.transform_point(incular_core::Point64::new(
-                    f64::from(x),
-                    f64::from(y),
-                ));
-                let anchor = Offset::new(point.x as f32, point.y as f32);
-                if !(anchor.x.is_finite() && anchor.y.is_finite()) {
-                    return None;
-                }
-                let line = super::layout::project_paint_matrix_rect(matrix, line);
-                (anchor, line.size.height)
-            } else {
-                let transform = self.render_world_transform(render);
-                (
-                    transform.transform_point(Offset::new(x, y)),
-                    transform.transform_rect_bbox(line).size.height,
-                )
-            };
+            let (anchor, line_height) =
+                self.text_handle_world_geometry(render, Offset::new(x, y), height)?;
             Some(crate::TextSelectionHandle {
                 handle_type: match (first, direction) {
                     (true, TextDirection::Ltr) | (false, TextDirection::Rtl) => SelectionHandleType::Left,
@@ -1758,6 +1740,36 @@ impl WidgetTree {
             })
         };
         Some(crate::TextSelectionHandles { start: handle(first, true)?, end: Some(handle(last, false)?) })
+    }
+
+    fn text_handle_world_geometry(
+        &self,
+        render: RenderObjectId,
+        local: Offset,
+        height: f32,
+    ) -> Option<(Offset, f32)> {
+        let line = Rect::from_origin_size(
+            local - Offset::new(0., height),
+            Size::new(0., height),
+        );
+        if self.has_projective_paint_ancestor(render, true) {
+            let matrix = self.render_world_paint_matrix_with_wheel_projection(render, true);
+            let point = matrix.transform_point(incular_core::Point64::new(
+                f64::from(local.x),
+                f64::from(local.y),
+            ));
+            let world = Offset::new(point.x as f32, point.y as f32);
+            if !(world.x.is_finite() && world.y.is_finite()) {
+                return None;
+            }
+            let line = super::layout::project_paint_matrix_rect(matrix, line);
+            return Some((world, line.size.height));
+        }
+        let transform = self.render_world_transform(render);
+        Some((
+            transform.transform_point(local),
+            transform.transform_rect_bbox(line).size.height,
+        ))
     }
 
     /// Maps the visually first handle to its retained directed edge.
@@ -4504,7 +4516,6 @@ impl WidgetTree {
         let mask = field.obscure_text.then_some(field.obscuring_character);
         let start = text_field_display_offset(&field.controller, selection.start(), mask, &layout);
         let end = text_field_display_offset(&field.controller, selection.end(), mask, &layout);
-        let world = self.render_world_transform(render);
         let has_preedit = field.controller.preedit().is_some();
         let geometry = |first| -> Option<TextSelectionHandle> {
             if has_preedit {
@@ -4512,11 +4523,11 @@ impl WidgetTree {
             }
             let (x, bottom, height, direction) = editor_selection_edge(&layout, start, end, first)?;
             let anchor = Offset::new(x.clamp(0., width) + padding.left - scroll.x, bottom + top - scroll.y);
-            let line = Rect::from_origin_size(anchor - Offset::new(0., height), Size::new(0., height));
+            let (anchor, line_height) = self.text_handle_world_geometry(render, anchor, height)?;
             Some(TextSelectionHandle {
                 handle_type: SelectionHandleType::Collapsed,
-                anchor: world.transform_point(anchor),
-                line_height: world.transform_rect_bbox(line).size.height,
+                anchor,
+                line_height,
                 direction,
             })
         };
@@ -4570,8 +4581,23 @@ impl WidgetTree {
                 })
         };
         let world = self.render_world_transform(render);
+        let projection = self.has_projective_paint_ancestor(render, true)
+            .then(|| self.render_world_paint_matrix_with_wheel_projection(render, true));
         let clamp = |handle: &mut crate::TextSelectionHandle| {
-            if let Some(anchor) = world.inverse_transform_point(handle.anchor) {
+            if let Some(matrix) = projection {
+                use incular_core::Point64;
+                let tip = Point64::new(f64::from(handle.anchor.x), f64::from(handle.anchor.y));
+                if let Some(local) = matrix.unproject_xy_plane(tip) {
+                    let clamped = matrix.transform_point(Point64::new(
+                        local.x.clamp(0., f64::from(size.width)),
+                        local.y.clamp(0., f64::from(size.height)),
+                    ));
+                    let world = Offset::new(clamped.x as f32, clamped.y as f32);
+                    if world.x.is_finite() && world.y.is_finite() {
+                        handle.anchor = world;
+                    }
+                }
+            } else if let Some(anchor) = world.inverse_transform_point(handle.anchor) {
                 handle.anchor = world.transform_point(Offset::new(
                     anchor.x.clamp(0., size.width),
                     anchor.y.clamp(0., size.height),

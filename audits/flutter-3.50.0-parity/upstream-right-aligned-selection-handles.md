@@ -14,3 +14,25 @@ directions, and the exact endpoint coordinates with the pinned
 Flutter Ahem font. It compares the editor's geometry and interaction,
 not the Material handle artwork. Scrolling individual handles out of
 view is checked separately from this initial placement.
+
+## Editable range handles under perspective
+
+A pinned Android-policy WidgetsApp probe uses custom zero-anchor
+handles on the Ahem range 2–8. Both mounted handle tips follow the
+painted text at (28/1.14, 14/1.14) and (112/1.14, 14/1.14). The
+editor keeps its primary focus. Incular previously reported the flat
+first endpoint (28, 14). Projecting the endpoint alone still left
+the actual artwork inside the editor's perspective layer.
+
+The editor now projects each endpoint and clamps it in the editor's
+local viewport. The implicit view overlay composites the custom
+artwork above, not inside, the perspective layer. The mounted native
+comparison checks focus, selection, handle endpoints, element
+bounds, and one draw at each expected position after the editor's
+projective paint stage. The custom Incular builder remains view-space;
+this comparison does not assert matching Flutter handle artwork,
+deformation, or backend pixels.
+
+The pinned probe and 44 focused native editor, selection, pointer,
+and overlay tests passed. This authored case adds no upstream
+registration credit.

@@ -176,6 +176,7 @@ impl WidgetTree {
             native_transient_bounds: None,
             native_transient_presentations: HashSet::new(),
             layout_overlay_popups: FastHashSet::default(),
+            projected_view_overlay_roots: FastHashSet::default(),
             view_space_overlay_roots: FastHashSet::default(),
             rendered_overlay_spaces: FastHashMap::default(),
             measured_overlay_declarations: FastHashMap::default(),
@@ -588,6 +589,7 @@ impl WidgetTree {
         self.attach_overlay_portal_controllers()?;
         self.view_space_overlay_roots.clear();
         self.layout_overlay_popups.clear();
+        self.projected_view_overlay_roots.clear();
         let viewport_size =
             if self.environment.viewport.width > 0.0 && self.environment.viewport.height > 0.0 {
                 self.environment.viewport
@@ -816,6 +818,16 @@ impl WidgetTree {
                         .map_or(overlay_world, |inverse| inverse.then(overlay_world))
                 };
                 (Offset::ZERO, layer)
+            } else if self.render_id(stack).is_some_and(|render| {
+                self.has_projective_paint_ancestor(render, true)
+            }) {
+                // The implicit overlay is in view space, not inside the
+                // declaring widget's projected texture. Adopt its layer at
+                // the view root instead of trying to cancel perspective
+                // with the affine compensation used below.
+                self.view_space_overlay_roots.insert(popup_render);
+                self.projected_view_overlay_roots.insert(popup_render);
+                (viewport.origin, CoreTransform::translation(viewport.origin))
             } else if let Some(inverse) = stack_world
                 .filter(|world| !world.is_translation())
                 .and_then(CoreTransform::inverse)
@@ -1263,11 +1275,15 @@ impl WidgetTree {
     }
 
     /// Returns open popup roots that cannot be reached by walking the
-    /// visible sliver's render children. Their anchors remain logically
-    /// mounted. Nested popups within such a root are already reachable
-    /// from that popup and must not be promoted again.
+    /// visible sliver's render children, plus implicit view-space popups
+    /// whose declarations are inside a projected scene. Their anchors remain
+    /// logically mounted. A nested popup only needs independent promotion
+    /// when it is itself parked or inside another projection.
     pub(super) fn detached_overlay_roots(&self) -> Vec<DetachedOverlayRoot> {
-        if self.tracked.transient_portals.is_empty() || self.tracked.sliver_viewports.is_empty() {
+        if self.tracked.transient_portals.is_empty()
+            || (self.tracked.sliver_viewports.is_empty()
+                && self.projected_view_overlay_roots.is_empty())
+        {
             return Vec::new();
         }
         let entries = self.ordered_transient_portal_entries();
@@ -1275,6 +1291,9 @@ impl WidgetTree {
         let mut detached = Vec::new();
         for (_, _, _, stack, _, popup) in &entries {
             let Some(render) = self.render_id(*stack) else { continue };
+            let projected = self.render_id(*popup).is_some_and(|render| {
+                self.projected_view_overlay_roots.contains(&render)
+            });
             let mut ancestor = Some(*stack);
             let mut parked = false;
             let mut cache_only = false;
@@ -1292,7 +1311,7 @@ impl WidgetTree {
                 }
                 ancestor = element.parent;
             }
-            if parked || cache_only {
+            if parked || cache_only || projected {
                 if self.render_id(*popup).is_some_and(|render| {
                     self.rendered_overlay_spaces.get(&render).is_some_and(|space| space.graft.is_some())
                 }) {
@@ -1301,8 +1320,12 @@ impl WidgetTree {
                 detached.push(DetachedOverlayRoot {
                     stack: *stack,
                     popup: *popup,
-                    parent_world: self.render_world_transform(render)
-                        .then(self.child_content_transform(render)),
+                    parent_world: if projected {
+                        CoreTransform::IDENTITY
+                    } else {
+                        self.render_world_transform(render)
+                            .then(self.child_content_transform(render))
+                    },
                     parked,
                 });
             }

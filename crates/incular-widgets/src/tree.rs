@@ -2261,6 +2261,7 @@ pub struct WidgetTree {
     /// Popup roots filled by a view or measured Overlay. The empty part of
     /// this surface never claims pointer hits.
     layout_overlay_popups: FastHashSet<RenderObjectId>,
+    projected_view_overlay_roots: FastHashSet<RenderObjectId>,
     /// Popup roots whose coordinates no longer follow the declaration's ancestors.
     view_space_overlay_roots: FastHashSet<RenderObjectId>,
     /// Local-to-view transforms for measured Overlay roots; other detached
