@@ -17,6 +17,7 @@ use incular_config::Axis;
 use incular_core::{Offset, PRIMARY_POINTER_BUTTON};
 
 use crate::gestures::{HitTestBehavior, Velocity};
+use crate::tree::RetainedState;
 use crate::{
     BuildContext, ExcludeSemantics, IgnorePointer, OverlayPortal, Positioned, Stack, Widget,
 };
@@ -506,6 +507,40 @@ impl<T: Clone + 'static> Draggable<T> {
         self
     }
 }
+#[derive(Clone)]
+struct DragSourceCallbacks<T: Clone + 'static> {
+    on_end: Option<Rc<dyn Fn(T)>>,
+    on_cancel: Option<Rc<dyn Fn(T)>>,
+    on_drag_update: Option<Rc<dyn Fn(Offset)>>,
+    on_drag_end: Option<Rc<dyn Fn(DraggableDetails)>>,
+    on_drag_completed: Option<Rc<dyn Fn()>>,
+    on_draggable_canceled: Option<Rc<dyn Fn(Velocity, Offset)>>,
+}
+
+impl<T: Clone + 'static> Draggable<T> {
+    fn live_callbacks(&self) -> DragSourceCallbacks<T> {
+        DragSourceCallbacks {
+            on_end: self.on_end.clone(),
+            on_cancel: self.on_cancel.clone(),
+            on_drag_update: self.on_drag_update.clone(),
+            on_drag_end: self.on_drag_end.clone(),
+            on_drag_completed: self.on_drag_completed.clone(),
+            on_draggable_canceled: self.on_draggable_canceled.clone(),
+        }
+    }
+}
+
+struct MountedDragSource<T: Clone + 'static> {
+    active: Cell<usize>,
+    /// Changes the drag-dependent child and identifies the source's avatars.
+    revision: Rc<Cell<u64>>,
+    callbacks: RefCell<DragSourceCallbacks<T>>,
+}
+
+impl<T: Clone + 'static> RetainedState for MountedDragSource<T> {
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+}
+
 struct DragSourceBinding<T: Clone + 'static> {
     context: DragDropContext<T>,
     payload: Option<T>,
@@ -524,16 +559,7 @@ struct DragSourceBinding<T: Clone + 'static> {
     haptic_feedback_on_start: bool,
     on_start: Option<Rc<dyn Fn(T)>>,
     on_drag_started: Option<Rc<dyn Fn()>>,
-    on_end: Option<Rc<dyn Fn(T)>>,
-    on_cancel: Option<Rc<dyn Fn(T)>>,
-    on_drag_update: Option<Rc<dyn Fn(Offset)>>,
-    on_drag_end: Option<Rc<dyn Fn(DraggableDetails)>>,
-    on_drag_completed: Option<Rc<dyn Fn()>>,
-    on_draggable_canceled: Option<Rc<dyn Fn(Velocity, Offset)>>,
-    /// `_activeCount`.
-    active: Rc<Cell<usize>>,
-    /// Rebuilds the child for `childWhenDragging`.
-    revision: Rc<Cell<u64>>,
+    mount: Rc<MountedDragSource<T>>,
 }
 impl<T: Clone + 'static> DragSourceBinding<T> {
     /// Flutter `_restrictAxis`.
@@ -545,8 +571,8 @@ impl<T: Clone + 'static> DragSourceBinding<T> {
         }
     }
     fn set_active(&self, active: usize) {
-        self.active.set(active);
-        self.revision.set(self.revision.get().wrapping_add(1));
+        self.mount.active.set(active);
+        self.mount.revision.set(self.mount.revision.get().wrapping_add(1));
     }
     fn end(&self, session: DragSessionId, accepted: bool, velocity: Velocity) -> Option<bool> {
         let drag = {
@@ -559,20 +585,23 @@ impl<T: Clone + 'static> DragSourceBinding<T> {
         // Removing an overlay entry notifies the owning overlay. Drop the
         // entry without holding the context's mutable drag-state borrow.
         drop(drag);
-        self.set_active(self.active.get().saturating_sub(1));
-        if source_mounted && let Some(callback) = &self.on_drag_end {
-            callback(DraggableDetails {
-                was_accepted: accepted,
-                velocity,
-                offset,
-            });
+        self.set_active(self.mount.active.get().saturating_sub(1));
+        if source_mounted {
+            let callback = self.mount.callbacks.borrow().on_drag_end.clone();
+            if let Some(callback) = callback {
+                callback(DraggableDetails { was_accepted: accepted, velocity, offset });
+            }
         }
         if accepted {
-            if let Some(callback) = &self.on_drag_completed {
+            let callback = self.mount.callbacks.borrow().on_drag_completed.clone();
+            if let Some(callback) = callback {
                 callback();
             }
-        } else if let Some(callback) = &self.on_draggable_canceled {
-            callback(velocity, offset);
+        } else {
+            let callback = self.mount.callbacks.borrow().on_draggable_canceled.clone();
+            if let Some(callback) = callback {
+                callback(velocity, offset);
+            }
         }
         Some(source_mounted)
     }
@@ -629,7 +658,7 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
     }
     fn can_start(&self) -> bool {
         self.max_simultaneous_drags
-            .is_none_or(|max| self.active.get() < max)
+            .is_none_or(|max| self.mount.active.get() < max)
     }
     fn anchor(&self, context: &BuildContext<'_>, position: Offset, local: Offset) -> Offset {
         if let Some(resolve) = &self.drag_anchor {
@@ -652,7 +681,7 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
         anchor: Offset,
         feedback_host: Option<DragFeedbackHost>,
     ) {
-        self.set_active(self.active.get() + 1);
+        self.set_active(self.mount.active.get() + 1);
         let feedback = self
             .feedback
             .as_ref()
@@ -660,7 +689,7 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
         let has_feedback = feedback.is_some();
         self.context.state.borrow_mut().push(DragState {
             id: session,
-            source: self.revision.clone(),
+            source: self.mount.revision.clone(),
             payload: self.payload.clone(),
             anchor,
             position,
@@ -719,7 +748,7 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
                 let revision = drag
                     .feedback_entry
                     .as_ref()
-                    .map_or(&self.revision, |entry| &entry.revision);
+                    .map_or(&self.mount.revision, |entry| &entry.revision);
                 revision.set(revision.get().wrapping_add(1));
             }
             (
@@ -730,11 +759,11 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
                 drag.source_mounted,
             )
         };
-        if moved
-            && source_mounted
-            && let Some(callback) = &self.on_drag_update
-        {
-            callback(delta);
+        if moved && source_mounted {
+            let callback = self.mount.callbacks.borrow().on_drag_update.clone();
+            if let Some(callback) = callback {
+                callback(delta);
+            }
         }
         Some(DragPosition {
             hit_point: position + self.feedback_offset,
@@ -743,31 +772,49 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
     }
     fn finish(&self, session: DragSessionId, accepted: bool, velocity: Velocity) {
         let velocity = Velocity::new(self.restrict(velocity.pixels_per_second));
-        if self.end(session, accepted, velocity) == Some(true)
-            && let (Some(callback), Some(payload)) = (&self.on_end, &self.payload)
-        {
-            callback(payload.clone());
+        if self.end(session, accepted, velocity) == Some(true) {
+            let callback = self.mount.callbacks.borrow().on_end.clone();
+            if let (Some(callback), Some(payload)) = (callback, &self.payload) {
+                callback(payload.clone());
+            }
         }
     }
     fn cancel(&self, session: DragSessionId) {
-        if self.end(session, false, Velocity::ZERO) == Some(true)
-            && let (Some(callback), Some(payload)) = (&self.on_cancel, &self.payload)
-        {
-            callback(payload.clone());
+        if self.end(session, false, Velocity::ZERO) == Some(true) {
+            let callback = self.mount.callbacks.borrow().on_cancel.clone();
+            if let (Some(callback), Some(payload)) = (callback, &self.payload) {
+                callback(payload.clone());
+            }
         }
     }
 }
 impl<T: Clone + 'static> From<Draggable<T>> for Widget {
     fn from(value: Draggable<T>) -> Self {
-        let active = Rc::new(Cell::new(0));
-        let revision = Rc::new(Cell::new(0_u64));
+        let initial_callbacks = value.live_callbacks();
+        Widget::mount_scoped_builder(
+            move |_| MountedDragSource {
+                active: Cell::new(0),
+                revision: Rc::new(Cell::new(0)),
+                callbacks: RefCell::new(initial_callbacks.clone()),
+            },
+            move |mount, _| mount.build(value.clone()),
+        )
+    }
+}
+
+impl<T: Clone + 'static> MountedDragSource<T> {
+    fn build(self: &Rc<Self>, value: Draggable<T>) -> Widget {
+        // An active avatar retains its starting payload and feedback. Source
+        // callbacks and the replacement child still belong to the live mount.
+        self.callbacks.replace(value.live_callbacks());
+        let revision = self.revision.clone();
         let child = match value.child_when_dragging {
             None => value.child,
             Some(when_dragging) => {
-                let active = active.clone();
+                let mount = self.clone();
                 let child = value.child;
                 Widget::stateful_builder(revision.clone(), move |_| {
-                    if active.get() == 0 {
+                    if mount.active.get() == 0 {
                         child.clone()
                     } else {
                         when_dragging.clone()
@@ -832,14 +879,7 @@ impl<T: Clone + 'static> From<Draggable<T>> for Widget {
                 haptic_feedback_on_start: value.haptic_feedback_on_start,
                 on_start: value.on_start,
                 on_drag_started: value.on_drag_started,
-                on_end: value.on_end,
-                on_cancel: value.on_cancel,
-                on_drag_update: value.on_drag_update,
-                on_drag_end: value.on_drag_end,
-                on_drag_completed: value.on_drag_completed,
-                on_draggable_canceled: value.on_draggable_canceled,
-                active,
-                revision,
+                mount: self.clone(),
             }),
             value.hit_test_behavior,
             child,
