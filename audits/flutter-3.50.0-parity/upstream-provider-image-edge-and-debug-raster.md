@@ -295,3 +295,20 @@ linear sampling on both native backends. The second half of the
 
 Seven adjacent checks passed for shader validation, axis-aligned coverage,
 source regions, nine-slice and atlas behavior.
+
+## Rotation does not move an exact source midpoint
+
+An authored reference draws a red/blue two-texel image at 0°, 1°,
+17°, 45°, and −17°, with hard and antialiased edges. It checks the
+center and its two neighboring pixels. At the exact midpoint,
+nearest sampling picks red (the lower source texel), and linear
+sampling produces [128, 0, 128, 255]. Interpolating UV across the
+enlarged native cover sometimes picked blue or rounded one linear
+channel to 127.
+
+For the affine coverage paths, the shader recovers texture
+coordinates from the original device center and inverse transform,
+independently of edge coverage.
+Nearest resolves the exact tie explicitly. This checks 20 cases
+and 60 sampled pixels on Vulkan and GL; it is supplemental and
+does not add an original registration.

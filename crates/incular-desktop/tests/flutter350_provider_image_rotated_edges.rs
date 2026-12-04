@@ -816,3 +816,64 @@ fn affine_image_coverage_matches_pinned_diagonal_translated_and_sheared_rects() 
         }
     }
 }
+
+#[test]
+fn rotated_image_selects_the_lower_source_texel_at_an_exact_midpoint() {
+    use incular_core::{Offset, Rect, Transform as Affine};
+    use incular_image::ImageHandle;
+    use incular_rendering::{Canvas, CanvasImagePaint, ImageSampling};
+    use incular_widgets::CustomPaint;
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let texels = ImageHandle::from_rgba8(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]).unwrap();
+    let src = Rect::from_origin_size(Offset::ZERO, Size::new(2., 1.));
+    let dst = Rect::from_origin_size(Offset::new(-8., -4.), Size::new(16., 8.));
+    let mut differences = Vec::new();
+    for (angle, red, blue) in [
+        (0_f32, 159, 96),
+        (1., 159, 96),
+        (17., 158, 97),
+        (45., 150, 105),
+        (-17., 158, 97),
+    ] {
+        let transform = Affine::translation(Offset::new(400.5, 300.5))
+            .then(Affine::rotation(angle.to_radians()));
+        for aa in [false, true] {
+            for sampling in [ImageSampling::Nearest, ImageSampling::Linear] {
+                let mut canvas = Canvas::default();
+                canvas.save_transform(transform);
+                canvas.draw_image_rect(
+                    texels.clone(),
+                    src,
+                    dst,
+                    CanvasImagePaint {
+                        sampling,
+                        is_anti_alias: aa,
+                        ..CanvasImagePaint::default()
+                    },
+                );
+                canvas.restore();
+                let scene =
+                    RepaintBoundary::new(CustomPaint::new(Size::new(800., 600.), canvas.finish()));
+                let mut tree = WidgetTree::new();
+                let boundary = tree.mount(scene.into()).unwrap();
+                let image = capture(&mut renderer, &mut tree, boundary);
+                let expected = if sampling == ImageSampling::Nearest {
+                    [[255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 255, 255]]
+                } else {
+                    [[red, 0, blue, 255], [128, 0, 128, 255], [blue, 0, red, 255]]
+                };
+                let got = [399, 400, 401].map(|x| {
+                    let at = (300 * 800 + x) * 4;
+                    <[u8; 4]>::try_from(&image[at..at + 4]).unwrap()
+                });
+                if got != expected {
+                    differences.push((angle, aa, sampling, got, expected));
+                }
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{differences:?}");
+}

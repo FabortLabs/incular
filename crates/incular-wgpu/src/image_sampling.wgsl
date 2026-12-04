@@ -12,6 +12,8 @@ struct Out {
     @location(8) @interpolate(flat) scan_slopes: vec4<f32>,
     // Pixels for the antialiased scan; destination UV for hard edges.
     @location(9) @interpolate(flat) scan_margin: f32,
+    @location(10) @interpolate(flat) sample_center: vec2<f32>,
+    @location(11) @interpolate(flat) sample_inverse: vec4<f32>,
 };
 struct ImageScan {
     first: vec4<f32>,
@@ -183,6 +185,11 @@ fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>
         let uv_pixel = max(abs(inverse.x) + abs(inverse.y), abs(inverse.z) + abs(inverse.w));
         out.scan_margin = uv_pixel * (1. / 16.);
     }
+    out.sample_center = vec2(0.);
+    if antialias || scan.shape != 0u {
+        out.sample_center = image_device_point(rect.xy + rect.zw * 0.5, affine, translation.xy);
+    }
+    out.sample_inverse = inverse;
     return out;
 }
 
@@ -340,6 +347,15 @@ fn hard_image_scan(position: vec2<f32>, head: vec4<f32>, tail: vec4<f32>,
 // Both texture pipelines use identical sampling and geometric coverage.
 fn draw_color(input: Out) -> vec4<f32> {
     var uv = input.uv;
+    var sample_point = input.destination_uv;
+    if any(input.sample_inverse != vec4(0.)) {
+        // Reconstruct UV relative to the unpadded device center, rather
+        // than interpolating it across the expanded coverage quad. This
+        // keeps an exact texel midpoint exact under either edge mode.
+        let delta = input.position.xy - input.sample_center;
+        let inv = input.sample_inverse;
+        sample_point = vec2(0.5) + vec2(dot(delta, inv.xy), dot(delta, inv.zw));
+    }
     var coverage = 1.;
     if (input.options & 2u) != 0u {
         if (input.options & 8u) != 0u {
@@ -362,9 +378,10 @@ fn draw_color(input: Out) -> vec4<f32> {
         } else {
             coverage = image_edge_coverage(input.destination_uv, input.coverage_geometry);
         }
-        let sample_uv = clamp(input.destination_uv, vec2<f32>(0.), vec2<f32>(1.));
+        let sample_uv = clamp(sample_point, vec2<f32>(0.), vec2<f32>(1.));
         uv = mix(input.source_uv.xy, input.source_uv.zw, sample_uv);
     } else if (input.options >> 4u) != 0u {
+        uv = mix(input.source_uv.xy, input.source_uv.zw, sample_point);
         let margin = vec2(input.scan_margin);
         if any(input.destination_uv <= margin) || any(input.destination_uv >= vec2(1.) - margin) {
             coverage = hard_image_scan(input.position.xy, input.coverage_geometry, input.scan_tail,
@@ -389,10 +406,10 @@ fn draw_color(input: Out) -> vec4<f32> {
         color = mipmapped_image(uv, input.sampling.y);
     } else if input.sampling.x > 0.5 {
         color = cubic_image(uv);
-    } else if input.sampling.x < 0. && (input.options & 4u) != 0u {
+    } else if input.sampling.x < 0. {
         let size = textureDimensions(image, 0);
-        // Match the axis-aligned hard sampler's lower texel at an exact
-        // midpoint, rather than inheriting a backend's nearest tie rule.
+        // At an exact texel midpoint the pinned sampler picks the lower
+        // texel. Make the choice independent of the hardware tie rule.
         let nearest = vec2<i32>(ceil(uv * vec2<f32>(size))) - vec2<i32>(1);
         color = textureLoad(image, clamp(nearest, vec2<i32>(0), vec2<i32>(size) - vec2<i32>(1)), 0);
     } else {
