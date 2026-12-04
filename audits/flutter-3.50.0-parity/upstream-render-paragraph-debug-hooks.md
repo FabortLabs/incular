@@ -46,3 +46,24 @@ both public descriptors. It now preserves their distinct types using
 the existing inherited-versus-explicit text policy, without duplicating
 layout. Both pinned cases and 33 focused native paragraph, diagnostics
 and inspector checks passed. These authored cases add no registrations.
+
+## Ellipsized inline children have no paint transform
+
+The authored [pinned probe](reference-probes/test/ellipsized_inline_transform_test.dart)
+lays out three inline widgets, with two placed and the last omitted.
+Flutter zeros the omitted child's entire direct and ancestor paint
+matrices. Its local origin projects to NaN, not to the paragraph
+origin. Widening keeps the same child and restores a finite offset
+near x=300; narrowing clears the transform again.
+
+Incular already skipped that child's paint, hits and accessibility,
+but reported an identity paint matrix for its retained subtree.
+Now the omitted parent edge supplies a homogeneous zero. Coordinate
+queries within the retained child subtree still work, and widening
+restores the same child's position and visible glyphs. The common
+case with no omitted children takes no additional ancestor walk.
+The protected manufactured-box case at :1657 remains partial; this
+authored probe adds no upstream registration credit.
+
+The pinned probe and 64 focused native text, sliver, editor-overlay
+and performance checks passed. No workspace-wide test was run.

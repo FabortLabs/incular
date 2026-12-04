@@ -265,7 +265,7 @@ fn rich_text_widget_applies_media_spacing_to_style_and_strut_until_removed() {
 
 #[test]
 fn rich_text_ellipsis_disposes_no_widget_but_skips_its_paint_and_hit() {
-    use incular_core::Offset;
+    use incular_core::{Matrix4, Offset};
     use incular_text::{TextEngine, WidgetSpan};
     let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
         return;
@@ -283,6 +283,7 @@ fn rich_text_ellipsis_disposes_no_widget_but_skips_its_paint_and_hit() {
         .width(20.)
         .height(40.)
         .child(Widget::from(inline).with_key(widget_key.clone()));
+    let inline_box_key = Key::from("inline box");
     let key = Key::from("paragraph");
     let span = TextSpan::new("")
         .child(TextSpan::new(
@@ -294,13 +295,48 @@ fn rich_text_ellipsis_disposes_no_widget_but_skips_its_paint_and_hit() {
         .text_direction(TextDirection::Ltr)
         .max_lines(Some(1))
         .overflow(TextOverflow::Ellipsis)
-        .inline_child(7, child);
+        .inline_child(7, Widget::from(child).with_key(inline_box_key.clone()));
     let mut tree = WidgetTree::with_text_engine(engine);
     tree.mount(Widget::from(ui).with_key(key.clone())).unwrap();
     tree.layout(viewport()).unwrap();
     let widget = tree.element_with_key(&widget_key).unwrap();
     let text = tree.element_with_key(&key).unwrap();
     assert_eq!(tree.element_layout_size(widget), Some(Size::new(20., 40.)));
+    let inline_box = tree.element_with_key(&inline_box_key).unwrap();
+    let destination = tree.element_address(text);
+    let inline_address = tree.element_address(inline_box);
+    let parent_render = tree.render_id(text).unwrap();
+    let span = tree.children(text).unwrap()[0];
+    let box_render = tree.render_id(span).unwrap();
+    let mut direct = Matrix4::translation(10., 20., 0.);
+    assert!(tree.apply_child_paint_transform(parent_render, box_render, &mut direct));
+    assert_eq!(direct, Matrix4::ZERO);
+    assert_eq!(
+        tree.element_paint_matrix_to(widget, inline_address)
+            .unwrap(),
+        Matrix4::IDENTITY,
+    );
+    assert_eq!(
+        tree.element_paint_matrix_to(text, inline_address).unwrap(),
+        Matrix4::ZERO
+    );
+    assert_eq!(
+        tree.element_global_to_local(widget, Offset::new(20., 30.), None)
+            .unwrap(),
+        Offset::ZERO,
+    );
+    assert_eq!(
+        tree.element_paint_matrix_to(widget, destination).unwrap(),
+        Matrix4::ZERO
+    );
+    assert_eq!(
+        tree.element_paint_matrix_to(widget, None).unwrap(),
+        Matrix4::ZERO
+    );
+    let hidden = tree
+        .element_local_to_global(widget, Offset::ZERO, None)
+        .unwrap();
+    assert!(hidden.x.is_nan() && hidden.y.is_nan(), "{hidden:?}");
     let frame = tree.paint();
     assert!(
         frame
@@ -317,4 +353,27 @@ fn rich_text_ellipsis_disposes_no_widget_but_skips_its_paint_and_hit() {
     for point in [Offset::new(400., 300.), Offset::new(3., 3.)] {
         assert_eq!(tree.hit_test(point), tree.render_id(text));
     }
+
+    tree.layout(Constraints::tight(Size::new(2000., 600.)))
+        .unwrap();
+    assert_eq!(tree.element_with_key(&widget_key), Some(widget));
+    let mut direct = Matrix4::IDENTITY;
+    assert!(tree.apply_child_paint_transform(parent_render, box_render, &mut direct));
+    assert_ne!(direct, Matrix4::ZERO);
+    let shown = tree
+        .element_local_to_global(widget, Offset::ZERO, None)
+        .unwrap();
+    assert!(shown.x > 400. && shown.y.is_finite(), "{shown:?}");
+    assert!(
+        tree.paint()
+            .commands()
+            .iter()
+            .any(|op| { matches!(op, PaintCommand::GlyphRun { color, .. } if *color == red) })
+    );
+    tree.layout(viewport()).unwrap();
+    assert_eq!(tree.element_with_key(&widget_key), Some(widget));
+    assert_eq!(
+        tree.element_paint_matrix_to(widget, None).unwrap(),
+        Matrix4::ZERO
+    );
 }

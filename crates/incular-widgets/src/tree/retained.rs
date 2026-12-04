@@ -76,6 +76,7 @@ impl WidgetTree {
             renders: Arena::new(),
             precise_sliver_placements: FastHashMap::default(),
             render_elements: FastHashMap::default(),
+            paragraphs_with_omitted_children: FastHashSet::default(),
             root: None,
             diagnostics: Diagnostics::default(),
             #[cfg(debug_assertions)]

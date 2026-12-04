@@ -277,6 +277,13 @@ impl WidgetTree {
                 }
             }
         }
+        if visibility_changed {
+            if visible.is_some() {
+                self.paragraphs_with_omitted_children.insert(id);
+            } else {
+                self.paragraphs_with_omitted_children.remove(&id);
+            }
+        }
         self.render_live_mut(id, "inline paragraph remains live")
             .set_inline_visible_children(visible);
         surface.set_render_children(&mut self.compositor, &kind, layers, overlay);

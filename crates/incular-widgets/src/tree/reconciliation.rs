@@ -4553,6 +4553,9 @@ impl WidgetTree {
                     if !self.precise_sliver_placements.is_empty() {
                         self.precise_sliver_placements.remove(&render_id);
                     }
+                    if !self.paragraphs_with_omitted_children.is_empty() {
+                        self.paragraphs_with_omitted_children.remove(&render_id);
+                    }
                     if let Some(render) = self.renders.remove(render_id.0) {
                         if let Some(wheel) = render.wheel_state() {
                             if let Some(group) = wheel.band_group {

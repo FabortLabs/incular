@@ -1790,30 +1790,35 @@ impl WidgetTree {
         }
         world
     }
-    // A sliver prototype or a kept-alive child in its bucket has no
-    // paint placement. A cached row still has a valid sliver paint offset.
-    fn sliver_child_has_zero_paint_transform(
+    // A parked sliver child or a text placeholder without a laid-out box
+    // has no paint placement. Cached rows and visible inline children do.
+    fn child_has_zero_paint_transform(
         &self,
-        child: &RenderNode,
+        child: RenderObjectId,
+        child_node: &RenderNode,
         parent: RenderObjectId,
     ) -> bool {
-        child.parked
-            && matches!(
-                self.render_live(parent, "sliver paint transform parent").object.kind(),
-                RenderKind::SliverViewport { .. }
-            )
+        let has_omitted_children = !self.paragraphs_with_omitted_children.is_empty()
+            && self.paragraphs_with_omitted_children.contains(&parent);
+        if !child_node.parked && !has_omitted_children {
+            return false;
+        }
+        let parent = self.render_live(parent, "paint transform parent");
+        (child_node.parked && matches!(parent.object.kind(), RenderKind::SliverViewport { .. }))
+            || (has_omitted_children
+                && parent.inline_visible_children().is_some_and(|visible| !visible.contains(&child)))
     }
 
-    fn sliver_paint_path_is_zero(&self, mut render: RenderObjectId) -> bool {
-        if self.tracked.sliver_viewports.is_empty() {
+    fn paint_path_is_zero(&self, mut render: RenderObjectId) -> bool {
+        if self.tracked.sliver_viewports.is_empty() && self.paragraphs_with_omitted_children.is_empty() {
             return false;
         }
         while !self.view_space_overlay_roots.contains(&render) {
-            let child = self.render_live(render, "sliver paint transform child");
+            let child = self.render_live(render, "paint transform child");
             let Some(parent) = child.parent else {
                 break;
             };
-            if self.sliver_child_has_zero_paint_transform(child, parent) {
+            if self.child_has_zero_paint_transform(render, child, parent) {
                 return true;
             }
             render = parent;
@@ -1846,7 +1851,7 @@ impl WidgetTree {
             let Some(parent) = node.parent else {
                 return matrix;
             };
-            if self.sliver_child_has_zero_paint_transform(node, parent) {
+            if self.child_has_zero_paint_transform(current, node, parent) {
                 return Matrix4::ZERO;
             }
             if project_wheels && let Some(projection) = self.wheel_row_projection(parent, current) {
@@ -1871,7 +1876,7 @@ impl WidgetTree {
             return self.render_world_paint_matrix(child);
         }
         let node = self.render_live(child, "child of an inspector paint node");
-        if self.sliver_child_has_zero_paint_transform(node, parent) {
+        if self.child_has_zero_paint_transform(child, node, parent) {
             return Matrix4::ZERO;
         }
         parent_content_world.multiply(Matrix4::from_affine(self.render_placement(child, node)))
@@ -1922,7 +1927,7 @@ impl WidgetTree {
             }
             let node = self.renders.get(id.0)?;
             let parent = node.parent?;
-            if self.sliver_child_has_zero_paint_transform(node, parent) {
+            if self.child_has_zero_paint_transform(id, node, parent) {
                 return Some(Matrix4::ZERO);
             }
             let mut offset = Matrix4::from_affine(self.render_placement(id, node));
@@ -1966,8 +1971,8 @@ impl WidgetTree {
     /// Appends the painted placement of a direct render child to a matrix
     /// (Flutter `RenderObject.applyPaintTransform`). The ordinary retained
     /// scene projects onto XY, but the query preserves a source Matrix4's
-    /// depth. A suppressed FittedBox child or a sliver child without a
-    /// paint placement sets the entire matrix to zero.
+    /// depth. A suppressed FittedBox child, or an inline or sliver child
+    /// without a paint placement, sets the entire matrix to zero.
     ///
     /// Returns false and leaves the matrix unchanged if the render IDs
     /// do not describe a laid-out parent and its live direct child.
@@ -1982,16 +1987,16 @@ impl WidgetTree {
         else {
             return false;
         };
-        let sliver_zero = self.sliver_child_has_zero_paint_transform(child_node, parent);
+        let no_placement = self.child_has_zero_paint_transform(child, child_node, parent);
         if child_node.parent != Some(parent)
             || parent_node.parked
-            || (child_node.parked && !sliver_zero)
+            || (child_node.parked && !no_placement)
             || parent_node.geometry.constraints.is_none()
             || child_node.geometry.constraints.is_none()
         {
             return false;
         }
-        if sliver_zero
+        if no_placement
             || matches!(parent_node.object.kind(), RenderKind::FittedBox { .. })
                 && !self.fitted_content_is_visible(parent)
         {
@@ -2168,7 +2173,7 @@ impl WidgetTree {
     ) -> Result<Option<CoreTransform>, TreeError> {
         let mut from = self.render_id(source).ok_or(TreeError::MissingElement(source))?;
         let Some(destination) = destination else {
-            return Ok((!self.sliver_paint_path_is_zero(from))
+            return Ok((!self.paint_path_is_zero(from))
                 .then(|| self.render_world_transform(from)));
         };
         if destination.tree != self.tree_id() {
@@ -2189,7 +2194,7 @@ impl WidgetTree {
                 }
             };
             if coordinate_root(from) != coordinate_root(to) {
-                if self.sliver_paint_path_is_zero(from) || self.sliver_paint_path_is_zero(to) {
+                if self.paint_path_is_zero(from) || self.paint_path_is_zero(to) {
                     return Ok(None);
                 }
                 return Ok(self.render_world_transform(to).inverse().map(|inverse| {
@@ -2209,7 +2214,7 @@ impl WidgetTree {
         let edge = |child| -> Result<_, TreeError> {
             let node = self.render_live(child, "live render path");
             let parent = node.parent.ok_or(TreeError::UnrelatedRenderTrees)?;
-            let transform = (!self.sliver_child_has_zero_paint_transform(node, parent)).then(|| {
+            let transform = (!self.child_has_zero_paint_transform(child, node, parent)).then(|| {
                 self.child_content_transform(parent).then(self.render_placement(child, node))
             });
             Ok((parent, transform))

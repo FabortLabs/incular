@@ -2114,6 +2114,8 @@ pub struct WidgetTree {
     /// routing. Render traversal visits every node, so a linear arena scan
     /// here turns broad retained trees into quadratic work.
     render_elements: FastHashMap<RenderObjectId, ElementId>,
+    // Keep ordinary affine paint queries off the extra ancestry walk.
+    paragraphs_with_omitted_children: FastHashSet<RenderObjectId>,
     root: Option<ElementId>,
     diagnostics: Diagnostics,
     #[cfg(debug_assertions)]
