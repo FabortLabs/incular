@@ -169,7 +169,10 @@ fn set_cached_keep_alive(
             widget.clone().with_automatic_keep_alive_request(keep_alive)
         }
     };
-    true
+    // Enabling explicit retention on a mounted row only changes what
+    // happens when it next leaves the cache. Withdrawing it may need a
+    // layout now to collect a parked row.
+    source != SliverKeepAliveSource::Explicit || !keep_alive
 }
 
 /// Separates the live cache range from explicitly retained children. The
