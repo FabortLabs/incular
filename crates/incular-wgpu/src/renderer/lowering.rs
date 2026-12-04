@@ -30,6 +30,39 @@ impl AnalyticPathClip {
     }
 }
 
+fn placed_clip_children(
+    commands: &[PaintCommand],
+    transform: Transform,
+) -> (std::borrow::Cow<'_, [PaintCommand]>, Offset) {
+    if transform.is_translation() {
+        return (commands.into(), transform.translation_offset());
+    }
+    (
+        [
+            &[PaintCommand::PushTransform { transform }][..],
+            commands,
+            &[PaintCommand::PopTransform][..],
+        ]
+        .concat()
+        .into(),
+        Offset::ZERO,
+    )
+}
+
+fn clip_raster_generation<const N: usize>(generation: u64, transforms: [Transform; N]) -> u64 {
+    // Offscreen child pictures are rasterized in device space. A change
+    // such as an opposite rotation can keep both backing dimensions.
+    if transforms.iter().all(|transform| transform.is_translation()) {
+        return generation;
+    }
+    transforms
+        .into_iter()
+        .flat_map(Transform::coefficients)
+        .fold(generation, |key, component| {
+            key.rotate_left(13).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ component.to_bits()
+        })
+}
+
 enum AnalyticClip {
     Rounded([f32; 4]),
     Oval,
@@ -1899,31 +1932,37 @@ impl WgpuRenderer {
                         continue;
                     }
                     if *coverage == incular_painting::ClipCoverage::AntiAliasWithSaveLayer
-                        && let Some(isolation) = isolation
-                        && (a, b, c, d) == (1., 0., 0., 1.)
+                        && b == 0.
+                        && c == 0.
+                        && a == d
+                        && a > 0.
+                        && a.is_finite()
+                        && let Some(bounds) = transform.try_transform_rect_bbox(rrect.rect)
                     {
                         let end = crate::compositor::find_clip_end(commands, command_index)?;
-                        let start = command_index + 1;
+                        let (source, translation) =
+                            placed_clip_children(&commands[command_index + 1..end], transform);
                         command_index = end + 1;
+                        let isolation = self.clip_isolation_or_canvas(*isolation);
                         let bounds = Rect::from_origin_size(
-                            self.target_origin + transform.transform_point(rrect.rect.origin),
-                            rrect.rect.size,
+                            self.target_origin + bounds.origin,
+                            bounds.size,
                         );
-                        let radii = rrect_instance(
-                            *rrect,
-                            &Brush::Solid(Color::TRANSPARENT),
-                            transform,
-                            scale,
-                            self.target_width as f32,
-                            self.target_height as f32,
-                        )
-                        .radii;
+                        let radii = rrect.radii.normalized(rrect.rect.size);
+                        let physical_scale = (a as f32) * scale;
+                        let radii = [
+                            radii.top_left,
+                            radii.top_right,
+                            radii.bottom_right,
+                            radii.bottom_left,
+                        ]
+                        .map(|radius| radius * physical_scale);
                         batches.extend(self.lower_isolated_clip(
                             LayerGroup {
-                                commands: &commands[start..end],
+                                commands: &source,
                                 scale,
                                 layer: isolation.layer,
-                                generation: isolation.generation,
+                                generation: clip_raster_generation(isolation.generation, [transform]),
                                 bounds,
                                 parent_clip: clip,
                                 translation,
@@ -1969,50 +2008,20 @@ impl WgpuRenderer {
                         let end = crate::compositor::find_clip_end(commands, command_index)?;
                         let start = command_index + 1;
                         command_index = end + 1;
-                        // Canvas occurrences have no stable layer identity.
-                        // Use the same per-frame lifetime as Canvas saveLayer.
-                        let isolation =
-                            isolation.unwrap_or_else(|| incular_painting::ClipIsolation {
-                                layer: self.take_canvas_group_layer(),
-                                generation: 0,
-                            });
+                        let isolation = self.clip_isolation_or_canvas(*isolation);
                         let bounds = Rect::from_origin_size(
                             self.target_origin + bounds.origin,
                             bounds.size,
                         );
-                        let positioned;
-                        let (source, translation) = if child_transform.is_translation() {
-                            (&commands[start..end], translation)
-                        } else {
-                            positioned = [
-                                &[PaintCommand::PushTransform {
-                                    transform: child_transform,
-                                }][..],
-                                &commands[start..end],
-                                &[PaintCommand::PopTransform][..],
-                            ].concat();
-                            (positioned.as_slice(), Offset::ZERO)
-                        };
-                        // Child pictures in this layer are rasterized in
-                        // device space. Equal-size rotations must not reuse
-                        // the previous backing's pixels after a transform.
-                        let generation = if transform.is_translation()
-                            && child_transform.is_translation()
-                        {
-                            isolation.generation
-                        } else {
-                            transform
-                                .coefficients()
-                                .into_iter()
-                                .chain(child_transform.coefficients())
-                                .fold(isolation.generation, |key, component| {
-                                    key.rotate_left(13).wrapping_mul(0x9e37_79b9_7f4a_7c15)
-                                        ^ component.to_bits()
-                                })
-                        };
+                        let (source, translation) =
+                            placed_clip_children(&commands[start..end], child_transform);
+                        let generation = clip_raster_generation(
+                            isolation.generation,
+                            [transform, child_transform],
+                        );
                         batches.extend(self.lower_isolated_clip(
                             LayerGroup {
-                                commands: source,
+                                commands: &source,
                                 scale,
                                 layer: isolation.layer,
                                 generation,
@@ -2306,6 +2315,18 @@ impl WgpuRenderer {
             layer,
             instance,
         }))
+    }
+
+    fn clip_isolation_or_canvas(
+        &mut self,
+        isolation: Option<incular_painting::ClipIsolation>,
+    ) -> incular_painting::ClipIsolation {
+        // Canvas clips have no stable layer ID. Their source can live for
+        // this scene only, just like a Canvas saveLayer occurrence.
+        isolation.unwrap_or_else(|| incular_painting::ClipIsolation {
+            layer: self.take_canvas_group_layer(),
+            generation: 0,
+        })
     }
 
     fn take_canvas_group_layer(&mut self) -> incular_painting::LayerId {

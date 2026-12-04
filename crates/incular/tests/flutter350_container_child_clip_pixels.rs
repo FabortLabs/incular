@@ -662,3 +662,59 @@ fn canvas_saved_oval_clip_matches_one_mask_application_and_restores() {
         assert_eq!(different, None, "Canvas oval isolation at {angle} radians");
     }
 }
+
+#[test]
+fn canvas_saved_rounded_clip_matches_the_composited_subtree() {
+    use incular_core::Transform;
+    use incular_rendering::{Canvas, ClipCoverage, CornerRadii, RRect};
+    use incular_widgets::CustomPaint;
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let clip = RRect::new(
+        Rect::from_origin_size(Offset::new(7.25, 8.75), Size::new(30., 22.)),
+        CornerRadii {
+            top_left: 9.,
+            top_right: 2.,
+            bottom_right: 6.,
+            bottom_left: 4.,
+        },
+    );
+    let field = Rect::from_origin_size(Offset::ZERO, Size::new(46., 40.));
+    let target = Size::new(96., 88.);
+    for factor in [1., 1.5] {
+        let mut frame = |coverage, red| {
+            let mut canvas = Canvas::default();
+            canvas.save_transform(
+                Transform::translation(Offset::new(9.25, 11.5)).then(Transform::scale(factor)),
+            );
+            canvas.save_clip_rrect_with_coverage(clip, coverage);
+            if red {
+                canvas.rect(field, Color::rgba(255, 0, 0, 255));
+            }
+            canvas.rect(field, Color::WHITE);
+            canvas.restore();
+            canvas.restore();
+            capture(
+                &mut renderer,
+                (96, 88),
+                CustomPaint::new(target, canvas.finish()),
+            )
+        };
+        let each = frame(ClipCoverage::AntiAlias, true);
+        let saved = frame(ClipCoverage::AntiAliasWithSaveLayer, true);
+        let one = frame(ClipCoverage::AntiAlias, false);
+        assert_eq!(pixel(&one, 96, 30, 36), [255; 4]);
+        assert_eq!(pixel(&one, 96, 0, 0), [0; 4]);
+        assert!(each.chunks_exact(4).any(|px| px[0] > px[1] && px[3] < 255));
+        assert_eq!(
+            saved
+                .chunks_exact(4)
+                .zip(one.chunks_exact(4))
+                .position(|(a, b)| a != b),
+            None,
+            "rounded rectangle isolation at scale {factor}"
+        );
+    }
+}

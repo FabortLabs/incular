@@ -815,3 +815,19 @@ clip a frame-local offscreen target, using the same lifetime as Canvas
 matches one covered white draw, and a sibling drawn after `restore` is
 unclipped. This is the Canvas equivalent of the pinned reference's explicit
 clip followed by `saveLayer` and adds no registration-site credit.
+
+## Saved rounded rectangles drawn on Canvas
+
+The authored `canvas_rounded_saved_coverage_test.dart` probe uses
+four different corner radii, a fractional translation, and uniform
+scales of 1× and 1.5×. In pinned Flutter, clipping a composited red
+then white subtree produces the same coverage as clipping only one
+white draw. Clipping each draw separately leaves a red fringe.
+
+The native baseline incorrectly produced a hard edge without the
+retained widget's isolation identity. wgpu now allocates a frame-local
+source for directly recorded rounded clips and scales each corner in the
+same device space as the clip bounds. At both scales it matches its
+one-draw control over every pixel on Vulkan and GL. Rotated or skewed
+rounded rectangles and exact cross-renderer antialiasing alpha are
+outside this comparison. No upstream registration is added.
