@@ -124,18 +124,25 @@ fn each_glow_changes_only_pixels_along_its_own_grid_edge() {
 
 #[test]
 fn automatic_grid_shader_stretch_matches_explicit_wgpu_pixels_and_clears_after_release() {
-    compare_automatic_and_explicit_wgpu_stretch(true);
+    compare_automatic_and_explicit_wgpu_stretch(true, false);
 }
 
 #[test]
 fn automatic_grid_matrix_stretch_matches_explicit_wgpu_pixels_and_clears_after_release() {
-    compare_automatic_and_explicit_wgpu_stretch(false);
+    compare_automatic_and_explicit_wgpu_stretch(false, false);
 }
 
-fn compare_automatic_and_explicit_wgpu_stretch(shader: bool) {
+#[test]
+fn mixed_glow_and_stretch_match_explicit_wgpu_raster_order() {
+    compare_automatic_and_explicit_wgpu_stretch(true, true);
+}
+
+fn compare_automatic_and_explicit_wgpu_stretch(shader: bool, mixed: bool) {
     use incular_config::{Axis, AxisDirection, RuntimeEnvironment};
     use incular_widgets::{
-        AndroidOverscrollIndicator, MediaQuery, ScrollController, StretchingOverscrollIndicator,
+        AndroidOverscrollIndicator::{Glow, Stretch},
+        DiagonalDragBehavior, GlowingOverscrollIndicator, MediaQuery, ScrollController, Scrollable,
+        StretchingOverscrollIndicator,
     };
 
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
@@ -151,39 +158,78 @@ fn compare_automatic_and_explicit_wgpu_stretch(shader: bool) {
         for automatic in [false, true] {
             let h = ScrollController::new();
             let v = ScrollController::new();
-            let mut grid = TwoDimensionalScrollView::with_controllers(
-                TwoDimensionalChildDelegate::new(8, 8, |cell| {
-                    let color = match (cell.x_index % 2, cell.y_index % 2) {
-                        (0, 0) => Color::rgba(230, 30, 80, 255),
-                        (0, _) => Color::rgba(20, 200, 100, 255),
-                        (_, 0) => Color::rgba(30, 70, 220, 255),
-                        (_, _) => Color::rgba(200, 180, 90, 255),
-                    };
-                    Some(Widget::box_(Size::new(100., 100.), color))
-                }),
-                h.clone(),
-                v.clone(),
-                100.,
-                100.,
-            )
-            .decoration_clip_behavior(Axis::Horizontal, Clip::AntiAlias)
-            .decoration_clip_behavior(Axis::Vertical, Clip::AntiAliasWithSaveLayer);
-            grid.viewport_mut().set_clip_behavior(Clip::None);
+            let make_grid = {
+                let vertical = v.clone();
+                move |horizontal: &ScrollController| {
+                    let mut grid = TwoDimensionalScrollView::with_controllers(
+                        TwoDimensionalChildDelegate::new(8, 8, |cell| {
+                            let color = match (cell.x_index % 2, cell.y_index % 2) {
+                                (0, 0) => Color::rgba(230, 30, 80, 255),
+                                (0, _) => Color::rgba(20, 200, 100, 255),
+                                (_, 0) => Color::rgba(30, 70, 220, 255),
+                                (_, _) => Color::rgba(200, 180, 90, 255),
+                            };
+                            Some(Widget::box_(Size::new(100., 100.), color))
+                        }),
+                        horizontal.clone(),
+                        vertical.clone(),
+                        100.,
+                        100.,
+                    )
+                    .decoration_clip_behavior(Axis::Horizontal, Clip::AntiAlias)
+                    .decoration_clip_behavior(Axis::Vertical, Clip::AntiAliasWithSaveLayer);
+                    grid.viewport_mut().set_clip_behavior(Clip::None);
+                    if mixed {
+                        grid.scrollable_mut()
+                            .set_diagonal_drag_behavior(DiagonalDragBehavior::Free);
+                    }
+                    grid
+                }
+            };
+            let horizontal_glows = mixed && axis == Axis::Vertical;
+            let vertical_glows = mixed && axis == Axis::Horizontal;
             let mut behavior = ScrollBehavior::new().platform(TargetPlatform::Android);
             let grid: Widget = if automatic {
                 behavior = behavior
-                    .overscroll_indicator_style(AndroidOverscrollIndicator::Stretch)
+                    .overscroll_indicator_style(if vertical_glows { Glow } else { Stretch })
                     .stretch_shader_filter(shader);
-                grid.into()
+                if mixed {
+                    Scrollable::new(make_grid)
+                        .controller(h.clone())
+                        .scroll_behavior(
+                            ScrollBehavior::new()
+                                .platform(TargetPlatform::Android)
+                                .overscroll_indicator_style(if horizontal_glows {
+                                    Glow
+                                } else {
+                                    Stretch
+                                })
+                                .stretch_shader_filter(shader),
+                        )
+                        .into()
+                } else {
+                    make_grid(&h).into()
+                }
             } else {
                 behavior = behavior.overscroll(false);
-                let horizontal = StretchingOverscrollIndicator::new(AxisDirection::Right, grid)
-                    .clip_behavior(Clip::AntiAlias)
-                    .shader_filter(shader);
-                StretchingOverscrollIndicator::new(AxisDirection::Down, horizontal)
-                    .clip_behavior(Clip::AntiAliasWithSaveLayer)
-                    .shader_filter(shader)
-                    .into()
+                let grid = make_grid(&h);
+                let horizontal: Widget = if horizontal_glows {
+                    GlowingOverscrollIndicator::new(AxisDirection::Right, Color::WHITE, grid).into()
+                } else {
+                    StretchingOverscrollIndicator::new(AxisDirection::Right, grid)
+                        .clip_behavior(Clip::AntiAlias)
+                        .shader_filter(shader)
+                        .into()
+                };
+                if vertical_glows {
+                    GlowingOverscrollIndicator::new(AxisDirection::Down, Color::WHITE, horizontal)
+                        .into()
+                } else {
+                    StretchingOverscrollIndicator::new(AxisDirection::Down, horizontal)
+                        .clip_behavior(Clip::AntiAliasWithSaveLayer)
+                        .shader_filter(shader)
+                        .into()
+                }
             };
             let frame = MediaQuery::new(
                 RuntimeEnvironment {
@@ -207,9 +253,10 @@ fn compare_automatic_and_explicit_wgpu_stretch(shader: bool) {
             advance(&mut tree, 0);
             let baseline = capture(&mut renderer, &mut tree, frame);
             let origin = Offset::new(400., 300.);
-            let delta = match axis {
-                Axis::Horizontal => Offset::new(40., 0.),
-                Axis::Vertical => Offset::new(0., 40.),
+            let delta = match (mixed, axis) {
+                (true, _) => Offset::new(40., 40.),
+                (false, Axis::Horizontal) => Offset::new(40., 0.),
+                (false, Axis::Vertical) => Offset::new(0., 40.),
             };
             let send = |tree: &mut WidgetTree, phase, position, ms| {
                 tree.dispatch_gesture(PointerEvent {
@@ -224,6 +271,9 @@ fn compare_automatic_and_explicit_wgpu_stretch(shader: bool) {
             advance(&mut tree, 20);
             send(&mut tree, PointerPhase::Move, origin + delta + delta, 21);
             advance(&mut tree, 40);
+            if mixed {
+                advance(&mut tree, 90);
+            }
             let pulled = capture(&mut renderer, &mut tree, frame);
             assert!(
                 pulled != baseline,

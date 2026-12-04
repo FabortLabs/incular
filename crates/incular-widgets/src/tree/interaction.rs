@@ -5005,7 +5005,10 @@ impl WidgetTree {
                 }
                 if let Some(node) = self.renders.get_mut(_render.0) {
                     changed |= node.object.layers.update_grid_stretch(
-                        &mut self.compositor, viewport, samples,
+                        &mut self.compositor,
+                        viewport,
+                        samples,
+                        matches!(config.overscroll_styles[0], crate::scroll_behavior::OverscrollStyle::Glow { .. }),
                     );
                 }
             }

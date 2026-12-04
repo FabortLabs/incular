@@ -164,4 +164,23 @@ checks and three WGPU tests passed. This is not a claim of byte
 equality with Flutter's rasterizer. The original is a paired
 mismatch for the nested Scrollable widget identities and how default
 physics are represented, not for the per-axis decorator clip.
-Mixed per-controller glow and stretch composition was not compared.
+
+
+### Mixed per-controller glow and stretch
+
+The authored pinned Flutter test uses a design-neutral scroll behavior
+with different effects per axis and a real diagonal contact. On the
+pinned viewport the horizontal glow is inside the vertical stretch,
+but a vertical glow is outside the horizontal stretch. Both offsets
+stay pinned while pulling.
+
+The mounted native grid previously painted both types of glow outside
+the stretch. An inherited per-controller policy now places horizontal
+ink inside the active vertical effect and leaves vertical ink on top,
+preserving the existing viewport clip and positions. Both reference
+variants and all 32 focused native edge tests passed. Required Vulkan
+WGPU comparisons of both mixed shader modes match their explicit
+native decorators across every pixel of the 800 × 600 frame, then
+return to baseline on release. The adjacent glow, shader-stretch, and
+matrix-stretch raster tests also passed. The authored comparison
+does not add an upstream registration.

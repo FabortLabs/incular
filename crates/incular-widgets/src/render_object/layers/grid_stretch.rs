@@ -23,6 +23,7 @@ pub(super) struct GridStretchLayers {
     /// An active effect needs a group, but the idle grid doesn't allocate one.
     pub(super) direct_content: Option<LayerId>,
     axes: [Option<GridStretchAxis>; 2],
+    horizontal_glow: bool,
 }
 
 #[derive(Debug)]
@@ -102,6 +103,11 @@ impl RenderLayers {
     pub(super) fn attach_grid_stretch(&self, compositor: &mut LayerTree, grid: &GridStretchLayers) {
         let mut parent = self.root;
         let stage = self.grid_content_stage(grid);
+        // The inner horizontal glow is part of the content affected by
+        // the outer vertical stretch. A vertical glow still paints on top.
+        let inner_glow = self
+            .picture
+            .filter(|_| grid.horizontal_glow && grid.axes[1].is_some());
         let mut parents = Vec::with_capacity(4);
         // Flutter wraps the horizontal scrollable in the vertical one.
         for axis in grid.axes.iter().rev().flatten() {
@@ -114,7 +120,7 @@ impl RenderLayers {
             }
         }
         if parent != self.root {
-            compositor.set_children(parent, vec![stage]);
+            compositor.set_children(parent, std::iter::once(stage).chain(inner_glow).collect());
         } else {
             attach_without_displacing(compositor, self.root, stage);
         }
@@ -127,7 +133,7 @@ impl RenderLayers {
         compositor.set_children(
             self.root,
             std::iter::once(top)
-                .chain(self.picture)
+                .chain(self.picture.filter(|picture| Some(*picture) != inner_glow))
                 .chain(self.debug_foreground_picture())
                 .collect(),
         );
@@ -138,6 +144,7 @@ impl RenderLayers {
         compositor: &mut LayerTree,
         size: Size,
         samples: [Option<(GridStretchPaint, Clip)>; 2],
+        horizontal_glow: bool,
     ) -> bool {
         let empty = samples.iter().all(Option::is_none);
         if self.grid_stretch().is_none() {
@@ -163,12 +170,14 @@ impl RenderLayers {
                 GridStretchLayers {
                     direct_content,
                     axes: [None, None],
+                    horizontal_glow,
                 },
             ))));
         }
         let mut grid = self.grid_stretch().expect("initialized").borrow_mut();
         let mut changed = false;
-        let mut reattach = false;
+        let mut reattach =
+            std::mem::replace(&mut grid.horizontal_glow, horizontal_glow) != horizontal_glow;
         let mut retired = [None, None];
         let mut retired_clips = [None, None];
         for (index, (state, sample)) in grid.axes.iter_mut().zip(samples).enumerate() {

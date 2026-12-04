@@ -1781,3 +1781,98 @@ fn grid_release_motion_matches_flutter_for_a_fast_or_held_outward_pull() {
         }
     }
 }
+
+#[test]
+fn mixed_grid_edge_effects_preserve_inner_horizontal_outer_vertical_paint_order() {
+    use incular_config::{Axis, Clip};
+    use incular_widgets::{
+        AndroidOverscrollIndicator::{Glow, Stretch},
+        Center, DiagonalDragBehavior, Scrollable, TwoDimensionalChildDelegate,
+        TwoDimensionalScrollView,
+    };
+
+    for horizontal_glows in [true, false] {
+        let horizontal = ScrollController::new();
+        let vertical = ScrollController::new();
+        let inner = Scrollable::new({
+            let vertical = vertical.clone();
+            move |horizontal| {
+                let mut grid = TwoDimensionalScrollView::with_controllers(
+                    TwoDimensionalChildDelegate::new(8, 8, |_| {
+                        Some(Widget::box_(Size::new(100., 100.), Color::BLACK))
+                    }),
+                    horizontal.clone(),
+                    vertical.clone(),
+                    100.,
+                    100.,
+                )
+                .decoration_clip_behavior(Axis::Horizontal, Clip::None)
+                .decoration_clip_behavior(Axis::Vertical, Clip::None);
+                grid.scrollable_mut()
+                    .set_diagonal_drag_behavior(DiagonalDragBehavior::Free);
+                grid.viewport_mut().set_clip_behavior(Clip::None);
+                grid
+            }
+        })
+        .controller(horizontal)
+        .scroll_behavior(
+            ScrollBehavior::new()
+                .platform(TargetPlatform::Android)
+                .overscroll_indicator_style(if horizontal_glows { Glow } else { Stretch })
+                .stretch_shader_filter(true),
+        );
+        let root = Directionality::new(
+            TextDirection::Ltr,
+            ScrollConfiguration::new(Center::new(
+                SizedBox::new().width(320.).height(260.).child(inner),
+            ))
+            .behavior(
+                ScrollBehavior::new()
+                    .platform(TargetPlatform::Android)
+                    .overscroll_indicator_style(if horizontal_glows { Stretch } else { Glow })
+                    .stretch_shader_filter(true),
+            ),
+        );
+        let mut scene = Scene::new(root.into());
+        let origin = Offset::new(400., 300.);
+        let delta = Offset::new(40., 40.);
+        scene.send(PointerPhase::Down, origin);
+        scene.send(PointerPhase::Move, origin + delta);
+        scene.pump(20);
+        scene.send(PointerPhase::Move, origin + delta + delta);
+        scene.pump(20);
+        scene.pump(50);
+        let mut stretch_axis = None;
+        let mut inside = false;
+        let mut glow_order = Vec::new();
+        for command in scene.tree.paint().commands() {
+            match command {
+                PaintCommand::PushViewportStretch { axis, .. } => {
+                    stretch_axis = Some(*axis);
+                    inside = true;
+                }
+                PaintCommand::PopEffect => inside = false,
+                PaintCommand::FillPath {
+                    brush: Brush::Solid(color),
+                    ..
+                } if color.red == 255 => {
+                    assert!(color.alpha > 0);
+                    glow_order.push(inside);
+                }
+                _ => {}
+            }
+        }
+        let expected_stretch = if horizontal_glows {
+            Axis::Vertical
+        } else {
+            Axis::Horizontal
+        };
+        assert_eq!(stretch_axis, Some(expected_stretch));
+        assert_eq!(
+            glow_order,
+            [horizontal_glows],
+            "stretch axis {expected_stretch:?}"
+        );
+        scene.tree.verify_invariants().unwrap();
+    }
+}

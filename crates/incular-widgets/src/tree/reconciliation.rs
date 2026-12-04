@@ -3636,7 +3636,7 @@ impl WidgetTree {
                 paint_changed = true;
                 if let Some(render) = self.renders.get_mut(render_id.0) {
                     render.object.layers.update_grid_stretch(
-                        &mut self.compositor, viewport, [None, None],
+                        &mut self.compositor, viewport, [None, None], false,
                     );
                 }
             }
