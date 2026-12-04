@@ -119,3 +119,24 @@ callbacks. The retained attachment now delivers one of each, without
 replaying the home route or clearing its listener.
 
 All 20 focused native observer checks passed.
+
+## Independent navigators with matching local route IDs
+
+Incular's native all-route observer can attach to several navigators.
+Both test navigators have a first route with the same local ID. Before
+the fix, covering and uncovering the right navigator's home sent
+callbacks to the left navigator's subscriber. The subscription now
+stays with the navigator that owned the route when it was registered.
+
+Use `subscribe_on(navigator, listener, route)` when more than one
+attached navigator owns the same local ID. An ambiguous bare
+`subscribe(listener, route)` does not guess an owner. Pending
+subscriptions made before attachment still bind without replaying
+their initial push callback. The native check covers duplicate
+subscription, unsubscribe, a disposed navigator, and both actual
+popup transitions. Dart's typed page observer still supplies a
+separate ordinary single-owner control; this native extension does
+not add a paired registration.
+
+The three unchanged page observer controls and 23 focused native
+checks passed.

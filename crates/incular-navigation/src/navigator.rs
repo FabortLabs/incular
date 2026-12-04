@@ -883,6 +883,22 @@ struct NavigatorState {
 #[derive(Clone)]
 pub(crate) struct WeakNavigator(std::rc::Weak<RefCell<NavigatorState>>);
 
+impl PartialEq for WeakNavigator {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+impl Eq for WeakNavigator {}
+
+impl std::hash::Hash for WeakNavigator {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // The weak value reserves the allocation even after disposal. Its
+        // address is stable and no later navigator can reuse it in this key.
+        self.0.as_ptr().hash(state);
+    }
+}
+
 impl WeakNavigator {
     pub(crate) fn upgrade(&self) -> Option<Navigator> {
         self.0.upgrade().map(|state| Navigator { state })
@@ -890,6 +906,10 @@ impl WeakNavigator {
 
     pub(crate) fn points_to(&self, navigator: &Navigator) -> bool {
         self.0.as_ptr() == Rc::as_ptr(&navigator.state)
+    }
+
+    pub(crate) fn is_live(&self) -> bool {
+        self.0.strong_count() != 0
     }
 }
 
@@ -2053,6 +2073,10 @@ impl Navigator {
     pub(crate) fn route_for_id(&self, id: RouteId) -> Option<Route> {
         let state = self.state.borrow();
         route_index(&state, id).map(|index| state.routes[index].route.clone())
+    }
+
+    pub(crate) fn contains_route(&self, id: RouteId) -> bool {
+        route_index(&self.state.borrow(), id).is_some()
     }
 
     /// Returns the versioned persistence payload for the longest fully

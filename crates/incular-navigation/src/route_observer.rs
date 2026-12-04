@@ -445,26 +445,73 @@ impl RouteAware for RouteAwareCallbacks {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ObservedRoute {
+    owner: Option<WeakNavigator>,
+    route: RouteId,
+}
+
+type RouteSubscriptions = HashMap<ObservedRoute, Vec<Weak<dyn RouteAware>>>;
+
 #[derive(Default)]
 struct ObserverInner {
-    subscribers: RefCell<HashMap<RouteId, Vec<Weak<dyn RouteAware>>>>,
+    subscribers: RefCell<RouteSubscriptions>,
     navigators: RefCell<Vec<NavigatorObserver>>,
     page_navigator: RefCell<Option<(WeakNavigator, RoutePairObserver)>>,
     page_routes_only: bool,
 }
 
 impl ObserverInner {
-    fn subscribers_of(&self, route: RouteId) -> Vec<Rc<dyn RouteAware>> {
+    fn subscribers_of(&self, owner: &WeakNavigator, route: RouteId) -> Vec<Rc<dyn RouteAware>> {
+        let key = ObservedRoute {
+            owner: Some(owner.clone()),
+            route,
+        };
         let mut subscribers = self.subscribers.borrow_mut();
-        let Some(list) = subscribers.get_mut(&route) else {
+        let Some(list) = subscribers.get_mut(&key) else {
             return Vec::new();
         };
         list.retain(|aware| aware.strong_count() != 0);
         let live = list.iter().filter_map(Weak::upgrade).collect::<Vec<_>>();
         if list.is_empty() {
-            subscribers.remove(&route);
+            subscribers.remove(&key);
         }
         live
+    }
+
+    fn attached(&self) -> Vec<Navigator> {
+        if self.page_routes_only {
+            return self
+                .page_navigator
+                .borrow()
+                .as_ref()
+                .and_then(|(owner, _)| owner.upgrade())
+                .into_iter()
+                .collect();
+        }
+        self.navigators
+            .borrow()
+            .iter()
+            .filter_map(NavigatorObserver::navigator)
+            .collect()
+    }
+
+    fn bind_pending_subscribers(&self, navigator: &Navigator, owner: &WeakNavigator) {
+        let mut subscriptions = self.subscribers.borrow_mut();
+        subscriptions.retain(|key, _| key.owner.as_ref().is_none_or(WeakNavigator::is_live));
+        let pending = subscriptions
+            .keys()
+            .filter(|key| key.owner.is_none() && navigator.contains_route(key.route))
+            .cloned()
+            .collect::<Vec<_>>();
+        for key in pending {
+            let listeners = subscriptions.remove(&key).unwrap_or_default();
+            let scoped = ObservedRoute {
+                owner: Some(owner.clone()),
+                route: key.route,
+            };
+            subscriptions.entry(scoped).or_default().extend(listeners);
+        }
     }
 }
 
@@ -518,6 +565,7 @@ impl RouteObserver {
     /// this observer lives. Reattaching to the same live navigator is a no-op.
     pub fn attach(&self, navigator: &Navigator) {
         let inner = Rc::downgrade(&self.inner);
+        let owner = navigator.downgrade();
         if self.inner.page_routes_only {
             let mut attachment = self.inner.page_navigator.borrow_mut();
             if let Some((owner, _)) = &*attachment {
@@ -531,8 +579,9 @@ impl RouteObserver {
                     owner.upgrade().is_none(),
                     "a page route observer cannot attach to two live navigators"
                 );
-                self.inner.subscribers.borrow_mut().clear();
             }
+            self.inner.bind_pending_subscribers(navigator, &owner);
+            let mounted_owner = owner.clone();
             let token = navigator.observe_route_pairs(move |change, previous, current| {
                 let Some(inner) = inner.upgrade() else { return };
                 if !matches!(previous.presentation, RoutePresentation::Page { .. })
@@ -542,37 +591,44 @@ impl RouteObserver {
                 }
                 match change {
                     RoutePairChange::Pushed => {
-                        for aware in inner.subscribers_of(previous.id) {
+                        for aware in inner.subscribers_of(&mounted_owner, previous.id) {
                             aware.did_push_next();
                         }
                     }
                     RoutePairChange::Popped => {
-                        for aware in inner.subscribers_of(current.id) {
+                        for aware in inner.subscribers_of(&mounted_owner, current.id) {
                             aware.did_pop_next();
                         }
-                        for aware in inner.subscribers_of(previous.id) {
+                        for aware in inner.subscribers_of(&mounted_owner, previous.id) {
                             aware.did_pop();
                         }
                     }
                 }
             });
-            *attachment = Some((navigator.downgrade(), token));
+            *attachment = Some((owner, token));
             return;
         }
         let mut attachments = self.inner.navigators.borrow_mut();
         attachments.retain(NavigatorObserver::is_active);
         if attachments.iter().any(|attachment| {
-            attachment.navigator().is_some_and(|owner| owner.downgrade().points_to(navigator))
+            attachment
+                .navigator()
+                .is_some_and(|owner| owner.downgrade().points_to(navigator))
         }) {
             return;
         }
+        self.inner.bind_pending_subscribers(navigator, &owner);
+        let mounted_owner = owner;
         let token = navigator.observe(move |event| {
             let Some(inner) = inner.upgrade() else {
                 return;
             };
             match event {
-                NavigationEvent::Pushed { previous: Some(previous), .. } => {
-                    for aware in inner.subscribers_of(previous.id) {
+                NavigationEvent::Pushed {
+                    previous: Some(previous),
+                    ..
+                } => {
+                    for aware in inner.subscribers_of(&mounted_owner, previous.id) {
                         aware.did_push_next();
                     }
                 }
@@ -580,13 +636,13 @@ impl RouteObserver {
                     // Use the predecessor captured at commit, not a later
                     // active-route event that a nested commit can overtake.
                     if let Some(previous) = previous {
-                        for aware in inner.subscribers_of(previous.id) {
+                        for aware in inner.subscribers_of(&mounted_owner, previous.id) {
                             aware.did_pop_next();
                         }
                     }
                     // The all-route native observer also reports a pop of
                     // its last route, where there is no uncovered listener.
-                    for aware in inner.subscribers_of(route.id) {
+                    for aware in inner.subscribers_of(&mounted_owner, route.id) {
                         aware.did_pop();
                     }
                 }
@@ -596,12 +652,60 @@ impl RouteObserver {
         attachments.push(token);
     }
 
-    /// Flutter's `RouteObserver.subscribe`: `aware` hears about navigation
-    /// relative to `route`, and is told [`RouteAware::did_push`] at once.
+    /// Subscribes by local route ID when exactly one attached navigator
+    /// owns it. Before attachment, the first attached owner of that ID
+    /// claims the subscription. Ambiguous IDs require [Self::subscribe_on].
     pub fn subscribe(&self, aware: &Rc<dyn RouteAware>, route: RouteId) {
+        let attached = self.inner.attached();
+        let owner = if attached.is_empty() {
+            None
+        } else {
+            let mut matching = attached
+                .iter()
+                .filter(|navigator| navigator.contains_route(route));
+            let Some(owner) = matching.next() else {
+                return;
+            };
+            if matching.next().is_some() {
+                return;
+            }
+            Some(owner.downgrade())
+        };
+        self.subscribe_key(aware, ObservedRoute { owner, route });
+    }
+
+    /// Subscribes to `route` in a specific attached navigator. This
+    /// disambiguates matching local IDs in unrelated navigation histories.
+    /// Returns false if the observer is not attached or the route is absent.
+    pub fn subscribe_on(
+        &self,
+        navigator: &Navigator,
+        aware: &Rc<dyn RouteAware>,
+        route: RouteId,
+    ) -> bool {
+        if !navigator.contains_route(route)
+            || !self
+                .inner
+                .attached()
+                .iter()
+                .any(|owner| owner.downgrade().points_to(navigator))
+        {
+            return false;
+        }
+        self.subscribe_key(
+            aware,
+            ObservedRoute {
+                owner: Some(navigator.downgrade()),
+                route,
+            },
+        );
+        true
+    }
+
+    fn subscribe_key(&self, aware: &Rc<dyn RouteAware>, key: ObservedRoute) {
         let added = {
             let mut subscribers = self.inner.subscribers.borrow_mut();
-            let list = subscribers.entry(route).or_default();
+            let list = subscribers.entry(key).or_default();
             let present = list
                 .iter()
                 .any(|existing| std::ptr::addr_eq(existing.as_ptr(), Rc::as_ptr(aware)));
@@ -625,9 +729,26 @@ impl RouteObserver {
         subscribers.retain(|_, list| !list.is_empty());
     }
 
-    /// Whether `route` has live subscribers (Flutter's `debugObservingRoute`).
+    /// Whether an observed route with this local ID has live subscribers.
     #[must_use]
     pub fn is_observing(&self, route: RouteId) -> bool {
-        !self.inner.subscribers_of(route).is_empty()
+        self.inner
+            .subscribers
+            .borrow()
+            .iter()
+            .any(|(key, entries)| {
+                key.route == route
+                    && key.owner.as_ref().is_none_or(WeakNavigator::is_live)
+                    && entries.iter().any(|entry| entry.strong_count() != 0)
+            })
+    }
+
+    /// Whether this exact navigator and route have live subscribers.
+    #[must_use]
+    pub fn is_observing_on(&self, navigator: &Navigator, route: RouteId) -> bool {
+        !self
+            .inner
+            .subscribers_of(&navigator.downgrade(), route)
+            .is_empty()
     }
 }

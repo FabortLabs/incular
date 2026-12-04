@@ -214,3 +214,80 @@ fn reattaching_an_all_route_observer_to_its_live_owner_is_idempotent() {
         [("home", "push"), ("home", "push next"), ("home", "pop next")]
     );
 }
+
+#[test]
+fn all_route_observer_does_not_report_an_unrelated_navigators_local_route_id() {
+    let left = Navigator::new();
+    let right = Navigator::new();
+    let left_home = left.push(page("left home"));
+    let right_home = right.push(page("right home"));
+    assert_eq!(left_home, right_home, "the two local route IDs overlap");
+    let observer = RouteObserver::new();
+    let log = Log::default();
+    let left_listener = listener("left", &log);
+    observer.attach(&left);
+    observer.subscribe(&left_listener, left_home);
+    observer.attach(&right);
+
+    right.push(page("right popup").popup(None));
+    right.pop().unwrap();
+    assert_eq!(log.take(), [("left", "push")]);
+    left.push(page("left popup").popup(None));
+    left.pop().unwrap();
+    assert_eq!(log.take(), [("left", "push next"), ("left", "pop next")]);
+}
+
+#[test]
+fn scoped_route_subscriptions_distinguish_two_live_owners_with_the_same_id() {
+    let left = Navigator::new();
+    let right = Navigator::new();
+    let (left_home, right_home) = (left.push(page("left")), right.push(page("right")));
+    assert_eq!(left_home, right_home);
+    let observer = RouteObserver::new();
+    let log = Log::default();
+    let a = listener("left", &log);
+    let b = listener("right", &log);
+    let ambiguous = listener("ambiguous", &log);
+    observer.attach(&left);
+    assert!(!observer.subscribe_on(&right, &b, right_home));
+    observer.attach(&right);
+    observer.subscribe(&ambiguous, left_home);
+    assert!(log.borrow().is_empty());
+    assert!(observer.subscribe_on(&left, &a, left_home));
+    assert!(observer.subscribe_on(&right, &b, right_home));
+    assert!(observer.subscribe_on(&right, &b, right_home));
+    assert_eq!(log.take(), [("left", "push"), ("right", "push")]);
+    assert!(observer.is_observing_on(&left, left_home));
+    assert!(observer.is_observing_on(&right, right_home));
+
+    observer.unsubscribe(&a);
+    assert!(!observer.is_observing_on(&left, left_home));
+    left.push(page("left popup").popup(None));
+    right.push(page("right popup").popup(None));
+    right.pop().unwrap();
+    left.pop().unwrap();
+    assert_eq!(log.take(), [("right", "push next"), ("right", "pop next")]);
+    assert!(observer.is_observing(right_home));
+    drop(right);
+    assert!(!observer.is_observing(right_home));
+}
+
+#[test]
+fn a_pending_route_subscription_is_bound_once_without_replaying_its_push() {
+    let navigator = Navigator::new();
+    let home = navigator.push(page("home"));
+    let observer = RouteObserver::new();
+    let log = Log::default();
+    let aware = listener("home", &log);
+    observer.subscribe(&aware, home);
+    assert_eq!(log.take(), [("home", "push")]);
+    assert!(observer.is_observing(home));
+    assert!(!observer.is_observing_on(&navigator, home));
+
+    observer.attach(&navigator);
+    assert!(observer.is_observing_on(&navigator, home));
+    assert!(observer.subscribe_on(&navigator, &aware, home));
+    assert!(log.borrow().is_empty());
+    navigator.push(page("next"));
+    assert_eq!(log.take(), [("home", "push next")]);
+}
