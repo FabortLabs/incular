@@ -5,7 +5,7 @@ use crate::effects::{
 use crate::geometry::RRect;
 use crate::glyphs::GlyphRun;
 use crate::gradients::Brush;
-use crate::paint::{Border, FillRule, Paint, PaintStyle, Stroke};
+use crate::paint::{Border, FillRule, LineCap, Paint, PaintStyle, Stroke};
 use crate::paths::Path;
 use incular_config::Axis;
 use incular_core::{Color, IdGenerator, Matrix4, Offset, Rect, Size, Transform};
@@ -904,6 +904,17 @@ impl std::fmt::Display for UnbalancedCanvas {
 
 impl std::error::Error for UnbalancedCanvas {}
 
+/// How a list of points is interpreted by `Canvas::draw_points`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointMode {
+    /// A mark at each point.
+    Points,
+    /// Independent pairs; an unmatched last point is ignored.
+    Lines,
+    /// A separate segment between each consecutive pair, without closing.
+    Polygon,
+}
+
 #[derive(Default)]
 pub struct Canvas {
     list: DisplayList,
@@ -954,6 +965,52 @@ impl Canvas {
             }
         }
     }
+    /// Draws one segment. A line always uses the paint's stroke settings,
+    /// regardless of its shape style.
+    pub fn draw_line(&mut self, start: Offset, end: Offset, paint: &Paint) {
+        self.draw_segment(start, end, paint.brush_value(), paint.stroke_value());
+    }
+
+    /// Draws point marks or independent segments. Both butt and square
+    /// caps make square marks in point mode.
+    pub fn draw_points(&mut self, mode: PointMode, points: &[Offset], paint: &Paint) {
+        let brush = paint.brush_value();
+        let mut stroke = paint.stroke_value();
+        match mode {
+            PointMode::Points => {
+                if stroke.cap == LineCap::Butt {
+                    stroke.cap = LineCap::Square;
+                }
+                for &at in points {
+                    self.draw_segment(at, at, brush, stroke);
+                }
+            }
+            PointMode::Lines => {
+                for pair in points.chunks_exact(2) {
+                    self.draw_segment(pair[0], pair[1], brush, stroke);
+                }
+            }
+            PointMode::Polygon => {
+                for pair in points.windows(2) {
+                    self.draw_segment(pair[0], pair[1], brush, stroke);
+                }
+            }
+        }
+    }
+
+    fn draw_segment(&mut self, start: Offset, end: Offset, brush: &Brush, stroke: Stroke) {
+        if start == end && stroke.cap == LineCap::Butt
+            || ![start.x, start.y, end.x, end.y]
+                .into_iter()
+                .all(f32::is_finite)
+        {
+            return;
+        }
+        let mut path = Path::builder();
+        path.move_to(start).line_to(end);
+        self.stroke_path(Arc::new(path.build()), brush.clone(), stroke);
+    }
+
     /// Draws a rounded rectangle using the paint's fill or stroke style.
     pub fn draw_rrect(&mut self, rounded: RRect, paint: &Paint) {
         if paint.style_value() == PaintStyle::Fill {

@@ -1,5 +1,5 @@
 use super::prelude::*;
-use kurbo::{BezPath, Point};
+use kurbo::{BezPath, Circle, Point, Shape};
 use std::{borrow::Cow, cell::Cell, collections::HashMap};
 
 /// Flattening tolerance for path outlines, in path units.
@@ -437,6 +437,22 @@ fn lyon_point(at: Point) -> lyon_tessellation::math::Point {
 fn stroke_outline(path: &BezPath, stroke: incular_painting::Stroke) -> Option<BezPath> {
     if !(stroke.width.is_finite() && stroke.width > 0.) {
         return None;
+    }
+    // Kurbo omits a single zero-length segment. A Flutter round or
+    // square cap instead leaves a point mark, including one measured in
+    // device coordinates for a hairline.
+    if let [PathEl::MoveTo(a), PathEl::LineTo(b)] = path.elements()
+        && a == b
+        && stroke.cap != LineCap::Butt
+    {
+        let radius = f64::from(stroke.width) * 0.5;
+        let outline = if stroke.cap == LineCap::Round {
+            Circle::new(*a, radius).to_path(STROKE_TOLERANCE)
+        } else {
+            kurbo::Rect::new(a.x - radius, a.y - radius, a.x + radius, a.y + radius)
+                .to_path(STROKE_TOLERANCE)
+        };
+        return Some(outline);
     }
     let style = kurbo::Stroke::new(f64::from(stroke.width))
         .with_caps(match stroke.cap {

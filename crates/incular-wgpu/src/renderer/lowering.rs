@@ -455,7 +455,38 @@ impl WgpuRenderer {
                     stroke,
                 } => {
                     let placement = PathPlacement { transform, scale };
-                    if let Some(kind) = stroke_mesh_kind(*stroke, placement) {
+                    if stroke.width == 0.
+                        && stroke.cap == incular_painting::LineCap::Square
+                        && scale.is_finite()
+                        && scale > 0.
+                        && let Brush::Solid(_) = brush
+                        && let [kurbo::PathEl::MoveTo(a), kurbo::PathEl::LineTo(b)] =
+                            path.bez_path().elements()
+                        && a == b
+                        && let Some(size) = Size::maybe_new(scale.recip(), scale.recip())
+                    {
+                        // A square point hairline covers one physical pixel's
+                        // area. A mesh's linear fringe overcounts all four
+                        // corner samples when the point straddles pixel edges.
+                        let center = transform.transform_point(Offset::new(a.x as f32, a.y as f32));
+                        let origin = center - Offset::new(size.width * 0.5, size.height * 0.5);
+                        let rect = RRect::new(
+                            Rect::from_origin_size(origin, size),
+                            incular_rendering::CornerRadii::ZERO,
+                        );
+                        if center.x.is_finite() && center.y.is_finite() {
+                            let mut instance = rrect_instance(
+                                rect,
+                                brush,
+                                Transform::IDENTITY,
+                                scale,
+                                self.target_width as f32,
+                                self.target_height as f32,
+                            );
+                            instance.surface[3] = 1.;
+                            append_rrect(batches, clip, None, instance);
+                        }
+                    } else if let Some(kind) = stroke_mesh_kind(*stroke, placement) {
                         self.append_path(batches, clip, path, kind, brush, placement);
                     }
                 }
