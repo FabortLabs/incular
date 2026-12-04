@@ -190,8 +190,8 @@ pub(crate) fn batch_reads_destination(batch: &DrawBatch) -> bool {
         // A fractional clip interpolates the blended result against the
         // old destination. Multiplying just the source cannot express that
         // for fixed-function modes such as Source or Clear.
-        DrawBatch::Blend { mode, clip, .. } => {
-            mode.requires_destination_read() || clip.soft_index() != 0
+        DrawBatch::Blend { mode, clip, instance, .. } => {
+            mode.requires_destination_read() || clip.soft_index() != 0 || instance.options[3] == PRECISE_OPACITY_RESTORE
         }
         DrawBatch::Backdrop { .. } => true,
         _ => false,

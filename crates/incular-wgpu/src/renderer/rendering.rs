@@ -711,6 +711,7 @@ impl WgpuRenderer {
                     layer,
                     source,
                     mode,
+                    instance,
                     ..
                 } => {
                     let start = composite_offset;
@@ -796,7 +797,11 @@ impl WgpuRenderer {
                         ),
                     );
                     pass.draw(0..6, 0..1);
-                    self.counters.blend_destination_read_draws += 1;
+                    if instance.options[3] == PRECISE_OPACITY_RESTORE {
+                        self.counters.offscreen_composite_draws += 1;
+                    } else {
+                        self.counters.blend_destination_read_draws += 1;
+                    }
                     draw_calls += 1;
                 }
                 _ => {}

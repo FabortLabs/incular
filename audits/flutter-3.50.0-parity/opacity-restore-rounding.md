@@ -27,8 +27,14 @@ It compares reconstructed premultiplied bytes and checks that all 45
 groups actually used isolation. This is a separate compositing problem
 from the already-fixed [receiving clip bounds](backdrop-source-group.md).
 The baseline differs in 32 of 45 samples on Vulkan and 37 of 45 on
-GL. Every observed channel error is one byte. Two adjacent original
-opacity cases still pass on both backends. The new strict comparison is
-intentionally ignored by default until a fix lands; use `--ignored` to
-reproduce it. These supplemental cases do not change the original
-registration tally.
+GL. Every observed channel error is one byte. The byte-layer restoration
+path keeps both inputs quantized until their final mixed result. It
+copies only the receiving device rectangle to a pooled scratch texture,
+then restores onto the original target, without a second full-frame
+texture. The atlas copies 4,455 device pixels (45 groups of 11 × 9) and
+creates no alternate blend target. Floating-point layer alpha and other
+target formats do not use this integer path.
+
+The 45-cell atlas passes byte-for-byte on Vulkan and GL. The two
+unmodified pinned opacity neighbors still pass. These supplemental
+cases do not change the original registration tally.

@@ -48,6 +48,10 @@ pub(crate) enum ClipMask {
         instance: GpuPathInstance,
     },
 }
+/// Blend-instance flag for integer UNORM8 opacity restores. Such draws
+/// sample a clipped snapshot, not the compositing frame's alternate target.
+pub(crate) const PRECISE_OPACITY_RESTORE: f32 = 1.;
+
 /// The retained texture a `DrawBatch::Blend` reads as its source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BlendSource {

@@ -84,9 +84,9 @@ and compares Source, SourceOver, and Multiply. The filter samples the
 earlier sibling inside the isolated group, not the outside background.
 Expanding the backing does not seed it with ancestor pixels.
 
-The native bounds regression checks both complete overlap frames,
-apart from an explicit blend-rounding difference confined to the
-opaque yellow marker. Native records blue 127 there where Flutter
-records 126; the strict native pixel comparison remains runnable with
-`--ignored`. These are supplemental probes. No extra original
-registration receives credit.
+The [byte-opacity restore](opacity-restore-rounding.md) also fixes
+the separate rounding difference confined to the opaque yellow marker
+(previously blue 127 on wgpu instead of Flutter's 126). The backdrop
+test now checks the two complete overlap frames without exclusions.
+These are supplemental probes. No extra original registration receives
+credit.

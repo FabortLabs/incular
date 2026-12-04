@@ -1449,6 +1449,8 @@ impl WgpuRenderer {
                         },
                         normalized,
                     )? {
+                        #[cfg(not(incular_d3d11))]
+                        let batch = self.precise_opacity_restore(batch);
                         batches.push(batch);
                     }
                     continue;
@@ -2762,6 +2764,44 @@ impl WgpuRenderer {
                 source: blend_source,
                 instance,
             }))
+        }
+    }
+
+    #[cfg(not(incular_d3d11))]
+    fn precise_opacity_restore(&self, batch: DrawBatch) -> DrawBatch {
+        if !matches!(
+            self.config.format,
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+        ) {
+            return batch;
+        }
+        let DrawBatch::Offscreen {
+            clip,
+            layer,
+            mut instance,
+        } = batch
+        else {
+            return batch;
+        };
+        // Fractional compositor commands that did not opt into Flutter's
+        // byte layer boundary retain the ordinary floating-point blend.
+        let alpha = instance.alpha[0];
+        if incular_painting::flutter_layer_opacity(alpha) != alpha {
+            return DrawBatch::Offscreen { clip, layer, instance };
+        }
+        instance.options = [
+            BlendMode::SrcOver.code() as f32,
+            self.target_width as f32,
+            self.target_height as f32,
+            PRECISE_OPACITY_RESTORE,
+        ];
+        instance.color = [0.; 4];
+        DrawBatch::Blend {
+            clip,
+            layer,
+            source: BlendSource::Group,
+            mode: BlendMode::SrcOver,
+            instance,
         }
     }
 

@@ -112,7 +112,6 @@ fn empty_mounted_fractional_opacity_captures_a_transparent_one_pixel_region() {
 
 // Supplemental pinned control; this is not an original registration.
 #[test]
-#[ignore = "wgpu fixed-function blending rounds isolated opacity differently from Flutter's 8-bit restore"]
 fn overlapping_opacity_group_matches_flutter_premultiplied_bytes() {
     let Some(mut renderer) = renderer() else {
         return;
@@ -171,6 +170,11 @@ fn overlapping_opacity_group_matches_flutter_premultiplied_bytes() {
     let image = renderer.capture_layer_image(&scene).unwrap();
     assert_eq!((image.width, image.height), (80, 144));
     assert_eq!(renderer.counters().offscreen_group_rerenders, 45);
+    assert_eq!(
+        renderer.counters().opacity_restore_destination_texels,
+        45 * 11 * 9
+    );
+    assert_eq!(renderer.counters().blend_intermediate_target_creations, 0);
 
     let expected = include_bytes!(
         "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/backdrop-source-layer/opacity_restore_rounding.rgba"

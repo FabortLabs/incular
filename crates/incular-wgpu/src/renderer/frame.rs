@@ -33,8 +33,11 @@ impl FrameTally {
             DrawBatch::StencilRRect { .. } | DrawBatch::StencilPath { .. }
         );
         self.has_destination_blend |= batch_reads_destination(batch);
-        self.reads_destination_in_blend |=
-            matches!(batch, DrawBatch::Blend { .. }) && batch_reads_destination(batch);
+        self.reads_destination_in_blend |= matches!(
+            batch,
+            DrawBatch::Blend { instance, .. }
+                if instance.options[3] != PRECISE_OPACITY_RESTORE
+        ) && batch_reads_destination(batch);
         match batch {
             DrawBatch::Rectangles { clip, instances } if *clip != ClipState::Empty => {
                 self.rectangles += instances.len();
@@ -501,6 +504,26 @@ impl WgpuRenderer {
                 continue;
             }
 
+            #[cfg(not(incular_d3d11))]
+            if let DrawBatch::Blend { clip, instance, .. } = batch
+                && instance.options[3] == PRECISE_OPACITY_RESTORE
+            {
+                let current = targets.current(current_first).clone();
+                let (draws, text, copied) = self.render_precise_opacity_restore(
+                    batch,
+                    *clip,
+                    *instance,
+                    &active_stencils,
+                    &current,
+                    scale,
+                )?;
+                draw_calls += draws;
+                text_draw_calls += text;
+                passes += u32::from(copied);
+                segment_start = index + 1;
+                continue;
+            }
+
             let second = self.destination_alternate(targets);
             let (current, alternate) = if current_first {
                 (targets.first.clone(), second)
@@ -574,6 +597,93 @@ impl WgpuRenderer {
         text_draw_calls += text;
         passes += 1;
         Ok((current_first, draw_calls, text_draw_calls, passes))
+    }
+
+    /// Renders the byte-exact restoration in place. Only the receiving
+    /// device pixels are copied out; neighboring content stays in the
+    /// original target and no full-frame ping-pong texture is needed.
+    #[cfg(not(incular_d3d11))]
+    fn render_precise_opacity_restore(
+        &mut self,
+        batch: &DrawBatch,
+        clip: ClipState,
+        instance: GpuCompositeInstance,
+        stencils: &[DrawBatch],
+        current: &OffscreenTarget,
+        scale: f32,
+    ) -> Result<(u32, u32, bool), RendererError> {
+        let (width, height) = (self.target_width, self.target_height);
+        let Some(visible) = clip_device_region(clip, scale, width, height) else {
+            return Ok((0, 0, false));
+        };
+        // These quads come from a device-rounded offscreen allocation.
+        let [x, y, w, h] = instance.rect;
+        let dx = |x: f32| (((x + 1.) * 0.5 * width as f32).round()) as u32;
+        let dy = |y: f32| (((1. - y) * 0.5 * height as f32).round()) as u32;
+        let x0 = dx(x).max(visible.x);
+        let y0 = dy(y).max(visible.y);
+        let x1 = dx(x + w).min(visible.right());
+        let y1 = dy(y + h).min(visible.bottom());
+        if x1 <= x0 || y1 <= y0 {
+            return Ok((0, 0, false));
+        }
+        let (copy_width, copy_height) = (x1 - x0, y1 - y0);
+        let snapshot = self.take_effect_temp(copy_width, copy_height);
+        let mut batch = batch.clone();
+        let DrawBatch::Blend { instance, .. } = &mut batch else {
+            unreachable!("an opacity restore is a blend");
+        };
+        instance.color = [x0 as f32, y0 as f32, 0., 0.];
+        instance.options[1] = copy_width as f32;
+        instance.options[2] = copy_height as f32;
+        let span = BatchSpan::new(stencils, std::slice::from_ref(&batch));
+        self.prepare_batch_capacity(span);
+        self.upload_instance_data(span, scale, width, height);
+        self.prepare_image_bind_groups(span);
+        let stencil = self.offscreen_stencil(current.width, current.height, span);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("incular precise opacity restore"),
+            });
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &current._color,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &snapshot._color,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: copy_width,
+                height: copy_height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let rendered = self.encode_batches(
+            &mut encoder,
+            &current.color_view,
+            stencil.as_ref(),
+            span,
+            width,
+            height,
+            scale,
+            wgpu::Color::TRANSPARENT,
+            Some(&snapshot.color_view),
+            true,
+        );
+        if rendered.is_ok() {
+            self.submit(encoder);
+            self.counters.opacity_restore_destination_texels +=
+                u64::from(copy_width) * u64::from(copy_height);
+        }
+        self.recycle_effect_temp(snapshot);
+        rendered.map(|(draws, text)| (draws, text, true))
     }
 
     #[expect(

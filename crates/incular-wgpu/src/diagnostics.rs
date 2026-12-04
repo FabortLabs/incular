@@ -207,6 +207,8 @@ pub struct GpuCounters {
     /// re-rendered. A cached group reuses its masked pixels.
     pub shader_mask_passes: u64,
     pub color_matrix_fused_composites: u64,
+    /// Destination texels copied for precise isolated UNORM8 opacity restores.
+    pub opacity_restore_destination_texels: u64,
     pub blend_fixed_function_draws: u64,
     pub blend_destination_read_draws: u64,
     pub blend_intermediate_target_creations: u64,

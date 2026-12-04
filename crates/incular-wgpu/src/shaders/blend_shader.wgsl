@@ -1,5 +1,5 @@
 
-struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) @interpolate(flat) alpha: f32, @location(2) @interpolate(flat) options: vec4<f32> };
+struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) @interpolate(flat) alpha: f32, @location(2) @interpolate(flat) options: vec4<f32>, @location(3) @interpolate(flat) destination_origin: vec2<f32> };
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var destination: texture_2d<f32>;
 @group(0) @binding(2) var blend_sampler: sampler;
@@ -9,6 +9,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>,
   out.uv = uv.xy + quad * (uv.zw - uv.xy);
   out.alpha = alpha.x;
   out.options = options;
+  out.destination_origin = color.xy;
   return out;
 }
 fn straight_rgb(value: vec4<f32>) -> vec3<f32> {
@@ -17,11 +18,24 @@ fn straight_rgb(value: vec4<f32>) -> vec3<f32> {
   return select(vec3<f32>(0.), rgb, alpha > .000001);
 }
 fn read_blend_destination(input: Out) -> vec4<f32> {
-  let dst_uv = input.position.xy / max(input.options.yz, vec2<f32>(1.));
+  let origin = select(vec2<f32>(0.), input.destination_origin, input.options.w != 0.);
+  let dst_uv = (input.position.xy - origin) / max(input.options.yz, vec2<f32>(1.));
   return textureSampleLevel(destination, blend_sampler, dst_uv, 0.);
 }
 fn blend_draw(input: Out, dst_sample: vec4<f32>) -> vec4<f32> {
-  let src_sample = textureSampleLevel(source, blend_sampler, input.uv, 0.) * input.alpha;
+  let src_texel = textureSampleLevel(source, blend_sampler, input.uv, 0.);
+  if (input.options.w != 0.) {
+    // Isolated byte-opacity restoration truncates after adding the two
+    // premultiplied weighted inputs, not after a floating-point SrcOver.
+    let src_bytes = vec4<u32>(round(clamp(src_texel, vec4<f32>(0.), vec4<f32>(1.)) * 255.));
+    let dst_bytes = vec4<u32>(round(clamp(dst_sample, vec4<f32>(0.), vec4<f32>(1.)) * 255.));
+    let w = u32(round(input.alpha * 255.)) + 1u;
+    let v = 65535u - src_bytes.a * w;
+    let d = (v + (v >> 8u)) >> 8u;
+    let result = min((src_bytes * w + dst_bytes * d) >> vec4<u32>(8u), vec4<u32>(255u));
+    return vec4<f32>(result) / 255.;
+  }
+  let src_sample = src_texel * input.alpha;
   let mode = u32(input.options.x + .5);
   let as_ = clamp(src_sample.a, 0., 1.);
   let ad = clamp(dst_sample.a, 0., 1.);
