@@ -127,3 +127,12 @@ now uses the paragraph's visual end only for the physical downstream
 caret, preserving upstream affinity and logical selection geometry.
 Both pinned cases and 77 focused native caret, editor, keyboard and
 handwriting checks passed. This authored case adds no registration.
+
+The [pinned pixel probe](reference-probes/test/editor_bidi_cursor_raster_test.dart)
+then switched the same focused caret downstream, upstream, and
+downstream in both writing directions. Text is transparent to isolate
+the caret. Every actual pixel in all six 120 × 20 captures matched on
+Flutter and Incular's required Vulkan WGPU path: only the expected
+2 × 16 red rectangle appeared, with no residual pixels at its previous
+position. The adjacent clipboard caret raster test also passed. This
+does not claim matched glyph-edge rasterization.
