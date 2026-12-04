@@ -605,3 +605,10 @@ both public queries to the real projection and verifies that
 the same centered label is still centered after wrapping. The
 pinned accessibility and projection probes and 15 focused native
 tests passed without changing production geometry.
+
+Replacing live wheel physics with a no-user-scroll policy withdraws
+both swipe actions without removing the node or blocking a direct
+controller jump. A stale forward request leaves the wheel at 80 px.
+A programmatic jump while disabled reaches 120 px; after re-enabling
+the first accessibility swipe reaches 216 px on the same node.
+Five pinned variants and four focused native checks passed.

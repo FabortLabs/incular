@@ -214,3 +214,57 @@ fn looping_wheel_accessibility_crosses_zero_and_reports_wrapped_selection() {
     }
     assert_eq!(selections.borrow().as_slice(), &[3, 0]);
 }
+
+#[test]
+fn disabling_live_wheel_physics_withdraws_and_reenabling_restores_actions() {
+    let controller = FixedExtentScrollController::new(2);
+    let scroll = controller.controller();
+    let scene = |enabled| {
+        let mut wheel = ListWheelScrollView::from_children(
+            scroll.clone(),
+            40.,
+            (0..8).map(|i| {
+                Widget::from(
+                    Semantics::new(Widget::box_(Size::new(80., 40.), Color::WHITE))
+                        .label(format!("wheel item {i}")),
+                )
+            }),
+        );
+        let physics = ScrollPhysics::clamping();
+        wheel.viewport_mut().set_physics(if enabled {
+            physics
+        } else {
+            physics.never_scrollable()
+        });
+        wheel.into()
+    };
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    runtime.set_platform_semantics_enabled(true);
+    let view = Constraints::tight(Size::new(120., 120.));
+    runtime.run_frame(view).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let (id, _) = runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find(|(_, node)| node.actions.contains(&SemanticActionKind::ScrollUp))
+        .unwrap();
+    runtime.schedule_update(root, scene(false)).unwrap();
+    runtime.run_frame(view).unwrap();
+    let disabled = runtime.tree().semantics().node(id).unwrap();
+    assert!(!disabled.actions.contains(&SemanticActionKind::ScrollUp));
+    assert!(!disabled.actions.contains(&SemanticActionKind::ScrollDown));
+    assert!(!runtime.dispatch_semantic_action(id, SemanticAction::ScrollUp));
+    assert_eq!(scroll.offset(), 80.);
+    assert!(controller.jump_to_item(3, 40.));
+    runtime.run_frame(view).unwrap();
+    assert_eq!(scroll.offset(), 120.);
+    runtime.schedule_update(root, scene(true)).unwrap();
+    runtime.run_frame(view).unwrap();
+    let enabled = runtime.tree().semantics().node(id).unwrap();
+    assert!(enabled.actions.contains(&SemanticActionKind::ScrollUp));
+    assert!(enabled.actions.contains(&SemanticActionKind::ScrollDown));
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::ScrollUp));
+    runtime.run_frame(view).unwrap();
+    assert_eq!(scroll.offset(), 216.);
+}

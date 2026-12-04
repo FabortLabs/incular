@@ -226,4 +226,83 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'Changing wheel physics does not leave stale accessibility actions',
+    (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        final controller = FixedExtentScrollController(initialItem: 2);
+        addTearDown(controller.dispose);
+        Future<void> mount(bool enabled) => tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox.square(
+                dimension: 120,
+                child: ListWheelScrollView(
+                  controller: controller,
+                  physics: enabled
+                      ? const ClampingScrollPhysics()
+                      : const NeverScrollableScrollPhysics(),
+                  itemExtent: 40,
+                  children: List.generate(
+                    8,
+                    (i) => Semantics(
+                      label: 'wheel item $i',
+                      child: const SizedBox(width: 80),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final owner = tester.binding.renderViews.single.owner!.semanticsOwner!;
+        List<SemanticsNode> nodes() {
+          final result = <SemanticsNode>[];
+          bool visit(SemanticsNode node) {
+            result.add(node);
+            node.visitChildren(visit);
+            return true;
+          }
+
+          visit(owner.rootSemanticsNode!);
+          return result;
+        }
+
+        await mount(true);
+        final id = nodes()
+            .singleWhere(
+              (node) =>
+                  node.getSemanticsData().hasAction(SemanticsAction.scrollUp),
+            )
+            .id;
+        await mount(false);
+        final disabled = nodes()
+            .singleWhere((node) => node.id == id)
+            .getSemanticsData();
+        expect(disabled.hasAction(SemanticsAction.scrollUp), isFalse);
+        expect(disabled.hasAction(SemanticsAction.scrollDown), isFalse);
+        owner.performAction(id, SemanticsAction.scrollUp);
+        await tester.pumpAndSettle();
+        expect(controller.offset, 80);
+        controller.jumpToItem(3);
+        await tester.pumpAndSettle();
+        expect(controller.offset, 120);
+        await mount(true);
+        final enabled = nodes()
+            .singleWhere((node) => node.id == id)
+            .getSemanticsData();
+        expect(enabled.hasAction(SemanticsAction.scrollUp), isTrue);
+        expect(enabled.hasAction(SemanticsAction.scrollDown), isTrue);
+        owner.performAction(id, SemanticsAction.scrollUp);
+        await tester.pumpAndSettle();
+        expect(controller.offset, 216);
+      } finally {
+        handle.dispose();
+      }
+    },
+  );
 }
