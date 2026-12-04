@@ -145,6 +145,13 @@ pub trait FlowDelegate: 'static {
         constraints.biggest()
     }
 
+    /// Optionally measures the flow without real layout or painting.
+    /// The ancestor bounds constrain the returned size. Return `None`
+    /// when the policy needs live state.
+    fn get_dry_size(&self, _constraints: Constraints) -> Option<Size> {
+        None
+    }
+
     /// The constraints the child at `index` lays out under. Defaults to the
     /// flow's.
     fn get_constraints_for_child(&self, _index: usize, constraints: Constraints) -> Constraints {
@@ -1008,6 +1015,7 @@ impl RetainedState for FlowSlots {
 
 impl From<Flow> for Widget {
     fn from(value: Flow) -> Self {
+        let sizing = value.delegate.clone();
         let value = Rc::new(value);
         Widget::retained_builder(
             |_| FlowSlots(RefCell::new(Vec::new())),
@@ -1035,6 +1043,7 @@ impl From<Flow> for Widget {
             },
             false,
         )
+        .with_retained_dry_size(move |bounds| sizing.get().get_dry_size(bounds))
     }
 }
 

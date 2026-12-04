@@ -85,6 +85,18 @@ pub(super) fn custom_intrinsic_bounds(axis: Axis, cross: f32) -> Constraints {
 }
 
 impl WidgetTree {
+    fn measure_unbuilt_retained_box(
+        &self,
+        id: RenderObjectId,
+        constraints: Constraints,
+    ) -> Option<Size> {
+        let element = self.elements.get(self.element_for_render(id)?.0)?;
+        let WidgetKind::LayoutBuilder { retained: Some(slot), .. } = element.widget.kind() else {
+            return None;
+        };
+        slot.dry_size(constraints)
+    }
+
     /// Whether this retained builder executes in response to layout bounds.
     /// Reactive build-only wrappers may share the arena representation but
     /// can safely measure their already-materialized child without rebuilding.
@@ -331,7 +343,8 @@ impl WidgetTree {
             RenderKind::Decorated { desired: None, has_content: false, .. } => Some(0.),
             RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Single(_)
-                    | crate::custom_layout::CustomLayoutDelegate::Multi(_),
+                    | crate::custom_layout::CustomLayoutDelegate::Multi(_)
+                    | crate::custom_layout::CustomLayoutDelegate::Flow(_),
             } => self
                 .dry_layout_size(id, custom_intrinsic_bounds(axis, cross))
                 .map(|size| axis.main_extent(size)),
@@ -558,7 +571,12 @@ impl WidgetTree {
             RenderKind::LayoutBuilder
                 if self.layout_builder_uses_constraints(id) == Some(false) =>
             {
-                node.children.first().and_then(|_| child_extent(cross))
+                if node.children.is_empty() {
+                    return self
+                        .measure_unbuilt_retained_box(id, custom_intrinsic_bounds(axis, cross))
+                        .map(|size| axis.main_extent(size));
+                }
+                child_extent(cross)
             }
             RenderKind::InlineScale { scale } => {
                 if *scale == 0. {
@@ -728,6 +746,9 @@ impl WidgetTree {
             RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Multi(delegate),
             } => delegate.get().get_dry_size(constraints).map(|size| constraints.constrain(size)),
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Flow(delegate),
+            } => delegate.get().get_dry_size(constraints).map(|size| constraints.constrain(size)),
             RenderKind::ProxyLayout {
                 mode: mode @ (ChildLayoutMode::IntrinsicWidth { .. }
                     | ChildLayoutMode::IntrinsicHeight
@@ -753,7 +774,10 @@ impl WidgetTree {
             RenderKind::LayoutBuilder
                 if self.layout_builder_uses_constraints(id) == Some(false) =>
             {
-                node.children.first().and_then(|_| child(constraints))
+                if node.children.is_empty() {
+                    return self.measure_unbuilt_retained_box(id, constraints);
+                }
+                child(constraints)
             }
 
             RenderKind::InlineScale { scale } => {

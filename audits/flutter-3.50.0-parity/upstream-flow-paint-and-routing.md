@@ -115,3 +115,19 @@ and (50, 20) on the move itself, with the same ID, no additional
 layout and no update on an unchanged frame. The immediate
 republication is deliberate; the reference's stale intermediate
 position is not claimed as a match. This is authored coverage.
+
+## Dry and intrinsic size without materializing or painting a child
+
+The authored pinned `flow_dry_layout_test.dart` verifies a Flow with
+preferred size 50 × 40, a dry cap of 32 × 25 and a 50 px maximum
+intrinsic width at a 25 px cross extent. None of the three queries
+lays out or paints a child; only the later real layout visits it.
+
+Incular's optional `FlowDelegate::get_dry_size` now supplies these
+measurements. Cold measurement uses the retained descriptor's policy
+without running its builder or creating paint slots. The normal
+layout and paint callbacks still run independently. Declining the
+optional measurement leaves pure queries unavailable, as for the
+other custom layout delegates. This authored case adds no original
+registration credit.
+The authored pinned case and all 31 focused native checks passed.

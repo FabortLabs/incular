@@ -48,7 +48,8 @@ impl WidgetTree {
         let (sum, gap, child_probe) = match node.object.kind() {
             RenderKind::CustomLayout {
                 delegate: delegate @ (crate::custom_layout::CustomLayoutDelegate::Single(_)
-                    | crate::custom_layout::CustomLayoutDelegate::Multi(_)),
+                    | crate::custom_layout::CustomLayoutDelegate::Multi(_)
+                    | crate::custom_layout::CustomLayoutDelegate::Flow(_)),
             } => {
                 use crate::custom_layout::CustomLayoutDelegate;
                 let cross = if dimension.is_horizontal() { probe.max_height() } else { probe.max_width() };
@@ -63,6 +64,7 @@ impl WidgetTree {
                 let size = self.call_preview_layout(|| match delegate {
                     CustomLayoutDelegate::Single(delegate) => delegate.get().get_size(bounds),
                     CustomLayoutDelegate::Multi(delegate) => delegate.get().get_size(bounds),
+                    CustomLayoutDelegate::Flow(delegate) => delegate.get().get_size(bounds),
                     _ => unreachable!("only parent-sized custom delegates are measured here"),
                 })?;
                 return Ok(dimension.main_extent(bounds.constrain(size)));

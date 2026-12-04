@@ -362,7 +362,11 @@ impl WidgetTree {
             RenderKind::LayoutBuilder
                 if self.layout_builder_uses_constraints(id) == Some(false) =>
             {
-                node.children.first().and_then(|_| child(constraints))
+                if node.children.is_empty() {
+                    Some((self.dry_layout_size(id, constraints)?, None))
+                } else {
+                    child(constraints)
+                }
             }
             RenderKind::ProxyLayout {
                 mode: mode @ (ChildLayoutMode::IntrinsicWidth { .. }

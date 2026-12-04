@@ -8,12 +8,13 @@
 
 use std::{
     any::{Any, TypeId},
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
 };
 
-use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
+use incular_config::Constraints;
+use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails, Size};
 
 /// State kept by a retained builder across descriptor updates.
 pub(crate) trait RetainedState: Any {
@@ -40,6 +41,7 @@ pub(crate) trait RetainedState: Any {
 }
 
 type BuilderFactory = dyn Fn(Rc<RetainedSlot>) -> Rc<super::context::LayoutBuilderCallback>;
+type RetainedDrySize = dyn Fn(Constraints) -> Option<Size>;
 
 pub(crate) struct RetainedSlot {
     type_id: TypeId,
@@ -50,6 +52,7 @@ pub(crate) struct RetainedSlot {
     rebind: fn(&Rc<dyn Any>, Rc<Cell<u64>>),
     dispose: Option<fn(&dyn Any)>,
     factory: Option<Rc<BuilderFactory>>,
+    dry_size: OnceCell<Rc<RetainedDrySize>>,
     rebuild_before_layout: bool,
     rebuild_on_reactivation: bool,
     flush_dependencies_after_build: bool,
@@ -91,6 +94,7 @@ impl RetainedSlot {
                 }
             }),
             factory: None,
+            dry_size: OnceCell::new(),
             rebuild_before_layout: S::REBUILD_BEFORE_LAYOUT,
             rebuild_on_reactivation: S::REBUILD_ON_REACTIVATION,
             flush_dependencies_after_build: S::FLUSH_DEPENDENCIES_AFTER_BUILD,
@@ -122,6 +126,7 @@ impl RetainedSlot {
             rebind: self.rebind,
             dispose: self.dispose,
             factory: Some(factory.clone()),
+            dry_size: self.dry_size.clone(),
             rebuild_before_layout: self.rebuild_before_layout,
             rebuild_on_reactivation: self.rebuild_on_reactivation,
             flush_dependencies_after_build: self.flush_dependencies_after_build,
@@ -132,6 +137,15 @@ impl RetainedSlot {
 
     pub(crate) fn rebuild_before_layout(&self) -> bool {
         self.rebuild_before_layout
+    }
+
+    pub(crate) fn set_dry_size(&self, measure: impl Fn(Constraints) -> Option<Size> + 'static) {
+        assert!(self.dry_size.set(Rc::new(measure)).is_ok());
+    }
+
+    pub(crate) fn dry_size(&self, constraints: Constraints) -> Option<Size> {
+        let measure = self.dry_size.get()?;
+        measure(constraints).map(|size| constraints.constrain(size))
     }
 
     pub(crate) fn rebuild_on_reactivation(&self) -> bool {

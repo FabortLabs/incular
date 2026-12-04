@@ -1641,6 +1641,19 @@ impl Widget {
         })
     }
 
+    pub(crate) fn with_retained_dry_size(
+        self,
+        measure: impl Fn(Constraints) -> Option<Size> + 'static,
+    ) -> Self {
+        let WidgetKind::LayoutBuilder { retained: Some(slot), constraint_dependent: false, .. } =
+            self.kind()
+        else {
+            unreachable!("a retained dry measurement belongs to a constraint-independent builder");
+        };
+        slot.set_dry_size(measure);
+        self
+    }
+
     /// A retained builder whose descriptor may be cloned across independent
     /// mounts. The attached state is created at the element, not shared by
     /// the immutable descriptor. Its builder is not constraint dependent.
