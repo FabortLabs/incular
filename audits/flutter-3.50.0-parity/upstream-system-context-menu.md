@@ -245,3 +245,14 @@ client with no system-menu command. Its neighboring real textarea,
 context-menu clipboard, and retired-client cases passed unchanged.
 All 24 focused Linux runtime checks passed; no UIKit presentation
 is claimed.
+
+### Switching an idle editor to the browser host contract
+
+A native-only lifecycle control opens the iOS menu and settles all
+pending frame work first. Switching the same mounted editor to browser
+input previously queued no dismissal until some unrelated frame
+arrived. The mode setter now queues one hide immediately for the native
+host and marks delivery work. Neither focus, selection nor the keyboard
+client changes. A second identical switch and later selection updates
+send nothing. Switching back does not reopen the old menu, but a new
+explicit request works. All 25 focused Linux runtime checks passed.

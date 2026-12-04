@@ -6990,6 +6990,9 @@ impl Runtime {
         }
         if self.browser_text_input != browser {
             self.browser_text_input = browser;
+            if browser {
+                self.retire_system_context_menu_for_host_change();
+            }
             self.sync_text_input_client();
         }
     }

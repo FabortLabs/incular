@@ -1074,6 +1074,19 @@ impl Runtime {
         }
     }
 
+    pub(super) fn retire_system_context_menu_for_host_change(&mut self) {
+        let Some(state) = self.mounted_system_context_menu.as_mut() else {
+            return;
+        };
+        let queued = state.commands.len();
+        state.close();
+        if state.commands.len() != queued {
+            // The previous native host can drain its dismissal at handoff,
+            // even if the retained editor had nothing else to redraw.
+            self.request_frame();
+        }
+    }
+
     /// Closes the runtime-owned toolbar without modifying the editor selection.
     pub fn hide_mounted_system_context_menu(&mut self) {
         if let Some(state) = self.mounted_system_context_menu.as_mut() {
