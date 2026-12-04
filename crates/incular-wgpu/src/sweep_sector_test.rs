@@ -26,7 +26,7 @@ struct Fixture { grad: vec4<f32>, ext: vec4<f32>, options: vec4<f32> }
   return vec4(p[i], 0., 1.);
 }
 @fragment fn test_fragment(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
-  return gradient_sample(p.xy, fixture.options.x, fixture.grad, fixture.ext);
+  return gradient_sample(p.xy, fixture.options.x, fixture.grad, fixture.ext_MASK_ARGUMENT);
 }
 "#;
 
@@ -205,14 +205,35 @@ fn sweep_sector_shader_readback_matches_pinned_axis_samples() {
     sector.tile_mode = TileMode::Decal;
     let decal = Brush::SweepGradient(sector);
     let rotated = decal.rotated(FRAC_PI_2, rect);
-    for (name, shader) in [
-        ("rectangle", include_str!("shaders/square_rect_shader.wgsl")),
-        ("rounded", include_str!("shaders/rrect_shader.wgsl")),
-        ("path", include_str!("shaders/path_shader.wgsl")),
+    for (name, shader, key) in [
+        (
+            "rectangle",
+            include_str!("shaders/square_rect_shader.wgsl"),
+            "square_rect_shader",
+        ),
+        (
+            "rounded",
+            include_str!("shaders/rrect_shader.wgsl"),
+            "rrect_shader",
+        ),
+        (
+            "path",
+            include_str!("shaders/path_shader.wgsl"),
+            "path_shader",
+        ),
     ] {
+        let shader = crate::shader_source::with_shared_functions(key, shader.to_owned());
+        let entry = TEST_ENTRY.replace(
+            "_MASK_ARGUMENT",
+            if key == "square_rect_shader" {
+                ", false"
+            } else {
+                ""
+            },
+        );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(name),
-            source: wgpu::ShaderSource::Wgsl(Cow::Owned(format!("{shader}\n{TEST_ENTRY}"))),
+            source: wgpu::ShaderSource::Wgsl(Cow::Owned(format!("{shader}\n{entry}"))),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(name),

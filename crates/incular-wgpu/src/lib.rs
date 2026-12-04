@@ -52,6 +52,10 @@ mod convex_clip;
 mod batching;
 #[cfg(not(incular_d3d11))]
 mod built_in_shaders;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../shader_source.rs"]
+mod shader_source;
 mod compositor;
 mod constants;
 mod deferred_pipeline;

@@ -35,7 +35,13 @@ fn hairline_path_shader_readback_keeps_the_same_single_pixel_coverage_under_scal
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("hairline production path shader"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/path_shader.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(
+            crate::shader_source::with_shared_functions(
+                "path_shader",
+                include_str!("shaders/path_shader.wgsl").to_owned(),
+            )
+            .into(),
+        ),
     });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("hairline path readback"),
