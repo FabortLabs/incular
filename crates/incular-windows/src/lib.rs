@@ -57,6 +57,19 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
     }
+    fn window_system_alert(
+        &self,
+        _window: &std::sync::Arc<winit::window::Window>,
+    ) -> Option<Box<dyn Fn()>> {
+        use windows_sys::Win32::{
+            System::Diagnostics::Debug::MessageBeep, UI::WindowsAndMessaging::MB_OK,
+        };
+        Some(Box::new(|| {
+            // SAFETY: MB_OK selects the system default alert without pointers.
+            unsafe { MessageBeep(MB_OK) };
+        }))
+    }
+
     fn refine_advanced_input_capabilities(
         &self,
         system: incular_platform::NativeWindowSystem,

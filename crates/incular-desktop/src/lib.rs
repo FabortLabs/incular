@@ -875,6 +875,12 @@ impl DesktopHost {
             let _ = self.application.record_platform_operation_error(id, error);
         }
         self.application.set_window_clipboard(id, clipboard);
+        if let (Some(sound), Some(alert)) = (
+            self.application.window_system_sound(id),
+            self.platform_services.window_system_alert(&window),
+        ) {
+            platform_services::bind_desktop_system_alert(&sound, alert);
+        }
         self.platform_services.install_keyboard_traversal(&window);
         if let Some(browser) = self.platform_services.window_browser_selection(&window) {
             self.application.set_window_browser_selection(id, browser);

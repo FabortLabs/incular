@@ -219,9 +219,25 @@ a locked veil wins a stable tap on release, never on press or cancel. The
 mounted runtime now delivers that Alert to its bound service for both
 static and animated veils. An explicit Basic MouseRegion still prevents
 hover from leaking behind the veil while allowing the front drag to
-compete in the same gesture arena. This is partial platform parity: the
-tests observe request dispatch, not audio, and first-party native host
-playback is not yet wired. Unsupported hosts never play a substitute.
+compete in the same gesture arena.
+
+The desktop host forwards only Alert for a live window. The pinned
+[Windows handler](https://github.com/flutter/flutter/blob/ab2912035e160d9cad6306df307576da6128ebdb/engine/src/flutter/shell/platform/windows/platform_handler.cc)
+uses `MessageBeep(MB_OK)`, the pinned
+[macOS engine](https://github.com/flutter/flutter/blob/ab2912035e160d9cad6306df307576da6128ebdb/engine/src/flutter/shell/platform/darwin/macos/framework/Source/FlutterEngine.mm)
+uses `NSBeep()`, and the pinned
+[Linux handler](https://github.com/flutter/flutter/blob/ab2912035e160d9cad6306df307576da6128ebdb/engine/src/flutter/shell/platform/linux/fl_platform_handler.cc)
+asks GDK to beep. Incular uses the corresponding platform API on
+Windows and macOS, and the same default-volume XKB bell as
+[GDK's X11 backend](https://github.com/GNOME/gtk/blob/gtk-3-24/gdk/x11/gdkdisplay-x11.c).
+The shared host test verifies that Click and Tick do not ring, and
+that closing one window unbinds only that window's sound service.
+The Linux facade compiled, both pinned widget originals passed, and all
+30 focused native feedback, barrier and desktop routing checks passed.
+These are still partial platform comparisons: actual playback was not
+verified. Native Wayland does not yet have an equivalent of the
+[GDK compositor bell](https://github.com/GNOME/gtk/blob/gtk-3-24/gdk/wayland/gdkdisplay-wayland.c).
+Unsupported hosts never play a substitute.
 
 ### Legacy curve regression backfill
 

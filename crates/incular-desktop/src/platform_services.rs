@@ -154,6 +154,12 @@ pub trait DesktopPlatformServices {
 
     fn unregister_platform_menu_window(&self, _system: NativeWindowSystem, _window: &Window) {}
 
+    /// Returns the operating system's alert for this native window, if supported.
+    /// This callback runs on the UI thread. Click and Tick are not desktop sounds.
+    fn window_system_alert(&self, _window: &Arc<Window>) -> Option<Box<dyn Fn()>> {
+        None
+    }
+
     /// Clipboard for a new application window. `None` uses the host's own
     /// clipboard; a browser host supplies the page clipboard.
     fn window_clipboard(&self) -> Option<Box<dyn incular_platform::Clipboard>> {
@@ -367,6 +373,59 @@ pub trait DesktopPlatformServices {
         _popup: &Window,
         _role: TransientRole,
     ) {
+    }
+}
+
+// Flutter ignores Click and Tick on desktop. Keeping this policy in the
+// shared runner prevents individual desktop adapters from substituting sounds.
+pub(crate) fn bind_desktop_system_alert(
+    sound: &incular_platform::SystemSound,
+    alert: impl Fn() + 'static,
+) {
+    sound.bind_host(move |effect| {
+        if effect == incular_platform::SystemSoundType::Alert {
+            alert();
+        }
+    });
+}
+
+#[cfg(test)]
+mod desktop_system_alert_tests {
+    use super::bind_desktop_system_alert;
+    use incular_platform::{
+        SystemSoundType::{Alert, Click, Tick},
+        WindowOptions,
+    };
+    use incular_runtime::Application;
+    use incular_widgets::SizedBox;
+    use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn desktop_alerts_are_window_local_and_close_unbinds_only_the_closed_host() {
+        let mut application = Application::new(|_| SizedBox::new().into()).unwrap();
+        let primary = application.primary_window();
+        let other = application
+            .open_window(WindowOptions::new("other"), SizedBox::new().into())
+            .unwrap();
+        let sound = application.window_system_sound(primary).unwrap();
+        let other_sound = application.window_system_sound(other.id()).unwrap();
+        let alerts = Rc::new(Cell::new(0));
+        let other_alerts = Rc::new(Cell::new(0));
+        for (sound, count) in [(&sound, &alerts), (&other_sound, &other_alerts)] {
+            bind_desktop_system_alert(sound, {
+                let count = count.clone();
+                move || count.set(count.get() + 1)
+            });
+            sound.play(Click);
+            sound.play(Tick);
+            assert_eq!(count.get(), 0);
+        }
+        sound.play(Alert);
+        assert_eq!((alerts.get(), other_alerts.get()), (1, 0));
+        assert!(application.close_window(primary));
+        sound.play(Alert); // A caller can retain its service after close.
+        other_sound.play(Alert);
+        assert_eq!((alerts.get(), other_alerts.get()), (1, 1));
     }
 }
 
