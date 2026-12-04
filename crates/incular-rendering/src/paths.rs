@@ -1,7 +1,7 @@
 use crate::geometry::CornerRadii;
 use crate::paint::FillRule;
 use incular_core::{IdGenerator, Offset, Rect, Size, Transform};
-use kurbo::{BezPath, Ellipse, PathEl, PathSeg, Point, RoundedRect, RoundedRectRadii, Shape, Vec2};
+use kurbo::{BezPath, Ellipse, Line, PathEl, PathSeg, Point, RoundedRect, RoundedRectRadii, Shape, Vec2};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
@@ -33,6 +33,7 @@ pub struct Path {
 struct PathGeometry {
     id: PathId,
     path: BezPath,
+    implicit_fill_edges: Box<[Line]>,
     tight_bounds: Option<Rect>,
     control_bounds: OnceLock<Option<Rect>>,
 }
@@ -128,6 +129,7 @@ impl InternTable {
         let geometry = Arc::new(PathGeometry {
             id: next_path_id(),
             tight_bounds: tight_path_bounds(&path),
+            implicit_fill_edges: implicit_fill_edges(&path),
             control_bounds: OnceLock::new(),
             path,
         });
@@ -184,17 +186,77 @@ fn tight_path_bounds(path: &BezPath) -> Option<Rect> {
     (!path.is_empty() && path.is_finite()).then(|| as_rect(path.bounding_box()))
 }
 
-// Exact edge fallback for a single closed line contour. Repeated segments
-// and intersections are left to winding; one isolated edge is the boundary
-// between a filled and an unfilled side for either fill rule.
+// WGPU implicitly closes fill contours. Cache the missing ray-crossing
+// edges once per unique outline so CPU hit tests use the same geometry.
+// Closed paths allocate no edges and run no extra edge tests.
+fn implicit_fill_edges(path: &BezPath) -> Box<[Line]> {
+    let mut edges = Vec::new();
+    let mut contour: Option<(Point, Point)> = None;
+    let mut finish = |contour: Option<(Point, Point)>| {
+        if let Some((first, last)) = contour
+            && first.y != last.y
+            && first.is_finite()
+            && last.is_finite()
+        {
+            edges.push(Line::new(last, first));
+        }
+    };
+    for el in path.elements() {
+        match *el {
+            PathEl::MoveTo(start) => {
+                finish(contour.replace((start, start)));
+            }
+            PathEl::ClosePath => contour = None,
+            _ => {
+                if let Some((_, last)) = contour.as_mut()
+                    && let Some(end) = el.end_point()
+                {
+                    *last = end;
+                }
+            }
+        }
+    }
+    finish(contour);
+    edges.into_boxed_slice()
+}
+
+fn fill_edge_winding(line: &Line, point: Point) -> i32 {
+    let Line { p0: a, p1: b } = *line;
+    let (low, high, sign) = if a.y < b.y { (a, b, -1) } else { (b, a, 1) };
+    // Same half-open Y interval and leftward ray as Kurbo's existing winding.
+    if !(low.y..high.y).contains(&point.y) {
+        return 0;
+    }
+    let crossing = (high.x - low.x) * ((point.y - low.y) / (high.y - low.y)) + low.x;
+    if point.x >= crossing { sign } else { 0 }
+}
+
+// Exact edge fallback for a single line contour, including its implicit
+// closing edge. Repeated segments and intersections are left to winding.
 fn on_single_polygon_edge(path: &BezPath, point: Point) -> bool {
-    let [PathEl::MoveTo(_), edges @ .., PathEl::ClosePath] = path.elements() else {
+    let [PathEl::MoveTo(first), remainder @ ..] = path.elements() else {
         return false;
+    };
+    let open = !matches!(remainder.last(), Some(PathEl::ClosePath));
+    let edges = if open {
+        remainder
+    } else {
+        &remainder[..remainder.len() - 1]
     };
     if edges.len() < 2 || edges.iter().any(|edge| !matches!(edge, PathEl::LineTo(_))) {
         return false;
     }
+    let implicit = open.then(|| {
+        PathSeg::Line(Line::new(
+            edges
+                .last()
+                .and_then(PathEl::end_point)
+                .expect("line endpoint"),
+            *first,
+        ))
+    });
     path.segments()
+        .chain(implicit)
         .filter(|segment| {
             let PathSeg::Line(line) = segment else {
                 return false;
@@ -350,8 +412,8 @@ impl Path {
 
     /// Renderer-neutral filled-path containment. Single rectangular edges
     /// and extremal joins of a lone filled contour are inclusive as in
-    /// Flutter; other closed polygon edges are inclusive when they separate
-    /// filled and unfilled regions.
+    /// Flutter. Open contours close for the fill test without changing
+    /// their stroked outline.
     #[must_use]
     pub fn contains(&self, point: Offset, rule: FillRule) -> bool {
         let offset = point;
@@ -362,7 +424,13 @@ impl Path {
                 && point.y >= a.y.min(c.y)
                 && point.y <= a.y.max(c.y);
         }
-        let winding = self.bez_path().winding(point);
+        let winding = self.bez_path().winding(point)
+            + self
+                .geometry
+                .implicit_fill_edges
+                .iter()
+                .map(|edge| fill_edge_winding(edge, point))
+                .sum::<i32>();
         let inside = match rule {
             FillRule::NonZero => winding != 0,
             FillRule::EvenOdd => winding.unsigned_abs() % 2 == 1,

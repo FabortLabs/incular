@@ -49,4 +49,4 @@ endpoint are covered. This does not add any framework registrations.
 
 An additional arc-fill control exposed that Incular's CPU hit test
 ignored the implicit closing chord. That concerns open contours
-generally, not the endpoint arc geometry, and is tracked separately.
+generally, not the endpoint arc geometry. See [open path fill and hit testing](path-implicit-fill-close.md).

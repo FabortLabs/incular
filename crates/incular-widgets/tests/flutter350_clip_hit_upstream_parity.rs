@@ -490,3 +490,44 @@ fn retained_debug_shape_uses_the_same_live_reclip_as_the_child() {
     assert_geometry(&mut tree, next);
     assert_eq!(tree.diagnostics().layouts, before.layouts);
 }
+
+struct OpenTriangleClipper;
+
+impl CustomClipper for OpenTriangleClipper {
+    fn get_clip(&self, _: Size) -> ClipShape {
+        let mut path = Path::builder();
+        path.move_to(Offset::new(10., 10.))
+            .line_to(Offset::new(30., 10.))
+            .line_to(Offset::new(30., 30.));
+        ClipShape::Path(Arc::new(path.build()))
+    }
+
+    fn should_reclip(&self, _: &Self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn an_open_custom_clip_hits_only_its_implicitly_filled_region() {
+    let log = Log::default();
+    let clip = ClipPath::builder()
+        .child(tapping(Size::new(800., 600.), &log))
+        .build()
+        .custom_clipper(OpenTriangleClipper);
+    let mut tree = WidgetTree::new();
+    tree.mount(clip.into()).unwrap();
+    layout(&mut tree);
+    let start = Instant::now();
+    for (i, (x, y, expected_count)) in [
+        (24., 16., 1),
+        (16., 24., 1),
+        (36., 16., 1),
+        (20., 20., 2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        tap(&mut tree, Offset::new(x, y), start, i as u64);
+        assert_eq!(log.borrow().len(), expected_count, "tap at {x}, {y}");
+    }
+}
