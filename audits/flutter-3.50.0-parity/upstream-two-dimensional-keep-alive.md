@@ -12,7 +12,7 @@ viewport does not scroll again.
 | Line | Native result |
 | --- | --- |
 | 216 | A builder cell starts without retention, is removed when scrolled away, and remains mounted on a subsequent trip after requesting keep-alive. It returns with the same identity and no new builder call. |
-| 288 | Partial. The automatic request and real geometry both work through a repaint wrapper. The Dart-specific custom render subclass and extensible parent-data fields are not represented. |
+| 288 | Partial. A real tap toggles retention while a nested layout still consumes a separate `LayoutId(20)`. The original Dart custom field lives directly on the viewport's parent-data record; Incular's typed data is owned by the nested layout instead. |
 | 390 | The builder opt-out discards the scrolled-away cell even with an active client request; returning mounts a new element. |
 | 587 | An eager-list cell with an active request is retained by default and returns as the same element. Releasing the request while parked evicts it. |
 | 655 | Real Runtime mouse input enters the eager cell, retains the same element through the scroll-away frame, and then releases the offscreen cell after the mouse exits. The unhovered cell is removed on the first scroll, as in the upstream fixture. |
@@ -38,3 +38,19 @@ retention evidence.
 
 The exact hover case is verified by the targeted Runtime
 `flutter350_two_dimensional_hover_retention` test.
+
+## Independent layout data and a live retention request
+
+The unchanged :288 original passed again. With repaint boundaries
+disabled in both fixtures, a valid first cell is evicted while its
+control is unchecked. The newly mounted control then requests
+retention after a real tap. The same checked control survives a
+600 px trip away and back. Its native custom layout continues to
+resolve child ID 20 and place the same 50 × 40 control at (20, 30).
+A touch at the former visible location cannot activate the parked
+control. All thirteen focused runtime retention tests passed.
+
+The viewport still does not support Flutter's user-defined extension
+of the direct child parent-data record. The alternate mounted layout
+verifies composability and lifecycle without claiming the same
+parent-data API or counting another fully paired registration.
