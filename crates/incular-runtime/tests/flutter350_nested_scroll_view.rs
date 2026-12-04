@@ -418,7 +418,7 @@ fn an_explicit_outer_controller_keeps_header_motion_separate_from_body_selection
     }
 
     assert!(outer.jump_to(200.));
-    for tab in 0..4 {
+    for (tab, inner) in inners.iter().enumerate() {
         selection.set(tab as u64);
         runtime
             .run_frame_at(constraints, at(150 + 16 * tab as u64))
@@ -432,8 +432,8 @@ fn an_explicit_outer_controller_keeps_header_motion_separate_from_body_selection
                 .unwrap()
                 .intersects(Rect::from_origin_size(Offset::ZERO, SIZE))
         );
-        assert!(inners[tab].has_clients());
-        assert_eq!(inners[tab].offset(), 0.);
+        assert!(inner.has_clients());
+        assert_eq!(inner.offset(), 0.);
         assert_eq!(outer.offset(), 200.);
         assert_eq!(observed.get(), Some(200.));
     }

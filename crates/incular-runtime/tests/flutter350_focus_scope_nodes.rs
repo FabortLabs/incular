@@ -1114,7 +1114,7 @@ fn scope_traversal_and_requests_follow_the_explicit_parent_until_it_is_cleared()
     let initial_bounds = runtime.tree().element_bounds(leaf_id);
     assert_eq!(
         runtime.tree().focus_traversal_children(Some(left_id)),
-        [leaf.clone()]
+        std::slice::from_ref(&leaf)
     );
     assert!(
         runtime
@@ -1162,7 +1162,7 @@ fn scope_traversal_and_requests_follow_the_explicit_parent_until_it_is_cleared()
     );
     assert_eq!(
         runtime.tree().focus_traversal_children(Some(right_id)),
-        [leaf.clone()]
+        std::slice::from_ref(&leaf)
     );
     assert_eq!(left.focused_child(), None);
     assert_eq!(right.focused_child(), Some(leaf));
@@ -1251,7 +1251,10 @@ fn traversal_queries_distinguish_skipping_a_parent_from_skipping_its_children() 
     c1.request_focus();
     runtime.run_frame(bounds).unwrap();
     assert!(c1.has_primary_focus() && scope.focused_child() == Some(c1.clone()));
-    assert_eq!(runtime.tree().focus_traversal_children(p2_id), [c2.clone()]);
+    assert_eq!(
+        runtime.tree().focus_traversal_children(p2_id),
+        std::slice::from_ref(&c2)
+    );
     assert_eq!(
         runtime.tree().focus_traversal_children(root),
         [p1.clone(), p2.clone()]
@@ -1749,7 +1752,7 @@ fn explicit_focus_parent_can_change_without_losing_primary_focus_or_reordering_s
     assert_eq!(moving.parent(), Some(right.clone()));
     assert_eq!(staying.parent(), Some(left.clone()));
     assert_eq!(left.children(), [staying]);
-    assert_eq!(right.children(), [moving.clone()]);
+    assert_eq!(right.children(), std::slice::from_ref(&moving));
     assert!(moving.has_primary_focus());
     assert!(!left.has_focus());
     assert!(right.has_focus());

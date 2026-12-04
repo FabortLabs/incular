@@ -14,6 +14,8 @@ type ParseQueue =
     Rc<RefCell<VecDeque<(RouteInformation, UiCompleter<RouteInformation, RouterError>)>>>;
 type DelegateQueue = Rc<RefCell<VecDeque<(RouteInformation, UiCompleter<(), RouterError>)>>>;
 
+type NotificationLog = Rc<RefCell<Vec<(NavigationNotificationKind, Option<RouteInformation>)>>>;
+
 struct AsyncParser(ParseQueue);
 
 impl RouteInformationParser<RouteInformation> for AsyncParser {
@@ -82,7 +84,7 @@ struct Harness {
     provider: MemoryRouteInformationProvider,
     dispatcher: RootBackButtonDispatcher,
     text: Rc<RefCell<String>>,
-    notifications: Rc<RefCell<Vec<(NavigationNotificationKind, Option<RouteInformation>)>>>,
+    notifications: NotificationLog,
 }
 
 impl Harness {

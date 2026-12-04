@@ -385,7 +385,7 @@ fn text_only_semantic_values_and_hints_retain_direction_without_a_label() {
                     assert_eq!(node.value.as_deref(), Some(value));
                     assert_eq!(
                         node.state.text_attributes.as_ref().unwrap().value,
-                        [span.clone()]
+                        std::slice::from_ref(&span)
                     );
                 }
                 1 => assert_eq!(node.state.decreased_value.as_deref(), Some(value)),
@@ -394,7 +394,7 @@ fn text_only_semantic_values_and_hints_retain_direction_without_a_label() {
                     assert_eq!(node.description.as_deref(), Some(value));
                     assert_eq!(
                         node.state.text_attributes.as_ref().unwrap().hint,
-                        [span.clone()]
+                        std::slice::from_ref(&span)
                     );
                 }
             }

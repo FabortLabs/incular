@@ -19,7 +19,7 @@ use incular_widgets::{
 
 fn changed_data(source: &RuntimeEnvironment) -> RuntimeEnvironment {
     RuntimeEnvironment {
-        viewport: Size::new(3.14, 2.72),
+        viewport: Size::new(3.25, 2.75),
         scale_factor: 1.41,
         text_scale: 1.23,
         safe_insets: EdgeInsets::all(9.10938),
@@ -237,7 +237,7 @@ fn view_metadata_defaults_and_snapshot_replacements_preserve_the_other_fields() 
     assert_eq!(copy, default);
     assert_eq!(digest(&copy), digest(&default));
     let changed = changed_data(&copy);
-    assert_eq!(changed.viewport, Size::new(3.14, 2.72));
+    assert_eq!(changed.viewport, Size::new(3.25, 2.75));
     assert_eq!((changed.scale_factor, changed.text_scale), (1.41, 1.23));
     assert_eq!(changed.safe_insets, EdgeInsets::all(9.10938));
     assert_eq!(changed.view_padding, EdgeInsets::all(11.24031));

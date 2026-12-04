@@ -122,6 +122,12 @@ pub struct PointerPacketDispatchError<E> {
 }
 
 type PacketContactKey = (u64, u64);
+type FocusDebugSink = Rc<dyn Fn(&str)>;
+type DebugListener = Box<dyn Fn(&str)>;
+type CaretRevealKey = (ElementId, u64, TextSelection);
+type ErrorObservers<E> = Vec<Rc<dyn Fn(&E)>>;
+type SemanticsEventHandler =
+    Rc<dyn Fn(Option<incular_semantics::SemanticNodeId>, incular_platform::SemanticsEvent)>;
 type PendingPacketCancels = RefCell<Vec<PacketContactKey>>;
 type EditorSelectionSnapshot = (
     Option<TextSelection>,
@@ -130,6 +136,10 @@ type EditorSelectionSnapshot = (
     Option<(usize, usize)>,
 );
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "queued only during warm-up builds; boxing would allocate per held event"
+)]
 enum WarmUpPacketInput {
     Event(ConvertedPointerEvent),
     Cancel(PacketContactKey),
@@ -450,10 +460,10 @@ pub struct Runtime {
     key_message_error_handler: Option<Box<dyn Fn(KeyMessageHandlerError)>>,
     early_focus_key_handlers: FocusKeyHandlers,
     late_focus_key_handlers: FocusKeyHandlers,
-    keyboard_event_debug_listener: Option<Box<dyn Fn(&str)>>,
+    keyboard_event_debug_listener: Option<DebugListener>,
     /// The focused field, content revision and selection whose caret was
     /// last shown on screen (Flutter's `_scheduleShowCaretOnScreen`).
-    pub(crate) caret_reveal_key: Option<(ElementId, u64, TextSelection)>,
+    pub(crate) caret_reveal_key: Option<CaretRevealKey>,
     caret_reveal_after_inset_growth: bool,
     ime_composition: Option<ImeCompositionOwner>,
     pub(crate) browser_text_input: bool,
@@ -479,8 +489,8 @@ pub struct Runtime {
     /// Mounted (or recently mounted) platform views and their last placement.
     pub(crate) platform_views: std::collections::BTreeMap<PlatformViewId, PlatformViewRecord>,
     pub(crate) platform_view_commands: VecDeque<PlatformViewCommand>,
-    platform_view_focus_error_observers: Vec<Rc<dyn Fn(&PlatformViewFocusError)>>,
-    platform_view_creation_error_observers: Vec<Rc<dyn Fn(&PlatformViewCreationError)>>,
+    platform_view_focus_error_observers: ErrorObservers<PlatformViewFocusError>,
+    platform_view_creation_error_observers: ErrorObservers<PlatformViewCreationError>,
     text_input_client: Option<MountedTextInputConnection>,
     last_text_input_client: Option<MountedTextInputConnection>,
     next_text_input_client: u64,
@@ -528,8 +538,8 @@ pub struct Runtime {
     frame_availability: incular_animation::scheduler::FrameAvailability,
     pub(crate) lifecycle_observers: Vec<Rc<dyn Fn(LifecycleTransition)>>,
     pub(crate) error_observers: Vec<Rc<dyn Fn(RuntimeErrorReport)>>,
-    editing_error_observers: Vec<Rc<dyn Fn(&incular_widgets::TextEditingCallbackError)>>,
-    editor_clipboard_error_observers: Vec<Rc<dyn Fn(&EditorClipboardError)>>,
+    editing_error_observers: ErrorObservers<incular_widgets::TextEditingCallbackError>,
+    editor_clipboard_error_observers: ErrorObservers<EditorClipboardError>,
     pub(crate) environment_generation: u64,
     pub(crate) environment_dependencies: Rc<Cell<EnvironmentFields>>,
     pub(crate) application_root: Option<ElementId>,
@@ -702,6 +712,10 @@ impl Runtime {
             initial_environment,
         )
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the window constructor wires every runtime service once"
+    )]
     pub(crate) fn with_window_and_reactive(
         mut root: Widget,
         scheduler: Rc<RefCell<tasks::TaskScheduler>>,
@@ -1557,12 +1571,7 @@ impl Runtime {
     /// Installs a nonblocking window-local sink for accessibility events,
     /// separate from the retained tree's accessibility state. The optional
     /// node ID identifies node-associated events such as a long press.
-    pub fn set_semantics_event_handler(
-        &mut self,
-        handler: Option<
-            Rc<dyn Fn(Option<incular_semantics::SemanticNodeId>, incular_platform::SemanticsEvent)>,
-        >,
-    ) {
+    pub fn set_semantics_event_handler(&mut self, handler: Option<SemanticsEventHandler>) {
         self.tree.set_semantics_event_handler(handler);
     }
 
@@ -2388,14 +2397,13 @@ impl Runtime {
     }
 
     /// Enables or disables focus-change diagnostics for this window.
-    pub fn set_debug_focus_changes(&mut self, sink: Option<Rc<dyn Fn(&str)>>) {
+    pub fn set_debug_focus_changes(&mut self, sink: Option<FocusDebugSink>) {
         self.tree.set_debug_focus_changes(sink);
     }
 
     /// Observes changes of this window's primary focus, after focus state
     /// and the text input client have both been updated. Retain the token
     /// for as long as the callback should remain registered.
-    #[must_use]
     pub fn observe_primary_focus(
         &self,
         callback: impl Fn() + 'static,
@@ -2488,20 +2496,19 @@ impl Runtime {
                 | SemanticAction::MoveCursorBackwardByCharacter { .. }
                 | SemanticAction::MoveCursorForwardByWord { .. }
                 | SemanticAction::MoveCursorBackwardByWord { .. }
-        ) {
-            if let Some(callback) = self.tree.semantic_bound_callback(element, kind) {
-                if !self
-                    .tree
-                    .semantics()
-                    .node(node)
-                    .is_some_and(|node| node.actions.contains(&kind))
-                {
-                    return false;
-                }
-                callback(action);
-                self.frame_requested = true;
-                return true;
+        ) && let Some(callback) = self.tree.semantic_bound_callback(element, kind)
+        {
+            if !self
+                .tree
+                .semantics()
+                .node(node)
+                .is_some_and(|node| node.actions.contains(&kind))
+            {
+                return false;
             }
+            callback(action);
+            self.frame_requested = true;
+            return true;
         }
         let previous_selection = match kind {
             incular_semantics::SemanticActionKind::SetText
@@ -3251,6 +3258,10 @@ impl Runtime {
     /// The remaining samples stay in arrival order for the next packet pump.
     /// During a warm-up build, host validation still happens at ingress;
     /// accepted samples wait to hit-test and dispatch until the rebuilt frame.
+    #[expect(
+        clippy::result_large_err,
+        reason = "the error hands the rejected event back by value, once per packet"
+    )]
     pub fn handle_pointer_data_packet_checked<E>(
         &mut self,
         view_id: u64,

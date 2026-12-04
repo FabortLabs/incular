@@ -174,11 +174,11 @@ fn attributed_alternate_values_keep_their_own_utf16_spans_and_clear_on_plain_upd
         assert_eq!(node.state.text_direction, Some(TextDirection::Rtl));
         if increased {
             assert_eq!(node.state.increased_value.as_deref(), Some("test value"));
-            assert_eq!(attrs.increased_value, [up.clone()]);
+            assert_eq!(attrs.increased_value, std::slice::from_ref(&up));
             assert!(attrs.decreased_value.is_empty());
         } else {
             assert_eq!(node.state.decreased_value.as_deref(), Some("test value"));
-            assert_eq!(attrs.decreased_value, [down.clone()]);
+            assert_eq!(attrs.decreased_value, std::slice::from_ref(&down));
             assert!(attrs.increased_value.is_empty());
         }
     }

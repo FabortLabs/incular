@@ -50,7 +50,7 @@ fn forward_and_reverse_selections_anchor_the_native_ime_at_the_same_start() {
     };
     frame(&mut runtime);
     let initial = runtime.take_text_input_commands();
-    let (client, caret) = initial.iter().filter_map(geometry).last().unwrap();
+    let (client, caret) = initial.iter().filter_map(geometry).next_back().unwrap();
     assert_eq!(caret.origin, Offset::new(140., 0.));
     let root = runtime.focused_element().unwrap();
     let visual = runtime
@@ -82,7 +82,7 @@ fn forward_and_reverse_selections_anchor_the_native_ime_at_the_same_start() {
     controller.set_selection(TextSelection::new(30, 12));
     frame(&mut runtime);
     let moved = runtime.take_text_input_commands();
-    let next = moved.iter().filter_map(geometry).last().unwrap();
+    let next = moved.iter().filter_map(geometry).next_back().unwrap();
     assert_eq!(next.0, client);
     assert_eq!(next.1.origin, Offset::new(168., 0.));
 }
@@ -95,7 +95,7 @@ fn native_ime_caret_has_the_actual_cursor_size_and_only_updates_when_needed() {
     };
     frame(&mut runtime);
     let commands = runtime.take_text_input_commands();
-    let (client, caret) = commands.iter().filter_map(geometry).last().unwrap();
+    let (client, caret) = commands.iter().filter_map(geometry).next_back().unwrap();
     assert_eq!(
         caret,
         Rect::from_origin_size(Offset::new(700., 0.), Size::new(2., 14.))
@@ -113,7 +113,7 @@ fn native_ime_caret_has_the_actual_cursor_size_and_only_updates_when_needed() {
     frame(&mut runtime);
     let moved = runtime.take_text_input_commands();
     assert_eq!(
-        moved.iter().filter_map(geometry).last(),
+        moved.iter().filter_map(geometry).next_back(),
         Some((
             client,
             Rect::from_origin_size(Offset::ZERO, Size::new(2., 14.))

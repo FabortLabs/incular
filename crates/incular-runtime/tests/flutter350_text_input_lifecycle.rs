@@ -23,11 +23,7 @@ fn attached(runtime: &mut Runtime) -> TextInputClientId {
             _ => None,
         })
         .expect("native client attached");
-    assert!(
-        commands
-            .iter()
-            .any(|command| *command == TextInputCommand::Show { client })
-    );
+    assert!(commands.contains(&TextInputCommand::Show { client }));
     client
 }
 
@@ -524,7 +520,7 @@ fn closing_or_switching_keyboard_clients_never_replays_stale_composition() {
     );
     assert!(runtime.take_text_input_commands().is_empty());
 
-    let _ = second.request_focus();
+    second.request_focus();
     frame(&mut runtime);
     assert!(second.has_primary_focus());
     let reshow = runtime.take_text_input_commands();
@@ -551,7 +547,7 @@ fn closing_or_switching_keyboard_clients_never_replays_stale_composition() {
     frame(&mut runtime);
     assert_eq!(shared.composing(), Some(TextRange::new(1, 4)));
     runtime.take_text_input_commands();
-    let _ = first.request_focus();
+    first.request_focus();
     frame(&mut runtime);
     assert!(first.has_primary_focus());
     assert_eq!(shared.text(), "draft");

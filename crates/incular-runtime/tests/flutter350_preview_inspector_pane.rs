@@ -170,7 +170,10 @@ fn a_preview_owned_inspector_keeps_its_editor_callback_through_runtime_startup_a
     );
     assert!(selection.select(runtime.tree(), selected));
     assert!(!selection.select(runtime.tree(), selected));
-    assert_eq!(events.borrow().as_slice(), &[annotation.clone()]);
+    assert_eq!(
+        events.borrow().as_slice(),
+        std::slice::from_ref(&annotation)
+    );
 
     preview.set_value(false);
     layout(&mut runtime);

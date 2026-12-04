@@ -92,7 +92,7 @@ fn removing_an_untaken_global_key_group_does_not_finish_its_live_parent_scope() 
                         AutofillGroup::new(field())
                             .on_dispose_action(AutofillContextAction::Cancel),
                     )
-                    .with_key(inner_key.clone())
+                    .with_key(inner_key)
                 } else {
                     field()
                 };

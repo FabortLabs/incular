@@ -2072,12 +2072,9 @@ impl Runtime {
         let elapsed = now.saturating_duration_since(scroll.at).as_secs_f32();
         scroll.at = now;
         let previous = controller.offset();
-        let Some(commit) = scroll
+        let commit = scroll
             .activity
-            .drive(delta * (elapsed / 0.033).clamp(0., 1.))
-        else {
-            return None;
-        };
+            .drive(delta * (elapsed / 0.033).clamp(0., 1.))?;
         if !scroll.activity.is_current()
             || controller.offset() != commit.offset
             || controller.revision() != commit.revision

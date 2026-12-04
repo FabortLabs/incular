@@ -255,7 +255,7 @@ fn a_long_press_emits_an_anchor_event_and_the_separate_tooltip_notification() {
         let messages = Messages::default();
         let service = RefCell::new(SemanticsService::new(Transport(messages.clone())));
         runtime.set_semantics_event_handler(Some(Rc::new(move |node, event| {
-            let attached = node.map(|node| i64::try_from(node.0.index()).unwrap());
+            let attached = node.map(|node| i64::from(node.0.index()));
             let mut service = service.borrow_mut();
             match event {
                 SemanticsEvent::Tooltip(text) => {
@@ -276,7 +276,7 @@ fn a_long_press_emits_an_anchor_event_and_the_separate_tooltip_notification() {
             .iter()
             .find(|(_, node)| node.state.tooltip.as_deref() == Some("Foo"))
             .unwrap();
-        let native_id = i64::try_from(node.0.index()).unwrap();
+        let native_id = i64::from(node.0.index());
         let touch = |runtime: &mut Runtime, phase, millis| {
             runtime.handle_input_at(
                 InputEvent::PointerWithMetadata {

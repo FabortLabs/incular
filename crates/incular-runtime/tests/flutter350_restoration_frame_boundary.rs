@@ -40,13 +40,13 @@ fn update(enabled: bool, data: Option<V>) -> V {
     ])
 }
 
-fn initial_data(foo: Option<i64>) -> V {
+fn initial_data(foo_value: Option<i64>) -> V {
     let mut values = vec![
         ("value1", V::Int(10)),
         ("value2", V::String("Hello".into())),
     ];
-    if let Some(foo) = foo {
-        values.insert(0, ("foo", V::Int(foo)));
+    if let Some(foo_value) = foo_value {
+        values.insert(0, ("foo", V::Int(foo_value)));
     }
     map([
         ("v", map(values)),

@@ -15,6 +15,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is one column of the upstream fling table"
+)]
 fn fling(
     item_extent: f32,
     distance: f64,

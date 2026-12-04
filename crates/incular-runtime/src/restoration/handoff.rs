@@ -100,7 +100,6 @@ impl RestorationHandle {
 impl PendingRestorationScope {
     /// Names this proposed owner for explicit diagnostics. A successful
     /// commit transfers that name to the resulting live claim.
-    #[must_use]
     pub fn with_debug_owner(mut self, name: impl Into<String>) -> Self {
         self.debug_owner = Some(name.into());
         self

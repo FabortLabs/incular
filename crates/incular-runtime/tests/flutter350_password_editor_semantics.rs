@@ -68,7 +68,7 @@ fn a_focused_password_toggle_reports_the_retained_caret_and_available_edits() {
     assert_eq!(before.actions, [SemanticActionKind::Focus]);
     let id = before.id;
     let root = runtime.tree().root().unwrap();
-    let _ = focus.request_focus();
+    focus.request_focus();
     runtime
         .schedule_update(root, field(&controller, &focus, true))
         .unwrap();
@@ -175,7 +175,7 @@ fn a_focused_editor_advertises_only_the_cursor_directions_that_can_move() {
     let focus = FocusNode::new();
     let mut runtime = Runtime::new(field(&controller, &focus, false)).unwrap();
     frame(&mut runtime);
-    let _ = focus.request_focus();
+    focus.request_focus();
     frame(&mut runtime);
     for offset in [4, 2, 0] {
         controller.set_selection(TextSelection::collapsed(offset));

@@ -48,11 +48,7 @@ fn switching_editors_publishes_layout_and_editing_state_before_keyboard_show() {
     assert!(first.has_primary_focus() && !second.has_focus());
     let (previous, config) = runtime.flutter_text_input_configuration().unwrap();
     let commands = runtime.take_text_input_commands();
-    assert!(
-        commands
-            .iter()
-            .any(|command| *command == TextInputCommand::Show { client: previous })
-    );
+    assert!(commands.contains(&TextInputCommand::Show { client: previous }));
     assert!(controls.attach_existing(previous, config, |_| {}));
     assert!(
         runtime

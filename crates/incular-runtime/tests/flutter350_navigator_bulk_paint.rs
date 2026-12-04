@@ -243,11 +243,11 @@ fn named_page_navigation_exports_each_live_route_scope_and_heading() {
         );
         let headings: Vec<_> = semantics
             .iter()
-            .filter_map(|(_, node)| {
-                (node.state.annotation_flags.get(Flag::NamesRoute) == Some(true)
-                    && node.state.annotation_flags.get(Flag::Header) == Some(true))
-                .then(|| node.label.as_deref().unwrap())
+            .filter(|&(_, node)| {
+                node.state.annotation_flags.get(Flag::NamesRoute) == Some(true)
+                    && node.state.annotation_flags.get(Flag::Header) == Some(true)
             })
+            .map(|(_, node)| node.label.as_deref().unwrap())
             .collect();
         assert_eq!(headings, [expected]);
     };
@@ -283,7 +283,6 @@ fn bulk_replacement_keeps_the_departing_top_secondary_animation_connected() {
                     }),
                     slide_out,
                 )
-                .into()
             })
             .build()
     }

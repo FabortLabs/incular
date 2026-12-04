@@ -293,7 +293,7 @@ fn moving_a_retained_global_key_and_replacing_a_scope_do_not_leak_registrations(
     use incular_widgets::{GlobalKey, internal::WidgetTree};
     let key = GlobalKey::new();
     let capture_layer =
-        || Widget::from(SensitiveContent::with_sensitivity(S, leaf())).with_key(key.clone());
+        || Widget::from(SensitiveContent::with_sensitivity(S, leaf())).with_key(key);
     let build = |capture_on_left: bool, include: bool| -> Widget {
         let left = Column::new((capture_on_left && include).then(capture_layer));
         let right = Column::new((!capture_on_left && include).then(capture_layer));
@@ -308,10 +308,10 @@ fn moving_a_retained_global_key_and_replacing_a_scope_do_not_leak_registrations(
     let limits = Constraints::tight(Size::new(200., 120.));
     tree.layout(limits).unwrap();
     assert_eq!(tree.calculated_content_sensitivity(), Some(S));
-    let original = tree.element_with_key(&key.clone().into()).unwrap();
+    let original = tree.element_with_key(&key.into()).unwrap();
     tree.update(root, build(false, true)).unwrap();
     tree.layout(limits).unwrap();
-    assert_eq!(tree.element_with_key(&key.clone().into()), Some(original));
+    assert_eq!(tree.element_with_key(&key.into()), Some(original));
     assert_eq!(tree.calculated_content_sensitivity(), Some(S));
     tree.update(root, build(false, false)).unwrap();
     tree.layout(limits).unwrap();

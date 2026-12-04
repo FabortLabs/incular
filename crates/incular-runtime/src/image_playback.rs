@@ -86,6 +86,10 @@ impl RuntimeSpawner {
     }
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "each playback owns exactly one decoder"
+)]
 enum MemoryDecoder {
     Webp(AnimatedWebpDecoder),
     Gif(AnimatedGifDecoder),

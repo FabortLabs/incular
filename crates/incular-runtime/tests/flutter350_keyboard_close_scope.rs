@@ -27,11 +27,11 @@ fn host_keyboard_close_clears_scope_history_and_focuses_that_scope() {
     let content = Column::new([editor(&one, "one"), editor(&two, "two")]);
     let mut runtime = Runtime::new(FocusScope::new(content).node(scope.clone()).into()).unwrap();
     frame(&mut runtime);
-    let _ = one.request_focus();
+    one.request_focus();
     frame(&mut runtime);
     assert!(one.has_primary_focus());
     runtime.take_text_input_commands();
-    let _ = two.request_focus();
+    two.request_focus();
     frame(&mut runtime);
     assert!(two.has_primary_focus());
     assert_eq!(scope.focused_child(), Some(two.clone()));
@@ -52,7 +52,7 @@ fn host_keyboard_close_clears_scope_history_and_focuses_that_scope() {
     assert_eq!(scope.focused_child(), None);
     assert!(runtime.take_text_input_commands().is_empty());
 
-    let _ = one.request_focus();
+    one.request_focus();
     frame(&mut runtime);
     assert!(one.has_primary_focus());
     assert!(!scope.has_primary_focus());

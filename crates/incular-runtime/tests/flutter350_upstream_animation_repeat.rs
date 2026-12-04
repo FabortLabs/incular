@@ -44,7 +44,7 @@ fn reverse_repeat_alternates_from_each_initial_value() {
     let controller = controller(100);
     let options = RepeatOptions::default().reverse(true);
     assert_eq!(controller.value(), 0.0);
-    let _ = controller.repeat_on_next_tick(options);
+    controller.repeat_on_next_tick(options);
     frame(0);
     expect_value(&mut frame, &controller, 25, 0.25);
     frame(0);
@@ -53,7 +53,7 @@ fn reverse_repeat_alternates_from_each_initial_value() {
     controller.reset();
     controller.set_value(1.0);
     assert_eq!(controller.value(), 1.0);
-    let _ = controller.repeat_on_next_tick(options);
+    controller.repeat_on_next_tick(options);
     frame(0);
     expect_value(&mut frame, &controller, 25, 0.75);
     frame(0);
@@ -62,7 +62,7 @@ fn reverse_repeat_alternates_from_each_initial_value() {
     controller.reset();
     controller.set_value(0.5);
     assert_eq!(controller.value(), 0.5);
-    let _ = controller.repeat_on_next_tick(options);
+    controller.repeat_on_next_tick(options);
     frame(0);
     expect_value(&mut frame, &controller, 50, 1.0);
     frame(0);
@@ -76,7 +76,7 @@ fn reverse_repeat_respects_subranges_and_equal_min_max() {
     let controller = controller(100);
     let options = RepeatOptions::default().reverse(true);
     assert_eq!(controller.value(), 0.0);
-    let _ = controller.repeat_on_next_tick(options.min(0.5).max(1.0));
+    controller.repeat_on_next_tick(options.min(0.5).max(1.0));
     frame(0);
     expect_value(&mut frame, &controller, 50, 0.75);
     frame(0);
@@ -87,7 +87,7 @@ fn reverse_repeat_respects_subranges_and_equal_min_max() {
     controller.reset();
     controller.set_value(0.0);
     assert_eq!(controller.value(), 0.0);
-    let _ = controller.repeat_on_next_tick(options.min(1.0).max(1.0));
+    controller.repeat_on_next_tick(options.min(1.0).max(1.0));
     frame(0);
     expect_value(&mut frame, &controller, 25, 1.0);
     frame(0);
@@ -96,7 +96,7 @@ fn reverse_repeat_respects_subranges_and_equal_min_max() {
     controller.reset();
     controller.set_value(0.2);
     assert_eq!(controller.value(), 0.2);
-    let _ = controller.repeat_on_next_tick(options.min(0.2).max(0.6));
+    controller.repeat_on_next_tick(options.min(0.2).max(0.6));
     frame(0);
     expect_value(&mut frame, &controller, 50, 0.4);
 }
@@ -111,7 +111,7 @@ fn reverse_repeat_reports_direction_at_the_exact_turnaround() {
         let statuses = Rc::clone(&statuses);
         move |status| statuses.borrow_mut().push(status)
     });
-    let _ = controller.repeat_on_next_tick(RepeatOptions::default().reverse(true));
+    controller.repeat_on_next_tick(RepeatOptions::default().reverse(true));
     frame(0);
     frame(999);
     assert_eq!(statuses.borrow().as_slice(), [AnimationStatus::Forward]);
@@ -126,14 +126,14 @@ fn finite_forward_repeat_returns_to_min_at_the_count_boundary() {
     let mut frame = frame_driver();
     let controller = controller(100);
     assert_eq!(controller.value(), 0.0);
-    let _ = controller.repeat_on_next_tick(RepeatOptions::default().count(1));
+    controller.repeat_on_next_tick(RepeatOptions::default().count(1));
     frame(0);
     for (t, value) in [(25, 0.25), (50, 0.5), (99, 0.99), (100, 0.0)] {
         expect_value(&mut frame, &controller, t, value);
     }
     controller.reset();
     assert_eq!(controller.value(), 0.0);
-    let _ = controller.repeat_on_next_tick(RepeatOptions::default().count(2));
+    controller.repeat_on_next_tick(RepeatOptions::default().count(2));
     frame(0);
     for (t, value) in [(25, 0.25), (50, 0.5), (200, 0.0)] {
         expect_value(&mut frame, &controller, t, value);
@@ -147,7 +147,7 @@ fn finite_reverse_repeat_starts_back_from_max() {
     let mut frame = frame_driver();
     let controller = controller(100);
     assert_eq!(controller.value(), 0.0);
-    let _ = controller.repeat_on_next_tick(RepeatOptions::default().reverse(true).count(4));
+    controller.repeat_on_next_tick(RepeatOptions::default().reverse(true).count(4));
     frame(0);
     for (t, value) in [(25, 0.25), (50, 0.5), (99, 0.99), (100, 1.0)] {
         expect_value(&mut frame, &controller, t, value);

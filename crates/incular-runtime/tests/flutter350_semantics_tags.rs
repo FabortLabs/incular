@@ -717,7 +717,7 @@ fn immediate_viewport_tag_stops_at_nested_sliver_and_lazy_box_containers() {
             let group = tree.node(pane.children[0]).unwrap();
             assert!(group.label.is_none());
             let tag = Viewport::use_two_pane_semantics_tag();
-            assert_eq!(group.tags(), &[tag.clone()]);
+            assert_eq!(group.tags(), std::slice::from_ref(tag));
             assert_eq!(group.children.len(), 2);
             for (&id, label) in group.children.iter().zip(["child 1", "child 2"]) {
                 let child = tree.node(id).unwrap();

@@ -107,7 +107,7 @@ fn a_ticker_started_in_post_frame_has_zero_elapsed_at_its_first_tick() {
     add_post_frame_callback({
         let ticker = ticker.clone();
         move |_| {
-            let _ = ticker.start();
+            ticker.start();
         }
     });
     let now = Instant::now();

@@ -50,8 +50,7 @@ fn the_second_shared_position_is_rejected_before_any_raw_scrollbar_interaction()
     // metrics writer and reports the competing viewport during first layout.
     let error = runtime
         .run_frame_at(constraints(), at)
-        .err()
-        .expect("second position fails");
+        .expect_err("second position fails");
     let TreeError::DuplicateScrollAttachment {
         owner: Some(first),
         attempted,

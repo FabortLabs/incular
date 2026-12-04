@@ -195,7 +195,7 @@ fn removing_all_widget_focuses_clears_primary_focus_and_retained_host_links() {
     let element = runtime.tree().element_with_key(&focus_key.into()).unwrap();
     let node = Focus::of(runtime.tree(), element, false);
     let base = scope.scope_focus_node();
-    assert_eq!(base.descendants(), [node.clone()]);
+    assert_eq!(base.descendants(), std::slice::from_ref(&node));
     node.request_focus();
     frame(&mut runtime);
     assert!(node.has_primary_focus());

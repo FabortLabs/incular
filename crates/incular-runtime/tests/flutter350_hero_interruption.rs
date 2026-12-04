@@ -76,11 +76,11 @@ fn interrupted_push_retraces_its_original_tween_with_the_same_shuttle() {
     frame(&mut runtime, 16);
     let identity = shuttle(&runtime).0;
     let mut positions = [10.; 5];
-    for t in 1..=4 {
+    for (t, position) in positions.iter_mut().enumerate().skip(1) {
         frame(&mut runtime, 16 + t as u64 * 30);
         let progress = t as f32 / 10.;
-        positions[t] = shuttle(&runtime).1;
-        assert!((positions[t] - (10. + 100. * progress.powi(3))).abs() < 0.001);
+        *position = shuttle(&runtime).1;
+        assert!((*position - (10. + 100. * progress.powi(3))).abs() < 0.001);
     }
     assert!(navigator.pop().is_some());
     frame(&mut runtime, 136);

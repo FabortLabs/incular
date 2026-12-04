@@ -16,6 +16,8 @@ use incular_widgets::{
     SingleChildScrollView, SizedBox, Text, Widget, internal::ElementId,
 };
 
+type SelectionCase = (u64, usize, usize, &'static [(u64, usize, usize, f32)]);
+
 const SIZE: Size = Size {
     width: 800.,
     height: 600.,
@@ -593,12 +595,7 @@ fn check_keyboard_selection(axis: Axis, reverse: bool, platform: TargetPlatform)
             "{axis:?} reverse={reverse} {platform:?}, item {index}"
         );
     };
-    let (start_item, base, extent, expected_steps): (
-        u64,
-        usize,
-        usize,
-        &[(u64, usize, usize, f32)],
-    ) = match (axis, reverse) {
+    let (start_item, base, extent, expected_steps): SelectionCase = match (axis, reverse) {
         (Axis::Vertical, false) => (
             9,
             2,

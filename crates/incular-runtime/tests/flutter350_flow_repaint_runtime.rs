@@ -170,7 +170,7 @@ fn an_animation_is_ticked_as_a_flow_repaint_source_without_widget_rebuilds() {
     runtime.run_frame_at(bounds, now).unwrap();
     let before = runtime.tree().diagnostics();
     assert_eq!(paints.get(), 1);
-    let _ = animation.forward(now + Duration::from_millis(1));
+    animation.forward(now + Duration::from_millis(1));
     runtime
         .run_frame_at(bounds, now + Duration::from_millis(1))
         .unwrap();

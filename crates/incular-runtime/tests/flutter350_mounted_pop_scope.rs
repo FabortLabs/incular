@@ -11,14 +11,13 @@ const VIEW: Size = Size {
     height: 240.,
 };
 
-fn scene(
-    navigator: &Navigator,
-    inner: Option<&Navigator>,
-) -> (
+type Scene = (
     Runtime,
     Rc<RefCell<RouteOutlet>>,
     Option<Rc<RefCell<RouteOutlet>>>,
-) {
+);
+
+fn scene(navigator: &Navigator, inner: Option<&Navigator>) -> Scene {
     let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
     let scope = runtime.spawner().scope();
     let outlet = Rc::new(RefCell::new(RouteOutlet::new(navigator, &scope)));

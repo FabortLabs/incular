@@ -419,7 +419,7 @@ fn replacing_a_registration_group_rebuilds_a_mounted_dependent_with_the_new_keys
     let mut runtime = mount(ShortcutRegistrar::with_registry(registry.clone(), probe).into());
     let limits = Constraints::tight(Size::new(20., 20.));
     let both = vec![activator("a").into(), activator("b").into()];
-    assert_eq!(*snapshots.borrow(), [both.clone()]);
+    assert_eq!(*snapshots.borrow(), std::slice::from_ref(&both));
 
     token.try_replace_all([a.clone()]).unwrap();
     for _ in 0..2 {

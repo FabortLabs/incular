@@ -14,6 +14,8 @@ use incular_navigation::{
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{Center, GestureDetector, HitTestBehavior, SizedBox, Stack, Widget};
 
+type RejectionLog = Rc<RefCell<Vec<(String, Option<FlutterError>)>>>;
+
 fn button(key: &str, on_tap: impl Fn() + 'static) -> Widget {
     Widget::from(Center::new(
         GestureDetector::new(SizedBox::square(80.))
@@ -38,7 +40,7 @@ fn verify_mismatch(maybe: bool, detailed: bool) {
 
     let nav = Navigator::new();
     let pending: Rc<RefCell<Option<PendingRoute<bool>>>> = Rc::default();
-    let rejected: Rc<RefCell<Vec<(String, Option<FlutterError>)>>> = Rc::default();
+    let rejected: RejectionLog = Rc::default();
     nav.push(Route::new(
         "/",
         button("open", {

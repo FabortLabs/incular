@@ -438,7 +438,7 @@ fn legacy_from_window_uses_the_window_values_and_ignores_parent_overrides() {
     };
     let mut runtime = Runtime::new(scene(55.)).unwrap();
     frame(&mut runtime);
-    assert_eq!(reads.borrow().as_slice(), [snapshot.clone()]);
+    assert_eq!(reads.borrow().as_slice(), std::slice::from_ref(&snapshot));
 
     let root = runtime.tree().root().unwrap();
     runtime.schedule_update(root, scene(66.)).unwrap();

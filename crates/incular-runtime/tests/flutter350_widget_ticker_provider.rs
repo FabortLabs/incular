@@ -387,7 +387,7 @@ fn unmounting_a_subtree_that_owns_running_tickers_drops_its_scheduler_callbacks(
             .run_frame_at(bounds, now + Duration::from_millis(16))
             .unwrap();
         for controller in &controllers {
-            let _ = controller.repeat(now + Duration::from_millis(16), false);
+            controller.repeat(now + Duration::from_millis(16), false);
         }
         runtime
             .run_frame_at(bounds, now + Duration::from_millis(32))
@@ -486,8 +486,7 @@ fn a_mounted_single_ticker_owner_reports_its_second_controller_creation() {
                     .unwrap();
                 let second = AnimationController::new(Duration::from_secs(1))
                     .with_vsync_provider(&provider)
-                    .err()
-                    .expect("the second allocation is rejected");
+                    .expect_err("the second allocation is rejected");
                 assert!(error.set(second).is_ok());
                 first
             });

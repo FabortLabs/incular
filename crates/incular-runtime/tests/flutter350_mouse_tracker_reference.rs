@@ -930,7 +930,7 @@ fn a_retained_annotation_appears_and_disappears_under_an_unmoved_device() {
     let scene = |hidden| {
         Widget::from(
             Offstage::new(
-                Widget::from(translated_area(Offset::new(-10., -20.), &log))
+                translated_area(Offset::new(-10., -20.), &log)
                     .with_key("retained annotation scene"),
             )
             .offstage(hidden),

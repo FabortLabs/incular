@@ -38,11 +38,10 @@ impl Fixture {
                 Column::new(
                     ["My Awesome Widget", "Other Widget"]
                         .into_iter()
-                        .filter_map(|name| {
-                            matcher
-                                .matches("group", Some(name), "file:///preview.rs", "sample")
-                                .then(|| Widget::from(Text::new(name)))
-                        }),
+                        .filter(|&name| {
+                            matcher.matches("group", Some(name), "file:///preview.rs", "sample")
+                        })
+                        .map(|name| Widget::from(Text::new(name))),
                 )
                 .into()
             }

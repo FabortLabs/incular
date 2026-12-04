@@ -16,6 +16,8 @@ use incular_widgets::{
     ListView, RawAutocomplete, Row, SizedBox, Text, Widget, WidgetsApp,
 };
 
+type SharedCallback = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
 const ANIMALS: &[&str] = &[
     "aardvark",
     "bobcat",
@@ -582,7 +584,7 @@ struct KeyboardOptions {
     focus: FocusNode,
     highlighted: Highlighted,
     select: SelectOption,
-    submit: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+    submit: SharedCallback,
 }
 
 impl KeyboardOptions {

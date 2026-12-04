@@ -122,7 +122,7 @@ fn scope_widget_flags_do_not_override_an_externally_owned_scope() {
         runtime
             .tree()
             .focus_traversal_descendants(runtime.tree().root()),
-        [leaf.clone()]
+        std::slice::from_ref(&leaf)
     );
     assert!(leaf.has_primary_focus());
 }

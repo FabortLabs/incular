@@ -38,7 +38,7 @@ impl MountedOutlet {
     fn widget(&self, global: Option<&GlobalKey>) -> Widget {
         let child = self.outlet.borrow().widget();
         if let Some(key) = global {
-            Widget::from(Stack::new([child])).with_key(key.clone())
+            Widget::from(Stack::new([child])).with_key(*key)
         } else {
             child
         }
@@ -130,7 +130,7 @@ fn the_same_observer_tracks_rebuilt_and_reinserted_navigator_outlets() {
     let global = GlobalKey::new();
     let choice = SelectedOutlet {
         outlet: keyed.clone(),
-        global: Some(global.clone()),
+        global: Some(global),
         nested_under_align: false,
     };
     render(&mut runtime, Some(choice.clone()));
@@ -278,11 +278,8 @@ fn a_custom_observer_survives_remount_and_keyed_reparenting() {
     assert!(records.borrow().is_empty());
 
     let global = GlobalKey::new();
-    let tree_key = Key::from(global.clone());
-    render(
-        &mut runtime,
-        Some(mount(&keyed, Some(global.clone()), false)),
-    );
+    let tree_key = Key::from(global);
+    render(&mut runtime, Some(mount(&keyed, Some(global), false)));
     initialize(&keyed, "keyed");
     let element = runtime.tree().element_with_key(&tree_key).unwrap();
     let parent = runtime.tree().parent(element);

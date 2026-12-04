@@ -346,7 +346,10 @@ fn reattach_sends_the_same_client_and_current_value_without_showing_the_keyboard
         assert_eq!(state.composing, None);
 
         let _ = runtime.handle_platform_event(PlatformEvent::RequestExistingTextInputState);
-        assert_eq!(runtime.take_text_input_commands(), [attach.clone()]);
+        assert_eq!(
+            runtime.take_text_input_commands(),
+            std::slice::from_ref(attach)
+        );
         runtime.run_frame(constraints()).unwrap();
         assert!(runtime.take_text_input_commands().is_empty());
     }

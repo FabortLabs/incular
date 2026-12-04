@@ -843,7 +843,7 @@ fn page_view_competes_with_selection(platform: TargetPlatform, axis: incular_con
         let layout = tree.text_layout(tree.render_id(label).unwrap()).unwrap();
         let x = layout
             .line_caret_positions(0)
-            .into_iter()
+            .iter()
             .find(|stop| stop.offset == offset)
             .unwrap()
             .x;

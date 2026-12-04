@@ -1286,7 +1286,7 @@ impl RouteOutlet {
                 scoped_children.push(attachment);
             }
             let stack = Widget::from(Stack::new(scoped_children).clip_behavior(clip));
-            let stack = if let Some(slot) = navigation_prebuild_slot.clone() {
+            let stack = if let Some(slot) = navigation_prebuild_slot {
                 stack.with_navigation_prebuild_slot(slot)
             } else {
                 stack
@@ -2336,13 +2336,12 @@ impl RouteOutlet {
             if self.navigator.route_requests_focus(&route)
                 && runtime.focused_element().is_none()
                 && !self.focus.has_saved_target(id)
+                && let Some(element) = self.scope_focus_target(runtime, id)
             {
-                if let Some(element) = self.scope_focus_target(runtime, id) {
-                    // A page without a focused child still owns primary
-                    // focus at its scope. Do not take valid outside focus or
-                    // replace an explicit invalidated saved target.
-                    runtime.set_focus(Some(element));
-                }
+                // A page without a focused child still owns primary
+                // focus at its scope. Do not take valid outside focus or
+                // replace an explicit invalidated saved target.
+                runtime.set_focus(Some(element));
             }
         } else {
             self.focus.restore_if_vacant(runtime, &self.navigator, id);

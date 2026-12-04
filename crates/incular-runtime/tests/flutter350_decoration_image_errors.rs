@@ -46,7 +46,7 @@ fn synchronously_failed_decoration_delivers_the_original_error_after_materializi
     .unwrap();
     assert!(recorded.borrow().is_empty());
     frame(&mut runtime);
-    assert_eq!(&*recorded.borrow(), &[error.clone()]);
+    assert_eq!(&*recorded.borrow(), std::slice::from_ref(&error));
     frame(&mut runtime);
     assert_eq!(&*recorded.borrow(), &[error]);
 }

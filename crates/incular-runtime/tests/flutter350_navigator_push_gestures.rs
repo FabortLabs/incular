@@ -17,6 +17,8 @@ use incular_widgets::{
     Positioned, Row, SizedBox, Stack, TapRegionSurface, TextDirection, Widget,
 };
 
+type LifecycleLog = Rc<RefCell<Vec<(String, Option<String>)>>>;
+
 const VIEW: Size = Size {
     width: 800.,
     height: 600.,
@@ -28,7 +30,7 @@ struct Scene {
     outlet: Rc<RefCell<RouteOutlet>>,
     log: Rc<RefCell<Vec<&'static str>>>,
     cancelled: Rc<Cell<usize>>,
-    lifecycle: Rc<RefCell<Vec<(String, Option<String>)>>>,
+    lifecycle: LifecycleLog,
     _lifecycle_subscription: NavigatorObserver,
 }
 

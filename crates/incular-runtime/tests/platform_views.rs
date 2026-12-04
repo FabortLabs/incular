@@ -2225,7 +2225,7 @@ fn a_factory_rejection_is_terminal_without_breaking_a_registered_sibling() {
             ),
         ]
     );
-    assert_eq!(*reports.borrow(), [report.clone()]);
+    assert_eq!(*reports.borrow(), std::slice::from_ref(&report));
     assert_eq!(*created.borrow(), [accepted.id()]);
     assert_eq!(rejected.creation_error(), Some(report.error.clone()));
     assert_eq!(accepted.creation_error(), None);
@@ -2249,7 +2249,7 @@ fn a_factory_rejection_is_terminal_without_breaking_a_registered_sibling() {
     send_view_event(&mut runtime, PlatformViewHostEvent::Focused(rejected.id()));
     assert!(nodes[1].has_primary_focus());
     assert!(!nodes[0].has_focus());
-    assert_eq!(*reports.borrow(), [report.clone()]);
+    assert_eq!(*reports.borrow(), std::slice::from_ref(&report));
     assert_eq!(*created.borrow(), [accepted.id()]);
     assert!(
         rejected

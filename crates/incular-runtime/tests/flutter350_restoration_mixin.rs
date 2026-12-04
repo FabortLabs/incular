@@ -679,14 +679,14 @@ fn verify_relocation(kind: Relocation) {
         ),
     };
     let key_global = GlobalKey::new();
-    let foo = key("foo");
+    let foo_key = key("foo");
     let value = key("value");
-    source.set_json(&foo, json!(22));
+    source.set_json(&foo_key, json!(22));
     source.set_json(&value, json!(11));
     source.child(key("nested")).set_json(&value, json!(33));
     fixed.set_json(&key("local"), json!(70));
     let mut claim = handle.claim_scope(&source).unwrap();
-    let property = Restorable::from_scope(source.clone(), foo.clone(), 10);
+    let property = Restorable::from_scope(source.clone(), foo_key.clone(), 10);
     let child = property
         .bind_to_ambient_scope(observing(
             property.clone(),
@@ -773,9 +773,9 @@ fn verify_relocation(kind: Relocation) {
     assert_eq!(handle.diagnostics().save_requests, requests + 1);
     assert!(handle.claim_scope(&target).is_err());
     assert!(handle.claim_scope(&source).is_ok());
-    assert_eq!(source.get_json(&foo), None);
+    assert_eq!(source.get_json(&foo_key), None);
     assert_eq!(source.get_json(&value), None);
-    assert_eq!(target.get_json(&foo), Some(json!(22)));
+    assert_eq!(target.get_json(&foo_key), Some(json!(22)));
     assert_eq!(target.get_json(&value), Some(json!(11)));
     assert_eq!(
         target.child(key("nested")).get_json(&value),
@@ -785,8 +785,8 @@ fn verify_relocation(kind: Relocation) {
 
     assert!(property.set(23));
     assert_eq!(run_frame(&mut runtime), Size::new(23., 23.));
-    assert_eq!(source.get_json(&foo), None);
-    assert_eq!(target.get_json(&foo), Some(json!(23)));
+    assert_eq!(source.get_json(&foo_key), None);
+    assert_eq!(target.get_json(&foo_key), Some(json!(23)));
     let checkpoint = capture_checkpoint(&mut app, &handle, &store);
     let bytes: Value = serde_json::from_slice(&checkpoint).unwrap();
     let old_prefix = source

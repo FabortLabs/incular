@@ -48,8 +48,8 @@ fn capture_error(
     let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, widget).into()).unwrap();
     runtime.run_frame(bounds()).unwrap();
     runtime.tree().verify_invariants().unwrap();
-    let result = captured.borrow_mut().take().unwrap();
-    result
+
+    captured.borrow_mut().take().unwrap()
 }
 
 #[test]

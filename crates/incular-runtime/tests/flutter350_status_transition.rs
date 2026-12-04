@@ -45,7 +45,7 @@ fn builds_only_for_status_changes_and_unsubscribes_the_old_controller() {
         .element_with_key(&"status-child".into())
         .unwrap();
 
-    let _ = first.forward_on_next_tick();
+    first.forward_on_next_tick();
     assert!(trace.borrow().is_empty());
     draw(&mut runtime, base, 16);
     assert_eq!(trace.take(), [Forward]);
@@ -55,7 +55,7 @@ fn builds_only_for_status_changes_and_unsubscribes_the_old_controller() {
     }
     draw(&mut runtime, base, 1066);
     assert_eq!(trace.take(), [Completed]);
-    let _ = first.forward_on_next_tick();
+    first.forward_on_next_tick();
     draw(&mut runtime, base, 1166);
     first.stop();
     draw(&mut runtime, base, 1266);
@@ -71,13 +71,13 @@ fn builds_only_for_status_changes_and_unsubscribes_the_old_controller() {
         runtime.tree().element_with_key(&"status-child".into()),
         Some(child)
     );
-    let _ = first.reverse_on_next_tick();
+    first.reverse_on_next_tick();
     draw(&mut runtime, base, 1382);
     assert!(
         trace.borrow().is_empty(),
         "the previous controller is detached"
     );
-    let _ = second.forward_on_next_tick();
+    second.forward_on_next_tick();
     draw(&mut runtime, base, 1482);
     assert_eq!(trace.take(), [Forward]);
 
@@ -104,7 +104,7 @@ fn self_ticking_animations_do_not_rebuild_on_intermediate_values() {
     let base = Instant::now();
     draw(&mut runtime, base, 0);
     assert_eq!(trace.take(), [Dismissed]);
-    let _ = animation.forward_on_next_tick();
+    animation.forward_on_next_tick();
     draw(&mut runtime, base, 10);
     assert_eq!(trace.take(), [Forward]);
     draw(&mut runtime, base, 510);

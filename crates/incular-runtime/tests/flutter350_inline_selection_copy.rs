@@ -2474,12 +2474,11 @@ fn registering_plain_paragraphs_does_not_add_accessibility_focus_stops() {
     let mut labels = semantics
         .iter()
         .filter_map(|(_, node)| {
-            node.label.as_deref().map(|label| {
+            node.label.as_deref().inspect(|_label| {
                 assert!(!node.state.focusable);
                 assert!(!node.state.focused);
                 assert!(!node.actions.contains(&Action::Focus));
                 assert_eq!(node.state.text_direction, Some(TextDirection::Ltr));
-                label
             })
         })
         .collect::<Vec<_>>();

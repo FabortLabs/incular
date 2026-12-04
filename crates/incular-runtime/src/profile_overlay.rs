@@ -238,7 +238,7 @@ impl CustomPainter for Graph {
         canvas.rect(Rect::from_origin_size(Offset::ZERO, size), BACKGROUND);
         let available = (size.height - self.ungraphable_header).max(0.);
         let width = size.width / HISTORY as f32;
-        let denominator = self.budget_us.unwrap_or(16_666.6667);
+        let denominator = self.budget_us.unwrap_or(16_666.666_7);
         for (i, time) in self.times.iter().enumerate() {
             let height = (*time / (2. * denominator)).min(1.) as f32 * available;
             if height > 0. {
