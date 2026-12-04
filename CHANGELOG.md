@@ -7,6 +7,10 @@ a version and date when publishing.
 
 ### Added
 
+- `Application::with_explicit_views` accepts only a `View` or
+  `ViewCollection` at the application root without changing ordinary
+  single-window builders.
+
 - Widget previews discover factories inside public modules declared with a
   literal `#[path = "..."]` within their Cargo package, and refresh when those
   files change outside the usual source directories.

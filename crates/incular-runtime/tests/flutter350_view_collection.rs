@@ -84,10 +84,24 @@ fn colored_view(view: ViewId, size: Size, color: Color, mounts: Rc<Mounts>) -> V
 }
 
 #[test]
+fn explicit_view_entry_mounts_the_view_and_paints_in_the_primary_host() {
+    let id = ViewId::new(93);
+    let mounts = Rc::new(Mounts::default());
+    let view = colored_view(id, ROOT, PARENT_COLOR, mounts.clone());
+    let mut app = Application::with_explicit_views(move |_| view.clone()).unwrap();
+    let primary = app.primary_window();
+
+    assert_eq!(colors(&frame(&mut app, primary, ROOT)), [PARENT_COLOR]);
+    assert_eq!(app.active_window_ids(), [primary]);
+    assert!(app.auxiliary_window_ids(primary).is_empty());
+    assert_eq!(mounts.mounted.get(), 1);
+}
+
+#[test]
 fn empty_collection_may_mount_without_content_or_auxiliary_windows() {
     let collection = ViewCollection::new([]);
     assert!(collection.views().is_empty());
-    let mut app = Application::new(move |_| collection.clone().into()).unwrap();
+    let mut app = Application::with_explicit_views(move |_| collection.clone()).unwrap();
     let primary = app.primary_window();
     let _ = app.take_native_window_commands();
     assert!(colors(&frame(&mut app, primary, ROOT)).is_empty());

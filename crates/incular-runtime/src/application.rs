@@ -60,7 +60,7 @@ use incular_platform::{
 };
 use incular_rendering::DisplayList;
 use incular_widgets::internal::{Key, MouseCursor, PlatformMenuBinding, TreeError};
-use incular_widgets::{RouteInformation, RouteInformationProvider, Widget};
+use incular_widgets::{RouteInformation, RouteInformationProvider, View, ViewCollection, Widget};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -79,6 +79,27 @@ pub enum SemanticViewLookupError {
         view: WindowId,
         node: incular_semantics::SemanticNodeId,
     },
+}
+
+/// An application root that explicitly owns its views.
+#[derive(Clone, Debug)]
+pub enum ApplicationViewRoot {
+    /// One view, mounted in the primary host.
+    View(View),
+    /// A collection of independently owned views, which may be empty.
+    Collection(ViewCollection),
+}
+
+impl From<View> for ApplicationViewRoot {
+    fn from(view: View) -> Self {
+        Self::View(view)
+    }
+}
+
+impl From<ViewCollection> for ApplicationViewRoot {
+    fn from(collection: ViewCollection) -> Self {
+        Self::Collection(collection)
+    }
 }
 
 type WindowFocusHandler = dyn Fn(WindowFocusEvent);
@@ -239,6 +260,27 @@ impl Application {
             | WindowError::ApplicationStopped => {
                 unreachable!("default application options are valid while constructing")
             }
+        })
+    }
+
+    /// Starts an application with a retained builder for explicit views.
+    ///
+    /// Return a [`View`], a [`ViewCollection`], or an [`ApplicationViewRoot`]
+    /// when the builder switches between them. Unlike [`Self::new`], this
+    /// entry point rejects a bare rendering widget at compile time.
+    /// An empty collection keeps the primary host but paints no content.
+    ///
+    /// ```compile_fail,E0277
+    /// use incular_runtime::Application;
+    /// use incular_widgets::SizedBox;
+    /// let _ = Application::with_explicit_views(|_| SizedBox::shrink());
+    /// ```
+    pub fn with_explicit_views<R: Into<ApplicationViewRoot>>(
+        mut build: impl FnMut(&mut BuildContext) -> R + 'static,
+    ) -> Result<Self, TreeError> {
+        Self::new(move |context| match build(context).into() {
+            ApplicationViewRoot::View(view) => view.into(),
+            ApplicationViewRoot::Collection(collection) => collection.into(),
         })
     }
 

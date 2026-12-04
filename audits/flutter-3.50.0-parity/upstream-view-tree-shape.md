@@ -282,10 +282,20 @@ Incular still owns its existing primary host. This is a paired
 entry-point difference, separate from merely constructing an empty
 descriptor.
 
-:58 remains reference-only. Incular has no corresponding distinct
-entry point that requires a View and rejects an ordinary rendered
-root. All 23 selected native root and multi-window tests from the
-original entry-point batch passed.
+The unchanged :58 case verifies that `runWidget(SizedBox.shrink())`
+reports the runtime instruction to wrap the widget in a View.
+Incular's distinct `Application::with_explicit_views` rejects the same
+bare SizedBox at compile time: the compiler reports that it cannot
+convert the SizedBox to `ApplicationViewRoot`. A compiler control using
+the same crates accepts a View, an empty ViewCollection, or the explicit
+root enum; the ordinary `Application::new` still accepts the bare child.
+This is a paired entry-point difference, not the same error mechanism.
+
+The unchanged :70 and :75 controls also passed. Through the typed
+entry point, an explicit View publishes its ViewId to the retained
+child and paints in the existing primary host, while an empty
+collection paints nothing and requests no auxiliary windows.
+Thirty-one focused native tests and the compile-fail doctest passed.
 
 ### Collection traversal and render lookup
 
