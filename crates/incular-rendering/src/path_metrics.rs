@@ -1,6 +1,6 @@
 //! Lazy measurement of the source contours, not the tessellated fill.
 
-use super::Path;
+use super::{Path, PathBuilder};
 use incular_core::Offset;
 use kurbo::{CubicBez, Line, ParamCurve, ParamCurveDeriv, PathEl, Point, QuadBez, Vec2};
 
@@ -146,10 +146,64 @@ impl PathMetric {
             return None;
         }
         let distance = distance.clamp(0., self.length);
+        let (id, t) = self.curve_at_distance(distance);
+        let curve = self.curves[id];
+        let derivative = curve.derivative(f64::from(t));
+        let norm = derivative.hypot();
+        let direction = if norm > 0. && norm.is_finite() {
+            derivative / norm
+        } else {
+            Vec2::ZERO
+        };
+        Some(PathTangent {
+            position: to_offset(curve.eval(f64::from(t))),
+            vector: to_offset(direction.to_point()),
+        })
+    }
+
+    /// Returns the measured interval as an open path, preserving source
+    /// curves and including the closing line if the interval crosses it.
+    /// Reversed or non-overlapping intervals return an empty path. When
+    /// `start_with_move_to` is false, the first drawn command starts at the
+    /// returned path's implicit origin rather than the sampled point.
+    #[must_use]
+    pub fn extract_path(&self, start: f32, end: f32, start_with_move_to: bool) -> Path {
+        let mut result = Path::builder();
+        if start.is_nan() || end.is_nan() {
+            return result.build();
+        }
+        let start = start.max(0.);
+        let end = end.min(self.length);
+        if start > end {
+            return result.build();
+        }
+        let (first, from) = self.curve_at_distance(start);
+        let (last, through) = self.curve_at_distance(end);
+        let mut at = to_offset(self.curves[first].eval(f64::from(from)));
+        let mut has_start = start_with_move_to;
+        if has_start {
+            result.move_to(at);
+        }
+        for id in first..=last {
+            let a = if id == first { f64::from(from) } else { 0. };
+            let b = if id == last { f64::from(through) } else { 1. };
+            if a == b {
+                if has_start {
+                    result.line_to(at);
+                }
+                continue;
+            }
+            at = self.curves[id].append_interval(&mut result, a, b);
+            has_start = true;
+        }
+        result.build()
+    }
+
+    fn curve_at_distance(&self, distance: f32) -> (usize, f32) {
         let index = self
             .samples
             .partition_point(|sample| sample.distance < distance);
-        let end = self.samples.get(index)?;
+        let end = &self.samples[index];
         let (start_distance, start_t) = if index == 0 {
             (0., 0.)
         } else {
@@ -165,18 +219,7 @@ impl PathMetric {
         };
         let t = start_t
             + (end.t - start_t) * (distance - start_distance) / (end.distance - start_distance);
-        let curve = self.curves[end.curve];
-        let derivative = curve.derivative(f64::from(t));
-        let norm = derivative.hypot();
-        let direction = if norm > 0. && norm.is_finite() {
-            derivative / norm
-        } else {
-            Vec2::ZERO
-        };
-        Some(PathTangent {
-            position: to_offset(curve.eval(f64::from(t))),
-            vector: to_offset(direction.to_point()),
-        })
+        (end.curve, t.clamp(0., 1.))
     }
 
     fn push(&mut self, curve: MetricCurve) {
@@ -287,6 +330,50 @@ impl MetricCurve {
             }
         }
     }
+    fn append_interval(self, path: &mut PathBuilder, a: f64, b: f64) -> Offset {
+        let end = to_offset(self.eval(b));
+        match self {
+            Self::Line(_) => {
+                path.line_to(end);
+            }
+            Self::Quad(curve) => {
+                let q = curve.subsegment(a..b);
+                path.quadratic_to(to_offset(q.p1), end);
+            }
+            Self::Cubic(curve) => {
+                let c = curve.subsegment(a..b);
+                path.cubic_to(to_offset(c.p1), to_offset(c.p2), end);
+            }
+            Self::Conic(p, q, r, weight) => {
+                if a == 0. && b == 1. {
+                    path.conic_to(to_offset(q), end, weight);
+                    return end;
+                }
+                // Reparameterize in homogeneous space, where a rational
+                // quadratic is polynomial. Then normalize its endpoint
+                // weights without changing the traced subarc.
+                let w = f64::from(weight);
+                let lift = |t: f64| {
+                    let s = 1. - t;
+                    let (u, v, z) = (s * s, 2. * w * s * t, t * t);
+                    (
+                        p.to_vec2() * u + q.to_vec2() * v + r.to_vec2() * z,
+                        u + v + z,
+                    )
+                };
+                let (start, w0) = lift(a);
+                let (_, w2) = lift(b);
+                let d =
+                    (p.to_vec2() * (a - 1.) + q.to_vec2() * (w * (1. - 2. * a)) + r.to_vec2() * a)
+                        * (b - a);
+                let w1 = w0 + ((a - 1.) + w * (1. - 2. * a) + a) * (b - a);
+                let control = ((start + d) / w1).to_point();
+                path.conic_to(to_offset(control), end, (w1 / (w0 * w2).sqrt()) as f32);
+            }
+        }
+        end
+    }
+
     fn derivative(self, t: f64) -> Vec2 {
         match self {
             Self::Line(l) => l.p1 - l.p0,

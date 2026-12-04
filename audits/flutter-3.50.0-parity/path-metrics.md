@@ -21,6 +21,23 @@ Rust tests passed. No original framework registration credit changed.
 This is sampled length parity, not a claim of mathematical arc length
 or bit-identical results for arbitrary near-threshold inputs. The pinned
 [comparison algorithm][source] uses a bounded adaptive chord table.
-Subpath extraction is tracked separately.
+
 
 [source]: https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkContourMeasure.cpp
+
+## Extracting measured subpaths
+
+Two additional pinned probes and 48 focused Rust tests passed. A slice
+spanning a corner retains both parts, and a slice of a closed contour
+can include the physical closing line without adding a close verb.
+Components outside the valid interval are clamped. Reversed, NaN, and
+fully non-overlapping ranges produce an empty path. An equal range
+with a move retains its point without measurable length, while the
+same range without a move is empty. Omitting the initial move starts
+at the implicit origin, as in the reference.
+
+Quadratic and cubic segments keep their source verb when sliced.
+Rational conic segments are cut in homogeneous coordinates and their
+weights normalized, not converted to straight segments. The paired
+partial paths match the pinned control bounds, endpoints, and measured
+lengths within 0.00015 logical pixels for the sampled curves.
