@@ -366,3 +366,21 @@ canceled native controls check the callback sequence with and without
 detaching the source. The four pinned probes and 28 focused native
 checks passed. These are authored cases, not additional upstream
 registrations.
+
+## Rebuilding a target that already received a drag
+
+Four authored pinned probes change a mounted target's acceptance
+predicate and callbacks after a real pointer enters. The active drag
+stays in the same candidate or rejected list, and the rebuilt child
+still sees its payload. Continued motion, leaving and dropping use the
+new handlers. The changed predicate applies only after leaving and
+re-entering; it does not retroactively reject or approve an existing
+entry.
+
+Incular previously rebuilt those hover lists from empty state and
+still called the old target's move or leave handler. Mounted targets
+now own the hover lists and current callbacks independently of their
+descriptors. Callback arguments are collected before invoking the app
+builder. All four pinned cases and 23 focused native checks passed,
+including overlap, routing, detached targets and the neighboring
+draggable rebuild cases. There is no new original registration credit.

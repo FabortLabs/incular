@@ -890,12 +890,18 @@ impl<T: Clone + 'static> MountedDragSource<T> {
 /// Payloads a [`DragTarget`] builder sees (Flutter `_candidateAvatars` and
 /// `_rejectedAvatars`), with the revision that rebuilds the child when either
 /// list changes.
-struct DragTargetHover<T> {
+struct MountedDragTarget<T: Clone + 'static> {
     candidates: RefCell<Vec<(DragSessionId, Option<T>)>>,
     rejected: RefCell<Vec<(DragSessionId, Option<T>)>>,
     revision: Rc<Cell<u64>>,
+    callbacks: RefCell<DragTargetCallbacks<T>>,
 }
-impl<T> DragTargetHover<T> {
+
+impl<T: Clone + 'static> RetainedState for MountedDragTarget<T> {
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+}
+
+impl<T: Clone + 'static> MountedDragTarget<T> {
     fn changed(&self) {
         self.revision.set(self.revision.get().wrapping_add(1));
     }
@@ -1072,15 +1078,32 @@ impl<T: Clone + 'static> DragTarget<T> {
         self
     }
 }
-struct DragTargetBinding<T: Clone + 'static> {
-    context: DragDropContext<T>,
+#[derive(Clone)]
+struct DragTargetCallbacks<T: Clone + 'static> {
     on_will_accept: Option<DragAdmission<T>>,
     on_enter: Option<Rc<dyn Fn(T)>>,
     on_leave: Option<Rc<dyn Fn(Option<T>)>>,
     on_update: Option<Rc<dyn Fn(T, Offset)>>,
     on_drop: Option<Rc<dyn Fn(T)>>,
     on_accept_with_details: Option<Rc<dyn Fn(T, Offset)>>,
-    hover: Rc<DragTargetHover<T>>,
+}
+
+impl<T: Clone + 'static> DragTarget<T> {
+    fn live_callbacks(&self) -> DragTargetCallbacks<T> {
+        DragTargetCallbacks {
+            on_will_accept: self.on_will_accept.clone(),
+            on_enter: self.on_enter.clone(),
+            on_leave: self.on_leave.clone(),
+            on_update: self.on_update.clone(),
+            on_drop: self.on_drop.clone(),
+            on_accept_with_details: self.on_accept_with_details.clone(),
+        }
+    }
+}
+
+struct DragTargetBinding<T: Clone + 'static> {
+    context: DragDropContext<T>,
+    hover: Rc<MountedDragTarget<T>>,
 }
 impl<T: Clone + 'static> DragTargetBinding<T> {
     fn payload(&self, session: DragSessionId) -> Option<Option<T>> {
@@ -1113,7 +1136,8 @@ impl<T: Clone + 'static> RetainedDragTarget for DragTargetBinding<T> {
         let Some(payload) = self.payload(session) else {
             return false;
         };
-        let accepts = match &self.on_will_accept {
+        let admission = self.hover.callbacks.borrow().on_will_accept.clone();
+        let accepts = match admission {
             None => true,
             Some(DragAdmission::Payload(callback)) => callback(payload.clone()),
             Some(DragAdmission::Details(callback)) => payload
@@ -1125,7 +1149,8 @@ impl<T: Clone + 'static> RetainedDragTarget for DragTargetBinding<T> {
                 .candidates
                 .borrow_mut()
                 .push((session, payload.clone()));
-            if let (Some(callback), Some(payload)) = (&self.on_enter, payload) {
+            let callback = self.hover.callbacks.borrow().on_enter.clone();
+            if let (Some(callback), Some(payload)) = (callback, payload) {
                 callback(payload);
             }
         } else {
@@ -1136,7 +1161,8 @@ impl<T: Clone + 'static> RetainedDragTarget for DragTargetBinding<T> {
     }
     /// Flutter `didMove`, which reaches candidates and rejected targets alike.
     fn update(&self, session: DragSessionId, offset: Offset) {
-        let Some(callback) = &self.on_update else {
+        let callback = self.hover.callbacks.borrow().on_update.clone();
+        let Some(callback) = callback else {
             return;
         };
         if let Some(Some(payload)) = self.payload(session) {
@@ -1148,7 +1174,8 @@ impl<T: Clone + 'static> RetainedDragTarget for DragTargetBinding<T> {
         if !self.remove_hover(session) {
             return;
         }
-        let Some(callback) = &self.on_leave else {
+        let callback = self.hover.callbacks.borrow().on_leave.clone();
+        let Some(callback) = callback else {
             return;
         };
         if let Some(payload) = self.payload(session) {
@@ -1163,62 +1190,60 @@ impl<T: Clone + 'static> RetainedDragTarget for DragTargetBinding<T> {
         let Some(Some(payload)) = self.payload(session) else {
             return;
         };
-        if let Some(callback) = &self.on_drop {
+        let callback = self.hover.callbacks.borrow().on_drop.clone();
+        if let Some(callback) = callback {
             callback(payload.clone());
         }
-        if let Some(callback) = &self.on_accept_with_details {
+        let callback = self.hover.callbacks.borrow().on_accept_with_details.clone();
+        if let Some(callback) = callback {
             callback(payload, offset);
         }
     }
 }
 impl<T: Clone + 'static> From<DragTarget<T>> for Widget {
     fn from(value: DragTarget<T>) -> Self {
-        let revision = Rc::new(Cell::new(0_u64));
-        let hover = Rc::new(DragTargetHover::<T> {
-            candidates: RefCell::new(Vec::new()),
-            rejected: RefCell::new(Vec::new()),
-            revision: revision.clone(),
-        });
+        let initial_callbacks = value.live_callbacks();
+        Widget::mount_scoped_builder(
+            move |_| MountedDragTarget {
+                candidates: RefCell::new(Vec::new()),
+                rejected: RefCell::new(Vec::new()),
+                revision: Rc::new(Cell::new(0)),
+                callbacks: RefCell::new(initial_callbacks.clone()),
+            },
+            move |target, _| target.build(value.clone()),
+        )
+    }
+}
+
+impl<T: Clone + 'static> MountedDragTarget<T> {
+    fn build(self: &Rc<Self>, value: DragTarget<T>) -> Widget {
+        // Accepted and rejected avatars belong to the mount. A changed
+        // predicate applies at the next entry, not to an existing avatar.
+        self.callbacks.replace(value.live_callbacks());
         let child = match value.builder {
             None => value.child,
             Some(builder) => {
-                let hover = hover.clone();
-                Widget::stateful_builder(revision, move |_| {
-                    let candidates = hover.candidates.borrow();
-                    let rejected = hover.rejected.borrow();
-                    match &builder {
-                        DragTargetBuilder::Typed(builder) => {
-                            let candidates = candidates
-                                .iter()
-                                .filter_map(|(_, data)| data.clone())
-                                .collect();
-                            let rejected = rejected
-                                .iter()
-                                .filter_map(|(_, data)| data.clone())
-                                .collect();
-                            builder(candidates, rejected)
-                        }
-                        DragTargetBuilder::Nullable(builder) => {
-                            let candidates =
-                                candidates.iter().map(|(_, data)| data.clone()).collect();
-                            let rejected = rejected.iter().map(|(_, data)| data.clone()).collect();
-                            builder(candidates, rejected)
-                        }
+                let hover = self.clone();
+                Widget::stateful_builder(self.revision.clone(), move |_| match &builder {
+                    DragTargetBuilder::Typed(builder) => {
+                        let candidates = hover.candidates.borrow().iter()
+                            .filter_map(|(_, data)| data.clone()).collect();
+                        let rejected = hover.rejected.borrow().iter()
+                            .filter_map(|(_, data)| data.clone()).collect();
+                        builder(candidates, rejected)
+                    }
+                    DragTargetBuilder::Nullable(builder) => {
+                        let candidates = hover.candidates.borrow().iter()
+                            .map(|(_, data)| data.clone()).collect();
+                        let rejected = hover.rejected.borrow().iter()
+                            .map(|(_, data)| data.clone()).collect();
+                        builder(candidates, rejected)
                     }
                 })
             }
         };
         Widget::drag_target(
-            Rc::new(DragTargetBinding {
-                context: value.context,
-                on_will_accept: value.on_will_accept,
-                on_enter: value.on_enter,
-                on_leave: value.on_leave,
-                on_update: value.on_update,
-                on_drop: value.on_drop,
-                on_accept_with_details: value.on_accept_with_details,
-                hover,
-            }),
+            Rc::new(DragTargetBinding { context: value.context, hover: self.clone() }),
             value.hit_test_behavior,
             child,
         )
