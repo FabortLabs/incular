@@ -109,4 +109,56 @@ void main() {
     overlay.dispose();
     stack.dispose();
   });
+
+  test(
+    'dry stack baseline projects the proposed positions and selected child',
+    () {
+      const room = BoxConstraints.tightFor(width: 120, height: 100);
+      const cap = BoxConstraints.tightFor(width: 120, height: 70);
+      const baseline = TextBaseline.alphabetic;
+      RenderParagraph letter(double size) => RenderParagraph(
+        TextSpan(
+          text: 'a',
+          style: TextStyle(fontFamily: 'FlutterTest', fontSize: size),
+        ),
+        textDirection: TextDirection.ltr,
+      );
+      for (final (indexed, index, expectedRoom, expectedCap) in [
+        (false, null, 18.0, 18.0),
+        (true, 0, 55.0, 40.0),
+        (true, 1, 18.0, 18.0),
+        (true, 2, 92.0, 62.0),
+        (true, null, null, null),
+      ]) {
+        final upper = letter(16);
+        final lower = letter(16);
+        final children = [letter(20), upper, lower];
+        final stack = indexed
+            ? RenderIndexedStack(
+                alignment: Alignment.center,
+                index: index,
+                children: children,
+              )
+            : RenderStack(alignment: Alignment.center, children: children);
+        (upper.parentData! as StackParentData).top = 6;
+        (lower.parentData! as StackParentData).bottom = 4;
+        stack.layout(room);
+        final oldLower = (lower.parentData! as StackParentData).offset;
+        expect(stack.getDryBaseline(room, baseline), expectedRoom);
+        expect(stack.getDryBaseline(cap, baseline), expectedCap);
+        expect(stack.size, room.smallest);
+        expect((lower.parentData! as StackParentData).offset, oldLower);
+        stack.layout(cap);
+        expect(
+          (lower.parentData! as StackParentData).offset.dy,
+          oldLower.dy - 30,
+        );
+        stack.removeAll();
+        for (final child in children) {
+          child.dispose();
+        }
+        stack.dispose();
+      }
+    },
+  );
 }

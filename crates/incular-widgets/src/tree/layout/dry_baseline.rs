@@ -190,6 +190,28 @@ impl WidgetTree {
                     .reduce(f32::min);
                 Some((size, baseline))
             }
+            RenderKind::Stack { stack } if measure_baseline => {
+                let size = self.dry_layout_size(id, constraints)?;
+                let baseline =
+                    self.dry_stack_baseline(&node.children, *stack, size, constraints, requested_baseline)?;
+                Some((size, baseline))
+            }
+            RenderKind::IndexedStack { alignment, fit, clip_behavior, index } if measure_baseline => {
+                let size = self.dry_layout_size(id, constraints)?;
+                let active = index.and_then(|index| node.children.get(index)).map_or(
+                    &[][..],
+                    core::slice::from_ref,
+                );
+                let stack = incular_layout::Stack {
+                    alignment: *alignment,
+                    fit: *fit,
+                    clip_behavior: *clip_behavior,
+                };
+                let baseline =
+                    self.dry_stack_baseline(active, stack, size, constraints, requested_baseline)?;
+                Some((size, baseline))
+            }
+            RenderKind::Positioned { .. } => child(constraints),
             RenderKind::AspectRatio { ratio } => {
                 let size = incular_layout::aspect_ratio_size(
                     constraints,
@@ -360,5 +382,36 @@ impl WidgetTree {
             kind if super::intrinsics::forwards_intrinsic_child(kind) => child(constraints),
             _ => Some((self.dry_layout_size(id, constraints)?, None)),
         }
+    }
+
+    fn dry_stack_baseline(
+        &self,
+        children: &[RenderObjectId],
+        stack: incular_layout::Stack,
+        size: Size,
+        constraints: Constraints,
+        requested_baseline: Option<incular_text::TextBaseline>,
+    ) -> Option<Option<f32>> {
+        use incular_layout::{BaselineOffset, StackPosition, stack_child_geometry};
+
+        let normal = super::intrinsics::stack_nonpositioned_constraints(stack.fit, constraints);
+        let mut result = BaselineOffset::NO_BASELINE;
+        for &child in children {
+            let (position, bounds) = match self.dry_stack_position(child) {
+                Some(position) => (
+                    StackPosition::Positioned(position),
+                    position.positioned_child_constraints(size),
+                ),
+                None => (StackPosition::NonPositioned, normal),
+            };
+            let (child_size, baseline) = with_recursive_tree_stack(|| {
+                self.dry_size_and_selected_baseline(child, bounds, requested_baseline)
+            })?;
+            if let Some(value) = baseline {
+                let (_, offset) = stack_child_geometry(size, &stack, child_size, position);
+                result = result.min_of(BaselineOffset::new(Some(value)) + offset.y);
+            }
+        }
+        Some(result.offset())
     }
 }

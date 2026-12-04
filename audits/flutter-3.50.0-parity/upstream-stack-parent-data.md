@@ -172,3 +172,18 @@ rather than claiming a finite result. It reuses the existing
 stack-size calculation without measuring the positioned subtree.
 These authored comparisons add no original registration credit.
 Both pinned authored tests and all 24 focused native checks passed.
+
+## Dry text baselines follow projected stack placement
+
+The pinned and native tests use FlutterTest glyph metrics and an
+actual 120 × 100 stack. A dry request at 120 × 70 changes centered
+text from baseline 55 to 40, and bottom-positioned text from 92
+to 62. Top-positioned text stays at 18. A plain Stack takes the
+lowest numerical baseline (18); IndexedStack uses only the selected
+child and returns none with no selection. Dry queries preserve the
+live size and placement until actual layout.
+
+Incular now measures the same stack size first and calculates the
+positioned child's bounds and offset without changing layout state.
+Three pinned authored tests and 33 focused native checks passed.
+This does not add an upstream registration.

@@ -64,6 +64,14 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
     )
 }
 
+pub(super) fn stack_nonpositioned_constraints(fit: StackFit, bounds: Constraints) -> Constraints {
+    match fit {
+        StackFit::Loose => bounds.loosen(),
+        StackFit::Expand => Constraints::tight(bounds.biggest()),
+        StackFit::Passthrough => bounds,
+    }
+}
+
 impl WidgetTree {
     /// Whether this retained builder executes in response to layout bounds.
     /// Reactive build-only wrappers may share the arena representation but
@@ -268,7 +276,14 @@ impl WidgetTree {
     /// Tests already-mounted Stack parent data without running any builder
     /// or measuring an overlay layer. Follow only the wrappers wet layout
     /// also treats as transparent to Stack positioning.
-    pub(super) fn participates_in_stack_intrinsics(&self, mut child: RenderObjectId) -> bool {
+    pub(super) fn participates_in_stack_intrinsics(&self, child: RenderObjectId) -> bool {
+        self.dry_stack_position(child).is_none()
+    }
+
+    pub(super) fn dry_stack_position(
+        &self,
+        mut child: RenderObjectId,
+    ) -> Option<incular_layout::Positioned> {
         while self.forwards_container_parent_data(child) {
             let Some(node) = self.renders.get(child.0) else {
                 break;
@@ -278,7 +293,8 @@ impl WidgetTree {
             };
             child = next;
         }
-        !self.stack_positioning_on(child).is_some_and(|position| position.is_positioned())
+        self.stack_positioning_on(child)
+            .filter(|position| position.is_positioned())
     }
 
     fn compute_dry_intrinsic_extent(
@@ -710,11 +726,7 @@ impl WidgetTree {
         constraints: Constraints,
     ) -> Option<Size> {
         let bounded = constraints.is_width_bounded() && constraints.is_height_bounded();
-        let bounds = match stack.fit {
-            StackFit::Loose => constraints.loosen(),
-            StackFit::Expand => Constraints::tight(constraints.biggest()),
-            StackFit::Passthrough => constraints,
-        };
+        let bounds = stack_nonpositioned_constraints(stack.fit, constraints);
         let mut intrinsic = Size::ZERO;
         let mut has_non_positioned = false;
         for &child in children {

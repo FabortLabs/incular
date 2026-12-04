@@ -236,3 +236,56 @@ fn dry_empty_and_positioned_only_stacks_follow_the_incoming_bounds() {
     assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(80., 60.)));
     assert_eq!(tree.dry_layout_size(id, unbounded), None);
 }
+
+#[test]
+fn dry_stack_baseline_uses_proposed_offsets_and_the_indexed_selection() {
+    use incular_config::Alignment;
+    use incular_text::{TextEngine, TextStyle};
+    use incular_widgets::{IndexedStack, Text};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let data = std::fs::read(font).unwrap();
+    let family = "Pinned Flutter Stack Baseline";
+    let text = |font_size| {
+        Text::new("a")
+            .text_direction(TextDirection::Ltr)
+            .style(TextStyle::new().font_family(family).font_size(font_size))
+    };
+    for (index, actual, dry) in [
+        (None, Some(18.), Some(18.)),
+        (Some(Some(0)), Some(55.), Some(40.)),
+        (Some(Some(1)), Some(18.), Some(18.)),
+        (Some(Some(2)), Some(92.), Some(62.)),
+        (Some(None), None, None),
+    ] {
+        let mut engine = TextEngine::with_system_fonts(false);
+        assert!(engine.register_font_bytes_as(family, data.clone()));
+        let children = [
+            Widget::from(text(20.)),
+            Positioned::new(text(16.)).top(6.).into(),
+            Positioned::new(text(16.)).bottom(4.).into(),
+        ];
+        let widget = match index {
+            None => Widget::from(stack(children).alignment(Alignment::CENTER)),
+            Some(index) => IndexedStack::new(children)
+                .text_direction(TextDirection::Ltr)
+                .alignment(Alignment::CENTER)
+                .index(index)
+                .into(),
+        };
+        let mut tree = WidgetTree::with_text_engine(engine);
+        let root = tree.mount(widget).unwrap();
+        let render = tree.render_id(root).unwrap();
+        let room = Constraints::tight(Size::new(120., 100.));
+        let cap = Constraints::tight(Size::new(120., 70.));
+        tree.layout(room).unwrap();
+        assert_eq!(tree.baseline(render), actual);
+        assert_eq!(tree.dry_alphabetic_baseline(render, cap), dry);
+        assert_eq!(tree.baseline(render), actual);
+        assert_eq!(tree.element_layout_size(root), Some(room.smallest()));
+        tree.layout(cap).unwrap();
+        assert_eq!(tree.baseline(render), dry);
+    }
+}
