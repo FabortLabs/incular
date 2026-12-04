@@ -672,6 +672,195 @@ impl PathBuilder {
         self.conic_to(relative_point(origin, control), relative_point(origin, end), weight)
     }
 
+    /// Traces an oval arc from `start_angle` through `sweep_angle` in radians.
+    /// Positive angles are clockwise from the right edge. A nonempty path
+    /// connects to the arc unless `force_move_to` starts a separate contour.
+    pub fn arc_to(
+        &mut self,
+        oval: Rect,
+        start_angle: f32,
+        sweep_angle: f32,
+        force_move_to: bool,
+    ) -> &mut Self {
+        let (start, sweep) = (oval_arc_degrees(start_angle), oval_arc_degrees(sweep_angle));
+        if !start.is_finite() || !sweep.is_finite() || !valid_oval_arc(oval) {
+            return self;
+        }
+        let start = start % 360.;
+        let separate = force_move_to || self.path.elements().is_empty();
+        let width = oval.size.width;
+        let height = oval.size.height;
+        let center = Offset::new(
+            (oval.origin.x + (oval.origin.x + width)) * 0.5,
+            (oval.origin.y + (oval.origin.y + height)) * 0.5,
+        );
+        if (start == 0. && sweep == 0.) || (width == 0. && height == 0.) {
+            let end = Offset::new(oval.origin.x + width, center.y);
+            return if separate {
+                self.move_to(end)
+            } else {
+                self.line_to(end)
+            };
+        }
+
+        // The reference determines the arc by directional endpoint vectors,
+        // not by reducing the sweep modulo a turn. In particular, opposite
+        // rounding at a noncardinal full turn can select a tiny or long arc.
+        let end_radians = (start + sweep) * (std::f32::consts::PI / 180.);
+        let start = oval_arc_unit(start * (std::f32::consts::PI / 180.));
+        let mut end = oval_arc_unit(end_radians);
+        if start == end && sweep.abs() > 359. && sweep.abs() < 360. {
+            let mut end_radians = end_radians;
+            while start == end {
+                end_radians -= (1. / 512_f32).copysign(sweep);
+                end = oval_arc_unit(end_radians);
+            }
+        }
+        let (rx, ry) = (width * 0.5, height * 0.5);
+        if start == end {
+            let (sin, cos) = end_radians.sin_cos();
+            return self.join_oval_arc(
+                Offset::new(center.x + rx * cos, center.y + ry * sin),
+                separate,
+            );
+        }
+
+        let direction = if sweep > 0. { 1. } else { -1. };
+        let x = start.0 * end.0 + start.1 * end.1;
+        let y = (start.0 * end.1 - start.1 * end.0) * direction;
+        if y >= 0. && y <= OVAL_ARC_NEAR && x > 0. {
+            return self.join_oval_arc(
+                Offset::new(center.x + rx * end.0, center.y + ry * end.1),
+                separate,
+            );
+        }
+
+        // Trace the complete quarter turns first in the arc's own frame.
+        // Each control lies at the intersection of its endpoints' tangents.
+        let quarter_count = if y == 0. {
+            2
+        } else if y > 0. {
+            usize::from(x <= 0.)
+        } else if x < 0. {
+            2
+        } else {
+            3
+        };
+        let map = |(x, y): (f32, f32)| {
+            let y = y * direction;
+            Offset::new(
+                (rx * start.0 * x + rx * -start.1 * y) + center.x,
+                (ry * start.1 * x + ry * start.0 * y) + center.y,
+            )
+        };
+        let last = OVAL_ARC_CARDINALS[quarter_count];
+        let dot = last.0 * x + last.1 * y;
+        let tail = if dot < 1. {
+            let weight = ((1. + dot) * 0.5).sqrt();
+            let (u, v) = (last.0 + x, last.1 + y);
+            let scale = (1. / f64::from(weight)) / f64::from(u).hypot(f64::from(v));
+            let control = ((f64::from(u) * scale) as f32, (f64::from(v) * scale) as f32);
+            (control != last).then_some((control, weight))
+        } else {
+            None
+        };
+        if quarter_count == 0 && tail.is_none() {
+            return self.join_oval_arc(
+                Offset::new(center.x + rx * end.0, center.y + ry * end.1),
+                separate,
+            );
+        }
+        self.join_oval_arc(map(OVAL_ARC_CARDINALS[0]), separate);
+        for index in 0..quarter_count {
+            let (a, b) = (OVAL_ARC_CARDINALS[index], OVAL_ARC_CARDINALS[index + 1]);
+            self.conic_to(
+                map((a.0 + b.0, a.1 + b.1)),
+                map(b),
+                std::f32::consts::FRAC_1_SQRT_2,
+            );
+        }
+        if let Some((control, weight)) = tail {
+            self.conic_to(map(control), map((x, y)), weight);
+        }
+        self
+    }
+
+    /// Adds a separate oval arc. A full-turn sweep from near a cardinal
+    /// position adds a single closed oval. A zero sweep adds nothing.
+    pub fn add_arc(&mut self, oval: Rect, start_angle: f32, sweep_angle: f32) -> &mut Self {
+        let (start, sweep) = (oval_arc_degrees(start_angle), oval_arc_degrees(sweep_angle));
+        if !start.is_finite()
+            || !sweep.is_finite()
+            || !valid_oval_arc(oval)
+            || oval.size.width == 0.
+            || oval.size.height == 0.
+            || sweep == 0.
+        {
+            return self;
+        }
+        let quarter = start / 90.;
+        let nearest = quarter.round();
+        if sweep.abs() < 360. || (quarter - nearest).abs() > OVAL_ARC_NEAR {
+            return self.arc_to(oval, start_angle, sweep_angle, true);
+        }
+
+        let left = oval.origin.x;
+        let right = left + oval.size.width;
+        let top = oval.origin.y;
+        let bottom = top + oval.size.height;
+        let (x, y) = ((left + right) * 0.5, (top + bottom) * 0.5);
+        let ends = [
+            Offset::new(right, y),
+            Offset::new(x, bottom),
+            Offset::new(left, y),
+            Offset::new(x, top),
+        ];
+        let controls = [
+            Offset::new(right, bottom),
+            Offset::new(left, bottom),
+            Offset::new(left, top),
+            Offset::new(right, top),
+        ];
+        let mut index = nearest.rem_euclid(4.) as usize;
+        self.move_to(ends[index]);
+        for _ in 0..4 {
+            let (control, next) = if sweep > 0. {
+                (index, (index + 1) % 4)
+            } else {
+                let next = (index + 3) % 4;
+                (next, next)
+            };
+            self.conic_to(
+                controls[control],
+                ends[next],
+                std::f32::consts::FRAC_1_SQRT_2,
+            );
+            index = next;
+        }
+        self.close()
+    }
+
+    fn join_oval_arc(&mut self, at: Offset, separate: bool) -> &mut Self {
+        if separate {
+            return self.move_to(at);
+        }
+        // Compare the last stored point, which stays at the preceding
+        // segment's end after close. Drawing still starts at the close origin.
+        let last = self
+            .path
+            .elements()
+            .iter()
+            .rev()
+            .find_map(PathEl::end_point)
+            .unwrap_or(Point::ORIGIN);
+        if (last.x as f32 - at.x).abs() > OVAL_ARC_NEAR
+            || (last.y as f32 - at.y).abs() > OVAL_ARC_NEAR
+        {
+            self.line_to(at);
+        }
+        self
+    }
+
     /// Adds a closed rounded rectangle, its arcs as cubics within 0.01
     /// logical pixels.
     pub fn rounded_rect(&mut self, rect: Rect, radii: CornerRadii) -> &mut Self {
@@ -804,6 +993,34 @@ impl PathBuilder {
     pub fn build(self) -> Path {
         Path::from_bez_path(self.path).with_conic_spans(self.conics)
     }
+}
+
+const OVAL_ARC_NEAR: f32 = 1. / 4096.;
+const OVAL_ARC_CARDINALS: [(f32, f32); 4] = [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)];
+
+fn oval_arc_degrees(radians: f32) -> f32 {
+    radians * 180. / std::f32::consts::PI
+}
+
+fn valid_oval_arc(oval: Rect) -> bool {
+    oval.origin.x.is_finite()
+        && oval.origin.y.is_finite()
+        && oval.size.width.is_finite()
+        && oval.size.height.is_finite()
+        && oval.size.width >= 0.
+        && oval.size.height >= 0.
+}
+
+fn oval_arc_unit(radians: f32) -> (f32, f32) {
+    let (sin, cos) = radians.sin_cos();
+    let snap = |value: f32| {
+        if value.abs() <= 1. / 65536. {
+            0.
+        } else {
+            value
+        }
+    };
+    (snap(cos), snap(sin))
 }
 
 fn point(offset: Offset) -> Point {
