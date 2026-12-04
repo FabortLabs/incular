@@ -1340,13 +1340,18 @@ impl WidgetTree {
 
     #[cfg(debug_assertions)]
     pub(super) fn register_layer_debug_creator(&mut self, id: ElementId, widget: &Widget) {
+        let creator = incular_rendering::LayerDebugCreator {
+            tree_id: self.tree_id(),
+            element: id.0,
+            widget_type: widget.debug_type_name(),
+        };
         if let Some(layer) = self.render_compositing_layer(id) {
-            let creator = incular_rendering::LayerDebugCreator {
-                tree_id: self.tree_id(),
-                element: id.0,
-                widget_type: widget.debug_type_name(),
-            };
             self.compositor.set_debug_creator(layer, creator);
+        }
+        if let Some(render) = self.render_id(id).and_then(|id| self.renders.get(id.0)) {
+            render.object.layers.visit_image_filter_layer_ids(|layer| {
+                self.compositor.set_debug_creator(layer, creator);
+            });
         }
     }
 
@@ -1870,6 +1875,10 @@ impl WidgetTree {
             };
             let content_transform = self.content_transform(render);
             layers.update_from_kind(&mut self.compositor, &new_kind, size, content_transform);
+            #[cfg(debug_assertions)]
+            if matches!(new_kind, RenderKind::ImageFilterChain { .. }) {
+                self.register_layer_debug_creator(id, widget);
+            }
             if let Some(alpha) = super::painting::effective_opacity(&new_kind) {
                 self.update_render_opacity(render, alpha);
             }

@@ -17,6 +17,8 @@ use crate::painting_effects::RasterPaintSources;
 use crate::tree::{RenderKind, WidgetKind};
 
 mod grid_stretch;
+mod image_chain;
+use image_chain::ImageFilterLayers;
 pub(crate) use grid_stretch::GridStretchPaint;
 use grid_stretch::{ScrollStretchLayers, attach_without_displacing};
 
@@ -80,13 +82,13 @@ enum AttachmentSpec {
     Clip,
     Opacity,
     Blur,
-    Morphology,
     ViewportStretch,
     DropShadow,
     BannerShadow { style: crate::BlurStyle, blurred: bool },
     Paragraph { shadow: bool },
     Editable,
     ColorFilter,
+    ImageFilterChain,
     Blend,
     RasterEffects(u8),
     ShaderMask,
@@ -152,7 +154,6 @@ impl LayerSpec {
             } => AttachmentSpec::Transform,
             WidgetKind::Opacity { .. } => AttachmentSpec::Opacity,
             WidgetKind::Blur { enabled: true, .. } => AttachmentSpec::Blur,
-            WidgetKind::Morphology { enabled: true, .. } => AttachmentSpec::Morphology,
             WidgetKind::ViewportStretch { .. } => AttachmentSpec::ViewportStretch,
             WidgetKind::DropShadow { .. } => AttachmentSpec::DropShadow,
             WidgetKind::Banner { shadow, .. } if shadow.color.alpha != 0 => {
@@ -166,7 +167,8 @@ impl LayerSpec {
                 shadow: crate::utilities::layered_text_shadow(&style.shadows).is_some(),
             },
             WidgetKind::TextField(_) => AttachmentSpec::Editable,
-            WidgetKind::ColorFiltered { enabled: true, .. } => AttachmentSpec::ColorFilter,
+            WidgetKind::ColorFiltered { .. } => AttachmentSpec::ColorFilter,
+            WidgetKind::ImageFilterChain { .. } => AttachmentSpec::ImageFilterChain,
             WidgetKind::Blend { .. } => AttachmentSpec::Blend,
             WidgetKind::Image {
                 image: Some(_),
@@ -473,9 +475,6 @@ pub(crate) enum LayerAttachment {
     Blur {
         layer: LayerId,
     },
-    Morphology {
-        layer: LayerId,
-    },
     ViewportStretch {
         layer: LayerId,
     },
@@ -500,6 +499,7 @@ pub(crate) enum LayerAttachment {
         layer: LayerId,
     },
     RasterEffects(Rc<RasterEffectLayers>),
+    ImageFilterChain(Rc<RefCell<ImageFilterLayers>>),
     ShaderMask {
         layer: LayerId,
     },
@@ -523,11 +523,11 @@ impl LayerAttachment {
             Self::Direct | Self::Paragraph { .. } | Self::Editable { .. } => None,
             Self::BannerShadow(layers) => Some(layers.transform),
             Self::RasterEffects(layers) => layers.blend.or(layers.opacity).or(layers.filter),
+            Self::ImageFilterChain(layers) => layers.borrow().outer(),
             Self::Opacity { layer } => *layer,
             Self::Transform { layer }
             | Self::Projection { layer }
             | Self::Blur { layer }
-            | Self::Morphology { layer }
             | Self::ViewportStretch { layer }
             | Self::DropShadow { layer }
             | Self::ColorFilter { layer }
@@ -747,15 +747,6 @@ impl RenderLayers {
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::ViewportStretch { layer }
             }
-            WidgetKind::Morphology {
-                filter,
-                enabled: true,
-                ..
-            } => {
-                let layer = compositor.create_morphology(*filter);
-                compositor.set_children(root, vec![layer]);
-                LayerAttachment::Morphology { layer }
-            }
             WidgetKind::DropShadow {
                 offset,
                 sigma_x,
@@ -797,7 +788,14 @@ impl RenderLayers {
                     inline: None,
                 }
             }
-            WidgetKind::ColorFiltered { filter, source_bounded, enabled: true, .. } => {
+            WidgetKind::ImageFilterChain { stages, enabled, .. } => {
+                let mut layers = ImageFilterLayers::default();
+                if *enabled {
+                    layers.reconcile(compositor, root, stages);
+                }
+                LayerAttachment::ImageFilterChain(Rc::new(RefCell::new(layers)))
+            }
+            WidgetKind::ColorFiltered { filter, source_bounded, .. } => {
                 let layer = compositor.create_color_filter_with_bounds(**filter, *source_bounded);
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::ColorFilter { layer }
@@ -931,7 +929,6 @@ impl RenderLayers {
             LayerAttachment::Clip { .. } => AttachmentSpec::Clip,
             LayerAttachment::Opacity { .. } => AttachmentSpec::Opacity,
             LayerAttachment::Blur { .. } => AttachmentSpec::Blur,
-            LayerAttachment::Morphology { .. } => AttachmentSpec::Morphology,
             LayerAttachment::ViewportStretch { .. } => AttachmentSpec::ViewportStretch,
             LayerAttachment::DropShadow { .. } => AttachmentSpec::DropShadow,
             LayerAttachment::BannerShadow(ref layers) => AttachmentSpec::BannerShadow {
@@ -943,6 +940,7 @@ impl RenderLayers {
             },
             LayerAttachment::Editable { .. } => AttachmentSpec::Editable,
             LayerAttachment::ColorFilter { .. } => AttachmentSpec::ColorFilter,
+            LayerAttachment::ImageFilterChain(_) => AttachmentSpec::ImageFilterChain,
             LayerAttachment::Blend { .. } => AttachmentSpec::Blend,
             LayerAttachment::RasterEffects(ref layers) => {
                 AttachmentSpec::RasterEffects(layers.flags())
@@ -1014,7 +1012,7 @@ impl RenderLayers {
             ];
         }
         let (attachment_a, attachment_b) = match self.attachment {
-            LayerAttachment::Direct => (None, None),
+            LayerAttachment::Direct | LayerAttachment::ImageFilterChain(_) => (None, None),
             LayerAttachment::Clip { clip, content, .. } => (Some(clip), Some(content)),
             ref attachment => (attachment.primary_layer(), None),
         };
@@ -1028,6 +1026,12 @@ impl RenderLayers {
             None,
             None,
         ]
+    }
+
+    pub(crate) fn visit_image_filter_layer_ids(&self, mut visit: impl FnMut(LayerId)) {
+        if let LayerAttachment::ImageFilterChain(layers) = &self.attachment {
+            layers.borrow().ids().for_each(&mut visit);
+        }
     }
 
     /// Rebuilds only this render node's owned layer structure when the
@@ -1157,6 +1161,11 @@ impl RenderLayers {
                     compositor.remove(stage);
                 }
             }
+            LayerAttachment::ImageFilterChain(layers) => {
+                for layer in layers.borrow().ids() {
+                    compositor.remove(layer);
+                }
+            }
             LayerAttachment::Opacity { layer: None } => {}
             attachment => {
                 compositor.remove(attachment.primary_layer().expect("attachment layer"));
@@ -1237,7 +1246,7 @@ impl RenderLayers {
     }
     pub(crate) fn blur(&self) -> Option<LayerId> {
         match self.attachment {
-            LayerAttachment::Blur { layer } | LayerAttachment::Morphology { layer } => Some(layer),
+            LayerAttachment::Blur { layer } => Some(layer),
             _ => None,
         }
     }
@@ -1488,6 +1497,16 @@ impl RenderLayers {
         }
         match (&self.attachment, kind) {
             (
+                LayerAttachment::ImageFilterChain(layers),
+                RenderKind::ImageFilterChain { stages, enabled },
+            ) => {
+                layers.borrow_mut().reconcile(
+                    compositor,
+                    self.root,
+                    if *enabled { stages.as_ref() } else { &[] },
+                );
+            }
+            (
                 LayerAttachment::Blur { layer },
                 RenderKind::Blur {
                     sigma_x,
@@ -1508,9 +1527,6 @@ impl RenderLayers {
                 RenderKind::ViewportStretch { axis, strength },
             ) => {
                 compositor.update_viewport_stretch(*layer, *axis, *strength, size);
-            }
-            (LayerAttachment::Morphology { layer }, RenderKind::Morphology { filter }) => {
-                compositor.update_morphology(*layer, *filter);
             }
             (
                 LayerAttachment::DropShadow { layer },
@@ -1863,6 +1879,9 @@ impl RenderLayers {
             LayerAttachment::Clip { content, .. }
             | LayerAttachment::Transform { layer: content } => {
                 compositor.set_children(content, child_layers);
+            }
+            LayerAttachment::ImageFilterChain(ref layers) => {
+                layers.borrow().attach(compositor, self.root, child_layers);
             }
             LayerAttachment::RasterEffects(ref layers) => {
                 debug_assert!(child_layers.is_empty(), "retained image is a leaf");

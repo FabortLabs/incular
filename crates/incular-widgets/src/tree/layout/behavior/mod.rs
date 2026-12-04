@@ -92,9 +92,9 @@ impl LayoutFamily {
             | RenderKind::FittedBox { .. }
             | RenderKind::Opacity { .. }
             | RenderKind::Blur { .. }
-            | RenderKind::Morphology { .. }
             | RenderKind::ViewportStretch { .. }
             | RenderKind::DropShadow { .. }
+            | RenderKind::ImageFilterChain { .. }
             | RenderKind::ColorFiltered { .. }
             | RenderKind::Blend { .. }
             | RenderKind::ShaderMask { .. }

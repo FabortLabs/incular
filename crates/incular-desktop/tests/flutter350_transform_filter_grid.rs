@@ -125,16 +125,32 @@ fn matrix_color_and_composed_filters_replay_exact_pixels_when_toggled() {
         }
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
     };
-    check_filter_toggle_pixels(&mut renderer, shift.clone(), true, false);
-    check_filter_toggle_pixels(&mut renderer, tint.clone(), false, true);
-    check_filter_toggle_pixels(&mut renderer, ImageFilter::compose(shift, tint), true, true);
+    let composed = ImageFilter::compose(shift.clone(), tint.clone());
+    for (filter, translates, colors) in [
+        (shift.clone(), true, false),
+        (tint.clone(), false, true),
+        (composed.clone(), true, true),
+    ] {
+        check_filter_updates(
+            &mut renderer,
+            [true, false, true, false].map(|enabled| (filter.clone(), enabled, translates, colors)),
+        );
+    }
+    check_filter_updates(
+        &mut renderer,
+        [
+            (shift.clone(), true, true, false),
+            (tint, true, false, true),
+            (composed.clone(), true, true, true),
+            (composed, false, false, false),
+            (shift, true, true, false),
+        ],
+    );
 }
 
-fn check_filter_toggle_pixels(
+fn check_filter_updates<const N: usize>(
     renderer: &mut WgpuRenderer,
-    filter: incular_rendering::ImageFilter,
-    translates: bool,
-    colors: bool,
+    frames: [(incular_rendering::ImageFilter, bool, bool, bool); N],
 ) {
     use incular_config::Alignment;
     use incular_widgets::{Align, ImageFiltered};
@@ -144,19 +160,19 @@ fn check_filter_toggle_pixels(
         height: 40.,
     };
     let blue = Color::rgba(0, 0, 255, 255);
-    let scene = |enabled| -> Widget {
+    let scene = |filter, enabled| -> Widget {
         RepaintBoundary::new(Align::new(
             Alignment::TOP_LEFT,
-            ImageFiltered::new(filter.clone(), Widget::box_(Size::new(12., 10.), blue))
+            ImageFiltered::new(filter, Widget::box_(Size::new(12., 10.), blue))
                 .unwrap()
                 .enabled(enabled),
         ))
         .into()
     };
     let mut tree = WidgetTree::new();
-    let root = tree.mount(scene(true)).unwrap();
-    for enabled in [true, false, true, false] {
-        tree.update(root, scene(enabled)).unwrap();
+    let root = tree.mount(scene(frames[0].0.clone(), frames[0].1)).unwrap();
+    for (filter, enabled, translates, colors) in frames {
+        tree.update(root, scene(filter, enabled)).unwrap();
         tree.layout(Constraints::tight(VIEW)).unwrap();
         let _ = tree.paint();
         let scene = tree.record_repaint_boundary_for_image(root, 1.).unwrap();

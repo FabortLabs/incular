@@ -4,7 +4,7 @@ use incular_config::Alignment;
 use incular_core::Color;
 use incular_image::{AnyImageProvider, ImageHandle, ImageInfo, ImageProvider};
 use incular_rendering::{
-    BlendMode, ColorFilter, FilterQuality, ImageFilter, Morphology, MorphologyOp,
+    BlendMode, ColorFilter, FilterQuality, ImageFilter,
     UnsupportedImageFilter,
 };
 use typed_builder::TypedBuilder;
@@ -519,81 +519,11 @@ impl ImageFiltered {
 impl From<ImageFiltered> for Widget {
     fn from(value: ImageFiltered) -> Self {
         if let Some(filter) = value.filter {
-            let stages = filter.stages();
-            return stages
-                .into_iter()
-                .fold(value.child, |child, stage| match stage {
-                    ImageFilter::Blur(blur) => Widget::blur_stage_with_profile(
-                        [blur.sigma_x, blur.sigma_y],
-                        None,
-                        incular_rendering::BlurProfile::CoverageMask,
-                        incular_rendering::TileMode::Decal,
-                        None,
-                        value.enabled,
-                        child,
-                    ),
-                    ImageFilter::SampledBlur(sampled) => {
-                        // An unbounded explicit decal uses the same kernel as
-                        // the default subtree blur. Leave tiled/bounded paths
-                        // on their existing sampling and normalization.
-                        let profile = if sampled.tile_mode == incular_rendering::TileMode::Decal
-                            && sampled.bounds.is_none()
-                        {
-                            incular_rendering::BlurProfile::CoverageMask
-                        } else {
-                            incular_rendering::BlurProfile::Gaussian
-                        };
-                        Widget::blur_stage_with_profile(
-                            [sampled.blur.sigma_x, sampled.blur.sigma_y],
-                            None,
-                            profile,
-                            sampled.tile_mode,
-                            sampled.bounds,
-                            value.enabled,
-                            child,
-                        )
-                    }
-                    ref stage @ (ImageFilter::Dilate { radius_x, radius_y }
-                    | ImageFilter::Erode { radius_x, radius_y }) => {
-                        let op = if matches!(stage, ImageFilter::Dilate { .. }) {
-                            MorphologyOp::Dilate
-                        } else {
-                            MorphologyOp::Erode
-                        };
-                        Widget::from_kind(crate::tree::WidgetKind::Morphology {
-                            filter: Morphology::new(op, radius_x, radius_y),
-                            enabled: value.enabled,
-                            child,
-                        })
-                    }
-                    ImageFilter::Color(filter) => {
-                        Widget::image_color_filter_stage(filter, value.enabled, child)
-                    }
-                    matrix @ (ImageFilter::Matrix(_) | ImageFilter::SampledMatrix { .. }) => {
-                        let (transform, quality) = matrix.matrix_parts().expect("matrix filter");
-                        Widget::from_kind(crate::tree::WidgetKind::Transform {
-                            // An identity pass-through keeps the same mounted
-                            // child when the matrix effect is disabled.
-                            transform: if value.enabled {
-                                transform
-                            } else {
-                                incular_core::Transform::IDENTITY
-                            },
-                            source_matrix: None,
-                            origin: Some(incular_core::Offset::ZERO),
-                            alignment: None,
-                            fraction: None,
-                            transform_hit_tests: false,
-                            slot: None,
-                            // A matrix samples an isolated child image,
-                            // not the individual transformed draws.
-                            filter_quality: value.enabled.then_some(quality),
-                            child: Some(child),
-                        })
-                    }
-                    // `stages()` already flattened compositions.
-                    ImageFilter::Compose { .. } => child,
-                });
+            return Widget::from_kind(crate::tree::WidgetKind::ImageFilterChain {
+                stages: filter.stages().into(),
+                enabled: value.enabled,
+                child: value.child,
+            });
         }
         let sigma = value
             .controller

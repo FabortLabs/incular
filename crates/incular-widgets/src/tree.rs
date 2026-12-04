@@ -1241,9 +1241,6 @@ pub enum RenderKind {
         sample_bounds: Option<Rect>,
         controller: Option<BlurController>,
     },
-    Morphology {
-        filter: incular_rendering::Morphology,
-    },
     ViewportStretch {
         axis: Axis,
         strength: f32,
@@ -1255,6 +1252,10 @@ pub enum RenderKind {
         color: Color,
         shadow_only: bool,
         controller: Option<DropShadowController>,
+    },
+    ImageFilterChain {
+        stages: Arc<[incular_rendering::ImageFilter]>,
+        enabled: bool,
     },
     ColorFiltered {
         filter: Box<ColorFilter>,
@@ -2594,7 +2595,6 @@ impl TrackedElements {
                         | RenderKind::FittedBox { .. }
                         | RenderKind::Opacity { .. }
                         | RenderKind::Blur { .. }
-                        | RenderKind::Morphology { .. }
                         | RenderKind::DropShadow { .. }
                         | RenderKind::ColorFiltered { .. }
                         | RenderKind::Blend { .. }

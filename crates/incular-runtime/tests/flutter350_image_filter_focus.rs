@@ -29,23 +29,48 @@ fn toggling_color_and_composed_image_filters_keeps_the_editor_client_and_selecti
     );
 }
 
+#[test]
+fn changing_filter_families_and_composition_keeps_the_same_editor_client() {
+    let shift = Transform::translation(Offset::new(24., 0.));
+    let matrix = ImageFilter::matrix(shift);
+    let color = ImageFilter::color(
+        ColorFilter::mode(Color::rgba(255, 0, 0, 255), BlendMode::SrcIn).unwrap(),
+    );
+    let combined = ImageFilter::compose(matrix.clone(), color.clone());
+    check_focus_updates([
+        (matrix.clone(), Some(shift), false, true),
+        (color.clone(), None, true, true),
+        (combined, Some(shift), true, true),
+        (color, None, true, false),
+        (matrix, Some(shift), false, true),
+    ]);
+}
+
+type FilterUpdate = (ImageFilter, Option<Transform>, bool, bool);
+
 fn check_focus(filter: ImageFilter, matrix: Option<Transform>, color: bool) {
+    check_focus_updates(
+        [true, false, true, false].map(|enabled| (filter.clone(), matrix, color, enabled)),
+    );
+}
+
+fn check_focus_updates<const N: usize>(updates: [FilterUpdate; N]) {
+    let mut updates = updates.into_iter();
+    let (initial, matrix, color, enabled) = updates.next().unwrap();
     let controller = TextEditingController::with_text("draft");
     let focus = FocusNode::new();
     let bounds = Constraints::tight(Size::new(180., 40.));
-    let scene = |enabled| {
+    let scene = |filter, enabled| {
         let child = EditableText::new(controller.clone())
             .text_direction(TextDirection::Ltr)
             .focus_node(focus.clone());
         Align::new(
             Alignment::TOP_LEFT,
-            ImageFiltered::new(filter.clone(), child)
-                .unwrap()
-                .enabled(enabled),
+            ImageFiltered::new(filter, child).unwrap().enabled(enabled),
         )
         .into()
     };
-    let mut runtime = Runtime::new(scene(true)).unwrap();
+    let mut runtime = Runtime::new(scene(initial, enabled)).unwrap();
     runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
     let (first, _) = runtime.run_frame(bounds).unwrap();
     check_stages(first.commands(), matrix, color);
@@ -61,6 +86,8 @@ fn check_focus(filter: ImageFilter, matrix: Option<Transform>, color: bool) {
         .focused_element()
         .expect("first tap focuses real editor");
     let render = runtime.tree().render_id(field).unwrap();
+    let filter_owner = runtime.tree().parent(field).unwrap();
+    let owner_render = runtime.tree().render_id(filter_owner).unwrap();
     let geometry = runtime.tree().element_layout_size(field).unwrap();
     let client = runtime.flutter_text_input_configuration().unwrap().0;
     let range = TextSelection::new(1, 3);
@@ -68,11 +95,15 @@ fn check_focus(filter: ImageFilter, matrix: Option<Transform>, color: bool) {
     runtime.run_frame(bounds).unwrap();
     let _ = runtime.take_text_input_commands();
 
-    for enabled in [false, true, false] {
-        runtime.schedule_update(root, scene(enabled)).unwrap();
+    for (filter, matrix, color, enabled) in updates {
+        runtime
+            .schedule_update(root, scene(filter, enabled))
+            .unwrap();
         let (display, _) = runtime.run_frame(bounds).unwrap();
         assert_eq!(runtime.focused_element(), Some(field), "enabled={enabled}");
         assert_eq!(runtime.tree().render_id(field), Some(render));
+        assert_eq!(runtime.tree().parent(field), Some(filter_owner));
+        assert_eq!(runtime.tree().render_id(filter_owner), Some(owner_render));
         assert_eq!(runtime.tree().element_layout_size(field), Some(geometry));
         assert_eq!(
             runtime.flutter_text_input_configuration().unwrap().0,

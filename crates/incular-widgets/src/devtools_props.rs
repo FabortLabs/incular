@@ -419,6 +419,15 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             out.push(prop("sigmaY", DebugValue::Float(f64::from(*sigma_y))));
             summarize_child(&mut out, child);
         }
+        WidgetKind::ImageFilterChain { stages, enabled, child } => {
+            let filter = stages.iter()
+                .map(incular_rendering::ImageFilter::debug_short_description)
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            out.push(prop("imageFilter", DebugValue::Str(filter)));
+            out.push(prop("enabled", DebugValue::Bool(*enabled)));
+            summarize_child(&mut out, child);
+        }
         WidgetKind::Translate {
             controller, child, ..
         } => {

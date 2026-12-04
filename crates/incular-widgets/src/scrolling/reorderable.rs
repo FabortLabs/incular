@@ -136,8 +136,8 @@ pub(crate) fn install_listener(
         | WidgetKind::Affine { child, .. }
         | WidgetKind::Rotation { child, .. }
         | WidgetKind::Opacity { child, .. }
+        | WidgetKind::ImageFilterChain { child, .. }
         | WidgetKind::Blur { child, .. }
-        | WidgetKind::Morphology { child, .. }
         | WidgetKind::ViewportStretch { child, .. }
         | WidgetKind::DropShadow { child, .. }
         | WidgetKind::Blend { child, .. }

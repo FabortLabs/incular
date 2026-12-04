@@ -47,3 +47,21 @@ tinted or blue source rectangle at x=0 or x=24, and no residual ink.
 Six Flutter scenarios, 50 focused native checks and two required
 Vulkan checks passed. This does not compare changing the effect
 family or number of stages while already mounted.
+
+### Changing the filter family or composition
+
+The pinned focused editor also switches from a matrix to color, then
+to a two-stage color/matrix filter, a disabled color filter, and back
+to a matrix. These changes previously replaced the native editor even
+though it was still focused. A retained ImageFiltered owner now places
+its child directly underneath it. Its compositing stages are updated
+or replaced independently, so a different effect type or number of
+stages cannot replace that child. The matching tests exercise focus,
+selection, the active keyboard client and Backspace in the mounted
+editor. The wgpu fixture also changes families in one mounted scene;
+the pixels show the requested tint and translation with no stale
+effect. This authored check does not add an upstream registration.
+
+Seven pinned cases, 34 focused native checks and eight required
+Vulkan wgpu checks passed. The wgpu checks include bounded and
+tiled blurs, clipped source sampling, and scaled and rotated morphology.

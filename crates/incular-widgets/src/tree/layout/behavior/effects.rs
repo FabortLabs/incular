@@ -110,7 +110,7 @@ impl WidgetTree {
                 }
                 (size, offsets)
             }
-            RenderKind::BackdropFilter { .. } | RenderKind::Morphology { .. } => {
+            RenderKind::BackdropFilter { .. } => {
                 let (size, baseline, offsets) = if let Some(&child) = children.first() {
                     self.layout_render(child, constraints)?;
                     let child = self.render_live(child, "backdrop child must remain live");
@@ -124,6 +124,7 @@ impl WidgetTree {
             }
             RenderKind::Blur { .. }
             | RenderKind::DropShadow { .. }
+            | RenderKind::ImageFilterChain { .. }
             | RenderKind::ColorFiltered { .. }
             | RenderKind::Blend { .. }
             | RenderKind::ShaderMask { .. }

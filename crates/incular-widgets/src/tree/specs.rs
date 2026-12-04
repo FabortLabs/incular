@@ -1357,11 +1357,6 @@ pub(crate) enum WidgetKind {
         enabled: bool,
         child: Widget,
     },
-    Morphology {
-        filter: incular_rendering::Morphology,
-        enabled: bool,
-        child: Widget,
-    },
     ViewportStretch {
         axis: Axis,
         strength: f32,
@@ -1376,9 +1371,13 @@ pub(crate) enum WidgetKind {
         controller: Option<DropShadowController>,
         child: Widget,
     },
+    ImageFilterChain {
+        stages: Arc<[incular_rendering::ImageFilter]>,
+        enabled: bool,
+        child: Widget,
+    },
     ColorFiltered {
         filter: Box<ColorFilter>,
-        enabled: bool,
         source_bounded: bool,
         controller: Option<ColorFilterController>,
         child: Option<Widget>,

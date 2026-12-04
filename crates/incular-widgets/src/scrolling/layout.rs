@@ -6943,8 +6943,8 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
         | WidgetKind::RepaintBoundary { child, .. }
         | WidgetKind::AnimationTicker { child, .. }
         | WidgetKind::Opacity { child, .. }
+        | WidgetKind::ImageFilterChain { child, .. }
         | WidgetKind::Blur { child, .. }
-        | WidgetKind::Morphology { child, .. }
         | WidgetKind::ViewportStretch { child, .. }
         | WidgetKind::DropShadow { child, .. }
         | WidgetKind::Blend { child, .. }

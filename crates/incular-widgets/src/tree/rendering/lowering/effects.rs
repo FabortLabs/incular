@@ -104,7 +104,6 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             tile_mode: *tile_mode,
             sample_bounds: *sample_bounds,
         },
-        WidgetKind::Morphology { filter, .. } => RenderKind::Morphology { filter: *filter },
         WidgetKind::ViewportStretch { axis, strength, .. } => RenderKind::ViewportStretch {
             axis: *axis,
             strength: *strength,
@@ -124,6 +123,10 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             color: *color,
             shadow_only: *shadow_only,
             controller: controller.clone(),
+        },
+        WidgetKind::ImageFilterChain { stages, enabled, .. } => RenderKind::ImageFilterChain {
+            stages: stages.clone(),
+            enabled: *enabled,
         },
         WidgetKind::ColorFiltered {
             filter, controller, source_bounded, ..

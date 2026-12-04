@@ -670,7 +670,16 @@ impl WidgetTree {
                 ));
             }
             let layers = &render.object.layers;
-            for layer in layers.owned_ids().into_iter().flatten().chain(layers.paragraph_handle_layer_ids()) {
+            let mut dead_filter_layer = None;
+            layers.visit_image_filter_layer_ids(|layer| {
+                if !self.compositor.contains(layer) {
+                    dead_filter_layer = Some(layer);
+                }
+            });
+            for layer in layers.owned_ids().into_iter().flatten()
+                .chain(layers.paragraph_handle_layer_ids())
+                .chain(dead_filter_layer)
+            {
                 if !self.compositor.contains(layer) {
                     return Err(Self::invariant_error(
                         InvariantCategory::Compositor,

@@ -692,13 +692,6 @@ impl std::fmt::Debug for WidgetKind {
                 .field("axis", axis)
                 .field("strength", strength)
                 .finish(),
-            Self::Morphology {
-                filter, enabled, ..
-            } => f
-                .debug_struct("ImageFiltered")
-                .field("filter", filter)
-                .field("enabled", enabled)
-                .finish(),
             Self::DropShadow {
                 offset,
                 sigma_x,
@@ -716,13 +709,17 @@ impl std::fmt::Debug for WidgetKind {
                 .field("shadow_only", shadow_only)
                 .field("controller", controller)
                 .finish(),
+            Self::ImageFilterChain { stages, enabled, .. } => f
+                .debug_struct("ImageFiltered")
+                .field("stages", stages)
+                .field("enabled", enabled)
+                .finish(),
             Self::ColorFiltered {
-                filter, controller, enabled, ..
+                filter, controller, ..
             } => f
                 .debug_struct("ColorFiltered")
                 .field("filter", filter)
                 .field("controller", controller)
-                .field("enabled", enabled)
                 .finish(),
             Self::Blend { mode, .. } => f.debug_struct("Blend").field("mode", mode).finish(),
             Self::ShaderMask { blend_mode, .. } => f
@@ -1844,18 +1841,6 @@ impl PartialEq for WidgetKind {
                 },
             ) => axis == next_axis && strength == next_strength && child == next_child,
             (
-                Self::Morphology {
-                    filter,
-                    enabled,
-                    child,
-                },
-                Self::Morphology {
-                    filter: next_filter,
-                    enabled: next_enabled,
-                    child: next_child,
-                },
-            ) => filter == next_filter && enabled == next_enabled && child == next_child,
-            (
                 Self::DropShadow {
                     offset: a,
                     sigma_x: b,
@@ -1876,21 +1861,31 @@ impl PartialEq for WidgetKind {
                 },
             ) => a == g && b == h && c == i && d == j && e == k && f == l && a_only == b_only,
             (
+                Self::ImageFilterChain {
+                    stages: before,
+                    enabled: was_enabled,
+                    child: old_child,
+                },
+                Self::ImageFilterChain {
+                    stages: after,
+                    enabled,
+                    child,
+                },
+            ) => before == after && was_enabled == enabled && old_child == child,
+            (
                 Self::ColorFiltered {
                     filter: a,
                     controller: b,
                     child: c,
                     source_bounded: bounded_a,
-                    enabled: enabled_a,
                 },
                 Self::ColorFiltered {
                     filter: d,
                     controller: e,
                     child: f,
                     source_bounded: bounded_b,
-                    enabled: enabled_b,
                 },
-            ) => a == d && b == e && c == f && bounded_a == bounded_b && enabled_a == enabled_b,
+            ) => a == d && b == e && c == f && bounded_a == bounded_b,
             (Self::Blend { mode: a, child: b }, Self::Blend { mode: c, child: d }) => {
                 a == c && b == d
             }
@@ -3189,7 +3184,8 @@ impl WidgetKind {
                 Single,
                 WidgetChildren::Single(child),
             ),
-            WidgetKind::Blur { child, .. } | WidgetKind::Morphology { child, .. } => (
+            WidgetKind::Blur { child, .. }
+            | WidgetKind::ImageFilterChain { child, .. } => (
                 WidgetType::Blur,
                 Effects,
                 Single,
