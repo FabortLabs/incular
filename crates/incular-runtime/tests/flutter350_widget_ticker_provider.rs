@@ -73,12 +73,15 @@ fn route_navigation_mutes_a_covered_ticker_and_restarts_it_after_pop() {
     routes.set_on_generate_route(|settings| {
         (settings.name_option() == Some("/test")).then(|| {
             let duration = Duration::from_millis(300);
-            PageRouteBuilder::new("/test", Widget::from(Text::new("hello")).with_key("named-leaf"))
-                .settings(settings.clone())
-                .transition_duration(duration)
-                .reverse_transition_duration(duration)
-                .transitions_builder(|_, _, child| child)
-                .build()
+            PageRouteBuilder::new(
+                "/test",
+                Widget::from(Text::new("hello")).with_key("named-leaf"),
+            )
+            .settings(settings.clone())
+            .transition_duration(duration)
+            .reverse_transition_duration(duration)
+            .transitions_builder(|_, _, child| child)
+            .build()
         })
     });
     let bounded = |child: Option<Widget>| {
@@ -124,11 +127,17 @@ fn route_navigation_mutes_a_covered_ticker_and_restarts_it_after_pop() {
     assert!(outlet.borrow().needs_frame());
     assert!(runtime.frame_requested());
     assert!(
-        runtime.tree().element_with_key(&"named-leaf".into()).is_none()
+        runtime
+            .tree()
+            .element_with_key(&"named-leaf".into())
+            .is_none()
     );
     let push_after_request = transient_callback_count();
     let pushed = pump(&mut runtime, 32);
-    let named = runtime.tree().element_with_key(&"named-leaf".into()).unwrap();
+    let named = runtime
+        .tree()
+        .element_with_key(&"named-leaf".into())
+        .unwrap();
     let covered = pump(&mut runtime, 5032);
     let covered_value = controller.value();
     assert_eq!(pump(&mut runtime, 5048), 0);
@@ -155,7 +164,10 @@ fn route_navigation_mutes_a_covered_ticker_and_restarts_it_after_pop() {
         Some(home)
     );
     assert!(
-        runtime.tree().element_with_key(&"named-leaf".into()).is_none()
+        runtime
+            .tree()
+            .element_with_key(&"named-leaf".into())
+            .is_none()
     );
     let counts = [
         push_after_request,

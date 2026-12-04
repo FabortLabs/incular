@@ -10,8 +10,8 @@ use incular_runtime::Runtime;
 use incular_text::{TextSelection, TextStyle};
 use incular_widgets::{
     Align, Column, Directionality, Positioned, SelectableRegion, SelectionAreaController,
-    SelectionHandleType, SizedBox,
-    Text, TextContextMenu, TextMagnifierConfiguration, TextSelectionHandlesState, Widget, internal::ElementId,
+    SelectionHandleType, SizedBox, Text, TextContextMenu, TextMagnifierConfiguration,
+    TextSelectionHandlesState, Widget, internal::ElementId,
 };
 
 struct Scene {
@@ -80,9 +80,10 @@ impl Scene {
                     Widget::from(SizedBox::shrink()).with_key("toolbar")
                 }
             });
-        let mut runtime =
-            Runtime::new(Directionality::new(TextDirection::Ltr, wrap(configure(region).into())).into())
-                .unwrap();
+        let mut runtime = Runtime::new(
+            Directionality::new(TextDirection::Ltr, wrap(configure(region).into())).into(),
+        )
+        .unwrap();
         runtime.set_text_target_platform(platform);
         runtime.set_clipboard(Box::<incular_platform::MemoryClipboard>::default());
         let time = Instant::now();
@@ -552,7 +553,8 @@ fn dragging_a_selectable_handle_mounts_updates_and_dismisses_its_magnifier() {
             |region| region,
             |region| region.magnifier_configuration(magnifier),
         );
-        let at = |scene: &Scene, offset| scene.position(scene.label, offset, true) - Offset::new(0., 2.);
+        let at =
+            |scene: &Scene, offset| scene.position(scene.label, offset, true) - Offset::new(0., 2.);
         scene.pointer_at(PointerPhase::Down, at(&scene, TEXT.len() / 2));
         scene.frame(500);
         scene.pointer_at(PointerPhase::Up, at(&scene, TEXT.len() / 2));
@@ -571,8 +573,14 @@ fn dragging_a_selectable_handle_mounts_updates_and_dismisses_its_magnifier() {
         assert_eq!(first_info.global_gesture_position, first);
         assert_eq!(first_info.current_line_boundaries, first_info.field_bounds);
         let first_handle = scene.handles().handles().unwrap().end.unwrap();
-        assert_eq!(first_info.caret_rect.size, Size::new(0., first_handle.line_height));
-        assert_eq!(first_info.caret_rect.origin + Offset::new(0., first_handle.line_height), first_handle.anchor);
+        assert_eq!(
+            first_info.caret_rect.size,
+            Size::new(0., first_handle.line_height)
+        );
+        assert_eq!(
+            first_info.caret_rect.origin + Offset::new(0., first_handle.line_height),
+            first_handle.anchor
+        );
 
         let second = at(&scene, TEXT.len());
         scene.pointer_at(PointerPhase::Move, second);
@@ -593,7 +601,11 @@ fn pointer_selection_changes_report_plain_text_including_a_collapsed_range() {
     let recorded = Rc::new(RefCell::new(Vec::new()));
     controller.set_selection_changed_listener({
         let recorded = Rc::clone(&recorded);
-        move |content| recorded.borrow_mut().push(content.map(|text| text.plain_text))
+        move |content| {
+            recorded
+                .borrow_mut()
+                .push(content.map(|text| text.plain_text))
+        }
     });
     let style = TextStyle::new().font_family("monospace").font_size(48.);
     let text = Widget::from(Text::new("How are you").style(style)).with_key("text");
@@ -673,7 +685,11 @@ fn pointer_selection_changes_report_plain_text_including_a_collapsed_range() {
     last(Some("ar"));
     scene.pointer_at(PointerPhase::Up, end);
 
-    let region = scene.runtime.tree().selectable_text_region(scene.label).unwrap();
+    let region = scene
+        .runtime
+        .tree()
+        .selectable_text_region(scene.label)
+        .unwrap();
     assert!(scene.runtime.clear_selectable_region_selection(region));
     last(None);
 }
@@ -711,10 +727,18 @@ fn a_moved_paragraph_recomputes_selection_rects_before_the_next_mouse_drag() {
             scene.frame(16);
             mouse_at_text_offset(scene, PointerPhase::Move, END);
             scene.frame(16);
-            assert_eq!(scene.selection(), TextSelection::new(2, END), "{platform:?}");
+            assert_eq!(
+                scene.selection(),
+                TextSelection::new(2, END),
+                "{platform:?}"
+            );
             mouse_at_text_offset(scene, PointerPhase::Up, END);
             scene.settle();
-            assert_eq!(scene.selection(), TextSelection::new(2, END), "{platform:?}");
+            assert_eq!(
+                scene.selection(),
+                TextSelection::new(2, END),
+                "{platform:?}"
+            );
         };
         drag_to_end(&mut scene);
         scene.resize(Size::new(800., 400.));
@@ -737,7 +761,10 @@ fn a_moved_paragraph_recomputes_selection_rects_before_the_next_mouse_drag() {
         mouse_at_text_offset(&mut scene, PointerPhase::Up, 0);
         scene.frame(400);
         assert_eq!(
-            scene.runtime.tree().retained_paragraph_selections(scene.label),
+            scene
+                .runtime
+                .tree()
+                .retained_paragraph_selections(scene.label),
             [TextSelection::collapsed(0)],
             "{platform:?}",
         );
@@ -749,22 +776,40 @@ fn a_moved_paragraph_recomputes_selection_rects_before_the_next_mouse_drag() {
 fn a_moved_paragraph_recomputes_word_hit_boxes_after_explicit_selection_clear() {
     let mut scene = resize_selection_scene(TargetPlatform::Android);
     let select_good = |scene: &mut Scene| {
-        for phase in [PointerPhase::Down, PointerPhase::Up, PointerPhase::Down, PointerPhase::Up] {
+        for phase in [
+            PointerPhase::Down,
+            PointerPhase::Up,
+            PointerPhase::Down,
+            PointerPhase::Up,
+        ] {
             mouse_at_text_offset(scene, phase, 27);
             scene.frame(16);
         }
         scene.settle();
         assert_eq!(
-            scene.runtime.tree().retained_paragraph_selections(scene.label),
+            scene
+                .runtime
+                .tree()
+                .retained_paragraph_selections(scene.label),
             [TextSelection::new(25, 29)],
         );
     };
     select_good(&mut scene);
     scene.resize(Size::new(800., 400.));
-    let region = scene.runtime.tree().selectable_text_region(scene.label).unwrap();
+    let region = scene
+        .runtime
+        .tree()
+        .selectable_text_region(scene.label)
+        .unwrap();
     assert!(scene.runtime.clear_selectable_region_selection(region));
     scene.frame(400);
-    assert!(scene.runtime.tree().retained_paragraph_selections(scene.label).is_empty());
+    assert!(
+        scene
+            .runtime
+            .tree()
+            .retained_paragraph_selections(scene.label)
+            .is_empty()
+    );
     select_good(&mut scene);
 }
 
@@ -788,14 +833,20 @@ fn page_view_competes_with_selection(platform: TargetPlatform, axis: incular_con
     runtime.set_text_target_platform(platform);
     let size = Size::new(800., 600.);
     let mut time = Instant::now();
-    runtime.run_frame_at(Constraints::tight(size), time).unwrap();
+    runtime
+        .run_frame_at(Constraints::tight(size), time)
+        .unwrap();
     let label = runtime.tree().element_with_key(&"text".into()).unwrap();
     let point = |runtime: &Runtime, offset| {
         let tree = runtime.tree();
         let (transform, _) = tree.element_geometry(label).unwrap();
         let layout = tree.text_layout(tree.render_id(label).unwrap()).unwrap();
-        let x = layout.line_caret_positions(0).into_iter()
-            .find(|stop| stop.offset == offset).unwrap().x;
+        let x = layout
+            .line_caret_positions(0)
+            .into_iter()
+            .find(|stop| stop.offset == offset)
+            .unwrap()
+            .x;
         let line = &layout.lines[0];
         transform.transform_point(Offset::new(x, line.top + line.height - 2.))
     };
@@ -803,13 +854,26 @@ fn page_view_competes_with_selection(platform: TargetPlatform, axis: incular_con
     let p = point(&runtime, TEXT.find('p').unwrap());
     let send = |runtime: &mut Runtime, time: &mut Instant, pointer, phase, position| {
         *time += Duration::from_millis(16);
-        let _ = runtime.handle_input_at(InputEvent::PointerWithMetadata {
-            phase, pointer, device: 1, position, kind: PointerDeviceKind::Touch,
-            buttons: if phase == PointerPhase::Up { 0 } else { PRIMARY_POINTER_BUTTON },
-            button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
-            sample: Default::default(),
-        }, *time);
-        runtime.run_frame_at(Constraints::tight(size), *time).unwrap();
+        let _ = runtime.handle_input_at(
+            InputEvent::PointerWithMetadata {
+                phase,
+                pointer,
+                device: 1,
+                position,
+                kind: PointerDeviceKind::Touch,
+                buttons: if phase == PointerPhase::Up {
+                    0
+                } else {
+                    PRIMARY_POINTER_BUTTON
+                },
+                button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+                sample: Default::default(),
+            },
+            *time,
+        );
+        runtime
+            .run_frame_at(Constraints::tight(size), *time)
+            .unwrap();
     };
     for (pointer, phase, position) in [
         (1, PointerPhase::Down, g),
@@ -822,11 +886,18 @@ fn page_view_competes_with_selection(platform: TargetPlatform, axis: incular_con
     }
     for _ in 0..50 {
         time += Duration::from_millis(16);
-        runtime.run_frame_at(Constraints::tight(size), time).unwrap();
+        runtime
+            .run_frame_at(Constraints::tight(size), time)
+            .unwrap();
     }
-    assert_eq!(runtime.tree().retained_paragraph_selections(label), [
-        TextSelection::new(TEXT.find('g').unwrap(), TEXT.find('p').unwrap() + 3),
-    ], "{platform:?} {axis:?}");
+    assert_eq!(
+        runtime.tree().retained_paragraph_selections(label),
+        [TextSelection::new(
+            TEXT.find('g').unwrap(),
+            TEXT.find('p').unwrap() + 3
+        ),],
+        "{platform:?} {axis:?}"
+    );
     assert_eq!(page.page(), Some(0.), "{platform:?} {axis:?}");
 
     let bounds = runtime.tree().element_bounds(label).unwrap();
@@ -838,17 +909,41 @@ fn page_view_competes_with_selection(platform: TargetPlatform, axis: incular_con
     };
     send(&mut runtime, &mut time, 3, PointerPhase::Down, start);
     let displacements = if axis == Axis::Horizontal {
-        [Offset::new(-200., 0.), Offset::new(-300., 0.), Offset::new(-400., 0.), Offset::new(-500., 0.)]
+        [
+            Offset::new(-200., 0.),
+            Offset::new(-300., 0.),
+            Offset::new(-400., 0.),
+            Offset::new(-500., 0.),
+        ]
     } else {
-        [Offset::new(0., -200.), Offset::new(5., -300.), Offset::new(-10., -400.), Offset::new(0., -500.)]
+        [
+            Offset::new(0., -200.),
+            Offset::new(5., -300.),
+            Offset::new(-10., -400.),
+            Offset::new(0., -500.),
+        ]
     };
     for displacement in displacements {
-        send(&mut runtime, &mut time, 3, PointerPhase::Move, start + displacement);
+        send(
+            &mut runtime,
+            &mut time,
+            3,
+            PointerPhase::Move,
+            start + displacement,
+        );
     }
-    send(&mut runtime, &mut time, 3, PointerPhase::Up, start + displacements[3]);
+    send(
+        &mut runtime,
+        &mut time,
+        3,
+        PointerPhase::Up,
+        start + displacements[3],
+    );
     for _ in 0..80 {
         time += Duration::from_millis(16);
-        runtime.run_frame_at(Constraints::tight(size), time).unwrap();
+        runtime
+            .run_frame_at(Constraints::tight(size), time)
+            .unwrap();
     }
     assert_eq!(page.page(), Some(1.), "{platform:?} {axis:?}");
 }
@@ -885,8 +980,14 @@ fn process_text_items_are_native_android_only_and_complete_a_read_only_request()
     ] {
         let mut scene = Scene::new(platform);
         scene.runtime.set_process_text_actions(vec![
-            ProcessTextAction { id: "fakeActivity.fakeAction1".into(), label: "Action1".into() },
-            ProcessTextAction { id: "fakeActivity.fakeAction2".into(), label: "Action2".into() },
+            ProcessTextAction {
+                id: "fakeActivity.fakeAction1".into(),
+                label: "Action1".into(),
+            },
+            ProcessTextAction {
+                id: "fakeActivity.fakeAction2".into(),
+                label: "Action2".into(),
+            },
         ]);
         scene.pointer(PointerPhase::Down, 6);
         scene.frame(500);
@@ -894,41 +995,68 @@ fn process_text_items_are_native_android_only_and_complete_a_read_only_request()
         scene.pointer(PointerPhase::Up, 6);
         scene.settle();
         let menu = scene.menu.borrow().clone().expect("selection toolbar");
-        let actions: Vec<_> = menu.button_items.iter()
+        let actions: Vec<_> = menu
+            .button_items
+            .iter()
             .filter(|item| item.kind() == ContextMenuButtonKind::ProcessText)
             .collect();
         if platform != TargetPlatform::Android {
             assert!(actions.is_empty(), "{platform:?}");
             continue;
         }
-        assert_eq!(actions.iter().map(|item| item.resolved_label()).collect::<Vec<_>>(),
-            ["Action1", "Action2"]);
-        let [first, second] = actions.as_slice() else { unreachable!() };
+        assert_eq!(
+            actions
+                .iter()
+                .map(|item| item.resolved_label())
+                .collect::<Vec<_>>(),
+            ["Action1", "Action2"]
+        );
+        let [first, second] = actions.as_slice() else {
+            unreachable!()
+        };
         assert_eq!(first.button_type(), ContextMenuButtonType::Custom);
         assert!(scene.runtime.take_process_text_requests().is_empty());
         first.press();
         scene.settle();
-        let [request] = scene.runtime.take_process_text_requests().try_into().unwrap();
+        let [request] = scene
+            .runtime
+            .take_process_text_requests()
+            .try_into()
+            .unwrap();
         assert_eq!(request.action_id, "fakeActivity.fakeAction1");
         assert_eq!(request.text, "are");
         assert!(request.read_only);
         assert!(scene.visible("toolbar"), "wait for the platform result");
-        scene.runtime.complete_process_text_request(request.token, false);
+        scene
+            .runtime
+            .complete_process_text_request(request.token, false);
         scene.settle();
-        assert!(scene.visible("toolbar"), "a failed request does not dismiss the menu");
+        assert!(
+            scene.visible("toolbar"),
+            "a failed request does not dismiss the menu"
+        );
 
         second.press();
         scene.settle();
-        let [request] = scene.runtime.take_process_text_requests().try_into().unwrap();
+        let [request] = scene
+            .runtime
+            .take_process_text_requests()
+            .try_into()
+            .unwrap();
         assert_eq!(request.action_id, "fakeActivity.fakeAction2");
-        scene.runtime.complete_process_text_request(request.token, true);
+        scene
+            .runtime
+            .complete_process_text_request(request.token, true);
         scene.settle();
         assert!(!scene.visible("toolbar"));
         assert!(!scene.visible("start") && !scene.visible("end"));
         assert_eq!(scene.selection(), TextSelection::new(4, 7));
         first.press();
         scene.settle();
-        assert!(scene.runtime.take_process_text_requests().is_empty(), "old menu is inert");
+        assert!(
+            scene.runtime.take_process_text_requests().is_empty(),
+            "old menu is inert"
+        );
     }
 }
 
@@ -1209,11 +1337,20 @@ fn both_handles_mount_at_the_texts_outer_selection_edges() {
         let id = tree.element_with_key(&key.into()).unwrap();
         let actual = tree.element_bounds(id).unwrap();
         let expected = handle.rect();
-        assert!((actual.origin.x - expected.origin.x).abs() < 0.01, "{key}: {actual:?}");
-        assert!((actual.origin.y - expected.origin.y).abs() < 0.01, "{key}: {actual:?}");
+        assert!(
+            (actual.origin.x - expected.origin.x).abs() < 0.01,
+            "{key}: {actual:?}"
+        );
+        assert!(
+            (actual.origin.y - expected.origin.y).abs() < 0.01,
+            "{key}: {actual:?}"
+        );
         assert_eq!(actual.size, expected.size);
     }
-    assert_eq!(scene.handles().individual_handle_opacities(), Some((1., Some(1.))));
+    assert_eq!(
+        scene.handles().individual_handle_opacities(),
+        Some((1., Some(1.)))
+    );
     tree.verify_invariants().unwrap();
 }
 
@@ -1254,7 +1391,10 @@ fn an_interactive_toolbar_wins_a_tap_where_it_overlaps_a_selection_handle() {
     let where_they_overlap =
         handle.origin + Offset::new(handle.size.width * 0.5, handle.size.height * 0.5);
     assert!(
-        scene.handles().hit_test_endpoint(where_they_overlap).is_some(),
+        scene
+            .handles()
+            .hit_test_endpoint(where_they_overlap)
+            .is_some(),
         "the tap must actually overlap the handle"
     );
     let tree = scene.runtime.tree();
@@ -1265,7 +1405,11 @@ fn an_interactive_toolbar_wins_a_tap_where_it_overlaps_a_selection_handle() {
     while target.is_some() && target != Some(toolbar) {
         target = target.and_then(|id| tree.parent(id));
     }
-    assert_eq!(target, Some(toolbar), "top retained hit {before:?}; {hit:?}");
+    assert_eq!(
+        target,
+        Some(toolbar),
+        "top retained hit {before:?}; {hit:?}"
+    );
     assert_eq!(hits.get(), 0);
     scene.pointer_at(PointerPhase::Down, where_they_overlap);
     scene.frame(20);
@@ -1303,7 +1447,9 @@ fn a_fully_selected_line_keeps_both_handles_on_the_viewport_edges() {
     scene.settle();
     assert_eq!(scene.selection(), TextSelection::new(0, 10));
     let state = scene.handles();
-    let handles = state.handles().expect("both selection handles are attached");
+    let handles = state
+        .handles()
+        .expect("both selection handles are attached");
     let y = rect.origin.y + rect.size.height;
     assert_eq!(handles.start.anchor, Offset::new(0., y));
     assert_eq!(handles.end.unwrap().anchor, Offset::new(160., y));

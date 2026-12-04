@@ -11,8 +11,8 @@ use incular_navigation::{
 use incular_rendering::PaintCommand;
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{
-    Builder, Center, ColoredBox, Directionality, GestureDetector, HitTestBehavior, SizedBox, SlideTransition,
-    Text, TextStyle, Widget, internal::Key,
+    Builder, Center, ColoredBox, Directionality, GestureDetector, HitTestBehavior, SizedBox,
+    SlideTransition, Text, TextStyle, Widget, internal::Key,
 };
 
 const VIEW: Size = Size {

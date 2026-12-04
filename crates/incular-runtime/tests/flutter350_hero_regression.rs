@@ -295,7 +295,6 @@ fn a_page_route_builder_starts_and_reverses_a_hero_flight() {
     }
 }
 
-
 #[test]
 fn an_inherited_controller_automatically_paints_its_shuttle_in_the_navigator_overlay() {
     use incular_navigation::HeroControllerScope;
@@ -304,30 +303,55 @@ fn an_inherited_controller_automatically_paints_its_shuttle_in_the_navigator_ove
     let controller = HeroController::with_create_rect_tween(HeroRectTween::linear);
     navigator.push(Route::new("/home", hero_page(10., 20., 40., 40., BLUE)));
     let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
-    let outlet = Rc::new(RefCell::new(RouteOutlet::new(&navigator, &runtime.spawner().scope())));
-    runtime.register_builder(runtime.tree().root().unwrap(), {
-        let outlet = outlet.clone();
-        let controller = controller.clone();
-        move || Stack::new([Widget::from(HeroControllerScope::new(controller.clone(), outlet.borrow().widget()))]).into()
-    }).unwrap();
+    let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+        &navigator,
+        &runtime.spawner().scope(),
+    )));
+    runtime
+        .register_builder(runtime.tree().root().unwrap(), {
+            let outlet = outlet.clone();
+            let controller = controller.clone();
+            move || {
+                Stack::new([Widget::from(HeroControllerScope::new(
+                    controller.clone(),
+                    outlet.borrow().widget(),
+                ))])
+                .into()
+            }
+        })
+        .unwrap();
     let constraints = Constraints::tight(Size::new(800., 600.));
     let start = Instant::now();
     runtime.run_frame_at(constraints, start).unwrap();
     RouteOutlet::attach(&outlet, &mut runtime).unwrap();
     let present = |runtime: &mut Runtime, frame| {
-        RouteOutlet::present_frame_at(&outlet, runtime, constraints, start + Duration::from_millis(frame * FRAME_MS)).unwrap().0
+        RouteOutlet::present_frame_at(
+            &outlet,
+            runtime,
+            constraints,
+            start + Duration::from_millis(frame * FRAME_MS),
+        )
+        .unwrap()
+        .0
     };
     for frame in 0..3 {
         present(&mut runtime, frame);
     }
-    assert_eq!(controller.navigator().unwrap().current().unwrap().name, "/home");
+    assert_eq!(
+        controller.navigator().unwrap().current().unwrap().name,
+        "/home"
+    );
 
-    navigator.push(PageRouteBuilder::new("/details", hero_page(100., 150., 80., 60., ORANGE)).build());
+    navigator
+        .push(PageRouteBuilder::new("/details", hero_page(100., 150., 80., 60., ORANGE)).build());
     for frame in 3..10 {
         present(&mut runtime, frame);
     }
     let push = present(&mut runtime, 10);
-    assert!(paints_shuttle(&push), "no extra user-supplied flight overlay is required");
+    assert!(
+        paints_shuttle(&push),
+        "no extra user-supplied flight overlay is required"
+    );
     assert!(runtime.tree().element_with_key(&shuttle_key()).is_some());
     for frame in 11..25 {
         present(&mut runtime, frame);
@@ -468,23 +492,36 @@ fn duplicate_enabled_tags_are_reported_during_flight_collection() {
         };
         nav.push(Route::new("initial", initial));
         let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
-        let outlet = Rc::new(RefCell::new(RouteOutlet::new(&nav, &runtime.spawner().scope())));
+        let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+            &nav,
+            &runtime.spawner().scope(),
+        )));
         let constraints = Constraints::tight(Size::new(400., 300.));
         let clock = Instant::now();
         runtime
-            .schedule_update(runtime.tree().root().unwrap(), Stack::new([outlet.borrow().widget(), controller.overlay()]).into())
+            .schedule_update(
+                runtime.tree().root().unwrap(),
+                Stack::new([outlet.borrow().widget(), controller.overlay()]).into(),
+            )
             .unwrap();
         let errors = Rc::new(RefCell::new(Vec::new()));
         FlutterError::with_error_handler(
             {
                 let errors = errors.clone();
-                move |details| errors.borrow_mut().push(details.flutter_error().unwrap().clone())
+                move |details| {
+                    errors
+                        .borrow_mut()
+                        .push(details.flutter_error().unwrap().clone())
+                }
             },
             || {
                 runtime.run_frame_at(constraints, clock).unwrap();
                 RouteOutlet::attach(&outlet, &mut runtime).unwrap();
                 RouteOutlet::present_frame_at(&outlet, &mut runtime, constraints, clock).unwrap();
-                assert!(errors.borrow().is_empty(), "having two tags does not by itself start a flight");
+                assert!(
+                    errors.borrow().is_empty(),
+                    "having two tags does not by itself start a flight"
+                );
                 let destination = if duplicate_in_target {
                     Widget::from(source(false))
                 } else {
@@ -492,11 +529,19 @@ fn duplicate_enabled_tags_are_reported_during_flight_collection() {
                 };
                 nav.push(PageRouteBuilder::new("destination", destination).build());
                 RouteOutlet::present_frame_at(
-                    &outlet, &mut runtime, constraints, clock + Duration::from_millis(1),
-                ).unwrap();
+                    &outlet,
+                    &mut runtime,
+                    constraints,
+                    clock + Duration::from_millis(1),
+                )
+                .unwrap();
                 RouteOutlet::present_frame_at(
-                    &outlet, &mut runtime, constraints, clock + Duration::from_millis(17),
-                ).unwrap();
+                    &outlet,
+                    &mut runtime,
+                    constraints,
+                    clock + Duration::from_millis(17),
+                )
+                .unwrap();
                 runtime.tree().verify_invariants().unwrap();
             },
         );
@@ -509,12 +554,29 @@ fn duplicate_enabled_tags_are_reported_during_flight_collection() {
             panic!("expected three pieces in {error:?}");
         };
         assert_eq!(summary.level(), DiagnosticLevel::Summary);
-        assert_eq!(summary.as_str(), "There are multiple heroes that share the same tag within a subtree.");
-        assert!(detail.as_str().ends_with("In this case, multiple heroes had the following tag: a"));
+        assert_eq!(
+            summary.as_str(),
+            "There are multiple heroes that share the same tag within a subtree."
+        );
+        assert!(
+            detail
+                .as_str()
+                .ends_with("In this case, multiple heroes had the following tag: a")
+        );
         let offending = offending.to_diagnostics_node();
-        assert_eq!(offending.node_type(), "DiagnosticsProperty<StatefulElement>");
-        assert_eq!(offending.to_string_deep(DiagnosticLevel::Info), "# Here is the subtree for one of the offending heroes: Hero\n");
-        assert!(error.to_string_deep().contains("├# Here is the subtree for one of the offending heroes: Hero"));
+        assert_eq!(
+            offending.node_type(),
+            "DiagnosticsProperty<StatefulElement>"
+        );
+        assert_eq!(
+            offending.to_string_deep(DiagnosticLevel::Info),
+            "# Here is the subtree for one of the offending heroes: Hero\n"
+        );
+        assert!(
+            error
+                .to_string_deep()
+                .contains("├# Here is the subtree for one of the offending heroes: Hero")
+        );
     }
 }
 
@@ -528,15 +590,30 @@ fn all_five_pinned_curves_drive_exact_push_explicit_pop_and_default_pop_sizes() 
     let cases: [(Curve, [f32; 3]); 5] = [
         (Curve::Linear, [0.25, 0.5, 0.75]),
         (Curve::Ease, [0.409494728, 0.801992255, 0.960549487]),
-        (Curve::LinearToEaseOut, [0.623721856, 0.919804198, 0.982636446]),
-        (Curve::EaseInOutCubicEmphasized, [0.771492726, 0.950837326, 0.991445313]),
-        (Curve::FastOutSlowIn, [0.236986041, 0.775580481, 0.959560275]),
+        (
+            Curve::LinearToEaseOut,
+            [0.623721856, 0.919804198, 0.982636446],
+        ),
+        (
+            Curve::EaseInOutCubicEmphasized,
+            [0.771492726, 0.950837326, 0.991445313],
+        ),
+        (
+            Curve::FastOutSlowIn,
+            [0.236986041, 0.775580481, 0.959560275],
+        ),
     ];
 
     for (curve, samples) in cases {
         let pinned = |time: f32| samples[(time * 4.) as usize - 1];
         assert_curve_flight(false, true, curve.clone(), None, pinned);
-        assert_curve_flight(true, true, Curve::Linear, Some(curve.clone().flipped()), pinned);
+        assert_curve_flight(
+            true,
+            true,
+            Curve::Linear,
+            Some(curve.clone().flipped()),
+            pinned,
+        );
         assert_curve_flight(true, true, curve, None, pinned);
     }
 }

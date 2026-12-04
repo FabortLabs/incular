@@ -20,9 +20,7 @@ use incular_widgets::internal::{
     TextSelectionHandleEndpoint,
     gesture_constants::{LONG_PRESS_TIMEOUT, PRECISE_POINTER_HIT_SLOP, TOUCH_SLOP},
 };
-use incular_widgets::{
-    ContextMenuButtonItem, ContextMenuButtonType, TextSelectionToolbarAnchors,
-};
+use incular_widgets::{ContextMenuButtonItem, ContextMenuButtonType, TextSelectionToolbarAnchors};
 
 // A mobile host may replace its surface before an activity returns.
 static NEXT_PROCESS_TEXT_TOKEN: incular_core::IdGenerator = incular_core::IdGenerator::new();
@@ -256,8 +254,14 @@ impl Runtime {
 
     fn browser_owns_selectable_toolbar(&self) -> bool {
         cfg!(target_arch = "wasm32")
-            && !matches!(self.text_target_platform, TargetPlatform::Android | TargetPlatform::Ios)
-            && self.browser_selection.as_ref().is_some_and(|browser| browser.menu_enabled())
+            && !matches!(
+                self.text_target_platform,
+                TargetPlatform::Android | TargetPlatform::Ios
+            )
+            && self
+                .browser_selection
+                .as_ref()
+                .is_some_and(|browser| browser.menu_enabled())
     }
 
     /// `SelectableRegionState._handleRightClickDown`.
@@ -275,7 +279,10 @@ impl Runtime {
             if !self.tree.selectable_text_hit_is_selected(label, position) {
                 self.tree.selectable_text_select_word_at(label, position);
             }
-            let text = self.tree.selectable_text_selected_text(label).unwrap_or_default();
+            let text = self
+                .tree
+                .selectable_text_selected_text(label)
+                .unwrap_or_default();
             self.clear_browser_selection_projection();
             if !text.is_empty()
                 && let Some(browser) = &mut self.browser_selection
@@ -431,15 +438,21 @@ impl Runtime {
                 let dispatcher = self.dispatcher();
                 let action_id: Rc<str> = action.id.as_str().into();
                 let text = Rc::clone(&text);
-                items.push(ContextMenuButtonItem::new(incular_widgets::ContextMenuButtonKind::ProcessText, move || {
-                    if !text.is_empty() {
-                        let action_id = action_id.to_string();
-                        let text = text.to_string();
-                        dispatcher.dispatch(move |runtime: &mut Runtime| {
-                            runtime.request_region_process_text(label, action_id, text);
-                        });
-                    }
-                }).label(action.label.clone()));
+                items.push(
+                    ContextMenuButtonItem::new(
+                        incular_widgets::ContextMenuButtonKind::ProcessText,
+                        move || {
+                            if !text.is_empty() {
+                                let action_id = action_id.to_string();
+                                let text = text.to_string();
+                                dispatcher.dispatch(move |runtime: &mut Runtime| {
+                                    runtime.request_region_process_text(label, action_id, text);
+                                });
+                            }
+                        },
+                    )
+                    .label(action.label.clone()),
+                );
             }
         }
         items
@@ -451,9 +464,13 @@ impl Runtime {
         };
         let token = NEXT_PROCESS_TEXT_TOKEN.next();
         self.pending_process_text.insert(token, region);
-        self.process_text_requests.push(incular_platform::ProcessTextRequest {
-            token, action_id, text, read_only: true,
-        });
+        self.process_text_requests
+            .push(incular_platform::ProcessTextRequest {
+                token,
+                action_id,
+                text,
+                read_only: true,
+            });
         self.frame_requested = true;
     }
 
@@ -464,14 +481,18 @@ impl Runtime {
         if !menu.is_showing() {
             return;
         }
-        let Some(text) = self.tree.selectable_text_selected_text(label).filter(|text| !text.is_empty())
+        let Some(text) = self
+            .tree
+            .selectable_text_selected_text(label)
+            .filter(|text| !text.is_empty())
         else {
             return;
         };
-        self.text_selection_actions.push(TextSelectionActionRequest {
-            action: TextSelectionAction::Share,
-            text,
-        });
+        self.text_selection_actions
+            .push(TextSelectionActionRequest {
+                action: TextSelectionAction::Share,
+                text,
+            });
         self.tree.selectable_text_clear_selection(label);
         menu.hide();
         self.frame_requested = true;
@@ -584,49 +605,53 @@ impl Runtime {
         };
         let read_only = snapshot.read_only || !snapshot.enabled;
         let obscured = snapshot.obscure_text;
-        let can_select_all = snapshot.traits.enable_interactive_selection && !(read_only && obscured);
-        let (legacy_controls, options) =
-            self.tree.text_field_toolbar_policy(field).unwrap_or_default();
-        let (cut, copy, paste, select_all) =
-            if legacy_controls {
-                let options =
-                    options.unwrap_or_else(|| ToolbarOptions::for_field(read_only, obscured));
-                (
-                    options.cut && !read_only && !obscured,
-                    options.copy && !obscured,
-                    options.paste && !read_only,
-                    options.select_all && can_select_all,
-                )
-            } else {
-                let collapsed = snapshot.selection.is_collapsed();
-                let text_len = controller.with_value(|value| value.text.len());
-                let select_all = match self.text_shortcut_platform {
-                    TextShortcutPlatform::MacOs => false,
-                    TextShortcutPlatform::Ios => text_len > 0 && collapsed,
-                    TextShortcutPlatform::Android
-                    | TextShortcutPlatform::Linux
-                    | TextShortcutPlatform::Windows => {
-                        text_len > 0
-                            && !(snapshot.selection.start() == 0
-                                && snapshot.selection.end() == text_len)
-                    }
-                };
-                let options = options
-                    .filter(|options| *options != ToolbarOptions::EMPTY)
-                    .unwrap_or_else(|| ToolbarOptions::for_field(false, false));
-                (
-                    options.cut && !read_only && !obscured && !collapsed,
-                    options.copy && !obscured && !collapsed,
-                    options.paste
-                        && !read_only
-                        && pasteable.unwrap_or_else(|| self.clipboard.has_text()),
-                    options.select_all && can_select_all && select_all,
-                )
+        let can_select_all =
+            snapshot.traits.enable_interactive_selection && !(read_only && obscured);
+        let (legacy_controls, options) = self
+            .tree
+            .text_field_toolbar_policy(field)
+            .unwrap_or_default();
+        let (cut, copy, paste, select_all) = if legacy_controls {
+            let options = options.unwrap_or_else(|| ToolbarOptions::for_field(read_only, obscured));
+            (
+                options.cut && !read_only && !obscured,
+                options.copy && !obscured,
+                options.paste && !read_only,
+                options.select_all && can_select_all,
+            )
+        } else {
+            let collapsed = snapshot.selection.is_collapsed();
+            let text_len = controller.with_value(|value| value.text.len());
+            let select_all = match self.text_shortcut_platform {
+                TextShortcutPlatform::MacOs => false,
+                TextShortcutPlatform::Ios => text_len > 0 && collapsed,
+                TextShortcutPlatform::Android
+                | TextShortcutPlatform::Linux
+                | TextShortcutPlatform::Windows => {
+                    text_len > 0
+                        && !(snapshot.selection.start() == 0
+                            && snapshot.selection.end() == text_len)
+                }
             };
+            let options = options
+                .filter(|options| *options != ToolbarOptions::EMPTY)
+                .unwrap_or_else(|| ToolbarOptions::for_field(false, false));
+            (
+                options.cut && !read_only && !obscured && !collapsed,
+                options.copy && !obscured && !collapsed,
+                options.paste
+                    && !read_only
+                    && pasteable.unwrap_or_else(|| self.clipboard.has_text()),
+                options.select_all && can_select_all && select_all,
+            )
+        };
         let target = self.text_shortcut_platform;
         let adaptive = !legacy_controls
             && options.is_none_or(|options| options == ToolbarOptions::EMPTY)
-            && matches!(target, TextShortcutPlatform::Ios | TextShortcutPlatform::Android)
+            && matches!(
+                target,
+                TextShortcutPlatform::Ios | TextShortcutPlatform::Android
+            )
             && !obscured
             && controller.with_value(|value| {
                 adaptive_selected_text(&value.text, value.selection.range().as_range()).is_some()
@@ -657,21 +682,25 @@ impl Runtime {
             && self.live_text_start.is_some()
             && self.focused == Some(field)
             && self.active_flutter_editable_client().is_some()
-            && self.tree.text_field_input_geometry(field).is_some_and(|snapshot| {
-                snapshot.enabled
-                    && !snapshot.read_only
-                    && !snapshot.obscure_text
-                    && snapshot.selection.is_collapsed()
-            })
+            && self
+                .tree
+                .text_field_input_geometry(field)
+                .is_some_and(|snapshot| {
+                    snapshot.enabled
+                        && !snapshot.read_only
+                        && !snapshot.obscure_text
+                        && snapshot.selection.is_collapsed()
+                })
     }
 
     fn start_live_text_input(&mut self, field: ElementId) {
         if !self.can_start_live_text_input(field) {
             return;
         }
-        let (Some(start), Some(client)) =
-            (self.live_text_start.clone(), self.active_flutter_editable_client())
-        else {
+        let (Some(start), Some(client)) = (
+            self.live_text_start.clone(),
+            self.active_flutter_editable_client(),
+        ) else {
             return;
         };
         self.hide_editable_text_toolbar(field, false);
@@ -681,10 +710,12 @@ impl Runtime {
             move || async move {
                 if let Err(message) = start(client).await {
                     dispatcher.dispatch(move |runtime: &mut Runtime| {
-                        runtime.report_editing_callback_error(incular_widgets::TextEditingCallbackError {
-                            callback: incular_widgets::TextEditingCallback::LiveTextInput,
-                            message: format!("while starting Live Text input: {message}"),
-                        });
+                        runtime.report_editing_callback_error(
+                            incular_widgets::TextEditingCallbackError {
+                                callback: incular_widgets::TextEditingCallback::LiveTextInput,
+                                message: format!("while starting Live Text input: {message}"),
+                            },
+                        );
                     });
                 }
             },
@@ -752,8 +783,11 @@ impl Runtime {
                         let controller = self.tree.text_controller(field)?;
                         let item = ContextMenuButtonItem::new(button_type, move || {
                             let text = controller.with_value(|value| {
-                                adaptive_selected_text(&value.text, value.selection.range().as_range())
-                                    .map(str::to_owned)
+                                adaptive_selected_text(
+                                    &value.text,
+                                    value.selection.range().as_range(),
+                                )
+                                .map(str::to_owned)
                             });
                             let Some(text) = text else {
                                 return;
@@ -815,8 +849,10 @@ impl Runtime {
         menus: &mut incular_platform::SystemContextMenus,
         controller: &incular_platform::SystemContextMenuController,
         items: Option<Vec<incular_platform::SystemContextMenuItem>>,
-    ) -> Result<Option<incular_platform::SystemContextMenuCommand>, incular_platform::CheckedSystemContextMenuError>
-    {
+    ) -> Result<
+        Option<incular_platform::SystemContextMenuCommand>,
+        incular_platform::CheckedSystemContextMenuError,
+    > {
         if items.as_ref().is_some_and(Vec::is_empty) {
             return Ok(None);
         }
@@ -862,7 +898,11 @@ impl Runtime {
     fn checked_system_context_menu_target(
         &self,
     ) -> Result<
-        (ElementId, incular_platform::TextInputClientId, incular_core::Rect),
+        (
+            ElementId,
+            incular_platform::TextInputClientId,
+            incular_core::Rect,
+        ),
         incular_platform::CheckedSystemContextMenuError,
     > {
         let target = self.focused_system_context_menu_target()?;
@@ -996,8 +1036,10 @@ impl Runtime {
         &mut self,
         menus: &mut incular_platform::SystemContextMenus,
         controller: &incular_platform::SystemContextMenuController,
-    ) -> Result<Option<incular_platform::SystemContextMenuCommand>, incular_platform::SystemContextMenuError>
-    {
+    ) -> Result<
+        Option<incular_platform::SystemContextMenuCommand>,
+        incular_platform::SystemContextMenuError,
+    > {
         let (field, client, rect) = self.focused_system_context_menu_target()?;
         let items = self.default_system_context_menu_items(field);
         menus.show_with_items(controller, Some(client), rect, items)
@@ -1019,7 +1061,9 @@ impl Runtime {
                     ContextMenuButtonType::Paste => SystemContextMenuItem::Paste,
                     ContextMenuButtonType::SelectAll => SystemContextMenuItem::SelectAll,
                     ContextMenuButtonType::LookUp => SystemContextMenuItem::LookUp(label(kind)),
-                    ContextMenuButtonType::SearchWeb => SystemContextMenuItem::SearchWeb(label(kind)),
+                    ContextMenuButtonType::SearchWeb => {
+                        SystemContextMenuItem::SearchWeb(label(kind))
+                    }
                     ContextMenuButtonType::Share => SystemContextMenuItem::Share(label(kind)),
                     ContextMenuButtonType::LiveTextInput => SystemContextMenuItem::LiveText,
                     _ => return None,
@@ -1038,8 +1082,10 @@ impl Runtime {
         menus: &mut incular_platform::SystemContextMenus,
         controller: &incular_platform::SystemContextMenuController,
         items: Vec<incular_platform::SystemContextMenuItem>,
-    ) -> Result<Option<incular_platform::SystemContextMenuCommand>, incular_platform::SystemContextMenuError>
-    {
+    ) -> Result<
+        Option<incular_platform::SystemContextMenuCommand>,
+        incular_platform::SystemContextMenuError,
+    > {
         if items.is_empty() {
             return Ok(None);
         }
@@ -1050,7 +1096,11 @@ impl Runtime {
     fn focused_system_context_menu_target(
         &self,
     ) -> Result<
-        (ElementId, incular_platform::TextInputClientId, incular_core::Rect),
+        (
+            ElementId,
+            incular_platform::TextInputClientId,
+            incular_core::Rect,
+        ),
         incular_platform::SystemContextMenuError,
     > {
         use incular_platform::SystemContextMenuError;
@@ -1093,7 +1143,9 @@ impl Runtime {
         };
         let editable = self.tree.text_field_is_editable(field);
         let previous = self.observed_editor_selection(field);
-        let _notifications = previous.is_some().then(|| controller.batch_user_edit_notifications());
+        let _notifications = previous
+            .is_some()
+            .then(|| controller.batch_user_edit_notifications());
         if self.run_text_intent(field, &controller, intent, editable) {
             self.report_editor_selection_delta(field, previous, SelectionChangedCause::Toolbar);
             controller.reset_caret(self.input_now());
@@ -1118,7 +1170,9 @@ impl Runtime {
         let Some(selection) = controller.selection_if_set() else {
             return false;
         };
-        let Some(span) = self.tree.text_field_suggestion_span_at_cursor_index(field, selection.extent)
+        let Some(span) = self
+            .tree
+            .text_field_suggestion_span_at_cursor_index(field, selection.extent)
         else {
             return false;
         };
@@ -1140,16 +1194,19 @@ impl Runtime {
                     return;
                 }
                 if collapse_selection {
-                    let _ = controller
-                        .replace_range_as_user_edit_and_collapse(range, &replacement);
+                    let _ = controller.replace_range_as_user_edit_and_collapse(range, &replacement);
                 } else {
                     let _ = controller.replace_range_as_user_edit(range, &replacement);
                 }
             }
         };
-        let mut buttons = span.suggestions.iter().map(|suggestion| {
-            ContextMenuButtonItem::custom(suggestion.clone(), apply(suggestion.clone()))
-        }).collect::<Vec<_>>();
+        let mut buttons = span
+            .suggestions
+            .iter()
+            .map(|suggestion| {
+                ContextMenuButtonItem::custom(suggestion.clone(), apply(suggestion.clone()))
+            })
+            .collect::<Vec<_>>();
         if self.tree.text_field_offers_suggestion_delete(field) {
             buttons.push(ContextMenuButtonItem::new(
                 ContextMenuButtonType::Delete,
@@ -1169,7 +1226,9 @@ impl Runtime {
             return false;
         }
         self.hide_text_field_toolbar_only(field);
-        let changed = self.tree.update_text_field_magnifier(field, position, position);
+        let changed = self
+            .tree
+            .update_text_field_magnifier(field, position, position);
         self.frame_requested |= changed;
         changed
     }
@@ -1182,10 +1241,12 @@ impl Runtime {
     }
 
     fn should_magnify_long_press(&self, field: ElementId, touch: bool) -> bool {
-        touch && self.focused == Some(field) && matches!(
-            self.text_shortcut_platform,
-            TextShortcutPlatform::Android | TextShortcutPlatform::Ios
-        )
+        touch
+            && self.focused == Some(field)
+            && matches!(
+                self.text_shortcut_platform,
+                TextShortcutPlatform::Android | TextShortcutPlatform::Ios
+            )
     }
 
     /// Closes the field's touch toolbar and selection handles, as Flutter's
@@ -1393,11 +1454,19 @@ impl Runtime {
         point: Offset,
         kind: PointerDeviceKind,
     ) -> Option<(ElementId, TextSelectionHandleEndpoint)> {
-        if !matches!(kind, PointerDeviceKind::Touch | PointerDeviceKind::Stylus | PointerDeviceKind::InvertedStylus) {
+        if !matches!(
+            kind,
+            PointerDeviceKind::Touch
+                | PointerDeviceKind::Stylus
+                | PointerDeviceKind::InvertedStylus
+        ) {
             return None;
         }
         let region = self.active_selectable_handles?;
-        let endpoint = self.tree.selectable_region_handles_state(region)?.hit_test_endpoint(point)?;
+        let endpoint = self
+            .tree
+            .selectable_region_handles_state(region)?
+            .hit_test_endpoint(point)?;
         Some((region, endpoint))
     }
 
@@ -1410,18 +1479,28 @@ impl Runtime {
         match phase {
             PointerPhase::Down => {
                 let (region, endpoint) = down_hit?;
-                let handles = self.tree.selectable_region_handles_state(region)?.handles()?;
-                let start_moves_anchor = self.tree.selectable_region_start_handle_moves_anchor(region)?;
+                let handles = self
+                    .tree
+                    .selectable_region_handles_state(region)?
+                    .handles()?;
+                let start_moves_anchor = self
+                    .tree
+                    .selectable_region_start_handle_moves_anchor(region)?;
                 self.cancel_text_long_press();
                 self.selectable_taps = None;
                 self.selectable_keyboard_edge = None;
-                let moves_anchor = (endpoint == TextSelectionHandleEndpoint::Start) == start_moves_anchor;
+                let moves_anchor =
+                    (endpoint == TextSelectionHandleEndpoint::Start) == start_moves_anchor;
                 self.selectable_region_handle_drag = Some(SelectableRegionHandleDrag {
                     region,
                     moves_anchor,
                     down: point,
                     origin: handles.endpoint(endpoint)?,
-                    scroll_owner: self.tree.selectable_handle_scroll_owner(region, moves_anchor, point),
+                    scroll_owner: self.tree.selectable_handle_scroll_owner(
+                        region,
+                        moves_anchor,
+                        point,
+                    ),
                     moved: false,
                 });
                 Some(region)
@@ -1437,22 +1516,37 @@ impl Runtime {
                     }
                     drag.moved = true;
                     self.selectable_region_handle_drag = Some(drag);
-                    let height = self.tree.selectable_region_handle_geometry(drag.region)
-                        .zip(self.tree.selectable_region_start_handle_moves_anchor(drag.region))
+                    let height = self
+                        .tree
+                        .selectable_region_handle_geometry(drag.region)
+                        .zip(
+                            self.tree
+                                .selectable_region_start_handle_moves_anchor(drag.region),
+                        )
                         .and_then(|(handles, first_moves_anchor)| {
-                            if first_moves_anchor == drag.moves_anchor { Some(handles.start) } else { handles.end }
+                            if first_moves_anchor == drag.moves_anchor {
+                                Some(handles.start)
+                            } else {
+                                handles.end
+                            }
                         })
                         .map_or(drag.origin.line_height, |handle| handle.line_height);
                     let target = drag.origin.anchor + delta - Offset::new(0., height * 0.5);
-                    if let Some(changed) =
-                        self.tree.drag_selectable_region_handle(drag.region, drag.moves_anchor, target)
-                    {
+                    if let Some(changed) = self.tree.drag_selectable_region_handle(
+                        drag.region,
+                        drag.moves_anchor,
+                        target,
+                    ) {
                         if changed && self.text_target_platform == TargetPlatform::Android {
-                            self.tree.emit_haptic_feedback(incular_platform::HapticFeedbackType::SelectionClick);
+                            self.tree.emit_haptic_feedback(
+                                incular_platform::HapticFeedbackType::SelectionClick,
+                            );
                         }
                         self.show_selectable_region_handles(drag.region);
                         self.tree.update_selectable_region_magnifier(
-                            drag.region, drag.moves_anchor, point,
+                            drag.region,
+                            drag.moves_anchor,
+                            point,
                         );
                         self.mark_selectable_gesture_changing(drag.region);
                         self.frame_requested = true;
@@ -1502,7 +1596,10 @@ impl Runtime {
         }
         self.active_selectable_handles = None;
         let changed = self.tree.hide_selectable_region_magnifier(region)
-            | self.tree.selectable_region_handles_state(region).is_some_and(|state| state.hide());
+            | self
+                .tree
+                .selectable_region_handles_state(region)
+                .is_some_and(|state| state.hide());
         self.frame_requested |= changed;
         changed
     }
@@ -1520,14 +1617,21 @@ impl Runtime {
         };
         let size = self.environment.borrow().viewport;
         let within_view = |point: Offset| {
-            size.width <= 0. || size.height <= 0.
-                || (point.x >= 0. && point.y >= 0. && point.x <= size.width && point.y <= size.height)
+            size.width <= 0.
+                || size.height <= 0.
+                || (point.x >= 0.
+                    && point.y >= 0.
+                    && point.x <= size.width
+                    && point.y <= size.height)
         };
-        state.update_individual_viewport(incular_widgets::TextSelectionHandleViewport {
-            handles,
-            start_in_viewport: within_view(handles.start.anchor),
-            end_in_viewport: handles.end.is_some_and(|end| within_view(end.anchor)),
-        }, now)
+        state.update_individual_viewport(
+            incular_widgets::TextSelectionHandleViewport {
+                handles,
+                start_in_viewport: within_view(handles.start.anchor),
+                end_in_viewport: handles.end.is_some_and(|end| within_view(end.anchor)),
+            },
+            now,
+        )
     }
 
     /// Selects all content as a selection-toolbar action (rather than
@@ -1540,7 +1644,8 @@ impl Runtime {
         }
         self.show_selectable_region_handles(region);
         if let Some(bounds) = self.tree.element_bounds(region) {
-            let point = bounds.origin + Offset::new(bounds.size.width / 2., bounds.size.height / 2.);
+            let point =
+                bounds.origin + Offset::new(bounds.size.width / 2., bounds.size.height / 2.);
             self.show_selectable_touch_menu(region, point);
         }
         self.frame_requested = true;
@@ -1552,14 +1657,18 @@ impl Runtime {
         if self.tree.selectable_keyboard_region(region) != Some(region) {
             return false;
         }
-        self.hide_selectable_region_toolbar_only(region) | self.hide_selectable_region_handles(region)
+        self.hide_selectable_region_toolbar_only(region)
+            | self.hide_selectable_region_handles(region)
     }
 
     pub(super) fn hide_selectable_region_toolbar_only(&mut self, region: ElementId) -> bool {
         if self.active_selectable_toolbar == Some(region) {
             self.active_selectable_toolbar = None;
         }
-        let hidden = self.tree.selectable_text_context_menu(region).is_some_and(|menu| menu.hide());
+        let hidden = self
+            .tree
+            .selectable_text_context_menu(region)
+            .is_some_and(|menu| menu.hide());
         self.frame_requested |= hidden;
         hidden
     }
@@ -1571,14 +1680,17 @@ impl Runtime {
         if self.tree.selectable_keyboard_region(region) != Some(region) {
             return false;
         }
-        if self.pending_selectable_span_press.as_ref().is_some_and(|press| {
-            self.tree.selectable_text_region(press.label) == Some(region)
-        }) {
+        if self
+            .pending_selectable_span_press
+            .as_ref()
+            .is_some_and(|press| self.tree.selectable_text_region(press.label) == Some(region))
+        {
             self.pending_selectable_span_press = None;
         }
-        if self.captured_selectable_text.is_some_and(|label| {
-            self.tree.selectable_text_region(label) == Some(region)
-        }) {
+        if self
+            .captured_selectable_text
+            .is_some_and(|label| self.tree.selectable_text_region(label) == Some(region))
+        {
             self.cancel_text_long_press();
             self.captured_selectable_text = None;
             self.selectable_tap_menu_was_showing = false;
@@ -1587,11 +1699,17 @@ impl Runtime {
         if self.selectable_taps.is_some_and(|run| run.area == region) {
             self.selectable_taps = None;
         }
-        if self.selectable_region_handle_drag.is_some_and(|drag| drag.region == region) {
+        if self
+            .selectable_region_handle_drag
+            .is_some_and(|drag| drag.region == region)
+        {
             self.selectable_region_handle_drag = None;
             self.finalize_selectable_gesture();
         }
-        if self.selectable_keyboard_edge.is_some_and(|edge| edge.area == region) {
+        if self
+            .selectable_keyboard_edge
+            .is_some_and(|edge| edge.area == region)
+        {
             self.selectable_keyboard_edge = None;
         }
         let changed = self.tree.selectable_text_clear_selection(region);
@@ -1610,7 +1728,9 @@ impl Runtime {
 
     pub(super) fn selectable_tap_allows_long_press(&self, kind: PointerDeviceKind) -> bool {
         kind != PointerDeviceKind::Touch
-            || self.selectable_taps.is_none_or(|run| run.kind != kind || run.effective == 1)
+            || self
+                .selectable_taps
+                .is_none_or(|run| run.kind != kind || run.effective == 1)
     }
 
     fn mark_selectable_gesture_changing(&mut self, label: ElementId) {
@@ -1645,7 +1765,10 @@ impl Runtime {
         self.captured_selectable_text = Some(press.label);
         self.selectable_tap_menu_was_showing = press.menu_was_showing;
         self.selectable_text_primary_down(
-            press.label, press.position, PointerDeviceKind::Mouse, press.device,
+            press.label,
+            press.position,
+            PointerDeviceKind::Mouse,
+            press.device,
         );
         self.frame_requested = true;
     }
@@ -1665,7 +1788,9 @@ impl Runtime {
                 run.area == area
                     && run.kind == kind
                     && run.device == device
-                    && run.last_up.is_some_and(|up| now.saturating_duration_since(up) <= DOUBLE_TAP_TIMEOUT)
+                    && run
+                        .last_up
+                        .is_some_and(|up| now.saturating_duration_since(up) <= DOUBLE_TAP_TIMEOUT)
                     && delta.x.hypot(delta.y) <= DOUBLE_TAP_SLOP
             })
             .map_or(1, |run| run.count.saturating_add(1))
@@ -1688,7 +1813,8 @@ impl Runtime {
         kind: PointerDeviceKind,
         device: u64,
     ) -> bool {
-        if cfg!(target_arch = "wasm32") || kind != PointerDeviceKind::Touch
+        if cfg!(target_arch = "wasm32")
+            || kind != PointerDeviceKind::Touch
             || !self.defers_single_selectable_tap(kind)
         {
             return false;
@@ -1708,7 +1834,8 @@ impl Runtime {
         device: u64,
     ) -> bool {
         self.selectable_keyboard_edge = None;
-        let mobile_touch = kind == PointerDeviceKind::Touch && self.defers_single_selectable_tap(kind);
+        let mobile_touch =
+            kind == PointerDeviceKind::Touch && self.defers_single_selectable_tap(kind);
         let area = if kind == PointerDeviceKind::Mouse || mobile_touch {
             self.tree.selectable_text_region(label)
         } else {
@@ -1720,7 +1847,9 @@ impl Runtime {
                 // leave a collapsed range behind. Resolve taps only on Up.
                 return true;
             }
-            return self.tree.selectable_text_set_selection(label, position, false);
+            return self
+                .tree
+                .selectable_text_set_selection(label, position, false);
         };
         let count = self.next_selectable_tap_count(area, position, kind, device);
         let effective = self.effective_selectable_tap_count(count, mobile_touch);
@@ -1758,9 +1887,8 @@ impl Runtime {
         if deferred || inert_touch || delayed_word {
             return true;
         }
-        let desktop_first_press = effective == 1
-            && kind == PointerDeviceKind::Mouse
-            && self.is_desktop_text_platform();
+        let desktop_first_press =
+            effective == 1 && kind == PointerDeviceKind::Mouse && self.is_desktop_text_platform();
         let extend = desktop_first_press && self.keyboard_modifiers.shift();
         if desktop_first_press && !extend {
             // Clearing and placing a caret are distinct Flutter selection
@@ -1769,7 +1897,9 @@ impl Runtime {
             self.tree.selectable_text_clear_selection(label);
         }
         let selected = unit.is_some()
-            || self.tree.selectable_text_set_selection(label, position, extend);
+            || self
+                .tree
+                .selectable_text_set_selection(label, position, extend);
         if selected {
             self.mark_selectable_gesture_changing(label);
         }
@@ -1783,7 +1913,8 @@ impl Runtime {
         position: Offset,
         kind: PointerDeviceKind,
     ) -> Option<ElementId> {
-        let mobile_touch = kind == PointerDeviceKind::Touch && self.defers_single_selectable_tap(kind);
+        let mobile_touch =
+            kind == PointerDeviceKind::Touch && self.defers_single_selectable_tap(kind);
         if mobile_touch && self.selectable_taps.is_none_or(|run| run.effective != 2) {
             return None;
         }
@@ -1793,7 +1924,10 @@ impl Runtime {
             let mut run = *run;
             if mobile_touch
                 && cfg!(target_arch = "wasm32")
-                && matches!(self.text_target_platform, TargetPlatform::Android | TargetPlatform::Fuchsia)
+                && matches!(
+                    self.text_target_platform,
+                    TargetPlatform::Android | TargetPlatform::Fuchsia
+                )
             {
                 return None;
             }
@@ -1801,7 +1935,9 @@ impl Runtime {
                 if !run.dragged {
                     return None;
                 }
-                let word = self.tree.selectable_text_select_word_at(run.anchor, run.down)?;
+                let word = self
+                    .tree
+                    .selectable_text_select_word_at(run.anchor, run.down)?;
                 run.unit = Some(SelectableTapUnit::Word(word));
                 run.delayed_word = false;
                 self.selectable_taps = Some(run);
@@ -1811,7 +1947,10 @@ impl Runtime {
                 if !run.dragged {
                     return None;
                 }
-                if !self.tree.selectable_text_set_selection(run.anchor, run.down, false) {
+                if !self
+                    .tree
+                    .selectable_text_set_selection(run.anchor, run.down, false)
+                {
                     return None;
                 }
                 if let Some(run) = self.selectable_taps.as_mut() {
@@ -1823,16 +1962,22 @@ impl Runtime {
                     return None;
                 }
                 let target = match unit {
-                    SelectableTapUnit::Word(word) => self.tree
+                    SelectableTapUnit::Word(word) => self
+                        .tree
                         .selectable_text_extend_word_drag(run.anchor, word, target, position),
-                    SelectableTapUnit::Paragraph(paragraph) => self.tree
-                        .selectable_text_extend_paragraph_drag(run.anchor, paragraph, target, position),
+                    SelectableTapUnit::Paragraph(paragraph) => {
+                        self.tree.selectable_text_extend_paragraph_drag(
+                            run.anchor, paragraph, target, position,
+                        )
+                    }
                 }?;
                 self.mark_selectable_gesture_changing(target);
                 return Some(target);
             }
         }
-        let target = self.tree.selectable_text_extend_pointer_drag(current, target, position)?;
+        let target = self
+            .tree
+            .selectable_text_extend_pointer_drag(current, target, position)?;
         if kind == PointerDeviceKind::Mouse {
             self.mark_selectable_gesture_changing(target);
         }
@@ -1855,11 +2000,23 @@ impl Runtime {
         self.arm_selection_edge_scroll(run.anchor, run.down, position, now);
     }
 
-    fn arm_selection_edge_scroll(&mut self, label: ElementId, down: Offset, position: Offset, now: Instant) {
+    fn arm_selection_edge_scroll(
+        &mut self,
+        label: ElementId,
+        down: Offset,
+        position: Offset,
+        now: Instant,
+    ) {
         if let Some(scroll) = self.selection_edge_scroll.as_mut() {
             if scroll.activity.is_current()
-                && self.tree.selection_edge_scroll_geometry(
-                    scroll.owner, scroll.activity.controller(), position).is_some()
+                && self
+                    .tree
+                    .selection_edge_scroll_geometry(
+                        scroll.owner,
+                        scroll.activity.controller(),
+                        position,
+                    )
+                    .is_some()
             {
                 scroll.position = position;
                 return;
@@ -1867,16 +2024,27 @@ impl Runtime {
             self.stop_selection_edge_scroll();
             return;
         }
-        let Some((owner, controller)) = self.tree.selection_edge_scroll_owner(label, down)
-        else { return; };
-        let Some(attachment) = controller.attachment_id() else { return; };
-        if self.tree.selection_edge_scroll_geometry(owner, &controller, position).is_none() {
+        let Some((owner, controller)) = self.tree.selection_edge_scroll_owner(label, down) else {
+            return;
+        };
+        let Some(attachment) = controller.attachment_id() else {
+            return;
+        };
+        if self
+            .tree
+            .selection_edge_scroll_geometry(owner, &controller, position)
+            .is_none()
+        {
             return;
         }
         let activity = controller.start_owned_activity(incular_scroll::ActivityOrigin::Animation);
         if activity.is_current() && controller.attachment_id() == Some(attachment) {
             self.selection_edge_scroll = Some(SelectionEdgeScroll {
-                owner, attachment, position, at: now, activity,
+                owner,
+                attachment,
+                position,
+                at: now,
+                activity,
             });
             self.frame_requested = true;
         }
@@ -1894,27 +2062,34 @@ impl Runtime {
             scroll.activity.finish();
             return None;
         }
-        let Some((delta, sample)) = self.tree.selection_edge_scroll_geometry(
-            scroll.owner, controller, scroll.position,
-        ) else {
+        let Some((delta, sample)) =
+            self.tree
+                .selection_edge_scroll_geometry(scroll.owner, controller, scroll.position)
+        else {
             scroll.activity.finish();
             return None;
         };
         let elapsed = now.saturating_duration_since(scroll.at).as_secs_f32();
         scroll.at = now;
         let previous = controller.offset();
-        let Some(commit) = scroll.activity.drive(delta * (elapsed / 0.033).clamp(0., 1.)) else {
+        let Some(commit) = scroll
+            .activity
+            .drive(delta * (elapsed / 0.033).clamp(0., 1.))
+        else {
             return None;
         };
         if !scroll.activity.is_current()
-            || controller.offset() != commit.offset || controller.revision() != commit.revision
+            || controller.offset() != commit.offset
+            || controller.revision() != commit.revision
         {
             scroll.activity.finish();
             return None;
         }
         let moved = (commit.offset != previous).then_some((sample, scroll.position));
-        if self.tree.selection_edge_scroll_geometry(
-            scroll.owner, controller, scroll.position).is_some()
+        if self
+            .tree
+            .selection_edge_scroll_geometry(scroll.owner, controller, scroll.position)
+            .is_some()
         {
             self.selection_edge_scroll = Some(scroll);
         } else {
@@ -1929,18 +2104,23 @@ impl Runtime {
     pub(super) fn refresh_scrolled_selection(&mut self, sample: Offset, actual: Offset) {
         let hit = self.tree.selectable_text_at(sample);
         if let Some(drag) = self.selectable_region_handle_drag {
-            if self.tree.drag_selectable_region_handle_with_hit(
-                drag.region, drag.moves_anchor, actual, hit,
-            ).is_some() {
+            if self
+                .tree
+                .drag_selectable_region_handle_with_hit(drag.region, drag.moves_anchor, actual, hit)
+                .is_some()
+            {
                 self.show_selectable_region_handles(drag.region);
                 self.mark_selectable_gesture_changing(drag.region);
             }
             return;
         }
-        let Some(current) = self.captured_selectable_text else { return; };
+        let Some(current) = self.captured_selectable_text else {
+            return;
+        };
         let target = if let Some(press) = self.text_long_press
             && press.started
-            && let (LongPressTarget::Label(anchor), Some(held)) = (press.target, press.held_selection)
+            && let (LongPressTarget::Label(anchor), Some(held)) =
+                (press.target, press.held_selection)
         {
             let target = self.extend_held_selection(anchor, held, hit, actual);
             if let Some(target) = target {
@@ -1992,16 +2172,18 @@ impl Runtime {
             let effective = run.map_or(1, |run| run.effective);
             if effective == 1 && pending_label_tap {
                 if !self.toggle_ios_selection_toolbar_on_tap(label, position, menu_was_showing)
-                    && self.tree.selectable_text_set_selection(label, position, false)
+                    && self
+                        .tree
+                        .selectable_text_set_selection(label, position, false)
                 {
                     self.mark_selectable_gesture_changing(label);
                 }
             } else if effective == 2 && run.is_some_and(|run| run.unit.is_some()) {
                 self.show_selectable_region_handles(label);
                 let dragged = run.is_some_and(|run| run.dragged);
-                if dragged || !self.toggle_ios_selection_toolbar_on_tap(
-                    label, position, menu_was_showing,
-                ) {
+                if dragged
+                    || !self.toggle_ios_selection_toolbar_on_tap(label, position, menu_was_showing)
+                {
                     self.show_selectable_touch_menu(label, position);
                 }
             } else if effective == 3 {
@@ -2031,7 +2213,9 @@ impl Runtime {
             run.last_up = Some(now);
             if run.deferred
                 && !self.toggle_ios_selection_toolbar_on_tap(label, position, menu_was_showing)
-                && self.tree.selectable_text_set_selection(label, position, false)
+                && self
+                    .tree
+                    .selectable_text_set_selection(label, position, false)
             {
                 self.mark_selectable_gesture_changing(label);
             }
@@ -2152,7 +2336,9 @@ impl Runtime {
         let effective_count = self.effective_tap_count(raw_count);
         let touch = matches!(
             kind,
-            PointerDeviceKind::Touch | PointerDeviceKind::Stylus | PointerDeviceKind::InvertedStylus
+            PointerDeviceKind::Touch
+                | PointerDeviceKind::Stylus
+                | PointerDeviceKind::InvertedStylus
         );
         let ios_touch_tap = self.text_shortcut_platform == TextShortcutPlatform::Ios
             && self.tree.text_field_uses_platform_tap_selection(field)
@@ -2161,9 +2347,14 @@ impl Runtime {
             && !shift;
         let ios_misspelling_tap = ios_touch_tap
             && self.tree.text_field_spell_check_toolbar(field).is_some()
-            && self.tree.text_field_position_at(field, position).is_some_and(|(offset, _)| {
-                self.tree.text_field_suggestion_span_at_cursor_index(field, offset).is_some()
-            });
+            && self
+                .tree
+                .text_field_position_at(field, position)
+                .is_some_and(|(offset, _)| {
+                    self.tree
+                        .text_field_suggestion_span_at_cursor_index(field, offset)
+                        .is_some()
+                });
         self.text_taps = Some(TextTapRun {
             field,
             down_position: position,
@@ -2193,10 +2384,16 @@ impl Runtime {
         let start_handwriting = !cfg!(target_arch = "wasm32")
             && self.text_target_platform == TargetPlatform::Android
             && effective_count == 1
-            && matches!(kind, PointerDeviceKind::Stylus | PointerDeviceKind::InvertedStylus)
+            && matches!(
+                kind,
+                PointerDeviceKind::Stylus | PointerDeviceKind::InvertedStylus
+            )
             && self.tree.text_field_has_selection_gesture_builder(field)
             && self.tree.flutter_handwriting_eligible(field)
-            && self.android_stylus_handwriting.as_ref().is_some_and(|host| (host.is_available)());
+            && self
+                .android_stylus_handwriting
+                .as_ref()
+                .is_some_and(|host| (host.is_available)());
         match effective_count {
             2 => {
                 self.text_field_select_word_at(field, position, now);
@@ -2377,7 +2574,8 @@ impl Runtime {
                 return;
             }
             if android {
-                self.tree.text_field_set_caret(run.field, run.down_position, false, now);
+                self.tree
+                    .text_field_set_caret(run.field, run.down_position, false, now);
                 self.report_editor_selection_delta(run.field, previous, SelectionChangedCause::Tap);
             }
         }
@@ -2404,7 +2602,8 @@ impl Runtime {
                 self.finish_ios_touch_selection(run, position);
             } else {
                 let previous = self.observed_editor_selection(run.field);
-                self.tree.text_field_set_caret(run.field, run.down_position, false, now);
+                self.tree
+                    .text_field_set_caret(run.field, run.down_position, false, now);
                 self.report_editor_selection_delta(run.field, previous, SelectionChangedCause::Tap);
                 self.hide_text_field_overlays(run.field);
             }
@@ -2455,11 +2654,12 @@ impl Runtime {
             controller.selection_is_directional(),
         );
         self.select_editable_word_edge_at(field, run.down_position);
-        let unchanged = previous == (
-            controller.selection_if_set(),
-            controller.caret_affinity(),
-            controller.selection_is_directional(),
-        );
+        let unchanged = previous
+            == (
+                controller.selection_if_set(),
+                controller.caret_affinity(),
+                controller.selection_is_directional(),
+            );
         self.report_editor_selection_delta(field, before, SelectionChangedCause::Tap);
         self.finish_ios_touch_toolbar(run, position, unchanged && run.was_focused && editable);
     }
@@ -2482,7 +2682,10 @@ impl Runtime {
         {
             state.close();
         }
-        if self.editable_toolbar_scroll.is_some_and(|scroll| scroll.field == field) {
+        if self
+            .editable_toolbar_scroll
+            .is_some_and(|scroll| scroll.field == field)
+        {
             self.editable_toolbar_scroll = None;
         }
         if let Some(menu) = self.tree.text_field_toolbar_state(field) {
@@ -2513,7 +2716,10 @@ impl Runtime {
             base
         };
         let changed = self.tree.text_field_select(
-            field, TextSelection::new(base, extent), affinity, self.input_now(),
+            field,
+            TextSelection::new(base, extent),
+            affinity,
+            self.input_now(),
         );
         self.frame_requested |= changed;
         changed
@@ -2569,7 +2775,10 @@ impl Runtime {
             }
         });
         let changed = self.tree.text_field_select(
-            field, TextSelection::collapsed(boundary), affinity, self.input_now(),
+            field,
+            TextSelection::collapsed(boundary),
+            affinity,
+            self.input_now(),
         );
         self.frame_requested |= changed;
         changed
@@ -2867,11 +3076,14 @@ impl Runtime {
                     // Android, Fuchsia, Linux and Windows select the word.
                     self.text_field_select_word_at(field, press.down_position, now);
                 }
-                self.report_editor_selection_delta(field, previous, SelectionChangedCause::LongPress);
+                self.report_editor_selection_delta(
+                    field,
+                    previous,
+                    SelectionChangedCause::LongPress,
+                );
                 if self.should_magnify_long_press(field, press.touch) {
                     self.show_editable_magnifier(field, press.down_position);
                 }
-
             }
             LongPressTarget::FieldToolbar(field) => {
                 if !self.tree.is_text_field(field)
@@ -2890,16 +3102,25 @@ impl Runtime {
                     self.text_long_press = None;
                     return false;
                 }
-                self.tree.emit_haptic_feedback(incular_platform::HapticFeedbackType::SelectionClick);
+                self.tree
+                    .emit_haptic_feedback(incular_platform::HapticFeedbackType::SelectionClick);
                 let probe = press.word_probe.unwrap_or(press.down_position);
                 press.held_selection = if self.tree.selectable_text_hit_is_selected(label, probe) {
                     Some(HeldSelection::ExistingRange)
                 } else {
-                    self.tree.selectable_text_select_word_at(label, probe).map(HeldSelection::Word)
+                    self.tree
+                        .selectable_text_select_word_at(label, probe)
+                        .map(HeldSelection::Word)
                 };
                 if press.held_selection.is_some() {
-                    if press.word_probe.is_some() && let Some((device, pointer)) = self.legacy_pointer {
-                        self.tree.accept_selectable_padding_long_press(self.gesture_window(), device, pointer);
+                    if press.word_probe.is_some()
+                        && let Some((device, pointer)) = self.legacy_pointer
+                    {
+                        self.tree.accept_selectable_padding_long_press(
+                            self.gesture_window(),
+                            device,
+                            pointer,
+                        );
                     }
                     self.mark_selectable_gesture_changing(label);
                 }
@@ -2959,21 +3180,20 @@ impl Runtime {
                         now,
                     );
                 }
-                self.report_editor_selection_delta(field, previous, SelectionChangedCause::LongPress);
+                self.report_editor_selection_delta(
+                    field,
+                    previous,
+                    SelectionChangedCause::LongPress,
+                );
                 if self.should_magnify_long_press(field, press.touch) {
                     self.show_editable_magnifier(field, position);
                 }
-
             }
             LongPressTarget::FieldToolbar(_) => return true,
             LongPressTarget::Label(label) => {
                 if let Some(held) = press.held_selection
-                    && let Some(target) = self.extend_held_selection(
-                        label,
-                        held,
-                        selectable_target,
-                        position,
-                    )
+                    && let Some(target) =
+                        self.extend_held_selection(label, held, selectable_target, position)
                 {
                     self.mark_selectable_gesture_changing(target);
                     self.set_focus(Some(target));
@@ -2995,12 +3215,12 @@ impl Runtime {
         position: Offset,
     ) -> Option<ElementId> {
         match held {
-            HeldSelection::Word(word) => {
-                self.tree.selectable_text_extend_word_drag(label, word, hit, position)
-            }
-            HeldSelection::ExistingRange => {
-                self.tree.selectable_text_extend_held_range(label, hit, position)
-            }
+            HeldSelection::Word(word) => self
+                .tree
+                .selectable_text_extend_word_drag(label, word, hit, position),
+            HeldSelection::ExistingRange => self
+                .tree
+                .selectable_text_extend_held_range(label, hit, position),
         }
     }
 
@@ -3015,10 +3235,12 @@ impl Runtime {
         };
         let field_direction = self.text_shortcut_platform == TextShortcutPlatform::Ios;
         let handles = if state.uses_individual_presentation() {
-            self.tree.text_field_selection_handle_viewport(field, field_direction)
+            self.tree
+                .text_field_selection_handle_viewport(field, field_direction)
                 .map(|viewport| viewport.handles)
         } else {
-            self.tree.text_field_selection_handle_geometry_with_field_direction(field, field_direction)
+            self.tree
+                .text_field_selection_handle_geometry_with_field_direction(field, field_direction)
         };
         if let Some(handles) = handles {
             state.show(handles);
@@ -3099,10 +3321,12 @@ impl Runtime {
                 Some(run) => run.field == field && run.was_focused,
                 // An accepted finger drag from a focused editor consumes
                 // its pending tap without synthesizing a tap callback.
-                None => kind == PointerDeviceKind::Touch
-                    && self.captured_text_field == Some(field)
-                    && self.focused == Some(field)
-                    && self.pending_mobile_text_touch.is_none(),
+                None => {
+                    kind == PointerDeviceKind::Touch
+                        && self.captured_text_field == Some(field)
+                        && self.focused == Some(field)
+                        && self.pending_mobile_text_touch.is_none()
+                }
             },
             _ => true,
         }
@@ -3381,7 +3605,6 @@ impl Runtime {
             self.hide_editable_magnifier(field);
         }
     }
-
 }
 
 /// A direct finger drag in an editor's private viewport.
@@ -3445,7 +3668,8 @@ impl Runtime {
                         TextShortcutPlatform::Android | TextShortcutPlatform::Ios
                     )
             });
-        self.editable_toolbar_scroll = current.map(|offset| EditableToolbarScroll { field, offset });
+        self.editable_toolbar_scroll =
+            current.map(|offset| EditableToolbarScroll { field, offset });
         if current.is_none_or(|current| current == previous.offset) {
             return false;
         }
@@ -3709,7 +3933,10 @@ impl Runtime {
         let Some(restore) = self.editable_toolbar_restore else {
             return false;
         };
-        let current = self.tree.text_controller(restore.field).map(|controller| controller.revisions());
+        let current = self
+            .tree
+            .text_controller(restore.field)
+            .map(|controller| controller.revisions());
         if self.focused != Some(restore.field) || current != Some(restore.revisions) {
             self.editable_toolbar_restore = None;
             return false;
@@ -3717,7 +3944,10 @@ impl Runtime {
         if !restore.after_drag || self.editable_user_scroll_active(restore.field) {
             return false;
         }
-        if self.tree.editable_toolbar_selection_is_visible(restore.field) {
+        if self
+            .tree
+            .editable_toolbar_selection_is_visible(restore.field)
+        {
             self.editable_toolbar_restore = None;
             return self.show_flutter_editor_toolbar();
         }
@@ -3829,7 +4059,8 @@ impl Runtime {
                 return;
             }
             drag.started = true;
-            if self.tree.editable_drag_start_behavior(drag.field) == Some(DragStartBehavior::Start) {
+            if self.tree.editable_drag_start_behavior(drag.field) == Some(DragStartBehavior::Start)
+            {
                 let center = drag.drag_y + drag.target;
                 drag.drag_y = position.y;
                 drag.target = center - position.y;
@@ -3838,11 +4069,16 @@ impl Runtime {
             // the handle moves; `_handleAnyDragEnd` shows it again.
             self.start_text_handle_magnifier(drag.field, position, drag.drag_y + drag.target);
         }
-        if let Some(next_y) = self.tree.editable_handle_drag_y(drag.field, position, drag.drag_y) {
+        if let Some(next_y) = self
+            .tree
+            .editable_handle_drag_y(drag.field, position, drag.drag_y)
+        {
             drag.drag_y = next_y;
             let target = Offset::new(position.x, drag.drag_y + drag.target);
             self.text_handle_select(&drag, target, self.input_now());
-            self.frame_requested |= self.tree.update_text_field_magnifier(drag.field, position, target);
+            self.frame_requested |= self
+                .tree
+                .update_text_field_magnifier(drag.field, position, target);
         }
         self.text_handle_drag = Some(drag);
         self.frame_requested = true;
@@ -3852,11 +4088,9 @@ impl Runtime {
         if let Some(menu) = self.tree.text_field_context_menu(field) {
             self.frame_requested |= menu.hide();
         }
-        self.frame_requested |= self.tree.update_text_field_magnifier(
-            field,
-            position,
-            Offset::new(position.x, centre),
-        );
+        self.frame_requested |=
+            self.tree
+                .update_text_field_magnifier(field, position, Offset::new(position.x, centre));
     }
 
     pub(super) fn cancel_text_handle_drag(&mut self) {
@@ -3887,8 +4121,12 @@ impl Runtime {
             } else {
                 let normalized = start.extent >= start.base;
                 match (drag.handle, normalized) {
-                    (TextSelectionHandleEndpoint::End, true) => TextSelection::new(start.base, offset),
-                    (TextSelectionHandleEndpoint::End, false) => TextSelection::new(start.extent, offset),
+                    (TextSelectionHandleEndpoint::End, true) => {
+                        TextSelection::new(start.base, offset)
+                    }
+                    (TextSelectionHandleEndpoint::End, false) => {
+                        TextSelection::new(start.extent, offset)
+                    }
                     (_, true) => TextSelection::new(start.extent, offset),
                     (_, false) => TextSelection::new(start.base, offset),
                 }
@@ -3918,11 +4156,14 @@ impl Runtime {
                 TextShortcutPlatform::Ios | TextShortcutPlatform::MacOs
             )
             && controller.selection() == next
-            && self.tree.text_controller(drag.field).is_some_and(|mounted| mounted == controller)
+            && self
+                .tree
+                .text_controller(drag.field)
+                .is_some_and(|mounted| mounted == controller)
         {
-            self.frame_requested |= self.tree.text_field_bring_position_into_view(
-                drag.field, next.base, affinity,
-            );
+            self.frame_requested |= self
+                .tree
+                .text_field_bring_position_into_view(drag.field, next.base, affinity);
             self.preserve_selection_scroll(drag.field, &controller);
         }
     }
@@ -3940,9 +4181,11 @@ impl Runtime {
             let delta = position - drag.down_position;
             if drag.on_knob
                 && delta.x.hypot(delta.y) <= TOUCH_SLOP
-                && !self.tree.dispatch_text_selection_handle_tap(drag.field, |error| {
-                    self.report_editing_callback_error(error);
-                })
+                && !self
+                    .tree
+                    .dispatch_text_selection_handle_tap(drag.field, |error| {
+                        self.report_editing_callback_error(error);
+                    })
                 && drag.handle == TextSelectionHandleEndpoint::Collapsed
             {
                 self.text_field_toggle_toolbar(drag.field, drag.down_position);
@@ -3977,6 +4220,8 @@ impl Runtime {
 /// Use that only for eligibility; the host must receive the whole selection.
 fn adaptive_selected_text(text: &str, selection: std::ops::Range<usize>) -> Option<&str> {
     text.get(selection).filter(|selected| {
-        !selected.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}').is_empty()
+        !selected
+            .trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
+            .is_empty()
     })
 }

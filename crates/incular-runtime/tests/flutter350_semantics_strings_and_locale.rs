@@ -364,8 +364,7 @@ fn text_only_semantic_values_and_hints_retain_direction_without_a_label() {
     let span = StringAttribute::spell_out(0..4);
     for direction in [TextDirection::Ltr, TextDirection::Rtl] {
         for property in 0..4 {
-            let attributed =
-                AttributedString::try_with_attributes(value, [span.clone()]).unwrap();
+            let attributed = AttributedString::try_with_attributes(value, [span.clone()]).unwrap();
             let semantics = Semantics::new(Placeholder::new());
             let semantics = match property {
                 0 => semantics.attributed_value(attributed),
@@ -384,13 +383,19 @@ fn text_only_semantic_values_and_hints_retain_direction_without_a_label() {
             match property {
                 0 => {
                     assert_eq!(node.value.as_deref(), Some(value));
-                    assert_eq!(node.state.text_attributes.as_ref().unwrap().value, [span.clone()]);
+                    assert_eq!(
+                        node.state.text_attributes.as_ref().unwrap().value,
+                        [span.clone()]
+                    );
                 }
                 1 => assert_eq!(node.state.decreased_value.as_deref(), Some(value)),
                 2 => assert_eq!(node.state.increased_value.as_deref(), Some(value)),
                 _ => {
                     assert_eq!(node.description.as_deref(), Some(value));
-                    assert_eq!(node.state.text_attributes.as_ref().unwrap().hint, [span.clone()]);
+                    assert_eq!(
+                        node.state.text_attributes.as_ref().unwrap().hint,
+                        [span.clone()]
+                    );
                 }
             }
         }

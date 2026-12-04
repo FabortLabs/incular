@@ -59,11 +59,11 @@ use incular_navigation::{
 };
 use incular_rendering::DisplayList;
 use incular_widgets::{
-    AnimatedModalBarrier, ExcludeFocus, ExcludeFocusTraversal, FocusScope,
-    FocusScopeNode, FocusTraversalGroup, GlobalKey, IgnorePointer, LayoutBuilder,
-    ModalBarrier as ModalBarrierWidget,
-    NavigationNotification, NavigationNotificationKind, NotificationDispatcher, OptionalColorAnimation,
-    SizedBox, Stack, UnmanagedRestorationScope, Visibility, Widget,
+    AnimatedModalBarrier, ExcludeFocus, ExcludeFocusTraversal, FocusScope, FocusScopeNode,
+    FocusTraversalGroup, GlobalKey, IgnorePointer, LayoutBuilder,
+    ModalBarrier as ModalBarrierWidget, NavigationNotification, NavigationNotificationKind,
+    NotificationDispatcher, OptionalColorAnimation, SizedBox, Stack, UnmanagedRestorationScope,
+    Visibility, Widget,
     internal::{
         ElementId, Key, ModalBarrierDismissScope, TapRegionRouteCurrent, TreeError, WidgetTree,
     },
@@ -401,7 +401,8 @@ pub struct RouteOutlet {
     bindings: HashMap<RouteId, RouteTaskBinding>,
     tags: Rc<RefCell<HashMap<RouteId, Key>>>,
     route_focus_scopes: RefCell<HashMap<RouteId, MountedRouteFocusScope>>,
-    route_back_scopes: RefCell<HashMap<RouteId, Rc<incular_widgets::NavigationBackButtonDispatcher>>>,
+    route_back_scopes:
+        RefCell<HashMap<RouteId, Rc<incular_widgets::NavigationBackButtonDispatcher>>>,
     // Stored with the route identity, not its possibly unmounted body.
     route_page_storage: RefCell<HashMap<RouteId, incular_widgets::PageStorageBucket>>,
     /// Directly nested outlets, weakest first. Elements inside a nested
@@ -930,9 +931,10 @@ impl RouteOutlet {
     pub(crate) fn requests_navigation_frame(&self, runtime: &Runtime) -> bool {
         self.live_driver() == Some(runtime.id())
             && self.live_parent().is_none()
-            && self.mount.get().is_some_and(|id| {
-                runtime.tree().element_with_key(&self.root_key) == Some(id)
-            })
+            && self
+                .mount
+                .get()
+                .is_some_and(|id| runtime.tree().element_with_key(&self.root_key) == Some(id))
             && self.has_unattempted_navigation(runtime.id())
     }
 
@@ -947,9 +949,9 @@ impl RouteOutlet {
                 .iter()
                 .filter_map(Weak::upgrade)
                 .any(|nested| {
-                    nested.try_borrow().is_ok_and(|nested| {
-                        nested.has_unattempted_navigation(runtime_id)
-                    })
+                    nested
+                        .try_borrow()
+                        .is_ok_and(|nested| nested.has_unattempted_navigation(runtime_id))
                 })
     }
 
@@ -1118,9 +1120,11 @@ impl RouteOutlet {
         let retained_focus_owner = self
             .focus_neutral_activation
             .and_then(|(revision, owner)| (attempt.revision == revision).then_some(owner))
-            .or_else(|| self.focus_neutral_reorder.and_then(|(revision, owner)| {
-                (attempt.revision == revision).then_some(owner).flatten()
-            }));
+            .or_else(|| {
+                self.focus_neutral_reorder.and_then(|(revision, owner)| {
+                    (attempt.revision == revision).then_some(owner).flatten()
+                })
+            });
         // Building an incoming route is speculative. Preserve the live
         // focus of a retained outgoing route until the build is admitted:
         // a builder can navigate again, fail, or request an unsupported
@@ -1134,7 +1138,14 @@ impl RouteOutlet {
         // first opaque page.
         let (exiting, deferred) = {
             let animated = self.animated.borrow();
-            (animated.exiting.clone(), animated.deferred_batch.keys().copied().collect::<HashSet<_>>())
+            (
+                animated.exiting.clone(),
+                animated
+                    .deferred_batch
+                    .keys()
+                    .copied()
+                    .collect::<HashSet<_>>(),
+            )
         };
         // A replaced opaque route can still sit between its incoming
         // replacement and older pages. Until that outgoing route is
@@ -1170,9 +1181,9 @@ impl RouteOutlet {
         // The incoming route's offstage Hero-preparation frame still owns
         // input. Do not let pointer hits fall through its invisible layout
         // to the previous route, which remains painted for this one frame.
-        let preparing_current_hero = routes.iter().any(|route| {
-            attempt.active == Some(route.id) && route.heroes().preparing_flight()
-        });
+        let preparing_current_hero = routes
+            .iter()
+            .any(|route| attempt.active == Some(route.id) && route.heroes().preparing_flight());
         let mut children = Vec::with_capacity(routes.len() + exiting.len() * 2);
         let entering_before_dependents = self.presented.is_some_and(|previous| {
             attempt.active != Some(previous) && self.navigator.observes_modal_currency(previous)
@@ -1251,9 +1262,9 @@ impl RouteOutlet {
             let mut scoped_children = children.clone();
             let controller = HeroControllerScope::maybe_of(context);
             if let Some(overlay) = navigator.scoped_hero_overlay(controller.is_some()) {
-                scoped_children.push(overlay.with_key(Key::String(format!(
-                    "route-hero-overlay-{namespace}",
-                ))));
+                scoped_children.push(
+                    overlay.with_key(Key::String(format!("route-hero-overlay-{namespace}",))),
+                );
             }
             if let Some(controller) = controller {
                 let controller_id = controller.scope_id();
@@ -1289,7 +1300,8 @@ impl RouteOutlet {
         let root = incular_widgets::internal::RouteInputFence::new({
             let navigator = self.navigator.clone();
             move || navigator.input_epoch() == input_epoch
-        }).wrap(root);
+        })
+        .wrap(root);
         let root = incular_widgets::internal::shared_environment_scope(
             self.navigator_context.clone(),
             root,
@@ -1375,9 +1387,9 @@ impl RouteOutlet {
                     }
                 })
                 .clone();
-            let directional_edge = route.directional_traversal_edge_behavior.unwrap_or_else(|| {
-                self.navigator.route_directional_traversal_edge_behavior()
-            });
+            let directional_edge = route
+                .directional_traversal_edge_behavior
+                .unwrap_or_else(|| self.navigator.route_directional_traversal_edge_behavior());
             content = Widget::from(
                 FocusScope::new(content)
                     .node(scope.node)
@@ -1434,13 +1446,15 @@ impl RouteOutlet {
             .entry(id)
             .or_insert_with(|| {
                 let navigator = self.navigator.clone();
-                let dispatcher = Rc::new(incular_widgets::NavigationBackButtonDispatcher::for_mounted_route_dispatch(
-                    move || navigator.current().is_some_and(|route| route.id == id),
-                    {
-                        let navigator = self.navigator.clone();
-                        move || navigator.mounted_dispatch_back()
-                    },
-                ));
+                let dispatcher = Rc::new(
+                    incular_widgets::NavigationBackButtonDispatcher::for_mounted_route_dispatch(
+                        move || navigator.current().is_some_and(|route| route.id == id),
+                        {
+                            let navigator = self.navigator.clone();
+                            move || navigator.mounted_dispatch_back()
+                        },
+                    ),
+                );
                 self.navigator.bind_mounted_pop_scope(id, &dispatcher);
                 dispatcher
             })
@@ -1452,9 +1466,10 @@ impl RouteOutlet {
     /// that barrier's veil (Flutter's `ModalRoute` barrier and content
     /// entries), inside the route's transition and heroes.
     fn route_body(&self, route: &Route, is_current: bool) -> Widget {
-        let ancestor_eligibility = self.live_parent().is_some().then_some(
-            is_current && matches!(route.presentation, RoutePresentation::Page { .. }),
-        );
+        let ancestor_eligibility = self
+            .live_parent()
+            .is_some()
+            .then_some(is_current && matches!(route.presentation, RoutePresentation::Page { .. }));
         let RoutePresentation::Overlay { entries } = &route.presentation else {
             return route.present_with_nested_heroes(route.child.clone(), ancestor_eligibility);
         };
@@ -1478,7 +1493,8 @@ impl RouteOutlet {
     /// neither layer takes input or focus from the new current route.
     fn append_exiting_widgets(&self, children: &mut Vec<Widget>, leaving: &Exiting) {
         let route = &leaving.route;
-        if leaving.visible && matches!(route.transition, RouteTransition::Animated(_))
+        if leaving.visible
+            && matches!(route.transition, RouteTransition::Animated(_))
             && let Some(barrier) = route.modal_barrier()
         {
             children.push(self.route_veil_widget(route, barrier, true));
@@ -1517,12 +1533,15 @@ impl RouteOutlet {
         // Flutter postpones non-animated adds below a new pushing top.
         // Until it finishes, that top transitions over the old visible page,
         // not over an intermediate page that has never been presented.
-        let batch_gate = routes.last().filter(|top| {
-            !initial
-                && decisions.entering(top.id) == Some(PageEntering::Push)
-                && top.transition.route_animation().is_some()
-                && !top.transition.is_settled()
-        }).map(|top| top.id);
+        let batch_gate = routes
+            .last()
+            .filter(|top| {
+                !initial
+                    && decisions.entering(top.id) == Some(PageEntering::Push)
+                    && top.transition.route_animation().is_some()
+                    && !top.transition.is_settled()
+            })
+            .map(|top| top.id);
         let mut pushed = Vec::new();
         for route in &routes {
             let entering = state.seen.insert(route.id);
@@ -1547,8 +1566,11 @@ impl RouteOutlet {
         }
         let mut batch_completed = Vec::new();
         if !state.deferred_batch.is_empty() {
-            let indices: HashMap<_, _> = routes.iter().enumerate()
-                .map(|(index, route)| (route.id, index)).collect();
+            let indices: HashMap<_, _> = routes
+                .iter()
+                .enumerate()
+                .map(|(index, route)| (route.id, index))
+                .collect();
             let mut completing_gates = HashSet::new();
             state.deferred_batch.retain(|route, gate| {
                 let Some(&entry_index) = indices.get(route) else {
@@ -1556,7 +1578,8 @@ impl RouteOutlet {
                 };
                 let waiting = indices.get(gate).is_some_and(|&gate_index| {
                     let gate_route = &routes[gate_index];
-                    gate_index > entry_index && !gate_route.transition.is_settled()
+                    gate_index > entry_index
+                        && !gate_route.transition.is_settled()
                         && gate_route.transition.animation().is_some_and(|controller| {
                             if !controller.is_done_at(now) {
                                 return true;
@@ -1582,7 +1605,8 @@ impl RouteOutlet {
                 if !leaving.bulk {
                     continue;
                 }
-                let Some(replacement) = leaving.until
+                let Some(replacement) = leaving
+                    .until
                     .and_then(|gate| bulk_retirements.get(&gate))
                     .copied()
                     .filter(|replacement| live.contains(replacement))
@@ -1593,12 +1617,18 @@ impl RouteOutlet {
                 if let ExitPlacement::Above(anchor) = leaving.placement
                     && !live.contains(&anchor)
                 {
-                    leaving.placement = *placement_for_removed_anchors.entry(anchor).or_insert_with(|| {
-                        previous.iter().take_while(|route| route.id != anchor)
-                            .filter(|route| live.contains(&route.id))
-                            .last()
-                            .map_or(ExitPlacement::Bottom, |route| ExitPlacement::Above(route.id))
-                    });
+                    leaving.placement = *placement_for_removed_anchors
+                        .entry(anchor)
+                        .or_insert_with(|| {
+                            previous
+                                .iter()
+                                .take_while(|route| route.id != anchor)
+                                .filter(|route| live.contains(&route.id))
+                                .last()
+                                .map_or(ExitPlacement::Bottom, |route| {
+                                    ExitPlacement::Above(route.id)
+                                })
+                        });
                 }
             }
         }
@@ -1612,12 +1642,16 @@ impl RouteOutlet {
             if let Some(&replacement) = bulk_retirements.get(&old.id)
                 && live.contains(&replacement)
             {
-                let was_mounted = self.tags.borrow().get(&old.id)
+                let was_mounted = self
+                    .tags
+                    .borrow()
+                    .get(&old.id)
                     .is_some_and(|key| tree.element_with_key(key).is_some());
                 if was_mounted {
                     state.exiting.push(Exiting {
                         route: old.clone(),
-                        placement: preceding_live.map_or(ExitPlacement::Bottom, ExitPlacement::Above),
+                        placement: preceding_live
+                            .map_or(ExitPlacement::Bottom, ExitPlacement::Above),
                         visible: previous_top == Some(old.id),
                         bulk: true,
                         until: Some(replacement),
@@ -1628,7 +1662,9 @@ impl RouteOutlet {
             }
             let decision = decisions.exiting(old.id);
             if previous_top == Some(old.id)
-                && let Some(replacement) = routes.last().filter(|replacement| pushed.contains(&replacement.id))
+                && let Some(replacement) = routes
+                    .last()
+                    .filter(|replacement| pushed.contains(&replacement.id))
                 && (decision.is_none()
                     || (decision.is_some_and(|(exit, _)| !exit.animates())
                         && decisions.entering(replacement.id) == Some(PageEntering::Push)
@@ -1643,7 +1679,9 @@ impl RouteOutlet {
                     .rev()
                     .skip(1)
                     .find(|candidate| !state.deferred_batch.contains_key(&candidate.id))
-                    .map_or(ExitPlacement::Bottom, |candidate| ExitPlacement::Above(candidate.id));
+                    .map_or(ExitPlacement::Bottom, |candidate| {
+                        ExitPlacement::Above(candidate.id)
+                    });
                 state.exiting.push(Exiting {
                     route: old.clone(),
                     placement,
@@ -1707,7 +1745,9 @@ impl RouteOutlet {
         // a logical successor: it can only be the old train in a handoff.
         let mut order = Vec::with_capacity(routes.len() + state.exiting.len());
         order.extend(
-            state.exiting.iter()
+            state
+                .exiting
+                .iter()
                 .filter(|leaving| leaving.placement == ExitPlacement::Bottom)
                 .map(|leaving| (&leaving.route, true, leaving.until.is_some())),
         );
@@ -1717,13 +1757,17 @@ impl RouteOutlet {
             }
             order.push((route, false, false));
             order.extend(
-                state.exiting.iter()
+                state
+                    .exiting
+                    .iter()
                     .filter(|leaving| leaving.placement == ExitPlacement::Above(route.id))
                     .map(|leaving| (&leaving.route, true, leaving.until.is_some())),
             );
         }
         order.extend(
-            state.exiting.iter()
+            state
+                .exiting
+                .iter()
                 .filter(|leaving| leaving.placement == ExitPlacement::Top)
                 .map(|leaving| (&leaving.route, true, leaving.until.is_some())),
         );
@@ -1779,12 +1823,15 @@ impl RouteOutlet {
                 let controller = route_animation.animation();
                 let ignoring = exiting || !controller.is_forward_or_completed();
                 let builder = route.modal_barrier_builder().map(|builder| {
-                    (builder.clone(), RouteBarrierDetails {
-                        animation: route_animation.primary_animation(),
-                        barrier_color: Some(barrier.color),
-                        barrier_label: barrier.label.clone(),
-                        barrier_dismissible: barrier.dismissible,
-                    })
+                    (
+                        builder.clone(),
+                        RouteBarrierDetails {
+                            animation: route_animation.primary_animation(),
+                            barrier_color: Some(barrier.color),
+                            barrier_label: barrier.label.clone(),
+                            barrier_dismissible: barrier.dismissible,
+                        },
+                    )
                 });
                 let animation = (barrier.color.alpha != 0).then(|| {
                     let color = barrier.color;
@@ -1794,7 +1841,9 @@ impl RouteOutlet {
                     let curve = route.modal_barrier_curve();
                     OptionalColorAnimation::from_sample(controller, move || {
                         let color = incular_core::Color::interpolate(
-                            transparent, color, curve.transform(primary.value()),
+                            transparent,
+                            color,
+                            curve.transform(primary.value()),
                         );
                         (color.alpha != 0).then_some(color)
                     })
@@ -1836,7 +1885,9 @@ impl RouteOutlet {
             let size = constraints.biggest();
             let navigator = navigator.clone();
             let dismiss = move || {
-                navigator.current().is_some_and(|current| current.id == route)
+                navigator
+                    .current()
+                    .is_some_and(|current| current.id == route)
                     && !matches!(navigator.maybe_pop(), PopResult::Empty)
             };
             let veiled: Widget = if let Some(animation) = &animation {
@@ -1998,7 +2049,9 @@ impl RouteOutlet {
         #[cfg(debug_assertions)]
         let mut disposed_routes = Vec::new();
         outlet.borrow_mut().reconcile_tree(
-            runtime, &mut focus_deliveries, &mut navigation_notices,
+            runtime,
+            &mut focus_deliveries,
+            &mut navigation_notices,
             #[cfg(debug_assertions)]
             &mut disposed_routes,
         );
@@ -2436,7 +2489,9 @@ impl RouteOutlet {
             .extend(self.navigator.route_allocation_claims());
 
         self.epoch.set(self.epoch.get().wrapping_add(1));
-        let ticker = self.mount.get()
+        let ticker = self
+            .mount
+            .get()
             .filter(|&element| runtime.tree().element_exists(element))
             .map(|element| runtime.tree().owner_ticker_policy(element))
             .unwrap_or((false, false));
@@ -2455,7 +2510,11 @@ impl RouteOutlet {
             self.focus
                 .current_owner(runtime)
                 .filter(|owner| self.navigator.lifetime_of(*owner).is_some())
-                .or_else(|| self.neutral_focus_returns.get(&route.id).map(|saved| saved.owner))
+                .or_else(|| {
+                    self.neutral_focus_returns
+                        .get(&route.id)
+                        .map(|saved| saved.owner)
+                })
                 .filter(|&owner| owner != route.id)
                 .map(|owner| (self.navigator.revision(), owner))
         });
@@ -2474,12 +2533,13 @@ impl RouteOutlet {
         runtime: &mut Runtime,
         deliveries: &mut Vec<FocusDelivery>,
         notices: &mut Vec<NavigationNotice>,
-        #[cfg(debug_assertions)]
-        disposed_routes: &mut Vec<Rc<incular_navigation::RouteAllocation>>,
+        #[cfg(debug_assertions)] disposed_routes: &mut Vec<Rc<incular_navigation::RouteAllocation>>,
     ) {
         for nested in self.live_nested() {
             nested.borrow_mut().reconcile_tree(
-                runtime, deliveries, notices,
+                runtime,
+                deliveries,
+                notices,
                 #[cfg(debug_assertions)]
                 disposed_routes,
             );
@@ -2494,7 +2554,9 @@ impl RouteOutlet {
                 self.route_allocation_claims.retain(|id, claim| {
                     if live.contains(id)
                         || animated.exiting.iter().any(|entry| entry.route.id == *id)
-                        || tags.get(id).is_some_and(|key| runtime.tree().element_with_key(key).is_some())
+                        || tags
+                            .get(id)
+                            .is_some_and(|key| runtime.tree().element_with_key(key).is_some())
                     {
                         true
                     } else {
@@ -2534,7 +2596,9 @@ impl RouteOutlet {
         // A nested slot mounts a real outlet root without calling
         // RouteOutlet::attach. Its committed stack still has to bubble
         // availability to a NavigatorPopHandler above it.
-        let scope = self.mount.get()
+        let scope = self
+            .mount
+            .get()
             .filter(|mount| runtime.tree().element_exists(*mount))
             .or_else(|| runtime.tree().element_with_key(&self.root_key))?;
         let snapshot = self.consumed.as_ref()?;
@@ -2545,7 +2609,9 @@ impl RouteOutlet {
         let can_handle_pop = self.navigator.can_pop()
             || self.navigator.current_page_blocks_pop()
             || snapshot.active.is_some_and(|route| {
-                self.route_back_scopes.borrow().get(&route)
+                self.route_back_scopes
+                    .borrow()
+                    .get(&route)
                     .is_some_and(|scope| scope.has_blocking_pop_guard())
             });
         if let Some(notified) = self.notified.as_mut()
@@ -2558,7 +2624,9 @@ impl RouteOutlet {
             notified.snapshot.revision = snapshot.revision;
             return None;
         }
-        let dispatcher = runtime.tree().with_element_context(scope, NotificationDispatcher::of)?;
+        let dispatcher = runtime
+            .tree()
+            .with_element_context(scope, NotificationDispatcher::of)?;
         let notify = dispatcher.has_listeners();
         self.notified = Some(NotifiedNavigator {
             owner_runtime: runtime.id(),
@@ -2566,7 +2634,10 @@ impl RouteOutlet {
             snapshot: snapshot.clone(),
             can_handle_pop,
         });
-        notify.then_some(NavigationNotice { dispatcher, can_handle_pop })
+        notify.then_some(NavigationNotice {
+            dispatcher,
+            can_handle_pop,
+        })
     }
 
     /// Stable mount tag for a route, assigned once while the outlet lives.

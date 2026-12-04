@@ -862,9 +862,15 @@ fn a_shared_editor_mounted_during_focus_joins_the_keep_alive_set() {
         .tree()
         .element_with_key(&"late alias".into())
         .unwrap();
-    assert!(!runtime.take_text_input_commands().iter().any(|command| {
-        matches!(command, TextInputCommand::SetClient { .. } | TextInputCommand::Show { .. })
-    }), "mounting an alias must not reattach the active keyboard");
+    assert!(
+        !runtime.take_text_input_commands().iter().any(|command| {
+            matches!(
+                command,
+                TextInputCommand::SetClient { .. } | TextInputCommand::Show { .. }
+            )
+        }),
+        "mounting an alias must not reattach the active keyboard"
+    );
     assert!(scroll.jump_to(600.));
     frame(&mut runtime);
     assert_eq!(runtime.focused_element(), Some(first));

@@ -260,7 +260,10 @@ fn undo_history_widget_configures_runtime_capacity() {
     }
     assert!(commands.undo());
     assert_eq!(controller.text(), "one");
-    assert!(!commands.undo(), "the earlier empty entry should be evicted");
+    assert!(
+        !commands.undo(),
+        "the earlier empty entry should be evicted"
+    );
     assert!(commands.redo());
     assert_eq!(controller.text(), "onetwo");
 }

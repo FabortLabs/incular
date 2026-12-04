@@ -693,7 +693,12 @@ fn skipping_a_mounted_scope_does_not_skip_its_children_or_change_focus() {
     runtime.run_frame(bounds).unwrap();
     let scope_id = runtime.tree().element_with_key(&key.into()).unwrap();
     let snapshot = |runtime: &Runtime, root| runtime.tree().focus_traversal_descendants(root);
-    let children = vec![child1.clone(), child2.clone(), parent1.clone(), parent2.clone()];
+    let children = vec![
+        child1.clone(),
+        child2.clone(),
+        parent1.clone(),
+        parent2.clone(),
+    ];
 
     assert!(child1.has_primary_focus());
     assert_eq!(scope.focused_child(), Some(child1.clone()));
@@ -721,7 +726,10 @@ fn skipping_a_mounted_scope_does_not_skip_its_children_or_change_focus() {
     assert_eq!(snapshot(&runtime, None), vec![scope.scope_focus_node()]);
     child2.request_focus();
     runtime.run_frame(bounds).unwrap();
-    assert!(child2.has_primary_focus(), "traversal restrictions are not focus restrictions");
+    assert!(
+        child2.has_primary_focus(),
+        "traversal restrictions are not focus restrictions"
+    );
 }
 
 #[test]
@@ -735,7 +743,11 @@ fn queued_autofocus_precedes_a_global_key_move_to_a_different_scope() {
     let scene = |in_first| -> Widget {
         let leaf = Widget::from(Focus::new(SizedBox::shrink()).node(node.clone())).with_key(key);
         let empty = Widget::from(SizedBox::shrink());
-        let (left, right) = if in_first { (leaf, empty) } else { (empty, leaf) };
+        let (left, right) = if in_first {
+            (leaf, empty)
+        } else {
+            (empty, leaf)
+        };
         Column::new([
             FocusScope::new(left).node(first.clone()),
             FocusScope::new(right).node(second.clone()),
@@ -978,7 +990,10 @@ fn an_explicit_focus_parent_survives_inserting_a_widget_ancestor() {
             Widget::from(child)
         };
         let column = Column::new([
-            Widget::from(Focus::with_external_focus_node(SizedBox::shrink(), parent.clone())),
+            Widget::from(Focus::with_external_focus_node(
+                SizedBox::shrink(),
+                parent.clone(),
+            )),
             branch,
         ]);
         FocusScope::new(Focus::with_external_focus_node(column, top.clone())).into()
@@ -986,10 +1001,16 @@ fn an_explicit_focus_parent_survives_inserting_a_widget_ancestor() {
     let mut runtime = Runtime::new(scene(false)).unwrap();
     for wrap in [false, true] {
         if wrap {
-            runtime.schedule_update(runtime.tree().root().unwrap(), scene(true)).unwrap();
+            runtime
+                .schedule_update(runtime.tree().root().unwrap(), scene(true))
+                .unwrap();
         }
         runtime.run_frame(bounds).unwrap();
-        assert!(child.has_primary_focus(), "wrapped: {wrap}, runtime: {:?}", runtime.focused_element());
+        assert!(
+            child.has_primary_focus(),
+            "wrapped: {wrap}, runtime: {:?}",
+            runtime.focused_element()
+        );
         assert!(parent.has_focus() && top.has_focus());
         assert!(!inserted.has_focus());
         runtime.dispatch_keyboard_event(KeyboardEvent::key_down(
@@ -1025,7 +1046,10 @@ fn an_explicit_scope_parent_survives_inserting_another_scope() {
             Widget::from(child)
         };
         let column = incular_widgets::Column::new([
-            Widget::from(FocusScope::with_external_focus_node(SizedBox::shrink(), parent.clone())),
+            Widget::from(FocusScope::with_external_focus_node(
+                SizedBox::shrink(),
+                parent.clone(),
+            )),
             branch,
         ]);
         FocusScope::with_external_focus_node(column, top.clone()).into()
@@ -1033,10 +1057,16 @@ fn an_explicit_scope_parent_survives_inserting_another_scope() {
     let mut runtime = Runtime::new(scene(false)).unwrap();
     for wrap in [false, true] {
         if wrap {
-            runtime.schedule_update(runtime.tree().root().unwrap(), scene(true)).unwrap();
+            runtime
+                .schedule_update(runtime.tree().root().unwrap(), scene(true))
+                .unwrap();
         }
         runtime.run_frame(bounds).unwrap();
-        assert!(leaf.has_primary_focus(), "wrapped: {wrap}, runtime: {:?}", runtime.focused_element());
+        assert!(
+            leaf.has_primary_focus(),
+            "wrapped: {wrap}, runtime: {:?}",
+            runtime.focused_element()
+        );
         assert!(child.has_focus() && parent.has_focus() && top.has_focus());
         assert!(!inserted.has_focus());
         assert_eq!(top.focused_child(), Some(parent.scope_focus_node()));
@@ -1065,8 +1095,11 @@ fn scope_traversal_and_requests_follow_the_explicit_parent_until_it_is_cleared()
         Directionality::new(
             TextDirection::Ltr,
             Row::new([
-                Widget::from(FocusScope::with_external_focus_node(SizedBox::square(50.), left.clone()))
-                    .with_key(left_key),
+                Widget::from(FocusScope::with_external_focus_node(
+                    SizedBox::square(50.),
+                    left.clone(),
+                ))
+                .with_key(left_key),
                 Widget::from(FocusScope::with_external_focus_node(leaf, right.clone()))
                     .with_key(right_key),
             ]),
@@ -1079,8 +1112,16 @@ fn scope_traversal_and_requests_follow_the_explicit_parent_until_it_is_cleared()
     let right_id = runtime.tree().element_with_key(&right_key.into()).unwrap();
     let leaf_id = runtime.tree().element_with_key(&leaf_key.into()).unwrap();
     let initial_bounds = runtime.tree().element_bounds(leaf_id);
-    assert_eq!(runtime.tree().focus_traversal_children(Some(left_id)), [leaf.clone()]);
-    assert!(runtime.tree().focus_traversal_descendants(Some(right_id)).is_empty());
+    assert_eq!(
+        runtime.tree().focus_traversal_children(Some(left_id)),
+        [leaf.clone()]
+    );
+    assert!(
+        runtime
+            .tree()
+            .focus_traversal_descendants(Some(right_id))
+            .is_empty()
+    );
 
     right.set_descendants_are_focusable(false);
     right.set_descendants_are_traversable(false);
@@ -1093,7 +1134,12 @@ fn scope_traversal_and_requests_follow_the_explicit_parent_until_it_is_cleared()
     assert!(!right.has_focus());
 
     left.set_descendants_are_traversable(false);
-    assert!(runtime.tree().focus_traversal_descendants(Some(left_id)).is_empty());
+    assert!(
+        runtime
+            .tree()
+            .focus_traversal_descendants(Some(left_id))
+            .is_empty()
+    );
     assert!(runtime.tree().focus_traversal_elements(None).is_empty());
     assert!(leaf.can_request_focus() && left.request_focus(&leaf));
     runtime.run_frame(bounds).unwrap();
@@ -1102,12 +1148,22 @@ fn scope_traversal_and_requests_follow_the_explicit_parent_until_it_is_cleared()
     right.set_descendants_are_focusable(true);
     right.set_descendants_are_traversable(true);
 
-    runtime.schedule_update(runtime.tree().root().unwrap(), scene(None)).unwrap();
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(None))
+        .unwrap();
     runtime.run_frame(bounds).unwrap();
     assert_eq!(runtime.focused_element(), Some(leaf_id));
     assert_eq!(runtime.tree().element_bounds(leaf_id), initial_bounds);
-    assert!(runtime.tree().focus_traversal_descendants(Some(left_id)).is_empty());
-    assert_eq!(runtime.tree().focus_traversal_children(Some(right_id)), [leaf.clone()]);
+    assert!(
+        runtime
+            .tree()
+            .focus_traversal_descendants(Some(left_id))
+            .is_empty()
+    );
+    assert_eq!(
+        runtime.tree().focus_traversal_children(Some(right_id)),
+        [leaf.clone()]
+    );
     assert_eq!(left.focused_child(), None);
     assert_eq!(right.focused_child(), Some(leaf));
     assert!(!left.has_focus() && right.has_focus());
@@ -1140,7 +1196,9 @@ fn simultaneous_focus_parent_changes_resolve_before_rejecting_real_cycles() {
     runtime.run_frame(bounds).unwrap();
     assert!(a.has_primary_focus() && b.has_focus() && c.has_focus());
 
-    runtime.schedule_update(runtime.tree().root().unwrap(), scene(true)).unwrap();
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(true))
+        .unwrap();
     runtime.run_frame(bounds).unwrap();
     assert!(a.has_primary_focus() && !b.has_focus() && !c.has_focus());
     b.request_focus();
@@ -1176,7 +1234,10 @@ fn traversal_queries_distinguish_skipping_a_parent_from_skipping_its_children() 
     assert!(p2_id.is_some());
     let descendants = |runtime: &Runtime| runtime.tree().focus_traversal_descendants(root);
 
-    assert_eq!(descendants(&runtime), [c1.clone(), p1.clone(), c2.clone(), p2.clone()]);
+    assert_eq!(
+        descendants(&runtime),
+        [c1.clone(), p1.clone(), c2.clone(), p2.clone()]
+    );
     p2.set_descendants_are_traversable(false);
     assert_eq!(descendants(&runtime), [c1.clone(), p1.clone(), p2.clone()]);
     p1.set_descendants_are_traversable(false);
@@ -1191,7 +1252,10 @@ fn traversal_queries_distinguish_skipping_a_parent_from_skipping_its_children() 
     runtime.run_frame(bounds).unwrap();
     assert!(c1.has_primary_focus() && scope.focused_child() == Some(c1.clone()));
     assert_eq!(runtime.tree().focus_traversal_children(p2_id), [c2.clone()]);
-    assert_eq!(runtime.tree().focus_traversal_children(root), [p1.clone(), p2.clone()]);
+    assert_eq!(
+        runtime.tree().focus_traversal_children(root),
+        [p1.clone(), p2.clone()]
+    );
     p2.set_can_request_focus(false);
     runtime.run_frame(bounds).unwrap();
     assert_eq!(runtime.tree().focus_traversal_children(p2_id), [c2]);
@@ -1205,9 +1269,8 @@ fn mounted_focus_nodes_expose_depth_first_descendants_from_the_nearest_boundary(
 
     let bounds = Constraints::tight(Size::new(800., 600.));
     let key: [GlobalKey; 8] = std::array::from_fn(|_| GlobalKey::new());
-    let keyed_focus = |index: usize, child: Widget| {
-        Widget::from(Focus::new(child)).with_key(key[index - 1])
-    };
+    let keyed_focus =
+        |index: usize, child: Widget| Widget::from(Focus::new(child)).with_key(key[index - 1]);
     let first = || keyed_focus(2, keyed_focus(3, SizedBox::shrink().into()));
     let second = || keyed_focus(4, keyed_focus(5, SizedBox::shrink().into()));
     let third = || {
@@ -1225,19 +1288,37 @@ fn mounted_focus_nodes_expose_depth_first_descendants_from_the_nearest_boundary(
         if include_third {
             branches.push(third());
         }
-        Widget::from(Focus::new(Widget::from(Column::new(branches)).with_key(key[0])))
+        Widget::from(Focus::new(
+            Widget::from(Column::new(branches)).with_key(key[0]),
+        ))
     };
     let mut runtime = Runtime::new(scene(true)).unwrap();
     runtime.run_frame(bounds).unwrap();
     let element = |runtime: &Runtime, index: usize| {
-        runtime.tree().element_with_key(&key[index - 1].into()).unwrap()
+        runtime
+            .tree()
+            .element_with_key(&key[index - 1].into())
+            .unwrap()
     };
-    let focus = |index| runtime.tree().focus_node_at(element(&runtime, index)).unwrap();
+    let focus = |index| {
+        runtime
+            .tree()
+            .focus_node_at(element(&runtime, index))
+            .unwrap()
+    };
     let parent = Focus::of(runtime.tree(), element(&runtime, 1), false);
     let third_parent = Focus::of(runtime.tree(), element(&runtime, 7), false);
     assert_eq!(third_parent, focus(6));
     assert_eq!(parent.children(), [focus(2), focus(4), focus(6)]);
-    let order = [focus(3), focus(2), focus(5), focus(4), focus(7), focus(8), focus(6)];
+    let order = [
+        focus(3),
+        focus(2),
+        focus(5),
+        focus(4),
+        focus(7),
+        focus(8),
+        focus(6),
+    ];
     assert_eq!(parent.descendants(), order);
     assert_eq!(third_parent.descendants(), [focus(7), focus(8)]);
     assert_eq!(focus(7).parent(), Some(third_parent.clone()));
@@ -1246,7 +1327,9 @@ fn mounted_focus_nodes_expose_depth_first_descendants_from_the_nearest_boundary(
     third_parent.set_descendants_are_focusable(false);
     assert_eq!(parent.descendants(), order);
 
-    runtime.schedule_update(runtime.tree().root().unwrap(), scene(false)).unwrap();
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(false))
+        .unwrap();
     runtime.run_frame(bounds).unwrap();
     assert_eq!(parent.descendants(), order[..4]);
     assert!(third_parent.parent().is_none() && third_parent.descendants().is_empty());
@@ -1266,7 +1349,10 @@ fn focus_ancestors_and_postorder_are_recomputed_after_a_nested_scope_moves() {
     let parent2 = FocusNode::new();
     let [child1, child2, child3, child4] = std::array::from_fn(|_| FocusNode::new());
     let leaf = |node: &FocusNode| {
-        Widget::from(Focus::with_external_focus_node(SizedBox::shrink(), node.clone()))
+        Widget::from(Focus::with_external_focus_node(
+            SizedBox::shrink(),
+            node.clone(),
+        ))
     };
     let scene = |move_scope: bool| {
         let scope2_widget = FocusScope::with_external_focus_node(
@@ -1289,7 +1375,11 @@ fn focus_ancestors_and_postorder_are_recomputed_after_a_nested_scope_moves() {
             traversal.clone(),
         );
         FocusScope::with_external_focus_node(
-            Column::new([Widget::from(preamble), scope1_widget.into(), scope2_widget.into()]),
+            Column::new([
+                Widget::from(preamble),
+                scope1_widget.into(),
+                scope2_widget.into(),
+            ]),
             root.clone(),
         )
         .into()
@@ -1301,26 +1391,47 @@ fn focus_ancestors_and_postorder_are_recomputed_after_a_nested_scope_moves() {
     let scope1 = scope1.scope_focus_node();
     let scope2 = scope2.scope_focus_node();
     let view = view.scope_focus_node();
-    assert_eq!(child4.ancestors(), [parent2.clone(), scope2.clone(), root.clone()]);
+    assert_eq!(
+        child4.ancestors(),
+        [parent2.clone(), scope2.clone(), root.clone()]
+    );
     assert_eq!(
         root.descendants(),
         [
-            view.clone(), traversal.clone(), child1.clone(), child2.clone(),
-            parent1.clone(), scope1.clone(), child3.clone(), child4.clone(),
-            parent2.clone(), scope2.clone(),
+            view.clone(),
+            traversal.clone(),
+            child1.clone(),
+            child2.clone(),
+            parent1.clone(),
+            scope1.clone(),
+            child3.clone(),
+            child4.clone(),
+            parent2.clone(),
+            scope2.clone(),
         ]
     );
 
-    runtime.schedule_update(runtime.tree().root().unwrap(), scene(true)).unwrap();
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(true))
+        .unwrap();
     runtime.run_frame(bounds).unwrap();
     assert!(child4.has_primary_focus());
     assert_eq!(
         child4.ancestors(),
-        [parent2.clone(), scope2.clone(), child2.clone(), parent1.clone(), scope1.clone(), root.clone()]
+        [
+            parent2.clone(),
+            scope2.clone(),
+            child2.clone(),
+            parent1.clone(),
+            scope1.clone(),
+            root.clone()
+        ]
     );
     assert_eq!(
         root.descendants(),
-        [view, traversal, child1, child3, child4, parent2, scope2, child2, parent1, scope1]
+        [
+            view, traversal, child1, child3, child4, parent2, scope2, child2, parent1, scope1
+        ]
     );
 }
 
@@ -1342,12 +1453,15 @@ fn reparenting_the_active_leaf_forgets_the_old_scope_child_and_appends_to_the_ne
         let right_leaves = Column::new([Widget::from(leaf(&child3)), Widget::from(leaf(&child4))]);
         Column::new([
             Widget::from(FocusScope::with_external_focus_node(
-                Focus::with_external_focus_node(left_leaves, parent1.clone()), left.clone(),
+                Focus::with_external_focus_node(left_leaves, parent1.clone()),
+                left.clone(),
             )),
             Widget::from(FocusScope::with_external_focus_node(
-                Focus::with_external_focus_node(right_leaves, parent2.clone()), right.clone(),
+                Focus::with_external_focus_node(right_leaves, parent2.clone()),
+                right.clone(),
             )),
-        ]).into()
+        ])
+        .into()
     };
     let mut runtime = Runtime::new(scene(false)).unwrap();
     child1.request_focus();
@@ -1356,7 +1470,9 @@ fn reparenting_the_active_leaf_forgets_the_old_scope_child_and_appends_to_the_ne
     assert!(!parent2.children().contains(&child1));
 
     let mounted = runtime.focused_element();
-    runtime.schedule_update(runtime.tree().root().unwrap(), scene(true)).unwrap();
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(true))
+        .unwrap();
     runtime.run_frame(bounds).unwrap();
     assert_eq!(left.focused_child(), None);
     assert_eq!(right.focused_child(), Some(child1.clone()));
@@ -1375,7 +1491,10 @@ fn public_focus_permissions_follow_the_logical_non_scope_ancestor() {
     visual.set_descendants_are_traversable(false);
     let scene = |parent: Option<FocusNode>| {
         FocusScope::new(Column::new([
-            Widget::from(Focus::with_external_focus_node(SizedBox::shrink(), alternate.clone())),
+            Widget::from(Focus::with_external_focus_node(
+                SizedBox::shrink(),
+                alternate.clone(),
+            )),
             Focus::with_external_focus_node(
                 Focus::with_external_focus_node(SizedBox::shrink(), leaf.clone())
                     .parent_node(parent),
@@ -1414,7 +1533,9 @@ fn public_focus_permissions_follow_the_logical_non_scope_ancestor() {
     runtime.run_frame(bounds).unwrap();
     assert!(alternate.has_primary_focus());
 
-    runtime.schedule_update(runtime.tree().root().unwrap(), scene(None)).unwrap();
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(None))
+        .unwrap();
     runtime.run_frame(bounds).unwrap();
     assert!(!leaf.can_request_focus());
     assert!(leaf.skip_traversal());
@@ -1433,8 +1554,14 @@ fn authored_focus_gates_restore_history_and_then_allow_an_explicitly_reparented_
             .parent_node(explicit.then(|| bridge.clone()));
         FocusScope::with_external_focus_node(
             Column::new([
-                Widget::from(Focus::with_external_focus_node(SizedBox::shrink(), backup.clone())),
-                Widget::from(Focus::with_external_focus_node(SizedBox::shrink(), bridge.clone())),
+                Widget::from(Focus::with_external_focus_node(
+                    SizedBox::shrink(),
+                    backup.clone(),
+                )),
+                Widget::from(Focus::with_external_focus_node(
+                    SizedBox::shrink(),
+                    bridge.clone(),
+                )),
                 Widget::from(
                     Focus::new(child)
                         .node(gate.clone())
@@ -1466,7 +1593,12 @@ fn authored_focus_gates_restore_history_and_then_allow_an_explicitly_reparented_
     runtime.run_frame(bounds).unwrap();
     assert!(leaf.can_request_focus());
     assert!(!leaf.skip_traversal());
-    assert!(runtime.tree().focus_traversal_descendants(Some(root)).contains(&leaf));
+    assert!(
+        runtime
+            .tree()
+            .focus_traversal_descendants(Some(root))
+            .contains(&leaf)
+    );
     leaf.request_focus();
     runtime.run_frame(bounds).unwrap();
     assert!(leaf.has_primary_focus() && bridge.has_focus() && !gate.has_focus());
@@ -1578,8 +1710,12 @@ fn explicit_focus_parent_can_change_without_losing_primary_focus_or_reordering_s
         let children = [
             Focus::new(SizedBox::shrink()).node(left.clone()),
             Focus::new(SizedBox::shrink()).node(right.clone()),
-            Focus::new(SizedBox::shrink()).node(moving.clone()).parent_node(parent.clone()),
-            Focus::new(SizedBox::shrink()).node(staying.clone()).parent_node(left.clone()),
+            Focus::new(SizedBox::shrink())
+                .node(moving.clone())
+                .parent_node(parent.clone()),
+            Focus::new(SizedBox::shrink())
+                .node(staying.clone())
+                .parent_node(left.clone()),
         ];
         FocusScope::new(Column::new(children)).node(scope.clone())
     };
@@ -1603,8 +1739,11 @@ fn explicit_focus_parent_can_change_without_losing_primary_focus_or_reordering_s
     let events = Rc::new(RefCell::new(Vec::new()));
     let observed = moving.clone();
     let recorded = events.clone();
-    let subscription = moving.observe(move || recorded.borrow_mut().push(observed.has_primary_focus()));
-    runtime.schedule_update(runtime.tree().root().unwrap(), scene(&right).into()).unwrap();
+    let subscription =
+        moving.observe(move || recorded.borrow_mut().push(observed.has_primary_focus()));
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(&right).into())
+        .unwrap();
     runtime.run_frame(bounds).unwrap();
     assert_eq!(scope.focused_child(), Some(moving.clone()));
     assert_eq!(moving.parent(), Some(right.clone()));
@@ -1614,7 +1753,10 @@ fn explicit_focus_parent_can_change_without_losing_primary_focus_or_reordering_s
     assert!(moving.has_primary_focus());
     assert!(!left.has_focus());
     assert!(right.has_focus());
-    assert!(events.borrow().iter().all(|focused| *focused), "reparenting must not report a transient blur");
+    assert!(
+        events.borrow().iter().all(|focused| *focused),
+        "reparenting must not report a transient blur"
+    );
     drop(subscription);
 }
 

@@ -1385,7 +1385,10 @@ fn macos_secondary_select_word_targets_the_inline_paragraph() {
     let point = rect.origin + Offset::new(rect.size.width * 0.5, rect.size.height * 0.5);
     secondary_mouse_click(&mut scene, point);
     assert!(paragraph_selections(&scene, "outer").is_empty());
-    assert_eq!(paragraph_selections(&scene, "inner"), [TextSelection::new(6, 9)]);
+    assert_eq!(
+        paragraph_selections(&scene, "inner"),
+        [TextSelection::new(6, 9)]
+    );
     assert_eq!(scene.controller.selected_text(), "and");
 }
 
@@ -1453,8 +1456,11 @@ fn apple_secondary_click_preserves_an_active_cross_paragraph_selection() {
         .context_menu_builder({
             let menu_items = Rc::clone(&menu_items);
             move |_, menu| {
-                *menu_items.borrow_mut() =
-                    menu.button_items.iter().map(|item| item.button_type()).collect();
+                *menu_items.borrow_mut() = menu
+                    .button_items
+                    .iter()
+                    .map(|item| item.button_type())
+                    .collect();
                 SizedBox::shrink().into()
             }
         });
@@ -1488,7 +1494,10 @@ fn apple_secondary_click_preserves_an_active_cross_paragraph_selection() {
         secondary_mouse_click(&mut scene, point);
         assert!(paragraph_selections(&scene, "first").is_empty());
         assert!(paragraph_selections(&scene, "second").is_empty());
-        assert_eq!(paragraph_selections(&scene, "third"), [TextSelection::new(6, 11)]);
+        assert_eq!(
+            paragraph_selections(&scene, "third"),
+            [TextSelection::new(6, 11)]
+        );
     }
 }
 
@@ -1507,14 +1516,21 @@ fn apple_secondary_click_selects_words_and_macos_toggles_at_the_same_point() {
         .context_menu_builder({
             let menu_items = Rc::clone(&menu_items);
             move |_, menu| {
-                *menu_items.borrow_mut() =
-                    menu.button_items.iter().map(|item| item.button_type()).collect();
+                *menu_items.borrow_mut() = menu
+                    .button_items
+                    .iter()
+                    .map(|item| item.button_type())
+                    .collect();
                 Widget::from(SizedBox::shrink()).with_key("toolbar")
             }
         });
         let mut scene = ParagraphScene::new(platform, region);
         let toolbar = |scene: &ParagraphScene| {
-            scene.runtime.tree().element_with_key(&"toolbar".into()).is_some()
+            scene
+                .runtime
+                .tree()
+                .element_with_key(&"toolbar".into())
+                .is_some()
         };
         assert!(!toolbar(&scene));
         let sequence = if platform == TextShortcutPlatform::MacOs {
@@ -1579,7 +1595,11 @@ fn non_apple_secondary_click_uses_the_platform_toolbar_and_collapse_rules() {
         let mut scene = ParagraphScene::new(TextShortcutPlatform::Linux, region);
         scene.runtime.set_text_target_platform(platform);
         let toolbar = |scene: &ParagraphScene| {
-            scene.runtime.tree().element_with_key(&"toolbar".into()).is_some()
+            scene
+                .runtime
+                .tree()
+                .element_with_key(&"toolbar".into())
+                .is_some()
         };
         assert!(!toolbar(&scene));
         assert!(built.borrow().is_none());
@@ -1591,7 +1611,10 @@ fn non_apple_secondary_click_uses_the_platform_toolbar_and_collapse_rules() {
         for (click, selection, visible) in sequence {
             let at = scene.offset_of("text", click);
             secondary_mouse_click(&mut scene, at);
-            assert_eq!(scene.selection_of("text"), TextSelection::collapsed(selection));
+            assert_eq!(
+                scene.selection_of("text"),
+                TextSelection::collapsed(selection)
+            );
             assert_eq!(toolbar(&scene), visible, "{platform:?} {click}");
             if visible {
                 let menu = built.borrow();
@@ -1652,13 +1675,21 @@ fn ios_tapping_an_existing_selection_toggles_the_toolbar_without_collapsing() {
     .context_menu_builder({
         let items = Rc::clone(&items);
         move |_, menu| {
-            *items.borrow_mut() = menu.button_items.iter().map(|item| item.button_type()).collect();
+            *items.borrow_mut() = menu
+                .button_items
+                .iter()
+                .map(|item| item.button_type())
+                .collect();
             Widget::from(SizedBox::shrink()).with_key("toolbar")
         }
     });
     let mut scene = ParagraphScene::new(TextShortcutPlatform::Ios, region);
     let toolbar = |scene: &ParagraphScene| {
-        scene.runtime.tree().element_with_key(&"toolbar".into()).is_some()
+        scene
+            .runtime
+            .tree()
+            .element_with_key(&"toolbar".into())
+            .is_some()
     };
     let inside = scene.offset_of("first", 2);
     assert!(!toolbar(&scene));
@@ -1844,9 +1875,7 @@ fn keyboard_selection_reaches_the_previous_paragraph_without_losing_original_ext
 
 #[test]
 fn inherited_selection_status_tracks_the_nearest_region_without_a_layout_wrapper() {
-    use incular_widgets::{
-        Builder, Column, SelectableRegionSelectionStatusScope as Scope,
-    };
+    use incular_widgets::{Builder, Column, SelectableRegionSelectionStatusScope as Scope};
     use std::{cell::RefCell, rc::Rc};
 
     let seen = Rc::new(RefCell::new(Vec::new()));
@@ -1894,8 +1923,18 @@ fn keyboard_word_line_and_document_reversal_retain_collapsed_fragment_carets() {
         TargetPlatform::Windows,
     ] {
         let apple = matches!(platform, TargetPlatform::Ios | TargetPlatform::MacOs);
-        let word = Modifiers::SHIFT | if apple { Modifiers::ALT } else { Modifiers::CONTROL };
-        let line_document = Modifiers::SHIFT | if apple { Modifiers::META } else { Modifiers::ALT };
+        let word = Modifiers::SHIFT
+            | if apple {
+                Modifiers::ALT
+            } else {
+                Modifiers::CONTROL
+            };
+        let line_document = Modifiers::SHIFT
+            | if apple {
+                Modifiers::META
+            } else {
+                Modifiers::ALT
+            };
         let press = |scene: &mut ParagraphScene, key, modifiers| {
             region_keyboard_shortcut(&mut scene.runtime, key, modifiers);
             scene.frame();
@@ -1977,7 +2016,10 @@ fn vertical_shift_selection_reuses_its_original_horizontal_baseline() {
         let check = |scene: &ParagraphScene, key, start, end| {
             let ranges = paragraph_selections(scene, key);
             assert_eq!(
-                ranges.iter().map(|range| (range.start(), range.end())).collect::<Vec<_>>(),
+                ranges
+                    .iter()
+                    .map(|range| (range.start(), range.end()))
+                    .collect::<Vec<_>>(),
                 [(start, end)],
                 "{platform:?} {key}"
             );
@@ -2027,7 +2069,10 @@ fn keyboard_selection_callbacks_report_every_content_change_across_regions() {
     assert!(received.borrow().is_empty());
     let last = |expected| {
         assert_eq!(
-            received.borrow().last().and_then(|content| content.as_ref())
+            received
+                .borrow()
+                .last()
+                .and_then(|content| content.as_ref())
                 .map(|content| content.plain_text.as_str()),
             Some(expected)
         );
@@ -2072,13 +2117,13 @@ fn selectable_regions_preserve_stretch_and_tight_parent_minimums() {
 
     let region = |child| {
         Widget::from(
-            SelectableRegion::new(child)
-                .context_menu_builder(|_, _| SizedBox::shrink().into()),
+            SelectableRegion::new(child).context_menu_builder(|_, _| SizedBox::shrink().into()),
         )
     };
     let bounds = |scene: &ParagraphScene, key: &str| {
         let tree = scene.runtime.tree();
-        tree.element_bounds(tree.element_with_key(&key.into()).unwrap()).unwrap()
+        tree.element_bounds(tree.element_with_key(&key.into()).unwrap())
+            .unwrap()
     };
     for platform in [
         TargetPlatform::Android,
@@ -2090,8 +2135,8 @@ fn selectable_regions_preserve_stretch_and_tight_parent_minimums() {
     ] {
         let first = Widget::from(Text::new("row 1")).with_key("selectable");
         let second = Widget::from(Text::new("row 2")).with_key("plain");
-        let column = Column::new([region(first), second])
-            .cross_axis_alignment(CrossAxisAlignment::Stretch);
+        let column =
+            Column::new([region(first), second]).cross_axis_alignment(CrossAxisAlignment::Stretch);
         let mut scene = ParagraphScene::new(TextShortcutPlatform::Linux, column);
         scene.runtime.set_text_target_platform(platform);
         scene.frame();
@@ -2112,7 +2157,11 @@ fn selectable_regions_preserve_stretch_and_tight_parent_minimums() {
         let mut scene = ParagraphScene::new(TextShortcutPlatform::Linux, content);
         scene.runtime.set_text_target_platform(platform);
         scene.frame();
-        assert_eq!(bounds(&scene, "bounded").size, Size::new(300., 400.), "{platform:?}");
+        assert_eq!(
+            bounds(&scene, "bounded").size,
+            Size::new(300., 400.),
+            "{platform:?}"
+        );
     }
 }
 
@@ -2127,9 +2176,15 @@ fn clearing_the_mounted_selection_region_retires_every_fragment() {
     scene.finish_click(first);
     scene.mouse(PointerPhase::Down, first);
     scene.frame();
-    assert_eq!(paragraph_selections(&scene, "first"), [TextSelection::new(0, 3)]);
+    assert_eq!(
+        paragraph_selections(&scene, "first"),
+        [TextSelection::new(0, 3)]
+    );
     let check = |scene: &ParagraphScene, key, base, extent| {
-        assert_eq!(paragraph_selections(scene, key), [TextSelection::new(base, extent)]);
+        assert_eq!(
+            paragraph_selections(scene, key),
+            [TextSelection::new(base, extent)]
+        );
     };
     let end = scene.offset_of("first", 4);
     scene.mouse(PointerPhase::Move, end);
@@ -2155,7 +2210,10 @@ fn clearing_the_mounted_selection_region_retires_every_fragment() {
     for key in ["first", "second", "third"] {
         assert!(paragraph_selections(&scene, key).is_empty(), "{key}");
     }
-    assert_eq!(scene.controller.selection_geometry().status, SelectionStatus::None);
+    assert_eq!(
+        scene.controller.selection_geometry().status,
+        SelectionStatus::None
+    );
     assert!(scene.controller.selected_content().is_none());
     assert_eq!(scene.controller.registered_child_count(), 3);
 
@@ -2192,30 +2250,35 @@ fn escape_dismisses_the_selection_toolbar_without_losing_the_word() {
     use incular_text::TextSelection;
     use incular_widgets::{SelectableRegion, SizedBox};
 
-    let region = SelectableRegion::new(
-        Widget::from(Text::new("How are you?")).with_key("text"),
-    )
-    .context_menu_builder(|_, _| Widget::from(SizedBox::shrink()).with_key("toolbar"));
+    let region = SelectableRegion::new(Widget::from(Text::new("How are you?")).with_key("text"))
+        .context_menu_builder(|_, _| Widget::from(SizedBox::shrink()).with_key("toolbar"));
     let mut scene = ParagraphScene::new(TextShortcutPlatform::Android, region);
     let point = scene.offset_of("text", 6);
     touch_long_press(&mut scene, point);
-    assert_eq!(paragraph_selections(&scene, "text"), [TextSelection::new(4, 7)]);
+    assert_eq!(
+        paragraph_selections(&scene, "text"),
+        [TextSelection::new(4, 7)]
+    );
     let toolbar = || incular_widgets::internal::Key::from("toolbar");
     assert!(scene.runtime.tree().element_with_key(&toolbar()).is_some());
     let event = KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::Escape), Code::Escape);
     let _ = scene.runtime.handle_input(InputEvent::Key(event));
     scene.frame();
     assert!(scene.runtime.tree().element_with_key(&toolbar()).is_none());
-    assert_eq!(paragraph_selections(&scene, "text"), [TextSelection::new(4, 7)]);
+    assert_eq!(
+        paragraph_selections(&scene, "text"),
+        [TextSelection::new(4, 7)]
+    );
 }
 
 #[test]
 fn selection_toolbar_buttons_copy_or_select_all_from_actual_taps() {
     use incular_config::TargetPlatform;
-    use incular_text::TextSelection;
     use incular_core::{Color, PointerDeviceKind::Touch};
+    use incular_text::TextSelection;
     use incular_widgets::{
-        Column, ContextMenuButtonType as ButtonType, GestureDetector, HitTestBehavior, SelectableRegion,
+        Column, ContextMenuButtonType as ButtonType, GestureDetector, HitTestBehavior,
+        SelectableRegion,
     };
 
     for platform in [
@@ -2243,18 +2306,28 @@ fn selection_toolbar_buttons_copy_or_select_all_from_actual_taps() {
                         _ => return None,
                     };
                     let item = item.clone();
-                    Some(Widget::from(
-                        GestureDetector::new(Widget::box_(Size::new(120., 40.), Color::TRANSPARENT))
+                    Some(
+                        Widget::from(
+                            GestureDetector::new(Widget::box_(
+                                Size::new(120., 40.),
+                                Color::TRANSPARENT,
+                            ))
                             .behavior(HitTestBehavior::Opaque)
                             .on_tap(move || item.press()),
-                    ).with_key(name))
-                })).into()
+                        )
+                        .with_key(name),
+                    )
+                }))
+                .into()
             });
             let mut scene = ParagraphScene::new(TextShortcutPlatform::Linux, region);
             scene.runtime.set_text_target_platform(platform);
             let selected = scene.offset_of("third", 7);
             touch_long_press(&mut scene, selected);
-            assert_eq!(paragraph_selections(&scene, "third"), [TextSelection::new(6, 11)]);
+            assert_eq!(
+                paragraph_selections(&scene, "third"),
+                [TextSelection::new(6, 11)]
+            );
             let tree = scene.runtime.tree();
             let button = tree.element_with_key(&action.into()).unwrap();
             let rect = tree.element_bounds(button).unwrap();
@@ -2269,27 +2342,44 @@ fn selection_toolbar_buttons_copy_or_select_all_from_actual_taps() {
             scene.frame();
 
             if action == "copy" {
-                let clipboard = scene.runtime
+                let clipboard = scene
+                    .runtime
                     .read_clipboard(TransferReadRequest::format(TransferFormat::PlainText))
                     .expect("Copy button must write plain text");
-                assert_eq!(clipboard.plain_text_value().unwrap().as_deref(), Some("thank"));
+                assert_eq!(
+                    clipboard.plain_text_value().unwrap().as_deref(),
+                    Some("thank")
+                );
                 if matches!(platform, TargetPlatform::Android | TargetPlatform::Fuchsia) {
                     for key in ["first", "second", "third"] {
-                        assert!(paragraph_selections(&scene, key).is_empty(), "{platform:?} {key}");
+                        assert!(
+                            paragraph_selections(&scene, key).is_empty(),
+                            "{platform:?} {key}"
+                        );
                     }
                 } else {
-                    assert_eq!(paragraph_selections(&scene, "third"), [TextSelection::new(6, 11)]);
+                    assert_eq!(
+                        paragraph_selections(&scene, "third"),
+                        [TextSelection::new(6, 11)]
+                    );
                 }
             } else {
                 for (key, extent) in [("first", 12), ("second", 14), ("third", 16)] {
-                    assert_eq!(paragraph_selections(&scene, key), [TextSelection::new(0, extent)]);
+                    assert_eq!(
+                        paragraph_selections(&scene, key),
+                        [TextSelection::new(0, extent)]
+                    );
                 }
                 let mobile = matches!(
                     platform,
                     TargetPlatform::Android | TargetPlatform::Fuchsia | TargetPlatform::Ios
                 );
                 assert_eq!(
-                    scene.runtime.tree().element_with_key(&"select_all".into()).is_some(),
+                    scene
+                        .runtime
+                        .tree()
+                        .element_with_key(&"select_all".into())
+                        .is_some(),
                     mobile,
                     "{platform:?}"
                 );
@@ -2322,7 +2412,11 @@ fn selection_listener_reports_widget_span_offsets_in_both_directions() {
         assert_eq!(selection.range, Some(SelectedContentRange::new(from, to)));
         assert_eq!(
             selection.status,
-            if from == to { SelectionStatus::Collapsed } else { SelectionStatus::Uncollapsed },
+            if from == to {
+                SelectionStatus::Collapsed
+            } else {
+                SelectionStatus::Uncollapsed
+            },
         );
     };
 
@@ -2365,7 +2459,11 @@ fn registering_plain_paragraphs_does_not_add_accessibility_focus_stops() {
         TextShortcutPlatform::Linux,
         Column::new([row("one", "Line one"), row("two", "Line two")]),
     );
-    let one = scene.runtime.tree().element_with_key(&"one".into()).unwrap();
+    let one = scene
+        .runtime
+        .tree()
+        .element_with_key(&"one".into())
+        .unwrap();
     let point = scene.offset_of("one", 2);
     scene.finish_click(point);
     // The runtime can still route keyboard selection through its pressed
@@ -2373,15 +2471,18 @@ fn registering_plain_paragraphs_does_not_add_accessibility_focus_stops() {
     assert_eq!(scene.runtime.focused_element(), Some(one));
 
     let semantics = scene.runtime.tree().semantics();
-    let mut labels = semantics.iter().filter_map(|(_, node)| {
-        node.label.as_deref().map(|label| {
-            assert!(!node.state.focusable);
-            assert!(!node.state.focused);
-            assert!(!node.actions.contains(&Action::Focus));
-            assert_eq!(node.state.text_direction, Some(TextDirection::Ltr));
-            label
+    let mut labels = semantics
+        .iter()
+        .filter_map(|(_, node)| {
+            node.label.as_deref().map(|label| {
+                assert!(!node.state.focusable);
+                assert!(!node.state.focused);
+                assert!(!node.actions.contains(&Action::Focus));
+                assert_eq!(node.state.text_direction, Some(TextDirection::Ltr));
+                label
+            })
         })
-    }).collect::<Vec<_>>();
+        .collect::<Vec<_>>();
     labels.sort_unstable();
     assert_eq!(labels, ["Line one", "Line two"]);
 }
@@ -2403,11 +2504,17 @@ fn mobile_touch_double_tap_drag_selects_whole_words_and_spaces() {
     use std::time::Duration;
 
     let text = || {
-        Widget::from(Text::new("How are you").style(
-            TextStyle::new().font_family("monospace").font_size(48.),
-        )).with_key("text")
+        Widget::from(
+            Text::new("How are you")
+                .style(TextStyle::new().font_family("monospace").font_size(48.)),
+        )
+        .with_key("text")
     };
-    for platform in [TargetPlatform::Android, TargetPlatform::Fuchsia, TargetPlatform::Ios] {
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+    ] {
         let mut scene = ParagraphScene::new(
             TextShortcutPlatform::Linux,
             Align::new(Alignment::CENTER, text()),
@@ -2417,13 +2524,21 @@ fn mobile_touch_double_tap_drag_selects_whole_words_and_spaces() {
         tap_selection_touch(&mut scene, start);
         scene.pointer(Touch, PointerPhase::Down, start);
         scene.frame();
-        assert_eq!(scene.selection_of("text"), TextSelection::new(0, 3), "{platform:?}");
+        assert_eq!(
+            scene.selection_of("text"),
+            TextSelection::new(0, 3),
+            "{platform:?}"
+        );
 
         for (offset, extent) in [(3, 4), (4, 7), (7, 8), (8, 11), (1, 3)] {
             let point = scene.offset_of("text", offset);
             scene.pointer(Touch, PointerPhase::Move, point);
             scene.frame();
-            assert_eq!(scene.selection_of("text"), TextSelection::new(0, extent), "{platform:?} {offset}");
+            assert_eq!(
+                scene.selection_of("text"),
+                TextSelection::new(0, extent),
+                "{platform:?} {offset}"
+            );
         }
         scene.pointer(Touch, PointerPhase::Up, scene.offset_of("text", 1));
         scene.frame();
@@ -2449,18 +2564,32 @@ fn mobile_touch_double_tap_drag_crosses_paragraphs_and_preserves_direction() {
     use incular_core::PointerDeviceKind::Touch;
     use incular_text::TextSelection;
 
-    for platform in [TargetPlatform::Android, TargetPlatform::Fuchsia, TargetPlatform::Ios] {
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+    ] {
         let mut scene = keyboard_selection_scene(platform);
         let point = scene.offset_of("first", 2);
         tap_selection_touch(&mut scene, point);
         scene.pointer(Touch, PointerPhase::Down, point);
         scene.frame();
         let check = |scene: &ParagraphScene, key, base, extent| {
-            assert_eq!(paragraph_selections(scene, key), [TextSelection::new(base, extent)], "{platform:?} {key}");
+            assert_eq!(
+                paragraph_selections(scene, key),
+                [TextSelection::new(base, extent)],
+                "{platform:?} {key}"
+            );
         };
         check(&scene, "first", 0, 3);
         let mut to = point;
-        for (key, offset) in [("first", 4), ("second", 5), ("third", 6), ("second", 5), ("first", 4)] {
+        for (key, offset) in [
+            ("first", 4),
+            ("second", 5),
+            ("third", 6),
+            ("second", 5),
+            ("first", 4),
+        ] {
             to = scene.offset_of(key, offset);
             scene.pointer(Touch, PointerPhase::Move, to);
             scene.frame();
@@ -2524,7 +2653,10 @@ fn android_and_ios_touch_triple_taps_do_not_select_a_paragraph() {
         This will be the start of a new line. When triple clicking this block \
         of text all of it should be selected.";
     for platform in [TargetPlatform::Android, TargetPlatform::Ios] {
-        let view = Align::new(Alignment::CENTER, Widget::from(Text::new(text)).with_key("text"));
+        let view = Align::new(
+            Alignment::CENTER,
+            Widget::from(Text::new(text)).with_key("text"),
+        );
         let mut scene = ParagraphScene::new(TextShortcutPlatform::Linux, view.clone());
         scene.runtime.set_text_target_platform(platform);
         let point = scene.offset_of("text", 2);
@@ -2565,11 +2697,17 @@ fn selectable_mixed_inline_scene(
     let style = TextStyle::new().font_size(16.);
     let outer = Widget::from(
         RichParagraph::new(RichText::new(
-            TextSpan::new(leading).style(style.clone())
+            TextSpan::new(leading)
+                .style(style.clone())
                 .child(WidgetSpan::new(1))
                 .child(TextSpan::new("Fine, thank you.").style(style.clone())),
-        )).child(1, Widget::from(Text::new("Good, and you?").style(style)).with_key("inner")),
-    ).with_key("outer");
+        ))
+        .child(
+            1,
+            Widget::from(Text::new("Good, and you?").style(style)).with_key("inner"),
+        ),
+    )
+    .with_key("outer");
     let mut scene = ParagraphScene::new(
         TextShortcutPlatform::Linux,
         Align::new(Alignment::CENTER, outer),
@@ -2583,13 +2721,25 @@ fn displayed_caret(scene: &ParagraphScene, key: &str, byte: usize) -> Offset {
     let label = tree.element_with_key(&key.into()).unwrap();
     let (transform, _) = tree.element_geometry(label).unwrap();
     let layout = tree.text_layout(tree.render_id(label).unwrap()).unwrap();
-    let (line, x) = layout.lines.iter().enumerate().find_map(|(index, line)| {
-        let x = layout.line_caret_positions(index).iter()
-            .find(|point| point.offset == byte)?.x;
-        Some((line, x))
-    }).unwrap();
+    let (line, x) = layout
+        .lines
+        .iter()
+        .enumerate()
+        .find_map(|(index, line)| {
+            let x = layout
+                .line_caret_positions(index)
+                .iter()
+                .find(|point| point.offset == byte)?
+                .x;
+            Some((line, x))
+        })
+        .unwrap();
     let point = transform.transform_point(Offset::new(x, line.top + line.height - 2.));
-    assert_eq!(tree.selectable_text_position_at(label, point), Some(byte), "{key} at {byte}");
+    assert_eq!(
+        tree.selectable_text_position_at(label, point),
+        Some(byte),
+        "{key} at {byte}"
+    );
     point
 }
 
@@ -2613,11 +2763,15 @@ fn mouse_copy_concatenates_the_partial_outer_and_full_inline_paragraphs() {
         scene.mouse(PointerPhase::Up, last);
         scene.frame();
         region_keyboard_shortcut(&mut scene.runtime, Code::KeyC, Modifiers::CONTROL);
-        let clipboard = scene.runtime.read_clipboard(
-            TransferReadRequest::format(TransferFormat::PlainText),
-        ).unwrap();
-        assert_eq!(clipboard.plain_text_value().unwrap().as_deref(),
-            Some("w are you?Good, and you?Fine"), "{platform:?}");
+        let clipboard = scene
+            .runtime
+            .read_clipboard(TransferReadRequest::format(TransferFormat::PlainText))
+            .unwrap();
+        assert_eq!(
+            clipboard.plain_text_value().unwrap().as_deref(),
+            Some("w are you?Good, and you?Fine"),
+            "{platform:?}"
+        );
     }
 }
 
@@ -2635,11 +2789,15 @@ fn double_mouse_click_extends_by_word_through_inline_widgets_in_clipboard_order(
         scene.mouse(PointerPhase::Up, last);
         scene.frame();
         region_keyboard_shortcut(&mut scene.runtime, Code::KeyC, Modifiers::CONTROL);
-        let clipboard = scene.runtime.read_clipboard(
-            TransferReadRequest::format(TransferFormat::PlainText),
-        ).unwrap();
-        assert_eq!(clipboard.plain_text_value().unwrap().as_deref(),
-            Some("How are you?Good, and you?Fine,"), "{platform:?}");
+        let clipboard = scene
+            .runtime
+            .read_clipboard(TransferReadRequest::format(TransferFormat::PlainText))
+            .unwrap();
+        assert_eq!(
+            clipboard.plain_text_value().unwrap().as_deref(),
+            Some("How are you?Good, and you?Fine,"),
+            "{platform:?}"
+        );
     }
 }
 
@@ -2656,7 +2814,10 @@ fn double_click_drag_across_a_line_break_into_an_inline_widget_does_not_panic() 
         scene.frame();
         scene.mouse(PointerPhase::Up, last);
         scene.frame();
-        assert!(!paragraph_selections(&scene, "inner").is_empty(), "{platform:?}");
+        assert!(
+            !paragraph_selections(&scene, "inner").is_empty(),
+            "{platform:?}"
+        );
     }
 }
 
@@ -2686,12 +2847,16 @@ fn reverse_mouse_drag_from_paragraph_corners_selects_all_nested_inline_fragments
         scene.runtime.set_text_target_platform(platform);
         let bounds = |scene: &ParagraphScene, key: &str| {
             let tree = scene.runtime.tree();
-            tree.element_bounds(tree.element_with_key(&key.into()).unwrap()).unwrap()
+            tree.element_bounds(tree.element_with_key(&key.into()).unwrap())
+                .unwrap()
         };
         let lower = bounds(&scene, "outer-5");
         let start = lower.origin + Offset::new(lower.size.width, lower.size.height);
         let end = bounds(&scene, "outer-1").origin;
-        assert!(scene.runtime.tree().hit_test(start).is_none(), "{platform:?}: the paragraph's bottom edge is half-open");
+        assert!(
+            scene.runtime.tree().hit_test(start).is_none(),
+            "{platform:?}: the paragraph's bottom edge is half-open"
+        );
         scene.mouse(PointerPhase::Down, start);
         scene.frame();
         scene.mouse(PointerPhase::Move, end);
@@ -2707,11 +2872,17 @@ fn reverse_mouse_drag_from_paragraph_corners_selects_all_nested_inline_fragments
             let placeholder = '\u{fffc}'.len_utf8();
             assert_eq!(
                 paragraph_selections(&scene, &format!("outer-{index}")),
-                [incular_text::TextSelection::new(placeholder + 6, placeholder)],
+                [incular_text::TextSelection::new(
+                    placeholder + 6,
+                    placeholder
+                )],
                 "{platform:?}: outer {index}",
             );
         }
-        assert_eq!(scene.controller.selected_text(), "1. Item 12. Item 23. Item 34. Item 45. Item 5");
+        assert_eq!(
+            scene.controller.selected_text(),
+            "1. Item 12. Item 23. Item 34. Item 45. Item 5"
+        );
     }
 }
 

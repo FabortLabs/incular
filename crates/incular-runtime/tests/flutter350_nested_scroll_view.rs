@@ -829,7 +829,12 @@ fn outer_position_listener_observes_shared_touch_and_wheel_directions() {
     assert_eq!(last_direction.get(), 1, "touch toward the trailing edge");
 
     last_direction.set(0);
-    wheel(&mut scene.runtime, scene.start + Duration::from_millis(550), 300., 20.);
+    wheel(
+        &mut scene.runtime,
+        scene.start + Duration::from_millis(550),
+        300.,
+        20.,
+    );
     assert_eq!(last_direction.get(), 1, "wheel toward the trailing edge");
 
     last_direction.set(0);
@@ -839,7 +844,12 @@ fn outer_position_listener_observes_shared_touch_and_wheel_directions() {
     assert_eq!(last_direction.get(), -1, "touch toward the leading edge");
 
     last_direction.set(0);
-    wheel(&mut scene.runtime, scene.start + Duration::from_millis(1140), 300., -20.);
+    wheel(
+        &mut scene.runtime,
+        scene.start + Duration::from_millis(1140),
+        300.,
+        -20.,
+    );
     assert_eq!(last_direction.get(), -1, "wheel toward the leading edge");
     assert_eq!(scene.outer.user_scroll_direction_sign(), 0);
 }
@@ -856,12 +866,9 @@ fn adding_an_inner_wrapper_during_an_active_drag_releases_the_old_viewport() {
     let body = Widget::stateful_builder(wrapped.clone(), {
         let (wrapped, inner) = (wrapped.clone(), inner.clone());
         move |_| {
-            let list: Widget = ListView::new([Widget::box_(
-                Size::new(800., 1_000.),
-                Color::WHITE,
-            )])
-            .controller(inner.clone())
-            .into();
+            let list: Widget = ListView::new([Widget::box_(Size::new(800., 1_000.), Color::WHITE)])
+                .controller(inner.clone())
+                .into();
             if wrapped.get() == 1 {
                 Padding::new(EdgeInsets::ZERO, list).into()
             } else {
@@ -878,7 +885,10 @@ fn adding_an_inner_wrapper_during_an_active_drag_releases_the_old_viewport() {
     runtime.run_frame_at(constraints, time(10)).unwrap();
     pointer(&mut runtime, time(26), PointerPhase::Move, 350.);
     runtime.run_frame_at(constraints, time(26)).unwrap();
-    assert!(inner.is_scrolling(), "the wrapper is inserted during the drag");
+    assert!(
+        inner.is_scrolling(),
+        "the wrapper is inserted during the drag"
+    );
 
     wrapped.set(1);
     runtime.run_frame_at(constraints, time(42)).unwrap();
@@ -939,9 +949,7 @@ fn a_nested_header_that_resizes_mid_fling_keeps_the_outer_position_in_range() {
     let listener = NotificationListener::new(nested).on_notification({
         let direction = direction.clone();
         move |notification| {
-            if notification.kind == ScrollNotificationType::UserScroll
-                && notification.delta != 0.
-            {
+            if notification.kind == ScrollNotificationType::UserScroll && notification.delta != 0. {
                 direction.set(u64::from(notification.delta > 0.));
             }
             false
@@ -957,12 +965,7 @@ fn a_nested_header_that_resizes_mid_fling_keeps_the_outer_position_in_range() {
     scene.frame(0);
     let initial_max = scene.outer.max_offset();
     for (ms, y, delta, expected_direction) in [(10, 300., -400., 1), (1_000, 300., 400., 0)] {
-        let released = scene.fling(
-            scene.start + Duration::from_millis(ms),
-            y,
-            delta,
-            3_000.,
-        );
+        let released = scene.fling(scene.start + Duration::from_millis(ms), y, delta, 3_000.);
         assert!(
             scene.outer.is_scrolling() || scene.inner.is_scrolling(),
             "direction {expected_direction} must launch a live scroll activity"
@@ -1002,20 +1005,24 @@ fn a_nested_viewport_layout_at_zero_area_keeps_exactly_zero_size() {
         .run_frame_at(Constraints::tight(SIZE), Instant::now())
         .unwrap();
     let tree = runtime.tree();
-    let element = tree.element_with_key(&VIEW).expect("nested view is mounted");
-    let bounds = tree.element_bounds(element).expect("nested view is laid out");
+    let element = tree
+        .element_with_key(&VIEW)
+        .expect("nested view is mounted");
+    let bounds = tree
+        .element_bounds(element)
+        .expect("nested view is laid out");
     assert_eq!(bounds.size, Size::ZERO);
     assert_eq!(outer.offset(), 0.);
 }
 
 #[test]
 fn empty_and_zero_extent_headers_let_only_a_long_body_drag() {
+    use SliverHeaderScrollBehavior::{Floating, FloatingPinned, Pinned, Scroll};
     use incular_config::TargetPlatform::{Android, Fuchsia, Ios, Linux, MacOs, Windows};
     use incular_widgets::{
-        CustomScrollView, ScrollBehavior, ScrollConfiguration, SizedBox, SliverHeaderScrollBehavior,
-        SliverList, SliverOverlapAbsorber, SliverResizingHeader,
+        CustomScrollView, ScrollBehavior, ScrollConfiguration, SizedBox,
+        SliverHeaderScrollBehavior, SliverList, SliverOverlapAbsorber, SliverResizingHeader,
     };
-    use SliverHeaderScrollBehavior::{Floating, FloatingPinned, Pinned, Scroll};
 
     for platform in [Android, Fuchsia, Ios, Linux, MacOs, Windows] {
         for (rows, can_drag) in [(10, false), (100, true)] {
@@ -1038,11 +1045,9 @@ fn empty_and_zero_extent_headers_let_only_a_long_body_drag() {
                     .collect();
                 let outer = ScrollController::new();
                 let inner = ScrollController::new().with_nested_scope_participation(true);
-                let body = CustomScrollView::new([
-                    Box::new(SliverList::builder(rows, |_| {
-                        Widget::box_(Size::new(800., 20.), Color::WHITE)
-                    })) as Box<dyn Sliver>,
-                ])
+                let body = CustomScrollView::new([Box::new(SliverList::builder(rows, |_| {
+                    Widget::box_(Size::new(800., 20.), Color::WHITE)
+                })) as Box<dyn Sliver>])
                 .controller(inner.clone());
                 let view = NestedScrollView::new(headers, body).controller(outer.clone());
                 let config = ScrollConfiguration::new(view)
@@ -1116,7 +1121,12 @@ fn nested_user_direction_bubbles_from_the_body_until_a_fling_or_drag_stops() {
     scene.frame(0);
     let first = scene.bounds(&row_key(3)).unwrap();
     let first_y = first.origin.y + first.size.height / 2.;
-    let released = scene.fling(scene.start + Duration::from_millis(10), first_y, -250., 10_000.);
+    let released = scene.fling(
+        scene.start + Duration::from_millis(10),
+        first_y,
+        -250.,
+        10_000.,
+    );
     assert_eq!(*directions.borrow(), [1]);
     for frame in 0..=180 {
         scene.frame_at(released + Duration::from_millis(frame * 16));
@@ -1129,7 +1139,7 @@ fn nested_user_direction_bubbles_from_the_body_until_a_fling_or_drag_stops() {
     directions.borrow_mut().clear();
     let last = scene.bounds(&row_key(29)).unwrap();
     let last_y = last.origin.y + last.size.height / 2.;
-    assert!((0. .. SIZE.height).contains(&last_y));
+    assert!((0. ..SIZE.height).contains(&last_y));
     scene.touch(3_000, PointerPhase::Down, last_y);
     scene.touch(3_016, PointerPhase::Move, last_y + 20.);
     scene.touch(3_516, PointerPhase::Up, last_y + 20.);
@@ -1185,7 +1195,7 @@ fn nested_tappable_fling_scene() -> (BounceScene, std::rc::Rc<std::cell::RefCell
 fn tap_nested_row(scene: &mut BounceScene, at: Instant, row: u64) {
     let bounds = scene.bounds(&Key::Value(21_000 + row)).unwrap();
     let center = bounds.origin.y + bounds.size.height / 2.;
-    assert!((0. .. SIZE.height).contains(&center), "row {row} y={center}");
+    assert!((0. ..SIZE.height).contains(&center), "row {row} y={center}");
     pointer(&mut scene.runtime, at, PointerPhase::Down, center);
     pointer(
         &mut scene.runtime,
@@ -1257,7 +1267,12 @@ fn an_in_range_nested_fling_uses_the_first_tap_to_stop_then_allows_the_next_tap(
 #[test]
 fn a_child_keeps_receiving_taps_while_a_nested_end_spring_recedes() {
     let (mut scene, taps) = nested_tappable_fling_scene();
-    let end = scene.fling(scene.start + Duration::from_millis(10), 482., -2_000., 2_000.);
+    let end = scene.fling(
+        scene.start + Duration::from_millis(10),
+        482.,
+        -2_000.,
+        2_000.,
+    );
     for i in 0..10 {
         scene.frame_at(end + Duration::from_millis(i * 16));
     }
@@ -1273,7 +1288,10 @@ fn a_child_keeps_receiving_taps_while_a_nested_end_spring_recedes() {
         scene.frame_at(end + Duration::from_millis(elapsed + 16));
         tap_nested_row(&mut scene, end + Duration::from_millis(elapsed + 24), 14);
         assert_eq!(taps.borrow().len(), i as usize + 2);
-        assert!(scene.inner.offset() < previous, "the end spring is settling");
+        assert!(
+            scene.inner.offset() < previous,
+            "the end spring is settling"
+        );
         previous = scene.inner.offset();
     }
     for i in 26..=180 {
@@ -1287,7 +1305,13 @@ fn a_child_keeps_receiving_taps_while_a_nested_end_spring_recedes() {
     assert_eq!(*taps.borrow(), vec![14; 7]);
 }
 
-fn mounted_nested_bodies() -> (Runtime, ScrollController, [ScrollController; 2], ScrollController, Instant) {
+fn mounted_nested_bodies() -> (
+    Runtime,
+    ScrollController,
+    [ScrollController; 2],
+    ScrollController,
+    Instant,
+) {
     use incular_widgets::{Expanded, Row, SizedBox};
 
     let outer = ScrollController::new();
@@ -1295,10 +1319,12 @@ fn mounted_nested_bodies() -> (Runtime, ScrollController, [ScrollController; 2],
     let right = ScrollController::new().with_nested_scope_participation(true);
     let embedded = ScrollController::new();
     let left_body = ListView::new([
-        Widget::from(SizedBox::new().height(180.).child(
-            ListView::new([Widget::box_(Size::new(400., 600.), Color::BLACK)])
-                .controller(embedded.clone()),
-        )),
+        Widget::from(
+            SizedBox::new().height(180.).child(
+                ListView::new([Widget::box_(Size::new(400., 600.), Color::BLACK)])
+                    .controller(embedded.clone()),
+            ),
+        ),
         Widget::box_(Size::new(400., 1200.), Color::WHITE),
     ])
     .controller(left.clone());
@@ -1323,11 +1349,21 @@ fn an_outer_jump_resets_every_mounted_inner_position() {
     assert!(left.apply_layout_correction_by(70.));
     assert!(right.apply_layout_correction_by(140.));
     assert!(embedded.apply_layout_correction_by(45.));
-    assert_eq!((left.offset(), right.offset(), embedded.offset()), (70., 140., 45.));
+    assert_eq!(
+        (left.offset(), right.offset(), embedded.offset()),
+        (70., 140., 45.)
+    );
 
     assert!(outer.jump_to(60.));
-    assert_eq!((outer.offset(), left.offset(), right.offset()), (60., 0., 0.));
-    assert_eq!(embedded.offset(), 45., "not a primary position of the outer view");
+    assert_eq!(
+        (outer.offset(), left.offset(), right.offset()),
+        (60., 0., 0.)
+    );
+    assert_eq!(
+        embedded.offset(),
+        45.,
+        "not a primary position of the outer view"
+    );
 }
 
 #[test]
@@ -1349,11 +1385,17 @@ fn outer_animation_finishes_after_every_mounted_primary_body_reaches_its_minimum
     runtime.run_frame_at(constraints, time(32)).unwrap();
     runtime.run_frame_at(constraints, time(82)).unwrap();
     assert!(!request.is_complete());
-    assert_eq!((outer.offset(), left.offset(), right.offset()), (90., 35., 70.));
+    assert_eq!(
+        (outer.offset(), left.offset(), right.offset()),
+        (90., 35., 70.)
+    );
 
     runtime.run_frame_at(constraints, time(132)).unwrap();
     assert!(request.is_complete());
-    assert_eq!((outer.offset(), left.offset(), right.offset()), (120., 0., 0.));
+    assert_eq!(
+        (outer.offset(), left.offset(), right.offset()),
+        (120., 0., 0.)
+    );
     assert_eq!(embedded.offset(), 45.);
 
     // When the outer position is already at the target, completion still
@@ -1369,7 +1411,10 @@ fn outer_animation_finishes_after_every_mounted_primary_body_reaches_its_minimum
     runtime.run_frame_at(constraints, time(148)).unwrap();
     runtime.run_frame_at(constraints, time(198)).unwrap();
     assert!(!request.is_complete());
-    assert_eq!((outer.offset(), left.offset(), right.offset()), (120., 22.5, 37.5));
+    assert_eq!(
+        (outer.offset(), left.offset(), right.offset()),
+        (120., 22.5, 37.5)
+    );
     runtime.run_frame_at(constraints, time(248)).unwrap();
     assert!(request.is_complete());
     assert_eq!((left.offset(), right.offset()), (0., 0.));
@@ -1418,15 +1463,34 @@ fn the_explicit_outer_handle_is_the_retained_nested_position_after_a_header_drag
     let constraints = Constraints::tight(SIZE);
     runtime.run_frame_at(constraints, start).unwrap();
 
-    pointer(&mut runtime, start + Duration::from_millis(10), PointerPhase::Down, 100.);
-    pointer(&mut runtime, start + Duration::from_millis(26), PointerPhase::Move, 0.);
-    runtime.run_frame_at(constraints, start + Duration::from_millis(26)).unwrap();
+    pointer(
+        &mut runtime,
+        start + Duration::from_millis(10),
+        PointerPhase::Down,
+        100.,
+    );
+    pointer(
+        &mut runtime,
+        start + Duration::from_millis(26),
+        PointerPhase::Move,
+        0.,
+    );
+    runtime
+        .run_frame_at(constraints, start + Duration::from_millis(26))
+        .unwrap();
     assert_eq!((outer.offset(), inner.offset()), (100., 0.));
-    let scope = outer.nested_outer_coordinator().expect("mounted nested view");
+    let scope = outer
+        .nested_outer_coordinator()
+        .expect("mounted nested view");
     let mounted = scope.outer().expect("retained outer position");
     assert_eq!(mounted, outer);
     assert_eq!(mounted.offset(), 100.);
-    pointer(&mut runtime, start + Duration::from_millis(526), PointerPhase::Up, 0.);
+    pointer(
+        &mut runtime,
+        start + Duration::from_millis(526),
+        PointerPhase::Up,
+        0.,
+    );
 }
 
 #[test]
@@ -1462,7 +1526,12 @@ fn fractional_floating_header_drag_before_fling_preserves_finite_scroll_extents(
         bounds.origin.y + bounds.size.height / 2.
     };
     let first_y = center_y(&scene, 3);
-    let end = scene.fling(scene.start + Duration::from_millis(10), first_y, -250., 10_000.);
+    let end = scene.fling(
+        scene.start + Duration::from_millis(10),
+        first_y,
+        -250.,
+        10_000.,
+    );
     for i in 0..=180 {
         scene.frame_at(end + Duration::from_millis(i * 16));
         if !scene.outer.is_scrolling() && !scene.inner.is_scrolling() {
@@ -1481,7 +1550,12 @@ fn fractional_floating_header_drag_before_fling_preserves_finite_scroll_extents(
     assert!((scene.outer.offset() - 133.79816).abs() < 0.0001);
 
     let item_y = center_y(&scene, 25);
-    let end = scene.fling(scene.start + Duration::from_millis(3600), item_y, -50., 4000.);
+    let end = scene.fling(
+        scene.start + Duration::from_millis(3600),
+        item_y,
+        -50.,
+        4000.,
+    );
     for i in 0..=180 {
         scene.frame_at(end + Duration::from_millis(i * 16));
         assert!(scene.outer.offset().is_finite() && scene.inner.offset().is_finite());
@@ -1526,7 +1600,9 @@ fn a_leading_overscroll_fling_recovers_without_moving_the_outer_header() {
     };
     let outer_updates = Rc::new(Cell::new(0));
     let count = outer_updates.clone();
-    let _listener = scene.outer.add_position_listener(move || count.set(count.get() + 1));
+    let _listener = scene
+        .outer
+        .add_position_listener(move || count.set(count.get() + 1));
     scene.frame(0);
 
     scene.touch(10, PointerPhase::Down, 482.);
@@ -1540,9 +1616,17 @@ fn a_leading_overscroll_fling_recovers_without_moving_the_outer_header() {
         scene.inner.offset()
     );
 
-    let end = scene.fling(scene.start + Duration::from_millis(542), 482., -600., 2_000.);
+    let end = scene.fling(
+        scene.start + Duration::from_millis(542),
+        482.,
+        -600.,
+        2_000.,
+    );
     let release_offset = scene.inner.offset();
-    assert!((release_offset - -1_374.086_2).abs() < 0.01, "release offset {release_offset}");
+    assert!(
+        (release_offset - -1_374.086_2).abs() < 0.01,
+        "release offset {release_offset}"
+    );
     scene.frame_at(end + Duration::from_micros(16_666));
     assert_eq!(scene.inner.offset(), release_offset);
     let mut previous = release_offset;
@@ -1581,9 +1665,11 @@ fn a_zero_velocity_release_or_tap_returns_the_last_nested_row_to_585_pixels() {
         .item_extent(30.)
         .controller(inner.clone());
         let view = NestedScrollView::new(
-            [Box::new(SliverResizingHeader::new(56., 200., Widget::box_(
-                Size::new(800., 200.), Color::BLACK,
-            ))) as Box<dyn Sliver>],
+            [Box::new(SliverResizingHeader::new(
+                56.,
+                200.,
+                Widget::box_(Size::new(800., 200.), Color::BLACK),
+            )) as Box<dyn Sliver>],
             body,
         )
         .controller(outer.clone());
@@ -1599,21 +1685,43 @@ fn a_zero_velocity_release_or_tap_returns_the_last_nested_row_to_585_pixels() {
         assert!(scene.bounds(&row_key(49)).is_none());
 
         let first = center_y(&scene, 3);
-        let end = scene.fling(scene.start + Duration::from_millis(10), first, -50., 10_000.);
+        let end = scene.fling(
+            scene.start + Duration::from_millis(10),
+            first,
+            -50.,
+            10_000.,
+        );
         for i in 0..=160 {
             scene.frame_at(end + Duration::from_millis(i * 16));
-            if !scene.inner.is_scrolling() && !scene.outer.is_scrolling() { break; }
+            if !scene.inner.is_scrolling() && !scene.outer.is_scrolling() {
+                break;
+            }
         }
         assert_eq!(center_y(&scene, 49), 585.);
 
         let end = if tap_instead_of_hold {
             let item = center_y(&scene, 48);
-            let end = scene.fling(scene.start + Duration::from_millis(2800), item, -50., 10_000.);
+            let end = scene.fling(
+                scene.start + Duration::from_millis(2800),
+                item,
+                -50.,
+                10_000.,
+            );
             scene.frame_at(end);
             assert!(scene.inner.offset() > scene.inner.max_offset());
             let last = center_y(&scene, 49);
-            pointer(&mut scene.runtime, end + Duration::from_millis(8), PointerPhase::Down, last);
-            pointer(&mut scene.runtime, end + Duration::from_millis(9), PointerPhase::Up, last);
+            pointer(
+                &mut scene.runtime,
+                end + Duration::from_millis(8),
+                PointerPhase::Down,
+                last,
+            );
+            pointer(
+                &mut scene.runtime,
+                end + Duration::from_millis(9),
+                PointerPhase::Up,
+                last,
+            );
             end + Duration::from_millis(9)
         } else {
             let last = center_y(&scene, 49);
@@ -1623,10 +1731,12 @@ fn a_zero_velocity_release_or_tap_returns_the_last_nested_row_to_585_pixels() {
             scene.start + Duration::from_millis(3316)
         };
         scene.frame_at(end);
-        assert!((0. .. SIZE.height).contains(&center_y(&scene, 49)));
+        assert!((0. ..SIZE.height).contains(&center_y(&scene, 49)));
         for i in 1..=160 {
             scene.frame_at(end + Duration::from_millis(i * 16));
-            if !scene.inner.is_scrolling() && !scene.outer.is_scrolling() { break; }
+            if !scene.inner.is_scrolling() && !scene.outer.is_scrolling() {
+                break;
+            }
         }
         assert_eq!(center_y(&scene, 49), 585.);
     }
@@ -1640,9 +1750,10 @@ fn reversing_five_pixels_of_nested_overscroll_routes_the_exact_remaining_delta()
     for platform in [Ios, MacOs] {
         let outer = ScrollController::new();
         let inner = ScrollController::new().with_nested_scope_participation(true);
-        let header: Box<dyn Sliver> = Box::new(SliverToBoxAdapter::new(
-            Widget::box_(Size::new(800., 200.), Color::BLACK),
-        ));
+        let header: Box<dyn Sliver> = Box::new(SliverToBoxAdapter::new(Widget::box_(
+            Size::new(800., 200.),
+            Color::BLACK,
+        )));
         let body = ListView::builder(30, |_| Widget::box_(Size::new(800., 100.), Color::WHITE))
             .item_extent(100.)
             .controller(inner.clone());
@@ -1660,10 +1771,18 @@ fn reversing_five_pixels_of_nested_overscroll_routes_the_exact_remaining_delta()
         scene.touch(10, PointerPhase::Down, 350.);
         scene.touch(18, PointerPhase::Move, 355.);
         scene.frame(18);
-        assert_eq!((scene.outer.offset(), scene.inner.offset()), (0., -5.), "{platform:?}");
+        assert_eq!(
+            (scene.outer.offset(), scene.inner.offset()),
+            (0., -5.),
+            "{platform:?}"
+        );
         scene.touch(26, PointerPhase::Move, -145.);
         scene.frame(26);
-        assert_eq!((scene.outer.offset(), scene.inner.offset()), (200., 295.), "{platform:?}");
+        assert_eq!(
+            (scene.outer.offset(), scene.inner.offset()),
+            (200., 295.),
+            "{platform:?}"
+        );
         scene.touch(526, PointerPhase::Up, -145.);
     }
 }
@@ -1705,7 +1824,8 @@ impl incular_widgets::internal::RenderSliver for RecordHeaderLayout {
         constraints: incular_widgets::SliverConstraints,
     ) -> incular_widgets::internal::SliverLayout {
         let layout = self.sliver.perform_layout(constraints);
-        self.sample.set((layout.geometry.paint_extent, layout.geometry.visible));
+        self.sample
+            .set((layout.geometry.paint_extent, layout.geometry.visible));
         if let Some(origin) = &self.origin {
             origin.set(layout.geometry.paint_origin);
         }
@@ -1716,7 +1836,11 @@ impl incular_widgets::internal::RenderSliver for RecordHeaderLayout {
         self.sliver.scroll_layout_dependency()
     }
 
-    fn set_child_extent(&mut self, id: incular_widgets::internal::SliverChildId, extent: f32) -> bool {
+    fn set_child_extent(
+        &mut self,
+        id: incular_widgets::internal::SliverChildId,
+        extent: f32,
+    ) -> bool {
         self.sliver.set_child_extent(id, extent)
     }
 
@@ -1744,7 +1868,11 @@ fn recorded_nested_header_scene(
     pinned: bool,
     snap: bool,
     nested_float: bool,
-) -> (BounceScene, FloatingHeaderSample, incular_widgets::SliverOverlapHandle) {
+) -> (
+    BounceScene,
+    FloatingHeaderSample,
+    incular_widgets::SliverOverlapHandle,
+) {
     use incular_widgets::{
         CustomScrollView, SliverFixedExtentList, SliverHeaderScrollBehavior, SliverOverlapAbsorber,
         SliverOverlapInjector, SliverResizingHeader,
@@ -1755,19 +1883,21 @@ fn recorded_nested_header_scene(
     let inner = ScrollController::new().with_nested_scope_participation(true);
     let sample = Rc::new(Cell::new((0., false)));
     let header = RecordedHeader {
-        header: Box::new(SliverResizingHeader::new(
-            56.,
-            expanded,
-            Widget::box_(Size::new(800., expanded), Color::BLACK).with_key(HEADER),
-        )
-        .scroll_behavior(if pinned {
-            SliverHeaderScrollBehavior::FloatingPinned
-        } else {
-            SliverHeaderScrollBehavior::Floating
-        })
-        .snap(snap)
-        .snap_duration(Duration::from_millis(200))
-        .snap_curve(incular_animation::Curve::EaseOut)),
+        header: Box::new(
+            SliverResizingHeader::new(
+                56.,
+                expanded,
+                Widget::box_(Size::new(800., expanded), Color::BLACK).with_key(HEADER),
+            )
+            .scroll_behavior(if pinned {
+                SliverHeaderScrollBehavior::FloatingPinned
+            } else {
+                SliverHeaderScrollBehavior::Floating
+            })
+            .snap(snap)
+            .snap_duration(Duration::from_millis(200))
+            .snap_curve(incular_animation::Curve::EaseOut),
+        ),
         sample: sample.clone(),
         origin: None,
     };
@@ -1806,10 +1936,15 @@ fn floating_nested_header_paint_tracks_touch_and_wheel_before_returning_body_rem
         (56., true, true),
         (200., true, true),
     ] {
-        let (mut scene, sample, overlap) = recorded_nested_header_scene(expanded, pinned, false, true);
+        let (mut scene, sample, overlap) =
+            recorded_nested_header_scene(expanded, pinned, false, true);
         let context = (expanded, pinned, via_wheel);
         let row5 = scene.bounds(&Key::Value(24_005)).unwrap();
-        let y = if via_wheel { 300. } else { row5.origin.y + row5.size.height / 2. };
+        let y = if via_wheel {
+            300.
+        } else {
+            row5.origin.y + row5.size.height / 2.
+        };
         assert_eq!(sample.get(), (expanded, true), "{context:?}");
         assert_eq!(scene.bounds(&HEADER).unwrap().size.height, expanded);
         let expected_overlap = if pinned { 56. } else { 0. };
@@ -1817,7 +1952,12 @@ fn floating_nested_header_paint_tracks_touch_and_wheel_before_returning_body_rem
 
         let shift = |scene: &mut BounceScene, at, delta: f32| {
             if via_wheel {
-                wheel(&mut scene.runtime, scene.start + Duration::from_millis(at), y, delta);
+                wheel(
+                    &mut scene.runtime,
+                    scene.start + Duration::from_millis(at),
+                    y,
+                    delta,
+                );
                 scene.frame(at);
             } else {
                 scene.touch(at, PointerPhase::Down, y);
@@ -1832,22 +1972,53 @@ fn floating_nested_header_paint_tracks_touch_and_wheel_before_returning_body_rem
         assert_eq!(sample.get(), hidden, "{context:?}");
         let body_at_turn = scene.inner.offset();
         let header_range = if pinned { expanded - 56. } else { expanded };
-        assert_eq!((scene.outer.offset(), body_at_turn), (header_range, 300. - header_range), "{context:?}");
+        assert_eq!(
+            (scene.outer.offset(), body_at_turn),
+            (header_range, 300. - header_range),
+            "{context:?}"
+        );
 
         shift(&mut scene, 600, -50.);
-        let partial = if pinned { (56_f32 + 50.).min(expanded) } else { 50. };
+        let partial = if pinned {
+            (56_f32 + 50.).min(expanded)
+        } else {
+            50.
+        };
         assert_eq!(sample.get(), (partial, true), "{context:?}");
-        assert_eq!(scene.bounds(&HEADER).unwrap().size.height, if pinned { partial } else { 56. });
-        assert_eq!(scene.inner.offset(), body_at_turn - (50. - header_range).max(0.), "{context:?}");
+        assert_eq!(
+            scene.bounds(&HEADER).unwrap().size.height,
+            if pinned { partial } else { 56. }
+        );
+        assert_eq!(
+            scene.inner.offset(),
+            body_at_turn - (50. - header_range).max(0.),
+            "{context:?}"
+        );
         assert_eq!(overlap.extent(), expected_overlap);
 
-        shift(&mut scene, 1200, if !pinned && expanded == 200. { -200. } else { -150. });
+        shift(
+            &mut scene,
+            1200,
+            if !pinned && expanded == 200. {
+                -200.
+            } else {
+                -150.
+            },
+        );
         assert_eq!(sample.get(), (expanded, true), "{context:?}");
         assert_eq!(scene.bounds(&HEADER).unwrap().size.height, expanded);
         assert_eq!(scene.outer.offset(), 0.);
-        let returned = if !pinned && expanded == 200. { 250. } else { 200. };
+        let returned = if !pinned && expanded == 200. {
+            250.
+        } else {
+            200.
+        };
         let inner_remainder = (returned - header_range).max(0.);
-        assert_eq!(scene.inner.offset(), (body_at_turn - inner_remainder).max(0.), "{context:?}");
+        assert_eq!(
+            scene.inner.offset(),
+            (body_at_turn - inner_remainder).max(0.),
+            "{context:?}"
+        );
         assert_eq!(overlap.extent(), expected_overlap);
     }
 }
@@ -1856,8 +2027,17 @@ fn floating_nested_header_paint_tracks_touch_and_wheel_before_returning_body_rem
 fn nested_snap_follows_wheel_direction_without_moving_the_outer_offset() {
     let (mut scene, sample, _) = recorded_nested_header_scene(56., false, true, false);
     assert_eq!(sample.get(), (56., true));
-    for (t, delta, expected) in [(10, 300., (0., false)), (400, -30., (56., true)), (800, 30., (0., false))] {
-        wheel(&mut scene.runtime, scene.start + Duration::from_millis(t), 300., delta);
+    for (t, delta, expected) in [
+        (10, 300., (0., false)),
+        (400, -30., (56., true)),
+        (800, 30., (0., false)),
+    ] {
+        wheel(
+            &mut scene.runtime,
+            scene.start + Duration::from_millis(t),
+            300.,
+            delta,
+        );
         for frame in 0..=23 {
             scene.frame(t + frame * 16);
         }
@@ -1893,7 +2073,10 @@ fn nested_touch_snap_moves_presentation_but_keeps_the_outer_controller_still() {
         scene.frame(1448);
         scene.frame(1498);
         let opening = sample.get().0;
-        assert!(opening > 10. && opening < extent, "{extent} opening {opening}");
+        assert!(
+            opening > 10. && opening < extent,
+            "{extent} opening {opening}"
+        );
         assert_eq!(scene.outer.offset(), extent);
         scene.frame(1548);
         assert!(sample.get().0 > opening);
@@ -1907,7 +2090,10 @@ fn nested_touch_snap_moves_presentation_but_keeps_the_outer_controller_still() {
         scene.frame(2316);
         scene.frame(2366);
         let closing = sample.get().0;
-        assert!(closing > 0. && closing < extent - 10., "{extent} closing {closing}");
+        assert!(
+            closing > 0. && closing < extent - 10.,
+            "{extent} closing {closing}"
+        );
         assert_eq!(scene.outer.offset(), extent);
         scene.frame(2416);
         assert!(sample.get().0 < closing);
@@ -1920,7 +2106,10 @@ fn nested_touch_snap_moves_presentation_but_keeps_the_outer_controller_still() {
 #[test]
 fn nested_header_can_read_controller_position_while_the_physics_is_rebuilt() {
     use incular_scroll::ScrollPhysics;
-    use std::{cell::{Cell, RefCell}, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     let revision = Rc::new(Cell::new(0_u64));
     let seen = Rc::new(RefCell::new(Vec::new()));
@@ -1932,11 +2121,17 @@ fn nested_header_can_read_controller_position_while_the_physics_is_rebuilt() {
             let (seen, outer_inside_builder) = (seen.clone(), outer.clone());
             NestedScrollView::new([], Widget::box_(Size::ZERO, Color::WHITE))
                 .controller(outer.clone())
-                .physics(if selected == 0 { ScrollPhysics::clamping() } else { ScrollPhysics::clamping().bouncing() })
+                .physics(if selected == 0 {
+                    ScrollPhysics::clamping()
+                } else {
+                    ScrollPhysics::clamping().bouncing()
+                })
                 .header_sliver_builder(move |_, _| {
-                    seen.borrow_mut().push((selected, outer_inside_builder.offset()));
+                    seen.borrow_mut()
+                        .push((selected, outer_inside_builder.offset()));
                     vec![Box::new(SliverToBoxAdapter::new(Widget::box_(
-                        Size::new(800., 56.), Color::BLACK,
+                        Size::new(800., 56.),
+                        Color::BLACK,
                     ))) as Box<dyn Sliver>]
                 })
                 .into()
@@ -1949,7 +2144,9 @@ fn nested_header_can_read_controller_position_while_the_physics_is_rebuilt() {
     assert!(seen.borrow().contains(&(0, 0.)));
     assert!(outer.has_clients());
     revision.set(1);
-    runtime.run_frame_at(constraints, start + Duration::from_millis(16)).unwrap();
+    runtime
+        .run_frame_at(constraints, start + Duration::from_millis(16))
+        .unwrap();
     assert!(seen.borrow().contains(&(1, 0.)));
     assert!(outer.has_clients());
     assert_eq!(outer.offset(), 0.);
@@ -1966,7 +2163,9 @@ fn a_pinned_header_inside_the_nested_body_is_painted_below_the_outer_obstruction
     let outer = ScrollController::new();
     let inner = ScrollController::new().with_nested_scope_participation(true);
     let header = SliverOverlapAbsorber::new(SliverResizingHeader::new(
-        56., 56., Widget::box_(Size::new(800., 56.), Color::BLACK),
+        56.,
+        56.,
+        Widget::box_(Size::new(800., 56.), Color::BLACK),
     ));
     let sample = Rc::new(Cell::new((0., false)));
     let origin = Rc::new(Cell::new(f32::NAN));
@@ -1981,7 +2180,8 @@ fn a_pinned_header_inside_the_nested_body_is_painted_below_the_outer_obstruction
         Box::new(SliverOverlapInjector::with_handle(header.handle())) as Box<dyn Sliver>,
         Box::new(inner_header),
         Box::new(SliverFixedExtentList::new(30, 50., |index| {
-            Widget::box_(Size::new(800., 50.), Color::WHITE).with_key(Key::Value(25_000 + index as u64))
+            Widget::box_(Size::new(800., 50.), Color::WHITE)
+                .with_key(Key::Value(25_000 + index as u64))
         })),
     ])
     .controller(inner.clone());
@@ -1989,7 +2189,9 @@ fn a_pinned_header_inside_the_nested_body_is_painted_below_the_outer_obstruction
         .controller(outer.clone());
     let mut scene = BounceScene {
         runtime: Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap(),
-        outer, inner, start: Instant::now(),
+        outer,
+        inner,
+        start: Instant::now(),
     };
     scene.frame(0);
     assert_eq!(origin.get(), 0.);
@@ -2008,24 +2210,29 @@ fn a_pinned_header_inside_the_nested_body_is_painted_below_the_outer_obstruction
 
 #[test]
 fn a_fixed_pinned_header_does_not_make_a_short_nested_body_draggable() {
-    use incular_widgets::{CustomScrollView, SliverFixedExtentList, SliverOverlapAbsorber, SliverResizingHeader};
+    use incular_widgets::{
+        CustomScrollView, SliverFixedExtentList, SliverOverlapAbsorber, SliverResizingHeader,
+    };
 
     for (rows, scrolls) in [(10, false), (100, true)] {
         let outer = ScrollController::new();
         let inner = ScrollController::new().with_nested_scope_participation(true);
         let header = SliverOverlapAbsorber::new(SliverResizingHeader::new(
-            81., 81., Widget::box_(Size::new(800., 81.), Color::BLACK),
+            81.,
+            81.,
+            Widget::box_(Size::new(800., 81.), Color::BLACK),
         ));
-        let body = CustomScrollView::new([
-            Box::new(SliverFixedExtentList::new(rows, 20., |_| Widget::box_(
-                Size::new(800., 20.), Color::WHITE,
-            ))) as Box<dyn Sliver>,
-        ]).controller(inner.clone());
+        let body = CustomScrollView::new([Box::new(SliverFixedExtentList::new(rows, 20., |_| {
+            Widget::box_(Size::new(800., 20.), Color::WHITE)
+        })) as Box<dyn Sliver>])
+        .controller(inner.clone());
         let view = NestedScrollView::new([Box::new(header) as Box<dyn Sliver>], body)
             .controller(outer.clone());
         let mut scene = BounceScene {
             runtime: Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap(),
-            outer, inner, start: Instant::now(),
+            outer,
+            inner,
+            start: Instant::now(),
         };
         scene.frame(0);
         scene.touch(10, PointerPhase::Down, 300.);
@@ -2040,8 +2247,10 @@ fn a_fixed_pinned_header_does_not_make_a_short_nested_body_draggable() {
 
 #[test]
 fn the_overlap_absorber_remains_valid_when_its_header_moves_outside_the_first_screen() {
-    use incular_widgets::{Padding, SliverOverlapAbsorber, SliverOverlapHandle, SliverResizingHeader};
     use incular_config::EdgeInsets;
+    use incular_widgets::{
+        Padding, SliverOverlapAbsorber, SliverOverlapHandle, SliverResizingHeader,
+    };
     use std::{cell::Cell, rc::Rc};
 
     let count = Rc::new(Cell::new(1_u64));
@@ -2052,22 +2261,31 @@ fn the_overlap_absorber_remains_valid_when_its_header_moves_outside_the_first_sc
         move |_| {
             let body = Padding::new(
                 EdgeInsets::only(0., 50., 0., 0.),
-                ListView::new((0..3).map(|_| Padding::new(
-                    EdgeInsets::all(20.),
-                    Widget::box_(Size::new(760., 200.), Color::WHITE),
-                ))),
+                ListView::new((0..3).map(|_| {
+                    Padding::new(
+                        EdgeInsets::all(20.),
+                        Widget::box_(Size::new(760., 200.), Color::WHITE),
+                    )
+                })),
             );
             let mut headers: Vec<Box<dyn Sliver>> = (0..count.get())
-                .map(|_| Box::new(SliverToBoxAdapter::new(Padding::new(
-                    EdgeInsets::all(20.),
-                    Widget::box_(Size::new(760., 200.), Color::WHITE),
-                ))) as Box<dyn Sliver>)
+                .map(|_| {
+                    Box::new(SliverToBoxAdapter::new(Padding::new(
+                        EdgeInsets::all(20.),
+                        Widget::box_(Size::new(760., 200.), Color::WHITE),
+                    ))) as Box<dyn Sliver>
+                })
                 .collect();
             let absorber = SliverOverlapAbsorber::new(SliverResizingHeader::new(
-                56., 56., Widget::box_(Size::new(800., 56.), Color::BLACK).with_key(HEADER),
-            )).with_handle(handle.clone());
+                56.,
+                56.,
+                Widget::box_(Size::new(800., 56.), Color::BLACK).with_key(HEADER),
+            ))
+            .with_handle(handle.clone());
             headers.push(Box::new(absorber));
-            NestedScrollView::new(headers, body).controller(outer.clone()).into()
+            NestedScrollView::new(headers, body)
+                .controller(outer.clone())
+                .into()
         }
     });
     let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, widget).into()).unwrap();
@@ -2079,7 +2297,9 @@ fn the_overlap_absorber_remains_valid_when_its_header_moves_outside_the_first_sc
     assert_eq!(outer.max_offset(), 240.);
 
     count.set(10);
-    runtime.run_frame_at(constraints, start + Duration::from_millis(16)).unwrap();
+    runtime
+        .run_frame_at(constraints, start + Duration::from_millis(16))
+        .unwrap();
     assert_eq!(handle.extent(), 56.);
     assert_eq!(outer.max_offset(), 2400.);
     assert_eq!(outer.offset(), 0.);
@@ -2100,9 +2320,13 @@ fn each_inactive_nested_page_recovers_its_own_vertical_position() {
     let bucket = PageStorageBucket::default();
     let positions: Rc<[RefCell<Option<ScrollController>>; 3]> = Rc::new(Default::default());
     let header = SliverOverlapAbsorber::new(
-        SliverResizingHeader::new(104., 104., Widget::box_(Size::new(800., 104.), Color::BLACK))
-            .scroll_behavior(SliverHeaderScrollBehavior::FloatingPinned)
-            .snap(true),
+        SliverResizingHeader::new(
+            104.,
+            104.,
+            Widget::box_(Size::new(800., 104.), Color::BLACK),
+        )
+        .scroll_behavior(SliverHeaderScrollBehavior::FloatingPinned)
+        .snap(true),
     );
     let overlap = header.handle();
     let row14 = |page| Key::Value(26_000 + page as u64 * 100 + 14);
@@ -2141,11 +2365,15 @@ fn each_inactive_nested_page_recovers_its_own_vertical_position() {
         for i in 0..30 {
             if let Some(element) = runtime.tree().element_with_key(&key) {
                 Scrollable::ensure_visible(runtime.tree(), element, EnsureVisible::new());
-                runtime.run_frame_at(constraints, time(begin + i * 16)).unwrap();
+                runtime
+                    .run_frame_at(constraints, time(begin + i * 16))
+                    .unwrap();
                 return;
             }
             wheel(runtime, time(begin + i * 16), 400., 50.);
-            runtime.run_frame_at(constraints, time(begin + i * 16)).unwrap();
+            runtime
+                .run_frame_at(constraints, time(begin + i * 16))
+                .unwrap();
         }
         panic!("item 14 did not come into view on page {page}");
     };
@@ -2173,14 +2401,22 @@ fn each_inactive_nested_page_recovers_its_own_vertical_position() {
 #[test]
 fn the_initial_nested_header_is_safe_to_rebuild_before_its_first_layout() {
     use incular_widgets::{Focus, FocusNode};
-    use std::{cell::{Cell, RefCell}, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     let outer = ScrollController::new();
     let focus = FocusNode::new();
     let revision = Rc::new(Cell::new(0_u64));
     let calls = Rc::new(RefCell::new(Vec::new()));
     let build = |pass: u64| {
-        let (calls, outer, revision, focus) = (calls.clone(), outer.clone(), revision.clone(), focus.clone());
+        let (calls, outer, revision, focus) = (
+            calls.clone(),
+            outer.clone(),
+            revision.clone(),
+            focus.clone(),
+        );
         Widget::stateful_builder(revision.clone(), move |_| {
             let calls = calls.clone();
             let outer_for_header = outer.clone();
@@ -2191,9 +2427,15 @@ fn the_initial_nested_header_is_safe_to_rebuild_before_its_first_layout() {
             )
             .controller(outer.clone())
             .header_sliver_builder(move |_, body_scrolled| {
-                calls.borrow_mut().push((pass, build_revision, body_scrolled, outer_for_header.has_clients()));
+                calls.borrow_mut().push((
+                    pass,
+                    build_revision,
+                    body_scrolled,
+                    outer_for_header.has_clients(),
+                ));
                 vec![Box::new(SliverToBoxAdapter::new(Widget::box_(
-                    Size::new(800., 200.), Color::BLACK,
+                    Size::new(800., 200.),
+                    Color::BLACK,
                 ))) as Box<dyn Sliver>]
             });
             let changed = revision.clone();
@@ -2204,18 +2446,27 @@ fn the_initial_nested_header_is_safe_to_rebuild_before_its_first_layout() {
         })
     };
     let mut runtime = Runtime::new(build(0)).unwrap();
-    assert!(!outer.has_clients(), "the initial frame has not laid out a viewport");
+    assert!(
+        !outer.has_clients(),
+        "the initial frame has not laid out a viewport"
+    );
     let root = runtime.tree().root().unwrap();
     runtime.schedule_update(root, build(1)).unwrap();
     focus.request_focus();
     let start = Instant::now();
     let constraints = Constraints::tight(SIZE);
     runtime.run_frame_at(constraints, start).unwrap();
-    runtime.run_frame_at(constraints, start + Duration::from_millis(16)).unwrap();
+    runtime
+        .run_frame_at(constraints, start + Duration::from_millis(16))
+        .unwrap();
     assert!(focus.has_focus());
     assert!(revision.get() > 0, "a real focus callback ran");
     let calls = calls.borrow();
-    assert!(calls.iter().any(|&(pass, _, _, attached)| pass == 1 && !attached));
+    assert!(
+        calls
+            .iter()
+            .any(|&(pass, _, _, attached)| pass == 1 && !attached)
+    );
     assert!(calls.iter().any(|&(_, revision, _, _)| revision > 0));
     assert!(calls.iter().all(|&(_, _, scrolled, _)| !scrolled));
 }
@@ -2226,8 +2477,13 @@ fn an_explicit_overlap_injector_diagnoses_a_handle_without_an_absorber() {
     use incular_widgets::{CustomScrollView, SliverOverlapHandle, SliverOverlapInjector};
 
     let body = CustomScrollView::new([
-        Box::new(SliverOverlapInjector::with_handle(SliverOverlapHandle::new())) as Box<dyn Sliver>,
-        Box::new(SliverToBoxAdapter::new(Widget::box_(Size::new(800., 850.), Color::WHITE))),
+        Box::new(SliverOverlapInjector::with_handle(
+            SliverOverlapHandle::new(),
+        )) as Box<dyn Sliver>,
+        Box::new(SliverToBoxAdapter::new(Widget::box_(
+            Size::new(800., 850.),
+            Color::WHITE,
+        ))),
     ]);
     let view = NestedScrollView::new([], body);
     let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
@@ -2248,15 +2504,19 @@ fn nested_header_and_body_rects_move_continuously_through_leading_bounce() {
         ));
         let body = SingleChildScrollView::new(
             Widget::box_(Size::new(800., 1000.), Color::WHITE).with_key(BODY),
-        ).controller(inner.clone());
+        )
+        .controller(inner.clone());
         let view = NestedScrollView::new([header], body).controller(outer.clone());
         let config = ScrollConfiguration::new(view)
             .behavior(ScrollBehavior::new().platform(platform).scrollbars(false));
         let mut scene = BounceScene {
             runtime: Runtime::new(Directionality::new(TextDirection::Ltr, config).into()).unwrap(),
-            outer, inner, start: Instant::now(),
+            outer,
+            inner,
+            start: Instant::now(),
         };
-        let expected = |y, height| Rect::from_origin_size(Offset::new(0., y), Size::new(800., height));
+        let expected =
+            |y, height| Rect::from_origin_size(Offset::new(0., y), Size::new(800., height));
         scene.frame(0);
         assert_eq!(scene.bounds(&HEADER), Some(expected(0., 100.)));
         assert_eq!(scene.bounds(&BODY), Some(expected(100., 1000.)));
@@ -2274,11 +2534,11 @@ fn nested_header_and_body_rects_move_continuously_through_leading_bounce() {
         }
         scene.frame(74);
         assert_eq!(scene.bounds(&HEADER), Some(expected(0., 100.)));
-        assert!((100. .. 130.).contains(&scene.bounds(&BODY).unwrap().origin.y));
+        assert!((100. ..130.).contains(&scene.bounds(&BODY).unwrap().origin.y));
         scene.touch(90, PointerPhase::Move, 39.);
         scene.frame(90);
         assert_eq!(scene.bounds(&HEADER), Some(expected(0., 100.)));
-        assert!((100. .. 129.).contains(&scene.bounds(&BODY).unwrap().origin.y));
+        assert!((100. ..129.).contains(&scene.bounds(&BODY).unwrap().origin.y));
         for (ms, y) in [(106, 29.), (122, 49.)] {
             scene.touch(ms, PointerPhase::Move, y);
             scene.frame(ms);
@@ -2295,25 +2555,37 @@ fn nested_header_height_survives_body_switches_and_expands_from_a_header_fling()
     let outer = ScrollController::new();
     let pages = PageController::new();
     let first = ScrollController::new().with_nested_scope_participation(true);
-    let row = |height, index| Widget::box_(Size::new(800., height), Color::WHITE)
-        .with_key(Key::Value(27_100 + index as u64));
+    let row = |height, index| {
+        Widget::box_(Size::new(800., height), Color::WHITE)
+            .with_key(Key::Value(27_100 + index as u64))
+    };
     let body = PageView::new([
-        Widget::from(ListView::new([row(300., 1), row(200., 2), row(100., 3), row(50., 4)])
-            .controller(first.clone())),
+        Widget::from(
+            ListView::new([row(300., 1), row(200., 2), row(100., 3), row(50., 4)])
+                .controller(first.clone()),
+        ),
         Widget::from(ListView::new([row(100., 5)])),
         Widget::from(incular_widgets::Center::new(row(20., 6))),
-    ]).controller(pages.clone());
+    ])
+    .controller(pages.clone());
     let header: Box<dyn Sliver> = Box::new(SliverResizingHeader::new(
-        104., 200., Widget::box_(Size::new(800., 200.), Color::BLACK).with_key(HEADER),
+        104.,
+        200.,
+        Widget::box_(Size::new(800., 200.), Color::BLACK).with_key(HEADER),
     ));
     let view = NestedScrollView::new([header], body).controller(outer.clone());
     let mut scene = BounceScene {
         runtime: Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap(),
-        outer, inner: first, start: Instant::now(),
+        outer,
+        inner: first,
+        start: Instant::now(),
     };
     let height = |scene: &BounceScene| scene.bounds(&HEADER).unwrap().size.height;
-    let visible = |scene: &BounceScene, index| scene.bounds(&Key::Value(27_100 + index as u64))
-        .is_some_and(|rect| rect.intersects(Rect::from_origin_size(Offset::ZERO, SIZE)));
+    let visible = |scene: &BounceScene, index| {
+        scene
+            .bounds(&Key::Value(27_100 + index as u64))
+            .is_some_and(|rect| rect.intersects(Rect::from_origin_size(Offset::ZERO, SIZE)))
+    };
     scene.frame(0);
     assert_eq!(height(&scene), 200.);
     assert!(visible(&scene, 2));
@@ -2327,10 +2599,17 @@ fn nested_header_height_survives_body_switches_and_expands_from_a_header_fling()
         assert_eq!(height(&scene), current);
     }
     assert!(!visible(&scene, 4));
-    let end = scene.fling(scene.start + Duration::from_millis(1800), 90., -50., 10_000.);
+    let end = scene.fling(
+        scene.start + Duration::from_millis(1800),
+        90.,
+        -50.,
+        10_000.,
+    );
     for i in 0..=150 {
         scene.frame_at(end + Duration::from_millis(i * 16));
-        if !scene.outer.is_scrolling() && !scene.inner.is_scrolling() { break; }
+        if !scene.outer.is_scrolling() && !scene.inner.is_scrolling() {
+            break;
+        }
     }
     assert!(visible(&scene, 4));
     let collapsed_height = height(&scene);
@@ -2349,7 +2628,9 @@ fn nested_header_height_survives_body_switches_and_expands_from_a_header_fling()
     let end = scene.fling(scene.start + Duration::from_millis(4400), 90., 50., 10_000.);
     for i in 0..=150 {
         scene.frame_at(end + Duration::from_millis(i * 16));
-        if !scene.outer.is_scrolling() && !scene.inner.is_scrolling() { break; }
+        if !scene.outer.is_scrolling() && !scene.inner.is_scrolling() {
+            break;
+        }
     }
     assert!(visible(&scene, 6));
     assert_eq!(height(&scene), 200.);
@@ -2362,9 +2643,14 @@ fn a_nested_header_uses_the_custom_ballistic_sample_even_on_a_stationary_release
     let outer = ScrollController::new();
     let sample = std::rc::Rc::new(std::cell::Cell::new((0., false)));
     let header = RecordedHeader {
-        header: Box::new(incular_widgets::SliverResizingHeader::new(
-            56., 56., Widget::box_(Size::new(800., 56.), Color::BLACK).with_key(HEADER),
-        ).scroll_behavior(incular_widgets::SliverHeaderScrollBehavior::Floating)),
+        header: Box::new(
+            incular_widgets::SliverResizingHeader::new(
+                56.,
+                56.,
+                Widget::box_(Size::new(800., 56.), Color::BLACK).with_key(HEADER),
+            )
+            .scroll_behavior(incular_widgets::SliverHeaderScrollBehavior::Floating),
+        ),
         sample: sample.clone(),
         origin: None,
     };
@@ -2374,14 +2660,25 @@ fn a_nested_header_uses_the_custom_ballistic_sample_even_on_a_stationary_release
         assert_eq!(metrics.viewport_dimension, 600.);
         assert_eq!(velocity, 0.);
         let base = ScrollPhysics::clamping();
-        Some(FlingSimulation::scroll_spring(base.spring(), 1000., 1000., 1000., base.tolerance()))
+        Some(FlingSimulation::scroll_spring(
+            base.spring(),
+            1000.,
+            1000.,
+            1000.,
+            base.tolerance(),
+        ))
     });
     let view = NestedScrollView::new(
-        [Box::new(header) as Box<dyn Sliver>], Widget::box_(Size::ZERO, Color::WHITE),
-    ).controller(outer.clone()).physics(physics);
+        [Box::new(header) as Box<dyn Sliver>],
+        Widget::box_(Size::ZERO, Color::WHITE),
+    )
+    .controller(outer.clone())
+    .physics(physics);
     let mut scene = BounceScene {
         runtime: Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap(),
-        outer, inner: ScrollController::new(), start: Instant::now(),
+        outer,
+        inner: ScrollController::new(),
+        start: Instant::now(),
     };
     scene.frame(0);
     assert_eq!(sample.get(), (56., true));
@@ -2390,12 +2687,18 @@ fn a_nested_header_uses_the_custom_ballistic_sample_even_on_a_stationary_release
     scene.touch(508, PointerPhase::Move, 48.);
     scene.touch(516, PointerPhase::Move, 228.);
     scene.touch(1016, PointerPhase::Up, 228.);
-    assert_eq!(scene.outer.offset(), 0., "drag alone clamps at the leading edge");
+    assert_eq!(
+        scene.outer.offset(),
+        0.,
+        "drag alone clamps at the leading edge"
+    );
     scene.frame(1036);
     assert!(scene.outer.offset() > 0.);
     assert!(sample.get().0 < 56.);
     if let Some(after) = scene.bounds(&HEADER) {
-        assert!(after.origin.y + after.size.height / 2. < before.origin.y + before.size.height / 2.);
+        assert!(
+            after.origin.y + after.size.height / 2. < before.origin.y + before.size.height / 2.
+        );
     }
 }
 
@@ -2443,9 +2746,8 @@ fn nested_primary_inheritance_keeps_explicit_and_opted_out_bodies_independent() 
     ] {
         let outer = ScrollController::new();
         let independent = explicit.then(ScrollController::new);
-        let mut body = ListView::new([
-            Widget::box_(Size::new(800., 1400.), Color::WHITE),
-        ]).drag_start_behavior(incular_core::DragStartBehavior::Down);
+        let mut body = ListView::new([Widget::box_(Size::new(800., 1400.), Color::WHITE)])
+            .drag_start_behavior(incular_core::DragStartBehavior::Down);
         if let Some(primary) = primary {
             body = body.primary(primary);
         }
@@ -2468,7 +2770,11 @@ fn nested_primary_inheritance_keeps_explicit_and_opted_out_bodies_independent() 
         let constraints = Constraints::tight(SIZE);
         runtime.run_frame_at(constraints, time(0)).unwrap();
         let scope = outer.nested_outer_coordinator().unwrap();
-        assert_eq!(scope.inner().is_some(), participates, "{explicit:?} {primary:?}");
+        assert_eq!(
+            scope.inner().is_some(),
+            participates,
+            "{explicit:?} {primary:?}"
+        );
         pointer(&mut runtime, time(10), PointerPhase::Down, 300.);
         pointer(&mut runtime, time(26), PointerPhase::Move, 150.);
         runtime.run_frame_at(constraints, time(26)).unwrap();
@@ -2478,7 +2784,11 @@ fn nested_primary_inheritance_keeps_explicit_and_opted_out_bodies_independent() 
         if let Some(position) = &body_position {
             assert_eq!(position.offset(), 150. - expected_outer);
         }
-        assert_eq!(seen.get(), 150. - expected_outer, "drag {explicit:?} {primary:?}");
+        assert_eq!(
+            seen.get(),
+            150. - expected_outer,
+            "drag {explicit:?} {primary:?}"
+        );
         assert_eq!(scope.inner().is_some(), participates);
         pointer(&mut runtime, time(526), PointerPhase::Up, 150.);
 
@@ -2488,7 +2798,11 @@ fn nested_primary_inheritance_keeps_explicit_and_opted_out_bodies_independent() 
         if let Some(position) = &body_position {
             assert_eq!(position.offset(), 180. - expected_outer);
         }
-        assert_eq!(seen.get(), 180. - expected_outer, "wheel {explicit:?} {primary:?}");
+        assert_eq!(
+            seen.get(),
+            180. - expected_outer,
+            "wheel {explicit:?} {primary:?}"
+        );
         assert_eq!(scope.inner().is_some(), participates);
     }
 }
@@ -2499,7 +2813,10 @@ fn idle_resize_updates_paint_and_hit_before_the_unchanged_body_rebuilds() {
         CustomScrollView, GestureDetector, PinnedHeaderSliver, SliverFixedExtentList,
         SliverOverlapAbsorber, SliverOverlapHandle, SliverOverlapInjector, SliverResizingHeader,
     };
-    use std::{cell::{Cell, RefCell}, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     const BODY_VIEW: Key = Key::Value(29_000);
     const INNER_HIT: Key = Key::Value(29_001);
@@ -2513,22 +2830,28 @@ fn idle_resize_updates_paint_and_hit_before_the_unchanged_body_rebuilds() {
     let handle = SliverOverlapHandle::new();
     let inner_header = RecordedHeader {
         header: Box::new(PinnedHeaderSliver::new(
-            Widget::from(GestureDetector::new(Widget::box_(Size::new(800., 56.), Color::WHITE))
-                .on_tap({
+            Widget::from(
+                GestureDetector::new(Widget::box_(Size::new(800., 56.), Color::WHITE)).on_tap({
                     let hits = hits.clone();
                     move || hits.borrow_mut().push("inner")
-                })).with_key(INNER_HIT),
+                }),
+            )
+            .with_key(INNER_HIT),
         )),
         sample: sample.clone(),
         origin: Some(origin.clone()),
     };
-    let body = Widget::from(CustomScrollView::new([
-        Box::new(SliverOverlapInjector::with_handle(handle.clone())) as Box<dyn Sliver>,
-        Box::new(inner_header),
-        Box::new(SliverFixedExtentList::new(30, 50., |_| {
-            Widget::box_(Size::new(800., 50.), Color::WHITE)
-        })),
-    ]).controller(inner.clone())).with_key(BODY_VIEW);
+    let body = Widget::from(
+        CustomScrollView::new([
+            Box::new(SliverOverlapInjector::with_handle(handle.clone())) as Box<dyn Sliver>,
+            Box::new(inner_header),
+            Box::new(SliverFixedExtentList::new(30, 50., |_| {
+                Widget::box_(Size::new(800., 50.), Color::WHITE)
+            })),
+        ])
+        .controller(inner.clone()),
+    )
+    .with_key(BODY_VIEW);
     let view = Widget::stateful_builder(extent.clone(), {
         let (outer, extent, hits) = (outer.clone(), extent.clone(), hits.clone());
         move |_| {
@@ -2536,12 +2859,16 @@ fn idle_resize_updates_paint_and_hit_before_the_unchanged_body_rebuilds() {
             let header = SliverOverlapAbsorber::new(SliverResizingHeader::new(
                 height,
                 height,
-                Widget::from(GestureDetector::new(Widget::box_(Size::new(800., height), Color::BLACK))
-                    .on_tap({
-                        let hits = hits.clone();
-                        move || hits.borrow_mut().push("outer")
-                    })).with_key(OUTER_HIT),
-            )).with_handle(handle.clone());
+                Widget::from(
+                    GestureDetector::new(Widget::box_(Size::new(800., height), Color::BLACK))
+                        .on_tap({
+                            let hits = hits.clone();
+                            move || hits.borrow_mut().push("outer")
+                        }),
+                )
+                .with_key(OUTER_HIT),
+            ))
+            .with_handle(handle.clone());
             NestedScrollView::new([Box::new(header) as Box<dyn Sliver>], body.clone())
                 .controller(outer.clone())
                 .into()
@@ -2549,7 +2876,9 @@ fn idle_resize_updates_paint_and_hit_before_the_unchanged_body_rebuilds() {
     });
     let mut scene = BounceScene {
         runtime: Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap(),
-        outer, inner, start: Instant::now(),
+        outer,
+        inner,
+        start: Instant::now(),
     };
     scene.frame(0);
     scene.touch(10, PointerPhase::Down, 300.);
@@ -2563,7 +2892,10 @@ fn idle_resize_updates_paint_and_hit_before_the_unchanged_body_rebuilds() {
     for (at, height, target) in [(600, 56, "inner"), (700, 80, "outer"), (800, 56, "inner")] {
         extent.set(height);
         scene.frame(at);
-        assert_eq!(scene.runtime.tree().element_with_key(&BODY_VIEW), Some(viewport));
+        assert_eq!(
+            scene.runtime.tree().element_with_key(&BODY_VIEW),
+            Some(viewport)
+        );
         assert_eq!(scene.inner.attachment_id(), attachment);
         assert_eq!(scene.inner.offset(), 400.);
         assert_eq!(sample.get(), (56., true));

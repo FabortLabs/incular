@@ -27,8 +27,8 @@ use incular_config::{Constraints, RuntimeEnvironment, TargetPlatform, ViewConfig
 use incular_core::IdGenerator;
 use incular_core::time::Instant;
 use incular_core::{
-    Code, HardwareKeyOrigin, ImeEvent, InputEvent, KeyboardEvent, Offset, PRIMARY_POINTER_BUTTON, PointerPhase,
-    PointerSampleMetadata, Rect, Size,
+    Code, HardwareKeyOrigin, ImeEvent, InputEvent, KeyboardEvent, Offset, PRIMARY_POINTER_BUTTON,
+    PointerPhase, PointerSampleMetadata, Rect, Size,
 };
 use incular_platform::{
     AppLifecycleBinding, AppLifecycleError, AppLifecycleState, AppLifecycleStateChange,
@@ -36,18 +36,20 @@ use incular_platform::{
     DataTransfer, ExternalDragEvent, ExternalDragResponse, HoverDeviceChange, HoverDeviceEvent,
     KeyboardInputSource, MemoryClipboard, PlatformEvent, PlatformLifecycle, PlatformViewCommand,
     PlatformViewCreationError, PlatformViewFocusError, PlatformViewHostEvent, PlatformViewId,
-    SystemUiOverlayStyle, TextInputAction, TextInputClientId, TextInputCommand, TextInputConfiguration,
-    TextInputState, TextInputType, TransferReadRequest, UndoDirection, UndoManagerCommand, WindowId,
-    WindowLifecycle, WindowMetrics, WindowOperation, WindowOptions,
+    SystemUiOverlayStyle, TextInputAction, TextInputClientId, TextInputCommand,
+    TextInputConfiguration, TextInputState, TextInputType, TransferReadRequest, UndoDirection,
+    UndoManagerCommand, WindowId, WindowLifecycle, WindowMetrics, WindowOperation, WindowOptions,
 };
 use incular_rendering::DisplayList;
 use incular_semantics::{SemanticAction, SemanticNodeId};
 #[cfg(feature = "devtools")]
 use incular_widgets::internal::InvalidationCause;
 use incular_widgets::internal::{
-    ActionId, ButtonInk, ConvertedPointerEvent, ConvertedPointerKind, Diagnostics, DirectionalFocusResolution, ElementId, MouseCursor, PlatformMenuBinding,
-    PointerData, PointerDeviceKind, PointerEventConverter, PointerHitTest, PointerRouter, RawPointerEvent, SequentialFocusResolution, TextEditingController, TextRange,
-    TextSelection, TreeError, WidgetTree, WindowInteraction,
+    ActionId, ButtonInk, ConvertedPointerEvent, ConvertedPointerKind, Diagnostics,
+    DirectionalFocusResolution, ElementId, MouseCursor, PlatformMenuBinding, PointerData,
+    PointerDeviceKind, PointerEventConverter, PointerHitTest, PointerRouter, RawPointerEvent,
+    SequentialFocusResolution, TextEditingController, TextRange, TextSelection, TreeError,
+    WidgetTree, WindowInteraction,
 };
 use incular_widgets::{
     FocusHighlightManager, FocusHighlightMode, FocusNode, KeyEventResult, TextInputActionHint,
@@ -63,8 +65,8 @@ use std::{
 
 mod hover_devices;
 pub use hover_devices::MouseCursorUpdate;
-mod system_chrome;
 mod floating_cursor;
+mod system_chrome;
 mod text_actions;
 pub use text_actions::{EditorClipboardError, EditorClipboardOperation};
 mod autofill;
@@ -74,9 +76,9 @@ struct AndroidStylusHandwritingHost {
     is_available: Box<dyn Fn() -> bool>,
     start: Box<dyn Fn()>,
 }
-mod touch_resampling;
 mod navigation_pointer;
 mod predictive_navigation;
+mod touch_resampling;
 use navigation_pointer::NavigationPointerState;
 
 /// Sequence numbering runtime driver domains so outlet ownership errors
@@ -272,11 +274,16 @@ impl<'a> KeyMessageSource<'a> {
                 raw: raw.clone(),
             },
             Self::FlutterBatch {
-                before, raw, last_synthesized,
+                before,
+                raw,
+                last_synthesized,
             } => {
                 let mut typed = before.to_vec();
                 typed.push(FlutterEngineKeyEvent::new(event, last_synthesized));
-                KeyMessage::FlutterBatch { typed, raw: raw.cloned() }
+                KeyMessage::FlutterBatch {
+                    typed,
+                    raw: raw.cloned(),
+                }
             }
             Self::Portable => KeyMessage::TypedAndRaw {
                 raw: event.clone().into(),
@@ -308,9 +315,14 @@ pub struct HardwareKeyHandlerError {
     pub payload: Box<dyn Any + Send + 'static>,
 }
 
-fn resolve_text_input_action(hint: TextInputActionHint, input_type: TextInputType) -> TextInputAction {
+fn resolve_text_input_action(
+    hint: TextInputActionHint,
+    input_type: TextInputType,
+) -> TextInputAction {
     match hint {
-        TextInputActionHint::Automatic if input_type == TextInputType::Multiline => TextInputAction::Newline,
+        TextInputActionHint::Automatic if input_type == TextInputType::Multiline => {
+            TextInputAction::Newline
+        }
         TextInputActionHint::Automatic | TextInputActionHint::Done => TextInputAction::Done,
         TextInputActionHint::Unspecified => TextInputAction::Unspecified,
         TextInputActionHint::None => TextInputAction::None,
@@ -327,8 +339,10 @@ fn resolve_text_input_action(hint: TextInputActionHint, input_type: TextInputTyp
     }
 }
 
-type LiveTextStart = dyn Fn(TextInputClientId)
-    -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>>>>;
+type LiveTextStart =
+    dyn Fn(
+        TextInputClientId,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>>>>;
 
 pub(crate) type PendingPlatformMenuIntents =
     Rc<RefCell<VecDeque<(Option<WindowId>, incular_widgets::internal::ErasedIntent)>>>;
@@ -504,7 +518,8 @@ pub struct Runtime {
     #[cfg(not(target_arch = "wasm32"))]
     file_image_worker: incular_image::FileImageWorker,
     semantics_activation: Option<Rc<crate::semantics_activation::SemanticsActivation>>,
-    pub(crate) semantics_publication: Option<Box<crate::semantics_publication::SemanticsPublication>>,
+    pub(crate) semantics_publication:
+        Option<Box<crate::semantics_publication::SemanticsPublication>>,
     debugger_semantics_handle: Option<crate::SemanticsHandle>,
     semantic_owners_retired: u64,
     pub(crate) environment: Rc<RefCell<RuntimeEnvironment>>,
@@ -638,7 +653,8 @@ fn password_echo_insertion(
     let prefix = old.text.get(..at)?;
     let rest = new.text.strip_prefix(prefix)?;
     let inserted = rest.chars().next()?;
-    if inserted.len_utf16() != 1 || inserted.is_control()
+    if inserted.len_utf16() != 1
+        || inserted.is_control()
         || rest.get(inserted.len_utf8()..)? != old.text.get(at..)?
     {
         return None;
@@ -655,7 +671,14 @@ impl Runtime {
         scheduler: Rc<RefCell<tasks::TaskScheduler>>,
     ) -> Result<Self, TreeError> {
         let window_scope = tasks::TaskScheduler::spawner(&scheduler).scope();
-        Self::with_window(root, scheduler, None, window_scope, None, RuntimeEnvironment::default())
+        Self::with_window(
+            root,
+            scheduler,
+            None,
+            window_scope,
+            None,
+            RuntimeEnvironment::default(),
+        )
     }
 
     pub(crate) fn with_window(
@@ -708,10 +731,10 @@ impl Runtime {
             TextShortcutPlatform::Windows => TargetPlatform::Windows,
         };
         Self::set_focus_highlight_platform_default(highlight_platform);
-        let pending_platform_menu_intents = window_manager.as_ref().map_or_else(
-            Rc::default,
-            |manager| manager.pending_platform_menu_intents.clone(),
-        );
+        let pending_platform_menu_intents =
+            window_manager.as_ref().map_or_else(Rc::default, |manager| {
+                manager.pending_platform_menu_intents.clone()
+            });
         let mut tree = WidgetTree::new();
         tree.install_platform_menu_intent_sink({
             let pending = Rc::downgrade(&pending_platform_menu_intents);
@@ -725,7 +748,10 @@ impl Runtime {
         });
         tree.set_environment(initial_environment.clone());
         tree.install_host_view(window_id.map(|window| {
-            (host_view_id(window), incular_widgets::ViewLifecycle::Creating)
+            (
+                host_view_id(window),
+                incular_widgets::ViewLifecycle::Creating,
+            )
         }));
         let default_auxiliary_host = crate::auxiliary_view_host::default_auxiliary_view_host(
             window_manager.as_ref(),
@@ -754,7 +780,9 @@ impl Runtime {
         );
         let image_scope = window_scope.clone();
         tree.install_image_playback_loader(incular_widgets::internal::ImagePlaybackLoader::new(
-            move |bytes, resize| image_spawner.load_memory_animation_in(&image_scope, bytes, resize),
+            move |bytes, resize| {
+                image_spawner.load_memory_animation_in(&image_scope, bytes, resize)
+            },
         ));
         #[cfg(not(target_arch = "wasm32"))]
         let file_image_worker = {
@@ -907,7 +935,8 @@ impl Runtime {
             briefly_show_password: false,
             browser_selection: None,
             browser_selection_region: None,
-            text_history_keeps_composing_edits: TargetPlatform::current() == TargetPlatform::Android,
+            text_history_keeps_composing_edits: TargetPlatform::current()
+                == TargetPlatform::Android,
             frame_requested: true,
             route_frame_outlets: Vec::new(),
             #[cfg(debug_assertions)]
@@ -960,7 +989,8 @@ impl Runtime {
             self.window_manager.as_ref(),
             self.window_id,
         );
-        self.tree.install_auxiliary_view_host(host.clone().map(|host| host as _));
+        self.tree
+            .install_auxiliary_view_host(host.clone().map(|host| host as _));
         self.default_auxiliary_host = host;
     }
 
@@ -982,12 +1012,19 @@ impl Runtime {
 
     pub(crate) fn set_host_view_lifecycle(&mut self, lifecycle: WindowLifecycle) {
         use incular_widgets::ViewLifecycle;
-        if matches!(lifecycle, WindowLifecycle::Unfocused | WindowLifecycle::Hidden
-            | WindowLifecycle::Closing | WindowLifecycle::Closed)
-        {
+        if matches!(
+            lifecycle,
+            WindowLifecycle::Unfocused
+                | WindowLifecycle::Hidden
+                | WindowLifecycle::Closing
+                | WindowLifecycle::Closed
+        ) {
             self.retire_focused_password_echo();
         }
-        if matches!(lifecycle, WindowLifecycle::Focused | WindowLifecycle::Unfocused) {
+        if matches!(
+            lifecycle,
+            WindowLifecycle::Focused | WindowLifecycle::Unfocused
+        ) {
             self.pending_return_from_auxiliary = false;
         }
         let lifecycle = match lifecycle {
@@ -999,7 +1036,10 @@ impl Runtime {
             WindowLifecycle::Closing => ViewLifecycle::Closing,
             WindowLifecycle::Closed => ViewLifecycle::Closed,
         };
-        if self.tree.install_host_view(self.window_id.map(|window| (host_view_id(window), lifecycle))) {
+        if self.tree.install_host_view(
+            self.window_id
+                .map(|window| (host_view_id(window), lifecycle)),
+        ) {
             self.frame_requested |= self.tree.has_dirty_dependencies();
         }
         if let Some(controller) = self.auxiliary_view.as_ref() {
@@ -1078,11 +1118,16 @@ impl Runtime {
         }
     }
 
-    pub(crate) fn invoke_platform_menu_intent(&mut self, intent: &incular_widgets::internal::ErasedIntent) {
+    pub(crate) fn invoke_platform_menu_intent(
+        &mut self,
+        intent: &incular_widgets::internal::ErasedIntent,
+    ) {
         let Some(element) = self.focused_element() else {
             return;
         };
-        self.frame_requested |= self.tree.invoke_erased_action_output_at(element, intent)
+        self.frame_requested |= self
+            .tree
+            .invoke_erased_action_output_at(element, intent)
             .is_some_and(|output| output.result() == incular_widgets::ActionResult::Handled);
     }
 
@@ -1266,7 +1311,6 @@ impl Runtime {
         self.frame_requested |= self.tree.set_debug_disable_opacity_layers(disabled);
     }
 
-
     /// Whether this runtime emits per-render-object layout spans in debug builds.
     #[must_use]
     pub fn debug_profile_layouts_enabled(&self) -> bool {
@@ -1285,14 +1329,19 @@ impl Runtime {
         diagnostics: Option<incular_widgets::DebugOversizedImages>,
     ) {
         let diagnostics = diagnostics.map(|mut diagnostics| {
-            diagnostics.on_warning.get_or_insert_with(|| Rc::new(|warning| tracing::warn!("{warning}")));
+            diagnostics
+                .on_warning
+                .get_or_insert_with(|| Rc::new(|warning| tracing::warn!("{warning}")));
             diagnostics
         });
         self.frame_requested |= self.tree.set_debug_invert_oversized_images(diagnostics);
     }
 
     /// Receives actual debug image paint sizes in this view.
-    pub fn set_debug_on_paint_image(&mut self, observer: Option<incular_widgets::ImagePaintObserver>) {
+    pub fn set_debug_on_paint_image(
+        &mut self,
+        observer: Option<incular_widgets::ImagePaintObserver>,
+    ) {
         self.tree.set_debug_on_paint_image(observer);
     }
 
@@ -1414,7 +1463,11 @@ impl Runtime {
         self.route_frame_outlets
             .retain(|entry| entry.strong_count() != 0);
         let outlet = Rc::downgrade(outlet);
-        if !self.route_frame_outlets.iter().any(|entry| entry.ptr_eq(&outlet)) {
+        if !self
+            .route_frame_outlets
+            .iter()
+            .any(|entry| entry.ptr_eq(&outlet))
+        {
             self.route_frame_outlets.push(outlet);
         }
     }
@@ -1428,7 +1481,9 @@ impl Runtime {
     }
 
     /// Drains adaptive text-selection commands for the platform's own UI.
-    pub fn take_text_selection_actions(&mut self) -> Vec<incular_platform::TextSelectionActionRequest> {
+    pub fn take_text_selection_actions(
+        &mut self,
+    ) -> Vec<incular_platform::TextSelectionActionRequest> {
         std::mem::take(&mut self.text_selection_actions)
     }
 
@@ -1513,7 +1568,9 @@ impl Runtime {
 
     fn collect_autofill_context_completions(&mut self) {
         self.text_input_commands.extend(
-            self.tree.take_autofill_context_completions().into_iter()
+            self.tree
+                .take_autofill_context_completions()
+                .into_iter()
                 .map(|action| TextInputCommand::FinishAutofillContext { action }),
         );
     }
@@ -1765,15 +1822,21 @@ impl Runtime {
         }
         let changed = environment_change_mask(&previous, &environment);
         let landscape = |size: Size| {
-            (size.width.is_finite() && size.height.is_finite()
-                && size.width > 0. && size.height > 0.)
+            (size.width.is_finite()
+                && size.height.is_finite()
+                && size.width > 0.
+                && size.height > 0.)
                 .then_some(size.width > size.height)
         };
-        if landscape(previous.viewport).zip(landscape(environment.viewport))
+        if landscape(previous.viewport)
+            .zip(landscape(environment.viewport))
             .is_some_and(|(before, after)| before != after)
         {
             if let Some(field) = self.focused.filter(|&field| self.tree.is_text_field(field))
-                && matches!(self.text_shortcut_platform, TextShortcutPlatform::Android | TextShortcutPlatform::Ios)
+                && matches!(
+                    self.text_shortcut_platform,
+                    TextShortcutPlatform::Android | TextShortcutPlatform::Ios
+                )
             {
                 self.editable_toolbar_restore = None;
                 if self.text_shortcut_platform == TextShortcutPlatform::Ios {
@@ -1782,16 +1845,25 @@ impl Runtime {
                     self.hide_text_field_overlays(field);
                 }
             }
-            if let Some(region) = self.active_selectable_toolbar.or(self.active_selectable_handles) {
+            if let Some(region) = self
+                .active_selectable_toolbar
+                .or(self.active_selectable_handles)
+            {
                 match self.text_target_platform {
-                    TargetPlatform::Android => { self.hide_selectable_region_toolbar(region); }
-                    TargetPlatform::Ios => { self.hide_selectable_region_toolbar_only(region); }
+                    TargetPlatform::Android => {
+                        self.hide_selectable_region_toolbar(region);
+                    }
+                    TargetPlatform::Ios => {
+                        self.hide_selectable_region_toolbar_only(region);
+                    }
                     _ => {}
                 }
             }
         }
         if environment.view_insets.bottom > previous.view_insets.bottom
-            && self.focused.is_some_and(|field| self.tree.is_text_field(field))
+            && self
+                .focused
+                .is_some_and(|field| self.tree.is_text_field(field))
         {
             // Keyboard bounds arrive on successive frames. The focused
             // editor re-reveals on each growth without animating from a
@@ -1837,7 +1909,10 @@ impl Runtime {
             current: lifecycle,
         };
         self.lifecycle = lifecycle;
-        if !matches!(lifecycle, ApplicationLifecycle::Starting | ApplicationLifecycle::Active) {
+        if !matches!(
+            lifecycle,
+            ApplicationLifecycle::Starting | ApplicationLifecycle::Active
+        ) {
             self.retire_focused_password_echo();
         }
         self.frame_availability
@@ -1861,7 +1936,10 @@ impl Runtime {
     /// Delivers a StringCodec message from the embedder's `flutter/lifecycle`
     /// channel. Flutter detachment is reversible; it does not stop the native
     /// runtime or replace the platform's separate window focus events.
-    pub fn handle_flutter_lifecycle_message(&mut self, payload: &[u8]) -> Result<(), AppLifecycleError> {
+    pub fn handle_flutter_lifecycle_message(
+        &mut self,
+        payload: &[u8],
+    ) -> Result<(), AppLifecycleError> {
         use incular_animation::scheduler::schedule_frame;
 
         let native_enabled = self.lifecycle.allows_frames();
@@ -2059,13 +2137,18 @@ impl Runtime {
         &mut self,
         observer: impl Fn(&PlatformViewFocusError) + 'static,
     ) {
-        self.platform_view_focus_error_observers.push(Rc::new(observer));
+        self.platform_view_focus_error_observers
+            .push(Rc::new(observer));
     }
 
     /// Observes clipboard failures from editor commands and shortcuts.
     /// Missing clipboard text is ordinary and does not emit a failure.
-    pub fn observe_editor_clipboard_error(&mut self, observer: impl Fn(&EditorClipboardError) + 'static) {
-        self.editor_clipboard_error_observers.push(Rc::new(observer));
+    pub fn observe_editor_clipboard_error(
+        &mut self,
+        observer: impl Fn(&EditorClipboardError) + 'static,
+    ) {
+        self.editor_clipboard_error_observers
+            .push(Rc::new(observer));
     }
 
     fn report_editor_clipboard_error(&self, report: EditorClipboardError) {
@@ -2184,7 +2267,11 @@ impl Runtime {
         image: incular_semantics::ContrastImage<'_>,
         settings: incular_semantics::TextContrastSettings,
     ) -> Vec<incular_semantics::TextContrastViolation> {
-        image.evaluate_text(self.tree.semantics(), self.tree.text_contrast_candidates(), settings)
+        image.evaluate_text(
+            self.tree.semantics(),
+            self.tree.text_contrast_candidates(),
+            settings,
+        )
     }
 
     /// Finds a missing mounted Title in this view for accessibility tooling.
@@ -2342,7 +2429,9 @@ impl Runtime {
         }
         if let Some(gesture) = self.tree.semantic_paragraph_gesture(node, action.kind()) {
             if let Some(bounds) = self.tree.semantics().node(node).map(|node| node.bounds) {
-                let _ = self.tree.notify_tap_regions_of_semantic_action(bounds, self.input_now());
+                let _ = self
+                    .tree
+                    .notify_tap_regions_of_semantic_action(bounds, self.input_now());
             }
             self.tree.note_semantic_action();
             gesture.invoke();
@@ -2363,7 +2452,8 @@ impl Runtime {
         // mask changed. Reject that request without invoking callbacks or
         // synthesizing a TapRegion event.
         let kind = action.kind();
-        if !kind.is_accessibility_focus_notification() && self.tree.pointer_actions_blocked(element) {
+        if !kind.is_accessibility_focus_notification() && self.tree.pointer_actions_blocked(element)
+        {
             return false;
         }
         if let SemanticAction::ScrollToOffset { x, y } = &action
@@ -2441,19 +2531,21 @@ impl Runtime {
                 }
             }
             SemanticAction::Activate => {
-                self.tree.semantic_activation_target(element).is_some_and(|target| {
-                    if let Some(callback) = self.tree.semantic_action_callback(
-                        target,
-                        incular_semantics::SemanticActionKind::Activate,
-                    ) {
-                        callback();
-                        true
-                    } else {
-                        self.tree
-                            .action_for_element(target)
-                            .is_some_and(|action| self.activate_action(action))
-                    }
-                })
+                self.tree
+                    .semantic_activation_target(element)
+                    .is_some_and(|target| {
+                        if let Some(callback) = self.tree.semantic_action_callback(
+                            target,
+                            incular_semantics::SemanticActionKind::Activate,
+                        ) {
+                            callback();
+                            true
+                        } else {
+                            self.tree
+                                .action_for_element(target)
+                                .is_some_and(|action| self.activate_action(action))
+                        }
+                    })
             }
             SemanticAction::Dismiss => self
                 .tree
@@ -2570,17 +2662,28 @@ impl Runtime {
             | SemanticAction::MoveCursorBackwardByCharacter { extend_selection }
             | SemanticAction::MoveCursorForwardByWord { extend_selection }
             | SemanticAction::MoveCursorBackwardByWord { extend_selection } => {
-                let supported = self.tree.semantics().node(node)
+                let supported = self
+                    .tree
+                    .semantics()
+                    .node(node)
                     .is_some_and(|node| node.actions.contains(&kind));
-                let forward = matches!(kind,
+                let forward = matches!(
+                    kind,
                     incular_semantics::SemanticActionKind::MoveCursorForwardByCharacter
-                    | incular_semantics::SemanticActionKind::MoveCursorForwardByWord);
-                let by_word = matches!(kind,
+                        | incular_semantics::SemanticActionKind::MoveCursorForwardByWord
+                );
+                let by_word = matches!(
+                    kind,
                     incular_semantics::SemanticActionKind::MoveCursorForwardByWord
-                    | incular_semantics::SemanticActionKind::MoveCursorBackwardByWord);
-                supported && self.tree.move_text_accessibility_cursor(
-                    element, forward, by_word, extend_selection,
-                )
+                        | incular_semantics::SemanticActionKind::MoveCursorBackwardByWord
+                );
+                supported
+                    && self.tree.move_text_accessibility_cursor(
+                        element,
+                        forward,
+                        by_word,
+                        extend_selection,
+                    )
             }
             SemanticAction::Copy | SemanticAction::Cut => {
                 let supported = self
@@ -2709,9 +2812,14 @@ impl Runtime {
         !cfg!(target_arch = "wasm32")
             && !self.browser_text_input
             && self.briefly_show_password
-            && matches!(self.lifecycle, ApplicationLifecycle::Starting | ApplicationLifecycle::Active)
-            && matches!(self.text_target_platform,
-                TargetPlatform::Android | TargetPlatform::Ios | TargetPlatform::Fuchsia)
+            && matches!(
+                self.lifecycle,
+                ApplicationLifecycle::Starting | ApplicationLifecycle::Active
+            )
+            && matches!(
+                self.text_target_platform,
+                TargetPlatform::Android | TargetPlatform::Ios | TargetPlatform::Fuchsia
+            )
     }
 
     pub(crate) fn supports_native_handwriting_placeholder(&self) -> bool {
@@ -3011,7 +3119,10 @@ impl Runtime {
             .chain(self.touch_resampling.deadline)
             .chain(self.cursor_blink_deadline)
             .chain(self.scrollbar_fade_deadline)
-            .chain(self.focused.and_then(|editor| self.tree.text_field_password_deadline(editor)))
+            .chain(
+                self.focused
+                    .and_then(|editor| self.tree.text_field_password_deadline(editor)),
+            )
             .chain(incular_animation::scheduler::next_scheduled_frame_deadline())
             .min()
     }
@@ -3038,7 +3149,9 @@ impl Runtime {
     /// disables it and drains any queued raw input immediately.
     pub fn set_touch_resampling_enabled(&mut self, enabled: bool) {
         let delay = enabled.then_some(
-            self.touch_resampling.preferred_delay.unwrap_or(touch_resampling::DEFAULT_DELAY),
+            self.touch_resampling
+                .preferred_delay
+                .unwrap_or(touch_resampling::DEFAULT_DELAY),
         );
         self.set_touch_resampling_delay(delay);
     }
@@ -3127,9 +3240,10 @@ impl Runtime {
         device_pixel_ratio: f64,
         records: impl IntoIterator<Item = PointerData>,
     ) {
-        let _ = self.handle_pointer_data_packet_checked(
-            view_id, device_pixel_ratio, records, |_| Ok::<_, std::convert::Infallible>(()),
-        );
+        let _ =
+            self.handle_pointer_data_packet_checked(view_id, device_pixel_ratio, records, |_| {
+                Ok::<_, std::convert::Infallible>(())
+            });
     }
 
     /// Dispatch a packet with a fallible host handler ahead of retained input.
@@ -3151,13 +3265,18 @@ impl Runtime {
             (id == view_id).then_some(device_pixel_ratio)
         });
         self.flush_pointer_packet_cancellations();
-        while let Some(event) = self.deferred_packet_events.pop_front().or_else(|| converted.next()) {
+        while let Some(event) = self
+            .deferred_packet_events
+            .pop_front()
+            .or_else(|| converted.next())
+        {
             if let Err(cause) = before_event(&event) {
                 self.deferred_packet_events.extend(converted);
                 return Err(PointerPacketDispatchError { cause, event });
             }
             if self.warm_up_packet_lock {
-                self.warm_up_packets.push_back(WarmUpPacketInput::Event(event));
+                self.warm_up_packets
+                    .push_back(WarmUpPacketInput::Event(event));
                 self.flush_pointer_packet_cancellations();
             } else {
                 self.handle_converted_pointer_event(event);
@@ -3189,7 +3308,9 @@ impl Runtime {
     /// microtask; packet dispatch automatically flushes between its records.
     pub fn pointer_packet_cancellation(&mut self) -> PointerPacketCancellation {
         let queue = self.pending_packet_cancels.get_or_insert_with(Rc::default);
-        PointerPacketCancellation { queue: Rc::downgrade(queue) }
+        PointerPacketCancellation {
+            queue: Rc::downgrade(queue),
+        }
     }
 
     /// Dispatch queued cancellations at a host input checkpoint. Requests
@@ -3201,7 +3322,8 @@ impl Runtime {
             .and_then(|queue| queue.borrow_mut().pop())
         {
             if self.warm_up_packet_lock {
-                self.warm_up_packets.push_back(WarmUpPacketInput::Cancel(key));
+                self.warm_up_packets
+                    .push_back(WarmUpPacketInput::Cancel(key));
             } else {
                 self.cancel_packet_contact(key);
             }
@@ -3213,8 +3335,13 @@ impl Runtime {
             return;
         };
         let cancel = RawPointerEvent::new(
-            previous.pointer, previous.device, previous.kind, 0,
-            previous.position, PointerPhase::Cancel, previous.time,
+            previous.pointer,
+            previous.device,
+            previous.kind,
+            0,
+            previous.position,
+            PointerPhase::Cancel,
+            previous.time,
         );
         self.dispatch_packet_contact(cancel);
     }
@@ -3228,29 +3355,37 @@ impl Runtime {
                     position: event.position,
                     delta: event.scroll_delta,
                 };
-                self.tree.set_diagnostic_input_trigger(None, &diagnostic, diagnostic_input_trigger);
+                self.tree
+                    .set_diagnostic_input_trigger(None, &diagnostic, diagnostic_input_trigger);
                 self.advance_text_history_clock(event.time);
                 self.frame_requested |= self.tree.scroll_signal_with_keyboard(
-                    event, &self.hardware_keyboard, self.keyboard_modifiers.shift(),
+                    event,
+                    &self.hardware_keyboard,
+                    self.keyboard_modifiers.shift(),
                 );
                 self.settle_drag_keyboard_dismissal();
-                self.pending_event_processing_us = self.pending_event_processing_us
+                self.pending_event_processing_us = self
+                    .pending_event_processing_us
                     .saturating_add(us_since_instant(started));
             }
             ConvertedPointerKind::PanZoom { event, pan_delta } => {
                 let traced_at = Instant::now();
                 self.advance_text_history_clock(event.time);
                 let window = self.gesture_window();
-                let target = self.tree.dispatch_pointer_pan_zoom_with_delta(window, event, Some(pan_delta));
+                let target =
+                    self.tree
+                        .dispatch_pointer_pan_zoom_with_delta(window, event, Some(pan_delta));
                 self.frame_requested |= target.is_some();
-                self.pending_event_processing_us = self.pending_event_processing_us
+                self.pending_event_processing_us = self
+                    .pending_event_processing_us
                     .saturating_add(us_since_instant(traced_at));
             }
             ConvertedPointerKind::Scale { event, scale } => {
                 let started = Instant::now();
                 self.advance_text_history_clock(event.time);
                 self.frame_requested |= self.tree.scale_signal_at(event, scale);
-                self.pending_event_processing_us = self.pending_event_processing_us
+                self.pending_event_processing_us = self
+                    .pending_event_processing_us
                     .saturating_add(us_since_instant(started));
             }
             ConvertedPointerKind::ScrollInertiaCancel(event) => {
@@ -3400,9 +3535,15 @@ impl Runtime {
             InputEvent::Ime(ime) => self.handle_ime(ime),
             InputEvent::PointerPanZoom(event) => {
                 let gesture_window = self.gesture_window();
-                if let Some(element) = self.tree.dispatch_pointer_pan_zoom_in_window(gesture_window, event) {
+                if let Some(element) = self
+                    .tree
+                    .dispatch_pointer_pan_zoom_in_window(gesture_window, event)
+                {
                     self.frame_requested = true;
-                    return Some(EventTarget { element, action: None });
+                    return Some(EventTarget {
+                        element,
+                        action: None,
+                    });
                 }
             }
             InputEvent::TrackpadGesture(gesture) => {
@@ -3436,10 +3577,17 @@ impl Runtime {
 
     fn handle_wheel(&mut self, position: Offset, delta: Offset) {
         let event = RawPointerEvent::scroll(
-            0, 0, PointerDeviceKind::Mouse, position, delta, Instant::now(),
+            0,
+            0,
+            PointerDeviceKind::Mouse,
+            position,
+            delta,
+            Instant::now(),
         );
         self.frame_requested |= self.tree.scroll_signal_with_keyboard(
-            event, &self.hardware_keyboard, self.keyboard_modifiers.shift(),
+            event,
+            &self.hardware_keyboard,
+            self.keyboard_modifiers.shift(),
         );
     }
 
@@ -3734,11 +3882,14 @@ impl Runtime {
             // deadlines that fire on the frame clock, so a frame must run.
             self.frame_requested = true;
         }
-        let focused_toolbar_before_down = (phase == PointerPhase::Down).then_some(self.focused)
+        let focused_toolbar_before_down = (phase == PointerPhase::Down)
+            .then_some(self.focused)
             .flatten()
-            .filter(|&field| self.tree.text_field_toolbar_state(field).is_some_and(|menu| {
-                menu.is_showing() && !menu.is_spell_check_showing()
-            }));
+            .filter(|&field| {
+                self.tree
+                    .text_field_toolbar_state(field)
+                    .is_some_and(|menu| menu.is_showing() && !menu.is_spell_check_showing())
+            });
         let text_menu_was_showing = phase == PointerPhase::Down
             && (button == Some(incular_core::SECONDARY_POINTER_BUTTON)
                 || (self.text_shortcut_platform == TextShortcutPlatform::Ios
@@ -3753,7 +3904,8 @@ impl Runtime {
         // Reuse the actual hit path, including nested route outlets, to
         // absorb only input over stale mounted navigation.
         let hit = self.hit_for_pointer_event(gesture_window, raw_event, hover_capable);
-        self.tree.reject_unrouted_platform_view_touches(&hit, raw_event);
+        self.tree
+            .reject_unrouted_platform_view_touches(&hit, raw_event);
         let selectable_handle = if phase == PointerPhase::Down {
             self.selectable_region_handle_hit(position, kind)
                 .filter(|_| !self.tree.hits_text_toolbar(&hit))
@@ -3773,8 +3925,7 @@ impl Runtime {
         {
             self.frame_requested = true;
         }
-        if phase == PointerPhase::Down
-            && (button == Some(PRIMARY_POINTER_BUTTON) || !metadata_rich)
+        if phase == PointerPhase::Down && (button == Some(PRIMARY_POINTER_BUTTON) || !metadata_rich)
         {
             self.clear_browser_selection_projection();
         }
@@ -3784,11 +3935,16 @@ impl Runtime {
             && self.lifecycle == ApplicationLifecycle::Active
             && let Some(focused) = self.focused
             && let Some(region) = self.tree.selectable_keyboard_region(focused)
-            && !self.tree.selectable_text_context_menu(focused).is_some_and(|menu| menu.is_showing())
+            && !self
+                .tree
+                .selectable_text_context_menu(focused)
+                .is_some_and(|menu| menu.is_showing())
             && let Some((transform, size)) = self.tree.element_geometry(region)
-            && transform.inverse_transform_point(position).is_none_or(|local| {
-                local.x < 0. || local.y < 0. || local.x >= size.width || local.y >= size.height
-            })
+            && transform
+                .inverse_transform_point(position)
+                .is_none_or(|local| {
+                    local.x < 0. || local.y < 0. || local.x >= size.width || local.y >= size.height
+                })
         {
             // The browser behaves like Flutter's outside TapRegion only
             // while resumed. Native selection survives an outside contact.
@@ -3799,24 +3955,33 @@ impl Runtime {
         // whether a different gesture recognizer later wins the contact.
         let outside_editor = match phase {
             PointerPhase::Down
-                if !on_text_handle && !self.tree.has_raw_pointer_contact(gesture_window, raw_event) =>
+                if !on_text_handle
+                    && !self.tree.has_raw_pointer_contact(gesture_window, raw_event) =>
             {
                 self.focused.filter(|&field| {
                     self.tree.is_text_field(field)
                         && !self.tree.preserves_editable_group_with_hit(field, &hit)
                 })
             }
-            PointerPhase::Up => self.tree.take_editable_outside_press(gesture_window, raw_event),
+            PointerPhase::Up => self
+                .tree
+                .take_editable_outside_press(gesture_window, raw_event),
             _ => None,
         };
         let notified_text_outside = outside_editor
             .is_some_and(|field| self.tree.dispatch_editable_tap_outside(field, raw_event));
         self.frame_requested |= notified_text_outside;
-        let raw_target = self
-            .tree
-            .dispatch_raw_pointer_with_motion_source(gesture_window, raw_event, &hit, measured_delta);
-        if phase == PointerPhase::Down && let Some(field) = outside_editor {
-            self.tree.remember_editable_outside_press(gesture_window, raw_event, field);
+        let raw_target = self.tree.dispatch_raw_pointer_with_motion_source(
+            gesture_window,
+            raw_event,
+            &hit,
+            measured_delta,
+        );
+        if phase == PointerPhase::Down
+            && let Some(field) = outside_editor
+        {
+            self.tree
+                .remember_editable_outside_press(gesture_window, raw_event, field);
         }
         if metadata_rich
             && self.text_secondary_pointer(
@@ -3862,7 +4027,10 @@ impl Runtime {
 
         if legacy_pointer && matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
             self.stop_selection_edge_scroll();
-            if self.text_long_press.is_some_and(|press| press.word_probe.is_some() && !press.started) {
+            if self
+                .text_long_press
+                .is_some_and(|press| press.word_probe.is_some() && !press.started)
+            {
                 // The scroll arena may consume this release before ordinary
                 // text routing. A closed contact cannot later long-press.
                 self.text_long_press = None;
@@ -3870,10 +4038,14 @@ impl Runtime {
             }
         }
         if legacy_pointer
-            && let Some(element) = self.route_selectable_region_handle(phase, position, selectable_handle)
+            && let Some(element) =
+                self.route_selectable_region_handle(phase, position, selectable_handle)
         {
             self.release_legacy_pointer(device, pointer, phase, primary_changed);
-            return Some(EventTarget { element, action: None });
+            return Some(EventTarget {
+                element,
+                action: None,
+            });
         }
         let now = self.input_now();
         if legacy_pointer
@@ -3921,20 +4093,28 @@ impl Runtime {
             || !metadata_rich
             || !hover_capable
             || other_button_event
-            || self.tree.has_active_pointer_gesture(gesture_window, device, pointer);
+            || self
+                .tree
+                .has_active_pointer_gesture(gesture_window, device, pointer);
         let ordinary_target = if ordinary_gesture_allowed {
-            let selection_drag = (phase == PointerPhase::Down && legacy_pointer
-                && kind == PointerDeviceKind::Touch)
-                .then(|| self.tree.selectable_text_for_hit(&hit))
-                .flatten()
-                .filter(|&label| self.selectable_word_drag_candidate(label, position, kind, device));
+            let selection_drag =
+                (phase == PointerPhase::Down && legacy_pointer && kind == PointerDeviceKind::Touch)
+                    .then(|| self.tree.selectable_text_for_hit(&hit))
+                    .flatten()
+                    .filter(|&label| {
+                        self.selectable_word_drag_candidate(label, position, kind, device)
+                    });
             self.tree.dispatch_pointer_gesture_raw_with_selection_drag(
-                gesture_window, raw_event, &hit, selection_drag,
+                gesture_window,
+                raw_event,
+                &hit,
+                selection_drag,
             )
         } else {
             None
         };
-        self.tree.settle_uncontested_raw_arena(gesture_window, raw_event);
+        self.tree
+            .settle_uncontested_raw_arena(gesture_window, raw_event);
         let editor_force_target = self.apply_editor_force_selections();
         if let Some(element) = editor_force_target.or(ordinary_target) {
             self.frame_requested = true;
@@ -3979,7 +4159,10 @@ impl Runtime {
         if !legacy_pointer {
             return None;
         }
-        if self.tree.automatic_scrollbar_pointer_with_hit(phase, position, kind, &hit) {
+        if self
+            .tree
+            .automatic_scrollbar_pointer_with_hit(phase, position, kind, &hit)
+        {
             self.cancel_pending_mobile_text_touch();
             self.frame_requested = true;
             self.release_legacy_pointer(device, pointer, phase, primary_changed);
@@ -4025,19 +4208,25 @@ impl Runtime {
                     self.frame_requested = true;
                 }
                 if self.pending_selectable_span_press.is_some()
-                    && self.tree.selectable_drag_defers_press(gesture_window, device, pointer)
-                    && self.tree.selectable_drag_can_update(gesture_window, device, pointer)
+                    && self
+                        .tree
+                        .selectable_drag_defers_press(gesture_window, device, pointer)
+                    && self
+                        .tree
+                        .selectable_drag_can_update(gesture_window, device, pointer)
                 {
                     self.begin_deferred_selectable_span_drag();
                 }
                 if let Some(label) = self
                     .captured_selectable_text
                     .filter(|_| !long_press_owns_move)
-                    && self.tree.selectable_drag_can_update(gesture_window, device, pointer)
+                    && self
+                        .tree
+                        .selectable_drag_can_update(gesture_window, device, pointer)
                 {
-                    if let Some(target) = self.selectable_text_primary_drag(
-                        label, selectable_target, position, kind,
-                    ) {
+                    if let Some(target) =
+                        self.selectable_text_primary_drag(label, selectable_target, position, kind)
+                    {
                         self.captured_selectable_text = Some(target);
                         self.set_focus(Some(target));
                         self.frame_requested = true;
@@ -4077,13 +4266,22 @@ impl Runtime {
                     });
                 }
                 if let Some(label) = selectable_target {
-                    if self.tree.selectable_drag_defers_press(gesture_window, device, pointer) {
+                    if self
+                        .tree
+                        .selectable_drag_defers_press(gesture_window, device, pointer)
+                    {
                         self.captured_selectable_text = None;
-                        self.pending_selectable_span_press = Some(text_gestures::SelectableSpanPress {
-                            label, position, device,
-                            menu_was_showing: selectable_tap_menu_was_showing,
+                        self.pending_selectable_span_press =
+                            Some(text_gestures::SelectableSpanPress {
+                                label,
+                                position,
+                                device,
+                                menu_was_showing: selectable_tap_menu_was_showing,
+                            });
+                        return Some(EventTarget {
+                            element: label,
+                            action: None,
                         });
-                        return Some(EventTarget { element: label, action: None });
                     }
                     self.set_focus(Some(label));
                     self.captured_selectable_text = Some(label);
@@ -4105,23 +4303,33 @@ impl Runtime {
                     }
                 }
                 if kind == PointerDeviceKind::Touch
-                    && selectable_target.is_none() && text_target.is_none() && target.is_none()
-                    && let Some((label, probe)) = self.tree.selectable_padding_long_press(&hit, position)
+                    && selectable_target.is_none()
+                    && text_target.is_none()
+                    && target.is_none()
+                    && let Some((label, probe)) =
+                        self.tree.selectable_padding_long_press(&hit, position)
                 {
                     self.captured_selectable_text = Some(label);
                     self.text_long_press_begin(
-                        text_gestures::LongPressTarget::Label(label), position, true, false,
+                        text_gestures::LongPressTarget::Label(label),
+                        position,
+                        true,
+                        false,
                     );
                     if let Some(press) = self.text_long_press.as_mut() {
                         press.word_probe = Some(probe);
                     }
                     self.frame_requested = true;
-                    return Some(EventTarget { element: label, action: None });
+                    return Some(EventTarget {
+                        element: label,
+                        action: None,
+                    });
                 }
                 if selectable_target.is_none()
                     && text_target.is_none()
                     && target.is_none()
-                    && let Some((element, interaction)) = self.tree.window_interaction_with_hit(&hit)
+                    && let Some((element, interaction)) =
+                        self.tree.window_interaction_with_hit(&hit)
                     && let (Some(window_id), Some(manager)) =
                         (self.window_id, self.window_manager.as_ref())
                 {
@@ -4149,9 +4357,8 @@ impl Runtime {
                         self.text_shortcut_platform,
                         TextShortcutPlatform::Android | TextShortcutPlatform::Ios
                     );
-                let ignores_text_pointer = text_target.is_some_and(|field| {
-                    self.text_field_leaves_pointer_to_caller(field)
-                });
+                let ignores_text_pointer = text_target
+                    .is_some_and(|field| self.text_field_leaves_pointer_to_caller(field));
                 // Android places the caret on a completed finger tap.
                 // A press that becomes a scroll or is canceled must not
                 // move the existing selection at pointer-down time.
@@ -4159,11 +4366,17 @@ impl Runtime {
                     .is_some_and(|field| self.tree.text_field_builder_disables_selection(field));
                 let deferred_text_touch = !ignores_text_pointer
                     && (builder_disables_selection
-                        || mobile_touch && text_target.is_some_and(|field| {
-                            !text_target_was_focused
-                                || (self.text_shortcut_platform == TextShortcutPlatform::Android
-                                    && !self.continues_text_tap_series(field, position, self.input_now()))
-                        }));
+                        || mobile_touch
+                            && text_target.is_some_and(|field| {
+                                !text_target_was_focused
+                                    || (self.text_shortcut_platform
+                                        == TextShortcutPlatform::Android
+                                        && !self.continues_text_tap_series(
+                                            field,
+                                            position,
+                                            self.input_now(),
+                                        ))
+                            }));
                 let keep_text_field_focus = text_target.is_none()
                     && self.focused.is_some_and(|focused| {
                         self.tree.is_text_field(focused)
@@ -4205,16 +4418,21 @@ impl Runtime {
                 {
                     let shift = self.keyboard_modifiers.shift();
                     if mobile_touch {
-                        self.begin_editable_scroll_drag(field, position, focused_toolbar_before_down == Some(field));
-                    }
-                    if deferred_text_touch {
-                        self.pending_mobile_text_touch = Some(text_gestures::PendingMobileTextTouch {
+                        self.begin_editable_scroll_drag(
                             field,
                             position,
-                            menu_was_showing: text_menu_was_showing,
-                            was_focused: text_target_was_focused,
-                            shift,
-                        });
+                            focused_toolbar_before_down == Some(field),
+                        );
+                    }
+                    if deferred_text_touch {
+                        self.pending_mobile_text_touch =
+                            Some(text_gestures::PendingMobileTextTouch {
+                                field,
+                                position,
+                                menu_was_showing: text_menu_was_showing,
+                                was_focused: text_target_was_focused,
+                                shift,
+                            });
                     }
                     if self.captured_text_field.is_some() {
                         if !deferred_text_touch {
@@ -4293,9 +4511,13 @@ impl Runtime {
                     }
                 }
                 self.text_handle_drag_end(position);
-                let was_long_press = self.text_long_press.as_ref().is_some_and(|press| press.started);
+                let was_long_press = self
+                    .text_long_press
+                    .as_ref()
+                    .is_some_and(|press| press.started);
                 let pending_label_tap = self.text_long_press.is_some_and(|press| {
-                    !press.started && press.word_probe.is_none()
+                    !press.started
+                        && press.word_probe.is_none()
                         && matches!(press.target, text_gestures::LongPressTarget::Label(_))
                 });
                 self.text_long_press_end(position);
@@ -4461,7 +4683,9 @@ impl Runtime {
     fn update_mouse_cursor(&mut self, event: RawPointerEvent, hit: &PointerHitTest) {
         let scrollbar = if event.kind == incular_core::PointerDeviceKind::Mouse {
             self.tree.explicit_scrollbar_mouse_cursor(
-                event.position, hit, self.legacy_pointer == Some((event.device, event.pointer)),
+                event.position,
+                hit,
+                self.legacy_pointer == Some((event.device, event.pointer)),
             )
         } else {
             None
@@ -4503,7 +4727,9 @@ impl Runtime {
     /// recently positioned device. With no hover device it is basic.
     #[must_use]
     pub fn effective_mouse_cursor(&self) -> MouseCursor {
-        self.hover_devices.latest_cursor().unwrap_or(MouseCursor::Basic)
+        self.hover_devices
+            .latest_cursor()
+            .unwrap_or(MouseCursor::Basic)
     }
     pub(crate) fn set_focus(&mut self, next: Option<ElementId>) {
         self.set_focus_with_external_selection(next, true);
@@ -4588,15 +4814,22 @@ impl Runtime {
                 && next_node.is_some()
                 && self.primary_focus_node == next_node
                 && self.tree.text_field_is_editable(*current)
-                && self.tree.text_controller(*current).is_some_and(|controller| {
-                    self.focused_selection_lease
-                        .as_ref()
-                        .is_some_and(|lease| lease.belongs_to(&controller))
-                })
+                && self
+                    .tree
+                    .text_controller(*current)
+                    .is_some_and(|controller| {
+                        self.focused_selection_lease
+                            .as_ref()
+                            .is_some_and(|lease| lease.belongs_to(&controller))
+                    })
         });
         if let Some((previous, current)) = reattached_editor {
-            for connection in [&mut self.text_input_client, &mut self.last_text_input_client]
-                .into_iter().flatten()
+            for connection in [
+                &mut self.text_input_client,
+                &mut self.last_text_input_client,
+            ]
+            .into_iter()
+            .flatten()
             {
                 if connection.target == previous {
                     connection.target = current;
@@ -4647,9 +4880,14 @@ impl Runtime {
             self.clear_selectable_region_selection(region);
         }
         if let Some(current) = next {
-            let adjusted_selection = self.tree.text_controller(current)
+            let adjusted_selection = self
+                .tree
+                .text_controller(current)
                 .is_some_and(|controller| controller.selection_if_set().is_none())
-                || (external && focus_policy.as_ref().is_some_and(|(_, select_all)| *select_all));
+                || (external
+                    && focus_policy
+                        .as_ref()
+                        .is_some_and(|(_, select_all)| *select_all));
             self.focused_selection_overlay_ready.set(adjusted_selection);
             if external && let Some((controller, true)) = focus_policy {
                 controller.select_all();
@@ -4704,7 +4942,8 @@ impl Runtime {
     /// node becomes the runtime's focus (releasing the previous one), and an
     /// unfocused current node clears it.
     pub(crate) fn adopt_external_focus_change(&mut self) {
-        if let Some((next, from_editor, returns_from_auxiliary)) = self.take_external_focus_change() {
+        if let Some((next, from_editor, returns_from_auxiliary)) = self.take_external_focus_change()
+        {
             let same_node = self.primary_focus_node.as_ref().is_some_and(|previous| {
                 next.and_then(|id| self.tree.focus_node_at(id)).as_ref() == Some(previous)
             });
@@ -4775,26 +5014,31 @@ impl Runtime {
         if !returns_from_auxiliary {
             self.pending_return_from_auxiliary = false;
         }
-        if let Some((target, from_editor)) = self.tree.take_native_focus_change(current, returns_from_auxiliary) {
+        if let Some((target, from_editor)) = self
+            .tree
+            .take_native_focus_change(current, returns_from_auxiliary)
+        {
             return Some((target, from_editor, returns_from_auxiliary && !from_editor));
         }
         // Explicit requests have already won. If a widget moved under a
         // new parent with the same FocusNode, keep its primary focus. This
         // repair is local and must not ask the native window to activate.
-        replaced.then(|| {
-            self.primary_focus_node
-                .as_ref()
-                .and_then(|node| {
-                    let old_element_is_gone =
-                        self.focused.is_some_and(|id| !self.tree.element_exists(id));
-                    if old_element_is_gone {
-                        self.tree.reattached_primary_focus_target(node)
-                    } else {
-                        self.tree.reattached_autofocus_target(node)
-                    }
-                })
-                .or_else(|| self.tree.focus_fallback_after_node_detached())
-        }).map(|next| (next, false, false))
+        replaced
+            .then(|| {
+                self.primary_focus_node
+                    .as_ref()
+                    .and_then(|node| {
+                        let old_element_is_gone =
+                            self.focused.is_some_and(|id| !self.tree.element_exists(id));
+                        if old_element_is_gone {
+                            self.tree.reattached_primary_focus_target(node)
+                        } else {
+                            self.tree.reattached_autofocus_target(node)
+                        }
+                    })
+                    .or_else(|| self.tree.focus_fallback_after_node_detached())
+            })
+            .map(|next| (next, false, false))
     }
 
     fn settle_scope_autofocus(&mut self, before_build: bool) {
@@ -4856,7 +5100,9 @@ impl Runtime {
         // either reattaches the target or truly unmounts it; clearing it
         // early drops the scope history needed for fallback.
         if editor_reattachment_pending
-            || self.focused.is_some_and(|id| self.tree.awaiting_global_reattachment(id))
+            || self
+                .focused
+                .is_some_and(|id| self.tree.awaiting_global_reattachment(id))
         {
             return;
         }
@@ -4928,7 +5174,8 @@ impl Runtime {
     fn ensure_text_history(&mut self, field: ElementId) -> Option<UndoHistoryController> {
         let clock = self.text_history_time.unwrap_or_else(|| self.input_now());
         let android = self.text_history_keeps_composing_edits;
-        Self::mounted_text_history(&self.tree, &mut self.text_histories, field, clock, android).cloned()
+        Self::mounted_text_history(&self.tree, &mut self.text_histories, field, clock, android)
+            .cloned()
     }
 
     fn mounted_text_history<'histories>(
@@ -4939,9 +5186,14 @@ impl Runtime {
         android: bool,
     ) -> Option<&'histories UndoHistoryController> {
         let editor = tree.text_controller(field)?;
-        let replace = histories.get(&field).is_none_or(|history| history.editor() != editor);
+        let replace = histories
+            .get(&field)
+            .is_none_or(|history| history.editor() != editor);
         if replace {
-            histories.insert(field, UndoHistoryController::new_flutter(editor, clock, android));
+            histories.insert(
+                field,
+                UndoHistoryController::new_flutter(editor, clock, android),
+            );
         }
         let history = histories.get(&field)?;
         if let Some(max_entries) = tree.text_field_history_max_entries(field)
@@ -4985,7 +5237,10 @@ impl Runtime {
     /// was already closed by the host, so no Hide/Clear is echoed back.
     /// An older connection ID cannot affect a reattached editor.
     pub fn text_input_connection_closed(&mut self, client: TextInputClientId) -> bool {
-        let Some(active) = self.text_input_client.filter(|active| active.client == client) else {
+        let Some(active) = self
+            .text_input_client
+            .filter(|active| active.client == client)
+        else {
             return false;
         };
         self.text_input_client = None;
@@ -5016,7 +5271,10 @@ impl Runtime {
     /// Tries to refocus the last attached editor on behalf of the host.
     /// The retained element must still be mounted and eligible.
     pub fn text_input_focus_received(&mut self, client: TextInputClientId) -> bool {
-        let Some(previous) = self.last_text_input_client.filter(|previous| previous.client == client) else {
+        let Some(previous) = self
+            .last_text_input_client
+            .filter(|previous| previous.client == client)
+        else {
             return false;
         };
         self.request_text_input_focus_for(previous.target)
@@ -5155,11 +5413,15 @@ impl Runtime {
             return;
         };
 
-        let current = self.text_input_client.filter(|current| current.target == target);
+        let current = self
+            .text_input_client
+            .filter(|current| current.target == target);
         let client_changed = current.is_none();
         let connection = current.unwrap_or_else(|| {
             let client = TextInputClientId::new(self.next_text_input_client);
-            self.next_text_input_client = self.next_text_input_client.checked_add(1)
+            self.next_text_input_client = self
+                .next_text_input_client
+                .checked_add(1)
                 .expect("text input connection IDs exhausted");
             MountedTextInputConnection { client, target }
         });
@@ -5190,21 +5452,24 @@ impl Runtime {
             },
         };
         let composing = state.composing.is_some() || self.ime_composition.is_some();
-        let configuration_changed = self.text_input_configuration.as_ref().is_none_or(|previous| {
-            if !composing
-                || previous.traits.enable_interactive_selection
-                    == configuration.traits.enable_interactive_selection
-            {
-                return previous != &configuration;
-            }
-            // A controls-only trait update need not reattach a keyboard in
-            // the middle of composition. Its model-side policy still takes
-            // effect immediately, and the next real attachment sends it.
-            let mut comparable = configuration.clone();
-            comparable.traits.enable_interactive_selection =
-                previous.traits.enable_interactive_selection;
-            previous != &comparable
-        });
+        let configuration_changed = self
+            .text_input_configuration
+            .as_ref()
+            .is_none_or(|previous| {
+                if !composing
+                    || previous.traits.enable_interactive_selection
+                        == configuration.traits.enable_interactive_selection
+                {
+                    return previous != &configuration;
+                }
+                // A controls-only trait update need not reattach a keyboard in
+                // the middle of composition. Its model-side policy still takes
+                // effect immediately, and the next real attachment sends it.
+                let mut comparable = configuration.clone();
+                comparable.traits.enable_interactive_selection =
+                    previous.traits.enable_interactive_selection;
+                previous != &comparable
+            });
         let view_changed = self.flutter_text_input_view_id != self.sent_flutter_text_input_view_id;
         let pending_same_client = view_changed
             && self.text_input_commands.iter().rev().any(|command| matches!(
@@ -5282,7 +5547,9 @@ impl Runtime {
     fn focus_from(&mut self, node: &incular_widgets::FocusNode, reverse: bool) -> bool {
         self.adopt_external_focus_change();
         self.directional_focus_history = None;
-        let (origin, step) = self.tree.resolve_node_sequential_focus_with_origin(node, self.focused, reverse);
+        let (origin, step) =
+            self.tree
+                .resolve_node_sequential_focus_with_origin(node, self.focused, reverse);
         self.apply_sequential_focus(step, reverse, origin)
     }
 
@@ -5327,7 +5594,10 @@ impl Runtime {
         } else {
             ScrollPositionAlignmentPolicy::KeepVisibleAtEnd
         };
-        if self.tree.dispatch_custom_focus_request(origin, target, policy) {
+        if self
+            .tree
+            .dispatch_custom_focus_request(origin, target, policy)
+        {
             return true;
         }
         self.set_focus_inner(Some(target), true, directional);
@@ -5381,9 +5651,16 @@ impl Runtime {
 
     /// Runs a directional focus intent against the mounted focus scope.
     /// Returns whether it actually moved focus.
-    pub fn invoke_directional_focus(&mut self, intent: incular_widgets::DirectionalFocusIntent) -> bool {
+    pub fn invoke_directional_focus(
+        &mut self,
+        intent: incular_widgets::DirectionalFocusIntent,
+    ) -> bool {
         use incular_widgets::TraversalDirection;
-        if intent.ignore_text_fields && self.focused.is_some_and(|focused| self.tree.is_text_field(focused)) {
+        if intent.ignore_text_fields
+            && self
+                .focused
+                .is_some_and(|focused| self.tree.is_text_field(focused))
+        {
             return false;
         }
         let code = match intent.direction {
@@ -5410,7 +5687,8 @@ impl Runtime {
             TraversalDirection::Right => Code::ArrowRight,
         };
         self.adopt_external_focus_change();
-        let Some((origin, anchor, scope)) = self.tree.node_directional_origin(node, self.focused) else {
+        let Some((origin, anchor, scope)) = self.tree.node_directional_origin(node, self.focused)
+        else {
             return false;
         };
         if let Some(scope) = scope.as_ref()
@@ -5424,7 +5702,8 @@ impl Runtime {
                 .tree
                 .first_directional_descendant(scope, direction)
                 .unwrap_or(origin);
-            let toward_start = matches!(direction, TraversalDirection::Up | TraversalDirection::Left);
+            let toward_start =
+                matches!(direction, TraversalDirection::Up | TraversalDirection::Left);
             self.directional_focus_history = None;
             let delegated = self.set_traversal_focus(target, toward_start, true, Some(origin));
             return self.focused == Some(target) || delegated;
@@ -5463,7 +5742,9 @@ impl Runtime {
             history = None;
         }
         let step = match scope {
-            Some(scope) => self.tree.resolve_directional_focus_in_scope(previous, direction, scope),
+            Some(scope) => self
+                .tree
+                .resolve_directional_focus_in_scope(previous, direction, scope),
             None => self.tree.resolve_directional_focus(previous, direction),
         };
         let (next, forward) = match step {
@@ -5638,7 +5919,8 @@ impl Runtime {
         element: ElementId,
         intent: &incular_widgets::Intent<C>,
     ) -> Option<incular_widgets::ActionResult> {
-        self.invoke_action_output_at(element, intent).map(|output| output.result())
+        self.invoke_action_output_at(element, intent)
+            .map(|output| output.result())
     }
 
     /// Invokes a mounted action, preserving the callback's optional output.
@@ -5686,7 +5968,9 @@ impl Runtime {
                 self.dispatch_keyboard_event_parts(typed, source, message_source)
             }
             KeyMessage::FlutterBatch { mut typed, mut raw } => {
-                let skipped = raw.as_mut().is_some_and(|raw| !self.legacy_raw_keyboard.prepare_raw(raw));
+                let skipped = raw
+                    .as_mut()
+                    .is_some_and(|raw| !self.legacy_raw_keyboard.prepare_raw(raw));
                 if skipped {
                     raw = None;
                 }
@@ -5711,21 +5995,25 @@ impl Runtime {
             return true;
         }
         self.adopt_external_focus_change();
-        self.notify_raw_key_routes(raw.portable(), incular_widgets::RawKeyDelivery::Supplied(raw));
+        self.notify_raw_key_routes(
+            raw.portable(),
+            incular_widgets::RawKeyDelivery::Supplied(raw),
+        );
         let handled = match self.key_message_route {
             KeyMessageRoute::Focus => {
                 self.tree.route_legacy_raw_key(self.focused, raw) == KeyEventResult::Handled
             }
             KeyMessageRoute::Disabled => false,
-            KeyMessageRoute::Custom(_) => self.dispatch_custom_key_message(KeyMessage::FlutterBatch {
-                typed: Vec::new(),
-                raw: Some(raw.clone()),
-            }),
+            KeyMessageRoute::Custom(_) => {
+                self.dispatch_custom_key_message(KeyMessage::FlutterBatch {
+                    typed: Vec::new(),
+                    raw: Some(raw.clone()),
+                })
+            }
         };
         self.frame_requested |= handled;
         handled
     }
-
 
     fn dispatch_keyboard_event_from(
         &mut self,
@@ -5784,8 +6072,14 @@ impl Runtime {
         }
     }
 
-    fn dispatch_hardware_callbacks(&self, event: &KeyboardEvent, origin: HardwareKeyOrigin) -> bool {
-        let hardware = self.hardware_key_handlers.dispatch_with_origin(event, origin);
+    fn dispatch_hardware_callbacks(
+        &self,
+        event: &KeyboardEvent,
+        origin: HardwareKeyOrigin,
+    ) -> bool {
+        let hardware = self
+            .hardware_key_handlers
+            .dispatch_with_origin(event, origin);
         for failure in hardware.failures {
             if let Some(handler) = &self.hardware_key_error_handler {
                 handler(HardwareKeyHandlerError {
@@ -5824,11 +6118,15 @@ impl Runtime {
         raw_delivery: incular_widgets::RawKeyDelivery<'_>,
     ) {
         self.tree.notify_raw_keyboard_observers_with_report(
-            self.focused, event, raw_delivery, |error| self.report_raw_keyboard_error(error),
+            self.focused,
+            event,
+            raw_delivery,
+            |error| self.report_raw_keyboard_error(error),
         );
-        self.raw_keyboard_listeners.dispatch(event, raw_delivery, |error| {
-            self.report_raw_keyboard_error(error);
-        });
+        self.raw_keyboard_listeners
+            .dispatch(event, raw_delivery, |error| {
+                self.report_raw_keyboard_error(error);
+            });
     }
 
     fn dispatch_custom_key_message(&self, message: KeyMessage) -> bool {
@@ -5866,9 +6164,15 @@ impl Runtime {
             message_source = match message_source {
                 KeyMessageSource::Raw(_) => return true,
                 KeyMessageSource::Paired(_) => KeyMessageSource::Typed,
-                KeyMessageSource::FlutterBatch { before, last_synthesized, .. } => {
-                    KeyMessageSource::FlutterBatch { before, raw: None, last_synthesized }
-                }
+                KeyMessageSource::FlutterBatch {
+                    before,
+                    last_synthesized,
+                    ..
+                } => KeyMessageSource::FlutterBatch {
+                    before,
+                    raw: None,
+                    last_synthesized,
+                },
                 other => other,
             };
         }
@@ -5887,7 +6191,9 @@ impl Runtime {
         );
         let engine_batch = match message_source {
             KeyMessageSource::FlutterBatch {
-                before, last_synthesized, ..
+                before,
+                last_synthesized,
+                ..
             } => Some((before, last_synthesized)),
             _ => None,
         };
@@ -5903,11 +6209,14 @@ impl Runtime {
 
         let mut hardware_handled = false;
         let mut corrections = if raw_platform_only {
-            let corrections = self.legacy_raw_keyboard.modifier_corrections(&self.hardware_keyboard, &event);
+            let corrections = self
+                .legacy_raw_keyboard
+                .modifier_corrections(&self.hardware_keyboard, &event);
             for correction in &corrections {
                 self.observe_hardware_key_state(correction);
                 hardware_handled |= self.dispatch_hardware_callbacks(
-                    correction, HardwareKeyOrigin::LegacyModifierReconciliation,
+                    correction,
+                    HardwareKeyOrigin::LegacyModifierReconciliation,
                 );
             }
             self.observe_hardware_key_state(&event);
@@ -5936,7 +6245,9 @@ impl Runtime {
         };
         hardware_handled |= self.dispatch_hardware_callbacks(&event, origin);
         let trailing = match message_source {
-            KeyMessageSource::Raw(raw) => self.legacy_raw_keyboard.trailing_modifier_release(raw, &event),
+            KeyMessageSource::Raw(raw) => self
+                .legacy_raw_keyboard
+                .trailing_modifier_release(raw, &event),
             _ => None,
         };
         if let Some(release) = &trailing {
@@ -5965,7 +6276,11 @@ impl Runtime {
             corrections.push(event.clone());
             release
         });
-        if has_focus_root && self.early_focus_key_handlers.dispatch(&corrections, last_typed) == KeyEventResult::Handled
+        if has_focus_root
+            && self
+                .early_focus_key_handlers
+                .dispatch(&corrections, last_typed)
+                == KeyEventResult::Handled
         {
             self.frame_requested = true;
             return true;
@@ -5993,13 +6308,23 @@ impl Runtime {
             |key| {
                 focused_editor
                     && key.state.is_down()
-                    && (crate::text_shortcuts::resolve(platform, key.code, key.modifiers | held_locks).is_some()
+                    && (crate::text_shortcuts::resolve(
+                        platform,
+                        key.code,
+                        key.modifiers | held_locks,
+                    )
+                    .is_some()
                         || (self.browser_text_input
-                            && crate::text_shortcuts::delegates_to_web_editor(platform, key, key.modifiers | held_locks)))
+                            && crate::text_shortcuts::delegates_to_web_editor(
+                                platform,
+                                key,
+                                key.modifiers | held_locks,
+                            )))
             },
         );
         let late_result = if has_focus_root && focus_result != KeyEventResult::Handled {
-            self.late_focus_key_handlers.dispatch(&corrections, last_typed)
+            self.late_focus_key_handlers
+                .dispatch(&corrections, last_typed)
         } else {
             KeyEventResult::Ignored
         };
@@ -6147,14 +6472,18 @@ impl Runtime {
             && !event.modifiers.alt()
             && !event.modifiers.meta()
         {
-            use incular_widgets::{NextFocusAction, NextFocusIntent, PreviousFocusAction, PreviousFocusIntent};
+            use incular_widgets::{
+                NextFocusAction, NextFocusIntent, PreviousFocusAction, PreviousFocusIntent,
+            };
             let result = if event.modifiers.shift() {
                 PreviousFocusAction.to_key_event_result(
-                    &PreviousFocusIntent, PreviousFocusAction.invoke(self, &PreviousFocusIntent),
+                    &PreviousFocusIntent,
+                    PreviousFocusAction.invoke(self, &PreviousFocusIntent),
                 )
             } else {
                 NextFocusAction.to_key_event_result(
-                    &NextFocusIntent, NextFocusAction.invoke(self, &NextFocusIntent),
+                    &NextFocusIntent,
+                    NextFocusAction.invoke(self, &NextFocusIntent),
                 )
             };
             return result == KeyEventResult::Handled;
@@ -6215,7 +6544,9 @@ impl Runtime {
                         self.select_all_in_selectable_region(focused)
                     }
                     crate::text_shortcuts::TextIntent::Copy => {
-                        if let Some(text) = self.tree.selectable_text_selected_text(focused)
+                        if let Some(text) = self
+                            .tree
+                            .selectable_text_selected_text(focused)
                             .filter(|text| !text.is_empty())
                         {
                             self.clipboard.set_text(text);
@@ -6275,7 +6606,9 @@ impl Runtime {
         if self.tree.is_text_field(focused) {
             Some(focused)
         } else {
-            self.tree.value_undo_status_at(focused).map(|(owner, _, _)| owner)
+            self.tree
+                .value_undo_status_at(focused)
+                .map(|(owner, _, _)| owner)
         }
     }
 
@@ -6289,7 +6622,10 @@ impl Runtime {
             return false;
         };
         if !self.tree.is_text_field(field) {
-            let changed = self.tree.dispatch_value_undo_at(field, direction).unwrap_or(false);
+            let changed = self
+                .tree
+                .dispatch_value_undo_at(field, direction)
+                .unwrap_or(false);
             self.frame_requested |= changed;
             return changed;
         }
@@ -6320,7 +6656,8 @@ impl Runtime {
     /// its ordinary back; Flutter falls back to `handlePopRoute`.
     pub fn handle_back_gesture(&mut self, event: BackGestureEvent) -> bool {
         let mounted = self.handle_mounted_predictive_back(event);
-        let followed = incular_widgets::internal::dispatch_non_navigator_back_gesture(&event) || mounted;
+        let followed =
+            incular_widgets::internal::dispatch_non_navigator_back_gesture(&event) || mounted;
         if followed {
             self.frame_requested = true;
         }
@@ -6378,7 +6715,10 @@ impl Runtime {
     /// The active history reports availability on the iOS undo channel.
     /// Other target platforms do not send a status message.
     fn sync_undo_manager_state(&mut self) {
-        let Some(focused) = self.focused.filter(|_| self.text_shortcut_platform == TextShortcutPlatform::Ios) else {
+        let Some(focused) = self
+            .focused
+            .filter(|_| self.text_shortcut_platform == TextShortcutPlatform::Ios)
+        else {
             self.reported_undo_state = None;
             return;
         };
@@ -6389,7 +6729,14 @@ impl Runtime {
             };
             (focused, history.status(), 0)
         } else if let Some((owner, value, revision)) = self.tree.value_undo_status_at(focused) {
-            (owner, UndoHistoryState { can_undo: value.can_undo, can_redo: value.can_redo }, revision)
+            (
+                owner,
+                UndoHistoryState {
+                    can_undo: value.can_undo,
+                    can_redo: value.can_redo,
+                },
+                revision,
+            )
         } else {
             self.reported_undo_state = None;
             return;
@@ -6442,7 +6789,11 @@ impl Runtime {
         {
             return false;
         }
-        self.write_editor_clipboard(field, EditorClipboardOperation::Cut, controller.selected_text());
+        self.write_editor_clipboard(
+            field,
+            EditorClipboardOperation::Cut,
+            controller.selected_text(),
+        );
         controller.replace_selection("");
         true
     }
@@ -6459,7 +6810,9 @@ impl Runtime {
         }
         if let Some(controller) = self.tree.text_controller(field) {
             let previous = self.observed_editor_selection(field);
-            let _notifications = previous.is_some().then(|| controller.batch_user_edit_notifications());
+            let _notifications = previous
+                .is_some()
+                .then(|| controller.batch_user_edit_notifications());
             controller.insert(text);
             self.report_editor_selection_delta(
                 field,
@@ -6532,7 +6885,9 @@ impl Runtime {
             }
         }
         let mut callback_errors = Vec::new();
-        let handled = self.tree.submit_text_field_with_errors(field, |error| callback_errors.push(error));
+        let handled = self
+            .tree
+            .submit_text_field_with_errors(field, |error| callback_errors.push(error));
         for error in callback_errors {
             self.report_editing_callback_error(error);
         }
@@ -6594,9 +6949,10 @@ impl Runtime {
         selection: TextSelection,
         cause: incular_text::SelectionChangedCause,
     ) {
-        self.tree.dispatch_text_selection_changed(field, selection, cause, |error| {
-            self.report_editing_callback_error(error);
-        });
+        self.tree
+            .dispatch_text_selection_changed(field, selection, cause, |error| {
+                self.report_editing_callback_error(error);
+            });
     }
 
     fn report_editing_callback_error(&self, error: incular_widgets::TextEditingCallbackError) {
@@ -6621,9 +6977,10 @@ impl Runtime {
         let Some(connection) = self.text_input_client else {
             return false;
         };
-        self.tree.dispatch_keyboard_content(connection.target, content, |error| {
-            self.report_editing_callback_error(error);
-        })
+        self.tree
+            .dispatch_keyboard_content(connection.target, content, |error| {
+                self.report_editing_callback_error(error);
+            })
     }
 
     pub(crate) fn dispatch_flutter_text_selector(&mut self, selector: &str) {
@@ -7023,14 +7380,20 @@ impl Runtime {
         let text_changed = controller.with_value(|current| {
             current.text != value.text || current.composing != value.composing
         });
-        let echo_insertion = (text_changed && !had_preedit && !scribble_in_progress
+        let echo_insertion = (text_changed
+            && !had_preedit
+            && !scribble_in_progress
             && self.password_echo_allowed()
-            && self.text_input_client.is_some_and(|client| client.target == owner.field)
+            && self
+                .text_input_client
+                .is_some_and(|client| client.target == owner.field)
             && self.text_field_obscured(owner.field))
-            .then(|| controller.with_value(|current| password_echo_insertion(current, &value)))
-            .flatten();
+        .then(|| controller.with_value(|current| password_echo_insertion(current, &value)))
+        .flatten();
         let previous_selection = self.observed_editor_selection(owner.field);
-        let _notifications = previous_selection.is_some().then(|| controller.batch_user_edit_notifications());
+        let _notifications = previous_selection
+            .is_some()
+            .then(|| controller.batch_user_edit_notifications());
         let refresh_caret = if let Some(metadata) = metadata {
             // Flutter compares the UTF-16 origin. Two distinct offsets may
             // project to the same byte, and an affinity change can move that
@@ -7092,9 +7455,17 @@ impl Runtime {
             true
         };
         if text_changed {
-            let echo = echo_insertion.filter(|_| {
-                controller.with_value(|current| current.text == value.text && current.composing.is_none())
-            }).and_then(|at| self.input_now().checked_add(Duration::from_millis(1500)).map(|end| (at, end)));
+            let echo = echo_insertion
+                .filter(|_| {
+                    controller.with_value(|current| {
+                        current.text == value.text && current.composing.is_none()
+                    })
+                })
+                .and_then(|at| {
+                    self.input_now()
+                        .checked_add(Duration::from_millis(1500))
+                        .map(|end| (at, end))
+                });
             if self.briefly_show_password {
                 self.frame_requested |= self.tree.set_text_field_password_echo(owner.field, echo);
             }
@@ -7394,11 +7765,14 @@ impl Runtime {
         let _layout_guard = tracing::info_span!("incular.layout").entered();
         let layout_span = profiling::PhaseSpan::start();
         let focus_attachments_before_layout = self.tree.pending_focus_attachment_revision();
-        let active_password_echo = self.focused.filter(|&editor| {
-            self.tree.text_field_password_deadline(editor).is_some()
-        });
+        let active_password_echo = self
+            .focused
+            .filter(|&editor| self.tree.text_field_password_deadline(editor).is_some());
         if let Some(editor) = active_password_echo
-            && self.tree.text_field_password_deadline(editor).is_some_and(|deadline| deadline <= now)
+            && self
+                .tree
+                .text_field_password_deadline(editor)
+                .is_some_and(|deadline| deadline <= now)
         {
             self.retire_focused_password_echo();
         }
@@ -7410,8 +7784,7 @@ impl Runtime {
         drop(_layout_guard);
         // Use this frame's viewport metrics, including on the first attached
         // frame. Paint-only fade invalidation still precedes painting.
-        let (scrollbar_live, scrollbar_fade_deadline) =
-            self.tree.pump_scrollbar_fade_demand(now);
+        let (scrollbar_live, scrollbar_fade_deadline) = self.tree.pump_scrollbar_fade_demand(now);
         self.scrollbar_fade_deadline = scrollbar_fade_deadline;
         for (action, handler) in self.tree.take_pending_handlers() {
             self.handlers_stale = true;
@@ -7450,7 +7823,8 @@ impl Runtime {
         let replaces_detached_focus = focused_at_start
             .is_some_and(|focused| !self.tree.element_exists(focused))
             && (self.focused.is_none()
-                || self.focused
+                || self
+                    .focused
                     .and_then(|focused| self.tree.focus_node_at(focused))
                     .and_then(|node| node.scope_owner())
                     .is_some_and(|scope| scope.focused_child().is_none()));
@@ -7461,7 +7835,10 @@ impl Runtime {
             self.set_focus_with_external_selection(Some(next), false);
         }
         self.settle_scope_autofocus(false);
-        if let Some(next) = self.tree.finish_named_route_focus(focused_at_start, self.focused) {
+        if let Some(next) = self
+            .tree
+            .finish_named_route_focus(focused_at_start, self.focused)
+        {
             self.set_focus_with_external_selection(Some(next), false);
         }
         self.settle_view_focus_entry();
@@ -7475,8 +7852,8 @@ impl Runtime {
         // Late autofocus or a newly mounted focus scope can retire the echo
         // after ordinary layout. Never paint the preceding field's revealed
         // glyph on the frame where it loses focus.
-        if active_password_echo.is_some_and(|old| self.focused != Some(old)
-            && self.tree.element_exists(old))
+        if active_password_echo
+            .is_some_and(|old| self.focused != Some(old) && self.tree.element_exists(old))
         {
             self.tree.layout(constraints)?;
         }
@@ -7491,11 +7868,11 @@ impl Runtime {
         } else {
             None
         };
-        let editor_toolbar_hidden = self.sync_editable_toolbar_viewport()
-            | editor_toolbar_hidden_before_layout;
+        let editor_toolbar_hidden =
+            self.sync_editable_toolbar_viewport() | editor_toolbar_hidden_before_layout;
         let floating_caret_live = self.sample_floating_caret(now);
-        let selection_handles_live = self.sync_text_selection_handles(now)
-            | self.sync_selectable_region_handles(now);
+        let selection_handles_live =
+            self.sync_text_selection_handles(now) | self.sync_selectable_region_handles(now);
         self.cursor_blink_deadline = self.focused.and_then(|editor| {
             self.tree
                 .sample_focused_cursor(editor, now, self.debug_deterministic_cursor)
@@ -7764,7 +8141,8 @@ impl Runtime {
                 }
                 let id = report.id;
                 let context = record.controller.framework_creation_failure_context();
-                self.platform_view_commands.retain(|command| command.id() != id);
+                self.platform_view_commands
+                    .retain(|command| command.id() != id);
                 if context.is_none() && self.platform_view_creation_error_observers.is_empty() {
                     tracing::error!(?id, error = %report.error, "platform view creation failed");
                 }
@@ -7804,15 +8182,26 @@ impl Runtime {
                     self.request_frame();
                 }
             }
-            PlatformViewHostEvent::FocusFailed { id, operation, error } => {
-                let Some(context) = record.controller.focus_error_context(operation, error.kind())
+            PlatformViewHostEvent::FocusFailed {
+                id,
+                operation,
+                error,
+            } => {
+                let Some(context) = record
+                    .controller
+                    .focus_error_context(operation, error.kind())
                 else {
                     return;
                 };
                 if self.platform_view_focus_error_observers.is_empty() {
                     tracing::error!(?id, ?operation, %error, "{context}");
                 }
-                let report = PlatformViewFocusError { id, operation, context, error };
+                let report = PlatformViewFocusError {
+                    id,
+                    operation,
+                    context,
+                    error,
+                };
                 for observer in &self.platform_view_focus_error_observers {
                     observer(&report);
                 }
@@ -7872,7 +8261,9 @@ impl Runtime {
             record.focus_node = placement.focus_node;
             // Creation includes its first local size and window position
             // when it was deferred, and precedes the first Place.
-            record.controller.record_initial_layout(placement.initial_layout);
+            record
+                .controller
+                .record_initial_layout(placement.initial_layout);
             self.platform_view_commands
                 .extend(record.controller.take_commands());
             let Some(place) = place else {
@@ -7940,7 +8331,6 @@ impl Runtime {
         semantics_dirty
     }
 }
-
 
 impl incular_widgets::SequentialFocusHost for Runtime {
     fn traverse_sequential_focus(&mut self, reverse: bool) -> bool {

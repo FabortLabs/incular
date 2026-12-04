@@ -1223,9 +1223,7 @@ const OVERLAY_RIGHT: incular_core::Color = incular_core::Color::rgba(105, 62, 20
 const OVERLAY_CARET: incular_core::Color = incular_core::Color::rgba(11, 127, 75, 255);
 const OVERLAY_TOOLBAR: incular_core::Color = incular_core::Color::rgba(142, 128, 16, 255);
 
-fn mounted_overlay_controls(
-    selection: TextSelection,
-) -> (Runtime, TextEditingController) {
+fn mounted_overlay_controls(selection: TextSelection) -> (Runtime, TextEditingController) {
     use incular_widgets::{Positioned, SelectionHandleType, Stack};
     let controller = TextEditingController::with_text("01234567abcdefghijklmno more text");
     controller.set_selection(selection);
@@ -1314,7 +1312,10 @@ fn mounting_a_collapsed_selection_paints_exactly_one_handle() {
     assert_eq!(drawn_overlay(&mut runtime), [0, 0, 0, 0]);
     let field = runtime.focused_element().unwrap();
     let state = runtime.tree().text_field_selection_handles(field).unwrap();
-    let geometry = runtime.tree().text_field_selection_handle_geometry(field).unwrap();
+    let geometry = runtime
+        .tree()
+        .text_field_selection_handle_geometry(field)
+        .unwrap();
     state.show(geometry);
     assert_eq!(drawn_overlay(&mut runtime), [0, 0, 1, 0]);
     let handles = shown_handles(&runtime).expect("painted collapsed selection");
