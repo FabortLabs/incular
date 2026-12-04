@@ -512,3 +512,53 @@ fn exact_half_scale_truncates_premultiplied_box_averages() {
         }
     }
 }
+
+#[test]
+fn half_scale_interior_blue_edge_with_an_offscreen_sibling() {
+    use incular_widgets::{Clip, Positioned, Stack};
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for subtree fringe readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    for marker in [false, true] {
+        let blue = Widget::box_(Size::new(16., 16.), Color::rgba(0, 0, 255, 255));
+        let mut children = vec![
+            Positioned::new(blue)
+                .left(8.)
+                .top(16.)
+                .width(16.)
+                .height(16.),
+        ];
+        if marker {
+            let red = Widget::box_(Size::new(2., 1.), Color::rgba(255, 0, 0, 255));
+            children.push(Positioned::new(red).left(0.).top(-1.).width(2.).height(1.));
+        }
+        let filtered = ImageFiltered::new(
+            ImageFilter::matrix(Affine::scale(0.5)),
+            Stack::new(children).clip_behavior(Clip::None),
+        )
+        .unwrap();
+        let root = Align::new(
+            Alignment::TOP_LEFT,
+            SizedBox::from_dimensions(Some(40.), Some(40.), Some(filtered)),
+        );
+        let frame = capture_page(&mut renderer, root.into());
+        let samples = [14, 15, 16, 17].map(|y| {
+            let at = 4 * (y * 800 + 8);
+            <[u8; 4]>::try_from(&frame.rgba8[at..at + 4]).unwrap()
+        });
+        assert_eq!(
+            samples,
+            [[0, 0, 255, 255], [0, 0, 255, 255], [0; 4], [0; 4]],
+            "upper marker {marker}"
+        );
+    }
+}

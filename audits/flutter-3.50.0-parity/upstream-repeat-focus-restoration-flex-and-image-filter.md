@@ -428,3 +428,28 @@ matrix registrations remain partial.
 The clipping unit case retains all eight vertices of a centered
 diamond. Shader assembly, convex clip readbacks, all 14 effect
 samples, and the strict 480,000-pixel logo golden passed unchanged.
+
+### Separating the two remaining bottom fringes
+
+The two unchanged originals were replayed alongside a new mounted
+control: a half-scale blue rectangle with and without a red sibling
+above the viewport. The pinned Flutter case and required Vulkan
+readback both give alpha [255, 255, 0, 0] across the two solid and
+two transparent rows below the blue rectangle. A sibling at a negative
+origin alone does not reproduce the original's blue fringe.
+
+In the original half-scale scene, the unfiltered circle paints through
+row 583 in both renderers, but only Incular paints nine blue pixels
+(x374–382, peak alpha 31) at output row 292. The shared-bitmap scale
+still matches all 480,000 pixels. The original rotation's four extra
+pixels at row 415 are white, not from the circle. Inverse mapping
+puts those samples at source x446–449 near y292, at the right edge
+of the center text. In that region the unfiltered native text has
+alpha 188 on row 291 where the pinned capture is transparent. The
+shared-bitmap rotation has no extra row. These are two distinct
+source-scene findings, not a change to filter sampling or proof
+of the circle fringe's cause.
+
+All seven focused Vulkan checks passed. The full mounted originals
+match 477,860 (half-scale) and 478,259 (rotation) of 480,000 pixels
+exactly and both registrations remain partial.
