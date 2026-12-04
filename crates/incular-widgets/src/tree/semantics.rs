@@ -189,6 +189,8 @@ impl MergedSemanticSummary {
     fn add_choice_state(&mut self, state: &SemanticState) {
         self.checked = merge_checked_state(self.checked, state.checked);
         self.selected = merge_tristate(self.selected, selected_state(state));
+        self.expanded = merge_tristate(self.expanded, state.expanded);
+        self.toggled = merge_tristate(self.toggled, state.toggled);
     }
 
     fn add_label(
@@ -1729,9 +1731,9 @@ impl WidgetTree {
             && !entry.widget.semantic_properties().merge_inline_paragraph
             && !absorbs_descendant_semantics(entry)
             && (if let Some(retained) = retained_id.filter(|_| !scope.content) {
-                self.semantics.node(retained).is_some_and(|node| {
-                    node.state.checked.is_some() || selected_state(&node.state).is_some()
-                })
+                self.semantics
+                    .node(retained)
+                    .is_some_and(|node| choice_state_mask(&node.state) != 0)
             } else {
                 self.has_compatible_choices(element, entry)
             })
@@ -3472,6 +3474,8 @@ impl WidgetTree {
                         checked: state.checked,
                         selected: state.selected,
                         has_selected_state: state.has_selected_state,
+                        expanded: state.expanded,
+                        toggled: state.toggled,
                         ..SemanticState::default()
                     };
             }
@@ -3679,8 +3683,7 @@ impl WidgetTree {
             return true;
         }
         if let Some(explicit) = &entry.widget.semantic_properties().explicit {
-            let mask = u8::from(explicit.state.checked.is_some())
-                | (u8::from(selected_state(&explicit.state).is_some()) << 1);
+            let mask = choice_state_mask(&explicit.state);
             if *occupied & mask != 0 {
                 // Flutter treats two declarations of the same choice
                 // state as a conflict even when both values are equal.
@@ -4072,8 +4075,6 @@ impl WidgetTree {
                 }
             }
             merged.add_choice_state(&explicit.state);
-            merged.expanded = merge_tristate(merged.expanded, explicit.state.expanded);
-            merged.toggled = merge_tristate(merged.toggled, explicit.state.toggled);
             if explicit
                 .state
                 .declared_input_focusable()
@@ -5264,6 +5265,13 @@ impl WidgetTree {
 
 fn selected_state(state: &SemanticState) -> Option<bool> {
     (state.has_selected_state || state.selected).then_some(state.selected)
+}
+
+fn choice_state_mask(state: &SemanticState) -> u8 {
+    u8::from(state.checked.is_some())
+        | (u8::from(selected_state(state).is_some()) << 1)
+        | (u8::from(state.expanded.is_some()) << 2)
+        | (u8::from(state.toggled.is_some()) << 3)
 }
 
 fn merge_checked_state(

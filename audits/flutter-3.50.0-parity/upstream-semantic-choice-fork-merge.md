@@ -31,3 +31,20 @@ independently of traversal order.
   label on the same published ID, without a duplicate update.
 
 All seven focused native cases and 36 adjacent semantic checks passed.
+
+## Expanded and toggled fragments
+
+A pinned Flutter probe merges a collapsed fragment and a toggled-on
+fragment into one boundary with the two labels and both declared
+states. Duplicate expansion declarations or duplicate toggle
+declarations instead remain separate children. Explicit false is a
+declaration, not the absence of the flag.
+
+The native baseline left compatible fragments separate. Incular now
+checks both flags in the existing conflict scan and retains them on
+the merged node, including after a geometry-only resize. A retained
+boundary forks when a second child declares the same flag, then
+merges again without replacing itself once the states are compatible.
+Forced merging still uses its previous true-over-false ordering.
+Three authored pinned cases and 37 focused native semantics tests
+passed. This comparison adds no original registrations.
