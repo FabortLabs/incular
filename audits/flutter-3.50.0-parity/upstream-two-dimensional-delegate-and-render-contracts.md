@@ -202,3 +202,13 @@ keeps all originally visible cells and both mounted position attachments.
 These 60 focused native checks and the two pinned authored variants do not add
 original Flutter registration credit. They verify the zero-offset case, not
 Flutter's separate range maintenance at an already nonzero offset.
+
+The mounted viewport variant begins at (160, 120), with both positions
+in range. Collapsing both extents clamps both offsets to zero; regrowing
+the extents does not restore the old offsets or reactivate the held
+touch. The same mounted cell moves from (40, 80) to (200, 200), keeping
+its identity and the same two scroll position attachments. A fresh
+contact again reaches (32, 0) or (32, 8), respectively. The comparison
+uses real mounted grids rather than a bare scrollable with synthetic
+dimensions. No original registration is credited for this variant.
+All five pinned viewport probes and eleven focused runtime checks passed.

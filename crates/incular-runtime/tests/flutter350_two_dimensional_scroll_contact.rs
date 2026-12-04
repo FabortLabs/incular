@@ -656,72 +656,99 @@ fn a_contact_cannot_restart_after_both_grid_ranges_disappear() {
     use incular_core::DragStartBehavior;
     use incular_widgets::{ScrollController, ScrollPhysics};
 
-    for mode in [DiagonalDragBehavior::None, DiagonalDragBehavior::Free] {
-        let x = ScrollController::new();
-        let y = ScrollController::new();
-        let build = |large| {
-            let (rows, columns) = if large { (6, 7) } else { (3, 4) };
-            let mut view = TwoDimensionalScrollView::with_controllers(
-                TwoDimensionalChildDelegate::new(rows, columns, |_| {
-                    Some(SizedBox::square(CELL).into())
-                }),
-                x.clone(),
-                y.clone(),
-                CELL,
-                CELL,
-            )
-            .drag_start_behavior(DragStartBehavior::Down);
-            view.scrollable_mut().set_diagonal_drag_behavior(mode);
-            view.scrollable_mut()
-                .set_axis_physics(Axis::Horizontal, Some(ScrollPhysics::CLAMPING));
-            view.scrollable_mut()
-                .set_axis_physics(Axis::Vertical, Some(ScrollPhysics::CLAMPING));
-            Widget::from(Directionality::new(TextDirection::Ltr, view))
-        };
-        let mut contact = Contact {
-            runtime: Runtime::new(build(true)).unwrap(),
-            start: Instant::now(),
-            last_time: 0,
-            pointer: 1,
-        };
-        contact.frame(0);
-        let root = contact.runtime.tree().root().unwrap();
-        let positions = (x.attachment_id(), y.attachment_id());
-        assert!(positions.0.is_some() && positions.1.is_some());
-        let point = Offset::new(240., 200.);
-        let end = Offset::new(208., 192.);
-        let offsets = || (x.offset(), y.offset());
-        contact.touch(PointerPhase::Down, point, 1);
-        for (large, expected) in [(false, 0.), (true, 600.)] {
-            contact.runtime.schedule_update(root, build(large)).unwrap();
-            contact.frame(16);
-            assert_eq!((x.max_offset(), y.max_offset()), (expected, expected));
-            assert_eq!(offsets(), (0., 0.));
-            assert_eq!((x.attachment_id(), y.attachment_id()), positions);
+    for (start_x, start_y) in [(0., 0.), (160., 120.)] {
+        for mode in [DiagonalDragBehavior::None, DiagonalDragBehavior::Free] {
+            let x = ScrollController::new();
+            let y = ScrollController::new();
+            let build = |large| {
+                let (rows, columns) = if large { (6, 7) } else { (3, 4) };
+                let mut view = TwoDimensionalScrollView::with_controllers(
+                    TwoDimensionalChildDelegate::new(rows, columns, |vicinity| {
+                        let cell = Widget::from(SizedBox::square(CELL));
+                        Some(if vicinity == ChildVicinity::new(1, 1) {
+                            cell.with_key("grid-cell-survives-two-axis-resize")
+                        } else {
+                            cell
+                        })
+                    }),
+                    x.clone(),
+                    y.clone(),
+                    CELL,
+                    CELL,
+                )
+                .drag_start_behavior(DragStartBehavior::Down);
+                view.scrollable_mut().set_diagonal_drag_behavior(mode);
+                view.scrollable_mut()
+                    .set_axis_physics(Axis::Horizontal, Some(ScrollPhysics::CLAMPING));
+                view.scrollable_mut()
+                    .set_axis_physics(Axis::Vertical, Some(ScrollPhysics::CLAMPING));
+                Widget::from(Directionality::new(TextDirection::Ltr, view))
+            };
+            let mut contact = Contact {
+                runtime: Runtime::new(build(true)).unwrap(),
+                start: Instant::now(),
+                last_time: 0,
+                pointer: 1,
+            };
+            contact.frame(0);
+            let root = contact.runtime.tree().root().unwrap();
+            let positions = (x.attachment_id(), y.attachment_id());
+            assert!(positions.0.is_some() && positions.1.is_some());
+            let point = Offset::new(240., 200.);
+            let end = Offset::new(208., 192.);
+            let offsets = || (x.offset(), y.offset());
+            if (start_x, start_y) != (0., 0.) {
+                x.jump_to(start_x);
+                y.jump_to(start_y);
+                contact.frame(16);
+            }
+            assert_eq!(offsets(), (start_x, start_y));
+            let cell_key = "grid-cell-survives-two-axis-resize".into();
+            let cell = contact.runtime.tree().element_with_key(&cell_key).unwrap();
+            assert_eq!(
+                contact.runtime.tree().element_bounds(cell).unwrap().origin,
+                Offset::new(200. - start_x, 200. - start_y),
+            );
+            contact.touch(PointerPhase::Down, point, 1);
+            for (large, expected) in [(false, 0.), (true, 600.)] {
+                contact.runtime.schedule_update(root, build(large)).unwrap();
+                contact.frame(16);
+                assert_eq!((x.max_offset(), y.max_offset()), (expected, expected));
+                assert_eq!(offsets(), (0., 0.));
+                assert_eq!((x.attachment_id(), y.attachment_id()), positions);
+                assert_eq!(
+                    contact.runtime.tree().element_with_key(&cell_key),
+                    Some(cell)
+                );
+                assert_eq!(
+                    contact.runtime.tree().element_bounds(cell).unwrap().origin,
+                    Offset::new(200., 200.),
+                );
+            }
+            contact.touch(PointerPhase::Move, end, 20);
+            contact.frame(1);
+            assert_eq!(
+                offsets(),
+                (0., 0.),
+                "{mode:?}: the old contact must not restart"
+            );
+            contact.touch(PointerPhase::Up, end, 200);
+            contact.pointer += 1;
+            contact.touch(PointerPhase::Down, point, 1);
+            contact.touch(PointerPhase::Move, end, 20);
+            contact.frame(1);
+            let expected = if mode == DiagonalDragBehavior::None {
+                (32., 0.)
+            } else {
+                (32., 8.)
+            };
+            assert_eq!(
+                offsets(),
+                expected,
+                "{mode:?}: a fresh contact still scrolls"
+            );
+            contact.touch(PointerPhase::Up, end, 200);
         }
-        contact.touch(PointerPhase::Move, end, 20);
-        contact.frame(1);
-        assert_eq!(
-            offsets(),
-            (0., 0.),
-            "{mode:?}: the old contact must not restart"
-        );
-        contact.touch(PointerPhase::Up, end, 200);
-        contact.pointer += 1;
-        contact.touch(PointerPhase::Down, point, 1);
-        contact.touch(PointerPhase::Move, end, 20);
-        contact.frame(1);
-        let expected = if mode == DiagonalDragBehavior::None {
-            (32., 0.)
-        } else {
-            (32., 8.)
-        };
-        assert_eq!(
-            offsets(),
-            expected,
-            "{mode:?}: a fresh contact still scrolls"
-        );
-        contact.touch(PointerPhase::Up, end, 200);
     }
 }
 

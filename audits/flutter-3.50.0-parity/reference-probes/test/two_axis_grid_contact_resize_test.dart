@@ -94,6 +94,88 @@ void main() {
         await tester.pumpAndSettle();
       },
     );
+    testWidgets(
+      'A held ${mode.name} grid contact loses both extents from nonzero offsets',
+      (tester) async {
+        final horizontal = ScrollController();
+        final vertical = ScrollController();
+        addTearDown(horizontal.dispose);
+        addTearDown(vertical.dispose);
+        Future<void> build(bool large) => tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: TwoDimensionalScrollable(
+              diagonalDragBehavior: mode,
+              dragStartBehavior: DragStartBehavior.down,
+              horizontalDetails: ScrollableDetails.horizontal(
+                controller: horizontal,
+                physics: const ClampingScrollPhysics(),
+              ),
+              verticalDetails: ScrollableDetails.vertical(
+                controller: vertical,
+                physics: const ClampingScrollPhysics(),
+              ),
+              viewportBuilder: (_, v, h) => _Viewport(
+                verticalOffset: v,
+                horizontalOffset: h,
+                delegate: TwoDimensionalChildBuilderDelegate(
+                  maxXIndex: (large ? 7 : 4) - 1,
+                  maxYIndex: (large ? 6 : 3) - 1,
+                  builder: (_, cell) => ColoredBox(
+                    key: ValueKey(cell),
+                    color: const Color(0xff91bfff),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        (double, double) offsets() => (horizontal.offset, vertical.offset);
+        await build(true);
+        horizontal.jumpTo(160);
+        vertical.jumpTo(120);
+        await tester.pump();
+        final cell = find.byKey(
+          const ValueKey(ChildVicinity(xIndex: 1, yIndex: 1)),
+        );
+        final element = tester.element(cell);
+        final horizontalPosition = horizontal.position;
+        final verticalPosition = vertical.position;
+        expect(tester.getTopLeft(cell), const Offset(40, 80));
+        final hold = await tester.startGesture(const Offset(240, 200));
+        expect(offsets(), (160.0, 120.0));
+        for (final large in [false, true]) {
+          await build(large);
+          expect(offsets(), (0.0, 0.0));
+          expect(horizontal.position, same(horizontalPosition));
+          expect(vertical.position, same(verticalPosition));
+          expect(horizontalPosition.maxScrollExtent, large ? 600.0 : 0.0);
+          expect(verticalPosition.maxScrollExtent, large ? 600.0 : 0.0);
+          expect(tester.element(cell), same(element));
+          expect(tester.getTopLeft(cell), const Offset(200, 200));
+        }
+        await hold.moveBy(
+          const Offset(-32, -8),
+          timeStamp: const Duration(milliseconds: 70),
+        );
+        await tester.pump();
+        expect(offsets(), (0.0, 0.0));
+        await hold.up(timeStamp: const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+        final fresh = await tester.startGesture(const Offset(240, 200));
+        await fresh.moveBy(
+          const Offset(-32, -8),
+          timeStamp: const Duration(milliseconds: 20),
+        );
+        await tester.pump();
+        expect(
+          offsets(),
+          mode == DiagonalDragBehavior.none ? (32.0, 0.0) : (32.0, 8.0),
+        );
+        await fresh.up(timeStamp: const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+      },
+    );
   }
   testWidgets('Rearming a free pan does not cancel the pressed cell', (
     tester,
