@@ -862,6 +862,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Embedded browser views now follow the rectangular window set by a
+  parent custom `ClipRect` without changing the view’s layout size.
+
 - Android ignores delayed keyboard edits and actions from a replaced text
   connection instead of applying them to the next field.
 - Browser editors reject deferred typing and composition from a retired

@@ -253,6 +253,28 @@ def check(browser, url):
         assert frame.evaluate(browser, session, "window.fixture.creation_callbacks()") == 11
         frame.evaluate(browser, session, "window.fixture.set_html_view_mode(10)")
         frame.wait_for(browser, session, f"!{GET} && !window.zeroNode.isConnected")
+        blue, green = [15, 60, 220], [0, 255, 0]
+        for mode, clip_rect, expected, hit in [
+            (20, [320, 250, 100, 100], [blue, green], [True, False]),
+            (21, [360, 250, 100, 100], [green, blue], [False, True]),
+            (22, [300, 240, 200, 120], [blue, blue], [True, True]),
+            (20, [320, 250, 100, 100], [blue, green], [True, False]),
+        ]:
+            frame.evaluate(browser, session, f"window.fixture.set_html_view_mode({mode})")
+            frame.wait_for(
+                browser, session,
+                f"!!{GET} && (() => {{ const r = {GET}.parentElement.parentElement.getBoundingClientRect(); "
+                f"return JSON.stringify([r.x,r.y,r.width,r.height]) === '{str(clip_rect).replace(' ', '')}'; }})()",
+            )
+            frame.evaluate(browser, session, f"window.clippedView ??= {GET}")
+            assert frame.evaluate(browser, session, f"{GET} === window.clippedView")
+            assert frame.evaluate(browser, session, "window.fixture.creation_callbacks()") == 12
+            assert frame.evaluate(
+                browser, session,
+                "[340,440].map(x => document.elementFromPoint(x,300) === window.clippedView)",
+            ) == hit
+            assert [frame.presented_pixel(browser, session, x, 300) for x in (340, 440)] == expected
+        print("The same HTML view followed moved and disabled clips; browser pixels and hits agreed.")
         assert frame.evaluate(browser, session, "window.__smoke.errors") == []
         print("Built-in tags and registered factories passed creation, resize, replacement, parameters, and disposal.")
     finally:

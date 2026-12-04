@@ -3363,6 +3363,31 @@ impl WidgetTree {
                 .transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size)),
         )
     }
+    fn host_rect_paint_clip(&self, id: RenderObjectId) -> Option<Rect> {
+        let render = self.renders.get(id.0)?;
+        // Default ClipRect already agrees with the ancestor layout bounds.
+        // Only a custom rectangular clip adds a tighter paint boundary.
+        let RenderKind::ClipRect {
+            clip_behavior,
+            clipper: Some(_),
+        } = render.object.kind()
+        else {
+            return None;
+        };
+        if *clip_behavior == Clip::None {
+            return None;
+        }
+        // Placement is synchronized after painting. Use the committed clip
+        // rather than invoking the application clipper a second time.
+        let (incular_rendering::LayerKind::ClipRect { rect, .. }, _) =
+            self.compositor.layer(render.object.layers.clip()?)?
+        else {
+            return None;
+        };
+        self.render_world_transform(id)
+            .try_transform_rect_bbox(*rect)
+    }
+
     /// Where every mounted [`PlatformViewSurface`](crate::PlatformViewSurface)
     /// with nonempty layout is, in element order, plus explicitly requested
     /// layoutless creations. The visible bounds clip a placed view to its
@@ -3405,19 +3430,23 @@ impl WidgetTree {
             let mut visible = laid_out.then_some(bounds);
             let mut ancestor = element.parent;
             while let (Some(parent), Some(rect)) = (ancestor, visible) {
-                if !self.frozen_snapshots.is_empty()
-                    && self.render_id(parent).is_some_and(|render| self.frozen_snapshots.contains_key(&render))
-                {
+                let Some(parent_element) = self.elements.get(parent.0) else {
+                    break;
+                };
+                let render = parent_element.render;
+                if self.frozen_snapshots.contains_key(&render) {
                     visible = None;
                     break;
                 }
                 if let Some(parent_bounds) = self.element_bounds(parent) {
                     visible = rect.intersection(parent_bounds);
                 }
-                ancestor = self
-                    .elements
-                    .get(parent.0)
-                    .and_then(|element| element.parent);
+                if let Some(remaining) = visible
+                    && let Some(paint_clip) = self.host_rect_paint_clip(render)
+                {
+                    visible = remaining.intersection(paint_clip);
+                }
+                ancestor = parent_element.parent;
             }
             let mut placement = crate::PlatformViewPlacement {
                 controller: marker.controller.clone(),
