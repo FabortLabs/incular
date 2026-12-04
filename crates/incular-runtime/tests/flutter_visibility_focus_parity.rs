@@ -241,3 +241,157 @@ fn retained_hidden_editors_keep_the_text_client_only_with_focus() {
         assert_eq!(text.text(), "edited");
     }
 }
+
+#[test]
+fn switching_indexed_editor_tabs_closes_the_client_without_moving_focus_or_text() {
+    use incular_core::Color;
+    use incular_platform::{PlatformEvent, TextInputCommand, TextInputState};
+    use incular_rendering::PaintCommand;
+    use incular_widgets::internal::TextSelection;
+    use incular_widgets::{EditableText, IndexedStack, internal::TextEditingController};
+
+    let focus = [FocusNode::new(), FocusNode::new()];
+    let text = [
+        TextEditingController::with_text("first"),
+        TextEditingController::with_text("second"),
+    ];
+    text[0].set_selection(TextSelection::collapsed(5));
+    text[1].set_selection(TextSelection::collapsed(6));
+    let keys = [Key::from(1_u64), Key::from(2_u64)];
+    let cursors = [Color::rgba(219, 41, 13, 255), Color::rgba(34, 54, 213, 255)];
+    let scene = |index: Option<usize>| {
+        let editors = (0..2).map(|i| {
+            Widget::from(
+                EditableText::new(text[i].clone())
+                    .focus_node(focus[i].clone())
+                    .cursor_color(cursors[i])
+                    .select_all_on_focus(false)
+                    .cursor_radius(0.)
+                    .show_cursor(true)
+                    .text_direction(TextDirection::Ltr)
+                    .size(Size::new(160., 30.)),
+            )
+            .with_key(keys[i].clone())
+        });
+        Widget::from(Center::new(IndexedStack::new(editors).index(index)))
+    };
+    let bounds = Constraints::tight(Size::new(800., 600.));
+    let mut live = Runtime::new(scene(Some(0))).unwrap();
+    live.set_debug_deterministic_cursor(true);
+    live.run_frame(bounds).unwrap();
+    let root = live.tree().root().unwrap();
+    let retained = keys
+        .each_ref()
+        .map(|key| live.tree().element_with_key(key).unwrap());
+    let opened = |runtime: &mut Runtime| {
+        let mut clients = runtime
+            .take_text_input_commands()
+            .into_iter()
+            .filter_map(|command| match command {
+                TextInputCommand::SetClient { configuration, .. } => Some(configuration.client),
+                _ => None,
+            });
+        let id = clients
+            .next()
+            .expect("open a client for the focused editor");
+        assert!(clients.next().is_none());
+        id
+    };
+    let switch = |runtime: &mut Runtime, index| {
+        runtime.schedule_update(root, scene(index)).unwrap();
+        runtime.run_frame(bounds).unwrap();
+        runtime.run_frame(bounds).unwrap();
+    };
+    let closed = |runtime: &mut Runtime, previous: Option<incular_platform::TextInputClientId>| {
+        let commands = runtime.take_text_input_commands();
+        let cleared: Vec<_> = commands
+            .iter()
+            .filter_map(|command| match command {
+                TextInputCommand::Clear { client } => Some(*client),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            cleared,
+            previous.into_iter().collect::<Vec<_>>(),
+            "{commands:?}"
+        );
+        assert!(
+            !commands
+                .iter()
+                .any(|command| matches!(command, TextInputCommand::SetClient { .. }))
+        );
+        assert!(!focus.iter().any(FocusNode::has_primary_focus));
+    };
+
+    focus[0].request_focus();
+    live.run_frame(bounds).unwrap();
+    let first = opened(&mut live);
+    assert!(focus[0].has_primary_focus());
+    switch(&mut live, Some(1));
+    closed(&mut live, Some(first));
+    focus[0].request_focus();
+    live.run_frame(bounds).unwrap();
+    closed(&mut live, None);
+
+    focus[1].request_focus();
+    live.run_frame(bounds).unwrap();
+    let second = opened(&mut live);
+    assert!(focus[1].has_primary_focus());
+    assert_ne!(second, first);
+    let _ = live.handle_platform_event(PlatformEvent::TextEditingStateForClient {
+        client: first,
+        state: TextInputState {
+            text: "late hidden edit".into(),
+            selection_start: 16,
+            selection_end: 16,
+            composing: None,
+        },
+    });
+    assert_eq!(text[0].text(), "first");
+    assert_eq!(text[1].text(), "second");
+    let _ = live.handle_platform_event(PlatformEvent::TextEditingStateForClient {
+        client: second,
+        state: TextInputState {
+            text: "second edited".into(),
+            selection_start: 13,
+            selection_end: 13,
+            composing: None,
+        },
+    });
+    assert_eq!(text[1].text(), "second edited");
+    let _ = live.take_text_input_commands();
+
+    switch(&mut live, None);
+    closed(&mut live, Some(second));
+    switch(&mut live, Some(0));
+    closed(&mut live, None);
+    assert_eq!(
+        keys.each_ref().map(|key| live.tree().element_with_key(key)),
+        retained.map(Some)
+    );
+    focus[0].request_focus();
+    let (first_picture, _) = live.run_frame(bounds).unwrap();
+    let reopened = opened(&mut live);
+    assert!(reopened != first && reopened != second);
+    assert!(focus[0].has_primary_focus());
+    let caret_inks = |picture: &incular_rendering::DisplayList| {
+        cursors.map(|ink| {
+            picture
+                .commands()
+                .iter()
+                .any(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == ink))
+        })
+    };
+    assert_eq!(caret_inks(&first_picture), [true, false]);
+    live.tree().verify_invariants().unwrap();
+
+    switch(&mut live, Some(1));
+    closed(&mut live, Some(reopened));
+    focus[1].request_focus();
+    let (second_picture, _) = live.run_frame(bounds).unwrap();
+    assert_eq!(caret_inks(&second_picture), [false, true]);
+    assert_eq!(text[0].text(), "first");
+    assert_eq!(text[1].text(), "second edited");
+    live.tree().verify_invariants().unwrap();
+}

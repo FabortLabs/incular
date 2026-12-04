@@ -638,11 +638,18 @@ impl WidgetTree {
             // paint the ancestors do not record would never be painted.
             let parent_unmarked = render
                 .parent
-                .and_then(|id| self.renders.get(id.0).map(|parent| (id, parent)))
-                .is_some_and(|(id, parent)| {
+                .and_then(|parent_id| self.renders.get(parent_id.0).map(|parent| (parent_id, parent)))
+                .is_some_and(|(parent_id, parent)| {
                     !parent.subtree_needs_paint
-                        && !self.parks_hidden_child_paint(id, parent.object.kind())
+                        && !self.parks_hidden_child_paint(parent_id, parent.object.kind())
                         && !parent.sliver_scope_hides_paint()
+                        && {
+                            let visited = super::painting::visible_paint_children(parent);
+                            // A hidden IndexedStack child can keep a dirty picture
+                            // without its parent staying dirty; it isn't traversed
+                            // until selected. Avoid a scan for ordinary parents.
+                            visited.len() == parent.children.len() || visited.contains(&id)
+                        }
                 });
             // Parked and cache-only sliver children deliberately keep
             // their pending paint outside the parent's paint traversal.

@@ -155,7 +155,7 @@ pub(super) fn children_hidden_by_empty_extent(node: &RenderNode) -> bool {
 
 /// The paintable subset. Hidden viewport, IndexedStack and paragraph
 /// children keep retained state and pending paint until reattached.
-fn visible_paint_children(node: &RenderNode) -> &[RenderObjectId] {
+pub(super) fn visible_paint_children(node: &RenderNode) -> &[RenderObjectId] {
     if children_hidden_by_empty_extent(node) {
         &[]
     } else if let Some(order) = node.ordered_paint_children().or_else(|| node.inline_visible_children()) {
