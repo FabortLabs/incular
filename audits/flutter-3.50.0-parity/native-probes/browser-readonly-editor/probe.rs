@@ -10,7 +10,9 @@ use incular_core::{InputEvent, Offset, PointerPhase, Size};
 use incular_runtime::{Runtime, Signal};
 use incular_semantics::{SemanticAction, SemanticActionKind};
 use incular_text::{TextEditingController, TextSelection};
-use incular_widgets::{Builder, ContextMenuButtonType, EditableText, FocusNode, SizedBox, Widget};
+use incular_widgets::{
+    Builder, Column, ContextMenuButtonType, EditableText, FocusNode, SizedBox, Widget,
+};
 use wasm_bindgen::prelude::*;
 use winit::window::WindowId;
 
@@ -53,6 +55,8 @@ struct Fixture {
     canvas: web_sys::HtmlCanvasElement,
     text: TextEditingController,
     focus: FocusNode,
+    other_text: TextEditingController,
+    other_focus: FocusNode,
     read_only: Signal<bool>,
     obscure: Signal<bool>,
     menu_has_paste: Rc<Cell<bool>>,
@@ -66,6 +70,8 @@ thread_local! {
 pub fn mount() -> Result<(), JsValue> {
     let text = TextEditingController::with_text("Lorem ipsum dolor sit amet");
     let focus = FocusNode::new();
+    let other_text = TextEditingController::with_text("Second");
+    let other_focus = FocusNode::new();
     let read_only = Signal::new(true);
     let obscure = Signal::new(false);
     let menu_has_paste = Rc::new(Cell::new(false));
@@ -97,8 +103,13 @@ pub fn mount() -> Result<(), JsValue> {
             )
         }
     });
+    let second = EditableText::new(other_text.clone())
+        .focus_node(other_focus.clone())
+        .text_direction(TextDirection::Ltr)
+        .size(Size::new(320., 40.));
+    let scene = Column::new([Widget::from(root), Widget::from(second)]);
     let mut runtime =
-        Runtime::new(root.into()).map_err(|error| JsValue::from_str(&error.to_string()))?;
+        Runtime::new(scene.into()).map_err(|error| JsValue::from_str(&error.to_string()))?;
     runtime.set_clipboard(Box::new(clipboard::PageClipboard));
     let canvas = web_sys::window()
         .unwrap()
@@ -112,6 +123,8 @@ pub fn mount() -> Result<(), JsValue> {
         canvas,
         text,
         focus,
+        other_text,
+        other_focus,
         read_only,
         obscure,
         menu_has_paste,
@@ -124,7 +137,7 @@ pub fn pump() -> Result<(), JsValue> {
     FIXTURE.with_borrow_mut(|fixture| {
         let fixture = fixture.as_mut().unwrap();
         for (_, event) in text_input::take_events() {
-            let _ = fixture.runtime.handle_input(event);
+            let _ = fixture.runtime.handle_platform_event(event);
         }
         fixture
             .runtime
@@ -226,5 +239,31 @@ pub fn semantic_paste() -> bool {
             .focused_element()
             .and_then(|field| runtime.tree().semantic_node_for_element(field))
             .is_some_and(|node| runtime.dispatch_semantic_action(node, SemanticAction::Paste))
+    })
+}
+
+#[wasm_bindgen]
+pub fn focus_other_before_draining() -> Result<(), JsValue> {
+    FIXTURE.with_borrow_mut(|fixture| {
+        let fixture = fixture.as_mut().unwrap();
+        fixture.other_focus.request_focus();
+        fixture
+            .runtime
+            .run_frame(Constraints::tight(Size::new(320., 200.)))
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        assert!(fixture.other_focus.has_primary_focus());
+        Ok(())
+    })
+}
+
+#[wasm_bindgen]
+pub fn other_snapshot() -> String {
+    FIXTURE.with_borrow(|fixture| {
+        let fixture = fixture.as_ref().unwrap();
+        format!(
+            "{}|{}",
+            fixture.other_text.text(),
+            fixture.other_focus.has_primary_focus()
+        )
     })
 }

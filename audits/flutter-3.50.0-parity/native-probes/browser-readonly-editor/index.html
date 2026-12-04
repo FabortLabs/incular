@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <canvas id="surface" tabindex="0" style="display:block;width:320px;height:200px"></canvas>
 <script type="module">
-import init, { mount, pump, click, snapshot, select_first_five, set_read_only, obscure_read_only, offers_semantic_paste, show_custom_toolbar, toolbar_has_paste, semantic_paste } from "./browser_readonly_editor.js";
+import init, { mount, pump, click, snapshot, select_first_five, set_read_only, obscure_read_only, offers_semantic_paste, show_custom_toolbar, toolbar_has_paste, semantic_paste, focus_other_before_draining, other_snapshot } from "./browser_readonly_editor.js";
 try {
   // Instrument the permission-triggering browser entry point. The fixed
   // clipboard content belongs to this isolated browser fixture.
@@ -13,7 +13,7 @@ try {
   await init();
   mount();
   document.getElementById("surface").addEventListener("click", click);
-  Object.assign(window, { pump, snapshot, select_first_five, set_read_only, obscure_read_only, offers_semantic_paste, show_custom_toolbar, toolbar_has_paste, semantic_paste });
+  Object.assign(window, { pump, snapshot, select_first_five, set_read_only, obscure_read_only, offers_semantic_paste, show_custom_toolbar, toolbar_has_paste, semantic_paste, focus_other_before_draining, other_snapshot });
 } catch (error) {
   window.fixtureError = String(error.stack ?? error);
 }

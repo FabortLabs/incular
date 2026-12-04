@@ -1840,6 +1840,7 @@ impl Application {
                 | PlatformEvent::TextEditingState(_)
                 | PlatformEvent::TextEditingStateForClient { .. }
                 | PlatformEvent::TextInputActionForClient { .. }
+                | PlatformEvent::TextInputForClient { .. }
                 | PlatformEvent::RequestExistingTextInputState
                 | PlatformEvent::TextInputConnectionClosed(_)
                 | PlatformEvent::PlatformView(_)),

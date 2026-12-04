@@ -163,6 +163,46 @@ try {
   if (await evaluate("window.clipboardReads") !== 1) throw Error("explicit Paste must read exactly once");
   console.log("PASS: browser semantics and toolbar offered Paste without a preflight read; explicit Paste read once.");
 
+  const afterQueuedEdit = await evaluate(`(() => {
+    const retired = document.activeElement;
+    window.retiredTextarea = retired;
+    // The browser accepted an edit while A was still attached. The
+    // runtime processes the focus switch before the host drains it.
+    retired.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "late" }));
+    retired.dispatchEvent(new InputEvent("input", { inputType: "deleteContentBackward" }));
+    window.focus_other_before_draining();
+    window.pump();
+    return window.other_snapshot();
+  })()`);
+  if (afterQueuedEdit !== "Second|true") {
+    throw Error("queued edit consulted the new editor: " + afterQueuedEdit);
+  }
+  const afterRetiredEvent = await evaluate(`(() => {
+    window.retiredTextarea.dispatchEvent(new CompositionEvent("compositionend", { data: "retired" }));
+    window.pump();
+    return window.other_snapshot();
+  })()`);
+  if (afterRetiredEvent !== "Second|true") {
+    throw Error("retired textarea targeted the replacement editor: " + afterRetiredEvent);
+  }
+  await send("Input.insertText", {text: "fresh"}, sessionId);
+  await waitFor(async () => {
+    await observe();
+    return evaluate("window.other_snapshot()");
+  }, state => state.includes("fresh") && state.endsWith("|true"), "replacement editor receives fresh text");
+  await evaluate(`(() => {
+    const current = document.activeElement;
+    current.dispatchEvent(new CompositionEvent("compositionstart"));
+    current.dispatchEvent(new CompositionEvent("compositionupdate", { data: "字" }));
+    current.dispatchEvent(new CompositionEvent("compositionend", { data: "字" }));
+  })()`);
+  await waitFor(async () => {
+    await observe();
+    return evaluate("window.other_snapshot()");
+  }, state => state.includes("fresh") && state.includes("字") && state.endsWith("|true"),
+     "replacement editor receives its own completed composition");
+  console.log("PASS: queued edits and events from a retired textarea stay out of the replacement editor.");
+
 } catch (error) {
   console.error(error.stack);
   console.error(consoleLog.join("\n"));

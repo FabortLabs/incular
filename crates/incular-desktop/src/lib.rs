@@ -1575,13 +1575,19 @@ impl DesktopHost {
     }
 
     fn drain_platform_text_input(&mut self) {
-        for (native_id, event) in self.platform_services.take_text_input_events() {
+        let routed = self.platform_services.take_routed_text_input_events();
+        let legacy = self
+            .platform_services
+            .take_text_input_events()
+            .into_iter()
+            .map(|(window, input)| (window, PlatformEvent::Input(input)));
+        for (native_id, event) in routed.into_iter().chain(legacy) {
             let Some(id) = self.windows.get(&native_id).map(|state| state.surface.id()) else {
                 continue;
             };
             self.route_window_event(
                 native_id,
-                IncularWindowEvent::platform(id, PlatformEvent::Input(event)),
+                IncularWindowEvent::platform(id, event),
             );
             self.request_frame_if_needed(id);
         }

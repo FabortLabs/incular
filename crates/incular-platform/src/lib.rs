@@ -1203,6 +1203,12 @@ pub enum PlatformEvent {
         client: TextInputClientId,
         action: TextInputAction,
     },
+    /// A keyboard or IME event queued by an identified native text client.
+    /// It is ignored if the connection is no longer the active editable one.
+    TextInputForClient {
+        client: TextInputClientId,
+        input: InputEvent,
+    },
     /// The host lost its editing snapshot and requests the active client's
     /// configuration and latest value again, without reopening the keyboard.
     RequestExistingTextInputState,

@@ -246,6 +246,14 @@ pub trait DesktopPlatformServices {
         Vec::new()
     }
 
+    /// Text events which retain their platform connection identity through
+    /// the event-loop queue. Legacy ownerless input uses the method above.
+    fn take_routed_text_input_events(
+        &self,
+    ) -> Vec<(winit::window::WindowId, incular_platform::PlatformEvent)> {
+        Vec::new()
+    }
+
     /// Receives a window's semantics while the services present them
     /// (after [`DesktopSemanticsEvent::Enable`]). Platforms without an
     /// AccessKit adapter, such as a browser page, render these themselves.

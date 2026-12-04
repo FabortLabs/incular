@@ -2942,6 +2942,18 @@ impl Runtime {
                 }
                 None
             }
+            PlatformEvent::TextInputForClient { client, input } => {
+                // Key dispatch may settle pending focus. Settle it before
+                // checking the client so it cannot retarget an old event.
+                self.adopt_external_focus_change();
+                if self.active_flutter_editable_client() == Some(client)
+                    && matches!(&input, InputEvent::Ime(_) | InputEvent::Key(_))
+                {
+                    self.handle_input(input)
+                } else {
+                    None
+                }
+            }
             PlatformEvent::TextInputConnectionClosed(client) => {
                 self.text_input_connection_closed(client);
                 None

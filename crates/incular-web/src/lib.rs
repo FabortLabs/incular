@@ -404,7 +404,9 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         true
     }
 
-    fn take_text_input_events(&self) -> Vec<(winit::window::WindowId, incular_core::InputEvent)> {
+    fn take_routed_text_input_events(
+        &self,
+    ) -> Vec<(winit::window::WindowId, incular_platform::PlatformEvent)> {
         text_input::take_events()
     }
 

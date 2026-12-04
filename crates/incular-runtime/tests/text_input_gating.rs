@@ -460,6 +460,29 @@ fn a_retired_host_client_cannot_edit_or_submit_the_next_editor() {
         state: editing_state("fresh"),
     });
     assert_eq!(first_text.text(), "fresh");
+
+    // An IME or synthesized keyboard event must be checked after settling
+    // pending focus too. The widget focus changes before either event can
+    // be dispatched to the editor.
+    next.request_focus();
+    let _ = runtime.handle_platform_event(PlatformEvent::TextInputForClient {
+        client: reopened,
+        input: InputEvent::Ime(ImeEvent::Commit("late".into())),
+    });
+    let _ = runtime.handle_platform_event(PlatformEvent::TextInputForClient {
+        client: reopened,
+        input: InputEvent::Key(key_down(Code::Backspace)),
+    });
+    assert!(next.has_primary_focus());
+    assert_eq!(first_text.text(), "fresh");
+    assert_eq!(next_text.text(), "new🙂");
+    runtime.run_frame(bounds).unwrap();
+    let latest = attached(&mut runtime);
+    let _ = runtime.handle_platform_event(PlatformEvent::TextInputForClient {
+        client: latest,
+        input: InputEvent::Ime(ImeEvent::Commit("valid".into())),
+    });
+    assert!(next_text.text().contains("valid"));
 }
 
 #[test]
@@ -524,5 +547,16 @@ fn routed_window_edits_keep_the_native_connection_identity() {
         assert_eq!(a.text(), "a");
         assert_eq!(b.text(), expected);
         assert!(b_focus.has_primary_focus());
+    }
+    for (client, value, accepted) in [(retired, "late", false), (current, "fresh", true)] {
+        app.handle_window_event(WindowEvent::platform(
+            window,
+            PlatformEvent::TextInputForClient {
+                client,
+                input: InputEvent::Ime(ImeEvent::Commit(value.into())),
+            },
+        ));
+        assert_eq!(b.text().contains(value), accepted);
+        assert_eq!(a.text(), "a");
     }
 }

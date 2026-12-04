@@ -185,3 +185,27 @@ API 35, the resulting JVM descriptors matched the JNI signatures,
 and the Rust Android crate passed its ARM64 target check with
 NDK r27c. This does not establish physical-device IME scheduling
 or behavior.
+
+
+### Browser queues and DOM attachment replacement
+
+The real Chromium textarea probe queues an edit while editor A owns
+the browser connection, then moves the mounted Wasm runtime's focus
+to B before draining input. Before the fix, B's selected value was
+replaced with `late`. The queue now tags synthesized key and IME
+events with their text client, and the runtime settles pending focus
+before deciding whether that client still owns the editor.
+
+The browser uses a distinct hidden textarea for a new attachment ID
+and removes the retired element's handlers. A delayed composition end
+dispatched to A's old textarea cannot affect B. B still accepts regular
+typing and its own completed composition. Read-only reconfiguration of
+the same client retains its DOM element, focus, and selection policy.
+The browser probe dispatches delayed events to the real DOM adapter; it
+does not claim to reproduce the timing of a particular OS keyboard.
+
+The unchanged authored stale-channel probe also passed on pinned
+Flutter Web, and 23 focused Rust input and read-only cases passed.
+The native window-route test checks both a retired and a current
+queued IME event. These are authored results, separate from the
+upstream registration count.
