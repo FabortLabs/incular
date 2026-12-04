@@ -96,12 +96,17 @@ void main() {
       },
     );
   }
-  for (final (mode, active) in [
-    for (final mode in modes)
-      for (final active in [false, true]) (mode, active),
+  for (final (mode, active, tappable, stationary) in [
+    for (final mode in modes) ...[
+      (mode, false, false, false),
+      (mode, true, true, false),
+      (mode, false, true, false),
+      (mode, false, true, true),
+    ],
   ]) {
     testWidgets(
-      'A ${active ? 'dragging' : 'pending'} ${mode.name} grid contact loses both extents from nonzero offsets',
+      'A ${active ? 'dragging' : 'pending'} ${mode.name} grid contact loses both extents from nonzero offsets'
+      '${tappable ? ' over a tappable cell' : ''}${stationary ? ' without movement' : ''}',
       (tester) async {
         var taps = 0;
         final horizontal = ScrollController();
@@ -130,7 +135,7 @@ void main() {
                   maxYIndex: (large ? 6 : 3) - 1,
                   builder: (_, cell) {
                     const body = ColoredBox(color: Color(0xff91bfff));
-                    return active
+                    return tappable
                         ? GestureDetector(
                             key: ValueKey(cell),
                             behavior: HitTestBehavior.opaque,
@@ -179,21 +184,31 @@ void main() {
           expect(tester.element(cell), same(element));
           expect(tester.getTopLeft(cell), const Offset(200, 200));
         }
+        if (stationary) {
+          await hold.up(timeStamp: const Duration(milliseconds: 200));
+          await tester.pumpAndSettle();
+          expect(offsets(), (0.0, 0.0));
+          expect(taps, 1);
+          return;
+        }
+        final resumes =
+            !active && tappable && mode == DiagonalDragBehavior.free;
         await hold.moveBy(
           const Offset(-32, -8),
           timeStamp: const Duration(milliseconds: 70),
         );
         await tester.pump();
-        expect(offsets(), (0.0, 0.0));
+        expect(offsets(), resumes ? (32.0, 8.0) : (0.0, 0.0));
         await hold.moveBy(
           const Offset(-38, -12),
           timeStamp: const Duration(milliseconds: 80),
         );
         await tester.pump();
-        expect(offsets(), (0.0, 0.0));
-        await hold.up(timeStamp: const Duration(milliseconds: 84));
+        final settled = resumes ? (70.0, 20.0) : (0.0, 0.0);
+        expect(offsets(), settled);
+        await hold.up(timeStamp: Duration(milliseconds: resumes ? 400 : 84));
         await tester.pumpAndSettle();
-        expect(offsets(), (0.0, 0.0));
+        expect(offsets(), settled);
         expect(taps, 0);
         final fresh = await tester.startGesture(const Offset(240, 200));
         await fresh.moveBy(
@@ -201,14 +216,14 @@ void main() {
           timeStamp: const Duration(milliseconds: 20),
         );
         await tester.pump();
-        expect(
-          offsets(),
-          mode == DiagonalDragBehavior.none ? (32.0, 0.0) : (32.0, 8.0),
-        );
+        expect(offsets(), (
+          settled.$1 + 32,
+          settled.$2 + (mode == DiagonalDragBehavior.none ? 0 : 8),
+        ));
         await fresh.up(timeStamp: const Duration(milliseconds: 200));
         await tester.pumpAndSettle();
         expect(taps, 0);
-        if (active) {
+        if (tappable) {
           await tester.tapAt(const Offset(240, 220));
           expect(taps, 1);
         }

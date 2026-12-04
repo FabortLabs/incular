@@ -196,8 +196,8 @@ and (32, 8) in free mode.
 The native locked baseline incorrectly let the old touch move to (32, 0).
 The viewport now checks touch eligibility after both positions publish their
 extents. A locked route is retired if its owning position no longer accepts
-drags. A shared pan is retired only when neither of its two positions accepts
-it; losing only one range does not disable the other axis. The native fixture
+drags. An already accepted shared pan cannot continue when neither position
+accepts it; losing only one range does not disable the other axis. The native fixture
 keeps all originally visible cells and both mounted position attachments.
 These 60 focused native checks and the two pinned authored variants do not add
 original Flutter registration credit. They verify the zero-offset case, not
@@ -221,3 +221,21 @@ Two fast moves from the retired touch do not restart scrolling, and
 release produces neither a fling nor a tap. The next drag and tap
 both work. These are authored controls, not upstream registration
 credit.
+
+### A pending pan competing with a child tap
+
+The outcome differs when a tappable cell competes with the shared pan
+at pointer down. The old touch has not yet won. After both axis ranges
+collapse and return, the same touch still moves to (32, 8), then
+(70, 20) in free mode. Incular previously stayed at (0, 0). A stationary
+release over the same retained cell still taps exactly once. In locked
+mode the old movement remains inactive because Flutter removes those
+axis recognizers at zero extent; a stationary release still taps.
+
+Pinned Flutter's `Scrollable._handleDragCancel` cancels the hold or drag,
+but `RawGestureDetectorState._syncAll` reuses a recognizer when its type is
+unchanged. Incular now preserves unresolved shared-pan contenders when
+range changes rearm that same gesture type, while ending an accepted
+hold or drag. Explicit policy and gesture-type changes still retire
+incompatible routes. These mounted checks do not add upstream
+registration credit.

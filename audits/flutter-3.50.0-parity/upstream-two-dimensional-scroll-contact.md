@@ -207,17 +207,20 @@ does not jump back to 140 when it returns.
 After the range returns, a locked contact can move only the surviving
 vertical axis. Its first 8 px vertical movement is delivered even
 though it is below the normal slop. The next movement reaches (0, 132),
-and a fresh contact can again move horizontally. A shared free pan
-instead retires at the dimension publication: neither old movement
-scrolls, and a fresh contact moves both axes to (32, 108).
+and a fresh contact can again move horizontally. An uncontested free
+pan instead retires at the dimension publication: neither old movement
+scrolls, and a fresh contact moves both axes to (32, 108). A shared
+pan still competing with a child press can remain pending through
+rearm; see the mounted comparison in
+[Two-dimensional delegate and render contracts](upstream-two-dimensional-delegate-and-render-contracts.md#a-pending-pan-competing-with-a-child-tap).
 
 Before the fix the mounted native locked grid waited an extra move
 before deltas were delivered, while its free grid mistakenly let the
 old press move both axes to (64, 132). Remaining locked axes now
 resolve after the usual arena competition, without reinstating the
 retired axis or overriding a child's competing press. Reapplying
-dimensions with an admitted axis retires the old shared recognizer;
-a pending child press is not canceled by that retirement. Offset-only
+dimensions with an admitted axis cancels the old accepted scroll hold
+or drag without canceling a pending child press. Offset-only
 updates and unchanged dimensions do not rearm the pan. The reference
 and native controls check the actual resize, both axis leases, the
 keyed cell's mounted geometry, and the physical pointer sequence.

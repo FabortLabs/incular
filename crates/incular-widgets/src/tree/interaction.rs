@@ -866,27 +866,27 @@ impl WidgetTree {
             if bracket.attachment != horizontal && bracket.attachment != vertical {
                 return None;
             }
-            // Locked drags and a shared pan have different recognizer
-            // state. End the incompatible contact before it can release
-            // old velocity or strand an activity on the other position.
+            // Switching recognizer types or withdrawing the shared pan's
+            // policy retires the stream, not just its current activity.
             if bracket.parallel_grid.is_some() != shared || (shared && retire_shared) {
-                return Some((key, true));
+                return Some(key);
             }
             if let Some(parallel) = &bracket.parallel_grid {
-                if dimensions_rearmed_pan {
-                    return Some((key, false));
+                // Flutter cancels the old scroll hold/drag when it rearms
+                // the same pan recognizer. A recognizer still competing
+                // with a child has not started its drag and stays pending.
+                if dimensions_rearmed_pan
+                    && self.input.gesture_arena.disposition(key, bracket.member)
+                        == Some(GestureDisposition::Accepted)
+                {
+                    return Some(key);
                 }
                 parallel.pan.mode.set(mode);
             }
             None
         }).collect::<Vec<_>>();
-        for (key, whole_stream) in retired {
-            if whole_stream {
-                self.cancel_gesture_stream(key, true);
-            } else {
-                // A canceled pending pan must not cancel a child's press.
-                self.retire_scroll_contender(key, false);
-            }
+        for key in retired {
+            self.cancel_gesture_stream(key, true);
         }
     }
 
@@ -907,9 +907,14 @@ impl WidgetTree {
         let mut contacts = Vec::new();
         for (&key, bracket) in &mut self.input.scroll_brackets {
             if let Some(pan) = &bracket.parallel_grid {
-                // A shared pan can continue with whichever of its original
-                // positions accepts it. Retire it only when neither does.
-                if retired(bracket.attachment) && retired(pan.attachment) {
+                // A shared pan stays registered while its ranges are empty.
+                // A pending contender can still resolve after they return,
+                // but a pan that already won cannot carry its drag across.
+                if retired(bracket.attachment)
+                    && retired(pan.attachment)
+                    && self.input.gesture_arena.disposition(key, bracket.member)
+                        != Some(GestureDisposition::Pending)
+                {
                     contacts.push(key);
                 }
             } else {
@@ -1069,10 +1074,6 @@ impl WidgetTree {
     /// a press that has not yet resolved can still complete as a tap on a
     /// retained child. Once scrolling won, never revive the losing tap.
     pub(super) fn retire_scroll_contact_for_extent(&mut self, key: GestureArenaKey) {
-        self.retire_scroll_contender(key, true);
-    }
-
-    fn retire_scroll_contender(&mut self, key: GestureArenaKey, promote_ancestor: bool) {
         let Some(member) = self
             .input
             .scroll_brackets
@@ -1085,8 +1086,7 @@ impl WidgetTree {
             self.cancel_gesture_stream(key, true);
             return;
         }
-        if promote_ancestor
-            && self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Pending)
+        if self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Pending)
             && self.promote_pending_scroll_ancestor(key, member)
         {
             return;

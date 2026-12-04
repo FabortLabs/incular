@@ -652,11 +652,17 @@ fn explicit_horizontal_clamp_preserves_inherited_vertical_bounce() {
 }
 
 #[test]
-fn a_contact_cannot_restart_after_both_grid_ranges_disappear() {
+fn grid_contacts_follow_arena_ownership_when_both_ranges_disappear() {
     use incular_core::DragStartBehavior;
     use incular_widgets::{ScrollController, ScrollPhysics};
 
-    for (start_x, start_y, active) in [(0., 0., false), (160., 120., false), (160., 120., true)] {
+    for (start_x, start_y, active, tappable, stationary) in [
+        (0., 0., false, false, false),
+        (160., 120., false, false, false),
+        (160., 120., true, true, false),
+        (160., 120., false, true, false),
+        (160., 120., false, true, true),
+    ] {
         for mode in [DiagonalDragBehavior::None, DiagonalDragBehavior::Free] {
             let taps = Rc::new(std::cell::Cell::new(0));
             let x = ScrollController::new();
@@ -668,7 +674,7 @@ fn a_contact_cannot_restart_after_both_grid_ranges_disappear() {
                     TwoDimensionalChildDelegate::new(rows, columns, move |vicinity| {
                         let taps = taps.clone();
                         let body = SizedBox::square(CELL);
-                        let cell = if active {
+                        let cell = if tappable {
                             Widget::from(
                                 GestureDetector::new(body)
                                     .behavior(incular_widgets::HitTestBehavior::Opaque)
@@ -751,22 +757,31 @@ fn a_contact_cannot_restart_after_both_grid_ranges_disappear() {
                     Offset::new(200., 200.),
                 );
             }
+            if stationary {
+                contact.touch(PointerPhase::Up, point, 200);
+                contact.frame(16);
+                assert_eq!(offsets(), (0., 0.));
+                assert_eq!(taps.get(), 1, "{mode:?}: stationary child tap");
+                continue;
+            }
+            let resumes = !active && tappable && mode == DiagonalDragBehavior::Free;
             current = current - Offset::new(32., 8.);
             contact.touch(PointerPhase::Move, current, 20);
             contact.frame(1);
             assert_eq!(
                 offsets(),
-                (0., 0.),
-                "{mode:?}: the old contact must not restart"
+                if resumes { (32., 8.) } else { (0., 0.) },
+                "{mode:?}, active={active}, tappable={tappable}: first move"
             );
             current = current - Offset::new(38., 12.);
             contact.touch(PointerPhase::Move, current, 10);
             contact.frame(0);
-            assert_eq!(offsets(), (0., 0.), "{mode:?}: more stale movement");
-            contact.touch(PointerPhase::Up, current, 4);
+            let settled = if resumes { (70., 20.) } else { (0., 0.) };
+            assert_eq!(offsets(), settled, "{mode:?}: second move");
+            contact.touch(PointerPhase::Up, current, if resumes { 320 } else { 4 });
             for _ in 0..15 {
                 contact.frame(16);
-                assert_eq!(offsets(), (0., 0.), "{mode:?}: stale fling on release");
+                assert_eq!(offsets(), settled, "{mode:?}: fling on release");
                 assert_eq!((x.activity_velocity(), y.activity_velocity()), (0., 0.));
             }
             assert_eq!(taps.get(), 0, "{mode:?}: a retired drag must not tap");
@@ -774,11 +789,8 @@ fn a_contact_cannot_restart_after_both_grid_ranges_disappear() {
             contact.touch(PointerPhase::Down, point, 1);
             contact.touch(PointerPhase::Move, end, 20);
             contact.frame(1);
-            let expected = if mode == DiagonalDragBehavior::None {
-                (32., 0.)
-            } else {
-                (32., 8.)
-            };
+            let dy = if mode == DiagonalDragBehavior::None { 0. } else { 8. };
+            let expected = (settled.0 + 32., settled.1 + dy);
             assert_eq!(
                 offsets(),
                 expected,
@@ -787,7 +799,7 @@ fn a_contact_cannot_restart_after_both_grid_ranges_disappear() {
             contact.touch(PointerPhase::Up, end, 200);
             contact.frame(16);
             assert_eq!(taps.get(), 0);
-            if active {
+            if tappable {
                 contact.tap(Offset::new(240., 220.));
                 assert_eq!(taps.get(), 1, "{mode:?}: subsequent taps still work");
             }

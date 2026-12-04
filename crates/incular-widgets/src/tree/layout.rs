@@ -1533,15 +1533,14 @@ impl WidgetTree {
             let never = incular_scroll::Scrollability::Never;
             let admits_horizontal = horizontal.attached_physics().scrollability != never;
             let admits_vertical = vertical.attached_physics().scrollability != never;
-            // The outer vertical recognizer is replaced when its own
-            // admission changes or the inner axis reenables the shared pan.
-            // Unlike Flutter, when both axes reject input don't retain an
-            // earlier recognizer that would keep both moving anyway.
+            // Explicit physics changes can withdraw a press-time shared
+            // route. Ordinary range changes retain a pending pan but cancel
+            // an already accepted hold/drag when the recognizer rearms.
             let horizontal_accepts = horizontal.accepts_viewport_drag();
             let vertical_accepts = vertical.accepts_viewport_drag();
-            // Applying new dimensions with canDrag=true reinstalls the
+            // Applying new dimensions with canDrag=true rearms the
             // shared recognizer. Reopening a clipped axis is enough;
-            // mere pixel movement leaves the existing contact in place.
+            // merely changing the scroll offset does not rearm it.
             let did_apply_dimensions = |old: (f32, f32, f32), controller: &ScrollController| {
                 let new = dimensions(controller);
                 // ScrollPosition's default extent-distance tolerance is
