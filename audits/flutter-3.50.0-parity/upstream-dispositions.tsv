@@ -4852,7 +4852,7 @@ packages/flutter/test/rendering/slivers_test.dart	56	RenderViewport basic test -
 packages/flutter/test/rendering/slivers_test.dart	213	RenderViewport basic test - up	paired-match	upstream-basic-viewport-directions.md
 packages/flutter/test/rendering/slivers_test.dart	274	RenderViewport basic test - right	paired-match	upstream-basic-viewport-directions.md#adapter-paint-origins-and-diagnostic-geometry
 packages/flutter/test/rendering/slivers_test.dart	358	RenderViewport basic test - left	paired-match	upstream-basic-viewport-directions.md
-packages/flutter/test/rendering/slivers_test.dart	416	RenderShrinkWrappingViewport basic test - no children	partial-match	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/slivers_test.dart	416	RenderShrinkWrappingViewport basic test - no children	paired-mismatch	upstream-basic-viewport-directions.md#fixed-position-for-raw-viewports
 packages/flutter/test/rendering/slivers_test.dart	427	RenderShrinkWrappingViewport basic test - down	paired-match	upstream-basic-viewport-directions.md
 packages/flutter/test/rendering/slivers_test.dart	486	RenderShrinkWrappingViewport basic test - up	paired-match	upstream-basic-viewport-directions.md
 packages/flutter/test/rendering/slivers_test.dart	540	RenderShrinkWrappingViewport basic test - right	paired-match	upstream-basic-viewport-directions.md
@@ -5065,7 +5065,7 @@ packages/flutter/test/rendering/slivers_test.dart	1025	SliverLayoutDimensions ha
 packages/flutter/test/rendering/slivers_test.dart	814	SliverHitTestResult wrapping HitTestResult	paired-match	upstream-sliver-hit-test-result.md
 packages/flutter/test/rendering/slivers_test.dart	840	addWithAxisOffset	paired-match	upstream-sliver-hit-test-result.md
 packages/flutter/test/rendering/slivers_test.dart	916	addWithAxisOffset with non zero paintOffset	paired-match	upstream-sliver-hit-test-result.md
-packages/flutter/test/rendering/slivers_test.dart	15	RenderViewport basic test - no children	partial-match	upstream-basic-viewport-directions.md#empty-raw-viewports-pass-input-through
+packages/flutter/test/rendering/slivers_test.dart	15	RenderViewport basic test - no children	paired-mismatch	upstream-basic-viewport-directions.md#fixed-position-for-raw-viewports
 packages/flutter/test/widgets/list_view_test.dart	974	itemExtentBuilder should respect item count	paired-match	upstream-live-sliver-layout-extents.md
 packages/flutter/test/widgets/list_view_test.dart	1190	ListView.separated itemExtentBuilder works with different extents for items and separators	paired-match	upstream-live-sliver-layout-extents.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1341	ReorderableList passes itemExtentBuilder to SliverReorderableList	paired-match	upstream-reorderable-live-extents.md

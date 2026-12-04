@@ -423,7 +423,10 @@ impl WidgetTree {
                 let uses_page_geometry = config.physics.page_geometry_fraction().is_some();
                 let mut handoff = viewport_element.and_then(|element| {
                     let old = self.scroll_attachments.get(&element)?.first()?.controller();
-                    if old == &config.controller {
+                    if old == &config.controller
+                        || old.is_fixed_viewport_offset()
+                        || config.controller.is_fixed_viewport_offset()
+                    {
                         return None;
                     }
                     if uses_page_geometry {

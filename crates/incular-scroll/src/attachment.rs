@@ -279,6 +279,8 @@ impl MetricAttachment {
         }) || old.open_leading_extent
             || old.open_trailing_extent
             || new.pending_restored_offset.is_some()
+            || old.fixed_viewport_offset
+            || new.fixed_viewport_offset
         {
             return false;
         }

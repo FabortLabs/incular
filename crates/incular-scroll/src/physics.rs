@@ -1386,7 +1386,18 @@ impl ScrollController {
     /// [`ScrollPhysics::spring_step`] rather than being restored as a logical
     /// position.
     pub fn apply_physics(&self, physics: ScrollPhysics, delta: f32) -> ScrollDelta {
-        let previous = self.offset();
+        self.changes.track();
+        let previous = {
+            let state = self.state.borrow();
+            if state.fixed_viewport_offset {
+                return ScrollDelta {
+                    position: state.offset,
+                    unconsumed: delta,
+                    ..ScrollDelta::default()
+                };
+            }
+            state.offset
+        };
         let result = physics.apply_delta_in_viewport(
             previous,
             delta,
@@ -1659,7 +1670,11 @@ impl ScrollController {
                 state.pending_initial_offset,
                 Some(crate::controller::InitialOffset::Pixels(_))
             );
-        let persistence = if let Some((offset, zero_page)) = handoff {
+        let persistence = if state.fixed_viewport_offset {
+            // Fixed raw offsets accept dimension changes without clamping or
+            // inheriting pixels from a different position.
+            None
+        } else if let Some((offset, zero_page)) = handoff {
             // The controller changed, not the viewport position. An incoming
             // initial item or restoration cannot replace that live position.
             state.pending_jump_offset = None;

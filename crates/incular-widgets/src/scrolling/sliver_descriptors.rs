@@ -1589,6 +1589,12 @@ impl Viewport {
         }
     }
 
+    /// Uses a fixed position, independent of the viewport's content range.
+    #[must_use]
+    pub fn offset(self, offset: incular_scroll::ViewportOffset) -> Self {
+        self.controller(offset.into_controller())
+    }
+
     #[must_use]
     pub fn controller(mut self, controller: ScrollController) -> Self {
         self.controller = Some(controller);
@@ -1685,10 +1691,12 @@ impl Viewport {
 
 impl From<Viewport> for Widget {
     fn from(value: Viewport) -> Self {
+        let controller = value.controller.unwrap_or_default();
+        let fixed = controller.is_fixed_viewport_offset();
         let mut view = CustomScrollView::new(value.slivers)
             .scroll_direction(value.axis_direction)
             .reverse(value.reverse)
-            .controller(value.controller.unwrap_or_default())
+            .controller(controller)
             .scroll_cache_extent(value.scroll_cache_extent)
             .paint_order(value.paint_order)
             .center(value.center)
@@ -1698,6 +1706,9 @@ impl From<Viewport> for Widget {
             // Space between sliver children exposes the underlying hit path.
             .hit_test_behavior(crate::gestures::HitTestBehavior::DeferToChild);
         view.center_key = value.center_key;
+        if fixed {
+            view = view.physics(ScrollPhysics::NEVER_SCROLLABLE);
+        }
         view.into_viewport(false)
             .with_sliver_cross_axis_direction(value.cross_axis_direction)
     }
@@ -1746,6 +1757,12 @@ impl ShrinkWrappingViewport {
     }
 
     /// The position this viewport shows (Flutter `offset`).
+    /// Uses a fixed position, independent of the viewport's content range.
+    #[must_use]
+    pub fn offset(self, offset: incular_scroll::ViewportOffset) -> Self {
+        self.controller(offset.into_controller())
+    }
+
     #[must_use]
     pub fn controller(mut self, controller: ScrollController) -> Self {
         self.controller = Some(controller);
@@ -1799,6 +1816,11 @@ impl ShrinkWrappingViewport {
 impl From<ShrinkWrappingViewport> for Widget {
     fn from(value: ShrinkWrappingViewport) -> Self {
         let controller = value.controller.unwrap_or_default();
+        let physics = if controller.is_fixed_viewport_offset() {
+            ScrollPhysics::NEVER_SCROLLABLE
+        } else {
+            ScrollPhysics::default()
+        };
         let (axis, reverse) = (value.axis_direction, value.reverse);
         let render_slivers = value
             .slivers
@@ -1809,7 +1831,7 @@ impl From<ShrinkWrappingViewport> for Widget {
             controller,
             axis,
             reverse,
-            ScrollPhysics::default(),
+            physics,
             DEFAULT_SLIVER_CACHE_EXTENT,
             true,
             value.clip_behavior,

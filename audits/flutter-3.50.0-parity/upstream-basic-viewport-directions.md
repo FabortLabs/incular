@@ -37,9 +37,9 @@ Before the fix, the native raw ShrinkWrappingViewport could intercept
 an otherwise unclaimed point. It now defers to a child, like native
 Viewport and both Flutter render viewports. Scrollable-level hit policies
 are unchanged. Native tests covered all 11 cases in the viewport target.
-The Dart render diagnostic strings and the fixed-position offset object
-are distinct from native controller replacement and remain unpaired;
-the two originals are partial.
+Ordinary native controller replacement in this comparison did not
+exercise the fixed-position offset object or Dart diagnostic strings.
+The later fixed-position tests compare those original cases separately.
 
 ## Adapter paint origins and diagnostic geometry
 
@@ -56,10 +56,32 @@ box origin using the recorded local layout coordinate and local scroll.
   and hit target match the values printed by the original Dart test.
   Dart class names, dirty and compositing flags, depth text and ordinary
   RenderObject output are a separate diagnostic contract.
-- :15 and :416 stay partial. The existing empty raw viewport test
-  verifies size policy, controller replacement and input pass-through;
-  the Dart detached-tree description and fixed offset object have no
-  direct native comparator.
+- The empty viewport cases :15 and :416 were partial at this stage.
+  The fixed-position follow-up below supersedes those dispositions.
 
 Both new native viewport tests and the 13 shared-fixture persistent
 header tests passed.
+
+## Fixed position for raw viewports
+
+The unchanged expanding and shrink-wrapping originals at :15 and
+:416 both passed. Native raw viewports now accept
+`offset(ViewportOffset::fixed(900.0))` or `ViewportOffset::zero()`.
+Both empty viewports keep the 900-pixel position under tight
+800 × 600 bounds and continue passing input through. The retained
+diagnostics report 900 pixels, a 600-pixel main extent and no
+materialized children. The original Flutter diagnostic is a Dart
+render-tree string; the native evidence is typed retained data.
+
+A populated [pinned probe](reference-probes/test/raw_viewport_fixed_offset_test.dart)
+also moves the same mounted 400-pixel slivers to y=-900 and y=-500,
+even though the requested position exceeds the reachable scroll
+range. Native matches that geometry. A fixed position does not
+consume a real wheel signal over reachable content, and jump and
+animation requests leave it still. A genuine 10-pixel sliver
+correction retries layout at 910 without starting a spring. Ordinary
+ScrollController initial requests still clamp to the actual range.
+Native uses its existing one-viewport position lease rather than
+Flutter's detached render owner and listener model. These are two
+paired interface differences. All 49 focused native checks passed;
+no workspace-wide test was run.

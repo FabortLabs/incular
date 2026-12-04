@@ -32,7 +32,7 @@ pub use ballistic::{
     ClampingScrollSimulation, FlingSimulation, FlingSimulationKind, ScrollSpring, ScrollTolerance,
 };
 pub use controller::{
-    ScrollAnimation, ScrollController, ScrollControllerError, page_for_pixels, pixels_for_page,
+    ScrollAnimation, ScrollController, ScrollControllerError, ViewportOffset, page_for_pixels, pixels_for_page,
 };
 pub use coordinator::{NestedScrollCoordinator, NestedScrollViewCoordinator, ScrollDriveDelegate};
 pub use extent_index::{ExtentIndexMetrics, MeasuredExtentIndex};
