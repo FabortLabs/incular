@@ -387,3 +387,11 @@ preserves a custom child's separate alphabetic and ideographic
 baselines. Changing the ideographic value 20 → absent → 22 never
 changes alphabetic 10 or substitutes it for a missing policy.
 Seven pinned authored checks and 20 targeted native cases passed.
+
+ColoredBox, DecoratedBox and BackdropFilter also forward both
+baseline policies from the content, not from decoration or filter
+geometry. The pinned proxy probe checks a 16 × 40 box with actual
+and dry alphabetic 10 and ideographic 20. Incular previously
+dropped the colored child's baseline and substituted the
+alphabetic value through the decorated and backdrop proxies.
+Their actual queries now keep the two measurements distinct.

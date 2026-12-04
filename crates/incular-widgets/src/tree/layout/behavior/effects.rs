@@ -25,7 +25,8 @@ impl WidgetTree {
             | RenderKind::Scale { .. }
             | RenderKind::Affine { .. }
             | RenderKind::Rotation { .. }
-            | RenderKind::Opacity { .. } => {
+            | RenderKind::Opacity { .. }
+            | RenderKind::BackdropFilter { .. } => {
                 self.layout_baseline_proxy(id, children.first().copied(), constraints)?
             }
             RenderKind::InlineScale { scale } => {
@@ -75,18 +76,6 @@ impl WidgetTree {
                     self.compositor.update_viewport_stretch(layer, axis, strength, size);
                 }
                 (size, offsets)
-            }
-            RenderKind::BackdropFilter { .. } => {
-                let (size, baseline, offsets) = if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints)?;
-                    let child = self.render_live(child, "backdrop child must remain live");
-                    (child.size, child.baseline, ChildOffsets::One(Offset::ZERO))
-                } else {
-                    (constraints.smallest(), None, ChildOffsets::default())
-                };
-                self.render_live_mut(id, "backdrop render must remain live")
-                    .baseline = baseline;
-                (constraints.constrain(size), offsets)
             }
             RenderKind::Blur { .. }
             | RenderKind::DropShadow { .. }

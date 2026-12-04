@@ -337,19 +337,13 @@ impl WidgetTree {
                 )
             }
             RenderKind::Colored { .. } => {
-                if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints)?;
-                    let size = self.render_live(child, "colored child must remain live").size;
-                    (constraints.constrain(size), ChildOffsets::One(Offset::ZERO))
-                } else {
-                    (constraints.smallest(), ChildOffsets::default())
-                }
+                self.layout_baseline_proxy(id, children.first().copied(), constraints)?
             }
             RenderKind::Decorated { desired, has_content, has_paint_child, .. } => {
                 let mut offsets = ChildOffsets::default();
                 let mut children = children.iter().copied();
                 // The content alone determines the geometry of the proxy box.
-                let (child_size, baseline) = if has_content && let Some(child) = children.next() {
+                let (child_size, (alphabetic, ideographic)) = if has_content && let Some(child) = children.next() {
                     let bounds = match desired {
                         Some(size) if has_paint_child => {
                             Constraints::tight(constraints.constrain(size))
@@ -360,13 +354,14 @@ impl WidgetTree {
                     self.layout_render(child, bounds)?;
                     offsets.push(Offset::ZERO);
                     let content = self.render_live(child, "decorated content must remain live");
-                    (content.size, content.baseline)
+                    (content.size, content.shifted_baseline_metrics(0.0))
                 } else {
-                    (Size::ZERO, None)
+                    (Size::ZERO, (None, None))
                 };
                 // RenderDecoratedBox is a proxy for the content baseline,
                 // not the painter's geometry or a stale removed child.
-                self.render_live_mut(id, "decorated render must remain live").baseline = baseline;
+                self.render_live_mut(id, "decorated render must remain live")
+                    .set_baseline_metrics(alphabetic, ideographic);
                 let wanted = desired.unwrap_or(child_size);
                 let size = constraints.constrain(Size::new(
                     wanted.width.max(child_size.width),

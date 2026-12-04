@@ -401,4 +401,44 @@ void main() {
       }
     },
   );
+
+  testWidgets('color decoration and backdrop proxies forward both baselines', (
+    tester,
+  ) async {
+    const bounds = BoxConstraints(maxWidth: 100, maxHeight: 100);
+    const proxyKey = ValueKey('paint');
+    const child = _PolicyMetrics(20);
+    for (final proxy in [
+      const ColoredBox(key: proxyKey, color: Color(0xffffffff), child: child),
+      const DecoratedBox(
+        key: proxyKey,
+        decoration: BoxDecoration(color: Color(0xffffffff)),
+        child: child,
+      ),
+      BackdropFilter(
+        key: proxyKey,
+        filter: ui.ImageFilter.blur(sigmaX: 1, sigmaY: 1),
+        child: child,
+      ),
+    ]) {
+      await tester.pumpWidget(
+        Center(
+          child: ConstrainedBox(
+            constraints: bounds,
+            child: _MeasureBaseline(child: proxy),
+          ),
+        ),
+      );
+      final box = tester.renderObject<RenderBox>(find.byKey(proxyKey));
+      final probe = tester.renderObject<_RenderMeasureBaseline>(
+        find.byType(_MeasureBaseline),
+      );
+      expect(box.getDryLayout(bounds), const Size(16, 40));
+      expect(box.size, const Size(16, 40));
+      expect(box.getDryBaseline(bounds, TextBaseline.alphabetic), 10);
+      expect(box.getDryBaseline(bounds, TextBaseline.ideographic), 20);
+      expect(probe.actual, 10);
+      expect(probe.actualIdeographic, 20);
+    }
+  });
 }

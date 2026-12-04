@@ -577,6 +577,9 @@ impl RenderFeatureState {
             | RenderKind::Scale { .. }
             | RenderKind::Affine { .. }
             | RenderKind::Rotation { .. }
+            | RenderKind::Colored { .. }
+            | RenderKind::Decorated { .. }
+            | RenderKind::BackdropFilter { .. }
             | RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Single(_),
             } => FeatureClass::BaselineMetrics,

@@ -308,3 +308,59 @@ fn nested_visual_proxies_preserve_distinct_or_missing_baseline_policies() {
         );
     }
 }
+
+#[test]
+fn color_decoration_and_backdrop_proxies_forward_both_baselines() {
+    use incular_core::Color;
+    use incular_text::TextBaseline;
+    use incular_widgets::{
+        BoxDecoration, ColoredBox, CustomSingleChildLayout, DecoratedBox, SingleChildLayoutDelegate,
+    };
+
+    struct MetricBox;
+    impl SingleChildLayoutDelegate for MetricBox {
+        fn get_size(&self, _: Constraints) -> Size {
+            Size::new(16., 40.)
+        }
+
+        fn get_dry_size(&self, _: Constraints) -> Option<Size> {
+            Some(Size::new(16., 40.))
+        }
+
+        fn baseline_for_size(&self, _: Size, policy: TextBaseline) -> Option<f32> {
+            Some(match policy {
+                TextBaseline::Alphabetic => 10.,
+                TextBaseline::Ideographic => 20.,
+            })
+        }
+
+        fn should_relayout(&self, _: &Self) -> bool {
+            false
+        }
+    }
+
+    for kind in 0..3 {
+        let child = CustomSingleChildLayout::without_child(MetricBox);
+        let scene = match kind {
+            0 => Widget::from(ColoredBox::new(Color::WHITE, child)),
+            1 => Widget::from(
+                DecoratedBox::new(child).decoration(BoxDecoration::new().color(Color::WHITE)),
+            ),
+            _ => Widget::from(BackdropFilter::blur(1., child)),
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene).unwrap();
+        let id = tree.render_id(root).unwrap();
+        let bounds = Constraints::at_most(100., 100.);
+        assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(16., 40.)));
+        tree.layout(bounds).unwrap();
+        assert_eq!(tree.root_layout_size(), Some(Size::new(16., 40.)));
+        for (policy, value) in [
+            (TextBaseline::Alphabetic, 10.),
+            (TextBaseline::Ideographic, 20.),
+        ] {
+            assert_eq!(tree.dry_baseline(id, bounds, policy), Some(value));
+            assert_eq!(tree.baseline_for(id, policy), Some(value));
+        }
+    }
+}
