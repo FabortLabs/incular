@@ -264,7 +264,7 @@ fn overscrolled_shrink_wrapping_viewport_never_clips_its_siblings() {
         let mut current_clip = None;
         let mut sibling_clips = Vec::new();
         let mut tile_clips = Vec::new();
-        for command in list.commands() {
+        for command in list.expanded().commands() {
             match command {
                 PaintCommand::PushClip { rect } => {
                     assert!(current_clip.replace(*rect).is_none());

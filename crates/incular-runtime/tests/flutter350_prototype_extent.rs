@@ -109,6 +109,7 @@ fn check(list: List) {
             "{list:?}"
         );
         assert_eq!(scroll.max_offset(), 12. * height - 120., "{list:?}");
+        let picture = picture.expanded();
         let mut colors = picture
             .commands()
             .iter()

@@ -102,7 +102,7 @@ fn frame(runtime: &mut Runtime, stamp: Instant) -> DisplayList {
 }
 
 fn has_color(display: &DisplayList, target: Color) -> bool {
-    display.commands().iter().any(|command| {
+    display.expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. } if *color == target)
     })
 }

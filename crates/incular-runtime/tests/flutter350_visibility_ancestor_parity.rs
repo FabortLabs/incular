@@ -68,7 +68,7 @@ fn visibility_of_defaults_visible_and_reports_hidden_replacement_without_hiding_
     .unwrap();
     let display = frame(&mut replacement);
     assert_eq!(*log.borrow(), [false]);
-    assert!(display.commands().iter().any(|command| matches!(
+    assert!(display.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::Rect { color, .. } if *color == REPLACEMENT
     )));
 }
@@ -190,6 +190,7 @@ fn actual_layer_signature(runtime: &Runtime) -> (LayerSignature, usize) {
         terminal_picture = matches!(kind, LayerKind::Picture { .. });
         if let LayerKind::Picture { display_list, .. } = kind
             && display_list
+                .expanded()
                 .commands()
                 .iter()
                 .any(|cmd| matches!(cmd, PaintCommand::GlyphRun { .. }))
@@ -216,6 +217,7 @@ fn assert_no_opacity_layer(mut runtime: Runtime, mut bare: Runtime) {
     let display = frame(&mut runtime);
     assert_eq!(
         display
+            .expanded()
             .commands()
             .iter()
             .filter(|paint| matches!(paint, PaintCommand::GlyphRun { .. }))
@@ -225,6 +227,7 @@ fn assert_no_opacity_layer(mut runtime: Runtime, mut bare: Runtime) {
     );
     assert!(
         !display
+            .expanded()
             .commands()
             .iter()
             .any(|paint| matches!(paint, PaintCommand::PushOpacity { .. }))

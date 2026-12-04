@@ -257,7 +257,8 @@ fn the_implicit_view_overlay_works_without_a_manual_overlay() {
     let mut runtime = Runtime::new(root.into()).unwrap();
     let frame = |runtime: &mut Runtime| {
         let (list, _) = runtime.run_frame(Constraints::tight(VIEW)).unwrap();
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter(|cmd| matches!(cmd, PaintCommand::Rect { color, .. } if *color == INK))
             .count()

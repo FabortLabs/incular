@@ -29,6 +29,7 @@ fn ordered_paint(runtime: &mut Runtime, expected: &[Color]) {
         .run_frame(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
     let colors = paint
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

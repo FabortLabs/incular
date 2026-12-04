@@ -24,6 +24,7 @@ fn paint(runtime: &mut Runtime) -> Vec<(Color, f32)> {
         .run_frame(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
     display
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

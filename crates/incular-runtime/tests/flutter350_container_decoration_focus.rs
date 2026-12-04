@@ -113,6 +113,7 @@ fn exercise(directional: bool) {
                         | TextInputCommand::Clear { .. }
                 ))
         );
+        let display = display.expanded();
         let commands = display.commands();
         let mut fills = commands
             .iter()

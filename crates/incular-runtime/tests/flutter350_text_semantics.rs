@@ -263,7 +263,8 @@ fn spoken_label_can_be_replaced_without_reusing_visual_text_locale_or_glyphs() {
     assert_eq!(updated_id, id);
     assert!(label.state.text_attributes.is_none());
     let glyphs = |list: &incular_rendering::DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::GlyphRun { run, .. } => Some(run.clone()),

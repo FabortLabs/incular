@@ -111,7 +111,8 @@ fn an_empty_grid_mounts_without_painting_or_scroll_extent() {
     let mut p = Probe::new(grid);
     let list = p.frame();
     assert!(
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .all(|c| !matches!(c, PaintCommand::Rect { color, .. } if *color == MARK))
     );
@@ -124,6 +125,7 @@ fn one_line_grid_paints_only_two_children_with_no_cache() {
     let mut p = Probe::new(Center::new(SizedBox::new().height(200.).child(grid)));
     let list = p.frame();
     let commands = list
+        .expanded()
         .commands()
         .iter()
         .filter(|c| {
@@ -372,7 +374,7 @@ fn grid_view_relocates_mounted_and_parked_tiles_across_rows() {
         };
         let painted = |list: &DisplayList, expected| {
             for color in COLORS {
-                assert_eq!(list.commands().iter().filter(|command| {
+                assert_eq!(list.expanded().commands().iter().filter(|command| {
                     matches!(command, PaintCommand::Rect { color: actual, .. } if *actual == color)
                 }).count(), expected);
             }

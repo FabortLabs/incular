@@ -1179,6 +1179,7 @@ fn tapping_either_range_handle_calls_the_explicit_callback_without_changing_sele
     for marker in [LEFT, RIGHT] {
         assert_eq!(
             paint
+                .expanded()
                 .commands()
                 .iter()
                 .filter(|cmd| match cmd {
@@ -1262,14 +1263,13 @@ fn drawn_overlay(runtime: &mut Runtime) -> [usize; 4] {
     use incular_rendering::PaintCommand;
     let mut counts = [0; 4];
     let (paint, _) = runtime.run_frame(bounds()).unwrap();
-    for command in paint.commands() {
-        if let PaintCommand::Rect { color, .. } = command {
-            if let Some(index) = [OVERLAY_LEFT, OVERLAY_RIGHT, OVERLAY_CARET, OVERLAY_TOOLBAR]
+    for command in paint.expanded().commands() {
+        if let PaintCommand::Rect { color, .. } = command
+            && let Some(index) = [OVERLAY_LEFT, OVERLAY_RIGHT, OVERLAY_CARET, OVERLAY_TOOLBAR]
                 .iter()
                 .position(|shade| color == shade)
-            {
-                counts[index] += 1;
-            }
+        {
+            counts[index] += 1;
         }
     }
     counts

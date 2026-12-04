@@ -61,7 +61,7 @@ fn frame(app: &mut Application, id: WindowId) -> DisplayList {
 }
 
 fn contains(list: &DisplayList, expected: Color) -> bool {
-    list.commands().iter().any(|op| matches!(
+    list.expanded().commands().iter().any(|op| matches!(
         op, PaintCommand::Rect{color, ..} | PaintCommand::HardEdgeRect{color,..} if *color == expected
     ))
 }

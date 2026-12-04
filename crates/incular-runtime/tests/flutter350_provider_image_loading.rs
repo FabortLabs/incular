@@ -62,7 +62,8 @@ fn frame(runtime: &mut Runtime) -> DisplayList {
 }
 
 fn has_image(list: &DisplayList) -> bool {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .any(|cmd| matches!(cmd, PaintCommand::Image { .. }))
 }
@@ -302,7 +303,7 @@ fn a_later_good_frame_clears_the_error_builder_on_the_same_stream() {
     assert!(!has_image(&failure));
     assert!(visible(&runtime, failed));
     assert!(!visible(&runtime, framed));
-    assert_eq!(*errors.borrow(), [error.clone()]);
+    assert_eq!(*errors.borrow(), std::slice::from_ref(&error));
 
     assert!(publisher.publish(ImageHandle::from_rgba8(10, 10, vec![255; 400]).unwrap()));
     assert!(runtime.frame_requested());

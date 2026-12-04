@@ -37,6 +37,7 @@ fn viewport_sized_pages_mount_and_paint_only_the_page_at_the_boundary() {
             .collect::<Vec<_>>();
         assert_eq!(mounted, [index], "children mounted at {pixels}");
         let painted = list
+            .expanded()
             .commands()
             .iter()
             .filter_map(|c| match c {

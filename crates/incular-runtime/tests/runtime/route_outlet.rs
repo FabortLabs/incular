@@ -40,14 +40,17 @@ fn assert_route_duplicate_key(error: OutletError) {
         child: GeneratedChildIdentity::LayoutBuilder,
         source,
         ..
-    }) = error else {
+    }) = error
+    else {
         panic!("expected a generated route-child failure, got {error:?}");
     };
     assert!(matches!(*source, TreeError::DuplicateKey { key, .. } if key == Key::from(7_u64)));
 }
 
 fn assert_primary_route_scope(runtime: &Runtime) {
-    let element = runtime.focused_element().expect("page scope has primary focus");
+    let element = runtime
+        .focused_element()
+        .expect("page scope has primary focus");
     let scope = runtime
         .tree()
         .focus_node_at(element)
@@ -698,7 +701,7 @@ fn outlet_opaque_page_retains_without_painting_below() {
     // Mounted lifetime: the covered route stays mounted (retained), but its
     // opaque cover means no paint below, no focus below, and no input below.
     assert!(harness.runtime.tree().element_exists(ea));
-    let commands = repaint(&mut harness).commands().to_vec();
+    let commands = repaint(&mut harness).expanded().commands().to_vec();
     assert!(paints(&commands, BLUE));
     assert!(
         !paints(&commands, RED),
@@ -728,7 +731,7 @@ fn outlet_transparent_popup_paints_and_passes_through() {
     present(&mut harness);
     // Visible underlying content paints, keeps semantics, and receives
     // input where the popup does not cover it.
-    let commands = repaint(&mut harness).commands().to_vec();
+    let commands = repaint(&mut harness).expanded().commands().to_vec();
     assert!(paints(&commands, RED));
     assert!(paints(&commands, BLUE));
     assert!(
@@ -765,7 +768,7 @@ fn outlet_modal_barrier_blocks_input_and_semantics() {
     present(&mut harness);
     // Translucent-safe paint-through still paints below, but the veil
     // absorbs pointer input and hides background semantics.
-    let commands = repaint(&mut harness).commands().to_vec();
+    let commands = repaint(&mut harness).expanded().commands().to_vec();
     assert!(paints(&commands, BLUE));
     tap(&mut harness, 100., 100.);
     assert_eq!(taps_a.get(), 0);
@@ -836,7 +839,7 @@ fn outlet_disposes_unretained_covered_content() {
     // Disposal unmounts the covered route (no paint, no focus, no element)
     // while its navigator lifetime — and lifetime-bound tasks — persist.
     assert!(!harness.runtime.tree().element_exists(ea));
-    let commands = repaint(&mut harness).commands().to_vec();
+    let commands = repaint(&mut harness).expanded().commands().to_vec();
     assert!(!paints(&commands, RED));
     tab_until(&mut harness.runtime, &node_b);
     let lifetime_a = navigator
@@ -1845,12 +1848,15 @@ fn outlet_restore_schedules_followup_for_stale_visuals() {
         let _ = harness
             .runtime
             .handle_input(InputEvent::Key(key_down(Code::Tab)));
-        if paints_focus_ring(repaint(&mut harness).commands(), YELLOW) {
+        if paints_focus_ring(repaint(&mut harness).expanded().commands(), YELLOW) {
             break;
         }
     }
     let surface = harness.runtime.focused_element().expect("surface focused");
-    assert!(paints_focus_ring(repaint(&mut harness).commands(), YELLOW));
+    assert!(paints_focus_ring(
+        repaint(&mut harness).expanded().commands(),
+        YELLOW
+    ));
     navigator.push_page(focus_page("b", &node_b));
     present(&mut harness);
     tab_until(&mut harness.runtime, &node_b);
@@ -1864,14 +1870,14 @@ fn outlet_restore_schedules_followup_for_stale_visuals() {
         "restore schedules its follow-up"
     );
     assert!(
-        !paints_focus_ring(stale.commands(), YELLOW),
+        !paints_focus_ring(stale.expanded().commands(), YELLOW),
         "presenting frame predates the restore"
     );
     assert!(!semantics_marks_focused(&harness.runtime, "a-btn"));
     // The follow-up frame finalizes every focus-dependent output with no
     // further navigation.
     let fresh = present(&mut harness);
-    assert!(paints_focus_ring(fresh.commands(), YELLOW));
+    assert!(paints_focus_ring(fresh.expanded().commands(), YELLOW));
     assert!(semantics_marks_focused(&harness.runtime, "a-btn"));
     tab_until(&mut harness.runtime, &node_plain);
     assert!(harness.runtime.focused_element().is_some());
@@ -1898,7 +1904,7 @@ fn outlet_covered_veil_deactivates_with_its_route() {
     );
     navigator.push(Route::new("c", tappable_rect(RED, 200., 200., &taps_c)));
     present(&mut harness);
-    let commands = repaint(&mut harness).commands().to_vec();
+    let commands = repaint(&mut harness).expanded().commands().to_vec();
     assert!(paints(&commands, RED));
     assert!(!paints(&commands, GREEN), "covered veil paints nothing");
     assert!(!paints(&commands, BLUE));
@@ -1911,7 +1917,7 @@ fn outlet_covered_veil_deactivates_with_its_route() {
     // Uncover: veil and content reactivate together.
     navigator.pop();
     present(&mut harness);
-    let commands = repaint(&mut harness).commands().to_vec();
+    let commands = repaint(&mut harness).expanded().commands().to_vec();
     eprintln!("UNCOVER DUMP: {commands:#?}");
     assert!(paints(&commands, GREEN));
     assert!(paints(&commands, BLUE));
@@ -2117,7 +2123,7 @@ fn outlet_failed_attempt_output_and_followup_agree() {
     navigator.pop();
     let recovered = present(&mut harness);
     assert!(
-        paints(recovered.commands(), BLUE),
+        paints(recovered.expanded().commands(), BLUE),
         "recovery output presents the committed incoming route"
     );
     // The way back restores the original save and schedules its follow-up
@@ -2355,8 +2361,8 @@ fn outlet_combined_receipt_scheduling_closeout() {
     let _ = outlet_outer.borrow().widget();
     let _ = outlet_inner.borrow().widget();
     let quiet = present_outer_tree_output(&mut runtime1, &outlet_outer);
-    assert!(paints(quiet.commands(), RED));
-    assert!(paints(quiet.commands(), BLUE));
+    assert!(paints(quiet.expanded().commands(), RED));
+    assert!(paints(quiet.expanded().commands(), BLUE));
     assert!(!runtime1.frame_requested());
     assert!(node_a.has_focus());
     // Skipped nested composition: solo outer, inner advancing slotless.
@@ -2429,8 +2435,8 @@ fn outlet_combined_receipt_scheduling_closeout() {
     drop(outlet_inner_for_page);
     RouteOutlet::attach_nested(&outlet_outer, &outlet_inner).expect("nested attaches");
     let remounted = present_outer_tree_output(&mut runtime1, &outlet_outer);
-    assert!(paints(remounted.commands(), RED));
-    assert!(paints(remounted.commands(), YELLOW));
+    assert!(paints(remounted.expanded().commands(), RED));
+    assert!(paints(remounted.expanded().commands(), YELLOW));
     assert!(!outlet_inner.borrow().needs_frame());
     assert!(!runtime1.frame_requested(), "consumed work idles");
     let oa2 = outer_nav.current().expect("outer route").id;
@@ -2553,9 +2559,9 @@ fn outlet_combined_ownership_flow() {
     drop(outlet_for_trip);
     drop(outlet_inner_for_trip);
     let covered = present_outer_tree_output(&mut runtime1, &outlet_outer);
-    assert!(paints(covered.commands(), GREEN));
-    assert!(!paints(covered.commands(), RED));
-    assert!(!paints(covered.commands(), BLUE));
+    assert!(paints(covered.expanded().commands(), GREEN));
+    assert!(!paints(covered.expanded().commands(), RED));
+    assert!(!paints(covered.expanded().commands(), BLUE));
     assert!(node_a.has_focus());
     assert!(outlet_outer.borrow().needs_frame());
     assert!(
@@ -2574,8 +2580,8 @@ fn outlet_combined_ownership_flow() {
         focus_widget(&node_d, Widget::box_(Size::new(40., 40.), GREEN)),
     ));
     let slotless = present_outer_tree_output(&mut runtime1, &outlet_outer);
-    assert!(paints(slotless.commands(), YELLOW));
-    assert!(!paints(slotless.commands(), GREEN));
+    assert!(paints(slotless.expanded().commands(), YELLOW));
+    assert!(!paints(slotless.expanded().commands(), GREEN));
     assert_eq!(runtime1.focused_element(), None);
     assert!(outlet_inner.borrow().needs_frame());
     assert!(runtime1.frame_requested());
@@ -2630,8 +2636,8 @@ fn outlet_combined_ownership_flow() {
     drop(outlet_inner_for_page);
     RouteOutlet::attach_nested(&outlet_outer, &outlet_inner).expect("nested attaches");
     let remounted = present_outer_tree_output(&mut runtime1, &outlet_outer);
-    assert!(paints(remounted.commands(), RED));
-    assert!(paints(remounted.commands(), GREEN));
+    assert!(paints(remounted.expanded().commands(), RED));
+    assert!(paints(remounted.expanded().commands(), GREEN));
     assert!(!outlet_inner.borrow().needs_frame());
     assert!(!outlet_outer.borrow().needs_frame());
     assert!(!runtime1.frame_requested(), "consumed work idles");
@@ -2680,9 +2686,9 @@ fn outlet_combined_ownership_flow() {
     );
     RouteOutlet::attach_nested(&outlet_outer, &outlet_inner).expect("nested reattaches");
     let reactivated = present_outer_tree_output(&mut runtime1, &outlet_outer);
-    assert!(paints(reactivated.commands(), RED));
-    assert!(paints(reactivated.commands(), YELLOW));
-    assert!(!paints(reactivated.commands(), GREEN));
+    assert!(paints(reactivated.expanded().commands(), RED));
+    assert!(paints(reactivated.expanded().commands(), YELLOW));
+    assert!(!paints(reactivated.expanded().commands(), GREEN));
     assert!(
         outlet_inner.borrow().frame_drive_count() > inner_drives,
         "reactivation drives again"
@@ -3846,9 +3852,9 @@ fn outlet_same_id_replacement_paints_old_then_new() {
     // First present: stale paint (OLD child), committed bookkeeping, and
     // newer work still scheduled.
     let first = present(&mut harness);
-    assert!(paints(first.commands(), RED));
+    assert!(paints(first.expanded().commands(), RED));
     assert!(
-        !paints(first.commands(), GREEN),
+        !paints(first.expanded().commands(), GREEN),
         "the presenting frame predates the mid-build replacement"
     );
     let rb = navigator.current().expect("route B").id;
@@ -3862,7 +3868,7 @@ fn outlet_same_id_replacement_paints_old_then_new() {
     );
     // Second present: the NEW child paints and nothing remains scheduled.
     let second = present(&mut harness);
-    assert!(paints(second.commands(), GREEN));
+    assert!(paints(second.expanded().commands(), GREEN));
     assert!(!harness.outlet.borrow().needs_frame());
     tab_until(&mut harness.runtime, &node_new);
     navigator.pop();
@@ -3953,19 +3959,22 @@ fn outlet_transparent_top_reorder_paints_and_hits_in_order() {
     // First present paints the OLD order (B occludes A under the
     // transparent top) and still owes a frame for the reorder.
     let first = present(&mut harness);
-    assert!(paints(first.commands(), BLUE));
-    assert!(paints(first.commands(), GREEN));
+    assert!(paints(first.expanded().commands(), BLUE));
+    assert!(paints(first.expanded().commands(), GREEN));
     assert!(
-        !paints(first.commands(), RED),
+        !paints(first.expanded().commands(), RED),
         "paint follows the composed order, not the committed one"
     );
     assert!(harness.outlet.borrow().needs_frame());
     // Second present paints the NEW order with the top still
     // transparent; taps hit the new top lower.
     let second = present(&mut harness);
-    assert!(paints(second.commands(), RED));
-    assert!(paints(second.commands(), GREEN));
-    assert!(!paints(second.commands(), BLUE), "A now occludes B");
+    assert!(paints(second.expanded().commands(), RED));
+    assert!(paints(second.expanded().commands(), GREEN));
+    assert!(
+        !paints(second.expanded().commands(), BLUE),
+        "A now occludes B"
+    );
     assert!(!harness.outlet.borrow().needs_frame());
     tap(&mut harness, 100., 100.);
     assert_eq!(taps_a.get(), 1);
@@ -4023,7 +4032,7 @@ fn outlet_modal_barrier_same_key_update_repaints() {
             assert_eq!(result.expect("update never cancels"), 7_u8);
             completed_for_completion.store(true, Ordering::Release);
         });
-    assert!(paints(repaint(&mut harness).commands(), GREEN));
+    assert!(paints(repaint(&mut harness).expanded().commands(), GREEN));
     // Same key, new barrier: the veil repaints, the route ID holds, and
     // the task completes through the preserved lifetime.
     navigator
@@ -4036,9 +4045,9 @@ fn outlet_modal_barrier_same_key_update_repaints() {
         .unwrap();
     assert_eq!(navigator.current().expect("retained").id, id);
     present(&mut harness);
-    assert!(paints(repaint(&mut harness).commands(), RED));
+    assert!(paints(repaint(&mut harness).expanded().commands(), RED));
     assert!(
-        !paints(repaint(&mut harness).commands(), GREEN),
+        !paints(repaint(&mut harness).expanded().commands(), GREEN),
         "the old veil is gone"
     );
     pump_until(&mut harness.runtime, &completed);
@@ -4089,7 +4098,7 @@ fn outlet_modal_pushed_mid_build_abandons_before_veil_paint() {
     );
     let first = present(&mut harness);
     assert!(
-        !paints(first.commands(), GREEN),
+        !paints(first.expanded().commands(), GREEN),
         "the abandoned frame mounts no veil for the unbuilt modal"
     );
     assert!(node_a.has_focus());
@@ -4101,7 +4110,7 @@ fn outlet_modal_pushed_mid_build_abandons_before_veil_paint() {
     assert!(harness.outlet.borrow().needs_frame());
     // Recovery presents veil plus content; the way back restores A.
     let second = present(&mut harness);
-    assert!(paints(second.commands(), GREEN));
+    assert!(paints(second.expanded().commands(), GREEN));
     assert!(!harness.outlet.borrow().needs_frame());
     navigator.pop();
     present(&mut harness);
@@ -4150,10 +4159,13 @@ fn outlet_rebuild_phase_navigation_consumes_pre_trip_snapshot() {
     ));
     let first = present(&mut harness);
     assert!(
-        !paints(first.commands(), YELLOW),
+        !paints(first.expanded().commands(), YELLOW),
         "C pushed mid-rebuild never composed"
     );
-    assert!(paints(first.commands(), BLUE), "pre-trip content painted");
+    assert!(
+        paints(first.expanded().commands(), BLUE),
+        "pre-trip content painted"
+    );
     assert!(node_a.has_focus());
     let rc = navigator.current().expect("C pushed").id;
     assert!(
@@ -4166,7 +4178,7 @@ fn outlet_rebuild_phase_navigation_consumes_pre_trip_snapshot() {
     );
     // The next present converges: mounts C, commits, clears the flag.
     let second = present(&mut harness);
-    assert!(paints(second.commands(), YELLOW));
+    assert!(paints(second.expanded().commands(), YELLOW));
     assert!(!harness.outlet.borrow().needs_frame());
     navigator.pop();
     navigator.pop();
@@ -4210,9 +4222,9 @@ fn outlet_same_attempt_discard_changes_nothing() {
     // The frame composes A and T, then the callback navigates and
     // discards: B never composes although the trip ran.
     let first = present(&mut harness);
-    assert!(paints(first.commands(), GREEN));
+    assert!(paints(first.expanded().commands(), GREEN));
     assert!(
-        !paints(first.commands(), BLUE),
+        !paints(first.expanded().commands(), BLUE),
         "B pushed mid-frame never composed"
     );
     assert!(node_a.has_focus());
@@ -4234,7 +4246,7 @@ fn outlet_same_attempt_discard_changes_nothing() {
     // for covering A: the orphan sweep clears through the scheduler,
     // which is scheduling, not staleness.)
     let second = present(&mut harness);
-    assert!(paints(second.commands(), BLUE));
+    assert!(paints(second.expanded().commands(), BLUE));
     assert!(!harness.outlet.borrow().needs_frame());
     navigator.pop();
     navigator.pop();
@@ -4271,7 +4283,7 @@ fn outlet_nested_same_attempt_discard_changes_nothing() {
     // The trip is armed from construction: it fires on this present's
     // layout, after the slot builder consumed the pre-trip stack.
     let first = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(!paints(first.commands(), YELLOW));
+    assert!(!paints(first.expanded().commands(), YELLOW));
     assert!(
         outlet_inner.borrow().needs_frame(),
         "inner keeps its build-time consumption"
@@ -4286,7 +4298,7 @@ fn outlet_nested_same_attempt_discard_changes_nothing() {
         "the live route binds although never mounted"
     );
     let second = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(second.commands(), YELLOW));
+    assert!(paints(second.expanded().commands(), YELLOW));
     assert!(!outlet_inner.borrow().needs_frame());
     assert!(!runtime.frame_requested());
     let _ = (outer, node_a);
@@ -4329,7 +4341,7 @@ fn outlet_discarded_composition_authorizes_no_frame() {
     )
     .expect("unmounted present still reconciles")
     .0;
-    assert!(!paints(unmounted.commands(), BLUE));
+    assert!(!paints(unmounted.expanded().commands(), BLUE));
     let rb = navigator.current().expect("route B").id;
     assert!(
         harness.outlet.borrow().route_task_scope(rb).is_some(),
@@ -4355,7 +4367,7 @@ fn outlet_discarded_composition_authorizes_no_frame() {
     frame(&mut harness.runtime);
     RouteOutlet::attach(&harness.outlet, &mut harness.runtime).expect("outlet reattaches");
     let remounted = present(&mut harness);
-    assert!(paints(remounted.commands(), BLUE));
+    assert!(paints(remounted.expanded().commands(), BLUE));
     assert!(!harness.outlet.borrow().needs_frame());
     assert!(harness.outlet.borrow().route_task_scope(rb).is_some());
 }
@@ -4502,6 +4514,7 @@ fn outlet_nested_layout_navigation_keeps_build_consumption() {
                 .run_frame(Constraints::tight(Size::new(200., 200.)))
                 .expect("repaint")
                 .0
+                .expanded()
                 .commands(),
             YELLOW
         ),
@@ -4563,7 +4576,7 @@ fn outlet_scheduler_loop_converges_and_idles() {
         .presentation(RoutePresentation::popup(None)),
     );
     let first = present(&mut harness);
-    assert!(!paints(first.commands(), YELLOW));
+    assert!(!paints(first.expanded().commands(), YELLOW));
     assert!(
         harness.runtime.frame_requested(),
         "stale output schedules its follow-up"
@@ -4576,7 +4589,7 @@ fn outlet_scheduler_loop_converges_and_idles() {
     }
     assert_eq!(rounds, 1, "exactly one follow-up converges");
     let settled = repaint(&mut harness);
-    assert!(paints(settled.commands(), YELLOW));
+    assert!(paints(settled.expanded().commands(), YELLOW));
     assert!(!harness.outlet.borrow().needs_frame());
     assert!(!harness.runtime.frame_requested(), "settled tree idles");
     assert!(node_a.has_focus());
@@ -4648,8 +4661,8 @@ fn outlet_deferred_revision_requests_again() {
     ));
     drop(outlet_inner_for_page);
     let remounted = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(remounted.commands(), RED));
-    assert!(paints(remounted.commands(), BLUE));
+    assert!(paints(remounted.expanded().commands(), RED));
+    assert!(paints(remounted.expanded().commands(), BLUE));
     assert!(!outlet_inner.borrow().needs_frame());
     assert!(!outlet_outer.borrow().needs_frame());
     finish_route_scope_focus_frame(&mut runtime, &outlet_outer);
@@ -4692,15 +4705,15 @@ fn outlet_mid_build_navigation_schedules_followup_frame() {
     );
     // Stale but successful: no yellow yet, follow-up scheduled.
     let first = present(&mut harness);
-    assert!(!paints(first.commands(), YELLOW));
-    assert!(paints(first.commands(), BLUE));
+    assert!(!paints(first.expanded().commands(), YELLOW));
+    assert!(paints(first.expanded().commands(), BLUE));
     assert!(
         harness.runtime.frame_requested(),
         "mid-build navigation schedules a follow-up"
     );
     // Follow-up renders the newer content, then goes idle.
     let second = present(&mut harness);
-    assert!(paints(second.commands(), YELLOW));
+    assert!(paints(second.expanded().commands(), YELLOW));
     assert!(
         !harness.runtime.frame_requested(),
         "stable completion schedules nothing"
@@ -4734,7 +4747,7 @@ fn outlet_nested_stale_content_wakes_root_driver() {
     // Stale but successful: no yellow yet, follow-up scheduled although
     // the outer navigator never moved.
     let first = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(!paints(first.commands(), YELLOW));
+    assert!(!paints(first.expanded().commands(), YELLOW));
     assert!(
         runtime.frame_requested(),
         "nested staleness wakes the root driver"
@@ -4746,7 +4759,7 @@ fn outlet_nested_stale_content_wakes_root_driver() {
     );
     // Recovery renders the newer content, then goes idle.
     let second = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(second.commands(), YELLOW));
+    assert!(paints(second.expanded().commands(), YELLOW));
     assert!(
         !runtime.frame_requested(),
         "stable completion schedules nothing"
@@ -4836,7 +4849,7 @@ fn outlet_failed_present_resets_schedule_suppression() {
         }))]),
     ));
     let first = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(!paints(first.commands(), YELLOW));
+    assert!(!paints(first.expanded().commands(), YELLOW));
     assert!(
         runtime.frame_requested(),
         "mid-frame inner navigation schedules a follow-up"
@@ -4884,7 +4897,7 @@ fn outlet_failed_present_resets_schedule_suppression() {
     drop(outlet_inner_for_page);
     RouteOutlet::attach_nested(&outlet_outer, &outlet_inner).expect("nested attaches");
     let recovered = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(recovered.commands(), YELLOW));
+    assert!(paints(recovered.expanded().commands(), YELLOW));
     assert!(!outlet_inner.borrow().needs_frame());
     finish_route_scope_focus_frame(&mut runtime, &outlet_outer);
     assert!(
@@ -4964,7 +4977,7 @@ fn outlet_panicking_present_resets_schedule_suppression() {
     drop(outlet_inner_for_page);
     RouteOutlet::attach_nested(&outlet_outer, &outlet_inner).expect("nested attaches");
     let recovered = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(recovered.commands(), YELLOW));
+    assert!(paints(recovered.expanded().commands(), YELLOW));
     finish_route_scope_focus_frame(&mut runtime, &outlet_outer);
     assert!(!runtime.frame_requested());
     let _ = outer;
@@ -5027,8 +5040,8 @@ fn outlet_scheduling_tracks_participation() {
         .unwrap();
     inner.push_page(Page::new("c", Widget::box_(Size::new(40., 40.), YELLOW)));
     let stale = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(stale.commands(), GREEN));
-    assert!(!paints(stale.commands(), YELLOW));
+    assert!(paints(stale.expanded().commands(), GREEN));
+    assert!(!paints(stale.expanded().commands(), YELLOW));
     assert!(outlet_inner.borrow().needs_frame());
     assert!(
         runtime.frame_requested(),
@@ -5075,9 +5088,9 @@ fn outlet_scheduling_tracks_participation() {
         .unwrap();
     drop(outlet_inner_for_page);
     let remounted = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(remounted.commands(), RED));
-    assert!(paints(remounted.commands(), BLUE));
-    assert!(!paints(remounted.commands(), GREEN));
+    assert!(paints(remounted.expanded().commands(), RED));
+    assert!(paints(remounted.expanded().commands(), BLUE));
+    assert!(!paints(remounted.expanded().commands(), GREEN));
     assert!(!outlet_inner.borrow().needs_frame());
     assert!(!outlet_outer.borrow().needs_frame());
     finish_route_scope_focus_frame(&mut runtime, &outlet_outer);
@@ -5329,14 +5342,17 @@ fn page_routes_animate_in_over_the_page_below_and_out_when_popped() {
         top_animation.animation().status(),
         incular_widgets::AnimationStatus::Forward
     );
-    assert!(paints(list.commands(), BLUE));
-    assert!(!paints(list.commands(), GREEN), "alpha zero does not paint");
+    assert!(paints(list.expanded().commands(), BLUE));
+    assert!(
+        !paints(list.expanded().commands(), GREEN),
+        "alpha zero does not paint"
+    );
     assert_eq!(top_animation.animation().value(), 0.0);
     let list = present_at(&mut harness, start + Duration::from_millis(50));
     assert!((top_animation.animation().value() - 0.5).abs() < 1e-4);
     // The page below stays while the new page animates in, and its
     // secondary animation follows the new page.
-    assert!(paints(list.commands(), BLUE) && paints(list.commands(), GREEN));
+    assert!(paints(list.expanded().commands(), BLUE) && paints(list.expanded().commands(), GREEN));
     assert!(
         (below_secondary.get() - 0.5).abs() < 1e-4,
         "{}",
@@ -5346,7 +5362,7 @@ fn page_routes_animate_in_over_the_page_below_and_out_when_popped() {
     let list = present_at(&mut harness, start + Duration::from_millis(116));
     assert!(top_animation.animation().is_completed());
     assert!(
-        !paints(list.commands(), BLUE),
+        !paints(list.expanded().commands(), BLUE),
         "a settled page hides the page below"
     );
 
@@ -5358,18 +5374,18 @@ fn page_routes_animate_in_over_the_page_below_and_out_when_popped() {
         top_animation.animation().status(),
         incular_widgets::AnimationStatus::Reverse
     );
-    assert!(paints(list.commands(), GREEN) && paints(list.commands(), BLUE));
+    assert!(paints(list.expanded().commands(), GREEN) && paints(list.expanded().commands(), BLUE));
     let list = present_at(&mut harness, popped + Duration::from_millis(50));
     assert!((top_animation.animation().value() - 0.5).abs() < 1e-4);
-    assert!(paints(list.commands(), GREEN));
+    assert!(paints(list.expanded().commands(), GREEN));
     present_at(&mut harness, popped + Duration::from_millis(116));
     assert!(top_animation.animation().is_dismissed());
     let list = present_at(&mut harness, popped + Duration::from_millis(132));
     assert!(
-        !paints(list.commands(), GREEN),
+        !paints(list.expanded().commands(), GREEN),
         "the dismissed page is gone"
     );
-    assert!(paints(list.commands(), BLUE));
+    assert!(paints(list.expanded().commands(), BLUE));
     assert_eq!(below_secondary.get(), 0.0);
 }
 
@@ -5386,21 +5402,24 @@ fn fading_page_reveals_the_route_below_until_its_fade_completes() {
             .transition(RouteTransition::fade_in(Duration::from_millis(100), start)),
     );
     let list = present_at(&mut harness, start);
-    assert!(paints(list.commands(), BLUE));
-    assert!(!paints(list.commands(), GREEN), "alpha zero does not paint");
+    assert!(paints(list.expanded().commands(), BLUE));
+    assert!(
+        !paints(list.expanded().commands(), GREEN),
+        "alpha zero does not paint"
+    );
     let list = present_at(&mut harness, start + Duration::from_millis(50));
     assert!(
-        paints(list.commands(), BLUE),
+        paints(list.expanded().commands(), BLUE),
         "the route below shows while the fade runs"
     );
     assert!(
-        paints(list.commands(), GREEN),
+        paints(list.expanded().commands(), GREEN),
         "the fading page paints at positive opacity"
     );
     present_at(&mut harness, start + Duration::from_millis(116));
     let list = present_at(&mut harness, start + Duration::from_millis(132));
     assert!(
-        !paints(list.commands(), BLUE),
+        !paints(list.expanded().commands(), BLUE),
         "a completed opaque fade hides the route below"
     );
 }
@@ -5431,12 +5450,12 @@ fn popped_fade_and_default_page_routes_stay_mounted_through_reverse() {
         present_at(&mut harness, popped);
         let list = present_at(&mut harness, popped + Duration::from_millis(150));
         assert!(
-            paints(list.commands(), GREEN),
+            paints(list.expanded().commands(), GREEN),
             "the popped route is still mounted mid reverse (default_page={default_page})"
         );
         let list = present_at(&mut harness, popped + Duration::from_millis(284));
         assert!(
-            paints(list.commands(), GREEN),
+            paints(list.expanded().commands(), GREEN),
             "the popped route is mounted until its reverse ends (default_page={default_page})"
         );
         // The 300 ms reverse is done on this frame (strictly after its end). Flutter ticks the
@@ -5445,10 +5464,10 @@ fn popped_fade_and_default_page_routes_stay_mounted_through_reverse() {
         // frame 44), and its animation reports dismissed on it.
         let list = present_at(&mut harness, popped + Duration::from_millis(316));
         assert!(
-            !paints(list.commands(), GREEN),
+            !paints(list.expanded().commands(), GREEN),
             "the popped route leaves on the frame its reverse ends (default_page={default_page})"
         );
-        assert!(paints(list.commands(), BLUE));
+        assert!(paints(list.expanded().commands(), BLUE));
     }
 }
 
@@ -5476,7 +5495,7 @@ fn popped_route_reports_dismissed_on_the_frame_it_leaves() {
     assert!(navigator.pop().is_some());
     present_at(&mut harness, popped);
     let list = present_at(&mut harness, popped + Duration::from_millis(116));
-    assert!(!paints(list.commands(), GREEN));
+    assert!(!paints(list.expanded().commands(), GREEN));
     assert!(controller.is_dismissed());
     assert_eq!(
         statuses.borrow().last(),
@@ -5505,17 +5524,17 @@ fn outlet_hosts_overlay_route_entries_with_barriers() {
     );
     let list = present(&mut harness);
     assert!(
-        paints(list.commands(), BLUE),
+        paints(list.expanded().commands(), BLUE),
         "overlay entries are not opaque"
     );
-    assert!(paints(list.commands(), GREEN) && paints(list.commands(), RED));
+    assert!(paints(list.expanded().commands(), GREEN) && paints(list.expanded().commands(), RED));
     // The barrier covers the page below: the tap dismisses the overlay
     // route instead of reaching the page.
     tap(&mut harness, 150., 150.);
     assert_eq!(below_taps.get(), 0);
     assert_eq!(navigator.routes().len(), 1, "the barrier pops its route");
     let list = present(&mut harness);
-    assert!(!paints(list.commands(), GREEN) && !paints(list.commands(), RED));
+    assert!(!paints(list.expanded().commands(), GREEN) && !paints(list.expanded().commands(), RED));
     tap(&mut harness, 150., 150.);
     assert_eq!(below_taps.get(), 1);
 }
@@ -5638,23 +5657,23 @@ fn set_pages_animates_only_the_new_top_page() {
     let (top, top_animation) = fading_page("top", GREEN);
     navigator.set_pages([home, middle, top]).expect("pages");
     let first = present_at(&mut harness, start);
-    assert!(paints(first.commands(), BLUE));
-    assert!(!paints(first.commands(), RED));
+    assert!(paints(first.expanded().commands(), BLUE));
+    assert!(!paints(first.expanded().commands(), RED));
     assert!(middle_animation.animation().is_dismissed());
     assert_eq!(
         top_animation.animation().status(),
         incular_widgets::AnimationStatus::Forward
     );
     let during = present_at(&mut harness, start + Duration::from_millis(30));
-    assert!(paints(during.commands(), BLUE));
-    assert!(!paints(during.commands(), RED));
+    assert!(paints(during.expanded().commands(), BLUE));
+    assert!(!paints(during.expanded().commands(), RED));
     assert!(middle_animation.animation().is_dismissed());
     assert!((top_animation.animation().value() - 0.3).abs() < 1e-6);
 
     present_at(&mut harness, start + Duration::from_millis(150));
     let settled = present_at(&mut harness, start + Duration::from_millis(166));
-    assert!(paints(settled.commands(), GREEN));
-    assert!(!paints(settled.commands(), RED));
+    assert!(paints(settled.expanded().commands(), GREEN));
+    assert!(!paints(settled.expanded().commands(), RED));
     assert!(top_animation.animation().is_completed());
     assert!(middle_animation.animation().is_completed());
 }
@@ -5678,9 +5697,9 @@ fn set_pages_pops_the_removed_top_and_drops_pages_below_it() {
         top_animation.animation().status(),
         incular_widgets::AnimationStatus::Reverse
     );
-    assert!(paints(list.commands(), GREEN));
+    assert!(paints(list.expanded().commands(), GREEN));
     assert!(
-        !paints(list.commands(), RED),
+        !paints(list.expanded().commands(), RED),
         "the middle page left at once"
     );
 }
@@ -5702,8 +5721,8 @@ fn set_pages_replacing_the_top_drops_the_old_page_at_once() {
         new_animation.animation().status(),
         incular_widgets::AnimationStatus::Forward
     );
-    assert!(!paints(list.commands(), RED));
-    assert!(paints(list.commands(), BLUE));
+    assert!(!paints(list.expanded().commands(), RED));
+    assert!(paints(list.expanded().commands(), BLUE));
 }
 
 /// A custom delegate decides instead: here every page is added and removed
@@ -5730,8 +5749,11 @@ fn a_transition_delegate_can_add_and_remove_pages_without_animation() {
 
     navigator.set_pages([home]).expect("pages");
     let list = present_at(&mut harness, start + Duration::from_millis(16));
-    assert!(!paints(list.commands(), GREEN), "the top page left at once");
-    assert!(paints(list.commands(), BLUE));
+    assert!(
+        !paints(list.expanded().commands(), GREEN),
+        "the top page left at once"
+    );
+    assert!(paints(list.expanded().commands(), BLUE));
 }
 
 /// support-002: Flutter's `PredictiveBackRoute`. A two-route stack whose top
@@ -5783,7 +5805,7 @@ fn a_predictive_back_swipe_drives_the_top_route_and_pops_on_commit() {
     // frames do not move it.
     let list = present_at(&mut harness, start + Duration::from_millis(200));
     assert!((top_animation.animation().value() - 0.75).abs() < 1e-4);
-    assert!(paints(list.commands(), GREEN) && paints(list.commands(), BLUE));
+    assert!(paints(list.expanded().commands(), GREEN) && paints(list.expanded().commands(), BLUE));
     present_at(&mut harness, start + Duration::from_millis(260));
     assert!((top_animation.animation().value() - 0.75).abs() < 1e-4);
 
@@ -5797,7 +5819,7 @@ fn a_predictive_back_swipe_drives_the_top_route_and_pops_on_commit() {
     assert!((value - 0.375).abs() < 0.02, "{value}");
     present_at(&mut harness, start + Duration::from_millis(400));
     let list = present_at(&mut harness, start + Duration::from_millis(420));
-    assert!(!paints(list.commands(), GREEN) && paints(list.commands(), BLUE));
+    assert!(!paints(list.expanded().commands(), GREEN) && paints(list.expanded().commands(), BLUE));
 }
 
 #[test]
@@ -5818,7 +5840,7 @@ fn a_cancelled_predictive_back_swipe_animates_the_route_back_in() {
     let list = present_at(&mut harness, start + Duration::from_millis(400));
     assert!(top_animation.animation().is_completed());
     assert!(navigator.can_pop());
-    assert!(paints(list.commands(), GREEN));
+    assert!(paints(list.expanded().commands(), GREEN));
 }
 
 #[test]

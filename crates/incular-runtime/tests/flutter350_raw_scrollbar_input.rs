@@ -113,7 +113,8 @@ impl Scene {
 }
 
 fn thumb(list: &DisplayList) -> Option<Rect> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .rev()
         .find_map(|command| match command {
@@ -200,20 +201,31 @@ fn a_touch_at_the_trailing_thumb_edge_pages_the_track() {
     for (axis, edge, page, expected_thumb) in [
         (Axis::Vertical, 90., 480., rect(0., 90.)),
         (
-            Axis::Horizontal, 160., 640.,
+            Axis::Horizontal,
+            160.,
+            640.,
             Rect::from_origin_size(Offset::new(0., 594.), Size::new(160., 6.)),
         ),
     ] {
         for (distance, expected) in [(edge - 0.01, 0.), (edge, page), (edge + 0.01, page)] {
             let controller = ScrollController::new();
-            let view = SingleChildScrollView::new(Widget::box_(Size::new(4000., 4000.), Color::WHITE))
-                .controller(controller.clone())
-                .scroll_direction(axis);
+            let view =
+                SingleChildScrollView::new(Widget::box_(Size::new(4000., 4000.), Color::WHITE))
+                    .controller(controller.clone())
+                    .scroll_direction(axis);
             let root = ScrollConfiguration::new(
-                RawScrollbar::new(controller.clone()).thumb_visibility(true).with_child(view),
-            ).behavior(ScrollBehavior::new().scrollbars(false));
-            let runtime = Runtime::new(Directionality::new(TextDirection::Ltr, root).into()).unwrap();
-            let mut scene = Scene { runtime, controller, at: Instant::now() };
+                RawScrollbar::new(controller.clone())
+                    .thumb_visibility(true)
+                    .with_child(view),
+            )
+            .behavior(ScrollBehavior::new().scrollbars(false));
+            let runtime =
+                Runtime::new(Directionality::new(TextDirection::Ltr, root).into()).unwrap();
+            let mut scene = Scene {
+                runtime,
+                controller,
+                at: Instant::now(),
+            };
             scene.frame(0);
             assert_eq!(thumb(&scene.frame(300)), Some(expected_thumb));
             let (x, y) = match axis {
@@ -224,7 +236,11 @@ fn a_touch_at_the_trailing_thumb_edge_pages_the_track() {
             scene.pointer(330, PointerPhase::Up, PointerDeviceKind::Touch, x, y);
             scene.frame(330);
             scene.frame(450);
-            assert_eq!(scene.controller.offset(), expected, "{axis:?} at {distance}");
+            assert_eq!(
+                scene.controller.offset(),
+                expected,
+                "{axis:?} at {distance}"
+            );
         }
     }
 }
@@ -244,7 +260,11 @@ fn an_automatic_thumb_uses_the_same_trailing_edge_hit_rule() {
         scene.frame(320);
         scene.pointer(340, PointerPhase::Up, PointerDeviceKind::Touch, x, y);
         scene.frame(460);
-        assert_eq!(scene.controller.offset(), expected, "automatic bar at y={y}");
+        assert_eq!(
+            scene.controller.offset(),
+            expected,
+            "automatic bar at y={y}"
+        );
     }
 }
 
@@ -321,7 +341,8 @@ fn a_real_overscroll_drag_uses_an_inherited_or_explicit_thumb_floor() {
 }
 
 fn fading_thumb(list: &DisplayList) -> Option<(Rect, u8)> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .rev()
         .find_map(|command| match command {
@@ -391,13 +412,17 @@ fn an_automatic_desktop_scrollbar_also_waits_without_redrawing() {
     scene.pointer(40, PointerPhase::Move, PointerDeviceKind::Touch, 400., 280.);
     scene.frame(40);
     let painted_alpha = |frame: &DisplayList| {
-        frame.commands().iter().find_map(|command| match command {
-            PaintCommand::RRect {
-                brush: incular_rendering::Brush::Solid(color),
-                ..
-            } => Some(color.alpha),
-            _ => None,
-        })
+        frame
+            .expanded()
+            .commands()
+            .iter()
+            .find_map(|command| match command {
+                PaintCommand::RRect {
+                    brush: incular_rendering::Brush::Solid(color),
+                    ..
+                } => Some(color.alpha),
+                _ => None,
+            })
     };
     let full = painted_alpha(&scene.frame(540)).expect("automatic thumb");
     scene.pointer(540, PointerPhase::Up, PointerDeviceKind::Touch, 400., 280.);
@@ -552,7 +577,11 @@ fn a_late_frame_distinguishes_an_unsent_hover_from_real_hover_over_the_thumb() {
         assert_eq!(fading_thumb(&scene.frame(4140)), full);
         assert_eq!(
             fading_thumb(&scene.frame(4290)),
-            if stays_visible { full } else { Some((rect(3., 90.), 79)) }
+            if stays_visible {
+                full
+            } else {
+                Some((rect(3., 90.), 79))
+            }
         );
         assert_eq!(
             fading_thumb(&scene.frame(4440)),
@@ -774,7 +803,10 @@ fn android_and_ios_thumb_drags_can_bounce_and_shrink_the_thumb_until_release() {
         let ink = thumb(&pixels).expect("the overscrolled thumb remains visible");
         assert_eq!(ink.origin, Offset::new(794., 0.));
         assert_eq!(ink.size.width, 6.);
-        assert!((ink.size.height - 80.).abs() < 0.0001, "{platform:?}: {ink:?}");
+        assert!(
+            (ink.size.height - 80.).abs() < 0.0001,
+            "{platform:?}: {ink:?}"
+        );
         scene.touch(660, PointerPhase::Up, 35.);
         for ms in [660, 700, 760, 840, 960, 1120, 1340, 1680] {
             scene.frame(ms);
@@ -827,7 +859,8 @@ fn only_the_inner_thumb_paints_when_the_inner_viewport_moves() {
     };
     let before = scene.frame(0);
     let ink = |list: &DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::Rect { color, .. } if color.red == 17 || color.red == 34 => {
@@ -986,16 +1019,21 @@ fn a_position_attached_later_in_layout_and_explicit_host_metrics_are_supported()
         SingleChildScrollView::new(Widget::box_(Size::new(800., 300.), Color::WHITE))
             .controller(controller.clone()),
     );
-    let mut runtime =
-        Runtime::new(Directionality::new(TextDirection::Ltr, Column::new([bar, viewport.into()])).into())
-            .unwrap();
+    let mut runtime = Runtime::new(
+        Directionality::new(TextDirection::Ltr, Column::new([bar, viewport.into()])).into(),
+    )
+    .unwrap();
 
     assert!(!controller.has_clients());
     runtime
         .run_frame_at(Constraints::tight(SIZE), Instant::now())
         .unwrap();
     assert!(controller.has_clients());
-    assert_eq!(controller.max_offset(), 0., "an attached position needs no scroll range");
+    assert_eq!(
+        controller.max_offset(),
+        0.,
+        "an attached position needs no scroll range"
+    );
 
     let host = ScrollController::new();
     host.update_extents(1200., 600.).unwrap();
@@ -1039,7 +1077,11 @@ fn a_detached_position_does_not_validate_an_always_visible_scrollbar() {
     runtime.schedule_update(root, build(false, false)).unwrap();
     frame(&mut runtime, 300).unwrap();
     assert!(!controller.has_clients());
-    assert_eq!(controller.viewport_extent(), 600., "the old metrics are cached");
+    assert_eq!(
+        controller.viewport_extent(),
+        600.,
+        "the old metrics are cached"
+    );
 
     runtime.schedule_update(root, build(false, true)).unwrap();
     assert!(matches!(
@@ -1059,11 +1101,9 @@ fn removing_an_always_visible_scrollbar_during_layout_skips_its_position_check()
     let build = |with_bar| {
         let controller = controller.clone();
         let viewport = LayoutBuilder::new(move |_, _| {
-            let view = SingleChildScrollView::new(Widget::box_(
-                Size::new(4000., 4000.),
-                Color::WHITE,
-            ))
-            .controller(controller.clone());
+            let view =
+                SingleChildScrollView::new(Widget::box_(Size::new(4000., 4000.), Color::WHITE))
+                    .controller(controller.clone());
             if with_bar {
                 RawScrollbar::new(controller.clone())
                     .thumb_visibility(true)
@@ -1131,7 +1171,10 @@ fn resizing_to_an_exact_fit_removes_scrollbar_ink_and_releases_input() {
     assert!(thumb(&scene.frame(300)).is_some());
     assert_eq!(controller.max_offset(), 100.);
 
-    scene.runtime.schedule_update(root, build(600., true)).unwrap();
+    scene
+        .runtime
+        .schedule_update(root, build(600., true))
+        .unwrap();
     assert_eq!(thumb(&scene.frame(301)), None);
     assert_eq!((controller.min_offset(), controller.max_offset()), (0., 0.));
     scene.touch(310, PointerPhase::Down, 5.);
@@ -1141,7 +1184,10 @@ fn resizing_to_an_exact_fit_removes_scrollbar_ink_and_releases_input() {
     assert_eq!(controller.offset(), 0.);
     assert_eq!(taps.get(), 1, "the now-empty edge no longer captures input");
 
-    scene.runtime.schedule_update(root, build(600., false)).unwrap();
+    scene
+        .runtime
+        .schedule_update(root, build(600., false))
+        .unwrap();
     assert_eq!(thumb(&scene.frame(355)), None);
     scene.touch(360, PointerPhase::Down, 5.);
     scene.touch(370, PointerPhase::Up, 5.);
@@ -1167,15 +1213,19 @@ fn enabling_an_interactive_thumb_and_replacing_its_controller_in_one_frame_is_va
                     let revision = revision.clone();
                     move || revision.set(1)
                 });
-            let view = SingleChildScrollView::new(Widget::box_(Size::new(100., 2000.), Color::WHITE))
-                .controller(controller.clone());
+            let view =
+                SingleChildScrollView::new(Widget::box_(Size::new(100., 2000.), Color::WHITE))
+                    .controller(controller.clone());
             let mut bar = RawScrollbar::new(controller.clone());
             bar.set_style(RawScrollbarStyle {
                 interactive: enabled,
                 thumb_visibility: Some(enabled),
                 ..Default::default()
             });
-            let children = [button.into(), Widget::from(Expanded::new(bar.with_child(view)))];
+            let children = [
+                button.into(),
+                Widget::from(Expanded::new(bar.with_child(view))),
+            ];
             Directionality::new(TextDirection::Ltr, Column::new(children)).into()
         }
     });
@@ -1236,9 +1286,8 @@ fn the_mouse_wheel_scrolls_over_both_the_idle_scrollbar_and_the_content() {
         TargetPlatform::Windows,
     ] {
         let controller = ScrollController::new();
-        let widget =
-            SingleChildScrollView::new(Widget::box_(Size::new(800., 1200.), Color::WHITE))
-                .controller(controller.clone());
+        let widget = SingleChildScrollView::new(Widget::box_(Size::new(800., 1200.), Color::WHITE))
+            .controller(controller.clone());
         let mut scene = scroll_position_scene(controller.clone(), widget, platform);
         assert_eq!(thumb(&scene.frame(300)), Some(rect(0., 300.)));
         scene.wheel(310, 798., 15., 30.);
@@ -1262,11 +1311,19 @@ fn a_held_thumb_ignores_wheel_on_it_but_allows_wheel_over_content() {
     assert!(held > 10.);
 
     scene.wheel(590, 798., 15., 20.);
-    assert_eq!(scene.controller.offset(), held, "the native held thumb owns the edge");
+    assert_eq!(
+        scene.controller.offset(),
+        held,
+        "the native held thumb owns the edge"
+    );
     assert_eq!(thumb(&scene.frame(590)), Some(rect(10., 90.)));
 
     scene.wheel(600, 400., 300., -90.);
-    assert_eq!(scene.controller.offset(), 0., "wheel over the content is independent");
+    assert_eq!(
+        scene.controller.offset(),
+        0.,
+        "wheel over the content is independent"
+    );
     assert_eq!(thumb(&scene.frame(600)), Some(rect(0., 90.)));
     scene.touch(610, PointerPhase::Up, 55.);
     assert_eq!(thumb(&scene.frame(620)), Some(rect(0., 90.)));
@@ -1279,11 +1336,8 @@ fn trackpad_pan_is_safe_at_zero_range_and_scrolls_when_the_range_returns() {
 
     let controller = ScrollController::new();
     let build = |height| {
-        let view = SingleChildScrollView::new(Widget::box_(
-            Size::new(100., height),
-            Color::WHITE,
-        ))
-        .controller(controller.clone());
+        let view = SingleChildScrollView::new(Widget::box_(Size::new(100., height), Color::WHITE))
+            .controller(controller.clone());
         RawScrollbar::new(controller.clone()).with_child(view)
     };
     let mut scene = Scene {
@@ -1382,7 +1436,13 @@ fn growing_only_the_scroll_axis_activates_both_thumb_drag_and_track_tap() {
         let on_track = |main| axis.offset(main, axis.cross_extent(SIZE) - 3.);
         let mouse = |scene: &mut Scene, ms, main| {
             let position = on_track(main);
-            scene.pointer(ms, PointerPhase::Move, PointerDeviceKind::Mouse, position.x, position.y);
+            scene.pointer(
+                ms,
+                PointerPhase::Move,
+                PointerDeviceKind::Mouse,
+                position.x,
+                position.y,
+            );
         };
         let touch = |scene: &mut Scene, ms, phase, main| {
             let position = on_track(main);
@@ -1394,7 +1454,11 @@ fn growing_only_the_scroll_axis_activates_both_thumb_drag_and_track_tap() {
         assert_eq!(thumb(&scene.frame(310)), None);
         touch(&mut scene, 320, PointerPhase::Down, 50.);
         touch(&mut scene, 330, PointerPhase::Up, 50.);
-        assert_eq!(taps.get(), 1, "{axis:?}: transparent edge must not steal the tap");
+        assert_eq!(
+            taps.get(),
+            1,
+            "{axis:?}: transparent edge must not steal the tap"
+        );
         assert_eq!(controller.offset(), 0.);
 
         revision.set(1);
@@ -1433,8 +1497,10 @@ fn cross_axis_margin_moves_the_thumb_inward_and_expands_the_track_without_ink() 
     let view = SingleChildScrollView::new(Widget::box_(Size::new(1000., 1000.), Color::WHITE))
         .controller(controller.clone());
     let mut scene = Scene {
-        runtime: Runtime::new(Directionality::new(TextDirection::Ltr, raw.clone().with_child(view)).into())
-            .unwrap(),
+        runtime: Runtime::new(
+            Directionality::new(TextDirection::Ltr, raw.clone().with_child(view)).into(),
+        )
+        .unwrap(),
         controller,
         at: Instant::now(),
     };
@@ -1442,8 +1508,11 @@ fn cross_axis_margin_moves_the_thumb_inward_and_expands_the_track_without_ink() 
     let list = scene.frame(300);
     let expected = Rect::from_origin_size(Offset::new(764., 0.), Size::new(6., 360.));
     assert_eq!(thumb(&list), Some(expected));
-    assert!(!list.commands().iter().any(|command| {
-        matches!(command, PaintCommand::StrokePath { .. } | PaintCommand::Border { .. })
+    assert!(!list.expanded().commands().iter().any(|command| {
+        matches!(
+            command,
+            PaintCommand::StrokePath { .. } | PaintCommand::Border { .. }
+        )
     }));
 
     raw.tick(scene.at);

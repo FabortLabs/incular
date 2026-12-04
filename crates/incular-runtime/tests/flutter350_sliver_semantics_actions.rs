@@ -419,7 +419,7 @@ fn excluding_sliver_semantics_keeps_its_annotation_and_visual_input() {
             .iter()
             .any(|(_, n)| n.label.as_deref() == Some("other label"))
     );
-    assert!(display.commands().iter().any(|command| matches!(
+    assert!(display.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::Rect { color, rect } if *color == fill && rect.size.height == 10.
     )));
     for phase in [PointerPhase::Down, PointerPhase::Up] {

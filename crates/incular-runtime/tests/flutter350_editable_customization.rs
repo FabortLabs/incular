@@ -7,6 +7,8 @@ use incular_text::{FontStyle, TextEditingController, TextStyle, grapheme_count};
 use incular_widgets::{Builder, EditableText, Widget};
 use std::{cell::RefCell, rc::Rc};
 
+type VisitLog = Rc<RefCell<Vec<(String, Option<Color>, bool)>>>;
+
 fn frame(runtime: &mut Runtime) {
     runtime
         .run_frame(Constraints::tight(Size::new(800., 600.)))
@@ -52,7 +54,7 @@ fn a_context_built_editor_resolves_and_paints_the_ambient_accent_color() {
         Runtime::new(Widget::environment_scope(Accent(color), builder.into())).unwrap();
     frame(&mut runtime);
     let paint = runtime.tree_mut().paint();
-    assert!(paint.commands().iter().any(|command| matches!(
+    assert!(paint.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::GlyphRun { color: actual, .. } if *actual == color
     )));
 }
@@ -83,7 +85,7 @@ fn editable_change_callback_counts_a_family_emoji_as_one_character() {
 
 struct AccentController {
     inner: TextEditingController,
-    visits: Rc<RefCell<Vec<(String, Option<Color>, bool)>>>,
+    visits: VisitLog,
 }
 
 impl incular_widgets::EditableTextController for AccentController {
@@ -126,7 +128,7 @@ fn the_controller_span_callback_receives_inherited_context_and_paints_its_color(
     frame(&mut runtime);
     let check = |runtime: &mut Runtime, color| {
         let paint = runtime.tree_mut().paint();
-        assert!(paint.commands().iter().any(|command| matches!(
+        assert!(paint.expanded().commands().iter().any(|command| matches!(
             command, PaintCommand::GlyphRun { color: actual, .. } if *actual == color
         )));
     };
@@ -209,7 +211,7 @@ fn a_uniform_literal_span_keeps_its_foreground_when_shaping_omits_color_ranges()
     .unwrap();
     frame(&mut runtime);
     let paint = runtime.tree_mut().paint();
-    assert!(paint.commands().iter().any(|command| matches!(
+    assert!(paint.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::GlyphRun { color: actual, .. } if *actual == color
     )));
 }

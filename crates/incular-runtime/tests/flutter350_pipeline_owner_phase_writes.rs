@@ -77,7 +77,7 @@ impl CustomPainter for PaintWrite {
 }
 
 fn contains(list: &DisplayList, wanted: Color) -> bool {
-    list.commands().iter().any(|command| {
+    list.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::Rect { color, .. } if *color == wanted

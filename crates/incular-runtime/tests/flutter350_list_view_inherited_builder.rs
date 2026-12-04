@@ -33,6 +33,7 @@ fn removing_a_source_item_updates_visible_children_and_their_inherited_style() {
     let verify = |runtime: &mut Runtime, present: &[&str], expected_size: f32| {
         let (paint, _) = runtime.run_frame(view).unwrap();
         let used_sizes: Vec<_> = paint
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

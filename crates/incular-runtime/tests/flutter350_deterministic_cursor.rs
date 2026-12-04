@@ -10,7 +10,8 @@ use incular_widgets::{EditableText, FocusNode, TextDirection};
 const CURSOR: Color = Color::rgba(33, 150, 243, 255);
 
 fn is_fully_painted(list: &DisplayList) -> bool {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .any(|command| matches!(command, PaintCommand::Rect { color: CURSOR, .. }))
 }

@@ -95,6 +95,7 @@ fn moving_a_logical_start_border_adjusts_padding_without_reconnecting() {
         let actual = runtime.tree().element_bounds(editor).unwrap();
         assert_eq!(actual.origin, initial.origin + Offset::new(x, 0.));
         assert_eq!(actual.size, Size::new(width, initial.size.height));
+        let display = display.expanded();
         let mut sides =
             display
                 .commands()
@@ -119,6 +120,7 @@ fn moving_a_logical_start_border_adjusts_padding_without_reconnecting() {
         let border = sides.next().expect("paint exactly one red start border");
         assert_eq!(sides.next(), None);
         let glyph = display
+            .expanded()
             .commands()
             .iter()
             .position(|cmd| {

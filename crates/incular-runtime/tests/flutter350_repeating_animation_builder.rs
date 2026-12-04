@@ -166,7 +166,7 @@ fn the_passed_child_stays_the_same_mounted_text_after_a_tick() {
             .iter()
             .all(|got| got.as_ref() == Some(&child))
     );
-    assert!(paint.commands().iter().any(|command| matches!(
+    assert!(paint.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::GlyphRun { run, .. } if run.glyphs.len() == 5
     )));
 }

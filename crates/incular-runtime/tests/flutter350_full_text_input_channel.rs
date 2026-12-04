@@ -819,6 +819,7 @@ fn setting_controller_text_to_empty_removes_the_retained_glyphs() {
     controller.set_text("...");
     let glyphs = |paint: &DisplayList| {
         paint
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -1096,7 +1097,7 @@ fn a_partial_grapheme_selection_renders_and_exact_split_offsets_round_trip() {
         assert_eq!((raw.base_offset, raw.extent_offset), (base, extent));
         assert!(raw.is_directional);
         assert!(node.has_primary_focus());
-        assert!(display.commands().iter().any(|command| {
+        assert!(display.expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::GlyphRun { run, .. } if !run.glyphs.is_empty())
         }));
         assert!(
@@ -1566,7 +1567,7 @@ fn a_user_keyboard_edit_renders_a_partial_family_emoji_with_selection_handles() 
             SelectionChangedCause::Keyboard
         )],
     );
-    assert!(display.commands().iter().any(|command| {
+    assert!(display.expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::GlyphRun { run, .. } if !run.glyphs.is_empty())
     }));
     let state = runtime.tree().text_field_selection_handles(target).unwrap();
@@ -1574,7 +1575,7 @@ fn a_user_keyboard_edit_renders_a_partial_family_emoji_with_selection_handles() 
     let end = handles.end.expect("a selected range has a second handle");
     assert!(handles.start.anchor.x.is_finite() && end.anchor.x.is_finite());
     assert!(handles.start.anchor.y.is_finite() && end.anchor.y.is_finite());
-    assert!(builder_used.borrow().iter().any(|value| *value == handles));
+    assert!(builder_used.borrow().contains(&handles));
 }
 
 #[test]

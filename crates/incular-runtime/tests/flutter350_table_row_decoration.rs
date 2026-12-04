@@ -22,7 +22,7 @@ fn color(value: Color) -> BoxDecoration {
 fn fills(list: &DisplayList) -> Vec<(Color, Rect)> {
     let mut transforms = vec![Transform::IDENTITY];
     let mut out = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(transforms.last().unwrap().then(*transform));
@@ -124,7 +124,7 @@ fn row_backgrounds_follow_retained_rows_without_painting_stale_cells_or_borders(
             (GREEN, rect(10., 45., 40., 20.)),
         ]
     );
-    assert!(!removed.commands().iter().any(|cmd| matches!(
+    assert!(!removed.expanded().commands().iter().any(|cmd| matches!(
         cmd,
         PaintCommand::Border { .. } | PaintCommand::StrokePath { .. }
     )));

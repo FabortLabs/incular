@@ -92,7 +92,7 @@ fn host_metric_changes_reconfigure_only_the_target_view() {
     assert_eq!(updated.logical_size, Size::new(100., 100.));
     assert_eq!(updated.surface_generation, original.surface_generation + 1);
     let paint = frame(&mut app, first);
-    assert!(paint.commands().iter().any(|command| {
+    assert!(paint.expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::Rect { rect, color: RED } if rect.size == Size::new(100., 100.))
     }));
     let untouched_after = app.window_diagnostics(second).unwrap();
@@ -176,7 +176,7 @@ fn frames_are_composited_for_live_window_roots_but_not_after_removal() {
         for id in app.active_window_ids() {
             let paint = frame(&mut app, id);
             let expected = if id == first { RED } else { BLUE };
-            assert!(paint.commands().iter().any(
+            assert!(paint.expanded().commands().iter().any(
                 |command| matches!(command, PaintCommand::Rect { color, .. } if *color == expected)
             ));
             app.note_presented(id, true);
@@ -357,7 +357,7 @@ fn native_startup_mounts_immediately_but_only_paints_when_the_first_warm_up_runs
     assert!(app.schedule_window_warm_up_frame(window));
     assert!(!app.schedule_window_warm_up_frame(window));
     let first_paint = frame(&mut app, window);
-    assert!(first_paint.commands().iter().any(|paint| {
+    assert!(first_paint.expanded().commands().iter().any(|paint| {
         matches!(paint, PaintCommand::GlyphRun { run, .. } if !run.glyphs.is_empty())
     }));
     let projection = app

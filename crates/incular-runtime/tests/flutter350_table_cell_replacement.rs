@@ -54,6 +54,7 @@ fn stateful_replace(columns: usize, count: usize, repump_parent: bool) {
     let (before, _) = runtime.run_frame(frame).unwrap();
     assert!(
         !before
+            .expanded()
             .commands()
             .iter()
             .any(|c| matches!(c, PaintCommand::GlyphRun { .. }))
@@ -83,6 +84,7 @@ fn stateful_replace(columns: usize, count: usize, repump_parent: bool) {
     let (after, _) = runtime.run_frame(frame).unwrap();
     assert!(
         after
+            .expanded()
             .commands()
             .iter()
             .any(|c| matches!(c, PaintCommand::GlyphRun { .. }))
@@ -143,6 +145,7 @@ fn a_replaced_cell_never_needs_to_have_run_its_first_layout() {
     assert!(runtime.tree().element_with_key(&Key::Value(2)).is_some());
     assert!(
         frame
+            .expanded()
             .commands()
             .iter()
             .any(|c| matches!(c, PaintCommand::GlyphRun { .. }))

@@ -69,6 +69,7 @@ impl Fixture {
             .run_frame_at(Constraints::tight(VIEW), self.time)
             .unwrap();
         let mut painted: Vec<_> = paint
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

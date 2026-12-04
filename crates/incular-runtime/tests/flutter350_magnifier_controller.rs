@@ -101,12 +101,12 @@ fn replacement_does_not_reverse_or_let_a_stale_exit_clear_a_new_lens() {
     let mut runtime = mount(&magnifier);
     let now = Instant::now();
 
-    let _ = magnifier.show(now, |_| lens("first"));
+    magnifier.show(now, |_| lens("first"));
     let now = now + duration;
     let _ = animation.tick(now);
     frame(&mut runtime, now);
     assert!(mounted(&runtime, "first"));
-    let _ = magnifier.show(now, |_| lens("second"));
+    magnifier.show(now, |_| lens("second"));
     frame(&mut runtime, now);
     assert!(!mounted(&runtime, "first"));
     assert!(mounted(&runtime, "second"));
@@ -115,7 +115,7 @@ fn replacement_does_not_reverse_or_let_a_stale_exit_clear_a_new_lens() {
     let exit = magnifier.hide(now, true);
     let middle = now + duration / 2;
     let _ = animation.tick(middle);
-    let _ = magnifier.show(middle, |_| lens("third"));
+    magnifier.show(middle, |_| lens("third"));
     assert!(exit.is_canceled());
     let later = middle + duration;
     let _ = animation.tick(later);
@@ -155,11 +155,12 @@ fn a_lens_can_be_inserted_below_a_preexisting_overlay_child() {
     );
     assert!(mounted(&runtime, "lens"));
     let before = list
+        .expanded()
         .commands()
         .iter()
         .position(|command| matches!(command, PaintCommand::PushBackdropFilter { .. }))
         .unwrap();
-    let after = list.commands().iter().position(|command| {
+    let after = list.expanded().commands().iter().position(|command| {
         matches!(command, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. } if *color == FOREGROUND)
     }).unwrap();
     assert!(

@@ -81,6 +81,7 @@ fn an_intrinsic_image_and_its_row_neighbor_stay_aligned_on_a_nearly_complete_swi
     let before = frame(&mut runtime, 0);
     assert!(
         before
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Image { .. }))

@@ -31,7 +31,7 @@ fn scoped(runtime: &Runtime, element: ElementId) -> Option<ViewId> {
 
 fn paint_is_live(list: &DisplayList) {
     assert!(
-        list.commands().iter().any(|operation| matches!(
+        list.expanded().commands().iter().any(|operation| matches!(
             operation,
             PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. }
             if *color == SAMPLE
@@ -344,7 +344,7 @@ fn moving_the_anchored_view_to_the_root_keeps_its_content_visible_once() {
         .run_window_frame_at(root, layout, Instant::now())
         .unwrap()
         .unwrap();
-    assert!(!initial.commands().iter().any(|operation| matches!(
+    assert!(!initial.expanded().commands().iter().any(|operation| matches!(
         operation, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. }
         if *color == SAMPLE
     )));
@@ -366,11 +366,11 @@ fn moving_the_anchored_view_to_the_root_keeps_its_content_visible_once() {
         .unwrap()
         .unwrap();
     paint_is_live(&promoted);
-    assert_eq!(promoted.commands().iter().filter(|operation| matches!(
+    assert_eq!(promoted.expanded().commands().iter().filter(|operation| matches!(
         operation, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. }
         if *color == SAMPLE
     )).count(), 1);
-    assert!(!promoted.commands().iter().any(|operation| matches!(
+    assert!(!promoted.expanded().commands().iter().any(|operation| matches!(
         operation, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. }
         if *color == Color::BLACK
     )));
@@ -449,7 +449,7 @@ fn move_anchor_and_leaf_in_one_update(leaf_before_anchors: bool) {
     let painted = |app: &mut Application, window| {
         app.run_window_frame_at(window, layout, Instant::now())
             .unwrap().unwrap().0
-            .commands().iter().any(|op| {
+            .expanded().commands().iter().any(|op| {
                 matches!(op, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. }
                     if *color == SAMPLE)
             })

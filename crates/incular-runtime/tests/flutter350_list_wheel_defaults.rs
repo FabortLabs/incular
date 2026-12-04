@@ -39,6 +39,7 @@ fn wheel_paints_with_its_default_and_updated_clip_on_the_same_render_object() {
     let viewport = Rect::from_origin_size(Offset::ZERO, SIZE);
     let clips = |display: &incular_rendering::DisplayList| {
         display
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -274,7 +275,7 @@ fn a_wheel_fills_its_parent_and_enforces_each_rows_item_extent() {
         tree.render_size(tree.render_id(child).unwrap()),
         Some(Size::new(200., 50.))
     );
-    assert!(paint.commands().iter().any(|n| matches!(
+    assert!(paint.expanded().commands().iter().any(|n| matches!(
         n,
         PaintCommand::Rect {
             color: Color::WHITE,
@@ -296,6 +297,7 @@ fn painted_wheel_rows(runtime: &mut Runtime, at: Instant) -> Vec<u8> {
         .run_frame_at(Constraints::tight(SIZE), at)
         .unwrap()
         .0
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -805,6 +807,7 @@ fn mounted_middle_row_emits_the_full_default_flutter_paint_transform() {
         .run_frame_at(Constraints::tight(SIZE), Instant::now())
         .unwrap()
         .0;
+    let frame = frame.expanded();
     let (matrix, bounds, projected) = frame
         .commands()
         .iter()
@@ -851,6 +854,7 @@ fn dimmed_wheel_retains_one_opacity_pass_even_for_empty_rows() {
             .unwrap()
             .0;
         frame
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

@@ -487,6 +487,7 @@ fn a_kept_alive_offscreen_portal_loses_only_its_anchor_semantics_and_paint() {
     );
     let list = host.runtime.tree_mut().paint();
     let glyph_colors: Vec<_> = list
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -511,6 +512,7 @@ fn a_kept_alive_offscreen_portal_loses_only_its_anchor_semantics_and_paint() {
     let painted = host.runtime.tree_mut().paint();
     assert_eq!(
         painted
+            .expanded()
             .commands()
             .iter()
             .filter(|command| {
@@ -959,7 +961,7 @@ fn a_side_views_root_portal_is_owned_and_painted_only_by_its_auxiliary_host() {
     assert_eq!(side.transient_surfaces().len(), 1);
     assert!(side.tree().element_with_key(&key).is_some());
     assert_eq!(padding.get(), Some(EdgeInsets::all(17.)));
-    assert!(paint.commands().iter().any(|command| matches!(
+    assert!(paint.expanded().commands().iter().any(|command| matches!(
         command, incular_rendering::PaintCommand::Rect { color, .. } if *color == Color::WHITE
     )));
 }
@@ -999,7 +1001,9 @@ fn partially_visible_anchor_and_popup_use_their_own_viewport_semantic_clips() {
     host.frame();
     let tree = host.runtime.tree().semantics();
     let bounds = ["A", "B"].map(|name| {
-        let mut matching = tree.iter().filter(|(_, node)| node.label.as_deref() == Some(name));
+        let mut matching = tree
+            .iter()
+            .filter(|(_, node)| node.label.as_deref() == Some(name));
         let (_, node) = matching.next().expect("visible semantics label");
         assert!(matching.next().is_none(), "label {name} must appear once");
         assert!(!node.state.hidden);
@@ -1029,12 +1033,15 @@ fn overlay_layout_builder_observes_the_full_anchor_paint_matrix() {
         let (padding, depth, observed) = (padding.clone(), depth.clone(), observed.clone());
         move |_| {
             let observed = observed.clone();
-            let portal = portal(Widget::box_(Size::new(30., 40.), Color::WHITE).with_key("matrix anchor"))
-                .overlay_child_layout_builder(move |_, info| {
-                    observed.borrow_mut().push((info, info.child_paint_transform));
-                    SizedBox::shrink().into()
-                })
-                .show(true);
+            let portal =
+                portal(Widget::box_(Size::new(30., 40.), Color::WHITE).with_key("matrix anchor"))
+                    .overlay_child_layout_builder(move |_, info| {
+                        observed
+                            .borrow_mut()
+                            .push((info, info.child_paint_transform));
+                        SizedBox::shrink().into()
+                    })
+                    .show(true);
             Transform::from_matrix4(
                 Matrix4::translation(0., 0., depth.get()),
                 Padding::new(padding.get(), portal),
@@ -1051,13 +1058,22 @@ fn overlay_layout_builder_observes_the_full_anchor_paint_matrix() {
         assert_eq!(info.overlay_size, Size::new(800., 600.));
     };
     assert_latest(10., 0., 123.);
-    let anchor = host.runtime.tree().element_with_key(&"matrix anchor".into()).unwrap();
+    let anchor = host
+        .runtime
+        .tree()
+        .element_with_key(&"matrix anchor".into())
+        .unwrap();
     padding.set(EdgeInsets::only(0., 20., 0., 0.));
     depth.set(321.);
     revision.set(1);
     host.frame();
     assert_latest(0., 20., 321.);
-    assert_eq!(host.runtime.tree().element_with_key(&"matrix anchor".into()), Some(anchor));
+    assert_eq!(
+        host.runtime
+            .tree()
+            .element_with_key(&"matrix anchor".into()),
+        Some(anchor)
+    );
 
     // Z-only invalidation isn't a layout shift or an affine paint change.
     depth.set(-45.);
@@ -1099,7 +1115,9 @@ fn view_overlay_lays_out_once_after_a_dirty_deep_anchor() {
                 let (measured, layouts) = (measured.clone(), layouts.clone());
                 Widget::stateful_layout_builder(revision.clone(), move |_, constraints| {
                     let size = Size::new(constraints.max_width(), constraints.max_height());
-                    layouts.borrow_mut().push((measured.get(), info.anchor_rect.size, size));
+                    layouts
+                        .borrow_mut()
+                        .push((measured.get(), info.anchor_rect.size, size));
                     SizedBox::shrink().into()
                 })
             }
@@ -1137,7 +1155,9 @@ fn view_overlay_lays_out_once_after_a_dirty_deep_anchor() {
 /// layout for a clean, independently retained sibling in the view.
 #[test]
 fn showing_and_hiding_a_view_overlay_does_not_relayout_a_clean_sibling() {
-    use incular_widgets::{Align, Alignment, LayoutBuilder, OverlayHost, OverlayPortalController, Stack};
+    use incular_widgets::{
+        Align, Alignment, LayoutBuilder, OverlayHost, OverlayPortalController, Stack,
+    };
 
     let controller = OverlayPortalController::new();
     let sibling_layouts = Rc::new(Cell::new(0));
@@ -1179,7 +1199,10 @@ fn showing_and_hiding_a_view_overlay_does_not_relayout_a_clean_sibling() {
         assert_eq!(sibling_layouts.get(), 1);
         assert_eq!(overlay_layouts.get(), expected_layouts);
         assert_eq!(
-            host.runtime.tree().element_with_key(&"view overlay".into()).is_some(),
+            host.runtime
+                .tree()
+                .element_with_key(&"view overlay".into())
+                .is_some(),
             visible,
         );
         assert!(!host.runtime.frame_requested());
@@ -1195,7 +1218,9 @@ fn showing_and_hiding_a_view_overlay_does_not_relayout_a_clean_sibling() {
 
 #[test]
 fn a_portal_discovered_by_deferred_layout_places_and_hits_in_the_same_frame() {
-    use incular_widgets::{Align, Alignment, LayoutBuilder, OverlayPortalController, Positioned, Stack};
+    use incular_widgets::{
+        Align, Alignment, LayoutBuilder, OverlayPortalController, Positioned, Stack,
+    };
 
     let nested = OverlayPortalController::new();
     nested.show();
@@ -1216,10 +1241,14 @@ fn a_portal_discovered_by_deferred_layout_places_and_hits_in_the_same_frame() {
                                 assert_eq!(info.overlay_size, Size::new(800., 600.));
                                 let taps = taps.clone();
                                 let button = Widget::from(
-                                    GestureDetector::new(Widget::box_(Size::new(20., 20.), Color::WHITE))
-                                        .behavior(incular_widgets::HitTestBehavior::Opaque)
-                                        .on_tap(move || taps.set(taps.get() + 1)),
-                                ).with_key("deferred layout button");
+                                    GestureDetector::new(Widget::box_(
+                                        Size::new(20., 20.),
+                                        Color::WHITE,
+                                    ))
+                                    .behavior(incular_widgets::HitTestBehavior::Opaque)
+                                    .on_tap(move || taps.set(taps.get() + 1)),
+                                )
+                                .with_key("deferred layout button");
                                 Stack::new([Widget::from(
                                     Positioned::new(button).left(90.).top(70.),
                                 )])
@@ -1234,10 +1263,15 @@ fn a_portal_discovered_by_deferred_layout_places_and_hits_in_the_same_frame() {
     let mut host = Host::mount(root.into());
     assert_eq!(host.runtime.transient_surfaces().len(), 2);
     let tree = host.runtime.tree();
-    let button = tree.element_with_key(&"deferred layout button".into()).unwrap();
+    let button = tree
+        .element_with_key(&"deferred layout button".into())
+        .unwrap();
     assert_eq!(
         tree.element_bounds(button),
-        Some(Rect::from_origin_size(Offset::new(90., 70.), Size::new(20., 20.))),
+        Some(Rect::from_origin_size(
+            Offset::new(90., 70.),
+            Size::new(20., 20.)
+        )),
     );
     host.tap(Offset::new(100., 80.));
     assert_eq!(taps.get(), 1);
@@ -1260,20 +1294,23 @@ fn a_dirty_popup_viewport_waits_for_updated_anchor_geometry() {
         let extent = extent.clone();
         move |_, _| SizedBox::square(extent.get()).into()
     });
-    let content = portal(anchor)
-        .show(true)
-        .overlay_child_layout_builder({
-            let (row_events, row_revision) = (row_events.clone(), row_revision.clone());
-            move |_, info| {
-                let events = row_events.clone();
-                let revision = row_revision.clone();
-                let row = Widget::stateful_layout_builder(row_revision.clone(), move |_, _| {
-                    events.borrow_mut().push((revision.get(), info.anchor_rect.size));
-                    SizedBox::square(40.).into()
-                });
-                CustomScrollView::new([Box::new(SliverToBoxAdapter::new(row)) as Box<dyn incular_widgets::Sliver>]).into()
-            }
-        });
+    let content = portal(anchor).show(true).overlay_child_layout_builder({
+        let (row_events, row_revision) = (row_events.clone(), row_revision.clone());
+        move |_, info| {
+            let events = row_events.clone();
+            let revision = row_revision.clone();
+            let row = Widget::stateful_layout_builder(row_revision.clone(), move |_, _| {
+                events
+                    .borrow_mut()
+                    .push((revision.get(), info.anchor_rect.size));
+                SizedBox::square(40.).into()
+            });
+            CustomScrollView::new([
+                Box::new(SliverToBoxAdapter::new(row)) as Box<dyn incular_widgets::Sliver>
+            ])
+            .into()
+        }
+    });
     let root = Directionality::new(TextDirection::Ltr, Align::new(Alignment::TOP_LEFT, content));
     let mut host = Host::mount(root.into());
     assert_eq!(*row_events.borrow(), [(0, Size::new(12., 12.))]);
@@ -1281,6 +1318,9 @@ fn a_dirty_popup_viewport_waits_for_updated_anchor_geometry() {
     anchor_revision.set(1);
     row_revision.set(1);
     host.frame();
-    assert_eq!(*row_events.borrow(), [(0, Size::new(12., 12.)), (1, Size::new(30., 30.))]);
+    assert_eq!(
+        *row_events.borrow(),
+        [(0, Size::new(12., 12.)), (1, Size::new(30., 30.))]
+    );
     assert!(!host.runtime.frame_requested());
 }

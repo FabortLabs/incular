@@ -50,7 +50,7 @@ fn frame(runtime: &mut Runtime, at: Instant) -> DisplayList {
 }
 
 fn painted(display: &DisplayList, color: Color) -> bool {
-    display.commands().iter().any(
+    display.expanded().commands().iter().any(
         |command| matches!(command, PaintCommand::Rect { color: actual, .. } if *actual == color),
     )
 }
@@ -306,7 +306,7 @@ fn legacy_and_style_animation_curves_match_pinned_halfway_geometry() {
         tap(&mut runtime, time(10));
         frame(&mut runtime, time(10));
         frame(&mut runtime, time(70));
-        assert_eq!(body_bottom(&runtime), 56.08984375_f32);
+        assert_eq!(body_bottom(&runtime), 56.089_844_f32);
         frame(&mut runtime, time(131));
         assert_eq!(body_bottom(&runtime), 64.);
         frame(&mut runtime, time(200));
@@ -314,7 +314,7 @@ fn legacy_and_style_animation_curves_match_pinned_halfway_geometry() {
         tap(&mut runtime, time(210));
         frame(&mut runtime, time(210));
         frame(&mut runtime, time(270));
-        assert_eq!(body_bottom(&runtime), 46.91015625_f32);
+        assert_eq!(body_bottom(&runtime), 46.910_156_f32);
         assert!(!painted(&frame(&mut runtime, time(331)), BODY));
     }
 }

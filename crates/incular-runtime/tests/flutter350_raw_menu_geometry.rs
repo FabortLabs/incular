@@ -370,7 +370,7 @@ fn menu_and_submenu_render_and_hit_in_the_same_selected_overlay() {
         let mut transforms = vec![Affine::IDENTITY];
         let mut clips = Vec::new();
         let mut painted = Vec::new();
-        for command in list.commands() {
+        for command in list.expanded().commands() {
             match command {
                 PaintCommand::PushTransform { transform } => {
                     transforms.push(transforms.last().unwrap().then(*transform));
@@ -484,7 +484,7 @@ fn transformed_anchors_do_not_transform_their_overlay_controls_again() {
     let list = runtime.run_frame(Constraints::tight(VIEW)).unwrap().0;
     let mut matrices = vec![Affine::IDENTITY];
     let mut panels = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 matrices.push(matrices.last().unwrap().then(*transform));
@@ -691,13 +691,14 @@ fn the_open_raw_menu_panel_keeps_its_caller_supplied_clip_during_update() {
             stack.extend(tree.children(id).unwrap_or_default().iter().copied());
         }
         assert_eq!(observed, [expected]);
-        assert!(paint.commands().iter().any(|command| matches!(
+        assert!(paint.expanded().commands().iter().any(|command| matches!(
             command,
             PaintCommand::PushClipRRect { rrect, coverage: actual, .. }
                 if *actual == coverage && rrect.radii.top_left == 7.
         )));
         assert!(
             !paint
+                .expanded()
                 .commands()
                 .iter()
                 .any(|command| matches!(command, PaintCommand::Border { .. }))

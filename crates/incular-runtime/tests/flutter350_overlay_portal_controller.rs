@@ -17,7 +17,8 @@ fn frame(runtime: &mut Runtime, size: Size) -> DisplayList {
 }
 
 fn order(list: &DisplayList) -> Vec<Color> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { color, .. } if *color == FIRST || *color == SECOND => Some(*color),
@@ -245,8 +246,7 @@ fn duplicate_live_controller_owners_are_rejected_even_while_hidden() {
     let bounds = Constraints::tight(Size::new(200., 100.));
     let error = runtime
         .run_frame(bounds)
-        .err()
-        .expect("duplicate live controllers are invalid");
+        .expect_err("duplicate live controllers are invalid");
     let message = error.to_string();
     assert!(matches!(error,
         TreeError::DuplicateOverlayPortalController { owner, attempted, .. } if owner != attempted
@@ -316,8 +316,7 @@ fn controller_ownership_cannot_be_stolen_by_another_view_and_releases_on_removal
     let mut other = Runtime::new(widget()).unwrap();
     let error = other
         .run_frame(Constraints::tight(size))
-        .err()
-        .expect("a different view cannot steal a mounted controller");
+        .expect_err("a different view cannot steal a mounted controller");
     assert!(
         matches!(error, TreeError::DuplicateOverlayPortalController { owner_tree, .. }
         if owner_tree == original.tree().tree_id())
@@ -640,7 +639,8 @@ fn check_keyed_inversion(
         ]))
     };
     let labels = |list: DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::Rect { color, .. } => {

@@ -9,7 +9,7 @@ use incular_widgets::{
 fn panel_bounds(list: &DisplayList) -> Rect {
     let mut transforms = vec![Transform::IDENTITY];
     let mut panel = None;
-    for op in list.commands() {
+    for op in list.expanded().commands() {
         match op {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(transforms.last().unwrap().then(*transform));
@@ -116,7 +116,7 @@ fn standalone_overlay_can_enable_and_release_metrics_without_manual_installation
         .0
     };
     let contains_panel = |frame: &DisplayList| {
-        frame.commands().iter().any(|command| {
+        frame.expanded().commands().iter().any(|command| {
             matches!(
                 command,
                 PaintCommand::RRect { brush: Brush::Solid(color), .. }
@@ -159,7 +159,8 @@ fn masked_overlay_uses_the_application_hubs_sample_and_releases_observation() {
         .0
     };
     let graph_rects = |list: &DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::Rect { rect, color } => Some((rect.size, *color)),

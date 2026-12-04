@@ -160,6 +160,7 @@ fn expanding_the_viewport_restores_zero_offset_on_the_same_position() {
     ]));
     let has_top = |paint: &DisplayList| {
         paint
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == TOP))

@@ -26,7 +26,8 @@ const NAMES: [&str; 3] = ["lower", "middle", "upper"];
 fn frame(runtime: &mut Runtime) -> Vec<(Color, Rect)> {
     let (list, _) = runtime.run_frame(Constraints::tight(SIZE)).unwrap();
     runtime.tree().verify_invariants().unwrap();
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { rect, color, .. } if COLORS.contains(color) => {
@@ -88,9 +89,7 @@ fn each_onstage_entry_builder_sees_its_actual_overlay_and_fills_the_surface() {
             let owners = owners.clone();
             let layouts = layouts.clone();
             move |context| {
-                let owner = Overlay::of(context)
-                    .ok()
-                    .expect("the mounted builder has an Overlay");
+                let owner = Overlay::of(context).expect("the mounted builder has an Overlay");
                 owners.borrow_mut().push((
                     name,
                     owner.entries()[0].id(),

@@ -762,7 +762,7 @@ fn a_custom_render_sliver_can_park_and_release_its_own_keep_alive_child() {
     let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, scene).into()).unwrap();
     let bounds = Constraints::tight(Size::new(100., 120.));
     let paints_row = |runtime: &mut Runtime| {
-        runtime.run_frame(bounds).unwrap().0.commands().iter().any(|command| {
+        runtime.run_frame(bounds).unwrap().0.expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. } if *color == MARKER)
         })
     };

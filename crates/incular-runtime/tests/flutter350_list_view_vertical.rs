@@ -32,6 +32,7 @@ fn build(top_padding: f32) -> (Runtime, ScrollController) {
 fn painted(runtime: &mut Runtime, expected: &[usize], t: Instant) {
     let (paint, _) = runtime.run_frame_at(Constraints::tight(VIEW), t).unwrap();
     let colors: Vec<_> = paint
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

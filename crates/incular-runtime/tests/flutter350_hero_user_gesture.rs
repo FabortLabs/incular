@@ -20,14 +20,17 @@ const VIEW: Size = Size {
 };
 
 fn paints(list: &DisplayList, expected: Color) -> bool {
-    list.commands().iter().any(|command| match command {
-        PaintCommand::Rect { color, .. } => *color == expected,
-        PaintCommand::RRect {
-            brush: Brush::Solid(color),
-            ..
-        } => *color == expected,
-        _ => false,
-    })
+    list.expanded()
+        .commands()
+        .iter()
+        .any(|command| match command {
+            PaintCommand::Rect { color, .. } => *color == expected,
+            PaintCommand::RRect {
+                brush: Brush::Solid(color),
+                ..
+            } => *color == expected,
+            _ => false,
+        })
 }
 
 fn endpoint(is_top: bool, opt_in: bool) -> Widget {

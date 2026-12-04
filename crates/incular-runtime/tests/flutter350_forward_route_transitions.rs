@@ -21,7 +21,8 @@ const LABELS: [char; 7] = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
 const YELLOW: Color = Color::rgba(255, 255, 0, 255);
 
 fn colors(list: &DisplayList) -> Vec<Color> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { color, .. }

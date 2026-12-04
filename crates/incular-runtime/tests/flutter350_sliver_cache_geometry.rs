@@ -494,7 +494,7 @@ fn zero_height_fill_can_have_paint_budget_without_painting_area_or_exposing_the_
             let tree = rt.tree();
             let fill = tree.element_with_key(&"zero fill".into()).unwrap();
             assert_eq!(tree.element_bounds(fill).unwrap().size, Size::new(800., 0.));
-            assert!(!display.commands().iter().any(|cmd| matches!(
+            assert!(!display.expanded().commands().iter().any(|cmd| matches!(
                 cmd,
                 PaintCommand::Rect { color, rect } if *color == fill_color && rect.size.height > 0.
             )));
@@ -566,26 +566,39 @@ fn verify_adapter_visible_bounds(axis: Axis) {
         Axis::Horizontal => (Size::new(150., 400.), Size::new(150., 600.)),
     };
     let body = Semantics::new(Widget::box_(requested, PAINT))
-        .container(true).label("sliver body");
+        .container(true)
+        .label("sliver body");
     let (adapter, sample) = Record::new(SliverToBoxAdapter::new(body));
-    let viewport = CustomScrollView::new([Box::new(adapter) as Box<dyn Sliver>])
-        .scroll_direction(axis);
+    let viewport =
+        CustomScrollView::new([Box::new(adapter) as Box<dyn Sliver>]).scroll_direction(axis);
     let mut rt = Runtime::new(Directionality::new(TextDirection::Ltr, viewport).into()).unwrap();
     rt.set_platform_semantics_enabled(true);
-    let (display, _) = rt.run_frame(Constraints::tight(Size::new(800., 600.))).unwrap();
+    let (display, _) = rt
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
 
     let (constraints, geometry, _) = sample.get().unwrap();
     assert_eq!(constraints.axis, axis);
     assert_eq!(geometry.paint_extent, 150.);
     assert!(geometry.visible);
     let expected = Rect::from_origin_size(Offset::ZERO, expected);
-    let paints = display.commands().iter().filter_map(|command| match command {
-        PaintCommand::Rect { rect, color } if *color == PAINT => Some(*rect),
-        _ => None,
-    }).collect::<Vec<_>>();
+    let paints = display
+        .expanded()
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Rect { rect, color } if *color == PAINT => Some(*rect),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     assert_eq!(paints, [expected]);
-    let semantics = rt.tree().semantics().iter()
-        .find(|(_, node)| node.label.as_deref() == Some("sliver body")).unwrap().1;
+    let semantics = rt
+        .tree()
+        .semantics()
+        .iter()
+        .find(|(_, node)| node.label.as_deref() == Some("sliver body"))
+        .unwrap()
+        .1;
     assert_eq!(semantics.bounds, expected);
     assert!(!semantics.state.hidden);
 }
@@ -681,7 +694,7 @@ fn fixed_and_prototype_extent_lists_clip_at_the_exact_viewport_edge() {
             let mut runtime = mount(vec![sliver], &ScrollController::new());
             let (list, _) = runtime.run_frame(Constraints::tight(view)).unwrap();
             assert_eq!(
-                list.commands().iter().any(|command| matches!(
+                list.expanded().commands().iter().any(|command| matches!(
                     command, PaintCommand::PushClip { rect } if *rect == viewport
                 )),
                 should_clip,

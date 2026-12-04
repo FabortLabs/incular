@@ -54,6 +54,7 @@ fn verify_window(
     );
     let colors = |paint: &DisplayList| -> Vec<Color> {
         paint
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

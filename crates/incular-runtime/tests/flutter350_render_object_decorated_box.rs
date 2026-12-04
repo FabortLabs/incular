@@ -28,7 +28,7 @@ fn layout(runtime: &mut Runtime) -> DisplayList {
 
 fn fills(frame: &DisplayList) -> Vec<Color> {
     let mut colors = Vec::new();
-    for command in frame.commands() {
+    for command in frame.expanded().commands() {
         match command {
             PaintCommand::RRect {
                 brush: Brush::Solid(color),
@@ -201,8 +201,8 @@ fn a_layered_decoration_does_not_contribute_to_dry_or_real_content_geometry() {
     let minimum = Size::new(12., 10.);
     let bounds = Constraints::new(12., 80., 10., 60.);
     let scene = |has_child| {
-        let mut described = DecoratedBox::empty()
-            .decoration(BoxDecoration::new().color(RED).shape(Circle));
+        let mut described =
+            DecoratedBox::empty().decoration(BoxDecoration::new().color(RED).shape(Circle));
         if has_child {
             described = described.child(Widget::box_(child_size, BLUE));
         }
@@ -223,7 +223,10 @@ fn a_layered_decoration_does_not_contribute_to_dry_or_real_content_geometry() {
         assert_eq!(tree.element_layout_size(root), Some(expected));
         assert_eq!(tree.dry_layout_size(render, bounds), Some(expected));
         assert_eq!(tree.max_intrinsic_width(render, 60.), Some(intrinsic.width));
-        assert_eq!(tree.min_intrinsic_height(render, 80.), Some(intrinsic.height));
+        assert_eq!(
+            tree.min_intrinsic_height(render, 80.),
+            Some(intrinsic.height)
+        );
     }
 }
 
@@ -295,7 +298,9 @@ fn check_position_with_shapes(shapes: [incular_widgets::BoxShape; 3]) {
     .enumerate()
     {
         if index != 0 {
-            runtime.schedule_update(root, scene(shapes[index], position)).unwrap();
+            runtime
+                .schedule_update(root, scene(shapes[index], position))
+                .unwrap();
         }
         let picture = layout(&mut runtime);
         let tree = runtime.tree();
@@ -308,6 +313,7 @@ fn check_position_with_shapes(shapes: [incular_widgets::BoxShape; 3]) {
         );
         assert_eq!(mounts.get(), 1);
         let colors = picture
+            .expanded()
             .commands()
             .iter()
             .filter_map(|op| match op {
@@ -484,6 +490,7 @@ fn replacing_a_decoration_clears_an_omitted_border_and_radius() {
     let before = layout(&mut runtime);
     assert!(
         before
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Border { .. }))
@@ -495,7 +502,7 @@ fn replacing_a_decoration_clears_an_omitted_border_and_radius() {
     let after = layout(&mut runtime);
     assert_eq!(runtime.tree().render_id(root), source);
     assert_eq!(fills(&after), [GREEN]);
-    assert!(after.commands().iter().any(|command| matches!(
+    assert!(after.expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::RRect { rrect, brush: Brush::Solid(GREEN) }
             if rrect.radii == CornerRadii::ZERO && rrect.rect.size == Size::new(800., 600.)
@@ -528,12 +535,12 @@ fn a_new_box_decoration_drops_its_old_fill_but_keeps_unrelated_explicit_paint() 
     let root = runtime.tree().root().unwrap();
     runtime.schedule_update(root, styled()).unwrap();
     let paint = layout(&mut runtime);
-    assert!(paint.commands().iter().any(|command| matches!(
+    assert!(paint.expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Border { rrect, border }
             if border.color == RED && border.width == 2. && rrect.radii == CornerRadii::uniform(3.)
     )));
-    assert!(paint.commands().iter().any(|command| matches!(
+    assert!(paint.expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::RRect {
             brush: Brush::Solid(GREEN),

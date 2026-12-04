@@ -310,7 +310,7 @@ fn the_dialog_inherits_the_selected_navigators_focus_policy_unless_overridden() 
 
 fn veil_alpha(list: &DisplayList, base: Color) -> u8 {
     let expected_size = Size::new(320., 240.);
-    let color = list.commands().iter().find_map(|command| {
+    let color = list.expanded().commands().iter().find_map(|command| {
         let (rect, color) = match command {
             PaintCommand::Rect { rect, color } => (*rect, *color),
             PaintCommand::RRect {
@@ -518,14 +518,19 @@ fn a_custom_barrier_builder_receives_live_details_and_wraps_the_mounted_barrier(
         tree.element_with_key(&"custom-barrier-padding".into())
             .is_some()
     );
-    assert!(list.commands().iter().any(|command| match command {
-        PaintCommand::Rect { color, .. } => *color == green,
-        PaintCommand::RRect {
-            brush: Brush::Solid(color),
-            ..
-        } => *color == green,
-        _ => false,
-    }));
+    assert!(
+        list.expanded()
+            .commands()
+            .iter()
+            .any(|command| match command {
+                PaintCommand::Rect { color, .. } => *color == green,
+                PaintCommand::RRect {
+                    brush: Brush::Solid(color),
+                    ..
+                } => *color == green,
+                _ => false,
+            })
+    );
     assert!(tree.semantics().iter().any(|(_, node)| {
         node.label.as_deref() == Some("barrier_label")
             && node.bounds == Rect::from_origin_size(Offset::new(12., 12.), Size::new(296., 216.))
@@ -697,7 +702,8 @@ fn the_default_dialog_content_fades_linearly_in_both_directions() {
     fixture.show(dialog).unwrap();
     fixture.draw(2);
     let opacity = |list: DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::PushOpacity { alpha, .. } => Some(*alpha),
@@ -716,7 +722,7 @@ fn the_default_dialog_content_fades_linearly_in_both_directions() {
     }
     let settled = fixture.draw(405);
     assert!(
-        !settled.commands().iter().any(|command| {
+        !settled.expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::Rect { color, .. } if *color == red)
         })
     );

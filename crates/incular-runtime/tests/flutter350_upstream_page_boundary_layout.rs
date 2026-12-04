@@ -84,6 +84,7 @@ fn page_view_forwards_the_retained_clip_mode_to_actual_paint_coverage() {
 
         let expected = Rect::from_origin_size(incular_core::Offset::ZERO, Size::new(800., 600.));
         let coverage: Vec<_> = list
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -186,7 +187,8 @@ fn an_empty_viewport_or_short_page_does_not_get_a_conservative_clip() {
         let mut r = Runtime::new(dir(view)).unwrap();
         let list = frame(&mut r);
         assert_eq!(
-            list.commands()
+            list.expanded()
+                .commands()
                 .iter()
                 .any(|command| matches!(command, PaintCommand::PushClip { .. })),
             expected_clip,
@@ -322,6 +324,7 @@ fn animated_last_page_keeps_its_natural_paint_at_pixel_six_width() {
         );
 
         let list = list.unwrap();
+        let list = list.expanded();
         let commands = list.commands();
         assert!(
             commands

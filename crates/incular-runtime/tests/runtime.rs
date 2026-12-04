@@ -272,7 +272,7 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
     let mut transforms = vec![Offset::ZERO];
     let mut rect = None;
     let mut glyph = None;
-    for command in list.commands() {
+    for command in incular_rendering::expand_pictures(list.expanded().commands()) {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(*transforms.last().unwrap() + transform.translation_offset());
@@ -315,6 +315,7 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
             | PaintCommand::PushBackdropFilter { .. }
             | PaintCommand::PushMatrixFilter { .. }
             | PaintCommand::PushProjectiveTransform { .. }
+            | PaintCommand::Picture { .. }
             | PaintCommand::PopEffect => {}
         }
     }

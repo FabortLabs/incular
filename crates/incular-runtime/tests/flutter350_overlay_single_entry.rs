@@ -37,6 +37,7 @@ fn describe(runtime: &mut Runtime) -> Vec<Color> {
     let (frame, _) = runtime.run_frame(bounds()).unwrap();
     runtime.tree().verify_invariants().unwrap();
     frame
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

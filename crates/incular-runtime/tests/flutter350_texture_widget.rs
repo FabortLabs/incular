@@ -19,7 +19,8 @@ fn run(runtime: &mut Runtime) -> (DisplayList, FrameStats) {
 }
 
 fn images(list: &DisplayList) -> Vec<(ImageId, Rect, Rect, ImageSampling)> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Image {

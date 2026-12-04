@@ -108,6 +108,7 @@ fn restoring_obscuring_while_focused_repaints_every_glyph_as_a_mask() {
                 .run_frame(size)
                 .unwrap()
                 .0
+                .expanded()
                 .commands()
                 .iter()
                 .filter_map(|command| match command {
@@ -310,6 +311,7 @@ fn a_platform_password_edit_remains_masked_through_each_caret_tick() {
                 .run_frame_at(bounds, now)
                 .unwrap()
                 .0
+                .expanded()
                 .commands()
                 .iter()
                 .filter_map(|command| match command {

@@ -88,7 +88,7 @@ fn six_expanded_shares_at_400_and_199_do_not_trigger_fractional_overflow() {
                 .take_flex_overflow_diagnostics()
                 .is_empty()
         );
-        assert!(!paint.commands().iter().any(|command| matches!(
+        assert!(!paint.expanded().commands().iter().any(|command| matches!(
             command,
             PaintCommand::PushClip { .. } | PaintCommand::PushClipRRect { .. }
         )));
@@ -261,7 +261,7 @@ fn nonflex_placeholder_in_a_zero_area_view_has_no_overflow_diagnostic() {
                 .is_empty()
         );
         assert_eq!(
-            frame.commands().iter().any(|paint| matches!(
+            frame.expanded().commands().iter().any(|paint| matches!(
                 paint,
                 PaintCommand::Border { .. } | PaintCommand::StrokePath { .. }
             )),

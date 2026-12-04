@@ -998,7 +998,7 @@ fn static_barrier_default_is_unpainted_and_explicit_color_paints_the_full_veil()
     use incular_rendering::{Brush, PaintCommand};
     let mut runtime = Runtime::new(ModalBarrier::new().into()).unwrap();
     let (no_fill, stats) = runtime.run_frame(bounds()).unwrap();
-    assert!(!no_fill.commands().iter().any(|command| {
+    assert!(!no_fill.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::Rect { .. } | PaintCommand::RRect { .. }
@@ -1013,20 +1013,25 @@ fn static_barrier_default_is_unpainted_and_explicit_color_paints_the_full_veil()
     let (colored, stats) = runtime.run_frame(bounds()).unwrap();
     let expected = Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.));
     assert!(
-        colored.commands().iter().any(|command| match command {
-            PaintCommand::Rect { rect, color } => *rect == expected && *color == RED,
-            PaintCommand::RRect {
-                rrect,
-                brush: Brush::Solid(color),
-            } => {
-                rrect.rect == expected && rrect.radii == Default::default() && *color == RED
-            }
-            _ => false,
-        }),
+        colored
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| match command {
+                PaintCommand::Rect { rect, color } => *rect == expected && *color == RED,
+                PaintCommand::RRect {
+                    rrect,
+                    brush: Brush::Solid(color),
+                } => {
+                    rrect.rect == expected && rrect.radii == Default::default() && *color == RED
+                }
+                _ => false,
+            }),
         "unexpected veil paint: {colored:?}"
     );
     assert!(
         !colored
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Border { .. }))

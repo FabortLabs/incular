@@ -321,11 +321,11 @@ fn default_desktop_host_updates_the_same_window_across_declarative_rebuilds() {
         .unwrap()
         .unwrap();
     assert!(
-        display.commands().iter().any(
+        display.expanded().commands().iter().any(
             |command| matches!(command, PaintCommand::Rect { color, .. } if *color == revised)
         ),
         "side recorded commands: {:?}",
-        display.commands(),
+        display.expanded().commands(),
     );
 
     visible.set(false);
@@ -510,7 +510,8 @@ fn an_auxiliary_view_remains_outside_its_anchors_inherited_and_paint_branches() 
             .0
     };
     let has_color = |list: &DisplayList, wanted| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == wanted))
     };

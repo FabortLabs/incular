@@ -82,7 +82,7 @@ fn cover_center_aligns_the_child_and_lets_default_paint_overflow() {
     );
     let mut transforms = vec![Transform::IDENTITY];
     let mut painted = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         let current = *transforms.last().expect("paint transform");
         match command {
             PaintCommand::PushTransform { transform } => transforms.push(current.then(*transform)),

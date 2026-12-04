@@ -85,6 +85,7 @@ fn a_mixed_decoration_animation_keeps_the_same_editor_and_input_client() {
                             | TextInputCommand::Clear { .. }
                     ))
             );
+            let display = display.expanded();
             let commands = display.commands();
             let mut ink = commands
                 .iter()

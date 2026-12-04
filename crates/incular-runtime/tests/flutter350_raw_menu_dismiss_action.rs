@@ -18,6 +18,7 @@ fn frame(runtime: &mut Runtime) -> bool {
         .run_frame(Constraints::tight(Size::new(800., 600.)))
         .unwrap()
         .0
+        .expanded()
         .commands()
         .iter()
         .any(|cmd| matches!(cmd, PaintCommand::Rect { color, .. } if *color == PANEL))

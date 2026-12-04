@@ -12,7 +12,8 @@ const FILL_INK: Color = Color::rgba(0, 0x90, 0xff, 0x90);
 const OUTLINE_INK: Color = Color::rgba(0, 0x90, 0xff, 0xff);
 
 fn overlay_colors(list: &DisplayList) -> Vec<Color> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::StrokePath {
@@ -52,10 +53,16 @@ fn mounted_padding_debug_paint_distinguishes_an_empty_box_from_an_occupied_one()
     let (empty, _) = runtime.run_frame(outer_constraints).unwrap();
     assert_eq!(runtime.tree().diagnostics().layouts, layouts);
     assert_eq!(overlay_colors(&empty), [BOUNDS_INK, SPACING_INK]);
-    assert!(empty.commands().iter().any(|command| matches!(command,
-        PaintCommand::Rect { rect, color } if *color == SPACING_INK
-            && *rect == Rect::from_origin_size(Offset::ZERO, Size::new(30., 25.))
-    )));
+    assert!(
+        empty
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::Rect { rect, color } if *color == SPACING_INK
+                    && *rect == Rect::from_origin_size(Offset::ZERO, Size::new(30., 25.))
+            ))
+    );
     assert!(!runtime.frame_requested());
     runtime.set_debug_paint_padding(true);
     assert!(!runtime.frame_requested());
@@ -83,7 +90,7 @@ fn mounted_padding_debug_paint_distinguishes_an_empty_box_from_an_occupied_one()
         overlay_colors(&occupied),
         [BOUNDS_INK, FILL_INK, OUTLINE_INK]
     );
-    for command in occupied.commands() {
+    for command in occupied.expanded().commands() {
         if let PaintCommand::FillPath {
             path,
             brush: Brush::Solid(color),
@@ -100,9 +107,15 @@ fn mounted_padding_debug_paint_distinguishes_an_empty_box_from_an_occupied_one()
     runtime.set_debug_paint_padding(false);
     let (disabled, _) = runtime.run_frame(outer_constraints).unwrap();
     assert!(overlay_colors(&disabled).is_empty());
-    assert!(disabled.commands().iter().any(|command| matches!(command,
-        PaintCommand::Rect { color, .. } if *color == Color::BLACK
-    )));
+    assert!(
+        disabled
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::Rect { color, .. } if *color == Color::BLACK
+            ))
+    );
 
     runtime
         .schedule_update(root, Padding::builder().padding(padding).build().into())
@@ -152,6 +165,7 @@ fn reversed_padding_slivers_paint_their_physical_debug_ring_without_a_normal_bor
         let (diagnostic, _) = runtime.run_frame(frame).unwrap();
         assert_eq!(runtime.tree().diagnostics().layouts, before);
         assert_eq!(overlay_colors(&diagnostic), [FILL_INK, OUTLINE_INK]);
+        let diagnostic = diagnostic.expanded();
         let fills: Vec<_> = diagnostic
             .commands()
             .iter()
@@ -201,7 +215,7 @@ fn sliver_padding_ring_follows_a_partial_scroll_and_never_leaks_into_normal_pain
     assert!(overlay_colors(&normal).is_empty());
 
     let in_fill = |picture: &DisplayList, point| {
-        picture.commands().iter().any(|command| {
+        picture.expanded().commands().iter().any(|command| {
             matches!(command,
             PaintCommand::FillPath { path, brush: Brush::Solid(FILL_INK), fill_rule }
                 if path.contains(point, *fill_rule))
@@ -250,7 +264,7 @@ fn a_reversed_sliver_debug_ring_tracks_child_resize_inside_the_same_viewport() {
     let lease = controller.attachment_id();
     let point = Offset::new(3., 510.);
     let covered = |picture: &DisplayList| {
-        picture.commands().iter().any(|command| {
+        picture.expanded().commands().iter().any(|command| {
             matches!(command,
             PaintCommand::FillPath { path, brush: Brush::Solid(FILL_INK), fill_rule }
                 if path.contains(point, *fill_rule))
@@ -277,9 +291,15 @@ fn a_childless_padding_sliver_paints_only_its_gray_debug_extent() {
     runtime.set_debug_paint_padding(true);
     let (diagnostic, _) = runtime.run_frame(frame).unwrap();
     assert_eq!(overlay_colors(&diagnostic), [SPACING_INK]);
-    assert!(diagnostic.commands().iter().any(|command| matches!(command,
+    assert!(
+        diagnostic
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
         PaintCommand::Rect { rect, color } if *color == SPACING_INK
-            && *rect == Rect::from_origin_size(Offset::ZERO, Size::new(800., 20.)))));
+            && *rect == Rect::from_origin_size(Offset::ZERO, Size::new(800., 20.))))
+    );
 }
 
 #[test]
@@ -308,7 +328,7 @@ fn occupied_outer_padding_and_childless_sliver_keep_separate_debug_shapes() {
     let mut outer_box = Vec::new();
     let mut cyan_outlines = 0;
     let guide = Color::rgba(0x33, 0xcc, 0x33, 0xff);
-    for command in picture.commands() {
+    for command in picture.expanded().commands() {
         let transform = *transforms.last().unwrap();
         match command {
             PaintCommand::PushTransform { transform: next } => {
@@ -405,7 +425,7 @@ fn occupied_padding_sliver_records_its_ring_separately_from_the_empty_box_it_wra
     let mut gray = Vec::new();
     let mut blue = Vec::new();
     let guide = Color::rgba(0x33, 0xcc, 0x33, 0xff);
-    for command in enabled.commands() {
+    for command in enabled.expanded().commands() {
         let transform = *transforms.last().unwrap();
         match command {
             PaintCommand::PushTransform { transform: next } => {

@@ -22,6 +22,7 @@ fn frame(runtime: &mut Runtime) -> DisplayList {
 
 fn actual_ink(display: &DisplayList) -> usize {
     display
+        .expanded()
         .commands()
         .iter()
         .filter(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == INK))

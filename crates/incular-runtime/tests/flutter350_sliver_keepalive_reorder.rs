@@ -83,6 +83,7 @@ fn show(runtime: &mut Runtime, visible: u8) {
         .run_frame(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
     let colors: Vec<_> = paint
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -199,6 +200,7 @@ fn show_in_order(runtime: &mut Runtime, visible: &[u8]) {
         .run_frame(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
     let colors: Vec<_> = paint
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

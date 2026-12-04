@@ -16,18 +16,21 @@ fn page(color: Color) -> Widget {
 }
 
 fn paints(list: &DisplayList, color: Color) -> bool {
-    list.commands().iter().any(|command| match command {
-        PaintCommand::Rect { color: fill, .. }
-        | PaintCommand::RRect {
-            brush: Brush::Solid(fill),
-            ..
-        }
-        | PaintCommand::FillPath {
-            brush: Brush::Solid(fill),
-            ..
-        } => *fill == color,
-        _ => false,
-    })
+    list.expanded()
+        .commands()
+        .iter()
+        .any(|command| match command {
+            PaintCommand::Rect { color: fill, .. }
+            | PaintCommand::RRect {
+                brush: Brush::Solid(fill),
+                ..
+            }
+            | PaintCommand::FillPath {
+                brush: Brush::Solid(fill),
+                ..
+            } => *fill == color,
+            _ => false,
+        })
 }
 
 #[test]
@@ -84,7 +87,7 @@ fn removing_the_current_page_reveals_its_predecessor_without_reverse_paint() {
     assert!(
         paints(&before, B),
         "before removal: {:?}",
-        before.commands()
+        before.expanded().commands()
     );
     assert!(b_animation.is_completed());
 

@@ -24,7 +24,8 @@ fn paint(runtime: &mut Runtime, height: f32) -> DisplayList {
 }
 
 fn clip(list: &DisplayList) -> Vec<(ClipCoverage, Rect, bool)> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::PushClip { rect } => Some((ClipCoverage::HardEdge, *rect, false)),
@@ -57,6 +58,7 @@ fn flex_records_the_configured_clip_only_when_the_main_axis_overflows() {
         runtime.schedule_update(root, view(Some(mode))).unwrap();
         let overflow = paint(&mut runtime, 100.);
         assert_eq!(clip(&overflow), [(coverage, bounds, isolated)]);
+        let overflow = overflow.expanded();
         let commands = overflow.commands();
         let push = commands
             .iter()
@@ -81,7 +83,7 @@ fn flex_records_the_configured_clip_only_when_the_main_axis_overflows() {
 
         let fitting = paint(&mut runtime, 250.);
         assert_eq!(clip(&fitting), []);
-        assert!(fitting.commands().iter().any(|command| matches!(
+        assert!(fitting.expanded().commands().iter().any(|command| matches!(
             command,
             PaintCommand::Rect {
                 color: Color::WHITE,

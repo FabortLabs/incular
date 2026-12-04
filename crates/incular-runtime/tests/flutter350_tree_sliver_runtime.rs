@@ -145,6 +145,7 @@ fn stock_rows_inherit_text_style_and_reserve_the_flutter_label_inset() {
         // The frame paints both branch arrows and the visible labels in
         // source order. "Fourth" is still cached but cannot draw at y=600.
         let glyph_counts: Vec<_> = picture
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -436,7 +437,7 @@ fn stock_tree_expansion_keeps_flutter_paint_order_at_each_sample() {
         let (picture, _) = runtime.run_frame_at(host, stamp).unwrap();
         let mut glyph_counts = Vec::new();
         let mut clips = Vec::new();
-        for op in picture.commands() {
+        for op in picture.expanded().commands() {
             match op {
                 PaintCommand::GlyphRun { run, .. } => glyph_counts.push(run.glyphs.len()),
                 // Stock text and icons have their own local clips. Only

@@ -148,14 +148,17 @@ impl View {
 }
 
 fn contains_header(list: &DisplayList) -> bool {
-    list.commands().iter().any(|command| match command {
-        PaintCommand::Rect { color, .. }
-        | PaintCommand::RRect {
-            brush: Brush::Solid(color),
-            ..
-        } => *color == HEADER_COLOR,
-        _ => false,
-    })
+    list.expanded()
+        .commands()
+        .iter()
+        .any(|command| match command {
+            PaintCommand::Rect { color, .. }
+            | PaintCommand::RRect {
+                brush: Brush::Solid(color),
+                ..
+            } => *color == HEADER_COLOR,
+            _ => false,
+        })
 }
 
 /// sliver_floating_header_test.dart:9

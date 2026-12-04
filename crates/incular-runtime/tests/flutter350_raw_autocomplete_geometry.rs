@@ -548,7 +548,7 @@ pub fn verify_scrolled_autocomplete_focus_policy(browser: bool) {
     const OPTION_INK: incular_core::Color = incular_core::Color::rgba(1, 17, 203, 239);
     // Isolate actual option draws from other framework diagnostics.
     let draws_options = |frame: &DisplayList| {
-        frame.commands().iter().any(
+        frame.expanded().commands().iter().any(
             |command| matches!(command, PaintCommand::Rect { color, .. } if *color == OPTION_INK),
         )
     };

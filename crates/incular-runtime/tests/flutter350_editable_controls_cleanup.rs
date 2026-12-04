@@ -16,7 +16,7 @@ const LIMITS: Size = Size {
 };
 
 fn paints_toolbar(list: &DisplayList) -> bool {
-    list.commands().iter().any(|command| {
+    list.expanded().commands().iter().any(|command| {
         matches!(
             command, PaintCommand::Rect { color, .. } if *color == TOOLBAR
         )
@@ -365,7 +365,7 @@ fn accessory_changes_do_not_move_or_clip_an_inline_widget_or_share_state_between
     assert!(!first_menu.is_showing());
     let inline_draws =
         |display: &DisplayList| {
-            display.commands().iter().filter(|command| {
+            display.expanded().commands().iter().filter(|command| {
         matches!(command, PaintCommand::Rect { color, .. } if *color == INLINE)
     }).count()
         };

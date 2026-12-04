@@ -255,7 +255,8 @@ fn reject_page_commands_when_two_live_views_share_a_controller() {
         let mut r =
             Runtime::new(Directionality::new(TextDirection::Ltr, Column::new(branches)).into())
                 .unwrap();
-        r.run_frame(Constraints::tight(Size::new(800., 600.))).unwrap();
+        r.run_frame(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
         assert_eq!(c.positions().len(), 2);
         assert_eq!(bounds(&r, 10).unwrap().size, Size::new(800., 300.));
         assert_eq!(bounds(&r, 20).unwrap().size, Size::new(800., 300.));
@@ -418,7 +419,7 @@ fn covered_route_accepts_a_page_command_before_its_first_layout() {
         let (covered, _) =
             RouteOutlet::present_frame_at(&outlet, &mut runtime, viewport, now).unwrap();
         let paints = |list: &incular_rendering::DisplayList, expected| {
-            list.commands().iter().any(|command| {
+            list.expanded().commands().iter().any(|command| {
                 matches!(command,
                 PaintCommand::Rect { color, .. } if *color == expected)
             })
@@ -469,7 +470,7 @@ fn covered_controller_handoff_keeps_the_position_and_transfers_authority_before_
         Color::rgba(67, 11, 165, 255),
     ];
     let paints = |list: &DisplayList, expected| {
-        list.commands().iter().any(|command| {
+        list.expanded().commands().iter().any(|command| {
             matches!(command,
             PaintCommand::Rect { color, .. } if *color == expected)
         })

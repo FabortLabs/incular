@@ -21,7 +21,7 @@ fn draw(runtime: &mut Runtime) -> DisplayList {
 }
 
 fn draws_beam(list: &DisplayList) -> bool {
-    list.commands().iter().any(|command| {
+    list.expanded().commands().iter().any(|command| {
         matches!(
             command, PaintCommand::FillPath { brush: Brush::Solid(color), .. } if *color == BEAM
         )
@@ -43,10 +43,11 @@ fn logo_margin_moves_the_actual_path_and_respects_background_or_foreground_paint
     let logo = FlutterLogoDecoration::new().margin(EdgeInsets::all(20.));
     for (position, behind) in [(Background, true), (Foreground, false)] {
         let list = paint_decoration(logo, position);
-        let art = list.commands().iter().position(|command| matches!(
+        let art = list.expanded().commands().iter().position(|command| matches!(
             command, PaintCommand::FillPath { brush: Brush::Solid(color), .. } if *color == BEAM
         )).unwrap();
         let white = list
+            .expanded()
             .commands()
             .iter()
             .position(|command| {
@@ -57,13 +58,17 @@ fn logo_margin_moves_the_actual_path_and_respects_background_or_foreground_paint
             .unwrap();
         assert_eq!(art < white, behind);
         let expected_x = 20. + 160. / 202. * 18.;
-        assert!(list.commands()[..art].iter().any(|command| match command {
-            PaintCommand::PushTransform { transform } => {
-                let origin = transform.transform_point(Offset::ZERO);
-                (origin.x - expected_x).abs() < 0.001 && origin.y == 20.
-            }
-            _ => false,
-        }));
+        assert!(
+            list.expanded().commands()[..art]
+                .iter()
+                .any(|command| match command {
+                    PaintCommand::PushTransform { transform } => {
+                        let origin = transform.transform_point(Offset::ZERO);
+                        (origin.x - expected_x).abs() < 0.001 && origin.y == 20.
+                    }
+                    _ => false,
+                })
+        );
     }
 }
 
@@ -73,7 +78,7 @@ fn interpolated_logo_repaints_with_group_opacity_and_no_stale_path_at_zero() {
     let half = FlutterLogoDecoration::lerp_optional(None, Some(&last), 0.5).unwrap();
     let halfway = paint_decoration(*half, DecorationPosition::Foreground);
     assert!(draws_beam(&halfway));
-    assert!(halfway.commands().iter().any(|command| matches!(
+    assert!(halfway.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::PushOpacity { alpha, .. } if *alpha == 128. / 255.
     )));
     let gone = FlutterLogoDecoration::lerp_optional(Some(&last), None, 1.).unwrap();
@@ -93,15 +98,21 @@ fn style_transitions_paint_the_word_mark_with_actual_clip_and_gradient_layers() 
         let list = paint_decoration(*value, DecorationPosition::Foreground);
         assert!(draws_beam(&list));
         assert!(
-            list.commands()
+            list.expanded()
+                .commands()
                 .iter()
                 .any(|command| matches!(command, PaintCommand::GlyphRun { .. }))
         );
-        assert!(list.commands().iter().any(|command| match command {
-            PaintCommand::PushShaderMask { .. } => stacked,
-            PaintCommand::PushClipPath { .. } => !stacked,
-            _ => false,
-        }));
+        assert!(
+            list.expanded()
+                .commands()
+                .iter()
+                .any(|command| match command {
+                    PaintCommand::PushShaderMask { .. } => stacked,
+                    PaintCommand::PushClipPath { .. } => !stacked,
+                    _ => false,
+                })
+        );
     }
 }
 
@@ -130,12 +141,17 @@ fn a_mixed_decoration_transition_replaces_the_logo_with_the_box_at_halfway() {
         runtime.tree().element_with_key(&"transition child".into()),
         Some(child)
     );
-    assert!(list.commands().iter().any(|command| match command {
-        PaintCommand::Rect { color, .. }
-        | PaintCommand::RRect {
-            brush: Brush::Solid(color),
-            ..
-        } => *color == Color::BLACK,
-        _ => false,
-    }));
+    assert!(
+        list.expanded()
+            .commands()
+            .iter()
+            .any(|command| match command {
+                PaintCommand::Rect { color, .. }
+                | PaintCommand::RRect {
+                    brush: Brush::Solid(color),
+                    ..
+                } => *color == Color::BLACK,
+                _ => false,
+            })
+    );
 }

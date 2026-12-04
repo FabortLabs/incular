@@ -27,14 +27,17 @@ const VIEW: Size = Size {
 };
 
 fn paints(list: &DisplayList, color: Color) -> bool {
-    list.commands().iter().any(|command| match command {
-        PaintCommand::Rect { color: actual, .. } => *actual == color,
-        PaintCommand::RRect {
-            brush: Brush::Solid(actual),
-            ..
-        } => *actual == color,
-        _ => false,
-    })
+    list.expanded()
+        .commands()
+        .iter()
+        .any(|command| match command {
+            PaintCommand::Rect { color: actual, .. } => *actual == color,
+            PaintCommand::RRect {
+                brush: Brush::Solid(actual),
+                ..
+            } => *actual == color,
+            _ => false,
+        })
 }
 
 fn center_hero(size: f32, color: Color, key: &str) -> Widget {
@@ -204,11 +207,11 @@ fn distinct_global_keys_keep_the_source_state_across_the_outbound_and_return_fli
             ColoredBox::new(OLD, SizedBox::square(200.)).into()
         }
     })
-    .with_key(source_key.clone());
+    .with_key(source_key);
     let destination_stateful = Widget::with_mounted_value(Cell::<u32>::default, |_, _| {
         ColoredBox::new(NEW, SizedBox::square(100.)).into()
     })
-    .with_key(destination_key.clone());
+    .with_key(destination_key);
     let wrap = |child| Center::new(Hero::new("global", child).transition_on_user_gestures(true));
     let nav = Navigator::new();
     nav.push(Route::new("home", wrap(source_stateful)));

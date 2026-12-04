@@ -155,7 +155,8 @@ fn a_rebuilt_portal_refreshes_a_stable_builder_with_new_paint() {
     });
     let mut runtime = mount(child);
     let contains = |list: &DisplayList, wanted| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == wanted))
     };

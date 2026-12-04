@@ -99,14 +99,17 @@ fn box_color() -> Color {
 }
 
 fn box_paints(list: &DisplayList) -> bool {
-    list.commands().iter().any(|command| match command {
-        PaintCommand::Rect { color, .. }
-        | PaintCommand::RRect {
-            brush: Brush::Solid(color),
-            ..
-        } => *color == box_color(),
-        _ => false,
-    })
+    list.expanded()
+        .commands()
+        .iter()
+        .any(|command| match command {
+            PaintCommand::Rect { color, .. }
+            | PaintCommand::RRect {
+                brush: Brush::Solid(color),
+                ..
+            } => *color == box_color(),
+            _ => false,
+        })
 }
 
 fn verify_full_reverse(reverse: Option<u64>, content: Content) {
@@ -183,7 +186,8 @@ fn customized_transition_reverse_does_not_wait_for_the_forward_duration() {
 }
 
 fn first_opacity(list: &DisplayList) -> f32 {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .find_map(|command| match command {
             PaintCommand::PushOpacity { alpha, .. } => Some(*alpha),
@@ -873,12 +877,16 @@ fn tapped_custom_page_route_builds_live_fade_and_scale_until_it_covers_home() {
     };
     let blue = Color::rgba(33, 150, 243, 255);
     let paints = |picture: &DisplayList, ink| {
-        picture.commands().iter().any(|command| match command {
-            PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. } => {
-                *color == ink
-            }
-            _ => false,
-        })
+        picture
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| match command {
+                PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. } => {
+                    *color == ink
+                }
+                _ => false,
+            })
     };
     let green = Color::rgba(76, 175, 80, 255);
     let incoming = route(
@@ -942,7 +950,7 @@ fn tapped_custom_page_route_builds_live_fade_and_scale_until_it_covers_home() {
     let picture = mounted.draw(54);
     let alpha = primary.value();
     assert!((alpha - 1. / 6.).abs() < 1e-6);
-    assert!(picture.commands().iter().any(|command| matches!(
+    assert!(picture.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::PushOpacity { alpha: opacity, .. } if (*opacity - (alpha * 255.).round() / 255.).abs() < 1e-6
     )));
     let x = |local| {

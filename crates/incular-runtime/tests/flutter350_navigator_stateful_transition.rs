@@ -11,8 +11,8 @@ use incular_navigation::{Navigator, PageRouteBuilder, Route};
 use incular_rendering::PaintCommand;
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{
-    Center, ColoredBox, Directionality, GestureDetector, HitTestBehavior, Offstage, SizedBox, SlideTransition,
-    Stack, Text, Widget,
+    Center, ColoredBox, Directionality, GestureDetector, HitTestBehavior, Offstage, SizedBox,
+    SlideTransition, Stack, Text, Widget,
 };
 
 const VIEW: Size = Size {
@@ -31,9 +31,12 @@ fn page(
     on_tap: impl Fn() + 'static,
 ) -> Route {
     let target = Widget::from(Center::new(
-        GestureDetector::new(SizedBox::square(60.).child(ColoredBox::new(marker_color(label), Center::new(Text::new(label)))))
-            .behavior(HitTestBehavior::Opaque)
-            .on_tap(on_tap),
+        GestureDetector::new(SizedBox::square(60.).child(ColoredBox::new(
+            marker_color(label),
+            Center::new(Text::new(label)),
+        )))
+        .behavior(HitTestBehavior::Opaque)
+        .on_tap(on_tap),
     ));
     let stateful = Widget::stateful_builder(Rc::new(Cell::new(0)), move |_| {
         builds.set(builds.get() + 1);
@@ -70,7 +73,7 @@ fn tap(runtime: &mut Runtime) {
 fn visible(runtime: &mut Runtime) -> [bool; 2] {
     let painted = runtime.tree_mut().paint();
     ["X", "Y"].map(|label| {
-        painted.commands().iter().any(|command| {
+        painted.expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::Rect { color, .. } if *color == marker_color(label))
         })
     })
@@ -143,7 +146,11 @@ fn stateful_pages_are_visible_and_retained_at_the_exact_push_and_pop_frames() {
 
     tap(&mut runtime);
     assert_eq!(navigator.current().unwrap().id, home_route);
-    assert_eq!(visible(&mut runtime), [false, true], "before the next build");
+    assert_eq!(
+        visible(&mut runtime),
+        [false, true],
+        "before the next build"
+    );
     draw(&mut runtime, 1033);
     draw(&mut runtime, 1033);
     assert_eq!(visible(&mut runtime), [true, true]);

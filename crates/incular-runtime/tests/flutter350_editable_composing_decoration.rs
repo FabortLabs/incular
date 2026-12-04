@@ -43,7 +43,8 @@ fn frame(runtime: &mut Runtime) -> DisplayList {
 }
 
 fn underlines(list: &DisplayList) -> Vec<Rect> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { rect, color } if *color == INK => Some(*rect),
@@ -53,7 +54,8 @@ fn underlines(list: &DisplayList) -> Vec<Rect> {
 }
 
 fn glyphs(list: &DisplayList) -> usize {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::GlyphRun { run, color } if *color == INK => Some(run.glyphs.len()),

@@ -344,6 +344,7 @@ fn paint_app(app: &mut Application) {
         .expect("paint the retained application");
     assert!(
         display
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, incular_rendering::PaintCommand::GlyphRun { .. }))

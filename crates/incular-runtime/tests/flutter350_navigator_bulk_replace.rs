@@ -50,7 +50,7 @@ fn tile(name: &'static str, color: Color, hero: bool, x: f32, y: f32) -> Widget 
 }
 
 fn paints(list: &DisplayList, color: Color) -> bool {
-    list.commands().iter().any(|command| {
+    list.expanded().commands().iter().any(|command| {
         matches!(
             command, PaintCommand::Rect { color: actual, .. } if *actual == color
         )

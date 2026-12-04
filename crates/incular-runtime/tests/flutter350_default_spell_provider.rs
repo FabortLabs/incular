@@ -133,7 +133,7 @@ fn a_platform_default_is_per_editor_and_never_replaces_an_explicit_checker() {
             .text_field_spell_check_results(first_field)
             .is_some()
     );
-    assert!(styled.commands().iter().any(|cmd| {
+    assert!(styled.expanded().commands().iter().any(|cmd| {
         matches!(cmd, PaintCommand::GlyphRun { color, .. } if *color == MISSPELLING)
     }));
 
@@ -147,7 +147,7 @@ fn a_platform_default_is_per_editor_and_never_replaces_an_explicit_checker() {
             .text_field_spell_check_results(first_field)
             .is_none()
     );
-    assert!(!restored.commands().iter().any(|cmd| {
+    assert!(!restored.expanded().commands().iter().any(|cmd| {
         matches!(cmd, PaintCommand::GlyphRun { color, .. } if *color == MISSPELLING)
     }));
     user.insert_text(" remains");

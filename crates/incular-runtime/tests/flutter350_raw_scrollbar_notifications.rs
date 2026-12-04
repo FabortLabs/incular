@@ -53,7 +53,8 @@ fn frame(runtime: &mut Runtime, at: Instant) -> DisplayList {
 }
 
 fn thumbs(list: &DisplayList) -> Vec<Rect> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { rect, color } if *color == INK => Some(*rect),

@@ -46,20 +46,23 @@ fn wire(runtime: &mut Runtime, sender: Value, phase: &str, position: Value) -> O
 }
 
 fn floating_caret_rect(list: &DisplayList) -> Option<incular_core::Rect> {
-    list.commands().iter().find_map(|command| match command {
-        PaintCommand::RRect {
-            rrect,
-            brush: Brush::Solid(color),
-        } if *color
-            == Color {
-                alpha: 191,
-                ..CURSOR
-            } =>
-        {
-            Some(rrect.rect)
-        }
-        _ => None,
-    })
+    list.expanded()
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::RRect {
+                rrect,
+                brush: Brush::Solid(color),
+            } if *color
+                == Color {
+                    alpha: 191,
+                    ..CURSOR
+                } =>
+            {
+                Some(rrect.rect)
+            }
+            _ => None,
+        })
 }
 
 fn visible_floating_caret(list: &DisplayList) -> bool {
@@ -359,7 +362,9 @@ fn a_distant_floating_caret_paints_its_background_anchor_only_during_drag() {
     );
     let field = runtime.focused_element().unwrap();
     let render = runtime.tree().render_id(field);
-    runtime.schedule_update(field, editor(BACKGROUND).into()).unwrap();
+    runtime
+        .schedule_update(field, editor(BACKGROUND).into())
+        .unwrap();
     runtime.run_frame(constraints).unwrap();
     assert_eq!(runtime.tree().render_id(field), render);
     assert_eq!(runtime.focused_element(), Some(field));
@@ -369,7 +374,8 @@ fn a_distant_floating_caret_paints_its_background_anchor_only_during_drag() {
         .unwrap()
         .caret;
     let anchor_paint = |list: &DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .enumerate()
             .find_map(|(index, command)| match command {
@@ -394,11 +400,17 @@ fn a_distant_floating_caret_paints_its_background_anchor_only_during_drag() {
     let separated = move_caret(&mut runtime, "update", 20.);
     let (anchor_index, regular) = anchor_paint(&separated).unwrap();
     assert_eq!(regular, anchor);
-    assert!(!separated.commands().iter().any(|command| {
-        matches!(command, PaintCommand::Rect { color: PREVIOUS, .. })
+    assert!(!separated.expanded().commands().iter().any(|command| {
+        matches!(
+            command,
+            PaintCommand::Rect {
+                color: PREVIOUS,
+                ..
+            }
+        )
     }));
     assert!(
-        separated.commands()[anchor_index + 1..]
+        separated.expanded().commands()[anchor_index + 1..]
             .iter()
             .any(|command| {
                 matches!(command, PaintCommand::RRect { brush: Brush::Solid(color), .. }
@@ -422,7 +434,7 @@ fn a_distant_floating_caret_paints_its_background_anchor_only_during_drag() {
         .unwrap();
     assert!(!visible_floating_caret(&settled));
     assert!(anchor_paint(&settled).is_none());
-    assert!(settled.commands().iter().any(|command| {
+    assert!(settled.expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::Rect { color, .. } if *color == CURSOR)
     }));
 }

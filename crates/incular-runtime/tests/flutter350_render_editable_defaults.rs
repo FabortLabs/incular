@@ -214,7 +214,8 @@ fn check_live_caret_configuration(style: TextStyle, text: &str, offset: usize) {
     };
 
     let rectangles = |list: &DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::Rect { rect, color } if *color == RED || *color == BLUE => {
@@ -225,7 +226,8 @@ fn check_live_caret_configuration(style: TextStyle, text: &str, offset: usize) {
             .collect::<Vec<_>>()
     };
     let rounded = |list: &DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::RRect {
@@ -300,20 +302,23 @@ fn the_rendered_floating_prototype_ignores_the_text_viewport_offset() {
     runtime.set_debug_deterministic_cursor(true);
     let (initial, _) = runtime.run_frame(constraints).unwrap();
     assert!(
-        !initial.commands().iter().any(|command| {
+        !initial.expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::Rect { color, .. } if *color == RED)
         })
     );
     let field = runtime.focused_element().unwrap();
     let affinity = TextAffinity::Upstream;
     let floating = |list: &DisplayList| {
-        list.commands().iter().find_map(|command| match command {
-            PaintCommand::RRect {
-                rrect,
-                brush: Brush::Solid(color),
-            } if *color == Color { alpha: 191, ..RED } => Some(*rrect),
-            _ => None,
-        })
+        list.expanded()
+            .commands()
+            .iter()
+            .find_map(|command| match command {
+                PaintCommand::RRect {
+                    rrect,
+                    brush: Brush::Solid(color),
+                } if *color == Color { alpha: 191, ..RED } => Some(*rrect),
+                _ => None,
+            })
     };
     let (y, height) = if TargetPlatform::current().is_apple() {
         (49., 14.)

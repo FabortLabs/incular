@@ -446,7 +446,8 @@ fn display_list_contains_only_selected_child_color() {
         ))
     };
     let selection = |list: &DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|cmd| match cmd {
                 PaintCommand::Rect { color, .. } if colors.contains(color) => Some(*color),
@@ -511,7 +512,8 @@ fn deselecting_detaches_retained_paint_and_focus_but_preserves_the_child() {
     let make = |index| Center::new(stack([child.clone()], index));
     let mut r = Runtime::new(scene(make(Some(0)))).unwrap();
     let contains_marker = |list: &DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == marker))
     };

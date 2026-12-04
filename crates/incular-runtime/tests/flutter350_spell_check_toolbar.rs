@@ -228,7 +228,7 @@ fn draw_selections(runtime: &mut Runtime) -> (Vec<Rect>, Vec<Rect>) {
         .unwrap();
     let mut defaults = Vec::new();
     let mut suggestions = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         if let PaintCommand::Rect { rect, color } = command {
             match *color {
                 NORMAL_SELECTION => defaults.push(*rect),

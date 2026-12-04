@@ -422,7 +422,11 @@ fn verify_route_arrow_boundary(inherited: bool) {
             navigator.set_route_directional_traversal_edge_behavior(edge);
             route
         } else {
-            let opposing = if edge == Edge::ClosedLoop { Edge::Stop } else { Edge::ClosedLoop };
+            let opposing = if edge == Edge::ClosedLoop {
+                Edge::Stop
+            } else {
+                Edge::ClosedLoop
+            };
             navigator.set_route_directional_traversal_edge_behavior(opposing);
             route.directional_traversal_edge_behavior(edge)
         };
@@ -455,7 +459,12 @@ fn every_mounted_modal_scope_inherits_its_owning_navigators_directional_policy()
     use incular_navigation::PageRouteBuilder;
     use incular_widgets::TraversalEdgeBehavior as Edge;
 
-    for edge in [Edge::ClosedLoop, Edge::LeaveFlutterView, Edge::ParentScope, Edge::Stop] {
+    for edge in [
+        Edge::ClosedLoop,
+        Edge::LeaveFlutterView,
+        Edge::ParentScope,
+        Edge::Stop,
+    ] {
         let navigator = Navigator::new();
         navigator.set_route_directional_traversal_edge_behavior(edge);
         let focus = FocusNode::new();
@@ -465,11 +474,14 @@ fn every_mounted_modal_scope_inherits_its_owning_navigators_directional_policy()
         settle(&mut runtime, &outlet);
         let scope = focus.host_enclosing_scope().unwrap();
         assert_eq!(scope.directional_traversal_edge_behavior(), edge);
-        assert_eq!(scope.traversal_edge_behavior(), if cfg!(target_arch = "wasm32") {
-            Edge::LeaveFlutterView
-        } else {
-            Edge::ParentScope
-        });
+        assert_eq!(
+            scope.traversal_edge_behavior(),
+            if cfg!(target_arch = "wasm32") {
+                Edge::LeaveFlutterView
+            } else {
+                Edge::ParentScope
+            }
+        );
     }
 }
 
@@ -523,7 +535,10 @@ fn a_same_key_page_installs_the_latest_directional_policy_only_when_mounted() {
     assert_eq!(scope.directional_traversal_edge_behavior(), Edge::Stop);
     settle(&mut runtime, &outlet);
     assert_eq!(focus.host_enclosing_scope().unwrap(), scope);
-    assert_eq!(scope.directional_traversal_edge_behavior(), Edge::ParentScope);
+    assert_eq!(
+        scope.directional_traversal_edge_behavior(),
+        Edge::ParentScope
+    );
     assert_eq!(scope.traversal_edge_behavior(), sequential);
 }
 
@@ -565,7 +580,7 @@ fn covering_a_route_mutes_both_retained_ticker_owners_without_rebuilding_them() 
         controller.forward(start);
     }
     let has_label = |list: &incular_rendering::DisplayList, expected| {
-        list.commands().iter().any(
+        list.expanded().commands().iter().any(
             |command| matches!(command, PaintCommand::GlyphRun { color, .. } if *color == expected),
         )
     };

@@ -96,7 +96,7 @@ fn replacing_the_delegate_changes_the_painted_tile_color() {
         }))
     };
     let paints_color = |paint: &DisplayList, expected| {
-        paint.commands().iter().any(
+        paint.expanded().commands().iter().any(
             |command| matches!(command, PaintCommand::Rect { color, .. } if *color == expected),
         )
     };

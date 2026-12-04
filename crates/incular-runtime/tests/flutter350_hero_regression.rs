@@ -33,14 +33,17 @@ fn hero_page(x: f32, y: f32, width: f32, height: f32, color: Color) -> Widget {
 }
 
 fn paints_shuttle(list: &DisplayList) -> bool {
-    list.commands().iter().any(|command| match command {
-        PaintCommand::Rect { color, .. } => *color == SHUTTLE,
-        PaintCommand::RRect {
-            brush: Brush::Solid(color),
-            ..
-        } => *color == SHUTTLE,
-        _ => false,
-    })
+    list.expanded()
+        .commands()
+        .iter()
+        .any(|command| match command {
+            PaintCommand::Rect { color, .. } => *color == SHUTTLE,
+            PaintCommand::RRect {
+                brush: Brush::Solid(color),
+                ..
+            } => *color == SHUTTLE,
+            _ => false,
+        })
 }
 
 #[test]
@@ -589,18 +592,18 @@ fn all_five_pinned_curves_drive_exact_push_explicit_pop_and_default_pop_sizes() 
 
     let cases: [(Curve, [f32; 3]); 5] = [
         (Curve::Linear, [0.25, 0.5, 0.75]),
-        (Curve::Ease, [0.409494728, 0.801992255, 0.960549487]),
+        (Curve::Ease, [0.409_494_73, 0.801_992_24, 0.960_549_5]),
         (
             Curve::LinearToEaseOut,
-            [0.623721856, 0.919804198, 0.982636446],
+            [0.623_721_84, 0.919_804_2, 0.982_636_45],
         ),
         (
             Curve::EaseInOutCubicEmphasized,
-            [0.771492726, 0.950837326, 0.991445313],
+            [0.771_492_7, 0.950_837_3, 0.991_445_3],
         ),
         (
             Curve::FastOutSlowIn,
-            [0.236986041, 0.775580481, 0.959560275],
+            [0.236_986_04, 0.775_580_47, 0.959_560_3],
         ),
     ];
 

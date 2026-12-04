@@ -179,7 +179,7 @@ fn stock_disclosure_bounce_collapse_and_no_animation_use_the_retained_branch() {
         .unwrap();
     assert_eq!(ys(&runtime), [88., 128., 168.]);
     assert!(
-        !paint.commands().iter().any(|op| {
+        !paint.expanded().commands().iter().any(|op| {
             matches!(op, incular_rendering::PaintCommand::PushClip { rect }
                 if rect.origin == Offset::new(0., 80.) && rect.size.width == 800.)
         }),
@@ -222,6 +222,7 @@ fn opposite_stock_disclosures_keep_outgoing_rows_stationary_until_removal() {
     let start = t + Duration::from_millis(15);
     let (first_paint, _) = runtime.run_frame_at(host, start).unwrap();
     let initial_runs: Vec<_> = first_paint
+        .expanded()
         .commands()
         .iter()
         .filter_map(|op| match op {
@@ -256,6 +257,7 @@ fn opposite_stock_disclosures_keep_outgoing_rows_stationary_until_removal() {
     assert_eq!(bounds(&runtime, "alpha"), Some(rect(56., 88., 240.)));
     assert!(bounds(&runtime, "gamma").is_none());
     let run_sizes = paint
+        .expanded()
         .commands()
         .iter()
         .filter_map(|op| match op {
@@ -294,6 +296,7 @@ fn stock_disclosure_expansion_positions_cached_rows_before_they_become_visible()
     assert_eq!(bounds(&runtime, "kappa"), Some(rect(56., 48., 240.)));
     assert!(
         !first
+            .expanded()
             .commands()
             .iter()
             .any(|op| matches!(op, PaintCommand::GlyphRun { run, .. } if run.glyphs.len() == 4))

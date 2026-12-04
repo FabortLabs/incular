@@ -55,6 +55,7 @@ fn painted(runtime: &mut Runtime, time: Instant, expected: &[u64]) {
         .run_frame_at(Constraints::tight(VIEW), time)
         .unwrap();
     let rows: Vec<_> = paint
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

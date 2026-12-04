@@ -9,7 +9,8 @@ use incular_widgets::{
 };
 
 fn opacity(list: &DisplayList) -> Vec<f32> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|paint| match paint {
             PaintCommand::PushOpacity { alpha, .. } => Some(*alpha),
@@ -41,7 +42,7 @@ fn disabling_opacity_before_first_frame_keeps_its_nested_boundary_at_the_paint_o
     assert!(opacity(&bypassed).is_empty());
     assert_eq!(opacity(&untouched), [128. / 255.]);
     assert!(!other.debug_disable_opacity_layers());
-    assert!(bypassed.commands().iter().any(|command| {
+    assert!(bypassed.expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::Rect { color, .. } if *color == Color::BLACK)
     }));
     let bounds_of_black_picture = |runtime: &Runtime| {
@@ -103,9 +104,15 @@ fn disabling_opacity_only_changes_alpha_and_schedules_one_frame() {
     assert!(opacity(&bypassed).is_empty());
     assert_eq!(position(&runtime), expected);
     assert_eq!(runtime.tree().render_compositing_layer(root), Some(layer));
-    assert!(bypassed.commands().iter().any(|paint| matches!(paint,
-        PaintCommand::Rect { color, .. } if *color == Color::rgba(255, 0, 0, 255)
-    )));
+    assert!(
+        bypassed
+            .expanded()
+            .commands()
+            .iter()
+            .any(|paint| matches!(paint,
+                PaintCommand::Rect { color, .. } if *color == Color::rgba(255, 0, 0, 255)
+            ))
+    );
 
     runtime.set_debug_disable_opacity_layers(true);
     assert!(!runtime.frame_requested());

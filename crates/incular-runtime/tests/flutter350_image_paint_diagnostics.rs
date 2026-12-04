@@ -41,7 +41,7 @@ fn image_report_deduplicates_an_actual_repaint_but_reports_new_box_size() {
     let mut runtime = Runtime::new(widget(ImageSampling::Linear)).unwrap();
     let seen = witness(&mut runtime);
     let (first, _) = runtime.run_frame(size(100.)).unwrap();
-    assert!(first.commands().iter().any(|command| matches!(
+    assert!(first.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::Image { destination, .. }
             if destination.size == Size::new(100., 100.)
     )));
@@ -112,7 +112,7 @@ fn oversized_image_warns_and_flips_vertically_only_while_debug_enabled() {
         let (paint, _) = runtime.run_frame(size).unwrap();
         let mut transforms = vec![Transform::IDENTITY];
         let mut variants = Vec::new();
-        for command in paint.commands() {
+        for command in paint.expanded().commands() {
             match command {
                 PaintCommand::PushTransform { transform } => {
                     transforms.push(transforms.last().unwrap().then(*transform));
@@ -144,6 +144,7 @@ fn oversized_image_warns_and_flips_vertically_only_while_debug_enabled() {
         );
         assert_eq!(
             paint
+                .expanded()
                 .commands()
                 .iter()
                 .filter(|c| matches!(c, PaintCommand::PushColorFilter { .. }))
@@ -210,12 +211,14 @@ fn a_nearly_native_sized_image_does_not_gain_a_debug_effect() {
     assert!(seen.borrow().is_empty());
     assert!(
         !paint
+            .expanded()
             .commands()
             .iter()
             .any(|c| matches!(c, PaintCommand::PushColorFilter { .. }))
     );
     assert!(
         paint
+            .expanded()
             .commands()
             .iter()
             .any(|c| matches!(c, PaintCommand::Image { .. }))
@@ -245,7 +248,7 @@ fn mounted_provider_paint_reports_the_label_and_exact_physical_dimensions() {
     let mut runtime = Runtime::new(screen.into()).unwrap();
     let seen = witness(&mut runtime);
     let (list, _) = runtime.run_frame(size(200.)).unwrap();
-    assert!(list.commands().iter().any(|command| matches!(
+    assert!(list.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::Image { destination, .. }
             if destination.size == Size::new(50., 50.)
     )));

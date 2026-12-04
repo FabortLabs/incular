@@ -620,7 +620,7 @@ fn opaque_page_configuration_does_not_hide_the_previous_page_during_push() {
         )
     });
     let paints = |list: &incular_rendering::DisplayList, color: Color| {
-        list.commands().iter().any(|command| {
+        list.expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::Rect { color: fill, .. } | PaintCommand::HardEdgeRect { color: fill, .. } if *fill == color)
         })
     };

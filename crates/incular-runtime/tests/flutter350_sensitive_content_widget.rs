@@ -34,7 +34,8 @@ fn pump(app: &mut Application) -> DisplayList {
 }
 
 fn display_list_paints_text(list: &DisplayList) -> bool {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .any(|command| matches!(command, PaintCommand::GlyphRun { .. }))
 }
@@ -532,7 +533,8 @@ fn simultaneous_siblings_skip_the_intermediate_weaker_native_policy() {
         )
     };
     let paints = |list: &DisplayList, ink| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::GlyphRun { color, .. } if *color == ink))
     };

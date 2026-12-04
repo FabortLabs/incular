@@ -61,6 +61,7 @@ fn a_retained_horizontal_list_flips_its_trailing_edge_semantic_action() {
     let painted = |runtime: &mut Runtime, t| {
         let (paint, _) = runtime.run_frame_at(viewport, t).unwrap();
         let mut rows: Vec<_> = paint
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

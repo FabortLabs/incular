@@ -7,7 +7,7 @@ use incular_core::{Color, InputEvent, Offset, PointerPhase, Size};
 use incular_navigation::{Overlay, OverlayEntry, OverlayInsertError, OverlayInsertPosition};
 use incular_rendering::PaintCommand;
 use incular_runtime::Runtime;
-use incular_widgets::{Builder, GestureDetector, Stack, Widget, internal::Key};
+use incular_widgets::{Builder, GestureDetector, Widget, internal::Key};
 
 const BASE: Color = Color::rgba(20, 40, 60, 255);
 const NEW1: Color = Color::rgba(70, 90, 110, 255);
@@ -45,7 +45,8 @@ fn frame(runtime: &mut Runtime) -> Vec<Color> {
     let (list, _) = runtime
         .run_frame(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { color, .. }
@@ -292,6 +293,7 @@ fn a_mounted_overlay_is_discoverable_inside_and_default_clips_even_without_overf
         Rect::from_origin_size(Offset::new(10., 0.), Size::new(20., 20.)),
     );
     let viewport = Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.));
+    let list = list.expanded();
     let commands = list.commands();
     let clip = commands
         .iter()
@@ -382,13 +384,17 @@ fn a_retained_overlay_host_updates_all_clip_modes_and_its_approximate_clip() {
             runtime.tree().describe_approximate_paint_clip(clip_render),
             coverage.map(|_| hull)
         );
-        let actual = list.commands().iter().find_map(|command| match command {
-            PaintCommand::PushClip { rect } => Some((*rect, ClipCoverage::HardEdge)),
-            PaintCommand::PushClipRRect {
-                rrect, coverage, ..
-            } => Some((rrect.rect, *coverage)),
-            _ => None,
-        });
+        let actual = list
+            .expanded()
+            .commands()
+            .iter()
+            .find_map(|command| match command {
+                PaintCommand::PushClip { rect } => Some((*rect, ClipCoverage::HardEdge)),
+                PaintCommand::PushClipRRect {
+                    rrect, coverage, ..
+                } => Some((rrect.rect, *coverage)),
+                _ => None,
+            });
         assert_eq!(actual, coverage.map(|mode| (hull, mode)));
     }
 }
@@ -948,8 +954,7 @@ fn an_overlay_without_a_suitable_sizing_entry_reports_the_invalid_configuration(
         let viewport = Constraints::tight(Size::new(800., 600.));
         let error = runtime
             .run_frame(viewport)
-            .err()
-            .expect("invalid overlay must report an error");
+            .expect_err("invalid overlay must report an error");
         let summary = if always {
             "Overlay was asked to size itself to content but does not have a suitable child."
         } else {

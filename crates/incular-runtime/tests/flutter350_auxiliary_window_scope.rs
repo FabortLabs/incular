@@ -206,7 +206,7 @@ fn an_unsupported_auxiliary_host_rejects_the_side_view_but_keeps_its_local_ancho
         Some(AuxiliaryViewError::Unsupported)
     );
     assert_eq!(controller.active_handle(), None);
-    assert!(display.commands().iter().any(|command| matches!(
+    assert!(display.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::Rect { rect, color } if *color == Color::WHITE
             && rect.size == Size::new(20., 30.)
     )));
@@ -241,7 +241,7 @@ fn required_window_scope_on_an_unhosted_root_reports_a_contained_build_failure()
             let (paint, _) = runtime
                 .run_frame(Constraints::loose(Size::new(100., 100.)))
                 .unwrap();
-            assert!(paint.commands().iter().any(|command| matches!(
+            assert!(paint.expanded().commands().iter().any(|command| matches!(
                 command,
                 PaintCommand::Rect { rect, color } | PaintCommand::HardEdgeRect { rect, color }
                     if *color == Color::WHITE && rect.size == Size::new(10., 10.)

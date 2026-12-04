@@ -68,7 +68,8 @@ fn pixels(runtime: &mut Runtime, at: Instant) -> Vec<[u8; 4]> {
     let (list, _) = runtime
         .run_frame_at(Constraints::loose(Size::new(100.0, 100.0)), at)
         .unwrap();
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Image { image, .. } => {
@@ -336,6 +337,7 @@ fn standard_memory_provider_keeps_multiframe_canvas_despite_cache_width() {
         let (list, _) = runtime
             .run_frame_at(Constraints::loose(Size::new(100., 100.)), at)
             .unwrap();
+        let list = list.expanded();
         let handles: Vec<_> = list
             .commands()
             .iter()
@@ -370,6 +372,7 @@ fn separate_mounts_of_equal_animated_memory_bytes_share_live_decoded_images() {
             .run_frame_at(Constraints::loose(Size::new(100., 100.)), at)
             .unwrap();
         let ids: Vec<_> = list
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

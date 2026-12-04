@@ -21,7 +21,7 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
 fn painted_geometry(list: &DisplayList, marker_color: Color) -> (Rect, CoreTransform) {
     let mut transforms = vec![CoreTransform::IDENTITY];
     let mut marker = None;
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         let current = *transforms.last().expect("paint transform");
         let local = match command {
             PaintCommand::PushTransform { transform } => {
@@ -279,7 +279,7 @@ fn a_zero_alpha_leader_unlinks_its_follower_for_paint_and_hits_until_visible_aga
         let renderer = tree.render_id(follower).unwrap();
         assert_eq!(renderer, *first.get_or_insert(renderer));
         assert_eq!(link.is_linked(), visible, "opacity {opacity}");
-        let paints_marker = display.commands().iter().any(|op| {
+        let paints_marker = display.expanded().commands().iter().any(|op| {
             matches!(
                 op, PaintCommand::Rect { color, .. } if *color == MARKER
             )
@@ -376,6 +376,7 @@ fn a_leader_updates_padding_then_survives_an_independent_sibling_repaint() {
         assert_eq!(link.leader_size(), Some(Size::new(800. - left, 600.)));
         assert_eq!(
             paint
+                .expanded()
                 .commands()
                 .iter()
                 .filter(|op| matches!(op, PaintCommand::Rect { color: fill, .. } if *fill == color))
@@ -435,6 +436,7 @@ fn a_follower_cannot_read_an_anchor_from_an_independent_runtime() {
         } else {
             assert!(
                 !frame
+                    .expanded()
                     .commands()
                     .iter()
                     .any(|op| matches!(op, PaintCommand::Rect { color, .. } if *color == MARKER))

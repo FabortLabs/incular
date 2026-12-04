@@ -11,7 +11,8 @@ const IDEOGRAPHIC: Color = Color::from_argb32(0xffff_d000);
 const ALPHABETIC: Color = Color::from_argb32(0xff00_ff00);
 
 fn lines(list: &DisplayList) -> Vec<(Color, f32, Rect)> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::StrokePath {
@@ -99,7 +100,8 @@ fn debug_size_has_one_inset_outline_and_clear_default() {
     let bounds = Constraints::tight(size);
     let cyan = Color::from_argb32(0xff00_ffff);
     let outlines = |list: DisplayList| -> Vec<(f32, Rect)> {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::StrokePath {

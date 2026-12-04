@@ -42,6 +42,7 @@ fn debug_view_painters_draw_after_content_and_can_be_removed_without_requesting_
 
     let color_order = |display: &DisplayList| {
         display
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -162,7 +163,7 @@ fn ratio_only_metrics_update_physical_bounds_without_repainting_logical_content(
     assert_eq!(runtime.tree().root_layout_size(), Some(size));
     assert_eq!(stats.laid_out_render_objects, 0);
     assert_eq!(stats.repainted_render_objects, 0);
-    assert_eq!(after.commands(), before.commands());
+    assert_eq!(after.expanded().commands(), before.expanded().commands());
     assert_eq!(
         runtime
             .tree()

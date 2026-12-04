@@ -109,6 +109,7 @@ fn painted_size(child: impl Into<Widget>) -> Vec<f32> {
         .run_frame(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
     paint
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -158,8 +159,8 @@ fn read_media(build: impl FnOnce(Builder) -> Widget) -> (RuntimeEnvironment, f32
     runtime
         .run_frame(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
-    let observed = captured.borrow_mut().take().unwrap();
-    observed
+
+    captured.borrow_mut().take().unwrap()
 }
 
 #[test]
@@ -259,6 +260,7 @@ fn paragraph_and_editable_relayout_at_one_three_and_four_without_recreating_rend
             }
             let (paint, _) = runtime.run_frame(constraints).unwrap();
             let glyphs: Vec<_> = paint
+                .expanded()
                 .commands()
                 .iter()
                 .filter_map(|command| {
@@ -279,6 +281,7 @@ fn paragraph_and_editable_relayout_at_one_three_and_four_without_recreating_rend
             if editable {
                 assert_eq!(controller.selection(), TextSelection::collapsed(3));
                 let caret = paint
+                    .expanded()
                     .commands()
                     .iter()
                     .find_map(|command| match command {

@@ -318,7 +318,7 @@ fn editable_inline_paint_tracks_fixed_scroll_without_relayout_and_hides_stale_co
     let find_blue = |display: &incular_rendering::DisplayList| {
         use incular_core::Transform;
         let mut transforms = vec![Transform::IDENTITY];
-        for command in display.commands() {
+        for command in display.expanded().commands() {
             match command {
                 PaintCommand::PushTransform { transform } => {
                     transforms.push(transforms.last().unwrap().then(*transform));
@@ -356,6 +356,7 @@ fn editable_inline_paint_tracks_fixed_scroll_without_relayout_and_hides_stale_co
     );
     assert!(
         shifted
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::PushClip { .. }))

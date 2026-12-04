@@ -873,7 +873,7 @@ fn navigator_clip_policy_repaints_overflow_without_replacing_routes() {
         let mut result = None;
         let mut transforms = vec![Transform::IDENTITY];
         let mut clips = Vec::new();
-        for command in display.commands() {
+        for command in display.expanded().commands() {
             let current = *transforms.last().unwrap();
             match command {
                 PaintCommand::PushTransform { transform } => {
@@ -1013,6 +1013,7 @@ fn removing_routes_reports_their_live_predecessors_and_reveals_the_right_page() 
             RouteOutlet::present_frame(&host.outlet, &mut host.runtime, Constraints::tight(VIEW))
                 .unwrap();
         let seen: Vec<_> = display
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

@@ -74,6 +74,7 @@ fn a_grid_image_does_not_jump_between_external_and_inherited_route_padding() {
         runtime.tree().verify_invariants().unwrap();
         assert_eq!(
             paint
+                .expanded()
                 .commands()
                 .iter()
                 .filter(|cmd| matches!(cmd, PaintCommand::Image { .. }))

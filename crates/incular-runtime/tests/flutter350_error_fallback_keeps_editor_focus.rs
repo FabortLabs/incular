@@ -84,7 +84,7 @@ fn a_default_fallback_does_not_steal_the_editors_focus_or_selection() {
                 if *color == background && rect.size == Size::new(200., 100.))
                 })
             };
-            assert!(paints_error(failed.commands()));
+            assert!(paints_error(failed.expanded().commands()));
             assert_eq!(*reports.borrow(), [FAILURE]);
             assert_eq!(runtime.tree().element_with_key(&key), Some(editor));
             assert!(focus.has_primary_focus());
@@ -102,7 +102,7 @@ fn a_default_fallback_does_not_steal_the_editors_focus_or_selection() {
 
             runtime.schedule_update(root, scene(false)).unwrap();
             let (recovered, _) = runtime.run_frame(bounds).unwrap();
-            assert!(!paints_error(recovered.commands()));
+            assert!(!paints_error(recovered.expanded().commands()));
             assert_eq!(*reports.borrow(), [FAILURE]);
             assert_eq!(runtime.tree().element_with_key(&key), Some(editor));
             assert!(focus.has_primary_focus());

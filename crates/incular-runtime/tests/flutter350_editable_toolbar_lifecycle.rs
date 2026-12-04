@@ -17,7 +17,7 @@ const LIMITS: Size = Size {
 };
 
 fn paints_toolbar(list: &DisplayList) -> bool {
-    list.commands().iter().any(|command| {
+    list.expanded().commands().iter().any(|command| {
         matches!(
             command, PaintCommand::Rect { color, .. } if *color == TOOLBAR
         )

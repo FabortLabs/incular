@@ -24,7 +24,8 @@ fn frame(app: &mut Application) -> DisplayList {
 }
 
 fn fills(list: &DisplayList, match_color: Color) -> usize {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter(
             |command| matches!(command, PaintCommand::Rect { color, .. } if *color == match_color),
@@ -99,7 +100,10 @@ fn widgets_app_frame(show_banner: Option<bool>) -> DisplayList {
     };
     let mut app = Application::new(move |_| app.clone().into()).unwrap();
     let list = frame(&mut app);
-    assert!(app.install_performance_overlay(app.primary_window()).is_err());
+    assert!(
+        app.install_performance_overlay(app.primary_window())
+            .is_err()
+    );
     list
 }
 
@@ -168,7 +172,8 @@ fn live_widgets_app_overlay(show: bool) -> Application {
 fn performance_panels(list: &DisplayList) -> usize {
     use incular_rendering::Brush;
 
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter(|command| {
             matches!(
@@ -325,13 +330,17 @@ fn live_performance_overlay_override_preserves_the_focused_route_and_does_not_wa
     assert!(!app.frame_requested(window));
 
     for (enabled, panel_count) in [(true, 1), (false, 0)] {
-        assert!(WidgetsApp::update_show_performance_overlay_override(enabled));
+        assert!(WidgetsApp::update_show_performance_overlay_override(
+            enabled
+        ));
         assert!(app.frame_requested(window));
         assert_eq!(performance_panels(&frame(&mut app)), panel_count);
         assert!(focus.has_primary_focus());
         assert_eq!(editor.selection(), TextSelection::collapsed(3));
         assert_eq!(mounts.get(), 1);
-        assert!(!WidgetsApp::update_show_performance_overlay_override(enabled));
+        assert!(!WidgetsApp::update_show_performance_overlay_override(
+            enabled
+        ));
     }
 }
 
@@ -379,10 +388,9 @@ fn live_debug_banner_only_changes_opted_in_apps_and_does_not_intercept_clicks() 
             .into()
     })
     .unwrap();
-    let mut standalone = Application::new(|_| {
-        CheckedModeBanner::new(Widget::box_(SIZE, Color::WHITE)).into()
-    })
-    .unwrap();
+    let mut standalone =
+        Application::new(|_| CheckedModeBanner::new(Widget::box_(SIZE, Color::WHITE)).into())
+            .unwrap();
     let window = app.primary_window();
     assert_eq!(fills(&frame(&mut app), BANNER_COLOR), 1);
     assert_eq!(fills(&frame(&mut opted_out), BANNER_COLOR), 0);

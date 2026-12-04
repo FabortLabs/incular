@@ -31,7 +31,8 @@ fn frame(runtime: &mut Runtime, now: Instant, ms: u64) -> Vec<Color> {
         .run_frame_at(Constraints::tight(SIZE), now + Duration::from_millis(ms))
         .unwrap();
     runtime.tree().verify_invariants().unwrap();
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|paint| match paint {
             PaintCommand::Rect { color, .. } if [ORANGE, BLUE].contains(color) => Some(*color),

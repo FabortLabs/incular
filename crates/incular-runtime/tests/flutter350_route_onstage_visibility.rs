@@ -74,7 +74,8 @@ fn forward_overlay_and_reverse_routes_paint_only_when_onstage() {
         )
         .unwrap();
         runtime.tree().verify_invariants().unwrap();
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::Rect { color, .. }

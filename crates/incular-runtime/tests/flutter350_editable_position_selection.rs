@@ -43,7 +43,7 @@ fn frame(runtime: &mut Runtime, time: Instant) -> DisplayList {
 fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
     let mut transforms = vec![Transform::IDENTITY];
     let mut origins = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(transforms.last().unwrap().then(*transform));

@@ -16,7 +16,7 @@ fn assert_mounts(detector: GestureDetector) {
     let (paint, _) = runtime
         .run_frame(Constraints::tight(Size::new(100., 100.)))
         .unwrap();
-    assert!(paint.commands().iter().any(|command| {
+    assert!(paint.expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::Rect { color, .. } if *color == SURFACE)
     }));
 }

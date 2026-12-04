@@ -113,7 +113,6 @@ fn registry(recipes: &'static [Recipe], slide: bool) -> Rc<RouteRegistry> {
                         }),
                         leaving,
                     )
-                    .into()
                 });
             }
             Some(builder.build())
@@ -216,7 +215,7 @@ impl Host {
     fn is_visible(&mut self, label: &str) -> bool {
         // An active page barrier can hide the outgoing page from accessibility
         // while the page is still painted under the transition.
-        self.runtime.tree_mut().paint().commands().iter().any(|command| {
+        self.runtime.tree_mut().paint().expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::Rect { color, .. } if *color == marker_color(label))
         })
     }

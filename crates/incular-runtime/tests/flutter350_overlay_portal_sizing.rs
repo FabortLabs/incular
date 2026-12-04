@@ -244,7 +244,7 @@ fn verify_transformed_overlay_input(tight_before_transform: bool, transform_hit_
     assert_eq!(bounds(&runtime, "matrix popup"), Some(expected));
     let mut transforms = vec![Affine::IDENTITY];
     let mut found = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(transforms.last().unwrap().then(*transform));
@@ -444,7 +444,8 @@ fn reparenting_a_live_portal_rebinds_to_the_second_measured_host() {
             .run_frame(Constraints::tight(Size::new(800., 600.)))
             .unwrap();
         assert_eq!(
-            list.commands()
+            list.expanded()
+                .commands()
                 .iter()
                 .filter(|cmd| { matches!(cmd, PaintCommand::Rect { color, .. } if *color == INK) })
                 .count(),
@@ -604,7 +605,7 @@ fn moving_a_manual_overlay_moves_its_popup_without_rebuilding_local_layout() {
     assert_eq!(info.get(), Some(initial));
     let mut transforms = vec![Affine::IDENTITY];
     let mut drawn = Vec::new();
-    for command in paint.commands() {
+    for command in paint.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(transforms.last().unwrap().then(*transform));

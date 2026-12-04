@@ -57,6 +57,7 @@ fn keyed(scroll: &ScrollController, keys: Vec<u64>, observed: &Rc<Cell<usize>>) 
 fn painted(runtime: &mut Runtime, expected: &[u64], t: Instant) {
     let paint = frame(runtime, t);
     let rows: Vec<_> = paint
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -160,7 +161,7 @@ fn reordering_two_builder_children_lays_out_both_after_controller_replacement() 
             update(&mut runtime, build(controller, order));
         }
         let paint = frame(&mut runtime, t);
-        let count = paint.commands().iter().filter(|command| {
+        let count = paint.expanded().commands().iter().filter(|command| {
             matches!(command, PaintCommand::GlyphRun { run, .. } if !run.glyphs.is_empty())
         }).count();
         assert_eq!(count, 2);
@@ -235,7 +236,8 @@ fn a_retained_sliver_can_remove_and_recreate_the_same_global_key_twice() {
     .unwrap();
     let t = Instant::now();
     let text_paints = |list: &incular_rendering::DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .any(|cmd| matches!(cmd, PaintCommand::GlyphRun { .. }))
     };

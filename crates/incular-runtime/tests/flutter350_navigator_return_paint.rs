@@ -36,7 +36,7 @@ impl CustomPainter for Probe {
 }
 
 fn paints(list: &DisplayList, color: Color) -> bool {
-    list.commands().iter().any(|command| {
+    list.expanded().commands().iter().any(|command| {
         matches!(
             command, PaintCommand::Rect { color: actual, .. } if *actual == color
         )

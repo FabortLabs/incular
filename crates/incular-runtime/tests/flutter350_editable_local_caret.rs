@@ -10,7 +10,8 @@ use incular_widgets::{EditableText, Padding};
 const CURSOR: Color = Color::rgba(255, 0, 0, 255);
 
 fn painted_caret(list: &DisplayList) -> Rect {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .find_map(|command| match command {
             PaintCommand::Rect {

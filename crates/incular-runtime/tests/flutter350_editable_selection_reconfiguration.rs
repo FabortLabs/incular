@@ -118,6 +118,7 @@ fn replacing_handle_controls_repaints_the_existing_selection_without_losing_focu
     let id = runtime.focused_element().unwrap();
     let count = |display: &DisplayList, tint| {
         display
+            .expanded()
             .commands()
             .iter()
             .filter(|cmd| matches!(cmd, PaintCommand::Rect { color, .. } if *color == tint))

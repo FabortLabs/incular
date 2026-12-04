@@ -28,7 +28,8 @@ fn draw(runtime: &mut Runtime) -> DisplayList {
 }
 
 fn colors(list: &DisplayList) -> Vec<Color> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Border { border, .. } => {

@@ -101,9 +101,10 @@ fn an_initially_focused_editor_paints_its_first_caret_and_blur_removes_it() {
 
     let viewport = Constraints::tight(Size::new(180., 40.));
     let paints_caret = |list: &DisplayList| {
-        list.commands().iter().any(|paint| {
-            matches!(paint, PaintCommand::Rect { color: CARET, .. })
-        })
+        list.expanded()
+            .commands()
+            .iter()
+            .any(|paint| matches!(paint, PaintCommand::Rect { color: CARET, .. }))
     };
     let (first, _) = runtime.run_frame(viewport).unwrap();
     assert!(paints_caret(&first));

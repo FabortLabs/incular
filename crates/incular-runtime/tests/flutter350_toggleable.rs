@@ -50,6 +50,7 @@ fn neutral_toggleable_hosts_a_real_custom_painter_without_other_paint() {
             .unwrap();
     let list = frame(&mut runtime, Instant::now());
     let fills = list
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -195,7 +196,8 @@ fn held_touch_drives_the_overridden_radial_reaction_and_release_clears_it() {
     let mut runtime = Runtime::new(Center::new(toggle).into()).unwrap();
     let start = Instant::now();
     let radii = |list: &DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::RRect { rrect, .. } => Some(rrect.rect.size.width / 2.),

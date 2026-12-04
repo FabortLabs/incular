@@ -34,7 +34,7 @@ fn fills(command: &PaintCommand, color: Color) -> bool {
 
 fn alpha_of(list: &DisplayList, color: Color) -> Option<f32> {
     let mut alphas = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushOpacity { alpha, .. } => alphas.push(*alpha),
             PaintCommand::PopOpacity => {

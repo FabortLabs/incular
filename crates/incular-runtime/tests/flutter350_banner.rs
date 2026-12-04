@@ -25,6 +25,7 @@ fn banner_rect() -> Rect {
 }
 
 fn corner_geometry(list: &DisplayList) -> (Offset, Transform) {
+    let list = list.expanded();
     let commands = list.commands();
     let fill = commands.iter().position(
         |item| matches!(item, PaintCommand::Rect { rect, color } if *color == INK && *rect == banner_rect())
@@ -100,6 +101,7 @@ fn bare_and_checked_banners_accept_zero_area() {
 
 fn assert_independent_shadow(list: &DisplayList, ink: Color, sigma: f32, banner_fill: bool) {
     use incular_rendering::BlurProfile;
+    let list = list.expanded();
     let entries = list.commands();
     let blur_index = entries
         .iter()
@@ -161,6 +163,7 @@ fn the_default_banner_and_widgets_app_use_the_same_separate_shadow() {
     let list = render(application, size);
     assert!(
         !list
+            .expanded()
             .commands()
             .iter()
             .any(|item| matches!(item, PaintCommand::Rect { color, .. } if *color == INK))
@@ -217,7 +220,8 @@ fn the_banner_mask_has_the_same_owned_layer_lifetime_as_its_banner() {
         let (list, _) = runtime.run_frame_at(view, at).unwrap();
         assert!(runtime.tree().compositor_diagnostics().layers > baseline);
         assert_eq!(
-            list.commands()
+            list.expanded()
+                .commands()
                 .iter()
                 .filter(|item| matches!(item, PaintCommand::PushBlur { .. }))
                 .count(),
@@ -229,7 +233,7 @@ fn the_banner_mask_has_the_same_owned_layer_lifetime_as_its_banner() {
             _ => None,
         };
         if let Some(expected) = expected {
-            assert!(list.commands().iter().any(
+            assert!(list.expanded().commands().iter().any(
                 |item| matches!(item, PaintCommand::PushBlend { mode, .. } if *mode == expected)
             ));
         }
@@ -238,6 +242,7 @@ fn the_banner_mask_has_the_same_owned_layer_lifetime_as_its_banner() {
         let (list, _) = runtime.run_frame_at(view, at).unwrap();
         assert!(
             !list
+                .expanded()
                 .commands()
                 .iter()
                 .any(|item| matches!(item, PaintCommand::PushBlur { .. }))
@@ -265,6 +270,7 @@ fn the_pinned_test_face_centers_the_banner_paragraph_at_the_reference_offset() {
         .unwrap();
     let display = tree.paint();
     let text_offset = display
+        .expanded()
         .commands()
         .windows(2)
         .find_map(|commands| match commands {

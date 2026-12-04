@@ -21,7 +21,7 @@ fn frame(direction: TextDirection, child: impl Into<Widget>) -> (Runtime, Displa
 fn paragraphs(paint: &DisplayList) -> usize {
     // These single-style, single-line Latin fixtures paint one run per paragraph.
     paint
-        .commands()
+        .expanded().commands()
         .iter()
         .filter(|command| matches!(command, PaintCommand::GlyphRun { run, .. } if !run.glyphs.is_empty()))
         .count()
@@ -93,6 +93,7 @@ fn horizontal_rtl_list_paints_four_tiles_starting_at_the_right_edge() {
     for ink in [EVEN, ODD] {
         assert_eq!(
             paint
+                .expanded()
                 .commands()
                 .iter()
                 .filter(

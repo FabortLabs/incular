@@ -93,9 +93,14 @@ fn a_three_column_grid_defers_fast_cells_until_the_driven_scroll_settles() {
     let (list, _) = runtime
         .run_frame_at(viewport, start + Duration::from_millis(2400))
         .unwrap();
-    assert!(list.commands().iter().any(|command| matches!(command,
-        PaintCommand::Image { image, .. } if image.decoded().pixels()[0] == 0x4a
-    )));
+    assert!(
+        list.expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::Image { image, .. } if image.decoded().pixels()[0] == 0x4a
+            ))
+    );
     let after = created.borrow();
     let fetched: Vec<_> = after
         .iter()

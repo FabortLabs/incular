@@ -83,6 +83,7 @@ fn frame(runtime: &mut Runtime, at: Instant) -> DisplayList {
 
 fn painted(list: &DisplayList, count: usize) -> Vec<usize> {
     let mut indices = list
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| {

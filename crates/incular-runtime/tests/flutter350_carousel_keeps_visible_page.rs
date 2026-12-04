@@ -117,6 +117,7 @@ fn show(runtime: &mut Runtime, now: Instant, expected: u8) {
         .run_frame_at(Constraints::tight(Size::new(800., 600.)), now)
         .unwrap();
     let visible: Vec<_> = paint
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

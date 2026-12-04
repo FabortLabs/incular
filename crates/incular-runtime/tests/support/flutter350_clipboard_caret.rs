@@ -43,7 +43,7 @@ fn painted_cursor(list: &DisplayList) -> (Rect, Option<RRect>) {
     let mut transforms = vec![Transform::IDENTITY];
     let mut clips = Vec::new();
     let mut caret = Vec::new();
-    for cmd in list.commands() {
+    for cmd in list.expanded().commands() {
         let transform = *transforms.last().unwrap();
         let to_world = |rect| transform.try_transform_rect_bbox(rect).unwrap();
         match cmd {

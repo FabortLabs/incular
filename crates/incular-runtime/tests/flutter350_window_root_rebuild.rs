@@ -30,7 +30,7 @@ fn verify(app: &mut Application, id: WindowId, centered: &Signal<bool>, inventor
         } else {
             (RED, Size::new(100., 80.))
         };
-        assert!(display.commands().iter().any(|op| matches!(
+        assert!(display.expanded().commands().iter().any(|op| matches!(
             op,
             PaintCommand::Rect { rect, color } | PaintCommand::HardEdgeRect { rect, color }
             if *color == tone && rect.size == extent

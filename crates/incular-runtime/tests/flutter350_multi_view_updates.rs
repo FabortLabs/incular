@@ -58,7 +58,7 @@ fn local_word_updates_survive_wrapping_and_unwrapping_the_same_view() {
     let mut expected_render = None;
     let mut check = |runtime: &mut Runtime, expected| {
         let (paint, _) = runtime.run_frame(Constraints::tight(BOUNDS)).unwrap();
-        assert!(paint.commands().iter().any(|command| {
+        assert!(paint.expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::GlyphRun { run, .. } if !run.glyphs.is_empty())
         }));
         let tree = runtime.tree();
@@ -91,6 +91,7 @@ fn rendered_word(app: &mut Application, id: WindowId, expected: &str) {
         .unwrap()
         .unwrap();
     let glyph_count: usize = paint
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

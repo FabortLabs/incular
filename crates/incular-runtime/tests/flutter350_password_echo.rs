@@ -27,6 +27,7 @@ fn glyphs(runtime: &mut Runtime, at: Instant) -> Vec<u16> {
         .run_frame_at(Constraints::tight(BOUNDS), at)
         .unwrap()
         .0
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

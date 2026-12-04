@@ -31,7 +31,7 @@ fn page(index: u8) -> Page {
 }
 
 fn paints(list: &DisplayList, index: u8) -> bool {
-    list.commands().iter().any(|command| {
+    list.expanded().commands().iter().any(|command| {
         matches!(
             command, PaintCommand::Rect { color: actual, .. } if *actual == color(index)
         )

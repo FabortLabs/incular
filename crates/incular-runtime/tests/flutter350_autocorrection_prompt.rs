@@ -56,10 +56,13 @@ fn show(
 }
 
 fn prompt_rect(list: &DisplayList) -> Option<Rect> {
-    list.commands().iter().find_map(|command| match command {
-        PaintCommand::Rect { rect, color } if *color == PROMPT => Some(*rect),
-        _ => None,
-    })
+    list.expanded()
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::Rect { rect, color } if *color == PROMPT => Some(*rect),
+            _ => None,
+        })
 }
 
 #[test]
@@ -159,10 +162,13 @@ fn removing_the_prompt_color_removes_only_its_paint_from_the_live_editor() {
     let before = controller.value();
     assert!(runtime.tree_mut().set_autocorrection_prompt(field, 0, 1));
     let painted = |list: &DisplayList| {
-        list.commands().iter().find_map(|command| match command {
-            PaintCommand::Rect { rect, color } if *color == COLOR => Some(*rect),
-            _ => None,
-        })
+        list.expanded()
+            .commands()
+            .iter()
+            .find_map(|command| match command {
+                PaintCommand::Rect { rect, color } if *color == COLOR => Some(*rect),
+                _ => None,
+            })
     };
     let original = painted(&frame(&mut runtime)).expect("configured prompt is painted");
 
