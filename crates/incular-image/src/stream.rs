@@ -115,7 +115,10 @@ impl WeakImageStream {
     }
 
     pub(crate) fn upgrade(&self) -> Option<ImageStream> {
-        self.0.upgrade().map(|cell| ImageStream { cell, debug_label: None })
+        self.0.upgrade().map(|cell| ImageStream {
+            cell,
+            debug_label: None,
+        })
     }
 }
 
@@ -165,7 +168,8 @@ impl ImageStream {
     }
 
     pub(crate) fn has_live_image_observers(&self) -> bool {
-        self.has_live_listeners() && !matches!(&*self.cell.state.borrow(), ImageLoadState::Failed(_))
+        self.has_live_listeners()
+            && !matches!(&*self.cell.state.borrow(), ImageLoadState::Failed(_))
     }
 
     fn adjust_live_listeners(&self, amount: usize, add: bool) {
@@ -175,9 +179,16 @@ impl ImageStream {
             cell.live_listeners.set(if add {
                 count.checked_add(amount).expect("too many image listeners")
             } else {
-                count.checked_sub(amount).expect("active group remains registered")
+                count
+                    .checked_sub(amount)
+                    .expect("active group remains registered")
             });
-            let Some(next) = cell.source.borrow().as_ref().map(|source| source.cell.clone()) else {
+            let Some(next) = cell
+                .source
+                .borrow()
+                .as_ref()
+                .map(|source| source.cell.clone())
+            else {
                 break;
             };
             cell = next;
@@ -329,7 +340,9 @@ impl ImageStream {
         let owner = stream.downgrade();
         drop(schedule_async_task(
             move || async move {
-                let result = receive.await.unwrap_or_else(|_| Err(abandoned_image_load()));
+                let result = receive
+                    .await
+                    .unwrap_or_else(|_| Err(abandoned_image_load()));
                 match result {
                     Ok(key) => {
                         let source = resolve(key);
@@ -448,7 +461,10 @@ impl ImageStream {
     /// Attaches an existing decoder or completed result to this stream.
     /// The first source wins; another completer or a cyclic source is rejected.
     pub fn set_completer(&self, completer: &ImageStreamCompleter) -> bool {
-        ImageStreamCompleter { stream: self.clone() }.follow(&completer.stream)
+        ImageStreamCompleter {
+            stream: self.clone(),
+        }
+        .follow(&completer.stream)
     }
 
     /// Whether an explicit source has been assigned, including one that
@@ -479,7 +495,11 @@ impl ImageStream {
     pub fn frames_published(&self) -> u64 {
         self.source().map_or_else(
             || self.cell.frames_published.get(),
-            |source| source.frames_published().saturating_sub(self.cell.source_frame_offset.get()),
+            |source| {
+                source
+                    .frames_published()
+                    .saturating_sub(self.cell.source_frame_offset.get())
+            },
         )
     }
 

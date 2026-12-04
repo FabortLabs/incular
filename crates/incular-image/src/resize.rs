@@ -267,7 +267,10 @@ impl ResizeImage {
     ) {
         let options = self.options.physical(configuration);
         obtain_source_key(Box::new(move |result| {
-            complete(result.map(|provider_key| ResizeImageKey { provider_key, options }));
+            complete(result.map(|provider_key| ResizeImageKey {
+                provider_key,
+                options,
+            }));
         }));
     }
 
@@ -302,7 +305,11 @@ fn label_resize(stream: ImageStream, options: ImageResizeOptions) -> ImageStream
 }
 
 impl ImageProvider for ResizeImage {
-    fn configuration_key_eq(&self, first: &ImageConfiguration, second: &ImageConfiguration) -> bool {
+    fn configuration_key_eq(
+        &self,
+        first: &ImageConfiguration,
+        second: &ImageConfiguration,
+    ) -> bool {
         self.image_provider.configuration_key_eq(first, second)
             && self.options.physical(first) == self.options.physical(second)
     }
