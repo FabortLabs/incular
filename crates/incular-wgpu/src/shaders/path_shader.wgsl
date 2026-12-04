@@ -89,6 +89,7 @@ fn stable_sample(i: Out) -> vec2<f32> {
 }
 fn filter_path_source(color: vec4<f32>) -> vec4<f32> { return color; }
 fn filter_path_output(color: vec4<f32>) -> vec4<f32> { return color; }
+fn filter_path_coverage_is_raw() -> bool { return false; }
 fn draw_color(i: Out) -> vec4<f32> {
   let gradient = vec2<f32>(dpdx(i.coverage), dpdy(i.coverage));
   // Solid fills, the common case, never touch the gradient texture.
@@ -105,7 +106,7 @@ fn draw_color(i: Out) -> vec4<f32> {
   var a = clamp(i.coverage, 0., 1.);
   let flat_affine = i.options.y == 0. && abs(abs(gradient.y) - 1.) < 0.0005;
   let flat_projected = i.options.y < 0. && i.options.w == 1. && abs(gradient.y) > 0.5;
-  if ((flat_affine || flat_projected) && i.options.x == 0. && c.a == 1.
+  if (!filter_path_coverage_is_raw() && (flat_affine || flat_projected) && i.options.x == 0. && c.a == 1.
       && abs(gradient.x) < 0.0005) {
     // A horizontal path edge uses the path scan converter's quarter-pixel
     // row position, not the continuous fractional rect coverage. Snap
@@ -116,7 +117,7 @@ fn draw_color(i: Out) -> vec4<f32> {
   }
   // Choose the byte-mask tie consistently at an exact half-covered
   // sample. The path coverage at other locations remains continuous.
-  let coverage = select(a, 128. / 255., a == .5 && i.options.x == 0. && c.a == 1.);
+  let coverage = select(a, 128. / 255., !filter_path_coverage_is_raw() && a == .5 && i.options.x == 0. && c.a == 1.);
   return vec4(c.rgb, c.a * coverage); }
 
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> { return filter_path_output(draw_color(input)); }

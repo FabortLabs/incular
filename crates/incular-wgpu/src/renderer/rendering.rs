@@ -167,6 +167,7 @@ impl WgpuRenderer {
             Blend::SourceOver => return &self.filtered_path_pipeline,
             Blend::Clear | Blend::DestinationIn | Blend::DestinationOut => return &self.erase_path_pipeline,
             Blend::DestinationOver => BlendMode::DstOver,
+            Blend::Source => BlendMode::Plus,
             Blend::SourceAtop => BlendMode::SrcAtop,
             Blend::Xor => BlendMode::Xor,
         };

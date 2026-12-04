@@ -269,7 +269,7 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) path_pipeline: DeferredPipeline,
     pub(crate) filtered_path_pipeline: DeferredPipeline,
     pub(crate) erase_path_pipeline: DeferredPipeline,
-    pub(crate) covered_path_blend_pipelines: [DeferredPipeline; 3],
+    pub(crate) covered_path_blend_pipelines: [DeferredPipeline; 4],
     pub(crate) convex_path_pipeline: DeferredPipeline,
     pub(crate) composite_pipeline: DeferredPipeline,
     pub(crate) straight_alpha_present_pipeline: DeferredPipeline,
@@ -352,8 +352,9 @@ impl From<ClipStencilDirection> for wgpu::StencilOperation {
     }
 }
 
-pub(crate) const COVERED_PATH_BLEND_MODES: [BlendMode; 3] =
-    [BlendMode::DstOver, BlendMode::SrcAtop, BlendMode::Xor];
+// Plus is used internally to add the covered source after a Src mask pass.
+pub(crate) const COVERED_PATH_BLEND_MODES: [BlendMode; 4] =
+    [BlendMode::DstOver, BlendMode::SrcAtop, BlendMode::Xor, BlendMode::Plus];
 
 /// Identifies exactly one production render pipeline class. This enum is the
 /// registry of deferred descriptors the renderer retains per target format.

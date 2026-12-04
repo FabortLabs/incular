@@ -16,9 +16,11 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
             let identity = "fn filter_path_source(color: vec4<f32>) -> vec4<f32> { return color; }";
             let (before, after) = common.split_once(identity).expect("path filter hook");
             let output = "fn filter_path_output(color: vec4<f32>) -> vec4<f32> { return color; }";
-            let (between, after) = after.split_once(output).expect("path output hook");
+            let (before_output, after_output) = after.split_once(output).expect("path output hook");
+            let raw = "fn filter_path_coverage_is_raw() -> bool { return false; }";
+            let (before_raw, end) = after_output.split_once(raw).expect("path coverage hook");
             return format!(
-                "{before}\n{base}\n{between}\n{after}\n{}\n{}\n{}\n{}",
+                "{before}\n{base}\n{before_output}\n{before_raw}\n{end}\n{}\n{}\n{}\n{}",
                 include_str!("src/gradient_sample.wgsl"),
                 include_str!("src/gradient_dither.wgsl"),
                 include_str!("src/artistic_blend.wgsl"),

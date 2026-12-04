@@ -38,7 +38,7 @@ pub struct WgpuRenderer {
     pub(super) path_pipeline: DeferredPipeline,
     pub(super) filtered_path_pipeline: DeferredPipeline,
     pub(super) erase_path_pipeline: DeferredPipeline,
-    pub(super) covered_path_blend_pipelines: [DeferredPipeline; 3],
+    pub(super) covered_path_blend_pipelines: [DeferredPipeline; 4],
     pub(super) convex_path_pipeline: DeferredPipeline,
     pub(super) composite_pipeline: DeferredPipeline,
     pub(super) straight_alpha_present_pipeline: DeferredPipeline,

@@ -106,6 +106,7 @@ impl WgpuRenderer {
             incular_painting::PathCoverageBlend::DestinationOver
             | incular_painting::PathCoverageBlend::SourceAtop
             | incular_painting::PathCoverageBlend::Xor => 3,
+            incular_painting::PathCoverageBlend::Source => 5,
             _ => 0,
         };
         let params = GpuColorMatrixParams {
@@ -137,17 +138,44 @@ impl WgpuRenderer {
             let binding = self.source_filter_bind_group(&view, &self.gradient_sampler, params);
             std::sync::Arc::new(SourcePaintFilter { params, binding, coverage_blend })
         };
+        let surface = [self.target_width as f32, self.target_height as f32];
+        let instance = path_instance(brush, kind, placement, surface);
+        if coverage_blend == incular_painting::PathCoverageBlend::Source {
+            // Src interpolates between the existing destination and the
+            // premultiplied source using coverage, not source alpha.
+            // Encode D' = D(1 - coverage), then add S * coverage. Both
+            // draws share one cached mesh, placement, and clip.
+            let texture = if let Some(gradient) = gradient {
+                let key = GradientResourceKey { gradient, format: self.window_gpu.config.format };
+                let Some(entry) = self.gradient_cache.get(&key) else { return; };
+                &entry.resource.resource._texture
+            } else {
+                &self.solid_gradient._texture
+            };
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let mask = GpuColorMatrixParams {
+                matrix: ColorFilter::identity().to_matrix(),
+                stage: [0, 0, 0, 4],
+                color: [0.; 4],
+            };
+            let binding = self.source_filter_bind_group(&view, &self.gradient_sampler, mask);
+            batches.push(DrawBatch::Path {
+                clip,
+                key,
+                gradient,
+                filter: Some(std::sync::Arc::new(SourcePaintFilter {
+                    params: mask, binding,
+                    coverage_blend: incular_painting::PathCoverageBlend::Clear,
+                })),
+                instance,
+            });
+        }
         batches.push(DrawBatch::Path {
             clip,
             key,
             gradient,
             filter: Some(source_filter),
-            instance: path_instance(
-                brush,
-                kind,
-                placement,
-                [self.target_width as f32, self.target_height as f32],
-            ),
+            instance,
         });
     }
 
