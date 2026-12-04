@@ -58,6 +58,10 @@ pub struct ScaleEndDetails {
     pub pointer_count: usize,
 }
 
+#[expect(
+    clippy::derivable_impls,
+    reason = "Flutter's default scale is 1.0; a derived Default would make it 0.0"
+)]
 impl Default for ScaleUpdateDetails {
     fn default() -> Self {
         Self {
