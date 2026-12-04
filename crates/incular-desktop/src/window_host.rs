@@ -46,6 +46,18 @@ impl ServiceAccessibility {
         self.demand.as_ref().map(|_| &mut self.projection)
     }
 }
+pub(crate) struct NativeWindowState {
+    pub(crate) surface: HostSurface,
+    pub(crate) input: WindowInputState,
+    pub(crate) native_cursor: NativeCursorCoordinator,
+    pub(crate) environment: DesktopEnvironmentProvider,
+    pub(crate) external_file_drag: ExternalFileDragState,
+    pub(crate) accessibility: NativeAccessibilityState,
+    pub(crate) content_sensitivity: NoopContentSensitivityBackend,
+    /// Must outlive every field that was created from this window's raw
+    /// handles. Struct fields drop in declaration order, so keep it last.
+    pub(crate) window: Arc<Window>,
+}
 
 #[cfg(test)]
 mod tests {
@@ -93,16 +105,4 @@ mod tests {
         assert_eq!(application.semantics_enabled(window), Some(false));
         assert!(application.frame_requested(window));
     }
-}
-pub(crate) struct NativeWindowState {
-    pub(crate) surface: HostSurface,
-    pub(crate) input: WindowInputState,
-    pub(crate) native_cursor: NativeCursorCoordinator,
-    pub(crate) environment: DesktopEnvironmentProvider,
-    pub(crate) external_file_drag: ExternalFileDragState,
-    pub(crate) accessibility: NativeAccessibilityState,
-    pub(crate) content_sensitivity: NoopContentSensitivityBackend,
-    /// Must outlive every field that was created from this window's raw
-    /// handles. Struct fields drop in declaration order, so keep it last.
-    pub(crate) window: Arc<Window>,
 }

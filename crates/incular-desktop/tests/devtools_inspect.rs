@@ -1148,7 +1148,7 @@ fn hierarchy_round_trips_through_the_live_target_service() {
                 take_over: false,
             };
             socket
-                .send(Frame::Text(serde_json::to_string(&hello).unwrap().into()))
+                .send(Frame::Text(serde_json::to_string(&hello).unwrap()))
                 .unwrap();
             assert!(matches!(
                 serde_json::from_str::<Message>(socket.read().unwrap().to_text().unwrap()).unwrap(),
@@ -1161,7 +1161,7 @@ fn hierarchy_round_trips_through_the_live_target_service() {
             let mut request = |request_id, body| {
                 let message = Message::Request { request_id, body };
                 socket
-                    .send(Frame::Text(serde_json::to_string(&message).unwrap().into()))
+                    .send(Frame::Text(serde_json::to_string(&message).unwrap()))
                     .unwrap();
                 let message =
                     serde_json::from_str::<Message>(socket.read().unwrap().to_text().unwrap())
@@ -1349,7 +1349,7 @@ fn user_pick_reports_the_live_text_and_its_source_over_the_wire() {
                 tungstenite::client(format!("ws://127.0.0.1:{}/", record.port), tcp).unwrap();
             let mut exchange = |outgoing: Option<String>| {
                 if let Some(outgoing) = outgoing {
-                    socket.send(Frame::Text(outgoing.into())).unwrap();
+                    socket.send(Frame::Text(outgoing)).unwrap();
                 }
                 serde_json::from_str::<Message>(socket.read().unwrap().to_text().unwrap()).unwrap()
             };
