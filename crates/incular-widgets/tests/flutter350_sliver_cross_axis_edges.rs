@@ -122,6 +122,34 @@ fn an_expanded_sliver_reports_a_missing_direct_cross_axis_owner() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
+fn an_expanded_sliver_rejects_zero_flex_in_both_constructors() {
+    let leaf = || SliverToBoxAdapter::new(SizedBox::new().height(18.));
+    assert!(std::panic::catch_unwind(|| SliverCrossAxisExpanded::new(0, leaf())).is_err());
+    assert!(
+        std::panic::catch_unwind(|| {
+            SliverCrossAxisExpanded::builder()
+                .sliver(leaf())
+                .flex(0)
+                .build()
+        })
+        .is_err()
+    );
+    assert_eq!(
+        SliverCrossAxisExpanded::new(1, leaf()).cross_axis_flex(),
+        Some(1)
+    );
+    assert_eq!(
+        SliverCrossAxisExpanded::builder()
+            .sliver(leaf())
+            .flex(2)
+            .build()
+            .cross_axis_flex(),
+        Some(2)
+    );
+}
+
+#[test]
 fn an_expanded_leaf_with_a_transparent_sliver_key_retains_its_flex() {
     let expanded = SliverCrossAxisExpanded::new(
         2,

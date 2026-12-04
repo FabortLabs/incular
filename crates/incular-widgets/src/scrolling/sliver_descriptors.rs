@@ -3052,10 +3052,18 @@ impl RenderSliver for CrossAxisGroupRenderSliver {
     }
 }
 
+fn checked_cross_axis_flex(flex: usize) -> usize {
+    debug_assert!(
+        flex > 0,
+        "SliverCrossAxisExpanded flex must be greater than zero"
+    );
+    flex.max(1)
+}
+
 /// Expands a sliver across cross-axis group space.
 #[derive(TypedBuilder)]
 pub struct SliverCrossAxisExpanded {
-    #[builder(default = 1, setter(transform = |flex: usize| flex.max(1)))]
+    #[builder(default = 1, setter(transform = |flex: usize| checked_cross_axis_flex(flex)))]
     flex: usize,
     #[builder(setter(transform = |sliver: impl Sliver + 'static| {
         Box::new(sliver) as Box<dyn Sliver>
@@ -3067,7 +3075,7 @@ impl SliverCrossAxisExpanded {
     #[must_use]
     pub fn new(flex: usize, sliver: impl Sliver + 'static) -> Self {
         Self {
-            flex: flex.max(1),
+            flex: checked_cross_axis_flex(flex),
             sliver: Box::new(sliver),
         }
     }

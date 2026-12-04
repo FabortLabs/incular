@@ -160,3 +160,12 @@ doesn't add an upstream registration.
 A one-pixel native scroll inside the already materialized window invokes
 no builder and adds no layouts. The pinned probe and 36 distinct focused
 native checks passed, including cache geometry and centered viewports.
+
+### Expanded lane flex must be positive
+
+The authored pinned constructor probe rejects zero and negative flex
+and preserves positive weights of one and two. The native flex type is
+unsigned, but both the direct constructor and typed builder previously
+silently treated zero as one. Both now diagnose zero in debug builds.
+Positive weights and the release fallback are unchanged. This authored
+check does not add an original registration.
