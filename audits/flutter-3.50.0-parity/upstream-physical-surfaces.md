@@ -225,3 +225,15 @@ a registration.
 
 The original, three authored Flutter variants, and 52 focused native
 checks passed, including five required wgpu captures.
+
+### Removing a focused child closes its input connection
+
+The [pinned focus probe](reference-probes/test/removed_physical_editor_focus_test.dart)
+compares both surface types. Removing the actual editable child
+retains the surface, drops the editor's focus, and clears the active
+keyboard client exactly once. Input while the editor is absent does
+not change its text. Restoring the child leaves it unfocused until
+the first tap, which connects the new editor. The native test checks
+both the retired and new client IDs. Both Flutter variants and 13
+focused native checks passed. This authored framework test does not
+add a registration or exercise a device keyboard.

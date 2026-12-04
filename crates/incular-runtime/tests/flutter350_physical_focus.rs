@@ -221,3 +221,99 @@ fn a_live_physical_clip_keeps_the_same_editor_focused_and_connected() {
         );
     }
 }
+
+#[test]
+fn removing_the_physical_child_closes_its_editor_client_and_the_first_tap_reopens_it() {
+    use incular_core::{Code, KeyboardEvent, KeyboardKey, NamedKey, PointerPhase};
+    use incular_platform::TextInputCommand;
+    use incular_widgets::{CircleBorder, ShapeBorderClipper};
+    use std::rc::Rc;
+
+    let bounds = Constraints::tight(Size::new(180., 40.));
+    for custom in [false, true] {
+        let focus = FocusNode::new();
+        let text = TextEditingController::with_text("draft");
+        let outline = ShapeBorderClipper::new(Rc::new(CircleBorder::new(BorderSide::NONE)), None);
+        let scene = |visible| -> Widget {
+            let editor = || {
+                EditableText::new(text.clone())
+                    .focus_node(focus.clone())
+                    .text_direction(TextDirection::Ltr)
+            };
+            if custom {
+                let shape = PhysicalShape::builder()
+                    .color(Color::WHITE)
+                    .clipper(outline.clone())
+                    .elevation(4.);
+                if visible {
+                    shape.child(editor()).build().into()
+                } else {
+                    shape.build().into()
+                }
+            } else {
+                let model = PhysicalModel::builder().color(Color::WHITE).elevation(4.);
+                if visible {
+                    model.child(editor()).build().into()
+                } else {
+                    model.build().into()
+                }
+            }
+        };
+        let tap = |runtime: &mut Runtime| {
+            for phase in [PointerPhase::Down, PointerPhase::Up] {
+                let _ = runtime.handle_input(InputEvent::Pointer {
+                    phase,
+                    position: Offset::new(90., 20.),
+                });
+            }
+            runtime.run_frame(bounds).unwrap();
+        };
+        let mut runtime = Runtime::new(scene(true)).unwrap();
+        runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+        runtime.run_frame(bounds).unwrap();
+        let root = runtime.tree().root().unwrap();
+        let shell = runtime.tree().render_id(root).unwrap();
+        tap(&mut runtime);
+        assert!(focus.has_primary_focus(), "{custom}");
+        let editor = runtime.focused_element().unwrap();
+        let client = runtime.flutter_text_input_configuration().unwrap().0;
+        let _ = runtime.take_text_input_commands();
+
+        runtime.schedule_update(root, scene(false)).unwrap();
+        runtime.run_frame(bounds).unwrap();
+        runtime.run_frame(bounds).unwrap();
+        assert_eq!(runtime.tree().render_id(root), Some(shell));
+        assert!(!focus.has_primary_focus(), "{custom}");
+        assert!(runtime.focused_element().is_none());
+        assert!(runtime.flutter_text_input_configuration().is_none());
+        let commands = runtime.take_text_input_commands();
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|command| matches!(
+                    command,
+                    TextInputCommand::Clear { client: cleared } if *cleared == client
+                ))
+                .count(),
+            1,
+            "{commands:?}",
+        );
+        let _ = runtime.handle_input(InputEvent::Key(KeyboardEvent::key_down(
+            KeyboardKey::Named(NamedKey::Backspace),
+            Code::Backspace,
+        )));
+        assert_eq!(text.text(), "draft");
+
+        runtime.schedule_update(root, scene(true)).unwrap();
+        runtime.run_frame(bounds).unwrap();
+        assert_eq!(runtime.tree().render_id(root), Some(shell));
+        assert!(!focus.has_primary_focus());
+        tap(&mut runtime);
+        assert!(focus.has_primary_focus());
+        assert_ne!(runtime.focused_element(), Some(editor));
+        assert_ne!(
+            runtime.flutter_text_input_configuration().unwrap().0,
+            client
+        );
+    }
+}
