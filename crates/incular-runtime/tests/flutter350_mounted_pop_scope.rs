@@ -573,3 +573,71 @@ fn duplicate_root_guards_keep_owning_android_back_until_both_unmount() {
         );
     }
 }
+
+#[test]
+fn a_hidden_retained_guard_owns_back_until_it_really_unmounts() {
+    use incular_core::Color;
+    use incular_navigation::RoutePopDisposition::{Bubble, DoNotPop};
+    use incular_rendering::PaintCommand;
+    use incular_widgets::Visibility;
+    use std::cell::Cell;
+
+    let nav = Navigator::new();
+    let mode = Rc::new(Cell::new(0));
+    let attempts = Rc::new(RefCell::new(Vec::new()));
+    let ink = Color::rgba(71, 198, 113, 255);
+    let guard: Widget =
+        PopScope::new(Widget::box_(Size::new(30., 30.), ink).with_key("hideable guard child"))
+            .can_pop(false)
+            .on_pop_invoked({
+                let attempts = attempts.clone();
+                move |did_pop| attempts.borrow_mut().push(did_pop)
+            })
+            .into();
+    let home = nav.push(Route::new(
+        "/",
+        Widget::stateful_builder(mode.clone(), {
+            let mode = mode.clone();
+            move |_| {
+                Stack::new([
+                    Widget::from(SizedBox::expand()).with_key("route probe"),
+                    Visibility::new(guard.clone())
+                        .visible(mode.get() == 0)
+                        .maintain_state(mode.get() != 2)
+                        .into(),
+                ])
+                .into()
+            }
+        }),
+    ));
+    let (mut runtime, outlet, _) = scene(&nav, None);
+    begin(&mut runtime, &outlet, None);
+    let key = "hideable guard child".into();
+    let original = runtime.tree().element_with_key(&key).unwrap();
+
+    for state in 0..3 {
+        mode.set(state);
+        let (frame, _) =
+            RouteOutlet::present_frame(&outlet, &mut runtime, Constraints::tight(VIEW)).unwrap();
+        let mounted = state != 2;
+        assert_eq!(
+            runtime.tree().element_with_key(&key),
+            mounted.then_some(original)
+        );
+        assert_eq!(nav.current().unwrap().id, home);
+        assert_eq!(
+            modal_disposition(&runtime, "route probe"),
+            if mounted { DoNotPop } else { Bubble }
+        );
+        assert_eq!(runtime.framework_handles_back(), mounted);
+        assert_eq!(runtime.handle_back_button(), mounted);
+        assert_eq!(
+            frame.commands().iter().any(
+                |command| matches!(command, PaintCommand::Rect { color, .. } if *color == ink)
+            ),
+            state == 0,
+        );
+        runtime.tree().verify_invariants().unwrap();
+    }
+    assert_eq!(*attempts.borrow(), [false, false]);
+}

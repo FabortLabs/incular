@@ -117,3 +117,19 @@ frame and verifies actual Back dispatch. All 21 focused native PopScope
 and Android ownership checks passed. Both are paired differences for
 host transport: Dart method-channel messages versus the native
 post-frame ownership query. No physical Android run is claimed.
+
+## A hidden guard is not an unmounted guard
+
+The authored Android-policy `hidden_pop_scope_ownership_test.dart`
+compares one guarded root across visible, hidden with maintained state,
+and hidden with replacement. Flutter still sends a true host ownership
+bit and vetoes Back while the original guard remains mounted offstage.
+Removing its element returns Back to the host and the same root bubbles.
+Exactly two denied attempts are reported.
+
+The native test retains the same keyed guard child while hiding its
+actual painted rectangle. It checks the mounted route disposition,
+Android host-facing bit, real Back dispatch, exact callback sequence
+and retained-tree invariants. The two runtimes agree at all three
+checkpoints. All 10 native mounted PopScope tests passed. This is an
+authored test, not a new upstream registration or a physical device run.
