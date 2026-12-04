@@ -501,6 +501,13 @@ fn browser_preview_resolves_and_renders_a_local_workspace_peer() {
     exercise_machine_start_in(true, MachineReload::None, MachineProject::WorkspacePeer);
 }
 
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles and renders explicit IDE theme inputs in the preview browser"]
+fn browser_preview_applies_theme_inputs_to_the_live_gallery() {
+    exercise_machine_start_in(true, MachineReload::None, MachineProject::ThemeSettings);
+}
+
 #[test]
 #[ignore = "compiles and restarts a real server-only widget preview process"]
 fn web_server_machine_restart_keeps_its_url_and_its_bundle_on_failure() {
@@ -541,6 +548,7 @@ enum MachineProject {
     SearchGallery,
     EmptyGallery,
     WorkspacePeer,
+    ThemeSettings,
 }
 
 fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, project: MachineProject) {
@@ -583,6 +591,27 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
     let search = project == MachineProject::SearchGallery;
     let empty = project == MachineProject::EmptyGallery;
     let workspace_peer = project == MachineProject::WorkspacePeer;
+    let theme = project == MachineProject::ThemeSettings;
+    if theme {
+        put(&selected, "custom/cards.rs", r#"
+            incular::widget_preview! { "CLI selected"; pub fn card() {
+                incular::widgets::Builder::new(|context| {
+                    use incular::{config::Brightness, widget_previews::ide_theme::IdeTheme};
+                    let red = match context.find::<IdeTheme>() {
+                        Some(theme) if theme.brightness() == Brightness::Dark => 129,
+                        Some(theme) if theme.foreground_color
+                            == Some(incular::core::Color::rgba(18, 52, 86, 255)) => 113,
+                        Some(_) => 200,
+                        None => 113,
+                    };
+                    incular::widgets::Widget::box_(
+                        incular::core::Size::new(34., 20.),
+                        incular::core::Color::rgba(red, 9, 15, 255),
+                    )
+                }).into()
+            } }
+        "#);
+    }
     if workspace_peer {
         let manifest = selected.join("Cargo.toml");
         let mut source = fs::read_to_string(&manifest).unwrap();
@@ -986,6 +1015,9 @@ edition='2024'
         }
         if empty {
             verify.arg("--documentation");
+        }
+        if theme {
+            verify.arg("--theme");
         }
         let output = verify.output().unwrap();
         let stopped = child.0.try_wait().unwrap().is_none();

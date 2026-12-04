@@ -36,7 +36,7 @@ def browser_address(profile_path):
 
 
 def main(profile_path, url, red=113, expected_target=None, reveal=False, search=False,
-         documentation=False):
+         documentation=False, theme=False):
     port, path = wait_for(lambda: browser_address(profile_path))
     browser = smoke.Chrome.__new__(smoke.Chrome)
     browser.socket = smoke.WebSocket("127.0.0.1", int(port), path)
@@ -54,7 +54,7 @@ def main(profile_path, url, red=113, expected_target=None, reveal=False, search=
             "targetId": target, "flatten": True,
         })["sessionId"]
 
-        def screenshot_with_preview(verify_top=False, count_blue=False):
+        def screenshot_with_preview(verify_top=False, count_blue=False, surface=None):
             ready_frames = generated.first_frame.evaluate(
                 browser, session, "window.__previewReadyFrames"
             )
@@ -62,7 +62,11 @@ def main(profile_path, url, red=113, expected_target=None, reveal=False, search=
                 return None
             assert ready_frames == 1, ready_frames
             snap = browser.call("Page.captureScreenshot", {"format": "png"}, session=session)
-            _, _, rows, stride = smoke.decode_png(base64.b64decode(snap["data"]))
+            width, height, rows, stride = smoke.decode_png(base64.b64decode(snap["data"]))
+            if surface is not None:
+                sample = (width - 6) * stride
+                if rows[height - 6][sample:sample + 3] != bytes(surface):
+                    return None
             if red is None:
                 previous_colors = (bytes((113, 9, 15)), bytes((129, 9, 15)))
                 assert not any(row[i:i + 3] in previous_colors for row in rows
@@ -100,6 +104,22 @@ def main(profile_path, url, red=113, expected_target=None, reveal=False, search=
 
         def evaluate(script):
             return generated.first_frame.evaluate(browser, session, script)
+
+        if theme:
+            assert wait_for(screenshot_with_preview) == 34 * 20
+            for query, red, surface in (
+                ("theme=light&backgroundColor=%23fafafa&foregroundColor=%23123456", 113,
+                 (250, 250, 250)),
+                ("theme=dark&backgroundColor=%2311171f", 129, (17, 23, 31)),
+                ("theme=dark&backgroundColor=%23ff9800", 129, (24, 26, 28)),
+            ):
+                address = url + "?" + query
+                browser.call("Page.navigate", {"url": address}, session=session)
+                wait_for(lambda: evaluate("location.href") == address)
+                assert wait_for(lambda: screenshot_with_preview(surface=surface)) == 34 * 20
+            print("The real browser gallery rendered valid IDE surfaces and a mode-appropriate fallback.")
+            print(f"target={target}")
+            return
 
         if documentation:
             assert wait_for(screenshot_with_preview) == "empty"
@@ -201,9 +221,10 @@ if __name__ == "__main__":
     reveal = len(sys.argv) > 3 and sys.argv[3] == "--reveal"
     search = len(sys.argv) > 3 and sys.argv[3] == "--search"
     documentation = len(sys.argv) > 3 and sys.argv[3] == "--documentation"
+    theme = len(sys.argv) > 3 and sys.argv[3] == "--theme"
     red = None if documentation else 113
-    if len(sys.argv) > 3 and not (reveal or search or documentation):
+    if len(sys.argv) > 3 and not (reveal or search or documentation or theme):
         red = None if sys.argv[3] == "empty" else int(sys.argv[3])
     main(Path(sys.argv[1]), sys.argv[2], red,
          sys.argv[4] if len(sys.argv) > 4 else None, reveal=reveal, search=search,
-         documentation=documentation)
+         documentation=documentation, theme=theme)

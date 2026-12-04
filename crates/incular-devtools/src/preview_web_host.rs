@@ -17,15 +17,15 @@ const WEB_HOST: &str = r#"
 mod generated_previews;
 
 use incular::{
-    config::{Constraints, TextDirection},
-    core::Size,
+    config::{Brightness, Constraints, TextDirection},
+    core::{Color, Size},
     runtime::Application,
     semantics::Role,
-    widget_previews::{PreviewGallery, search::PreviewSearch},
+    widget_previews::{ide_theme::{IdeTheme, IdeThemeQueryParams}, PreviewGallery, search::PreviewSearch},
     widgets::{
-        Builder, Center, Column, ConstrainedBox, Directionality, EditableText, Expanded,
+        Builder, Center, ColoredBox, Column, ConstrainedBox, Directionality, EditableText, Expanded,
         GestureDetector, HitTestBehavior, LayoutBuilder, Row, ScrollController, Semantics,
-        SingleChildScrollView, SizedBox, Text, TextFieldTapRegion, Widget,
+        SingleChildScrollView, SizedBox, Text, TextFieldTapRegion, TextStyle, Widget,
     },
 };
 use wasm_bindgen::prelude::*;
@@ -36,14 +36,56 @@ extern "C" {
     fn open_documentation_tab(url: &str, target: &str, features: &str) -> Result<JsValue, JsValue>;
 }
 
+#[wasm_bindgen(inline_js = "
+    export function browserPreviewParam(key) {
+        return new URLSearchParams(window.location.search).get(key);
+    }
+")]
+extern "C" {
+    #[wasm_bindgen(js_name = browserPreviewParam)]
+    fn browser_preview_param(key: &str) -> Option<String>;
+}
+
+fn ide_theme() -> Option<IdeTheme> {
+    let params = ["theme", "backgroundColor", "foregroundColor"].into_iter()
+        .filter_map(|key| browser_preview_param(key).map(|value| (key.to_owned(), Some(value))))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    (!params.is_empty()).then(|| IdeThemeQueryParams::new(params).to_theme())
+}
+
+fn apply_ide_surface(theme: IdeTheme, child: Widget) -> Widget {
+    let mode = theme.brightness();
+    let fallback = match mode {
+        Brightness::Dark => Color::rgba(24, 26, 28, 255),
+        Brightness::Light => Color::WHITE,
+    };
+    let background = theme.background_for(mode, fallback);
+    let surface = Widget::from(ColoredBox::new(background, child));
+    // Keep a translucent IDE color composited over a legible neutral base.
+    let surface = if background.alpha == 255 { surface } else {
+        ColoredBox::new(fallback, surface).into()
+    };
+    Widget::environment_scope(theme, surface)
+}
+
 #[wasm_bindgen(start)]
 pub fn launch() {
-    let app = Application::new(|_| {
+    let theme = ide_theme();
+    let app = Application::new(move |_| {
+        let chrome_color = theme.filter(|theme| theme.brightness() == Brightness::Dark)
+            .map(|_| Color::rgba(232, 234, 237, 255));
         let search = PreviewSearch::default();
         let editor = EditableText::new(search.editing_controller())
             .center_single_line_vertically(true)
             .placeholder("Search previews")
             .size(Size::new(0., 26.));
+        let editor = if let Some(color) = chrome_color {
+            editor.style(TextStyle::default().with_color(color))
+                .cursor_color(color)
+                .placeholder_color(Color::rgba(180, 182, 185, 255))
+        } else {
+            editor
+        };
         let clear = Builder::new({
             let search = search.clone();
             move |_| {
@@ -51,8 +93,10 @@ pub fn launch() {
                     return SizedBox::shrink().into();
                 }
                 let (tap, action) = (search.clone(), search.clone());
+                let label = Text::new("×");
+                let label = if let Some(color) = chrome_color { label.color(color) } else { label };
                 let target = GestureDetector::new(
-                    SizedBox::new().width(40.).height(26.).child(Center::new(Text::new("×"))),
+                    SizedBox::new().width(40.).height(26.).child(Center::new(label)),
                 ).behavior(HitTestBehavior::Opaque).on_tap(move || tap.clear());
                 TextFieldTapRegion::new(
                     Semantics::new(target).role(Role::Button).label("Clear search")
@@ -77,6 +121,11 @@ pub fn launch() {
                 .on_open_documentation(|url| {
                     let _ = open_documentation_tab(url, "_blank", "noopener,noreferrer");
                 });
+            let gallery = if let Some(color) = chrome_color {
+                gallery.chrome_text_color(color)
+            } else {
+                gallery
+            };
             let scroll = scroll.clone();
             LayoutBuilder::new(move |_, bounds| {
                 // Preserve the gallery's viewport-width alignment while its
@@ -90,10 +139,11 @@ pub fn launch() {
                 SingleChildScrollView::new(content).controller(scroll.clone()).into()
             }).into()
         });
-        Directionality::new(TextDirection::Ltr, Column::new([
+        let root = Directionality::new(TextDirection::Ltr, Column::new([
             Widget::from(toolbar),
             Expanded::new(viewport).into(),
-        ])).into()
+        ])).into();
+        if let Some(theme) = theme { apply_ide_surface(theme, root) } else { root }
     }).expect("create the preview application");
     incular::run(app).expect("run the WebGPU preview application");
 }

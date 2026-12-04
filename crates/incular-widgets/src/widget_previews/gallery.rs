@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use incular_config::MainAxisSize;
-use incular_core::ValueNotifier;
+use incular_core::{Color, ValueNotifier};
 use incular_semantics::Role;
 
 use super::Preview;
@@ -29,6 +29,14 @@ impl PreviewGalleryEntry {
 
 type OpenDocumentation = Rc<dyn Fn(&str)>;
 
+fn chrome_label(text: &str, color: Option<Color>) -> Text {
+    let label = Text::new(text);
+    match color {
+        Some(color) => label.color(color),
+        None => label,
+    }
+}
+
 /// Groups the current preview snapshot or shows documentation if it is empty.
 /// A hot-reload host supplies a new snapshot; this widget does not open a server
 /// or perform source discovery. The documentation opener belongs to the host.
@@ -36,6 +44,7 @@ type OpenDocumentation = Rc<dyn Fn(&str)>;
 pub struct PreviewGallery {
     entries: Vec<(Option<Key>, PreviewGalleryEntry)>,
     documentation_url: Rc<str>,
+    chrome_text_color: Option<Color>,
     on_open_documentation: Option<OpenDocumentation>,
     inspector_mode: Option<ValueNotifier<bool>>,
 }
@@ -49,6 +58,7 @@ impl PreviewGallery {
         Self {
             entries: entries.into_iter().map(|entry| (None, entry)).collect(),
             documentation_url: documentation_url.into(),
+            chrome_text_color: None,
             on_open_documentation: None,
             inspector_mode: None,
         }
@@ -67,9 +77,18 @@ impl PreviewGallery {
                 .map(|(key, entry)| (Some(key.into()), entry))
                 .collect(),
             documentation_url: documentation_url.into(),
+            chrome_text_color: None,
             on_open_documentation: None,
             inspector_mode: None,
         }
+    }
+
+    /// Sets the host's label color without changing the previewed widgets'
+    /// inherited text style.
+    #[must_use]
+    pub fn chrome_text_color(mut self, color: Color) -> Self {
+        self.chrome_text_color = Some(color);
+        self
     }
 
     #[must_use]
@@ -88,7 +107,7 @@ impl PreviewGallery {
 
     fn documentation(self) -> Widget {
         let url = self.documentation_url;
-        let label = Text::new(url.as_ref());
+        let label = chrome_label(url.as_ref(), self.chrome_text_color);
         let link = if let Some(open) = self.on_open_documentation {
             let gesture_url = url.clone();
             let gesture_open = open.clone();
@@ -103,8 +122,12 @@ impl PreviewGallery {
             Semantics::new(label)
         };
         Column::new([
-            Widget::from(Text::new("No previews detected")),
-            Text::new("Read more about getting started with widget previews at:").into(),
+            Widget::from(chrome_label("No previews detected", self.chrome_text_color)),
+            chrome_label(
+                "Read more about getting started with widget previews at:",
+                self.chrome_text_color,
+            )
+            .into(),
             link.role(Role::Link)
                 .label(url.as_ref())
                 .link_url(url.as_ref())
@@ -136,9 +159,12 @@ impl From<PreviewGallery> for Widget {
                 None => child,
             };
             let child = if let Some(title) = entry.preview.name() {
-                Column::new([Widget::from(Text::new(title)), child])
-                    .main_axis_size(MainAxisSize::Min)
-                    .into()
+                Column::new([
+                    Widget::from(chrome_label(title, gallery.chrome_text_color)),
+                    child,
+                ])
+                .main_axis_size(MainAxisSize::Min)
+                .into()
             } else {
                 child
             };
@@ -148,7 +174,8 @@ impl From<PreviewGallery> for Widget {
             });
         }
         Column::new(groups.into_iter().map(|(label, children)| {
-            let title = ExcludeSemantics::new(Text::new(label.as_str()));
+            let title =
+                ExcludeSemantics::new(chrome_label(label.as_str(), gallery.chrome_text_color));
             let content = std::iter::once(Widget::from(title)).chain(children);
             Widget::from(
                 Semantics::new(Column::new(content).main_axis_size(MainAxisSize::Min))
