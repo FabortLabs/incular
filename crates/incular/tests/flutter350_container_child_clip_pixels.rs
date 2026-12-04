@@ -336,71 +336,87 @@ fn hard_oval_clip_matches_fractional_reference_scanlines() {
         } else {
             &["oval"]
         };
+        let flips: &[(f32, f32)] = if case["parent"].is_null() && case["name"] != "circle" {
+            &[(1., 1.), (-1., 1.), (1., -1.), (-1., -1.)]
+        } else {
+            &[(1., 1.)]
+        };
         for &consumer in consumers {
             for scale in [1., 2.] {
-                let bounds = Rect::from_origin_size(
-                    Offset::new(x / scale, y / scale),
-                    Size::new(width / scale, height / scale),
-                );
-                let mut canvas = Canvas::default();
-                canvas.save_transform(Transform::scale(scale));
-                let outer = case["parent"].as_array().map(|values| {
-                    let [x, y, w, h] =
-                        std::array::from_fn(|i| values[i].as_f64().unwrap() as f32 / scale);
-                    Rect::from_origin_size(Offset::new(x, y), Size::new(w, h))
-                });
-                if let Some(outer) = outer {
-                    canvas.save_clip(outer);
-                }
-                match consumer {
-                    "path" => {
-                        let mut shape = Path::builder();
-                        shape.add_oval(bounds);
-                        canvas.save_clip_path(Arc::new(shape.build()), FillRule::NonZero);
+                for &(sx, sy) in flips {
+                    let local_x = if sx < 0. { 100. - x - width } else { x };
+                    let local_y = if sy < 0. { 80. - y - height } else { y };
+                    let bounds = Rect::from_origin_size(
+                        Offset::new(local_x / scale, local_y / scale),
+                        Size::new(width / scale, height / scale),
+                    );
+                    let mut canvas = Canvas::default();
+                    let origin = Offset::new(
+                        if sx < 0. { 100. } else { 0. },
+                        if sy < 0. { 80. } else { 0. },
+                    );
+                    canvas.save_transform(
+                        Transform::translation(origin)
+                            .then(Transform::scale_non_uniform(sx * scale, sy * scale)),
+                    );
+                    let outer = case["parent"].as_array().map(|values| {
+                        let [x, y, w, h] =
+                            std::array::from_fn(|i| values[i].as_f64().unwrap() as f32 / scale);
+                        Rect::from_origin_size(Offset::new(x, y), Size::new(w, h))
+                    });
+                    if let Some(outer) = outer {
+                        canvas.save_clip(outer);
                     }
-                    "rrect" => canvas.save_clip_rrect_with_coverage(
-                        RRect::uniform(bounds, width / (2. * scale)),
-                        ClipCoverage::HardEdge,
-                    ),
-                    _ => canvas.save_clip_oval(bounds),
-                };
-                canvas.rect(
-                    Rect::from_origin_size(Offset::ZERO, Size::new(100. / scale, 80. / scale)),
-                    Color::rgba(0, 255, 0, 255),
-                );
-                canvas.restore();
-                if outer.is_some() {
+                    match consumer {
+                        "path" => {
+                            let mut shape = Path::builder();
+                            shape.add_oval(bounds);
+                            canvas.save_clip_path(Arc::new(shape.build()), FillRule::NonZero);
+                        }
+                        "rrect" => canvas.save_clip_rrect_with_coverage(
+                            RRect::uniform(bounds, width / (2. * scale)),
+                            ClipCoverage::HardEdge,
+                        ),
+                        _ => canvas.save_clip_oval(bounds),
+                    };
+                    canvas.rect(
+                        Rect::from_origin_size(Offset::ZERO, Size::new(100. / scale, 80. / scale)),
+                        Color::rgba(0, 255, 0, 255),
+                    );
                     canvas.restore();
-                }
-                canvas.restore();
-                let tessellations = renderer.counters().path_tessellation_cache_misses;
-                let max_stencil_depth = renderer.counters().stencil_depth_max;
-                let actual = capture(
-                    &mut renderer,
-                    (100, 80),
-                    CustomPaint::new(size, canvas.finish()),
-                );
-                assert_eq!(
-                    renderer.counters().path_tessellation_cache_misses,
-                    tessellations
-                );
-                assert_eq!(renderer.counters().stencil_depth_max, max_stencil_depth);
-                let mismatches: Vec<_> = actual
-                    .chunks_exact(4)
-                    .zip(&expected)
-                    .enumerate()
-                    .filter_map(|(index, (rgba, &covered))| {
-                        let pixel = if covered { [0, 255, 0, 255] } else { [0; 4] };
-                        (rgba != pixel).then_some((index % 100, index / 100, rgba[3]))
-                    })
-                    .collect();
-                if !mismatches.is_empty() {
-                    differences.push(format!(
-                        "{} {consumer} at {scale}×: {} pixels, first {:?}",
+                    if outer.is_some() {
+                        canvas.restore();
+                    }
+                    canvas.restore();
+                    let tessellations = renderer.counters().path_tessellation_cache_misses;
+                    let max_stencil_depth = renderer.counters().stencil_depth_max;
+                    let actual = capture(
+                        &mut renderer,
+                        (100, 80),
+                        CustomPaint::new(size, canvas.finish()),
+                    );
+                    assert_eq!(
+                        renderer.counters().path_tessellation_cache_misses,
+                        tessellations
+                    );
+                    assert_eq!(renderer.counters().stencil_depth_max, max_stencil_depth);
+                    let mismatches: Vec<_> = actual
+                        .chunks_exact(4)
+                        .zip(&expected)
+                        .enumerate()
+                        .filter_map(|(index, (rgba, &covered))| {
+                            let pixel = if covered { [0, 255, 0, 255] } else { [0; 4] };
+                            (rgba != pixel).then_some((index % 100, index / 100, rgba[3]))
+                        })
+                        .collect();
+                    if !mismatches.is_empty() {
+                        differences.push(format!(
+                        "{} {consumer} at {scale}× with axes ({sx},{sy}): {} pixels, first {:?}",
                         case["name"],
                         mismatches.len(),
                         mismatches[0]
                     ));
+                    }
                 }
             }
         }

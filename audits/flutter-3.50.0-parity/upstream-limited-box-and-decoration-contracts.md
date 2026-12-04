@@ -334,3 +334,16 @@ All 66 native captures across the contained and trimmed checks match
 exactly on both Vulkan and GL, without path tessellation or stencil
 depth increases in the strict oval test. The four neighboring Vulkan
 Container checks also pass.
+
+### Reflections without a change in physical oval bounds
+
+The pinned [reflection probe](reference-probes/test/hard_oval_clip_reflection_test.dart)
+keeps the physical oval fixed while reflecting either or both local
+axes. Across the four fractional and small-oval controls, both the
+Path and RRect produce exactly the unreflected spans. WGPU therefore
+uses the same device-space scan for contained reflected ovals.
+Trimming a reflected oval before scanning still uses the previous
+fallback; this change does not promote any upstream registration.
+Together with the previous controls the strict test compares 132 full
+native frames on Vulkan and GL at 1× and 2×; all are exact. The
+neighboring Vulkan Container tests also pass.

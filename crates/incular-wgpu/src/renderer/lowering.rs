@@ -615,7 +615,7 @@ impl WgpuRenderer {
         scale: f32,
     ) -> Option<ClipState> {
         let [a, b, c, d, _, _] = transform.coefficients();
-        if a <= 0. || d <= 0. || b != 0. || c != 0. || !scale.is_finite() || scale <= 0. {
+        if a == 0. || d == 0. || b != 0. || c != 0. || !scale.is_finite() || scale <= 0. {
             return None;
         }
         let rect = transform.try_transform_rect_bbox(local)?;
@@ -625,7 +625,9 @@ impl WgpuRenderer {
         // A rectangular integer receiving clip is available directly.
         // An analytic or stencil parent may have a different exact
         // clip region, so do not trim curves to its conservative bounds.
-        let can_trim = self.offscreen_nesting_depth == 0
+        let can_trim = a > 0.
+            && d > 0.
+            && self.offscreen_nesting_depth == 0
             && self.target_origin == Offset::ZERO
             && match parent {
                 ClipState::Unbounded => true,
