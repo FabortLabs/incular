@@ -672,3 +672,31 @@ transparent rows and a separate cropped capture. Its short-width
 fallback remains unchanged. The pinned probe and all five focused
 projective WGPU checks passed. The compound wheel originals still
 use the general path; this authored regression adds no credit.
+
+### Compound outline isolated from the wheel
+
+A paired authored capture draws a 2px stroke of one rectangle and two
+open diagonal contours, first flat and then under a projective transform.
+It compares actual 64×48 transparent captures, with no widget backgrounds,
+text, or golden masks. Measured alpha differences on pinned Flutter and
+the native Vulkan backend:
+
+| Placement | Exact of 3,072 | Transparent vs visible | Difference greater than 1 |
+| --- | ---: | ---: | ---: |
+| Flat | 2,864 | 9 | 208 |
+| Projected | 2,758 | 21 | 306 |
+
+The flat straight edges agree at the sampled integer-aligned controls, but
+the flat diagonal fringe at (37, 18) is Flutter 81 versus Incular 112.
+After projection, the horizontal upper fringe at (19, 16) is 192 versus
+214, and the lower fringe at x=31 is [128, 64] versus [93, 22]. A projected
+diagonal fringe at (22, 25) is visible in Flutter (18) but absent in
+Incular. Both engines preserve the tested clear pockets and opaque
+controls. A projection-only change cannot account for the flat diagonal
+difference; this probe does not mark either wheel original as matched.
+
+Regenerate the raw captures by setting `INCULAR_PROJECTED_COMPOUND_DIR`
+to an existing directory for both
+`run-reference-linux.sh probe projected_compound_stroke_test.dart` and
+the single `compound_stroke_readback_preserves_contours_under_perspective`
+test in the native `projective_group_readback` target.

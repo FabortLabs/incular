@@ -340,7 +340,10 @@ fn a_single_perspective_stroke_reports_its_destination_edge_coverage() {
     }
     // Values from projected_stroke_coverage_test.dart on pinned Flutter.
     let reference = [0, 0, 128, 128, 0, 0].map(|alpha| [alpha; 3]);
-    assert_eq!(direct_samples, reference, "the projected horizontal fringe must snap");
+    assert_eq!(
+        direct_samples, reference,
+        "the projected horizontal fringe must snap"
+    );
     let alpha_error = |actual: [[u8; 3]; 6]| -> u32 {
         actual
             .into_iter()
@@ -360,6 +363,96 @@ fn a_single_perspective_stroke_reports_its_destination_edge_coverage() {
     let thin = capture(&mut tree, &mut renderer, scene_bounds);
     assert_eq!(renderer.counters().projective_stroke_direct_passes, count);
     assert!(rows(&thin).iter().flatten().any(|alpha| *alpha > 0));
+}
+
+#[test]
+fn compound_stroke_readback_preserves_contours_under_perspective() {
+    use incular_rendering::{Brush, Path, Stroke};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for compound stroke readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let perspective = 0.018;
+    let matrix = Matrix4::translation(6., 9.25, 0.).multiply(Matrix4::from_columns([
+        1.,
+        0.,
+        0.,
+        0.,
+        0.,
+        1.,
+        0.,
+        perspective,
+        0.,
+        0.,
+        1.,
+        0.,
+        0.,
+        0.,
+        0.,
+        1.,
+    ]));
+    let [tl, tr, br, bl] =
+        [(10., 9.), (52., 9.), (52., 33.), (10., 33.)].map(|(x, y)| Offset::new(x, y));
+    let mut path = Path::builder();
+    path.move_to(tl).line_to(tr).line_to(br).line_to(bl).close();
+    path.move_to(tr).line_to(bl);
+    path.move_to(tl).line_to(br);
+    let mut list = DisplayList::new();
+    list.push(PaintCommand::StrokePath {
+        path: Arc::new(path.build()),
+        brush: Brush::Solid(Color::BLACK),
+        stroke: Stroke {
+            width: 2.,
+            ..Stroke::default()
+        },
+    });
+
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(64., 48.));
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let projection = tree.create_projective_transform(matrix);
+    let picture = tree.create_picture(list, bounds);
+    tree.set_root(root);
+
+    for projected in [false, true] {
+        if projected {
+            tree.set_children(root, vec![projection]);
+            tree.set_children(projection, vec![picture]);
+        } else {
+            tree.set_children(root, vec![picture]);
+        }
+        let image = tree
+            .record_offset_layer_for_image(root, bounds, 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&image).unwrap();
+        let (clear, solid) = if projected {
+            (&[(48, 23), (31, 20), (44, 27)][..], &[(16, 17)][..])
+        } else {
+            (
+                &[(14, 20), (48, 20), (31, 10)][..],
+                &[(16, 12), (16, 29), (52, 33)][..],
+            )
+        };
+        for &(x, y) in clear {
+            assert_eq!(pixel(&frame, x, y)[3], 0, "pixel ({x}, {y})");
+        }
+        for &(x, y) in solid {
+            assert_eq!(pixel(&frame, x, y)[3], 255, "pixel ({x}, {y})");
+        }
+        if let Some(output) = std::env::var_os("INCULAR_PROJECTED_COMPOUND_DIR") {
+            let state = if projected { "projected" } else { "flat" };
+            std::fs::write(
+                std::path::PathBuf::from(output).join(format!("incular_{state}.rgba")),
+                &frame.rgba8,
+            )
+            .unwrap();
+        }
+    }
 }
 
 #[test]
