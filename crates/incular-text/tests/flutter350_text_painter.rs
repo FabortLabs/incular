@@ -631,9 +631,7 @@ fn clipping_mixed_line_heights_keeps_the_retained_lines_actual_height() {
     assert!(engine.register_font_bytes_as("Clip Ahem", std::fs::read(path).unwrap()));
     let style = TextStyle::default().font_family("Clip Ahem").font_size(10.);
     let span = TextSpan::new("small\n").children([
-        TextSpan::new("big")
-            .style(style.clone().font_size(30.))
-            .into(),
+        TextSpan::new("big").style(style.clone().font_size(30.)),
         TextSpan::new("\nsmall"),
     ]);
     let shape = engine.layout_rich_with_options(
@@ -1752,7 +1750,7 @@ fn painter_creation_and_disposal_dispatch_the_same_stable_identity() {
 
     let events = events.borrow();
     assert_eq!(events.len(), 4);
-    for pair in events.chunks_exact(2) {
+    for pair in events.as_chunks::<2>().0 {
         assert_eq!(pair[0].library, "painting");
         assert_eq!(pair[1].library, "painting");
         assert_eq!(pair[0].id, pair[1].id);

@@ -24,12 +24,15 @@ fn nullable_and_empty_axis_lists_keep_the_selected_endpoint() {
     }
 }
 
+/// Start axes, end axes, interpolation factor, expected axes.
+type VariationCase<'a> = (&'a [Axis], &'a [Axis], f32, &'a [Axis]);
+
 #[test]
 fn font_variations_match_by_axis_while_preserving_the_positional_prefix() {
     let [w100, w120, w150, w200, w300, w1000] =
         [100., 120., 150., 200., 300., 1000.].map(Axis::weight);
     let [sn80, sn40, s0, sp40, sp80] = [-80., -40., 0., 40., 80.].map(Axis::slant);
-    let cases: &[(&[Axis], &[Axis], f32, &[Axis])] = &[
+    let cases: &[VariationCase] = &[
         (&[w100], &[w200], 0.0, &[w100]),
         (&[w100], &[w200], 0.2, &[w120]),
         (&[w100], &[w200], 0.5, &[w150]),
