@@ -32,9 +32,8 @@ The Dart probe passed against Flutter 3.50.0 using the CLI package configuration
 The native host handler passed two focused tests for response shape, error
 distinctions, and the resulting disk contents; two adjacent storage tests
 also passed. The handler accepts host-routed calls but does not itself own a
-network connection or the preview client's startup. The original fixture is
-still partial on Incular: the native live transport was not exercised.
-The paired count is unchanged.
+network connection or the preview client's startup. At that stage the native live transport had not been exercised. The
+running-host comparison below closes that evidence gap for :122.
 
 
 ## Exact Flutter scaffold with the real daemon
@@ -76,3 +75,38 @@ adjacent execution tests, and two preference RPC tests passed. The
 reference registrations at :78 and :100 remain partial in the ledger:
 the native tests invoke the host handler, not a connected native preview
 client or an embedded inspector. No exact coverage credit was added.
+
+## Settings through a running preview process
+
+The unchanged pinned `:122` registration passed again. The native
+comparison starts the actual compiled WebGPU preview host in server-only
+machine mode and communicates with it over the process-owned stdin/stdout
+pipes. The opt-in `--preference-file` path is separate from the generated
+scaffold; no browser HTTP route exposes the setting.
+
+The real child process creates an empty file. It writes `myKey: foo`, reads
+it back, replaces it with `bar`, writes and reads boolean `flag: true`, and
+removes `myKey`. The test checks the actual JSON on disk after each
+mutation, reopens the surviving flag from a new store, and confirms the
+original HTTP URL still serves the same compiled WASM without a restart.
+Malformed and oversized frames each produce their own error; the next
+valid request still reads the flag. Omitted values and unknown methods
+are distinguished from valid explicit removal.
+
+The same live preference session also survives removal of the generated
+scaffold, an intentionally failed rebuild, and a successful rebuild over
+the same stdin pipe and serving URL. Both focused machine settings cases,
+the legacy stdin restart case, and four adjacent preference cases passed.
+
+This pairs :122 with a transport difference, not DTD compatibility.
+Flutter's Dart client translates a missing preference into null; the
+native machine client receives the underlying missing-key code 200.
+The native host does not claim a Flutter DTD or embedded inspector.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold-cli dtd_services_test.dart \
+  'WidgetPreviewDtdServices can set and retreive values from PersistentPreferences'
+cargo test --locked --offline -j1 -p incular-devtools --features preview-discovery \
+  --test flutter350_preview_compiled_host -- \
+  web_server_machine_preferences_round_trip_through_the_running_host --exact --ignored --test-threads=1
+```

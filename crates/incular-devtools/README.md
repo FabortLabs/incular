@@ -79,3 +79,20 @@ this mode must use relative bundle URLs.
 In machine mode, `widget_preview.restarted` reports the unchanged
 `params.url` and the new `params.previewCount`. `widget_preview.restartFailed` reports that URL and
 `params.error`; the last successful build stays available.
+
+For host-local machine preferences, add `--preference-file PATH` to
+`--machine`. Choose an application-data file outside the generated scaffold
+so rebuilds cannot remove it. Once `widget_preview.started` arrives, the
+process that owns stdin can send one JSON request per line:
+
+```json
+{"id":1,"method":"setPreference","params":{"key":"brightness","value":"dark"}}
+{"id":2,"method":"getPreference","params":{"key":"brightness"}}
+```
+
+Look for `widget_preview.preferenceResponse` on stdout. Its `params`
+include the request ID and either `result` or `error`. A null value
+removes a setting; leaving out `value` is an error. Reads return a
+string or boolean, with error code 200 for an unset key. The caller-owned
+pipe can also carry the existing `restart` command when enabled. Web
+clients cannot read or write preferences through the HTTP listener.

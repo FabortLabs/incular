@@ -2,6 +2,8 @@
 
 #[path = "preview/browser.rs"]
 mod browser;
+#[path = "preview/input.rs"]
+mod input;
 #[path = "preview/watch.rs"]
 mod watch;
 
@@ -10,7 +12,7 @@ use std::{
     error::Error,
     ffi::OsString,
     fs,
-    io::{self, BufRead, Write},
+    io::{self, Write},
     path::PathBuf,
     process::{self, ExitCode},
     sync::Arc,
@@ -33,6 +35,7 @@ Options:
   --watch                Rebuild on Rust source saves (requires preview-watch)
   --no-watch             Do not rebuild automatically
   --restart-on-stdin     Rebuild on a line containing restart, keeping the entry URL
+  --preference-file PATH Enable machine preference requests over stdin
   --locked               Do not reconcile the generated Cargo.lock
   --offline              Use cached Cargo dependencies only (default)
   --online               Allow Cargo to fetch missing preview dependencies
@@ -61,6 +64,7 @@ struct Args {
     headless: bool,
     machine: bool,
     restart_on_stdin: bool,
+    preference_file: Option<PathBuf>,
     watch: Option<bool>,
     locked: bool,
     network: Option<PreviewCargoNetworkPolicy>,
@@ -93,6 +97,10 @@ fn parse(mut input: impl Iterator<Item = OsString>) -> Result<Option<Args>, Stri
                 Some("--headless") => args.headless = true,
                 Some("--machine") => args.machine = true,
                 Some("--restart-on-stdin") => args.restart_on_stdin = true,
+                Some("--preference-file") => {
+                    args.preference_file =
+                        Some(input.next().ok_or("--preference-file needs a path")?.into());
+                }
                 Some("--watch") => args.watch = Some(true),
                 Some("--no-watch") => args.watch = Some(false),
                 Some("--locked") => args.locked = true,
@@ -123,6 +131,9 @@ fn parse(mut input: impl Iterator<Item = OsString>) -> Result<Option<Args>, Stri
             args.project.push(arg.into());
         }
     }
+    if args.preference_file.is_some() && !args.machine {
+        return Err("--preference-file requires --machine".into());
+    }
     Ok(Some(args))
 }
 
@@ -135,43 +146,6 @@ fn report(machine: bool, event: &str, params: Value, plain: &str) -> io::Result<
         writeln!(stdout, "{plain}")?;
     }
     stdout.flush()
-}
-
-// A blocking input reader on its own thread does not delay listener or
-// browser shutdown when the terminal is still open. Keep at most one
-// pending restart while Cargo is building the previous request.
-fn restart_requests() -> io::Result<tokio::sync::mpsc::Receiver<()>> {
-    let (sender, receiver) = tokio::sync::mpsc::channel(1);
-    std::thread::Builder::new()
-        .name("preview restart input".into())
-        .spawn(move || {
-            let mut input = io::stdin().lock();
-            let mut candidate = [0; 8];
-            let mut used = 0usize;
-            while let Ok(buffer) = input.fill_buf() {
-                if buffer.is_empty() || sender.is_closed() {
-                    break;
-                }
-                let consumed = buffer.len();
-                for &byte in buffer {
-                    if byte == b'\n' {
-                        if (used == 7 && &candidate[..7] == b"restart")
-                            || (used == 8 && &candidate == b"restart\r")
-                        {
-                            let _ = sender.try_send(());
-                        }
-                        used = 0;
-                    } else if used < candidate.len() {
-                        candidate[used] = byte;
-                        used += 1;
-                    } else {
-                        used = candidate.len() + 1;
-                    }
-                }
-                input.consume(consumed);
-            }
-        })?;
-    Ok(receiver)
 }
 
 struct BuildOptions {
@@ -274,7 +248,9 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
             };
             let initial_count = prepared.preview_count();
             drop(prepared);
-            let mut restarts = args.restart_on_stdin.then(restart_requests).transpose()?;
+            let preferences = args.preference_file
+                .map(|path| input::open_preferences(invocation.join(path)))
+                .transpose()?;
             let mut browser = browser
                 .map(|browser| browser.launch(server.url(), args.headless))
                 .transpose()?;
@@ -290,6 +266,9 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
                 }),
                 &format!("Serving the WebGPU preview at {}", server.url()),
             )?;
+            let mut restarts = (args.restart_on_stdin || preferences.is_some())
+                .then(|| input::requests(args.restart_on_stdin, preferences))
+                .transpose()?;
             let stop = tokio::signal::ctrl_c();
             tokio::pin!(stop);
             let mut in_flight = None;

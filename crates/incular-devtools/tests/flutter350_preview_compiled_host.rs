@@ -459,6 +459,18 @@ fn web_server_machine_start_reports_its_pid_and_a_serving_url() {
     exercise_machine_start(false, MachineReload::None);
 }
 
+#[test]
+#[ignore = "compiles and exchanges preference requests with a real preview process"]
+fn web_server_machine_preferences_round_trip_through_the_running_host() {
+    exercise_machine_start_in(false, MachineReload::None, MachineProject::Preferences);
+}
+
+#[test]
+#[ignore = "rebuilds a real preview while its preference session stays connected"]
+fn web_server_machine_preferences_survive_a_failed_and_successful_restart() {
+    exercise_machine_start_in(false, MachineReload::Manual, MachineProject::Preferences);
+}
+
 #[cfg(unix)]
 #[test]
 #[ignore = "compiles and runs the real preview command and its Chromium child"]
@@ -549,6 +561,7 @@ enum MachineProject {
     EmptyGallery,
     WorkspacePeer,
     ThemeSettings,
+    Preferences,
 }
 
 fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, project: MachineProject) {
@@ -698,6 +711,14 @@ edition='2024'
     if !implicit {
         command.arg("../selected project");
     }
+    let preference_file = (project == MachineProject::Preferences).then(|| {
+        let path = temp.path().join("app settings/preferences.json");
+        command
+            .arg("--preference-file")
+            .arg(&path)
+            .stdin(Stdio::piped());
+        path
+    });
     let startup = Instant::now();
     let mut child = Process(
         command
@@ -812,6 +833,96 @@ edition='2024'
     assert_eq!(get(&entry), WEB_INDEX.as_bytes());
     let old_wasm = get(&format!("{entry}app_bg.wasm"));
     assert!(old_wasm.starts_with(b"\0asm"));
+
+    if let Some(path) = &preference_file {
+        use serde_json::json;
+        let mut rpc = |id: u32, method: &str, params: serde_json::Value| {
+            let stdin = child.0.stdin.as_mut().unwrap();
+            writeln!(
+                stdin,
+                "{}",
+                json!({"id":id,"method":method,"params":params})
+            )
+            .unwrap();
+            stdin.flush().unwrap();
+            let response = next_for(Duration::from_secs(10));
+            assert_eq!(response["event"], "widget_preview.preferenceResponse");
+            assert_eq!(response["params"]["id"], id);
+            response["params"].clone()
+        };
+        let read_disk =
+            || serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap();
+        let success = json!({"type":"Success"});
+        assert_eq!(
+            rpc(1, "getPreference", json!({"key":"myKey"}))["error"]["code"],
+            200
+        );
+        assert!(fs::read(&path).unwrap().is_empty());
+        for (start, value) in [(2, "foo"), (4, "bar")] {
+            assert_eq!(
+                rpc(start, "setPreference", json!({"key":"myKey","value":value}))["result"],
+                success
+            );
+            assert_eq!(
+                rpc(start + 1, "getPreference", json!({"key":"myKey"}))["result"],
+                json!({"type":"StringResponse","value":value})
+            );
+            assert_eq!(read_disk(), json!({"myKey":value}));
+        }
+        assert_eq!(
+            rpc(6, "setPreference", json!({"key":"flag","value":true}))["result"],
+            success
+        );
+        assert_eq!(
+            rpc(7, "getPreference", json!({"key":"flag"}))["result"],
+            json!({"type":"BoolResponse","value":true})
+        );
+        assert_eq!(read_disk(), json!({"myKey":"bar","flag":true}));
+        assert_eq!(
+            rpc(8, "setPreference", json!({"key":"myKey"}))["error"]["code"],
+            -32602
+        );
+        assert_eq!(rpc(9, "notAMethod", json!({}))["error"]["code"], -32601);
+        assert_eq!(
+            rpc(10, "setPreference", json!({"key":"myKey","value":null}))["result"],
+            success
+        );
+        assert_eq!(
+            rpc(11, "getPreference", json!({"key":"myKey"}))["error"]["code"],
+            200
+        );
+        assert_eq!(read_disk(), json!({"flag":true}));
+
+        // A malformed or oversized line must not contaminate the next
+        // frame. Write all three together while the same host is serving.
+        let stdin = child.0.stdin.as_mut().unwrap();
+        writeln!(stdin, "{{").unwrap();
+        writeln!(stdin, "{}", "x".repeat(64 * 1024 + 1)).unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            json!({"id":"next","method":"getPreference","params":{"key":"flag"}})
+        )
+        .unwrap();
+        stdin.flush().unwrap();
+        for code in [-32700, -32600] {
+            let invalid = next_for(Duration::from_secs(10));
+            assert_eq!(invalid["event"], "widget_preview.preferenceResponse");
+            assert_eq!(invalid["params"]["error"]["code"], code);
+            assert!(invalid["params"]["id"].is_null());
+        }
+        let good = next_for(Duration::from_secs(10));
+        assert_eq!(
+            good["params"],
+            json!({"id":"next","result":{"type":"BoolResponse","value":true}})
+        );
+
+        let reopened = incular_devtools::PreviewPreferences::open(path).unwrap();
+        assert_eq!(reopened.get("myKey"), None);
+        assert!(reopened.get_flag("flag", false).unwrap());
+        assert_eq!(get(&format!("{entry}app_bg.wasm")), old_wasm);
+        assert!(response("/preferences.json").0.starts_with("HTTP/1.1 404 "));
+    }
 
     let browser_pixels =
         |route: &str, color: &str, expected_target: Option<&str>, seed_location: Option<&str>| {
@@ -1039,6 +1150,27 @@ edition='2024'
         );
         eprintln!("{}", String::from_utf8_lossy(&output.stdout).trim());
     }
+    if restart_on_stdin && let Some(path) = &preference_file {
+        let stdin = child.0.stdin.as_mut().unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            serde_json::json!({"id":"after","method":"getPreference","params":{"key":"flag"}}),
+        )
+        .unwrap();
+        stdin.flush().unwrap();
+        let response = next_for(Duration::from_secs(10));
+        assert_eq!(response["event"], "widget_preview.preferenceResponse");
+        assert_eq!(
+            response["params"],
+            serde_json::json!({"id":"after","result":{"type":"BoolResponse","value":true}}),
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap(),
+            serde_json::json!({"flag":true}),
+        );
+    }
+
     #[cfg(unix)]
     if reload != MachineReload::None {
         let status = Command::new("kill")
