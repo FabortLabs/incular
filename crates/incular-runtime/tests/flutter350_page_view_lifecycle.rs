@@ -193,3 +193,101 @@ fn changing_scroll_axis_rebases_the_fractional_page_and_retains_the_child() {
         assert_eq!(*changes.borrow(), [2]);
     }
 }
+
+#[test]
+fn changing_axis_during_a_drag_retires_that_contact_and_accepts_a_fresh_vertical_drag() {
+    use incular_config::Axis;
+    use incular_core::{
+        InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
+        PointerSampleMetadata,
+    };
+
+    let controller = PageController::new().with_initial_page(2);
+    let viewport = Constraints::tight(Size::new(200., 120.));
+    let scene = |axis| {
+        Widget::from(
+            PageView::new((0..6).map(|_| Widget::box_(Size::new(1., 1.), Color::WHITE)))
+                .controller(controller.clone())
+                .page_snapping(false)
+                .scroll_direction(axis),
+        )
+    };
+    let mut runtime = Runtime::new(scene(Axis::Horizontal)).unwrap();
+    let mut now = Instant::now();
+    runtime.run_frame_at(viewport, now).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let position = controller.try_page_position().unwrap();
+    assert_eq!(position.offset(), 400.);
+    let mut send = |runtime: &mut Runtime, pointer, phase, x, y, elapsed| {
+        now += Duration::from_millis(elapsed);
+        runtime.handle_input_at(
+            InputEvent::PointerWithMetadata {
+                pointer,
+                device: 0,
+                kind: PointerDeviceKind::Touch,
+                buttons: if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
+                    0
+                } else {
+                    PRIMARY_POINTER_BUTTON
+                },
+                button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+                sample: PointerSampleMetadata::default(),
+                phase,
+                position: Offset::new(x, y),
+            },
+            now,
+        );
+        runtime.run_frame_at(viewport, now).unwrap();
+        if pointer == 1 && phase == PointerPhase::Up {
+            now += Duration::from_millis(300);
+            runtime.run_frame_at(viewport, now).unwrap();
+        }
+        now
+    };
+    send(&mut runtime, 1, PointerPhase::Down, 130., 80., 0);
+    send(&mut runtime, 1, PointerPhase::Move, 100., 80., 20);
+    let time = send(&mut runtime, 1, PointerPhase::Move, 75., 80., 20);
+    let horizontal = position.offset();
+    assert!(horizontal > 400.);
+    assert!(position.is_scrolling());
+    runtime
+        .schedule_update(root, scene(Axis::Vertical))
+        .unwrap();
+    runtime.run_frame_at(viewport, time).unwrap();
+    let position = controller.try_page_position().unwrap();
+    let vertical = position.offset();
+    assert!((vertical - horizontal * 0.6).abs() < 0.001);
+    assert!(
+        !position.is_scrolling(),
+        "the old drag ends at the axis change"
+    );
+    send(&mut runtime, 1, PointerPhase::Move, 75., 50., 20);
+    assert_eq!(
+        position.offset(),
+        vertical,
+        "the old finger cannot drive the rebased axis"
+    );
+    send(&mut runtime, 1, PointerPhase::Up, 75., 50., 20);
+    assert_eq!(
+        position.offset(),
+        vertical,
+        "release must not start a fling from the old axis"
+    );
+    send(&mut runtime, 2, PointerPhase::Down, 130., 80., 20);
+    send(&mut runtime, 2, PointerPhase::Move, 100., 80., 20);
+    send(&mut runtime, 2, PointerPhase::Move, 75., 80., 20);
+    send(&mut runtime, 2, PointerPhase::Up, 75., 80., 20);
+    assert_eq!(
+        position.offset(),
+        vertical,
+        "the replacement recognizer rejects horizontal motion"
+    );
+    send(&mut runtime, 3, PointerPhase::Down, 130., 80., 20);
+    send(&mut runtime, 3, PointerPhase::Move, 130., 50., 20);
+    send(&mut runtime, 3, PointerPhase::Move, 130., 25., 20);
+    assert!(
+        position.offset() > vertical,
+        "the next vertical contact scrolls immediately"
+    );
+    send(&mut runtime, 3, PointerPhase::Cancel, 130., 25., 20);
+}

@@ -78,3 +78,21 @@ of the visible page. It retains the same keyed element, moves it along
 the new axis, and does not emit an extra page change. The two pinned
 authored cases and 32 focused native cases passed. No new original
 registration is counted.
+
+### Changing axes during a live touch drag
+
+The [pinned active-drag probe](reference-probes/test/page_view_axis_active_drag_test.dart)
+reproduces a Flutter debug discrepancy: changing axes during a drag
+leaves the old activity referenced, and the fresh recognizer reports
+two stale-drag assertions. It verifies those diagnostics explicitly,
+not a failure that Incular should reproduce.
+
+Incular's old contact did not move the new viewport while down, but
+releasing it still applied its old velocity: the rebased offset fell
+from 273 to about 263.58 after 300 ms. A real axis change now retires
+contacts on that viewport's attachment after updating its geometry.
+Their later moves and releases are inert, a wrong-axis swipe does
+nothing, and the first fresh swipe along the new axis scrolls normally.
+The mounted position, page rebase, and other scroll activities are
+not replaced to clear the contact. The pinned authored probe and 50
+focused native gesture, controller, and viewport checks passed.

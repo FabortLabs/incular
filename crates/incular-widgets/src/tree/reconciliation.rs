@@ -4284,14 +4284,28 @@ impl WidgetTree {
             physics: update.physics.with_device_pixel_ratio(self.environment.scale_factor as f32),
             ..update
         };
+        let changes_axis = !self.input.scroll_brackets.is_empty()
+            && update.context.is_some_and(|(axis, _)| controller.metrics().axis != axis);
         match element.and_then(|element| {
             self.scroll_attachments
                 .get(&element)
                 .and_then(|leases| leases.first())
         }) {
-            Some(lease) => lease
-                .update_extents(update)
-                .expect("viewport lease claimed above is live"),
+            Some(lease) => {
+                let attachment = lease.id();
+                lease.update_extents(update)
+                    .expect("viewport lease claimed above is live");
+                if changes_axis {
+                    // An accepted drag's samples and release velocity
+                    // belong to the old axis, even on the same attachment.
+                    let retired = self.input.scroll_brackets.iter()
+                        .filter_map(|(&key, bracket)| (bracket.attachment == attachment).then_some(key))
+                        .collect::<Vec<_>>();
+                    for key in retired {
+                        self.cancel_gesture_stream(key, true);
+                    }
+                }
+            }
             None => {
                 let bare =
                     ViewportMetricsUpdate::new(update.content, update.viewport, update.physics)
