@@ -2168,7 +2168,10 @@ fn pinning_moves_header_semantics_between_panes_without_rebuilding() {
             assert_eq!(id, previous);
         }
         child_id = Some(id);
-        assert_eq!(node.is_tagged(Viewport::exclude_from_scrolling_tag()), excluded);
+        assert_eq!(
+            node.is_tagged(Viewport::exclude_from_scrolling_tag()),
+            excluded
+        );
         let pane = tree
             .semantics()
             .iter()

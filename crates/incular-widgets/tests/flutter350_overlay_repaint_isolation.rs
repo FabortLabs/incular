@@ -78,7 +78,10 @@ fn verify_repaint_invalidation(was_open: bool) {
     tree.layout(viewport).unwrap();
     assert_eq!(tree.render_needs_paint(overlay_root), Some(true));
     assert_eq!(tree.render_needs_paint(anchor_render), Some(false));
-    assert_eq!(tree.element_with_key(&"recorded anchor".into()), Some(anchor));
+    assert_eq!(
+        tree.element_with_key(&"recorded anchor".into()),
+        Some(anchor)
+    );
     assert_panel(tree.paint(), !was_open);
     assert_eq!(paints.get(), 1, "unchanged anchor's painter was reused");
     assert_eq!(tree.render_needs_paint(overlay_root), Some(false));

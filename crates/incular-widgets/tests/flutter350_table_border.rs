@@ -291,8 +291,13 @@ fn all_preserves_the_radius_and_paints_a_rounded_one_pixel_ring() {
     let mut canvas = Canvas::default();
     border.paint(&mut canvas, rect, &[], &[]);
     let list = canvas.finish();
-    let [PaintCommand::FillPath { path, brush: Brush::Solid(Color::BLACK), fill_rule }] =
-        list.commands()
+    let [
+        PaintCommand::FillPath {
+            path,
+            brush: Brush::Solid(Color::BLACK),
+            fill_rule,
+        },
+    ] = list.commands()
     else {
         panic!("expected a rounded ring, got {list:?}");
     };
@@ -308,7 +313,14 @@ fn different_inside_dividers_do_not_make_the_outer_edges_different() {
     let blue = BorderSide::solid(BLUE, 1.);
     let outer_uniform = TableBorder::symmetric(blue, black);
     assert!(!outer_uniform.is_uniform());
-    assert_eq!([outer_uniform.right, outer_uniform.bottom, outer_uniform.left], [outer_uniform.top; 3]);
+    assert_eq!(
+        [
+            outer_uniform.right,
+            outer_uniform.bottom,
+            outer_uniform.left
+        ],
+        [outer_uniform.top; 3]
+    );
     let outer_nonuniform = TableBorder {
         right: BorderSide::solid(GREEN, 2.),
         ..TableBorder::all(black)
@@ -328,9 +340,19 @@ fn different_inside_dividers_do_not_make_the_outer_edges_different() {
     assert!(matches!(
         list.commands(),
         [
-            PaintCommand::StrokePath { brush: Brush::Solid(BLUE), .. },
-            PaintCommand::StrokePath { brush: Brush::Solid(BLUE), .. },
-            PaintCommand::FillPath { brush: Brush::Solid(Color::BLACK), fill_rule: FillRule::EvenOdd, .. },
+            PaintCommand::StrokePath {
+                brush: Brush::Solid(BLUE),
+                ..
+            },
+            PaintCommand::StrokePath {
+                brush: Brush::Solid(BLUE),
+                ..
+            },
+            PaintCommand::FillPath {
+                brush: Brush::Solid(Color::BLACK),
+                fill_rule: FillRule::EvenOdd,
+                ..
+            },
         ]
     ));
 }
@@ -348,7 +370,10 @@ fn same_color_nonuniform_widths_keep_the_rounded_corners_and_independent_insets(
     };
     assert_ne!(border.top.width, border.bottom.width);
     assert_ne!(border.left.width, border.right.width);
-    assert_eq!([border.right.color, border.bottom.color, border.left.color], [border.top.color; 3]);
+    assert_eq!(
+        [border.right.color, border.bottom.color, border.left.color],
+        [border.top.color; 3]
+    );
     assert_eq!(border.border_radius, radius);
 
     let mut canvas = Canvas::default();
@@ -359,7 +384,13 @@ fn same_color_nonuniform_widths_keep_the_rounded_corners_and_independent_insets(
         &[],
     );
     let list = canvas.finish();
-    let [PaintCommand::FillPath { path, brush: Brush::Solid(BLUE), fill_rule }] = list.commands()
+    let [
+        PaintCommand::FillPath {
+            path,
+            brush: Brush::Solid(BLUE),
+            fill_rule,
+        },
+    ] = list.commands()
     else {
         panic!("expected a single rounded ring, got {list:?}");
     };
@@ -371,8 +402,14 @@ fn same_color_nonuniform_widths_keep_the_rounded_corners_and_independent_insets(
         (Offset::new(40., 48.5), Offset::new(40., 47.5)),
         (Offset::new(1., 25.), Offset::new(2., 25.)),
     ] {
-        assert!(path.contains(inside_stroke, *fill_rule), "{inside_stroke:?}");
-        assert!(!path.contains(outside_stroke, *fill_rule), "{outside_stroke:?}");
+        assert!(
+            path.contains(inside_stroke, *fill_rule),
+            "{inside_stroke:?}"
+        );
+        assert!(
+            !path.contains(outside_stroke, *fill_rule),
+            "{outside_stroke:?}"
+        );
     }
 }
 
@@ -416,8 +453,15 @@ fn table_border_description_preserves_six_sides_and_the_corner_radius() {
     );
     let radius = BorderRadius::all(Radius::circular(8.));
     assert_eq!(
-        TableBorder { top: BorderSide::default(), border_radius: radius, ..zero }.to_string(),
-        format!("TableBorder(BorderSide, {none}, {none}, {none}, {none}, {none}, BorderRadius.circular(8.0))")
+        TableBorder {
+            top: BorderSide::default(),
+            border_radius: radius,
+            ..zero
+        }
+        .to_string(),
+        format!(
+            "TableBorder(BorderSide, {none}, {none}, {none}, {none}, {none}, BorderRadius.circular(8.0))"
+        )
     );
     let radius = BorderRadius {
         top_left: Radius::elliptical(3., 4.),

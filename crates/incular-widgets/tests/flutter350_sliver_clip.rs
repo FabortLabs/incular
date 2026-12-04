@@ -1259,7 +1259,10 @@ fn uncounted_list_custom_clipper_uses_live_cache_and_excludes_hits() {
         tree.layout(Constraints::tight(size)).unwrap();
         tree.update_compositor(Instant::now()).unwrap();
         let _ = tree.paint();
-        assert_eq!(sizes.borrow().last(), Some(&Size::new(300., expected_height)));
+        assert_eq!(
+            sizes.borrow().last(),
+            Some(&Size::new(300., expected_height))
+        );
         assert!(hit(&tree, keys[expected_row], Offset::new(150., 25.)));
         assert!(!hit(&tree, keys[expected_row], Offset::new(150., 75.)));
     }
@@ -1302,7 +1305,8 @@ fn elliptical_sliver_clip_preserves_both_axes_and_live_shape_changes() {
         } else {
             root = Some(tree.mount(build(radius)).unwrap());
         }
-        tree.layout(Constraints::tight(Size::new(300., 100.))).unwrap();
+        tree.layout(Constraints::tight(Size::new(300., 100.)))
+            .unwrap();
         tree.update_compositor(Instant::now()).unwrap();
         assert_eq!(hit(&tree, key, Offset::new(15., 10.)), elliptical);
         assert!(!hit(&tree, key, Offset::new(5., 3.)));
@@ -1312,12 +1316,17 @@ fn elliptical_sliver_clip_preserves_both_axes_and_live_shape_changes() {
         let relevant = draws
             .commands()
             .iter()
-            .filter(|cmd| matches!(
-                cmd,
-                PaintCommand::PushClipPath { .. } | PaintCommand::PushClipRRect { .. }
-            ))
+            .filter(|cmd| {
+                matches!(
+                    cmd,
+                    PaintCommand::PushClipPath { .. } | PaintCommand::PushClipRRect { .. }
+                )
+            })
             .collect::<Vec<_>>();
         assert_eq!(relevant.len(), 1);
-        assert_eq!(matches!(relevant[0], PaintCommand::PushClipPath { .. }), elliptical);
+        assert_eq!(
+            matches!(relevant[0], PaintCommand::PushClipPath { .. }),
+            elliptical
+        );
     }
 }

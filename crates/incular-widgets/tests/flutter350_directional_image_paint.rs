@@ -93,9 +93,9 @@ fn image_draws(list: &DisplayList, source: &ImageHandle) -> Draws {
                 assert!(stack.pop().is_some());
             }
             PaintCommand::PushClip { rect } => seen.clips.push(current.transform_rect_bbox(*rect)),
-            PaintCommand::PushClipRRect { rrect, coverage, .. }
-                if rrect.radii == incular_rendering::CornerRadii::ZERO =>
-            {
+            PaintCommand::PushClipRRect {
+                rrect, coverage, ..
+            } if rrect.radii == incular_rendering::CornerRadii::ZERO => {
                 assert_eq!(*coverage, incular_rendering::ClipCoverage::AntiAlias);
                 seen.clips.push(current.transform_rect_bbox(rrect.rect));
             }

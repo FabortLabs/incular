@@ -23,17 +23,15 @@ fn paint(tree: &mut WidgetTree) -> DisplayList {
 }
 
 fn layer(list: &DisplayList) -> Option<(LayerId, f32, u64)> {
-    list.commands()
-        .iter()
-        .find_map(|command| match command {
-            PaintCommand::PushOpacity {
-                layer,
-                alpha,
-                generation,
-                ..
-            } => Some((*layer, *alpha, *generation)),
-            _ => None,
-        })
+    list.commands().iter().find_map(|command| match command {
+        PaintCommand::PushOpacity {
+            layer,
+            alpha,
+            generation,
+            ..
+        } => Some((*layer, *alpha, *generation)),
+        _ => None,
+    })
 }
 
 #[test]
@@ -54,8 +52,10 @@ fn opacity_only_has_source_draw_work_when_its_flutter_byte_is_nonzero() {
             .mount(Opacity::new(alpha, ColoredBox::new(Color::WHITE, SizedBox::square(1.))).into())
             .unwrap();
         let list = paint(&mut tree);
-        assert_eq!(layer(&list).map(|(_, alpha, _)| alpha),
-            (byte != 0).then_some(f32::from(byte) / 255.));
+        assert_eq!(
+            layer(&list).map(|(_, alpha, _)| alpha),
+            (byte != 0).then_some(f32::from(byte) / 255.)
+        );
         let child = tree.children(parent).unwrap()[0];
         assert_eq!(
             tree.paints_child(
@@ -108,8 +108,10 @@ fn animated_opacity_composites_only_when_the_layer_has_a_visible_source() {
         let mut tree = WidgetTree::new();
         tree.mount(fade.into()).unwrap();
         let list = paint(&mut tree);
-        assert_eq!(layer(&list).map(|(_, alpha, _)| alpha),
-            (byte != 0).then_some(f32::from(byte) / 255.));
+        assert_eq!(
+            layer(&list).map(|(_, alpha, _)| alpha),
+            (byte != 0).then_some(f32::from(byte) / 255.)
+        );
         let drawn = list.commands().iter().any(|op| {
             matches!(
                 op,

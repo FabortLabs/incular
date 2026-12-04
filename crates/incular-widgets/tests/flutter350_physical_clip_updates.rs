@@ -208,10 +208,14 @@ fn physical_shape_sends_its_circle_fill_shadow_color_and_elevation_to_painting()
             ))
         );
         assert!(fills.next().is_none());
-        let shadows: Vec<_> = display.commands().iter().filter_map(|op| match op {
-            PaintCommand::PushDropShadow { shadow, .. } => Some(shadow),
-            _ => None,
-        }).collect();
+        let shadows: Vec<_> = display
+            .commands()
+            .iter()
+            .filter_map(|op| match op {
+                PaintCommand::PushDropShadow { shadow, .. } => Some(shadow),
+                _ => None,
+            })
+            .collect();
         if elevation == 0. {
             assert!(shadows.is_empty());
         } else {

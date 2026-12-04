@@ -123,19 +123,29 @@ fn physical_model_emits_ambient_and_spot_only_for_positive_elevation() {
             .unwrap();
         assert_eq!(tree.render_id(root), Some(render));
         let display = tree.paint();
-        let shadows: Vec<_> = display.commands().iter().filter_map(|cmd| match cmd {
-            PaintCommand::PushDropShadow { shadow, .. } => Some(shadow),
-            _ => None,
-        }).collect();
+        let shadows: Vec<_> = display
+            .commands()
+            .iter()
+            .filter_map(|cmd| match cmd {
+                PaintCommand::PushDropShadow { shadow, .. } => Some(shadow),
+                _ => None,
+            })
+            .collect();
         if elevation == 0. {
             assert!(shadows.is_empty());
         } else {
             let [ambient, spot] = shadows.as_slice() else {
                 panic!("a physical shadow has two raster components: {shadows:?}");
             };
-            assert_eq!((ambient.offset, spot.offset), (Offset::ZERO, Offset::new(0., 1.)));
+            assert_eq!(
+                (ambient.offset, spot.offset),
+                (Offset::ZERO, Offset::new(0., 1.))
+            );
             assert_eq!((ambient.sigma_x, ambient.sigma_y), (0.22, 0.22));
-            assert_eq!((spot.sigma_x, spot.sigma_y), (800. / 600. / 2., 800. / 600. / 2.));
+            assert_eq!(
+                (spot.sigma_x, spot.sigma_y),
+                (800. / 600. / 2., 800. / 600. / 2.)
+            );
             assert!(ambient.shadow_only && spot.shadow_only);
         }
     }
@@ -701,9 +711,14 @@ fn a_matrix_transform_retains_z_in_the_child_paint_transform() {
     let source = Matrix4::translation(0., 0., 123.);
     let mut tree = WidgetTree::new();
     let root = tree
-        .mount(Transform::from_matrix4(source, SizedBox::square(50.)).unwrap().into())
+        .mount(
+            Transform::from_matrix4(source, SizedBox::square(50.))
+                .unwrap()
+                .into(),
+        )
         .unwrap();
-    tree.layout(Constraints::tight(Size::new(50., 50.))).unwrap();
+    tree.layout(Constraints::tight(Size::new(50., 50.)))
+        .unwrap();
     let parent = tree.render_id(root).unwrap();
     let child = tree.render_id(tree.children(root).unwrap()[0]).unwrap();
     let mut transform = Matrix4::IDENTITY;

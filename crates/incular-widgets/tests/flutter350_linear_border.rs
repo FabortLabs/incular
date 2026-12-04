@@ -241,7 +241,11 @@ fn an_invalid_edge_size_is_not_silently_painted() {
 
 #[test]
 fn linear_border_diagnostics_list_only_current_sides_and_keep_zero_lengths() {
-    let side = BorderSide::new(Color::rgba(0x12, 0x34, 0x56, 0xff), 10., incular_widgets::BorderStyle::Solid);
+    let side = BorderSide::new(
+        Color::rgba(0x12, 0x34, 0x56, 0xff),
+        10.,
+        incular_widgets::BorderStyle::Solid,
+    );
     let side_label = "BorderSide(color: Color(alpha: 1.0000, red: 0.0706, green: 0.2039, blue: 0.3373, colorSpace: ColorSpace.sRGB), width: 10.0)";
     assert_eq!(
         LinearBorderEdge::new(0.5, -0.5).to_string(),

@@ -824,8 +824,8 @@ fn disabling_an_inherited_scrollbar_retires_its_active_drag() {
         tree.pump_scrollbar_fades(time + Duration::from_millis(348));
         tree.pump_scrollbar_fades(time + Duration::from_millis(648));
         let new_thumb = tree.scrollbar_diagnostics()[0].thumb;
-        let new_grab = new_thumb.origin
-            + Offset::new(new_thumb.size.width * 0.5, new_thumb.size.height * 0.5);
+        let new_grab =
+            new_thumb.origin + Offset::new(new_thumb.size.width * 0.5, new_thumb.size.height * 0.5);
         assert!(tree.scrollbar_pointer(PointerPhase::Down, new_grab));
         assert!(tree.scrollbar_pointer(PointerPhase::Up, new_grab));
         assert!(controller.current_activity_id().is_none());

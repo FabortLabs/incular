@@ -310,7 +310,8 @@ fn debug_shadow_override_leaves_the_spread_shape_and_can_restore_live_blur() {
     };
     let child = Widget::from(SizedBox::square(100.)).with_key("shadow child");
     let mut tree = WidgetTree::new();
-    tree.mount(DecoratedShapeBox::new(shape, child).into()).unwrap();
+    tree.mount(DecoratedShapeBox::new(shape, child).into())
+        .unwrap();
     let constraints = Constraints::loose(Size::new(120., 120.));
     tree.layout(constraints).unwrap();
     let child = tree.element_with_key(&"shadow child".into()).unwrap();
@@ -319,9 +320,13 @@ fn debug_shadow_override_leaves_the_spread_shape_and_can_restore_live_blur() {
     for disable in [false, true, false] {
         tree.set_debug_disable_box_shadow_blur(disable);
         tree.layout(constraints).unwrap();
-        tree.update_compositor(incular_core::time::Instant::now()).unwrap();
+        tree.update_compositor(incular_core::time::Instant::now())
+            .unwrap();
         let list = tree.paint();
-        let has_blur = list.commands().iter().any(|item| matches!(item, PaintCommand::PushBlur { .. }));
+        let has_blur = list
+            .commands()
+            .iter()
+            .any(|item| matches!(item, PaintCommand::PushBlur { .. }));
         assert_eq!(has_blur, !disable);
         assert_eq!(tree.element_with_key(&"shadow child".into()), Some(child));
         assert_eq!(tree.element_bounds(child), Some(bounding_box));
@@ -329,8 +334,11 @@ fn debug_shadow_override_leaves_the_spread_shape_and_can_restore_live_blur() {
             let spread = Rect::from_origin_size(Offset::new(-5., -5.), Size::new(120., 120.));
             assert!(list.commands().iter().any(|item| match item {
                 PaintCommand::Rect { color, rect, .. } => *color == RED && *rect == spread,
-                PaintCommand::FillPath { brush: Brush::Solid(color), path, .. } =>
-                    *color == RED && path.bounds() == Some(spread),
+                PaintCommand::FillPath {
+                    brush: Brush::Solid(color),
+                    path,
+                    ..
+                } => *color == RED && path.bounds() == Some(spread),
                 _ => false,
             }));
         }

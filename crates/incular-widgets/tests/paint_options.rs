@@ -1229,10 +1229,14 @@ fn raw_image_updates_loaded_configuration_on_the_original_render() {
     assert!(paint.commands().iter().any(|command| matches!(
         command, PaintCommand::PushImageOpacity { alpha } if *alpha == 0.
     )));
-    let filter = paint.commands().iter().find_map(|command| match command {
-        PaintCommand::PushImageColorFilter { filter } => Some(*filter),
-        _ => None,
-    }).expect("retained source filter");
+    let filter = paint
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::PushImageColorFilter { filter } => Some(*filter),
+            _ => None,
+        })
+        .expect("retained source filter");
     assert_eq!(filter.apply([0.; 4]), [1.; 4]);
     assert!(!images(paint.commands()).is_empty());
 }

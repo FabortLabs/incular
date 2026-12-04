@@ -281,5 +281,8 @@ fn configurations_without_a_service_or_style_do_not_check() {
         .expect("mount");
     layout(&mut tree);
     controller.insert_text("teh");
-    assert!(!tree.text_field_spell_check_enabled(element), "no service: off");
+    assert!(
+        !tree.text_field_spell_check_enabled(element),
+        "no service: off"
+    );
 }

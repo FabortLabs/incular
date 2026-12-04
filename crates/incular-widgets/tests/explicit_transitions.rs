@@ -379,11 +379,17 @@ fn decorated_box_transition_interpolates_the_fill_of_mixed_decoration_kinds() {
     ));
     controller.set_value(0.25);
     layout(&mut tree);
-    assert_eq!(painted_colors(&tree.paint()), vec![Color::rgba(50, 25, 0, 255)]);
+    assert_eq!(
+        painted_colors(&tree.paint()),
+        vec![Color::rgba(50, 25, 0, 255)]
+    );
 
     controller.set_value(0.75);
     layout(&mut tree);
-    assert_eq!(painted_colors(&tree.paint()), vec![Color::rgba(150, 75, 0, 255)]);
+    assert_eq!(
+        painted_colors(&tree.paint()),
+        vec![Color::rgba(150, 75, 0, 255)]
+    );
 }
 
 /// The sampling of every matrix filter stage in paint order
