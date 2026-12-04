@@ -1376,3 +1376,93 @@ fn inherited_grid_glow_switches_live_without_replacing_positions_or_viewport_cli
     );
     scene.tree.verify_invariants().unwrap();
 }
+
+#[test]
+fn explicit_grid_stretches_clip_only_the_pulled_axis() {
+    use incular_config::{Axis, Clip, RuntimeEnvironment};
+    use incular_rendering::ClipCoverage;
+    use incular_widgets::{
+        Center, MediaQuery, TwoDimensionalChildDelegate, TwoDimensionalScrollView,
+    };
+
+    let viewport = Size::new(320., 260.);
+    for media in [SIZE, viewport] {
+        let h = ScrollController::new();
+        let v = ScrollController::new();
+        let mut grid = TwoDimensionalScrollView::with_controllers(
+            TwoDimensionalChildDelegate::new(8, 8, |_| {
+                Some(Widget::box_(
+                    Size::new(100., 100.),
+                    Color::rgba(18, 40, 80, 255),
+                ))
+            }),
+            h.clone(),
+            v.clone(),
+            100.,
+            100.,
+        );
+        grid.viewport_mut().set_clip_behavior(Clip::None);
+        let horizontal = StretchingOverscrollIndicator::new(AxisDirection::Right, grid)
+            .shader_filter(true)
+            .clip_behavior(Clip::AntiAlias);
+        let vertical = StretchingOverscrollIndicator::new(AxisDirection::Down, horizontal)
+            .shader_filter(true)
+            .clip_behavior(Clip::AntiAliasWithSaveLayer);
+        let body = Center::new(SizedBox::new().width(320.).height(260.).child(vertical));
+        let media_query = MediaQuery::new(
+            RuntimeEnvironment {
+                viewport: media,
+                ..Default::default()
+            },
+            body,
+        );
+        let mut scene = Scene::new(habitat(media_query, false));
+        let effects = |scene: &mut Scene| {
+            let mut stretches = Vec::new();
+            let mut clips = Vec::new();
+            for command in scene.tree.paint().commands() {
+                match command {
+                    PaintCommand::PushViewportStretch { axis, strength, .. } => {
+                        assert_ne!(*strength, 0.0);
+                        stretches.push(*axis);
+                    }
+                    PaintCommand::PushClipRRect { coverage, .. } => clips.push(*coverage),
+                    PaintCommand::PushClip { .. } => clips.push(ClipCoverage::HardEdge),
+                    _ => {}
+                }
+            }
+            (stretches, clips)
+        };
+        assert_eq!(effects(&mut scene), (vec![], vec![]));
+        for (axis, delta, clip) in [
+            (
+                Axis::Horizontal,
+                Offset::new(40., 0.),
+                ClipCoverage::AntiAlias,
+            ),
+            (
+                Axis::Vertical,
+                Offset::new(0., 40.),
+                ClipCoverage::AntiAliasWithSaveLayer,
+            ),
+        ] {
+            let origin = Offset::new(400., 300.);
+            scene.send(PointerPhase::Down, origin);
+            scene.send(PointerPhase::Move, origin + delta);
+            scene.pump(20);
+            scene.send(PointerPhase::Move, origin + delta + delta);
+            scene.pump(20);
+            let visible = effects(&mut scene);
+            assert_eq!(
+                visible,
+                (vec![axis], if media == SIZE { vec![clip] } else { vec![] })
+            );
+            assert_eq!((h.offset(), v.offset()), (0., 0.));
+            scene.send(PointerPhase::Up, origin + delta + delta);
+            scene.pump(1000);
+            scene.pump(1000);
+            assert_eq!(effects(&mut scene), (vec![], vec![]));
+        }
+        scene.tree.verify_invariants().unwrap();
+    }
+}

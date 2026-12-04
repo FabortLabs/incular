@@ -107,3 +107,30 @@ cargo test --locked --offline -j1 -p incular-widgets \
   --test flutter350_overscroll_edge_routing -- \
   two_axis_grid_paints_the_requested_edge_only --exact --test-threads=1
 ```
+
+## Explicit horizontal and vertical stretch clips
+
+The authored Flutter fixture uses a design-neutral scroll behavior that
+creates a stretch decorator for each axis. Its horizontal decorator
+receives AntiAlias and its vertical decorator receives
+AntiAliasWithSaveLayer. Both real positions stay pinned at zero
+during a leading contact pull. Only the active axis has a nonzero
+stretch and a clip. Resizing the MediaQuery to exactly match the grid
+size leaves the stretch active but removes the decorator clip, as does
+settling the pull.
+
+The native fixture uses two explicit StretchingOverscrollIndicator
+widgets around an otherwise unclipped mounted grid. For all four
+axis/media combinations, the actual retained display list contains only
+the active axis's wgpu stretch operation and the corresponding coverage
+command when needed. Idle and settled frames have neither operation;
+the test checks the offsets and retained tree as well.
+This covers explicitly composed decorators. It does not claim automatic
+per-axis stretch decoration or close the combined original :1047.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe two_dimensional_stretch_clip_test.dart
+cargo test --locked --offline -j1 -p incular-widgets \
+  --test flutter350_overscroll_edge_routing -- \
+  explicit_grid_stretches_clip_only_the_pulled_axis --exact --test-threads=1
+```
