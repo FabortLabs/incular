@@ -347,3 +347,18 @@ reports that point. The native public bounds use the same rule,
 including paths that carry rational-conic controls. Drawing
 geometry and tight culling bounds are unchanged. The pinned
 probe and 23 focused native checks passed.
+
+## Adding and extending subpaths
+
+Adding a source path keeps its contours separate. Extending joins its
+first contour to the destination, and the source's later contours stay
+independent. A closed destination begins the join at its closed origin;
+an equal join point needs no connector. A source with just a move is
+not silently dropped: it changes the pending current point when added
+and draws a connector when extended. The native affine API applies
+the source transform before the offset, matching the pinned scaled
+and translated fixture. Perspective transforms are not covered.
+
+Both pinned cases and all 25 focused native path checks passed,
+including an equal-point join that preserves a rational conic's
+source control bounds.

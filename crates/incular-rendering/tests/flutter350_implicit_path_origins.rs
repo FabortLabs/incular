@@ -242,3 +242,90 @@ fn repeated_close_keeps_a_single_closed_contour() {
     let twice = build(true);
     assert_eq!(once, twice);
 }
+
+#[test]
+fn affine_add_and_extend_only_connect_the_first_contour_when_requested() {
+    use incular_core::Transform;
+
+    let mut source = Path::builder();
+    source
+        .move_to(Offset::new(7., 12.))
+        .line_to(Offset::new(13., 20.))
+        .move_to(Offset::new(22., 43.))
+        .line_to(Offset::new(34., 50.));
+    let source = source.build();
+    for state in 0..4 {
+        let base = || {
+            let mut b = Path::builder();
+            if state >= 1 {
+                b.move_to(Offset::new(40., 9.));
+            }
+            if state >= 2 {
+                b.line_to(Offset::new(55., 3.));
+            }
+            if state == 3 {
+                b.close();
+            }
+            b
+        };
+        for extend in [false, true] {
+            let mut actual = base();
+            let matrix = Some(Transform::scale_non_uniform(2., 3.));
+            if extend {
+                actual.extend_with_path(&source, Offset::new(3., 5.), matrix);
+            } else {
+                actual.add_path(&source, Offset::new(3., 5.), matrix);
+            }
+            let mut expected = base();
+            if extend && state != 0 {
+                expected.line_to(Offset::new(17., 41.));
+            } else {
+                expected.move_to(Offset::new(17., 41.));
+            }
+            expected
+                .line_to(Offset::new(29., 65.))
+                .move_to(Offset::new(47., 134.))
+                .line_to(Offset::new(71., 155.));
+            assert_eq!(
+                actual.build(),
+                expected.build(),
+                "state {state}, extend {extend}"
+            );
+        }
+    }
+}
+
+#[test]
+fn extending_from_a_matching_point_skips_the_connector_without_losing_a_conic_control() {
+    let mut source = Path::builder();
+    source.move_to(Offset::new(22., 24.));
+    let pending = source.build();
+    let base = || {
+        let mut path = Path::builder();
+        path.move_to(Offset::new(1., 2.))
+            .line_to(Offset::new(4., 6.));
+        path
+    };
+    let mut added = base();
+    added.add_path(&pending, Offset::ZERO, None);
+    assert_eq!(
+        added.build().bounds().unwrap().size,
+        incular_core::Size::new(3., 4.)
+    );
+    let mut extended = base();
+    extended.extend_with_path(&pending, Offset::ZERO, None);
+    assert_eq!(
+        extended.build().bounds().unwrap().size,
+        incular_core::Size::new(21., 22.)
+    );
+
+    let mut conic = Path::builder();
+    conic
+        .move_to(Offset::new(4., 6.))
+        .conic_to(Offset::new(10., -38.), Offset::new(22., 24.), 0.4);
+    let mut joined = base();
+    joined.extend_with_path(&conic.build(), Offset::ZERO, None);
+    let mut expected = base();
+    expected.conic_to(Offset::new(10., -38.), Offset::new(22., 24.), 0.4);
+    assert_eq!(joined.build(), expected.build());
+}

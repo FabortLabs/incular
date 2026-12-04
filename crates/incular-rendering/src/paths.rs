@@ -724,13 +724,65 @@ impl PathBuilder {
     /// Adds every contour of `path`, as Flutter `Path.addPath` with no
     /// offset.
     pub fn append(&mut self, path: &Path) -> &mut Self {
+        if matches!(path.bez_path().elements().first(), Some(PathEl::MoveTo(_))) {
+            let elements = self.path.elements();
+            if matches!(elements.last(), Some(PathEl::MoveTo(_))) {
+                self.path.truncate(elements.len() - 1);
+            }
+        }
+        self.append_elements(path, 0)
+    }
+
+    /// Adds separate contours, applying the optional affine transform
+    /// before offsetting them. It never draws a connecting segment.
+    pub fn add_path(&mut self, path: &Path, offset: Offset, transform: Option<Transform>) -> &mut Self {
+        let transform = Transform::translation(offset).then(transform.unwrap_or(Transform::IDENTITY));
+        if transform == Transform::IDENTITY {
+            self.append(path)
+        } else {
+            self.append(&path.transformed(transform))
+        }
+    }
+
+    /// Extends the current contour with the first contour of `path`,
+    /// connecting the two when needed. Later contours remain separate.
+    /// The optional affine transform is applied before the offset.
+    pub fn extend_with_path(
+        &mut self,
+        path: &Path,
+        offset: Offset,
+        transform: Option<Transform>,
+    ) -> &mut Self {
+        let transform = Transform::translation(offset).then(transform.unwrap_or(Transform::IDENTITY));
+        if transform == Transform::IDENTITY {
+            self.extend_contour(path)
+        } else {
+            self.extend_contour(&path.transformed(transform))
+        }
+    }
+
+    fn extend_contour(&mut self, path: &Path) -> &mut Self {
+        let Some(PathEl::MoveTo(start)) = path.bez_path().elements().first() else {
+            return self.append(path);
+        };
+        if self.path.elements().is_empty() {
+            return self.append(path);
+        }
+        self.ensure_open_contour();
+        if self.current_point() != *start {
+            self.path.line_to(*start);
+        }
+        self.append_elements(path, 1)
+    }
+
+    fn append_elements(&mut self, path: &Path, skip: usize) -> &mut Self {
         let base = self.path.elements().len();
         self.conics.extend(path.conic_spans().iter().map(|span| ConicSpan {
-            first: base + span.first,
-            end: base + span.end,
+            first: base + (span.first - skip),
+            end: base + (span.end - skip),
             ..*span
         }));
-        self.path.extend(path.bez_path().elements().iter().copied());
+        self.path.extend(path.bez_path().elements()[skip..].iter().copied());
         self
     }
 
