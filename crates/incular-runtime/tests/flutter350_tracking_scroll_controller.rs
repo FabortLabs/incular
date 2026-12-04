@@ -208,3 +208,116 @@ fn group_completion_waits_for_each_distinct_attached_position() {
     assert_eq!((left.offset(), right.offset()), (100., 100.));
     assert!(completion.is_complete());
 }
+
+#[test]
+fn a_view_attached_in_the_first_start_joins_drives_but_not_jumps() {
+    use incular_widgets::{NotificationListener, ScrollNotificationType};
+    use std::cell::RefCell;
+
+    #[derive(Clone, Copy, Debug)]
+    enum Command {
+        Jump,
+        ZeroDuration,
+        Animate,
+        AnimateWithCompletion,
+    }
+
+    fn entries() -> ListView {
+        ListView::builder(40, |_| Widget::box_(Size::new(800., 50.), Color::WHITE)).item_extent(50.)
+    }
+
+    for command in [
+        Command::Jump,
+        Command::ZeroDuration,
+        Command::Animate,
+        Command::AnimateWithCompletion,
+    ] {
+        let tracker = TrackingScrollController::new();
+        let first = tracker.create_position();
+        let second = tracker.create_position();
+        let second_starts = Rc::new(Cell::new(0));
+        let second_view = NotificationListener::new(entries().controller(second.clone()))
+            .on_notification({
+                let second_starts = second_starts.clone();
+                move |notice| {
+                    if notice.kind == ScrollNotificationType::Start {
+                        second_starts.set(second_starts.get() + 1);
+                    }
+                    false
+                }
+            });
+        let mounted_second = Rc::new(RefCell::new(None::<Harness>));
+        let view =
+            NotificationListener::new(entries().controller(first.clone())).on_notification({
+                let mounted_second = mounted_second.clone();
+                move |notice| {
+                    if notice.kind == ScrollNotificationType::Start
+                        && mounted_second.borrow().is_none()
+                    {
+                        let next = Harness::new(second_view.clone());
+                        *mounted_second.borrow_mut() = Some(next);
+                    }
+                    false
+                }
+            });
+        let mut first_view = Harness::new(view);
+        assert_eq!(tracker.positions().len(), 1);
+
+        let duration = Duration::from_millis(100);
+        let completion = match command {
+            Command::Jump => {
+                assert_eq!(tracker.try_jump_to(150.), Ok(true));
+                None
+            }
+            Command::ZeroDuration => {
+                assert_eq!(
+                    tracker.try_animate_to(150., Duration::ZERO, Curve::Linear),
+                    Ok(true)
+                );
+                None
+            }
+            Command::Animate => {
+                assert_eq!(
+                    tracker.try_animate_to(150., duration, Curve::Linear),
+                    Ok(true)
+                );
+                None
+            }
+            Command::AnimateWithCompletion => {
+                Some(tracker.animate_to_completion(150., duration, Curve::Linear))
+            }
+        };
+        assert_eq!(tracker.positions().len(), 2, "{command:?}");
+        let mut second_view = mounted_second.borrow_mut().take().unwrap();
+        if matches!(command, Command::Jump | Command::ZeroDuration) {
+            assert_eq!(first.offset(), 150.);
+            // A newly mounted tracking view can inherit the most recent
+            // offset, but the immediate command must not dispatch a Start
+            // or drive to it.
+            let inherited = second.offset();
+            first_view.frame(100);
+            second_view.frame(100);
+            assert_eq!(second.offset(), inherited);
+            assert_eq!(second_starts.get(), 0, "{command:?}");
+            continue;
+        }
+
+        assert_eq!(second_starts.get(), 1, "{command:?}");
+        first_view.frame(0);
+        second_view.frame(0);
+        first_view.frame(50);
+        second_view.frame(50);
+        assert_eq!(first.offset(), 75.);
+        assert_eq!(second.offset(), 75.);
+        first_view.frame(101);
+        if let Some(completion) = &completion {
+            assert!(!completion.is_complete());
+        }
+        second_view.frame(101);
+        assert_eq!(first.offset(), 150.);
+        assert_eq!(second.offset(), 150.);
+        if let Some(completion) = completion {
+            assert!(completion.is_complete());
+        }
+    }
+}

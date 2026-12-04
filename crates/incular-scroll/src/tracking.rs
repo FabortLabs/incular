@@ -243,7 +243,36 @@ impl TrackingScrollController {
         duration: Duration,
         curve: incular_animation::Curve,
     ) -> Result<bool, ScrollControllerError> {
-        self.dispatch_group(|position| position.animate_to(offset, duration, curve.clone()))
+        if duration.is_zero() {
+            return self.try_jump_to(offset);
+        }
+        self.dispatch_driven_group(|position| position.animate_to(offset, duration, curve.clone()))
+    }
+
+    fn dispatch_driven_group(
+        &self,
+        mut command: impl FnMut(&ScrollController) -> bool,
+    ) -> Result<bool, ScrollControllerError> {
+        if !self.has_clients() {
+            return Err(ScrollControllerError::NoAttachedPosition);
+        }
+        let mut any = false;
+        // Flutter's animateTo reads the live position list by index. A
+        // synchronous Start notification can attach another position. Never
+        // retain the group's borrow while invoking that position's callbacks.
+        for index in 0.. {
+            let next = self
+                .state
+                .borrow()
+                .positions
+                .get(index)
+                .map(Position::current);
+            let Some(position) = next else { break };
+            if let Some(position) = position {
+                any |= command(&position);
+            }
+        }
+        Ok(any)
     }
 
     fn command_batch(&self) -> Vec<(u64, ScrollController)> {
@@ -286,17 +315,14 @@ impl TrackingScrollController {
             return ScrollAnimationCompletion::ready();
         }
         let (completion, signal) = ScrollAnimationCompletion::pending();
-        for (attachment, position) in self.command_batch() {
-            if position.attachment_id() != Some(attachment) {
-                continue;
-            }
+        let _ = self.dispatch_driven_group(|position| {
             position.queue_animation(
                 offset,
                 duration,
                 curve.clone(),
                 Some(ScrollAnimationSignal::fork(&signal)),
-            );
-        }
+            )
+        });
         completion
     }
 }
