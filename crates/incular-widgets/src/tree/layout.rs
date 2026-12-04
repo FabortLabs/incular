@@ -16,6 +16,16 @@ use super::rendering::{
 };
 use super::text::with_text_field_display;
 
+fn fitted_box_layout_size(fit: ImageFit, constraints: Constraints, child: Size) -> Size {
+    // ScaleDown sizes against the upper bounds before applying minimums;
+    // unlike the other fits, a minimum does not grow the other axis.
+    if fit == ImageFit::ScaleDown {
+        constraints.constrain(constraints.loosen().constrain_preserving_aspect_ratio(child))
+    } else {
+        constraints.constrain_preserving_aspect_ratio(child)
+    }
+}
+
 fn wheel_band_pieces(
     band: &crate::advanced_scrolling::WheelBandPaint,
     viewport: Size,

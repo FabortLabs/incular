@@ -53,28 +53,14 @@ impl WidgetTree {
             }
             RenderKind::FittedBox { fit, .. } => {
                 if let Some(&child) = children.first() {
-                    self.layout_render(
-                        child,
-                        Constraints::new(0., f32::INFINITY, 0., f32::INFINITY),
-                    )?;
+                    self.layout_render(child, Constraints::unbounded())?;
                     let child = self.render_live(child, "retained render must remain live");
                     let (child_size, baseline) = (child.size, child.baseline);
                     // Flutter asks the unconstrained child for its real
                     // baseline; the paint fit does not change this metric.
                     self.render_live_mut(id, "fitted render must remain live")
                         .baseline = baseline;
-                    // ScaleDown fits against maxima only before applying
-                    // the actual minimums, so it does not grow the child
-                    // to satisfy a minimum in the other axis.
-                    let size = if fit == ImageFit::ScaleDown {
-                        constraints.constrain(
-                            constraints
-                                .loosen()
-                                .constrain_preserving_aspect_ratio(child_size),
-                        )
-                    } else {
-                        constraints.constrain_preserving_aspect_ratio(child_size)
-                    };
+                    let size = fitted_box_layout_size(fit, constraints, child_size);
                     (size, ChildOffsets::One(Offset::ZERO))
                 } else {
                     self.render_live_mut(id, "fitted render must remain live")

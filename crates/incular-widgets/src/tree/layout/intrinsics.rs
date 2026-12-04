@@ -664,6 +664,13 @@ impl WidgetTree {
                 constraints,
                 incular_layout::AspectRatio::new(*ratio),
             ),
+            RenderKind::FittedBox { fit, .. } => {
+                if node.children.is_empty() {
+                    return Some(constraints.smallest());
+                }
+                let natural = child(Constraints::unbounded())?;
+                Some(fitted_box_layout_size(*fit, constraints, natural))
+            }
             RenderKind::Wrap { wrap, .. } => self.dry_wrap_size(&node.children, wrap, constraints),
             RenderKind::Stack { stack } => self.dry_stack_size(&node.children, *stack, constraints),
             RenderKind::IndexedStack { alignment, fit, clip_behavior, .. } => self.dry_stack_size(

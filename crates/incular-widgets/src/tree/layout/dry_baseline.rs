@@ -224,6 +224,14 @@ impl WidgetTree {
                     Some((size, None))
                 }
             }
+            RenderKind::FittedBox { fit, .. } => {
+                if node.children.is_empty() {
+                    return Some((constraints.smallest(), None));
+                }
+                let (natural, baseline) = child(Constraints::unbounded())?;
+                // Paint scaling never participates in either baseline query.
+                Some((fitted_box_layout_size(*fit, constraints, natural), baseline))
+            }
 
             RenderKind::Align {
                 alignment,

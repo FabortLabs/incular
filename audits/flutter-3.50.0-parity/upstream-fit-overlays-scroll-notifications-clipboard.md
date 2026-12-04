@@ -317,3 +317,18 @@ INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 \
   -p incular --features vulkan --test flutter350_color_filter_sepia_raster \
   -- --test-threads=1
 ```
+
+## Non-mutating FittedBox size and baseline
+
+The authored `fitted_box_dry_layout_test.dart` measures a 100 × 50
+unconstrained child. With width tight at 200, ScaleDown gives 200 × 50;
+all other fits give 200 × 100. Under an 80 px maximum width all seven
+give 80 × 40. A 16 px FlutterTest glyph has a dry baseline of 12 even
+when the FittedBox is forced to 100 × 70; paint scaling is not part of
+its baseline calculation.
+
+The native dry path previously had no result for FittedBox. Dry and
+normal layout now use the same fit sizing calculation, and dry baseline
+uses the child's untransformed metric. Requests leave the child and
+parent geometry unchanged until actual layout. This authored comparison
+adds no original registration credit.
