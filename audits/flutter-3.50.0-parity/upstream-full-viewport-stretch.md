@@ -139,3 +139,11 @@ and 84 focused native scrollbar, edge and memory tests passed.
 Ten required Vulkan WGPU checks also passed, including the nonlinear
 shader's stationary hit target and the mixed grid raster comparisons.
 This authored fixture adds no upstream registration credit.
+
+The same six controls also compare the labeled target's published
+accessibility bounds with the painted rectangle. Flutter's semantic
+root is at 3× device scale, so the comparison converts its full
+ancestor-transformed bounds back to logical pixels. The mounted
+native semantic node follows the same displaced rectangle and exact
+size in all three viewport kinds. This is a retained semantics-tree
+comparison, not a native screen-reader device test.

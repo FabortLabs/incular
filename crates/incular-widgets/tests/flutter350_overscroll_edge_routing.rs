@@ -1929,7 +1929,12 @@ fn automatic_matrix_stretch_routes_tap_at_the_painted_target_not_its_resting_poi
                     let taps = taps.clone();
                     move || taps.set(taps.get() + 1)
                 });
-            let target = Widget::from(target).with_key("matrix hit target");
+            let target = Widget::from(
+                incular_widgets::Semantics::new(target)
+                    .container(true)
+                    .label("stretched target"),
+            )
+            .with_key("matrix hit target");
             let horizontal = ScrollController::new();
             let vertical = ScrollController::new();
             let child = || {
@@ -2016,6 +2021,23 @@ fn automatic_matrix_stretch_routes_tap_at_the_painted_target_not_its_resting_poi
             let geometry = geometry.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size));
             assert!((center(geometry) - center(displaced)).x.abs() < 0.001);
             assert!((center(geometry) - center(displaced)).y.abs() < 0.001);
+            scene.tree.try_update_semantics().unwrap();
+            let accessible = scene
+                .tree
+                .semantics()
+                .iter()
+                .find_map(|(_, node)| {
+                    (node.label.as_deref() == Some("stretched target")).then_some(node.bounds)
+                })
+                .expect("the actual labeled semantics node")
+                .to_owned();
+            assert!(
+                (center(accessible) - center(displaced)).x.abs() < 0.001,
+                "{view} semantics {accessible:?} paint {displaced:?}"
+            );
+            assert!((center(accessible) - center(displaced)).y.abs() < 0.001);
+            assert!((accessible.size.width - displaced.size.width).abs() < 0.001);
+            assert!((accessible.size.height - displaced.size.height).abs() < 0.001);
             scene.send(PointerPhase::Down, point);
             scene.send(PointerPhase::Up, point);
             assert_eq!(
