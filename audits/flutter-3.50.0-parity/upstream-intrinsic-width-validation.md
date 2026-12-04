@@ -30,9 +30,8 @@ child at 103×47, even when it no longer fit. IntrinsicWidth now
 passes final tightened bounds to the actual child and forwards its
 real baseline without shifting it. The retained measure uses
 separate axis probes when necessary and bypasses them for a tight
-axis. It does not implement Dart's public dry intrinsic-query APIs;
-the paired result is the concrete layout sequence above, not a
-claim about every kind of speculative child measurement.
+axis. This comparison verifies live layout; separate dry queries
+are checked below.
 
 ## Non-mutating layout of intrinsic proxies
 
@@ -50,6 +49,20 @@ now computes the same tightened child constraints using the child's
 intrinsic queries, then requests that child's dry size. The native
 regression verifies that the query does not replace the already-laid-out
 proxy or child bounds. A later real layout under the cap agrees with
-the dry size. Unsupported child measurements still return no result;
-this does not change wet layout or assert baseline-query parity.
+the dry size. Unsupported child measurements still return no result.
+This does not change wet layout.
 These authored cases do not add original registration credit.
+
+## Dry baseline forwards the proposed child bounds
+
+The authored `intrinsic_proxy_dry_baseline_test.dart` bottom-aligns
+pinned 32 px FlutterTest text in both wrappers. The mounted 64 px
+box places the glyph 32 px from the top. A dry request for the
+50 px box reports an alphabetic baseline at 42 px, while the actual
+baseline stays at 56 px. Only a later real layout moves the text
+to 18 px from the top and its baseline to 42 px.
+
+The native dry baseline previously did not reach the child. It now
+shares the exact child-constraint calculation used by dry sizing
+and forwards the baseline policy without an extra layout pass.
+This is an authored comparison and adds no original registration.

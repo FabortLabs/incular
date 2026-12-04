@@ -153,3 +153,51 @@ fn childless_intrinsic_proxies_return_the_incoming_minimum_in_dry_layout() {
         );
     }
 }
+
+#[test]
+fn intrinsic_proxy_dry_baselines_use_the_resolved_bounds_without_moving_text() {
+    use incular_config::{Alignment, TextDirection};
+    use incular_text::{TextEngine, TextStyle};
+    use incular_widgets::{Align, Text};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let data = std::fs::read(font).unwrap();
+    for by_width in [false, true] {
+        let face = "Pinned Flutter Test Intrinsic Baseline";
+        let mut engine = TextEngine::with_system_fonts(false);
+        assert!(engine.register_font_bytes_as(face, data.clone()));
+        let child = Align::new(
+            Alignment::BOTTOM_LEFT,
+            Text::new("a")
+                .text_direction(TextDirection::Ltr)
+                .style(TextStyle::new().font_family(face).font_size(32.)),
+        );
+
+        let (proxy, room, cap) = if by_width {
+            (
+                Widget::from(IntrinsicWidth::new(child).step_height(64.)),
+                Constraints::at_most(100., 80.),
+                Constraints::at_most(100., 50.),
+            )
+        } else {
+            (
+                Widget::from(IntrinsicHeight::new(child)),
+                Constraints::new(0., 100., 64., 64.),
+                Constraints::new(0., 100., 50., 50.),
+            )
+        };
+        let mut tree = WidgetTree::with_text_engine(engine);
+        let root = tree.mount(proxy).unwrap();
+        let render = tree.render_id(root).unwrap();
+        tree.layout(room).unwrap();
+        let original = tree.root_layout_size().unwrap();
+        assert_eq!(tree.baseline(render), Some(56.));
+        assert_eq!(tree.dry_alphabetic_baseline(render, cap), Some(42.));
+        assert_eq!(tree.baseline(render), Some(56.));
+        assert_eq!(tree.root_layout_size(), Some(original));
+        tree.layout(cap).unwrap();
+        assert_eq!(tree.baseline(render), Some(42.));
+    }
+}

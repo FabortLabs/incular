@@ -560,6 +560,45 @@ impl WidgetTree {
         Ok(self.dry_layout_size(id, constraints))
     }
 
+    pub(super) fn dry_intrinsic_proxy_child_constraints(
+        &self,
+        child: Option<RenderObjectId>,
+        mode: &ChildLayoutMode,
+        constraints: Constraints,
+    ) -> Option<Constraints> {
+        use incular_layout::round_intrinsic_step;
+
+        let Some(child) = child else {
+            return Some(constraints);
+        };
+        match *mode {
+            ChildLayoutMode::IntrinsicWidth { step_width, step_height } => {
+                let width = if constraints.min_width() == constraints.max_width() {
+                    None
+                } else {
+                    let extent = self.max_intrinsic_width(child, constraints.max_height())?;
+                    Some(round_intrinsic_step(extent, step_width))
+                };
+                let height = if let Some(step) = step_height {
+                    let extent = self.max_intrinsic_height(child, constraints.max_width())?;
+                    Some(round_intrinsic_step(extent, Some(step)))
+                } else {
+                    None
+                };
+                Some(constraints.tighten(width, height))
+            }
+            ChildLayoutMode::IntrinsicHeight => {
+                if constraints.min_height() == constraints.max_height() {
+                    return Some(constraints);
+                }
+                let height = self.max_intrinsic_height(child, constraints.max_width())?;
+                Some(constraints.tighten(None, Some(height)))
+            }
+            ChildLayoutMode::MaxIntrinsicSize { .. } => Some(constraints),
+            _ => None,
+        }
+    }
+
     /// Computes a built-in box's dry size without laying out the mounted
     /// tree, changing existing geometry, or invoking a painter. Unsupported
     /// render kinds and stale IDs return no result rather than a wet estimate.
@@ -616,40 +655,12 @@ impl WidgetTree {
                 .dry_size_and_baseline(id, constraints, false)
                 .map(|(size, _)| size),
             RenderKind::ProxyLayout {
-                mode: ChildLayoutMode::IntrinsicWidth { step_width, step_height },
-            } => {
-                let Some(&id) = node.children.first() else {
-                    return Some(constraints.smallest());
-                };
-                let width = if constraints.min_width() == constraints.max_width() {
-                    None
-                } else {
-                    let extent = self.max_intrinsic_width(id, constraints.max_height())?;
-                    Some(incular_layout::round_intrinsic_step(extent, *step_width))
-                };
-                let height = if let Some(step) = step_height {
-                    let extent = self.max_intrinsic_height(id, constraints.max_width())?;
-                    Some(incular_layout::round_intrinsic_step(extent, Some(*step)))
-                } else {
-                    None
-                };
-                child(constraints.tighten(width, height))
-            }
-            RenderKind::ProxyLayout {
-                mode: ChildLayoutMode::IntrinsicHeight,
-            } => {
-                let Some(&id) = node.children.first() else {
-                    return Some(constraints.smallest());
-                };
-                if constraints.min_height() == constraints.max_height() {
-                    return child(constraints);
-                }
-                let height = self.max_intrinsic_height(id, constraints.max_width())?;
-                child(constraints.tighten(None, Some(height)))
-            }
-            RenderKind::ProxyLayout {
-                mode: ChildLayoutMode::MaxIntrinsicSize { .. },
-            } => child(constraints),
+                mode: mode @ (ChildLayoutMode::IntrinsicWidth { .. }
+                    | ChildLayoutMode::IntrinsicHeight
+                    | ChildLayoutMode::MaxIntrinsicSize { .. }),
+            } => child(self.dry_intrinsic_proxy_child_constraints(
+                node.children.first().copied(), mode, constraints,
+            )?),
             RenderKind::ProxyLayout {
                 mode: ChildLayoutMode::QuarterTurns(turns),
             } => {
