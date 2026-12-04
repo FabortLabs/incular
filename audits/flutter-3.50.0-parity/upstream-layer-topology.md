@@ -152,3 +152,15 @@ the exact same payload. Actual removal retires the ID and releases the
 payload. A separately retained picture or already-published frame
 remains usable only for its own lifetime. Both cases are documented
 ownership differences, not leaks or claims of equivalent Dart handles.
+
+## A focused editor in a temporarily unlinked follower
+
+The [pinned relink probe](reference-probes/test/follower_editor_relink_focus_test.dart)
+removes only the keyed leader of a hidden-when-unlinked follower.
+The same editor retains focus, selection, and its keyboard client,
+and Backspace changes `draft` to `dft` while the follower is hidden.
+After an explicit blur, a tap at the former location cannot focus
+it while unlinked. Restoring the leader allows the first tap at
+(53, 31) to reopen input without replacing the editor. The pinned
+probe and 11 focused native checks passed. This authored comparison
+adds no original registration.

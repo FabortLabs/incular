@@ -106,3 +106,110 @@ fn applying_each_anchor_pair_moves_the_actual_gesture_target() {
         }
     }
 }
+
+#[test]
+fn an_unlinked_hidden_follower_keeps_the_editor_and_refocuses_on_the_first_relinked_tap() {
+    use incular_core::{Code, KeyboardEvent, KeyboardKey, NamedKey};
+    use incular_platform::TextInputCommand;
+    use incular_runtime::TextShortcutPlatform;
+    use incular_text::{TextEditingController, TextSelection};
+    use incular_widgets::{EditableText, FocusNode};
+
+    let link = LayerLink::new();
+    let focus = FocusNode::new();
+    let text = TextEditingController::with_text("draft");
+    let bounds = Constraints::tight(Size::new(180., 100.));
+    let scene = |linked| -> Widget {
+        let mut children = Vec::new();
+        if linked {
+            children.push(
+                Widget::from(
+                    Positioned::new(CompositedTransformTarget::new(
+                        link.clone(),
+                        SizedBox::square(20.),
+                    ))
+                    .left(40.)
+                    .top(20.),
+                )
+                .with_key("leader slot"),
+            );
+        }
+        let editor = EditableText::new(text.clone())
+            .focus_node(focus.clone())
+            .text_direction(TextDirection::Ltr);
+        let follower = CompositedTransformFollower::new(
+            link.clone(),
+            SizedBox::from_size(Size::new(140., 40.)).child(editor),
+        )
+        .offset(Offset::new(5., 3.))
+        .show_when_unlinked(false);
+        children.push(
+            Widget::from(Positioned::new(follower).left(0.).top(0.)).with_key("follower slot"),
+        );
+        Stack::new(children).into()
+    };
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+    runtime.run_frame(bounds).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let tap = |runtime: &mut Runtime| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer {
+                phase,
+                position: Offset::new(53., 31.),
+            });
+        }
+        runtime.run_frame(bounds).unwrap();
+    };
+    tap(&mut runtime);
+    assert!(focus.has_primary_focus());
+    let editor = runtime.focused_element().unwrap();
+    let render = runtime.tree().render_id(editor).unwrap();
+    let client = runtime.flutter_text_input_configuration().unwrap().0;
+    let selection = TextSelection::new(1, 3);
+    text.set_selection(selection);
+    runtime.run_frame(bounds).unwrap();
+    let _ = runtime.take_text_input_commands();
+
+    runtime.schedule_update(root, scene(false)).unwrap();
+    runtime.run_frame(bounds).unwrap();
+    assert_eq!(runtime.focused_element(), Some(editor));
+    assert_eq!(runtime.tree().render_id(editor), Some(render));
+    assert!(focus.has_primary_focus());
+    assert_eq!(text.selection(), selection);
+    assert_eq!(
+        runtime.flutter_text_input_configuration().unwrap().0,
+        client
+    );
+    assert!(
+        !runtime
+            .take_text_input_commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                TextInputCommand::SetClient { .. }
+                    | TextInputCommand::Clear { .. }
+                    | TextInputCommand::Hide { .. }
+            ))
+    );
+    let _ = runtime.handle_input(InputEvent::Key(KeyboardEvent::key_down(
+        KeyboardKey::Named(NamedKey::Backspace),
+        Code::Backspace,
+    )));
+    assert_eq!(text.text(), "dft");
+
+    focus.unfocus();
+    runtime.run_frame(bounds).unwrap();
+    tap(&mut runtime);
+    assert!(!focus.has_primary_focus());
+    runtime.schedule_update(root, scene(true)).unwrap();
+    runtime.run_frame(bounds).unwrap();
+    tap(&mut runtime);
+    assert!(focus.has_primary_focus());
+    assert_eq!(runtime.focused_element(), Some(editor));
+    assert_eq!(runtime.tree().render_id(editor), Some(render));
+    assert_ne!(
+        runtime.flutter_text_input_configuration().unwrap().0,
+        client
+    );
+}
