@@ -62,9 +62,8 @@ impl WgpuRenderer {
             && a == d
             && a > 0.
             && let Some(mesh) = self.gpu_path_cache.get(&key)
-            && !bounds_within(
+            && !bounds.touches(
                 quad_bounds(mesh.bounds, instance.affine, instance.translation),
-                *bounds,
                 4.,
             )
         {
@@ -462,7 +461,10 @@ impl WgpuRenderer {
     pub(super) fn prepare_image_bind_groups(&mut self, batches: BatchSpan<'_>) {
         for batch in batches.iter() {
             if let DrawBatch::Images {
-                image, sampling, filter: None, ..
+                image,
+                sampling,
+                filter: None,
+                ..
             } = batch
             {
                 let already_bound = self
@@ -472,17 +474,13 @@ impl WgpuRenderer {
                 if already_bound {
                     continue;
                 }
-                let Some(view) = self
-                    .image_cache
-                    .get(image)
-                    .and_then(|entry| {
-                        if *sampling == ImageSampling::LinearMipmap {
-                            entry.resource.mips.as_ref().map(|mips| &mips.view)
-                        } else {
-                            Some(&entry.resource.resource.view)
-                        }
-                    })
-                else {
+                let Some(view) = self.image_cache.get(image).and_then(|entry| {
+                    if *sampling == ImageSampling::LinearMipmap {
+                        entry.resource.mips.as_ref().map(|mips| &mips.view)
+                    } else {
+                        Some(&entry.resource.resource.view)
+                    }
+                }) else {
                     continue;
                 };
                 let Some(sampler) = self.image_samplers.get(sampling) else {
@@ -521,11 +519,13 @@ impl WgpuRenderer {
             &image.resource.view
         };
         let sampler = self.image_samplers.get(&sampling)?;
-        let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("incular image paint filter parameters"),
-            contents: bytemuck::bytes_of(&params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let uniform = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("incular image paint filter parameters"),
+                contents: bytemuck::bytes_of(&params),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
         Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("incular image paint filter"),
             layout: &self.color_matrix_bind_group_layout,

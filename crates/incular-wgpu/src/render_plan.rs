@@ -77,9 +77,9 @@ pub(crate) enum DrawBatch {
         page: u16,
         clip: ClipState,
         instances: Vec<GpuGlyphInstance>,
-        /// Device bounds of every quad in `instances` (left, top, right,
-        /// bottom), so later rectangles can test overlap without a walk.
-        bounds: [f32; 4],
+        /// Device coverage of every quad in `instances`, so later batches
+        /// can test overlap without walking the glyphs.
+        bounds: GlyphCoverage,
     },
     Images {
         image: ImageId,
@@ -764,7 +764,7 @@ pub(crate) fn append_rectangle(
         DrawBatch::Glyphs { bounds, .. },
     ] = batches.as_mut_slice()
         && *old == clip
-        && !rect_touches_bounds(instance.rect, scale, *bounds)
+        && !bounds.touches(rect_device_bounds(instance.rect, scale), 2.)
     {
         instances.push(instance);
     } else {
@@ -792,14 +792,14 @@ pub(crate) fn append_glyph(
         && *old_clip == clip
         && *old_clear == clear
     {
-        *bounds = union_bounds(*bounds, glyph_bounds(&instance));
+        bounds.add(glyph_bounds(&instance));
         instances.push(instance);
     } else {
         batches.push(DrawBatch::Glyphs {
             clear,
             page,
             clip,
-            bounds: glyph_bounds(&instance),
+            bounds: GlyphCoverage::new(glyph_bounds(&instance)),
             instances: vec![instance],
         });
     }
@@ -845,9 +845,8 @@ pub(crate) fn append_image(
         // `append_rectangle`, an icon no earlier label touches joins the
         // icon batch ahead of that label. Antialiased image edges reach a
         // pixel past the quad; the pad clears that and glyph filtering.
-        && !bounds_within(
+        && !bounds.touches(
             quad_bounds(instance.rect, instance.affine, instance.translation),
-            *bounds,
             3.,
         )
     {
@@ -915,9 +914,8 @@ pub(crate) fn append_rrect(
         // rectangle; one more stays clear of glyph filtering. As for
         // `append_rectangle`, a card or button background that no label
         // before it touches joins the background batch ahead of that label.
-        && !bounds_within(
+        && !bounds.touches(
             quad_bounds(instance.rect, instance.affine, instance.translation),
-            *bounds,
             3.,
         )
     {
@@ -1767,17 +1765,66 @@ fn union_bounds(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     ]
 }
 
-/// Whether logical `rect`, in device pixels, comes within two pixels of
-/// `bounds`. Glyph masks can spill a pixel past their bearing box through
-/// filtering, so the pad keeps reordering strictly on disjoint pixels.
-fn rect_touches_bounds(rect: Rect, scale: f32, bounds: [f32; 4]) -> bool {
-    let device = [
+/// Device pixels covered by a text batch: the union of its glyph quads,
+/// plus one box per line of text. Labels spread over a screen (a sidebar,
+/// a header, a footer) have a union that covers almost everything; their
+/// lines do not, so a background between them can still move ahead.
+#[derive(Clone, Debug)]
+pub(crate) struct GlyphCoverage {
+    union: [f32; 4],
+    lines: Vec<[f32; 4]>,
+}
+
+impl GlyphCoverage {
+    /// Past this many lines, glyphs widen the last box: still conservative,
+    /// and an overlap test never scans more than this many boxes.
+    const MAX_LINES: usize = 64;
+
+    pub(crate) fn new(glyph: [f32; 4]) -> Self {
+        Self {
+            union: glyph,
+            lines: vec![glyph],
+        }
+    }
+
+    pub(crate) fn add(&mut self, glyph: [f32; 4]) {
+        self.union = union_bounds(self.union, glyph);
+        let full = self.lines.len() == Self::MAX_LINES;
+        let last = self.lines.last_mut().expect("coverage has a line");
+        // Glyphs arrive in run order. One that shares the last box's rows
+        // and starts within a glyph height of it (a word space) continues
+        // that line; anything else starts a new box.
+        let height = glyph[3] - glyph[1];
+        let same_line = glyph[1] < last[3]
+            && glyph[3] > last[1]
+            && glyph[0] <= last[2] + height
+            && glyph[2] >= last[0] - height;
+        if same_line || full {
+            *last = union_bounds(*last, glyph);
+        } else {
+            self.lines.push(glyph);
+        }
+    }
+
+    /// Whether device bounds `other` come within `pad` pixels of any glyph.
+    pub(crate) fn touches(&self, other: [f32; 4], pad: f32) -> bool {
+        bounds_within(other, self.union, pad)
+            && self
+                .lines
+                .iter()
+                .any(|line| bounds_within(other, *line, pad))
+    }
+}
+
+/// Logical `rect` in device pixels. Glyph masks can spill a pixel past their
+/// bearing box through filtering, so callers test it with a two-pixel pad.
+fn rect_device_bounds(rect: Rect, scale: f32) -> [f32; 4] {
+    [
         rect.origin.x * scale,
         rect.origin.y * scale,
         (rect.origin.x + rect.size.width) * scale,
         (rect.origin.y + rect.size.height) * scale,
-    ];
-    bounds_within(device, bounds, 2.)
+    ]
 }
 
 /// Whether device bounds `a` and `b` come within `pad` pixels of each other.

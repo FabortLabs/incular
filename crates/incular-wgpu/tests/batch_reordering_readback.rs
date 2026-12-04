@@ -46,7 +46,10 @@ fn label(text: &mut TextEngine, value: &str) -> Arc<GlyphRun> {
     };
     let layout = text.layout(value, &style, None, TextAlign::Start);
     let run = layout.lines[0].runs[0].clone();
-    assert!(!run.glyphs.is_empty(), "the label must shape to real glyphs");
+    assert!(
+        !run.glyphs.is_empty(),
+        "the label must shape to real glyphs"
+    );
     run
 }
 
@@ -340,5 +343,62 @@ fn an_icon_over_a_label_keeps_its_place_after_the_label() {
         unmoved.path_draw_calls(),
         ROWS as u64,
         "an icon that covers the label before it must not move ahead of it"
+    );
+}
+
+#[test]
+fn backgrounds_move_past_text_whose_lines_they_miss() {
+    let Some(mut gpu) = renderer("line-aware reordering") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    let heading = label(&mut engine, "Header");
+    let run = label(&mut engine, "Chip");
+    // A toolbar chip, then a header at the top right and a footer at the
+    // bottom left. The union of the two labels' glyphs spans every row, but
+    // each label is one line and no chip touches either, so every chip can
+    // join the toolbar's batch ahead of the text.
+    let scene = |isolated| {
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::RRect {
+            rrect: RRect::uniform(
+                Rect::from_origin_size(Offset::new(4., 1.), Size::new(80., ROW - 2.)),
+                6.,
+            ),
+            brush: Brush::Solid(shade(1)),
+        });
+        text(&mut list, &heading, Offset::new(100., 2.));
+        text(
+            &mut list,
+            &heading,
+            row_rect(ROWS - 1).origin + Offset::new(4., 2.),
+        );
+        let body = rows(isolated, |list, index| {
+            if index == 0 || index == ROWS - 1 {
+                return;
+            }
+            let chip = Rect::from_origin_size(
+                row_rect(index).origin + Offset::new(4., 1.),
+                Size::new(80., ROW - 2.),
+            );
+            list.push(PaintCommand::RRect {
+                rrect: RRect::uniform(chip, 6.),
+                brush: Brush::Solid(shade(index)),
+            });
+            text(list, &run, chip.origin + Offset::new(8., 1.));
+        });
+        for command in body.commands() {
+            list.push(command.clone());
+        }
+        list
+    };
+    let reference = capture(&mut gpu, scene(true));
+    let reordered = capture(&mut gpu, scene(false));
+    assert_same_pixels("chips under spread-out text", &reordered, &reference);
+    assert_eq!(
+        reordered.draw_calls(),
+        2,
+        "one chip draw and one text draw, against {} unmerged",
+        reference.draw_calls()
     );
 }

@@ -333,7 +333,10 @@ a version and date when publishing.
   (D3D11 and D3D12 keep a combined depth-stencil texture).
   Text and pixel-aligned or rounded rectangles that don't overlap no longer split
   each other's batches, so a list of rows with backgrounds and labels
-  draws in two calls instead of two per row.
+  draws in two calls instead of two per row. The overlap test checks each
+  line of text rather than the union of a whole text batch, so labels spread
+  across a screen (a sidebar, a header) no longer block the backgrounds
+  painted after them.
   The offscreen effect cache budget adapts to the screen: it grows (up to
   256 MB) when evicted effect textures are immediately rendered again, and
   shrinks back to 64 MB once the scene is calm or the window idles
