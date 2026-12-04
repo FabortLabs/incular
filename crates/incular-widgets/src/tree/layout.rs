@@ -1257,6 +1257,7 @@ impl WidgetTree {
         let mut previous = std::mem::take(&mut self.wheel_state_live_mut(id).projected_rows);
         let mut projected = Vec::with_capacity(desired.len());
         let mut facing = Vec::with_capacity(desired.len());
+        let mut projection_changed = false;
         for (render, (front, angle, flat_to_paint, flat)) in desired {
             let source_y = (viewport.height - flat.size.height) * 0.5;
             let source_to_flat = Matrix4::translation(0., f64::from(flat.origin.y - source_y), 0.);
@@ -1277,6 +1278,7 @@ impl WidgetTree {
                 .root;
             let layer = if let Some(index) = previous.iter().position(|row| row.render == render) {
                 let prior = previous.swap_remove(index);
+                projection_changed |= prior.flat_to_paint != flat_to_paint;
                 self.compositor.update_projective_transform(prior.layer, paint);
                 if self.compositor.layer(prior.layer).is_some_and(|(_, children)| children != [child_layer]) {
                     self.compositor.set_children(prior.layer, vec![child_layer]);
@@ -1310,6 +1312,9 @@ impl WidgetTree {
         wheel.front_facing_children = facing;
         if topology_changed {
             self.sync_render_children(element_id);
+        }
+        if projection_changed {
+            self.mark_render_semantics(id, SemanticsDirty::Bounds);
         }
     }
 
@@ -1791,6 +1796,14 @@ impl WidgetTree {
     /// Full paint placement of a render relative to its owning view. Walk
     /// from the leaf so opt-in geometry observers need no temporary path.
     pub(super) fn render_world_paint_matrix(&self, id: RenderObjectId) -> incular_core::Matrix4 {
+        self.render_world_paint_matrix_with_wheel_projection(id, false)
+    }
+
+    pub(super) fn render_world_paint_matrix_with_wheel_projection(
+        &self,
+        id: RenderObjectId,
+        project_wheels: bool,
+    ) -> incular_core::Matrix4 {
         use incular_core::Matrix4;
         let mut matrix = Matrix4::IDENTITY;
         let mut current = id;
@@ -1807,6 +1820,15 @@ impl WidgetTree {
             };
             if self.sliver_child_has_zero_paint_transform(node, parent) {
                 return Matrix4::ZERO;
+            }
+            if project_wheels
+                && let Some(row) = self
+                    .render_live(parent, "wheel projection parent must remain live")
+                    .wheel_state()
+                    .and_then(|wheel| wheel.projected_rows.iter().find(|row| row.render == current))
+            {
+                let projection = Matrix4::from_columns(row.flat_to_paint.values.map(f64::from));
+                matrix = projection.multiply(matrix);
             }
             matrix = self.child_content_paint_matrix(parent).multiply(matrix);
             current = parent;

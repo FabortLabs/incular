@@ -520,3 +520,23 @@ Both pinned probes and eleven focused native gesture and wheel tests
 passed without a production change. This verifies tap coordinates
 specifically, not every gesture adapter or projected semantic bounds.
 There is no additional upstream registration credit.
+
+## Accessibility uses the projected row rather than its flat layout slot
+
+The pinned neutral semantics probe reads all four edges of the actual
+semantic node relative to the logical window. At 106 px with the wheel
+camera off-center, row 1 starts at (349.8087, 223.6516), not its flat
+layout position (350, 224). Its semantic rectangle matches the actual
+paint transform across 106 → 112 → 106 px and a camera-only move at the
+same offset. The node keeps its identity. The probe also distinguishes
+a point inside the row's projected shape from one inside only its
+enclosing rectangle.
+
+Incular now uses the mounted wheel's cylindrical projection for the
+bounds and inverse point-action mapping. A camera-only change marks
+the wheel's semantic bounds dirty. The ordinary affine bounds path is
+unchanged outside wheel descendants. The native comparator checks the
+pinned reference's numeric edges and both action points. The authored
+Flutter probe and all 43 focused native wheel, reveal, and semantic
+update tests passed. This does not add upstream registration credit
+or assert operation with a physical screen reader.
