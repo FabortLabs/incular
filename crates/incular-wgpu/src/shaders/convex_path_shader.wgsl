@@ -19,7 +19,10 @@ struct Out {
   @location(6) options: vec4<f32>,
   @location(7) last: vec4<f32>,
 ) -> Out {
-  let physical = unit * affine.xw + translation.xy;
+  var physical = unit * affine.xw + translation.xy;
+  if (affine.y != 0. || affine.z != 0.) {
+    physical = unit.x * affine.xy + unit.y * affine.zw + translation.xy;
+  }
   let ndc = physical / surface.xy * vec2(2., -2.) + vec2(-1., 1.);
   return Out(vec4(ndc, 0., 1.), color, first, last, u32(options.z));
 }

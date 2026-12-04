@@ -164,10 +164,7 @@ impl CustomPainter for DiagonalSpec {
 
 #[test]
 fn capture_isolated_diagonal_stroke_at_four_subpixel_phases() {
-    let Some(directory) = std::env::var_os("INCULAR_DIAGONAL_STROKE_DIR") else {
-        return;
-    };
-    let directory = std::path::PathBuf::from(directory);
+    let directory = std::env::var_os("INCULAR_DIAGONAL_STROKE_DIR").map(std::path::PathBuf::from);
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -196,11 +193,25 @@ fn capture_isolated_diagonal_stroke_at_four_subpixel_phases() {
             assert_eq!((image.width, image.height), (128, 104));
             assert_eq!(image.rgba8[3], 0);
             assert_eq!(image.rgba8[(52 * 128 + 64) * 4 + 3], 255);
-            std::fs::write(
-                directory.join(format!("incular_{prefix}_{kind}.rgba")),
-                image.rgba8,
-            )
-            .unwrap();
+            if outline {
+                // Pinned Flutter covers these faint pixels between the caps.
+                // The general mesh previously discarded them entirely.
+                let (y, alpha) = match prefix {
+                    "0.0" => (35, 6),
+                    "0.25" => (35, 3),
+                    "0.5" => (39, 1),
+                    "0.75" => (39, 3),
+                    _ => unreachable!(),
+                };
+                assert_eq!(image.rgba8[(y * 128 + 44) * 4 + 3], alpha, "{prefix}");
+            }
+            if let Some(directory) = &directory {
+                std::fs::write(
+                    directory.join(format!("incular_{prefix}_{kind}.rgba")),
+                    image.rgba8,
+                )
+                .unwrap();
+            }
         }
     }
 }

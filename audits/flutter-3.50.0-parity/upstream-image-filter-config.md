@@ -404,3 +404,29 @@ python3 audits/flutter-3.50.0-parity/compare-isolated-diagonal.py "$INCULAR_DIAG
 
 This is isolation evidence, not a pixel-parity fix or additional
 registration credit.
+
+### Bound the analytic cover of a thin convex outline
+
+The [reference edge setup](https://raw.githubusercontent.com/google/skia/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkAnalyticEdge.cpp)
+uses quarter-pixel endpoint Y positions, and its
+[trapezoid walk](https://raw.githubusercontent.com/google/skia/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp)
+rounds horizontal crossings to a sixteenth of a pixel. Applying those
+phases in a separate geometric area calculation predicts complete
+support for the pinned diagonal fringe. The WGPU convex shader already
+uses those phases, but an elongated polygon fell back to the mesh
+because its axis-aligned draw box would shade too much empty space.
+
+The WGPU cover can now follow the major edge of an opaque convex
+quadrilateral. Its draw quad is conservatively padded for a whole pixel
+and scan crossing rounding, and is subject to the same area budget.
+The filter kernel and path geometry are unchanged. A unit test checks
+the device footprint (less than one-eighth the axis-aligned box for
+the sample) and rejects an extremely thin shape that would exceed the
+budget. This bounds the shading area, not hardware timing.
+
+Across the four Vulkan phases, filled-outline support now matches the
+reference exactly: the previous 20–40 wrongly uncovered pixels are
+gone and the maximum alpha delta is 2, 3, 5 and 3 respectively. The
+GPU regression asserts the pinned alpha at four faint pixels that the
+old mesh omitted. This first step does not change compound strokes or
+claim the four original image-filter goldens match.

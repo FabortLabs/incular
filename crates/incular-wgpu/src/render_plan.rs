@@ -1004,10 +1004,17 @@ pub(crate) fn convex_path_instance(
     let twice_area: f64 = vertices[1..].windows(2)
         .map(|edge| (edge[0] - origin).cross(edge[1] - origin))
         .sum();
-    // Bound the per-fragment work for long, slender rotated shapes.
-    if bounds.x * bounds.y > 2. * twice_area {
-        return None;
-    }
+    let (affine, translation) = if bounds.x * bounds.y <= 2. * twice_area {
+        (
+            [bounds.x as f32, 0., 0., bounds.y as f32],
+            [lo.x.floor() as f32, lo.y.floor() as f32, 0., 0.],
+        )
+    } else {
+        // A window-sized box around a thin diagonal would spend almost
+        // all its shading work rejecting empty pixels. Use a conservative
+        // oriented quad only when it satisfies the same overdraw limit.
+        oriented_convex_cover(vertices, twice_area)?
+    };
     let xy = |a: usize, b: usize| [
         polygon[a].x as f32,
         polygon[a].y as f32,
@@ -1015,14 +1022,57 @@ pub(crate) fn convex_path_instance(
         polygon[b].y as f32,
     ];
     Some(GpuPathInstance {
-        affine: [bounds.x as f32, 0., 0., bounds.y as f32],
-        translation: [lo.x.floor() as f32, lo.y.floor() as f32, 0., 0.],
+        affine,
+        translation,
         surface: [surface[0], surface[1], 0., 0.],
         color: incular_painting::working_rgba(color),
         gradient: xy(0, 1),
         options: [0., 0., count as f32, 0.],
         gradient_ext: xy(2, 3),
     })
+}
+
+/// Device-space conservative draw geometry. Each basis axis gets the
+/// projection of a half-pixel square and the maximum horizontal scanline
+/// rounding displacement. Coverage still comes from the original polygon.
+fn oriented_convex_cover(
+    vertices: &[kurbo::Point],
+    twice_area: f64,
+) -> Option<([f32; 4], [f32; 4])> {
+    if vertices.len() != 4 {
+        return None;
+    }
+    let edge = (0..vertices.len())
+        .map(|index| vertices[(index + 1) % vertices.len()] - vertices[index])
+        .max_by(|a, b| a.dot(*a).total_cmp(&b.dot(*b)))?;
+    let along = edge / edge.hypot();
+    let across = kurbo::Vec2::new(-along.y, along.x);
+    let span = |axis: kurbo::Vec2| {
+        let mut min = f64::INFINITY;
+        let mut max = f64::NEG_INFINITY;
+        for point in vertices {
+            let projection = point.x * axis.x + point.y * axis.y;
+            min = min.min(projection);
+            max = max.max(projection);
+        }
+        // Keep the box strictly conservative through f32 vertex conversion.
+        let margin = 0.5 * (axis.x.abs() + axis.y.abs()) + axis.x.abs() / 32. + 1. / 64.;
+        (min - margin, max + margin)
+    };
+    let (left, right) = span(along);
+    let (top, bottom) = span(across);
+    let width = right - left;
+    let height = bottom - top;
+    if width * height > 2. * twice_area {
+        return None;
+    }
+    let u = along * width;
+    let v = across * height;
+    let base = along * left + across * top;
+    Some((
+        [u.x as f32, u.y as f32, v.x as f32, v.y as f32],
+        [base.x as f32, base.y as f32, 0., 0.],
+    ))
 }
 
 pub(crate) fn path_instance(
@@ -1687,6 +1737,51 @@ pub(crate) fn blend_instance(
         ],
         clip_rect: [0.; 4],
         clip_radii: [0.; 4],
+    }
+}
+
+#[cfg(test)]
+mod convex_cover_tests {
+    use super::*;
+
+    #[test]
+    fn oriented_convex_cover_is_conservative_and_bounded() {
+        let start = kurbo::Point::new(16., 16.);
+        let end = kurbo::Point::new(112., 88.);
+        let normal = kurbo::Vec2::new(-0.6, 0.8);
+        let outline = [start + normal, end + normal, end - normal, start - normal];
+        let twice_area = 2. * 2. * (end - start).hypot();
+        let (a, t) = oriented_convex_cover(&outline, twice_area).unwrap();
+        let transform = kurbo::Affine::new([
+            f64::from(a[0]),
+            f64::from(a[1]),
+            f64::from(a[2]),
+            f64::from(a[3]),
+            f64::from(t[0]),
+            f64::from(t[1]),
+        ]);
+        let area = transform.determinant().abs();
+        assert!(area <= 2. * twice_area);
+        assert!(area < (112. - 16.) * (88. - 16.) / 8.);
+        let inverse = transform.inverse();
+        for corner in outline {
+            for dx in [-0.5 - 1. / 32., 0.5 + 1. / 32.] {
+                for dy in [-0.5, 0.5] {
+                    let unit = inverse * (corner + kurbo::Vec2::new(dx, dy));
+                    assert!((0.0..=1.0).contains(&unit.x), "{unit:?}");
+                    assert!((0.0..=1.0).contains(&unit.y), "{unit:?}");
+                }
+            }
+        }
+
+        let almost_flat = normal * 0.01;
+        let outline = [
+            start + almost_flat,
+            end + almost_flat,
+            end - almost_flat,
+            start - almost_flat,
+        ];
+        assert!(oriented_convex_cover(&outline, twice_area * 0.01).is_none());
     }
 }
 
