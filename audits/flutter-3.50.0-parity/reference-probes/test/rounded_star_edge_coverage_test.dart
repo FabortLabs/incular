@@ -56,4 +56,53 @@ void main() {
       });
     }
   });
+  test(
+    'rounded star tip with a surface edge, hard clip, and interior row',
+    () async {
+      final path = const StarBorder(pointRounding: 1)
+          .getOuterPath(const Rect.fromLTWH(0, 0, 800, 600));
+      for (final shift in [0, 6, 30]) {
+        for (final hardClip in [false, true]) {
+          final recorder = ui.PictureRecorder();
+          final canvas = Canvas(recorder);
+          if (hardClip) {
+            canvas.clipRect(
+              Rect.fromLTWH(0, shift.toDouble(), 2400, 1800),
+              doAntiAlias: false,
+            );
+          }
+          canvas.translate(0, shift.toDouble());
+          canvas.scale(3);
+          canvas.drawPath(path, Paint()..color = const Color(0xff000000));
+          final picture = recorder.endRecording();
+          final frame = await picture.toImage(2400, 1800 + shift);
+          try {
+            final data = (await frame.toByteData(
+              format: ui.ImageByteFormat.rawRgba,
+            ))!;
+            int alpha(int x, int y) =>
+                data.getUint8((y * frame.width + x) * 4 + 3);
+            final row = [for (var x = 1189; x < 1211; x++) alpha(x, shift)];
+            if (hardClip && shift > 0) {
+              expect(
+                [for (var x = 1189; x < 1211; x++) alpha(x, shift - 1)],
+                List.filled(22, 0),
+                reason: 'hard clip at $shift',
+              );
+            }
+            final left = shift == 0 || hardClip
+                ? [219, 223, 227, 230, 234, 238, 241, 245, 255, 255, 255]
+                : [218, 222, 226, 229, 233, 237, 240, 244, 247, 255, 255];
+            expect(row, [
+              ...left,
+              ...left.reversed,
+            ], reason: 'shift $shift, hard clip $hardClip');
+          } finally {
+            frame.dispose();
+            picture.dispose();
+          }
+        }
+      }
+    },
+  );
 }

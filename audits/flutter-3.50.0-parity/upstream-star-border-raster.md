@@ -166,3 +166,27 @@ does not make the original goldens byte-identical.
 
 The pinned four-offset probe and 21 focused native raster, clip and
 mesh checks passed.
+
+### Surface-edge versus interior clipping
+
+At 3×, the Flutter reference samples the same rounded contour on the
+first surface row and six or thirty integer pixels farther down. With
+no clip at the interior row, the samples corresponding to x1198 and
+x1201 have alpha 247. Adding a hard clip at the translated row raises
+both to 255 and reproduces the entire 22-sample surface-edge profile.
+The adjacent sample changes from 244 to 245, so this is not just a
+coordinate-independent threshold. The
+[pinned CPU scanner](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L1495-L1505)
+passes clipping bounds to its edge builder when the path is not fully
+contained, and its
+[run blitter](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L309-L320)
+then snaps coverage above 247 to opaque. The measured profile is
+consistent with both steps contributing.
+
+WGPU Vulkan keeps identical coverage across all five native
+placements (251 at the two corresponding samples). Both backends
+leave the preceding row transparent where the explicit clip applies.
+The focused native regression checks symmetric coverage and keeps the
+22 samples within seven alpha levels of the appropriate pinned row.
+The original remains a paired mismatch. Snapping all WGPU path
+coverage would incorrectly make the unclipped 247 references opaque.

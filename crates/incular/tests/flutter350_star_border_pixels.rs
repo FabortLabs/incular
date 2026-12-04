@@ -420,3 +420,72 @@ fn rounded_star_tip_coverage_near_the_physical_viewport_edge() {
         }
     }
 }
+
+#[test]
+fn rounded_star_tip_survives_an_integer_translation_and_hard_clip() {
+    use std::sync::Arc;
+
+    use incular_core::{Offset, Rect, Transform};
+    use incular_rendering::{Canvas, ClipOp, FillRule};
+    use incular_widgets::CustomPaint;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for clipped star readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.));
+    let path = Arc::new(StarBorder::new().point_rounding(1.).outer_path(bounds));
+    for (shift, clipped) in [(0, false), (6, false), (6, true), (30, false), (30, true)] {
+        let origin = Offset::new(0., shift as f32 / 3.);
+        let mut canvas = Canvas::default();
+        if clipped {
+            canvas.save_clip_rect(
+                Rect::from_origin_size(origin, bounds.size),
+                ClipOp::Intersect,
+                false,
+            );
+        }
+        canvas.save_transform(Transform::translation(origin));
+        canvas.fill_path(path.clone(), Color::BLACK, FillRule::NonZero);
+        canvas.restore();
+        if clipped {
+            canvas.restore();
+        }
+        let size = Size::new(800., 600. + origin.y);
+        let mut tree = WidgetTree::new();
+        let node = tree
+            .mount(RepaintBoundary::new(CustomPaint::new(size, canvas.finish())).into())
+            .unwrap();
+        tree.layout(Constraints::tight(size)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let scene = tree.record_repaint_boundary_for_image(node, 3.).unwrap();
+        let frame = renderer.capture_layer_image(&scene).unwrap();
+        assert_eq!((frame.width, frame.height), (2400, 1800 + shift));
+        let alpha = |x, y| frame.rgba8[((y * frame.width + x) * 4 + 3) as usize];
+        let reference = if shift == 0 || clipped {
+            [219, 223, 227, 230, 234, 238, 241, 245, 255, 255, 255]
+        } else {
+            [218, 222, 226, 229, 233, 237, 240, 244, 247, 255, 255]
+        };
+        let expected_row = reference.into_iter().chain(reference.into_iter().rev());
+        for (x, expected) in (1189..1211).zip(expected_row) {
+            let coverage = alpha(x, shift);
+            assert!(
+                coverage.abs_diff(expected) <= 7,
+                "shift {shift}, clipped {clipped}, x {x}: {coverage} vs {expected}"
+            );
+            assert_eq!(coverage, alpha(2399 - x, shift));
+            if clipped {
+                assert_eq!(alpha(x, shift - 1), 0, "hard clip leaked at x {x}");
+            }
+        }
+    }
+}
