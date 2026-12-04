@@ -12,7 +12,21 @@ before it is adopted or disposed. A remounted widget with that same key
 receives a new element identity; a hash map distinguishes the old and new
 owners rather than treating the current slot as the old object.
 
-The detailed Dart inactive-element exception and its standalone subtype
-identity-hash controls are partial. Incular returns a typed inactive or
-unmounted error and uses one generational identity type rather than
-public Element subclasses. Ten focused native lifecycle and key tests passed.
+The standalone subtype identity-hash controls remain partial. Incular
+uses one generational identity type rather than public Element subclasses.
+Ten focused native lifecycle and key tests passed.
+
+## Effective render lookup after stateful disposal
+
+The unchanged :1920 original passed again. A live native stateful
+component forwards effective lookup to its actual 12 × 12 child render,
+not its bookkeeping proxy. A build context and a lookup by element ID
+resolve the same render. After removing the stateful component, the
+former effective render is gone and the old ID returns the typed
+`Unmounted` error with a mounted-state hint. Recreating the same keyed
+component does not make its old ID valid. A parked GlobalKey still
+returns `AwaitingReattachment`, not a render awaiting adoption.
+
+Fifteen focused native lifecycle tests passed. This is a paired
+difference: Flutter throws its Dart diagnostic including the defunct
+StatefulElement description; native returns a typed tree-local error.

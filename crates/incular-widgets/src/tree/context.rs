@@ -729,32 +729,7 @@ impl<'a> BuildContext<'a> {
     #[must_use]
     pub fn find_render_object(&self) -> Option<RenderObjectId> {
         let ContextLocation { tree, element, .. } = self.location?;
-        let mut element = element;
-        loop {
-            let render = tree.find_render_object(element).ok()?;
-            let mounted = tree.elements.get(element.0)?;
-            let forwards = match mounted.widget.kind() {
-                WidgetKind::LayoutBuilder {
-                    constraint_dependent: false,
-                    environment,
-                    ..
-                } => !environment.as_ref().is_some_and(|scope| {
-                    scope.value_type() == std::any::TypeId::of::<crate::ViewController>()
-                }),
-                WidgetKind::AnimationTicker { .. }
-                | WidgetKind::Flexible { .. }
-                | WidgetKind::Positioned { .. }
-                | WidgetKind::LayoutId { .. } => true,
-                _ => false,
-            };
-            if !forwards {
-                return Some(render);
-            }
-            let [child] = mounted.children.as_slice() else {
-                return None;
-            };
-            element = *child;
-        }
+        tree.find_effective_render_object(element).ok().flatten()
     }
 
     /// Finds the nearest live render object on the ancestor element chain.

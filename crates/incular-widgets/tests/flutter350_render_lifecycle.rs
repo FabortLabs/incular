@@ -88,6 +88,10 @@ fn a_parked_key_is_inactive_and_its_old_identity_never_resolves_to_a_new_owner()
         tree.find_render_object(old),
         Err(Error::AwaitingReattachment { element: old })
     );
+    assert_eq!(
+        tree.find_effective_render_object(old),
+        Err(Error::AwaitingReattachment { element: old })
+    );
     layout(&mut tree);
     assert_eq!(
         tree.find_render_object(old),
@@ -101,4 +105,57 @@ fn a_parked_key_is_inactive_and_its_old_identity_never_resolves_to_a_new_owner()
     assert!(tree.find_render_object(new_owner).is_ok());
     seen.insert(new_owner, "new owner");
     assert_eq!((seen[&old], seen[&new_owner]), ("old owner", "new owner"));
+}
+
+/// widgets/framework_test.dart:1920, using a real mounted stateful component.
+#[test]
+fn effective_render_lookup_forwards_a_live_stateful_element_and_rejects_a_stale_one() {
+    use incular_widgets::StatefulBuilder;
+
+    let key = Key::from("stateful component");
+    let leaf_key = Key::from("stateful mounted render");
+    let widget = Widget::from(StatefulBuilder::new({
+        let leaf_key = leaf_key.clone();
+        move |_, _| Widget::from(SizedBox::square(12.)).with_key(leaf_key.clone())
+    }))
+    .with_key(key.clone());
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(Stack::new([widget.clone()]).into()).unwrap();
+    layout(&mut tree);
+    let element = tree.element_with_key(&key).unwrap();
+    let rendered_child = tree.element_with_key(&leaf_key).unwrap();
+    let effective = tree.render_id(rendered_child).unwrap();
+    assert_ne!(tree.render_id(element), Some(effective), "stateful proxy");
+    assert_eq!(
+        tree.find_effective_render_object(element),
+        Ok(Some(effective))
+    );
+    assert_eq!(
+        tree.with_element_context(element, |ctx| ctx.find_render_object()),
+        Some(Some(effective)),
+    );
+    assert_eq!(tree.render_size(effective), Some(Size::new(12., 12.)));
+
+    tree.update(root, Stack::new([Container::new()]).into())
+        .unwrap();
+    layout(&mut tree);
+    let error = tree.find_effective_render_object(element).unwrap_err();
+    assert_eq!(error, Error::Unmounted { element });
+    assert!(error.to_string().contains("Check the mounted state"));
+    assert_eq!(tree.render_size(effective), None);
+
+    tree.update(root, Stack::new([widget]).into()).unwrap();
+    layout(&mut tree);
+    let new_element = tree.element_with_key(&key).unwrap();
+    assert_ne!(new_element, element);
+    assert!(
+        tree.find_effective_render_object(new_element)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        tree.find_effective_render_object(element),
+        Err(Error::Unmounted { element }),
+    );
 }

@@ -3000,7 +3000,9 @@ impl WidgetTree {
     pub fn render_id(&self, id: ElementId) -> Option<RenderObjectId> {
         self.elements.get(id.0).map(|e| e.render)
     }
-    /// Finds a render object from an active, tree-local element ID.
+    /// Finds the directly owned render object of an active tree-local
+    /// element, including component proxy objects. To forward through
+    /// those proxies, use [`Self::find_effective_render_object`].
     /// Parked global elements and unmounted elements are rejected.
     pub fn find_render_object(
         &self,
@@ -3012,6 +3014,50 @@ impl WidgetTree {
             return Err(ElementRenderLookupError::AwaitingReattachment { element });
         }
         Ok(render)
+    }
+
+    /// Resolves the same effective render object as a mounted build context,
+    /// using a tree-local element ID without constructing a context.
+    ///
+    /// Component builders and parent-data wrappers forward to their one
+    /// live child. Layout builders with constraints and explicit views keep
+    /// their own render boundary. An active wrapper with no materialized
+    /// child returns `Ok(None)`; this query never builds or lays out a child.
+    ///
+    /// # Errors
+    ///
+    /// Unmounted elements and parked global-key elements return their
+    /// typed lifecycle error rather than resolving a stale render object.
+    pub fn find_effective_render_object(
+        &self,
+        element: ElementId,
+    ) -> Result<Option<RenderObjectId>, ElementRenderLookupError> {
+        let mut element = element;
+        loop {
+            let render = self.find_render_object(element)?;
+            let mounted = self.elements.get(element.0).expect("resolved live element");
+            let forwards = match mounted.widget.kind() {
+                WidgetKind::LayoutBuilder {
+                    constraint_dependent: false,
+                    environment,
+                    ..
+                } => !environment.as_ref().is_some_and(|scope| {
+                    scope.value_type() == std::any::TypeId::of::<crate::ViewController>()
+                }),
+                WidgetKind::AnimationTicker { .. }
+                | WidgetKind::Flexible { .. }
+                | WidgetKind::Positioned { .. }
+                | WidgetKind::LayoutId { .. } => true,
+                _ => false,
+            };
+            if !forwards {
+                return Ok(Some(render));
+            }
+            let [child] = mounted.children.as_slice() else {
+                return Ok(None);
+            };
+            element = *child;
+        }
     }
 
     /// Reports whether a mounted render object is waiting for layout.
