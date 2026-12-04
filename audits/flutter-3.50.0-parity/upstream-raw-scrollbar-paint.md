@@ -95,3 +95,14 @@ and a 2-pixel stroke centered on the radius-17 contour (1779), and an
 The circle test also removes the shape from a live overlay and verifies
 that its retained stroke and fill disappear. A transparent Flutter track
 does not require a transparent draw command on the native display list.
+
+## Backfill for automatic overlay paint checks
+
+Seven older overlay tests still recognized only rounded rectangles,
+even though the neutral scrollbar had already switched to the same
+rectangular thumb as pinned :1922. The test helper now measures real
+rectangle fills, ignores the white content rows, and explicitly rejects
+a rounded neutral fill. The existing geometry, fade/hover timing, track
+visibility, and drag-hit assertions remain in force. The unchanged
+Flutter original and all 49 native scrollbar and two-axis tests passed.
+No production code or upstream registration count changed.
