@@ -120,7 +120,7 @@ fn an_unlinked_hidden_follower_keeps_the_editor_and_refocuses_on_the_first_relin
     let text = TextEditingController::with_text("draft");
     let bounds = Constraints::tight(Size::new(180., 100.));
     let initial = Offset::new(40., 20.);
-    let scene = |target: Option<Offset>| -> Widget {
+    let scene = |target: Option<Offset>, show_when_unlinked| -> Widget {
         let mut children = Vec::new();
         if let Some(target) = target {
             children.push(
@@ -143,26 +143,23 @@ fn an_unlinked_hidden_follower_keeps_the_editor_and_refocuses_on_the_first_relin
             SizedBox::from_size(Size::new(140., 40.)).child(editor),
         )
         .offset(Offset::new(5., 3.))
-        .show_when_unlinked(false);
+        .show_when_unlinked(show_when_unlinked);
         children.push(
             Widget::from(Positioned::new(follower).left(0.).top(0.)).with_key("follower slot"),
         );
         Stack::new(children).into()
     };
-    let mut runtime = Runtime::new(scene(Some(initial))).unwrap();
+    let mut runtime = Runtime::new(scene(Some(initial), false)).unwrap();
     runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
     runtime.run_frame(bounds).unwrap();
     let root = runtime.tree().root().unwrap();
-    let tap = |runtime: &mut Runtime| {
+    let tap = |runtime: &mut Runtime, position| {
         for phase in [PointerPhase::Down, PointerPhase::Up] {
-            let _ = runtime.handle_input(InputEvent::Pointer {
-                phase,
-                position: Offset::new(53., 31.),
-            });
+            let _ = runtime.handle_input(InputEvent::Pointer { phase, position });
         }
         runtime.run_frame(bounds).unwrap();
     };
-    tap(&mut runtime);
+    tap(&mut runtime, Offset::new(53., 31.));
     assert!(focus.has_primary_focus());
     let editor = runtime.focused_element().unwrap();
     let render = runtime.tree().render_id(editor).unwrap();
@@ -183,7 +180,7 @@ fn an_unlinked_hidden_follower_keeps_the_editor_and_refocuses_on_the_first_relin
     let _ = controls.take_platform_calls();
 
     runtime
-        .schedule_update(root, scene(Some(Offset::new(60., 35.))))
+        .schedule_update(root, scene(Some(Offset::new(60., 35.)), false))
         .unwrap();
     runtime.run_frame(bounds).unwrap();
     assert!(
@@ -204,7 +201,7 @@ fn an_unlinked_hidden_follower_keeps_the_editor_and_refocuses_on_the_first_relin
     );
     assert_eq!(runtime.focused_element(), Some(editor));
 
-    runtime.schedule_update(root, scene(None)).unwrap();
+    runtime.schedule_update(root, scene(None, false)).unwrap();
     runtime.run_frame(bounds).unwrap();
     assert_eq!(runtime.focused_element(), Some(editor));
     assert_eq!(runtime.tree().render_id(editor), Some(render));
@@ -233,11 +230,21 @@ fn an_unlinked_hidden_follower_keeps_the_editor_and_refocuses_on_the_first_relin
 
     focus.unfocus();
     runtime.run_frame(bounds).unwrap();
-    tap(&mut runtime);
+    tap(&mut runtime, Offset::new(53., 31.));
     assert!(!focus.has_primary_focus());
-    runtime.schedule_update(root, scene(Some(initial))).unwrap();
+    runtime.schedule_update(root, scene(None, true)).unwrap();
     runtime.run_frame(bounds).unwrap();
-    tap(&mut runtime);
+    tap(&mut runtime, Offset::new(8., 8.));
+    assert!(focus.has_primary_focus());
+    assert_eq!(runtime.focused_element(), Some(editor));
+    focus.unfocus();
+    runtime.run_frame(bounds).unwrap();
+
+    runtime
+        .schedule_update(root, scene(Some(initial), false))
+        .unwrap();
+    runtime.run_frame(bounds).unwrap();
+    tap(&mut runtime, Offset::new(53., 31.));
     assert!(focus.has_primary_focus());
     assert_eq!(runtime.focused_element(), Some(editor));
     assert_eq!(runtime.tree().render_id(editor), Some(render));

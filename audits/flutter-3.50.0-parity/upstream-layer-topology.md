@@ -177,3 +177,8 @@ editor transform to (65, 38) on the next frame, without replacing the
 input client, editor, or selection. Both the pinned channel log and
 native Flutter-compatible wire payload report that exact translation.
 Both authored probes and nine focused native checks passed.
+
+Changing the same unlinked follower to show its fallback lets the
+first tap at (8, 8) focus the existing editor in both frameworks.
+It does not need a new leader to restore input at the layout slot.
+Both pinned probes and seven focused native tests passed.
