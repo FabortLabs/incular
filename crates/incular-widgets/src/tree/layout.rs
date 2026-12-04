@@ -642,6 +642,60 @@ impl WidgetTree {
         }
     }
 
+    /// Whether `id` is laid out under `root` with no parked ancestor and no
+    /// ancestor builder that layout may rebuild. Such a rebuild can remove
+    /// or replace `id`, so a builder below one rebuilds when layout reaches
+    /// it, as Flutter builds dirty elements under a `LayoutBuilder` in that
+    /// builder's own build scope.
+    fn waits_for_no_ancestor_layout(&self, mut id: RenderObjectId, root: RenderObjectId) -> bool {
+        while id != root {
+            let Some(node) = self.renders.get(id.0) else {
+                return false;
+            };
+            let Some(parent) = node.parent.filter(|_| !node.parked) else {
+                return false;
+            };
+            id = parent;
+            if self.layout_may_rebuild(id) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether laying out `id` may run its builder: a builder whose last
+    /// build was invalidated or whose revision moved, or a dirty builder
+    /// whose constraints may change.
+    fn layout_may_rebuild(&self, id: RenderObjectId) -> bool {
+        let Some(node) = self.renders.get(id.0) else {
+            return false;
+        };
+        if !node.dirty.contains(DirtyFlags::LAYOUT)
+            || !matches!(node.object.kind(), RenderKind::LayoutBuilder)
+        {
+            return false;
+        }
+        let Some(element) = self
+            .element_for_render(id)
+            .and_then(|element| self.elements.get(element.0))
+        else {
+            return false;
+        };
+        let WidgetKind::LayoutBuilder {
+            revision,
+            constraint_dependent,
+            ..
+        } = element.widget.kind()
+        else {
+            return false;
+        };
+        *constraint_dependent
+            || element.layout_builder_constraints().is_none()
+            || revision
+                .as_ref()
+                .is_some_and(|revision| revision.get() != element.layout_builder_revision())
+    }
+
     fn layout_boundary_depth(&self, mut id: RenderObjectId, root: RenderObjectId) -> Option<usize> {
         let mut depth = 0;
         while id != root {
@@ -878,8 +932,20 @@ impl WidgetTree {
                 })
             })
             .collect::<Vec<_>>();
-        let root = self.root.and_then(|element| self.render_id(element));
-        for (render, early) in dirty {
+        let Some(root) = self.root.and_then(|element| self.render_id(element)) else {
+            for (render, _) in dirty {
+                self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+            }
+            return Ok(());
+        };
+        // Ancestors first, as layout would visit them: an ancestor's rebuild
+        // may remove a pending builder below it or leave it to layout.
+        let mut dirty = dirty
+            .into_iter()
+            .map(|(render, early)| (self.layout_boundary_depth(render, root), render, early))
+            .collect::<Vec<_>>();
+        dirty.sort_by_key(|(depth, ..)| depth.unwrap_or(usize::MAX));
+        for (_, render, early) in dirty {
             let Some(node) = self.renders.get(render.0) else {
                 // An early rebuild may have removed another pending builder.
                 continue;
@@ -887,7 +953,7 @@ impl WidgetTree {
             if early
                 && !node.dirty.contains(DirtyFlags::LAYOUT)
                 && let Some(constraints) = node.constraints
-                && root.is_some_and(|root| self.layout_boundary_depth(render, root).is_some())
+                && self.waits_for_no_ancestor_layout(render, root)
             {
                 self.reconcile_retained_builder_before_layout(render, constraints)?;
             } else {

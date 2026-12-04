@@ -142,3 +142,43 @@ fn a_rebuild_that_resizes_its_child_still_relays_out_the_parent() {
     assert_eq!(scene.layouts.get(), 2);
     assert_eq!(painted.len(), CHILDREN);
 }
+
+#[test]
+fn a_builder_dropped_by_its_rebuilding_ancestor_does_not_build_again() {
+    let inner_revision = Rc::new(Cell::new(0));
+    let inner_builds = Rc::new(Cell::new(0));
+    let inner = {
+        let builds = inner_builds.clone();
+        Widget::stateful_builder(inner_revision.clone(), move |_| {
+            builds.set(builds.get() + 1);
+            SizedBox::new().width(10.).height(10.).into()
+        })
+    };
+    // A new outer descriptor makes layout rebuild the outer builder, which
+    // decides whether the inner one still exists.
+    let scene = |show_inner: bool| {
+        let inner = inner.clone();
+        let outer = Widget::stateful_builder(Rc::new(Cell::new(0)), move |_| {
+            if show_inner {
+                inner.clone()
+            } else {
+                SizedBox::new().width(20.).height(20.).into()
+            }
+        });
+        Widget::from(Directionality::new(TextDirection::Ltr, outer))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(true)).expect("mount");
+    let view = Constraints::loose(Size::new(200., 200.));
+    tree.layout(view).expect("layout");
+    assert_eq!(inner_builds.get(), 1);
+    // The inner builder changes in the frame that drops it.
+    inner_revision.set(1);
+    tree.update(root, scene(false)).expect("update");
+    tree.layout(view).expect("layout");
+    assert_eq!(
+        inner_builds.get(),
+        1,
+        "the removed builder must not build for a frame it is not part of"
+    );
+}
