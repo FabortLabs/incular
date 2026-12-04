@@ -292,6 +292,7 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
             | PaintCommand::PopSurfacePartition
             | PaintCommand::RRect { .. }
             | PaintCommand::Border { .. }
+            | PaintCommand::SolidVertices { .. }
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
             | PaintCommand::FilteredPath { .. }

@@ -36,6 +36,7 @@ pub struct WgpuRenderer {
     pub(super) rounded_rect_pipeline: DeferredPipeline,
     pub(super) square_rect_pipeline: DeferredPipeline,
     pub(super) path_pipeline: DeferredPipeline,
+    pub(super) vertex_mesh_pipeline: DeferredPipeline,
     pub(super) filtered_path_pipeline: DeferredPipeline,
     pub(super) erase_path_pipeline: DeferredPipeline,
     pub(super) src_in_rgb_path_pipeline: DeferredPipeline,
@@ -398,6 +399,7 @@ impl WgpuRenderer {
             rounded_rect_pipeline: pipelines.rounded_rect_pipeline.clone(),
             square_rect_pipeline: pipelines.square_rect_pipeline.clone(),
             path_pipeline: pipelines.path_pipeline.clone(),
+            vertex_mesh_pipeline: pipelines.vertex_mesh_pipeline.clone(),
             filtered_path_pipeline: pipelines.filtered_path_pipeline.clone(),
             erase_path_pipeline: pipelines.erase_path_pipeline.clone(),
             src_in_rgb_path_pipeline: pipelines.src_in_rgb_path_pipeline.clone(),
@@ -514,7 +516,8 @@ impl WgpuRenderer {
         counters.text_pipeline_creations = u64::from(self.text_pipeline.is_created());
         counters.image_pipeline_creations = u64::from(self.image_pipeline.is_created());
         counters.path_pipeline_creations = u64::from(self.path_pipeline.is_created())
-            + u64::from(self.convex_path_pipeline.is_created());
+            + u64::from(self.convex_path_pipeline.is_created())
+            + u64::from(self.vertex_mesh_pipeline.is_created());
         counters.surface_present_pipeline_creations =
             u64::from(self.straight_alpha_present_pipeline.is_created());
         counters.composite_pipeline_creations = [

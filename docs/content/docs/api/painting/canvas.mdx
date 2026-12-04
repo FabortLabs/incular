@@ -10,7 +10,7 @@ Immediate recorder producing a [`DisplayList`](/docs/api/painting/canvas). `rest
 | Group | Commands |
 | --- | --- |
 | Shapes | `rect`, `rrect`, `border` |
-| Paths | `fill_path`, `stroke_path`, `draw_path` |
+| Paths | `fill_path`, `stroke_path`, `draw_path`, `draw_solid_vertices` |
 | Images | `draw_image`, `draw_image_rect`, `draw_image_nine`, `draw_atlas`, `draw_raw_atlas`, `image`, `image_with_sampling` |
 | Text | `glyph_run` |
 | Clips | `save_clip`, `save_clip_rect`, `save_clip_rrect`, `save_clip_oval`, `save_clip_path` |
@@ -59,6 +59,14 @@ fn main() {
 ```
 
 [`FillRule`](/docs/api/painting/paint): `NonZero` / `EvenOdd`.
+
+## Triangle meshes
+
+Create a `Vertices` mesh from positions and optional 16-bit indices. Set
+`VertexMode` to `Triangles`, `TriangleStrip`, or `TriangleFan`. Drawing
+with `draw_solid_vertices` uses hard triangle edges and one source-over
+color. Shared edges are covered once, while overlapping triangle interiors
+still blend in order. This method does not use vertex colors or shaders.
 
 ## Images
 

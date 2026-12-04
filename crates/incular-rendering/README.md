@@ -57,6 +57,9 @@ An optional local bounds rectangle crops an unfiltered group, not later draws.
 `save_layer` also accepts a color filter and blend mode. Restore applies
 source opacity, filtering, and then blending. When transparent source pixels
 would change the output, compositing uses the full prior clip.
+`Vertices` records immutable indexed triangles, strips, or fans.
+`Canvas::draw_solid_vertices` paints them in input order with hard edges
+and a single source-over color.
 
 `LayerTree` stores stable generational `Picture`, `Transform`, and
 `ClipRect` layers. Pictures retain `Arc<DisplayList>` payloads, transforms and

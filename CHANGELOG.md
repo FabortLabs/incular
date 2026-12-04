@@ -7,6 +7,10 @@ a version and date when publishing.
 
 ### Added
 
+- Canvas draws indexed or unindexed solid triangles, strips, and fans
+  without double-blending shared edges. Exhaustive `PaintCommand`
+  matches must handle `SolidVertices`.
+
 - Canvas layers isolate their children and apply opacity, optional color
   filtering, and blending on restore. Exhaustive
   `PaintCommand` matches must handle `PushCanvasLayer`.

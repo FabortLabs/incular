@@ -383,7 +383,7 @@ pub(crate) fn stroke_reach_factor(cap: LineCap, join: LineJoin, miter_limit: f32
 /// line, whose bounds have zero area, although its stroke has area.
 pub(crate) fn mesh_bounds_outset(kind: PathMeshKind) -> f32 {
     match kind {
-        PathMeshKind::Fill(_) | PathMeshKind::DetailedFill(_) | PathMeshKind::HardEdgeRect => 0.,
+        PathMeshKind::Fill(_) | PathMeshKind::DetailedFill(_) | PathMeshKind::HardEdgeRect | PathMeshKind::VertexList => 0.,
         PathMeshKind::Stroke {
             width,
             cap,

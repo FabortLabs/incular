@@ -260,6 +260,7 @@ pub mod prelude {
         WindowLifecycle, WindowObservedState, WindowOperation, WindowOptions, WindowOptionsError,
         WindowRequestedState,
     };
+    pub use incular_rendering::{VertexMode, Vertices, VerticesError};
     pub use incular_rendering::{PathBooleanError, PathMetric, PathMetrics, PathOperation, PathTangent};
     pub use incular_rendering::{
         ArcToPointOptions, AtlasSprite, BackdropKey, BlendMode, Border as RenderBorder, Brush, Canvas, CanvasImagePaint, CanvasLayerPaint,

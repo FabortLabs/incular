@@ -61,6 +61,7 @@ impl BatchPlan {
                 | PaintCommand::PopSurfacePartition
                 | PaintCommand::RRect { .. }
                 | PaintCommand::Border { .. }
+                | PaintCommand::SolidVertices { .. }
                 | PaintCommand::FillPath { .. }
                 | PaintCommand::FilteredPath { .. }
                 | PaintCommand::StrokePath { .. }

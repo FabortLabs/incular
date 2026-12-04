@@ -18,6 +18,8 @@ mod paths;
 mod rsuperellipse;
 mod selection;
 mod viewport_constraints;
+mod vertices;
+pub use vertices::{VertexMode, Vertices, VerticesError};
 
 pub use atlas::{AtlasSprite, RSTransform, RawAtlasError};
 pub use backdrop::{

@@ -12,7 +12,7 @@ pub use metrics::{PathMetric, PathMetrics, PathTangent};
 
 static NEXT_PATH_ID: IdGenerator = IdGenerator::new();
 
-fn next_path_id() -> PathId {
+pub(crate) fn next_path_id() -> PathId {
     PathId(NEXT_PATH_ID.next())
 }
 

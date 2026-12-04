@@ -300,6 +300,9 @@ pub(crate) fn display_list_composition_bounds(
                 let world = transform.transform_rect_bbox(rrect.rect);
                 add_composition_bounds(&mut bounds, uniform_outset(world, 2. / scale));
             }
+            PaintCommand::SolidVertices { vertices, .. } => {
+                add_composition_bounds(&mut bounds, transform.transform_rect_bbox(vertices.bounds()));
+            }
             PaintCommand::FillPath { path, .. } => {
                 if let Some(candidate) = path_composition_bounds(path, None, transform, scale) {
                     add_composition_bounds(&mut bounds, candidate);

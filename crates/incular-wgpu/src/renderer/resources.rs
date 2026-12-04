@@ -319,6 +319,7 @@ impl WgpuRenderer {
                         crate::geometry::tessellate_detailed_fill(path, rule)
                     }
                     PathMeshKind::HardEdgeRect => path.tight_bounds().map(PathMesh::hard_edge_rect),
+                    PathMeshKind::VertexList => None,
                     PathMeshKind::Stroke {
                         width,
                         cap,
@@ -393,6 +394,66 @@ impl WgpuRenderer {
         self.counters.path_gpu_uploads += 1;
         true
     }
+    /// The Canvas has already validated and assembled these triangles. Use
+    /// the normal retained GPU path buffers without allocating a second CPU
+    /// geometry copy or running a tessellator.
+    pub(super) fn ensure_solid_vertices(
+        &mut self,
+        key: PathMeshKey,
+        geometry: &incular_painting::Vertices,
+    ) -> bool {
+        let triangles = geometry.triangle_indices();
+        let triangle_count = triangles.len() / 3;
+        let buffer_limit = self.device.limits().max_buffer_size;
+        if triangle_count as u64 * 4 * std::mem::size_of::<[f32; 8]>() as u64 > buffer_limit
+            || triangle_count as u64 * 6 * std::mem::size_of::<u32>() as u64 > buffer_limit
+            || triangle_count > (u32::MAX / 6) as usize
+        {
+            return false;
+        }
+        if let Some(mesh) = self.gpu_path_cache.get_mut(&key) {
+            mesh.last_used_frame = self.counters.frames;
+            self.counters.path_gpu_cache_hits += 1;
+            return true;
+        }
+        // Each retained quad carries its original triangle to the vertex
+        // stage. The fragment shader applies the hard fixed-point span.
+        let mut packed = Vec::<[f32; 8]>::with_capacity(triangle_count * 4);
+        let mut raster_indices = Vec::<u32>::with_capacity(triangle_count * 6);
+        for triangle in triangles.chunks_exact(3) {
+            let a = geometry.positions()[triangle[0] as usize];
+            let b = geometry.positions()[triangle[1] as usize];
+            let c = geometry.positions()[triangle[2] as usize];
+            let base = packed.len() as u32;
+            for [x, y] in [[0., 0.], [1., 0.], [1., 1.], [0., 1.]] {
+                packed.push([x, y, a.x, a.y, b.x, b.y, c.x, c.y]);
+            }
+            raster_indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+        let vertices = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("incular solid mesh vertices"),
+            contents: bytemuck::cast_slice(&packed),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let indices = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("incular solid mesh indices"),
+            contents: bytemuck::cast_slice(&raster_indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        self.gpu_path_cache.insert(
+            key,
+            GpuPathMesh {
+                vertices,
+                indices,
+                index_count: raster_indices.len() as u32,
+                last_used_frame: self.counters.frames,
+            },
+        );
+        self.counters.path_gpu_cache_misses += 1;
+        self.counters.path_gpu_uploads += 1;
+        true
+    }
+
     /// Makes the paint lookup retained independently from all geometry.
     /// The local key spans the stops identity and this window's surface
     /// format, matching the shared key exactly; a surface reconfiguration

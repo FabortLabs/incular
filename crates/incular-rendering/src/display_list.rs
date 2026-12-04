@@ -248,6 +248,8 @@ pub enum PaintCommand {
         isolation: Option<ClipIsolation>,
     },
     PopClip,
+    /// Hard-edged solid mesh; triangles retain their input draw order.
+    SolidVertices { vertices: crate::Vertices, color: Color },
     PushTransform {
         transform: Transform,
     },
@@ -1865,6 +1867,14 @@ impl Canvas {
     /// Clears the covered pixels without affecting transparent glyph bounds.
     pub fn clear_glyph_run(&mut self, run: Arc<GlyphRun>) {
         self.list.push(PaintCommand::ClearGlyphRun { run });
+    }
+    /// Draws a validated triangle mesh with a uniform source-over color.
+    /// Hardware triangle coverage keeps shared edges from double-blending;
+    /// genuinely overlapping triangles still blend in the recorded order.
+    pub fn draw_solid_vertices(&mut self, vertices: &crate::Vertices, color: Color) {
+        if color.alpha != 0 && !vertices.triangle_indices().is_empty() {
+            self.list.push(PaintCommand::SolidVertices { vertices: vertices.clone(), color });
+        }
     }
     pub fn save_transform(&mut self, transform: Transform) {
         self.saves.push(SaveKind::Transform);

@@ -830,6 +830,34 @@ impl WgpuRenderer {
                 // A width-zero analytic Border has no paint; a Flutter hairline
                 // is represented by StrokePath instead.
                 PaintCommand::Border { .. } => {}
+                PaintCommand::SolidVertices { vertices, color } => {
+                    if clip != ClipState::Empty
+                        && color.alpha != 0
+                        && transform.has_drawable_area()
+                        && !vertices.triangle_indices().is_empty()
+                    {
+                        let key = PathMeshKey {
+                            path: vertices.mesh_id(),
+                            kind: PathMeshKind::VertexList,
+                        };
+                        if !self.ensure_solid_vertices(key, vertices) {
+                            command_index += 1;
+                            continue;
+                        }
+                        batches.push(DrawBatch::Path {
+                            clip,
+                            key,
+                            gradient: None,
+                            filter: None,
+                            instance: path_instance(
+                                &Brush::Solid(*color),
+                                key.kind,
+                                PathPlacement { transform, scale },
+                                [self.target_width as f32, self.target_height as f32],
+                            ),
+                        });
+                    }
+                }
                 PaintCommand::FillPath {
                     path,
                     brush,

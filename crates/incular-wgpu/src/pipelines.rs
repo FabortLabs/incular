@@ -211,6 +211,7 @@ pub(crate) enum PathMeshKind {
     /// A finer outline for fills drawn above two device pixels per path unit.
     DetailedFill(FillRule),
     HardEdgeRect,
+    VertexList,
     Stroke {
         width: u32,
         cap: LineCap,
@@ -277,6 +278,7 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) rounded_rect_pipeline: DeferredPipeline,
     pub(crate) square_rect_pipeline: DeferredPipeline,
     pub(crate) path_pipeline: DeferredPipeline,
+    pub(crate) vertex_mesh_pipeline: DeferredPipeline,
     pub(crate) filtered_path_pipeline: DeferredPipeline,
     pub(crate) erase_path_pipeline: DeferredPipeline,
     pub(crate) src_in_rgb_path_pipeline: DeferredPipeline,
@@ -330,6 +332,7 @@ impl SharedPipelineResources {
             &self.rounded_rect_pipeline,
             &self.square_rect_pipeline,
             &self.path_pipeline,
+            &self.vertex_mesh_pipeline,
             &self.filtered_path_pipeline,
             &self.erase_path_pipeline,
             &self.src_in_rgb_path_pipeline,
@@ -400,6 +403,7 @@ pub(crate) enum PipelineClass {
     CoveredPathBlend(BlendMode),
     /// Analytic device-pixel coverage of a small solid convex polygon.
     ConvexPath,
+    VertexMesh,
     /// Offscreen group composite (opacity, drop shadows).
     Composite,
     /// Premultiplied retained scene -> straight-alpha native presentation.
@@ -442,6 +446,7 @@ pub(crate) enum VertexStreams {
     ImageInstances,
     RRectInstances,
     PathInstances,
+    VertexMeshInstances,
     CompositeInstances,
 }
 
@@ -602,6 +607,17 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             shader: SQUARE_RECT_SHADER,
             resources: ResourceSet::Gradients,
             streams: VertexStreams::RRectInstances,
+            blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::VertexMesh,
+            label: "incular Canvas triangle mesh",
+            shader_module_label: "incular Canvas triangle scan",
+            shader: VERTEX_MESH_SHADER,
+            resources: ResourceSet::Gradients,
+            streams: VertexStreams::VertexMeshInstances,
             blend: ColorBlend::StraightAlpha,
             stencil: StencilRequirement::ContentEqualKeep,
             color_writes: wgpu::ColorWrites::ALL,
@@ -991,6 +1007,9 @@ pub(crate) fn stream_layouts(
         VertexStreams::PathInstances => {
             vec![Some(path_vertex_layout()), Some(path_instance_layout())]
         }
+        VertexStreams::VertexMeshInstances => {
+            vec![Some(vertex_mesh_layout()), Some(path_instance_layout())]
+        }
         VertexStreams::CompositeInstances => {
             vec![Some(quad_layout()), Some(composite_layout())]
         }
@@ -1115,6 +1134,7 @@ pub(crate) fn create_contract_pipeline(
                 | PipelineClass::AddAlphaPath
                 | PipelineClass::CoveredPathBlend(_)
                 | PipelineClass::ConvexPath
+                | PipelineClass::VertexMesh
                 | PipelineClass::Composite
                 | PipelineClass::DestinationBlend
         );
@@ -1335,6 +1355,7 @@ pub(crate) async fn create_shared_pipeline_resources(
     let rounded_rect_pipeline = take_pipeline(PipelineClass::RoundedRect);
     let square_rect_pipeline = take_pipeline(PipelineClass::SquareRect);
     let path_pipeline = take_pipeline(PipelineClass::Path);
+    let vertex_mesh_pipeline = take_pipeline(PipelineClass::VertexMesh);
     let filtered_path_pipeline = take_pipeline(PipelineClass::FilteredPath);
     let erase_path_pipeline = take_pipeline(PipelineClass::ErasePath);
     let src_in_rgb_path_pipeline = take_pipeline(PipelineClass::SrcInRgbPath);
@@ -1372,6 +1393,7 @@ pub(crate) async fn create_shared_pipeline_resources(
         rounded_rect_pipeline,
         square_rect_pipeline,
         path_pipeline,
+        vertex_mesh_pipeline,
         filtered_path_pipeline,
         erase_path_pipeline,
         src_in_rgb_path_pipeline,
@@ -1493,6 +1515,15 @@ pub(crate) fn quad_layout() -> wgpu::VertexBufferLayout<'static> {
 /// Retained path vertices: position, antialiasing extrusion and coverage
 /// (`PathMesh::gpu_vertices`). The extrusion and coverage sit past the
 /// instance attributes so path and clip-mask shaders share one layout.
+pub(crate) fn vertex_mesh_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
+        wgpu::vertex_attr_array![0 => Float32x2, 8 => Float32x2, 9 => Float32x2, 10 => Float32x2];
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<[f32; 8]>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &ATTRIBUTES,
+    }
+}
 pub(crate) fn path_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     const ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
         wgpu::VertexAttribute {

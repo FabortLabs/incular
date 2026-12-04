@@ -226,8 +226,10 @@ impl WgpuRenderer {
                     }
                     &self.rounded_rect_pipeline
                 }
-                DrawBatch::Path { instance, filter, .. } => {
-                    if let Some(filter) = filter {
+                DrawBatch::Path { instance, filter, key, .. } => {
+                    if key.kind == PathMeshKind::VertexList {
+                        &self.vertex_mesh_pipeline
+                    } else if let Some(filter) = filter {
                         self.filtered_path_pipeline_for(filter)
                     } else {
                         self.path_pipeline_for(instance)
@@ -550,7 +552,10 @@ impl WgpuRenderer {
                     let Some(mesh) = self.gpu_path_cache.get(key) else {
                         continue;
                     };
-                    if let Some(filter) = filter {
+                    if key.kind == PathMeshKind::VertexList {
+                        pass.set_pipeline(self.vertex_mesh_pipeline.get_for(stenciled)?);
+                        pass.set_bind_group(0, gradient_bind_group, &[]);
+                    } else if let Some(filter) = filter {
                         pass.set_pipeline(self.filtered_path_pipeline_for(filter).get_for(stenciled)?);
                         pass.set_bind_group(0, &filter.binding, &[]);
                     } else {

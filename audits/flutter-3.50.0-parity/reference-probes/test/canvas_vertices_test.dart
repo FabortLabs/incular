@@ -16,7 +16,7 @@ void main() {
       const blue = ui.Color(0xff0000ff);
       const white = ui.Color(0x80ffffff);
       final bytes = <int>[];
-      for (var i = 0; i < 7; i++) {
+      for (var i = 0; i < 9; i++) {
         final recorder = ui.PictureRecorder();
         final canvas = ui.Canvas(recorder);
         final vertices = switch (i) {
@@ -28,6 +28,8 @@ void main() {
           ),
           2 => ui.Vertices(ui.VertexMode.triangleStrip, [a, b, d, c]),
           3 => ui.Vertices(ui.VertexMode.triangleFan, [a, b, c, d]),
+          7 => ui.Vertices(ui.VertexMode.triangles, [a, b, c, a, b, c]),
+          8 => ui.Vertices(ui.VertexMode.triangles, [a, b, c], indices: []),
           _ => ui.Vertices(
             ui.VertexMode.triangles,
             [a, b, c],
@@ -35,8 +37,11 @@ void main() {
             textureCoordinates: i == 6 ? [d, c, b] : null,
           ),
         };
-        final paint = ui.Paint()..color = const ui.Color(0x80804020);
-        if (i >= 4) {
+        final paint = ui.Paint()
+          ..color = i >= 7
+              ? const ui.Color(0x80ff0000)
+              : const ui.Color(0x80804020);
+        if (i >= 4 && i <= 6) {
           paint.shader = ui.Gradient.linear(a, c, [white, red]);
         }
         canvas.drawVertices(vertices, switch (i) {

@@ -81,6 +81,7 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
                 | "text_shader"
                 | "composite_shader"
                 | "blend_shader"
+                | "vertex_mesh_shader"
         )
     {
         return base;
