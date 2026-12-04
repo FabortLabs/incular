@@ -127,3 +127,10 @@ extent unchanged. The production path still uses a tight 10 × 10
 target, not the whole 16 × 16 surface. Including its transparent
 exterior, all 512 pixels match on Vulkan and GL. The separate scope
 controls also verify restoring an open target after both clips pop.
+
+With the same retained clip, child, and filter, the 10 × 10 clip
+moves from (3, 3) to (1, 4) above the unmoved marker. The old-only
+edges clear and newly covered edges appear. Disabling the filter
+leaves just the marker; reenabling restores the moved clip without
+resurrecting pixels at its former location. Across both modes and
+four successive states, all 2,048 pixels agree on Vulkan and GL.

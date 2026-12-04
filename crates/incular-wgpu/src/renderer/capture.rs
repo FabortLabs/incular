@@ -717,9 +717,6 @@ mod flattened_scene_tests {
             layers.set_children(backdrop, vec![marker]);
             layers.set_children(clip, vec![backdrop]);
             layers.set_root(clip);
-            let scene = layers.flatten();
-            let (origin, width, height) =
-                crate::compositor::destination_composition_scope(&scene, 1., 16, 16);
             let Ok(mut renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {
                 assert!(
                     std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none(),
@@ -727,38 +724,72 @@ mod flattened_scene_tests {
                 );
                 return;
             };
-            renderer.target_width = width;
-            renderer.target_height = height;
-            renderer.target_origin = origin;
-            let output = renderer
-                .raster_display_list(
-                    &scene,
-                    width,
-                    height,
-                    1.,
-                    Transform::translation(Offset::ZERO - origin),
-                )
-                .unwrap();
-            let frame = renderer.owned_layer_image(output).read_rgba8().unwrap();
-            let mut actual = [0; 1024];
-            for y in 0..height as usize {
-                let w = width as usize * 4;
-                let start = ((y + origin.y as usize) * 16 + origin.x as usize) * 4;
-                actual[start..start + w].copy_from_slice(&frame.rgba8[y * w..(y + 1) * w]);
+            for (step, (x, y, enabled)) in [
+                (3., 3., true),
+                (1., 4., true),
+                (1., 4., false),
+                (1., 4., true),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(layers.update_clip(clip, rect(x, y, 10., 10.)), step == 1);
+                assert_eq!(
+                    layers.update_backdrop_filter(
+                        backdrop,
+                        GaussianBlur::uniform(0.),
+                        mode,
+                        enabled
+                    ),
+                    step >= 2,
+                );
+                let scene = layers.flatten();
+                let (origin, width, height) =
+                    if crate::compositor::commands_have_destination_blend(scene.commands()) {
+                        crate::compositor::destination_composition_scope(&scene, 1., 16, 16)
+                    } else {
+                        (Offset::ZERO, 16, 16)
+                    };
+                renderer.begin_backdrop_frame();
+                renderer.target_width = width;
+                renderer.target_height = height;
+                renderer.target_origin = origin;
+                let output = renderer
+                    .raster_display_list(
+                        &scene,
+                        width,
+                        height,
+                        1.,
+                        Transform::translation(Offset::ZERO - origin),
+                    )
+                    .unwrap();
+                let frame = renderer.owned_layer_image(output).read_rgba8().unwrap();
+                let mut actual = [0; 1024];
+                for y in 0..height as usize {
+                    let w = width as usize * 4;
+                    let start = ((y + origin.y as usize) * 16 + origin.x as usize) * 4;
+                    actual[start..start + w].copy_from_slice(&frame.rgba8[y * w..(y + 1) * w]);
+                }
+                let base = (variant * 4 + step) * 1024;
+                let expected = &expected[base..base + 1024];
+                let first = actual
+                    .chunks_exact(4)
+                    .zip(expected.chunks_exact(4))
+                    .enumerate()
+                    .find(|(_, (native, flutter))| native != flutter);
+                assert_eq!(
+                    first,
+                    None,
+                    "{mode:?} step {step} at composition scope {:?}",
+                    (origin, width, height)
+                );
+                let expected_scope = if enabled {
+                    (Offset::new(x, y), 10, 10)
+                } else {
+                    (Offset::ZERO, 16, 16)
+                };
+                assert_eq!((origin, width, height), expected_scope);
             }
-            let expected = &expected[variant * 1024..(variant + 1) * 1024];
-            let first = actual
-                .chunks_exact(4)
-                .zip(expected.chunks_exact(4))
-                .enumerate()
-                .find(|(_, (native, flutter))| native != flutter);
-            assert_eq!(
-                first,
-                None,
-                "{mode:?} at composition scope {:?}",
-                (origin, width, height)
-            );
-            assert_eq!((origin, width, height), (Offset::new(3., 3.), 10, 10));
         }
     }
 }
