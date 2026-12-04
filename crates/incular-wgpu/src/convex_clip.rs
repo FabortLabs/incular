@@ -235,9 +235,9 @@ fn near_chord(a: Point, b: Point, control: Point) -> bool {
     (control - (a + line * t)).hypot2() <= FLATNESS_PX * FLATNESS_PX
 }
 
-/// Up to two nonintersecting straight contours sharing a budget of
-/// eight edges. Only boundaries that change the fill state reach the
-/// GPU, so a redundant same-winding interior is not counted twice.
+/// Up to two straight contours sharing a budget of eight edges.
+/// Rectangles have a dedicated overlap scan; other contours must not
+/// intersect. A redundant same-winding interior never contributes twice.
 pub(crate) struct LinearClip {
     pub(crate) bounds: Rect,
     edges: [[f32; 4]; 8],
@@ -245,7 +245,7 @@ pub(crate) struct LinearClip {
     len: usize,
 }
 
-/// A pair of intersecting device-aligned rectangles. The intersection
+/// A pair of device-aligned rectangles. The intersection
 /// is subtracted once for a union, or twice when the overlap cancels.
 pub(crate) struct RectPair {
     pub(crate) first: [f32; 4],
@@ -304,23 +304,25 @@ impl LinearClip {
         let mut second_direction = 0.;
         if split.is_some() {
             let second_area = simple_contour_area(second)?;
-            if linear_edges(first)
-                .any(|(a, b)| linear_edges(second).any(|(c, d)| segments_meet(a, b, c, d)))
-            {
+            let makes_hole = rule == incular_rendering::FillRule::EvenOdd
+                || first_area.signum() != second_area.signum();
+            if let (Some(first), Some(second)) = (axis_rectangle(first), axis_rectangle(second)) {
                 return Some(Self {
                     bounds: transform.try_transform_rect_bbox(path.tight_bounds()?)?,
                     edges: [[0.; 4]; 8],
                     len: 0,
                     rectangles: Some(RectPair {
-                        first: axis_rectangle(first)?,
-                        second: axis_rectangle(second)?,
-                        overlap_cancels: rule == incular_rendering::FillRule::EvenOdd
-                            || first_area.signum() != second_area.signum(),
+                        first,
+                        second,
+                        overlap_cancels: makes_hole,
                     }),
                 });
             }
-            let makes_hole = rule == incular_rendering::FillRule::EvenOdd
-                || first_area.signum() != second_area.signum();
+            if linear_edges(first)
+                .any(|(a, b)| linear_edges(second).any(|(c, d)| segments_meet(a, b, c, d)))
+            {
+                return None;
+            }
             if contour_contains(first, second[0]) {
                 if makes_hole {
                     second_direction = -second_area.signum();

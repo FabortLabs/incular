@@ -375,7 +375,7 @@ fn fractional_path_holes_respect_fill_rule_orientation_and_contour_order() {
                 assert_eq!(alpha(&aa, 3, 3), 255);
                 assert_eq!(alpha(&aa, 15, 15), 0);
                 assert_eq!(alpha(&aa, 8, 8), if hole { 0 } else { 255 });
-                assert_eq!(alpha(&aa, 5, 8), if hole { 64 } else { 255 });
+                assert_eq!(alpha(&aa, 5, 8), if hole { 63 } else { 255 });
             }
         }
     }
@@ -447,7 +447,7 @@ fn disjoint_contours_contribute_only_their_combined_fraction_of_a_pixel() {
             &[Color::WHITE],
         );
         assert_eq!(alpha(&image, 5, 6), 255);
-        assert_eq!(alpha(&image, 6, 6), 128);
+        assert_eq!(alpha(&image, 6, 6), 126);
         assert_eq!(alpha(&image, 7, 6), 255);
         assert_eq!(alpha(&image, 6, 11), 0);
     }
@@ -531,6 +531,14 @@ fn device_rectangle_pairs_match_the_pinned_axis_phase_rasters() {
         [-1.125, -0.125, 9.309, 10.68, 6.337, 6.229, 19.125, 14.128],
         [2.125, 4.125, 12., 10.0625, 7.75, 10.03125, 13.625, 17.375],
         [2.125, 5.25, 12.37, 5.375, 7.75, 5.3125, 13.625, 17.375],
+        [1.1875, 2.125, 15.3, 15.875, 4.35, 5.1875, 10.02, 11.67],
+        [4.35, 5.1875, 10.02, 11.67, 1.1875, 2.125, 15.3, 15.875],
+        [2.25, 2.25, 6.25, 10.25, 6.75, 3.05, 12.125, 11.875],
+        [2.25, 2.25, 6.25, 10.25, 6.25, 3.05, 12.125, 11.875],
+        [2.25, 2.25, 8.25, 4.03125, 3.25, 4.09375, 10.375, 12.125],
+        [2.25, 2.25, 12.25, 10.25, 2.25, 3.05, 8.125, 9.875],
+        [2.001, 2.001, 6.499, 15.875, 6.5, 3.001, 11.051, 10.7],
+        [2.25, 4.25, 6.25, 6.25, 6.375, 6.375, 12.125, 11.875],
     ];
     let pixels = 18 * 18;
     assert_eq!(pinned.len(), rectangles.len() * 2 * pixels);

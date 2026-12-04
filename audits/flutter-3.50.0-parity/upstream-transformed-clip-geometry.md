@@ -658,8 +658,8 @@ out. In the overlapping rectangle branch, X is now fixed at 1/256
 of a device pixel and Y snaps to the nearest quarter of a pixel, as in
 the pinned [straight-edge setup][pinned-rect-edge]. Fractional rows
 resolve their actual union or symmetric-difference intervals, then
-accumulate each quarter/half-row contribution and apply the pinned
-[run-mask endpoint rule][pinned-rect-row]. Integral, fully covered pixels
+[accumulate quarter/half-row contributions][pinned-rect-row] and apply
+the pinned [run-mask endpoint rule][pinned-rect-snap]. Integral, fully covered pixels
 retain the cheap truth-table path. There is still no additional mask
 texture or layer.
 
@@ -680,3 +680,20 @@ by the generated `cases.txt` manifest.
 
 [pinned-rect-edge]: https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkAnalyticEdge.cpp#L151-L192
 [pinned-rect-row]: https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L1354-L1484
+
+
+The same exact row scan now handles validated nested, disjoint and
+touching device-aligned rectangle pairs. Choosing the rectangle
+path before testing for generic segment intersections saves that
+validation for genuinely nonrectangular contours. An independent
+compound fixture covers an enclosing contour ahead of or behind the
+hole, one shared edge with different endpoints, and disjoint edges
+that contribute to the same device pixel. The two separate 1/4-width
+strips in that last pixel contribute 126 combined, not a rounded
+half-width value of 128. The nested hole edge now matches at alpha 63.
+
+The expanded fixture compares all 36 frames under both ordinary and
+saved antialiasing. Nonrectangular and rotated compound contours do
+not use this rectangle-only branch.
+
+[pinned-rect-snap]: https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L309-L317
