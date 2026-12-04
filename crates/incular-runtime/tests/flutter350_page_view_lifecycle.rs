@@ -112,3 +112,84 @@ fn page_cache_boundary_evicts_only_after_the_last_cached_pixel() {
         assert_ne!(runtime.tree().element_with_key(&key).unwrap(), first);
     }
 }
+
+#[test]
+fn changing_scroll_axis_rebases_the_fractional_page_and_retains_the_child() {
+    use incular_config::Axis;
+    use incular_core::Offset;
+    use std::{cell::RefCell, rc::Rc};
+
+    let bounds = Constraints::tight(Size::new(200., 120.));
+    for fraction in [0.75_f32, 1.25_f32] {
+        let controller = PageController::new().with_viewport_fraction(fraction);
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let key = Key::from("axis-page-2");
+        let children: Vec<_> = (0..6)
+            .map(|index| {
+                let child = Widget::box_(Size::new(1., 1.), Color::WHITE);
+                if index == 2 {
+                    child.with_key(key.clone())
+                } else {
+                    child
+                }
+            })
+            .collect();
+        let build = |axis| {
+            Widget::from(
+                PageView::new(children.clone())
+                    .controller(controller.clone())
+                    .scroll_direction(axis)
+                    .page_snapping(false)
+                    .on_page_changed({
+                        let changes = changes.clone();
+                        move |page| changes.borrow_mut().push(page)
+                    }),
+            )
+        };
+        let mut runtime = Runtime::new(build(Axis::Horizontal)).unwrap();
+        runtime.run_frame(bounds).unwrap();
+        let root = runtime.tree().root().unwrap();
+        let pixels = |extent| extent * fraction * 1.6 + (fraction - 1.).max(0.) * extent * 0.5;
+        assert!(controller.jump_to(pixels(200.)));
+        runtime.run_frame(bounds).unwrap();
+        assert!((controller.page().unwrap() - 1.6).abs() < 0.0001);
+        let mounted = runtime.tree().element_with_key(&key).unwrap();
+        let (vertical_page, vertical_pixels, return_page, return_pixels) = if fraction < 1. {
+            (1.6, 144., 1.6, 240.)
+        } else {
+            (1.64, 261., 1.573_333_3, 418.333_34)
+        };
+        for (axis, extent, expected_page, expected_pixels) in [
+            (Axis::Horizontal, 200., 1.6, pixels(200.)),
+            (Axis::Vertical, 120., vertical_page, vertical_pixels),
+            (Axis::Horizontal, 200., return_page, return_pixels),
+        ] {
+            runtime.schedule_update(root, build(axis)).unwrap();
+            runtime.run_frame(bounds).unwrap();
+            let page = controller.page().unwrap();
+            let actual = controller.try_page_position().unwrap().offset();
+            assert!(
+                (page - expected_page).abs() < 0.0001,
+                "{fraction} {axis:?}: page {page}, pixels {actual}"
+            );
+            assert!(
+                (actual - expected_pixels).abs() < 0.0001,
+                "{fraction} {axis:?}: {actual}"
+            );
+            assert_eq!(runtime.tree().element_with_key(&key), Some(mounted));
+            let expected =
+                (1. - fraction).max(0.) * extent * 0.5 + 2. * extent * fraction - expected_pixels;
+            let origin = runtime.tree().element_bounds(mounted).unwrap().origin;
+            let target = if axis == Axis::Horizontal {
+                Offset::new(expected, 0.)
+            } else {
+                Offset::new(0., expected)
+            };
+            assert!(
+                (origin.x - target.x).abs() < 0.0001 && (origin.y - target.y).abs() < 0.0001,
+                "{fraction} {axis:?}: {origin:?} vs {target:?}"
+            );
+        }
+        assert_eq!(*changes.borrow(), [2]);
+    }
+}

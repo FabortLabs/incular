@@ -62,3 +62,19 @@ It also checks detachment and verifies that the old controller's
 movement does not drive the retained page. All 19 focused native
 tests pass. These are test corrections and authored comparisons;
 none add to the count of upstream registrations.
+
+## Switching a mounted PageView's scroll axis
+
+The [pinned axis probe](reference-probes/test/page_view_axis_rebind_test.dart)
+switches the same unsnapped PageView horizontal → vertical → horizontal
+in a 200 × 120 box while page 2 is partly visible. With fraction 0.75,
+the page stays at 1.6 and pixels rebase 240 → 144 → 240. With fraction
+1.25, Flutter applies the new centering origin when decoding the
+old pixels, just as in the resize test above. The page therefore goes
+1.6 → 1.64 → about 1.573333, and pixels go 425 → 261 → about 418.3333.
+
+Native already agrees on both sequences and the actual layout origins
+of the visible page. It retains the same keyed element, moves it along
+the new axis, and does not emit an extra page change. The two pinned
+authored cases and 32 focused native cases passed. No new original
+registration is counted.
