@@ -14,10 +14,19 @@ request releases it without changing the laid-out indices. Aggregate
 materialization metrics still count parked rows as retained entries.
 
 The categories match, but Incular exposes typed viewport data rather
-than Flutter's full string dump. The pinned :42 diagnostic naming test
-also passed; the exact Dart typical-ancestor description has no native
-counterpart in this slice and earns no pairing credit. Three focused
-native keep-alive behavior and diagnostic targets passed.
+than Flutter's full string dump. Three focused native keep-alive
+behavior and diagnostic targets passed.
+
+## Typical ancestor diagnostic
+
+The unchanged pinned :42 test asks a disabled, unmounted `KeepAlive`
+for its diagnostic description. Incular now returns the same
+`SliverWithKeepAliveWidget or TwoDimensionalViewport` description
+through `KeepAlive::debug_typical_ancestor_widget_description`. The
+native test compares the actual returned text with the request disabled
+or enabled and checks that the read does not change the request. The
+original and all six selected Rust tests passed, including real
+two-dimensional retention, release, and editor-focus controls.
 
 ## Enabling a live request does not require layout
 

@@ -6,7 +6,7 @@ use incular_rendering::{DisplayList, PaintCommand};
 use incular_scroll::ScrollController;
 use incular_widgets::{
     AutomaticKeepAliveClient, AutomaticKeepAliveClientController, CacheExtentStyle, ChildVicinity,
-    GlobalKey, Semantics, TwoDimensionalChildDelegate, TwoDimensionalViewport, Widget,
+    GlobalKey, KeepAlive, Semantics, TwoDimensionalChildDelegate, TwoDimensionalViewport, Widget,
     internal::WidgetTree,
 };
 
@@ -37,6 +37,20 @@ fn is_painted(display: &DisplayList) -> bool {
             }
         )
     })
+}
+
+#[test]
+fn keep_alive_diagnostic_names_both_supported_ancestors() {
+    // Flutter widgets/keep_alive_test.dart:42 asks for the diagnostic even
+    // with a disabled request before either kind of viewport is mounted.
+    for requested in [false, true] {
+        let keep_alive = KeepAlive::new(requested, Widget::box_(Size::new(10., 10.), Color::BLACK));
+        assert_eq!(
+            keep_alive.debug_typical_ancestor_widget_description(),
+            "SliverWithKeepAliveWidget or TwoDimensionalViewport"
+        );
+        assert_eq!(keep_alive.request().keep_alive, requested);
+    }
 }
 
 #[test]
