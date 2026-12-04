@@ -133,3 +133,18 @@ each independently. The pinned :356 original, the authored probe and
 24 focused native selection-handle tests passed. The original remains
 partial because its arbitrary Flutter Selectable receives two explicit
 layer links, whereas this comparison uses an actual retained paragraph.
+
+## Mouse selection follows the projected read-only glyphs
+
+A pinned neutral SelectableRegion probe drags through Ahem text under
+perspective. The two actual painted positions x=25 and x=75
+correspond to local text positions x=28 and x=84. Flutter selects
+offsets 2 through 6, or `cdef`. Incular previously selected
+`cde` because its read-only path still used a flat coordinate.
+
+Read-only selection now uses the same paint-plane localization as
+EditableText. A noninvertible projected plane cannot fall back to
+an unprojected glyph hit. The native gesture selects `cdef`;
+the pinned probe and 91 focused native selection, scrolling, caret,
+and perspective tests passed. No additional upstream registration
+credit is taken.

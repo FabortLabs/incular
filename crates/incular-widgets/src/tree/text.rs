@@ -1550,6 +1550,28 @@ impl WidgetTree {
             .map(|(byte, affinity, _)| (byte, affinity))
     }
 
+    // Once hit routing finds the text, character positions follow its
+    // paint plane. Do not fall back to an unprojected point if that
+    // projection itself has no inverse.
+    fn text_local_pointer_position(
+        &self,
+        render: RenderObjectId,
+        point: Offset,
+        affine_fallback: Option<Offset>,
+    ) -> Option<Offset> {
+        if self.has_projective_paint_ancestor(render, true) {
+            let world = self.render_world_paint_matrix_with_wheel_projection(render, true);
+            let local = world.unproject_xy_plane(incular_core::Point64::new(
+                f64::from(point.x),
+                f64::from(point.y),
+            ))?;
+            return Some(Offset::new(local.x as f32, local.y as f32));
+        }
+        self.render_world_transform(render)
+            .inverse_transform_point(point)
+            .or(affine_fallback)
+    }
+
     fn unscrolled_editable_point(
         &self,
         render: RenderObjectId,
@@ -1560,16 +1582,7 @@ impl WidgetTree {
         let state = node.text_field_state()?;
         let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
         let padding = field.content_padding;
-        let local = if self.has_projective_paint_ancestor(render, true) {
-            let world = self.render_world_paint_matrix_with_wheel_projection(render, true);
-            let local = world.unproject_xy_plane(incular_core::Point64::new(
-                f64::from(point.x),
-                f64::from(point.y),
-            ))?;
-            Offset::new(local.x as f32, local.y as f32)
-        } else {
-            self.render_world_transform(render).inverse_transform_point(point)?
-        };
+        let local = self.text_local_pointer_position(render, point, None)?;
         Some(Offset::new(
             local.x - padding.left + scroll.x,
             local.y - if field.multiline { padding.top } else { 0. } + scroll.y,
@@ -1981,10 +1994,7 @@ impl WidgetTree {
         let render = self.render_id(id)?;
         let node = self.renders.get(render.0)?;
         let layout = node.text_layout()?;
-        let mut local = self
-            .render_world_transform(render)
-            .inverse_transform_point(point)
-            .unwrap_or(point);
+        let mut local = self.text_local_pointer_position(render, point, Some(point))?;
         let mut inside = true;
         if snap_drag {
             let direction = match node.object.kind() {

@@ -2,7 +2,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use incular_config::{Alignment, Constraints};
 use incular_core::{Matrix4, Offset, PointerDeviceKind, PointerPhase, Size, time::Instant};
-use incular_runtime::Runtime;
+use incular_runtime::{Runtime, TextShortcutPlatform};
 use incular_widgets::{
     Align, MouseCursor, MouseRegion, MouseTrackerAnnotation, RawPointerEvent, SizedBox, Transform,
 };
@@ -173,4 +173,65 @@ fn changing_the_perspective_does_not_detach_the_primary_focus() {
     assert!(focus.has_primary_focus());
     assert_eq!(runtime.focused_element(), owner);
     assert!((focus.rect().size.width - 100. / 3.).abs() < 0.001);
+}
+
+#[test]
+fn a_projective_mouse_drag_selects_the_painted_read_only_text() {
+    use incular_config::{Alignment, TextDirection};
+    use incular_core::{
+        Matrix4, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, time::Instant,
+    };
+    use incular_text::{TextStyle, register_application_font_as};
+    use incular_widgets::{
+        Align, RawPointerEvent, SelectableRegion, SelectionAreaController, Text, Transform,
+    };
+
+    const FAMILY: &str = "Pinned projected selection Ahem";
+    let Some(ahem) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    register_application_font_as(FAMILY, std::fs::read(ahem).expect("read pinned Ahem"));
+    let selection = SelectionAreaController::new();
+    let leaf = Text::new("abcdefghij")
+        .text_direction(TextDirection::Ltr)
+        .style(TextStyle::new().font_family(FAMILY).font_size(14.));
+    let mut matrix = *Matrix4::IDENTITY.columns();
+    matrix[7] = 0.01;
+    let projected = Transform::from_matrix4(Matrix4::from_columns(matrix), leaf).unwrap();
+    let region = SelectableRegion::new(projected).controller(selection.clone());
+    let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, region).into()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+    let start = Instant::now();
+    let view = Constraints::tight(Size::new(800., 600.));
+    runtime.run_frame_at(view, start).unwrap();
+
+    for (index, (phase, x)) in [
+        (PointerPhase::Down, 25.),
+        (PointerPhase::Move, 50.),
+        (PointerPhase::Move, 75.),
+        (PointerPhase::Up, 75.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let now = start + std::time::Duration::from_millis(16 * (index as u64 + 1));
+        let _ = runtime.handle_raw_pointer_event(
+            RawPointerEvent::new(
+                1,
+                0,
+                PointerDeviceKind::Mouse,
+                if phase == PointerPhase::Up {
+                    0
+                } else {
+                    PRIMARY_POINTER_BUTTON
+                },
+                Offset::new(x, 12. / 1.12),
+                phase,
+                now,
+            )
+            .with_button((phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON)),
+        );
+        runtime.run_frame_at(view, now).unwrap();
+    }
+    assert_eq!(selection.selected_text(), "cdef");
 }
