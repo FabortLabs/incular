@@ -9,10 +9,11 @@ void main() {
   testWidgets(
     'A hidden unlinked follower does not discard its editor or input client',
     (tester) async {
-      final linked = ValueNotifier(true);
+      const initial = Offset(40, 20);
+      final target = ValueNotifier<Offset?>(initial);
       final focus = FocusNode();
       final text = TextEditingController(text: 'draft');
-      addTearDown(linked.dispose);
+      addTearDown(target.dispose);
       addTearDown(focus.dispose);
       addTearDown(text.dispose);
       final link = LayerLink();
@@ -23,15 +24,15 @@ void main() {
           textDirection: TextDirection.ltr,
           child: DefaultTextEditingShortcuts(
             child: Overlay.wrap(
-              child: ValueListenableBuilder<bool>(
-                valueListenable: linked,
+              child: ValueListenableBuilder<Offset?>(
+                valueListenable: target,
                 builder: (_, present, _) => Stack(
                   children: [
-                    if (present)
+                    if (present != null)
                       Positioned(
                         key: const ValueKey('leader slot'),
-                        left: 40,
-                        top: 20,
+                        left: present.dx,
+                        top: present.dy,
                         child: CompositedTransformTarget(
                           link: link,
                           child: const SizedBox.square(dimension: 20),
@@ -79,7 +80,19 @@ void main() {
       await tester.pump();
       tester.testTextInput.log.clear();
 
-      linked.value = false;
+      target.value = const Offset(60, 35);
+      await tester.pump();
+      final transforms = tester.testTextInput.log.where(
+        (call) => call.method == 'TextInput.setEditableSizeAndTransform',
+      );
+      final transform = (transforms.last.arguments as Map)['transform'] as List;
+      expect(transform[12], 65);
+      expect(transform[13], 38);
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(text.selection, selected);
+      expect(tester.state(find.byKey(editor)), same(state));
+
+      target.value = null;
       await tester.pump();
       expect(tester.state(find.byKey(editor)), same(state));
       expect(tester.renderObject(find.byKey(editor)), same(render));
@@ -105,7 +118,7 @@ void main() {
       await tester.tapAt(tap);
       await tester.pump();
       expect(focus.hasPrimaryFocus, isFalse);
-      linked.value = true;
+      target.value = initial;
       await tester.pump();
       await tester.tapAt(tap);
       await tester.pump();

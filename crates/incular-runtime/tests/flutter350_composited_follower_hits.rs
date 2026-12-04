@@ -110,7 +110,7 @@ fn applying_each_anchor_pair_moves_the_actual_gesture_target() {
 #[test]
 fn an_unlinked_hidden_follower_keeps_the_editor_and_refocuses_on_the_first_relinked_tap() {
     use incular_core::{Code, KeyboardEvent, KeyboardKey, NamedKey};
-    use incular_platform::TextInputCommand;
+    use incular_platform::{FlutterTextInputControls, TextInputCommand};
     use incular_runtime::TextShortcutPlatform;
     use incular_text::{TextEditingController, TextSelection};
     use incular_widgets::{EditableText, FocusNode};
@@ -119,17 +119,18 @@ fn an_unlinked_hidden_follower_keeps_the_editor_and_refocuses_on_the_first_relin
     let focus = FocusNode::new();
     let text = TextEditingController::with_text("draft");
     let bounds = Constraints::tight(Size::new(180., 100.));
-    let scene = |linked| -> Widget {
+    let initial = Offset::new(40., 20.);
+    let scene = |target: Option<Offset>| -> Widget {
         let mut children = Vec::new();
-        if linked {
+        if let Some(target) = target {
             children.push(
                 Widget::from(
                     Positioned::new(CompositedTransformTarget::new(
                         link.clone(),
                         SizedBox::square(20.),
                     ))
-                    .left(40.)
-                    .top(20.),
+                    .left(target.x)
+                    .top(target.y),
                 )
                 .with_key("leader slot"),
             );
@@ -148,7 +149,7 @@ fn an_unlinked_hidden_follower_keeps_the_editor_and_refocuses_on_the_first_relin
         );
         Stack::new(children).into()
     };
-    let mut runtime = Runtime::new(scene(true)).unwrap();
+    let mut runtime = Runtime::new(scene(Some(initial))).unwrap();
     runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
     runtime.run_frame(bounds).unwrap();
     let root = runtime.tree().root().unwrap();
@@ -171,7 +172,39 @@ fn an_unlinked_hidden_follower_keeps_the_editor_and_refocuses_on_the_first_relin
     runtime.run_frame(bounds).unwrap();
     let _ = runtime.take_text_input_commands();
 
-    runtime.schedule_update(root, scene(false)).unwrap();
+    let (_, configuration) = runtime.flutter_text_input_configuration().unwrap();
+    let mut controls = FlutterTextInputControls::new(false);
+    assert!(controls.attach_existing(client, configuration, |_| {}));
+    assert!(
+        runtime
+            .show_flutter_text_input(client, &mut controls)
+            .unwrap()
+    );
+    let _ = controls.take_platform_calls();
+
+    runtime
+        .schedule_update(root, scene(Some(Offset::new(60., 35.))))
+        .unwrap();
+    runtime.run_frame(bounds).unwrap();
+    assert!(
+        runtime
+            .publish_flutter_text_input_snapshot(&mut controls)
+            .unwrap()
+    );
+    let messages = controls.take_platform_calls();
+    let geometry = messages
+        .iter()
+        .find(|message| message.method == "TextInput.setEditableSizeAndTransform")
+        .expect("leader motion updates the host geometry");
+    assert_eq!(geometry.arguments["transform"][12], 65.);
+    assert_eq!(geometry.arguments["transform"][13], 38.);
+    assert_eq!(
+        runtime.flutter_text_input_configuration().unwrap().0,
+        client
+    );
+    assert_eq!(runtime.focused_element(), Some(editor));
+
+    runtime.schedule_update(root, scene(None)).unwrap();
     runtime.run_frame(bounds).unwrap();
     assert_eq!(runtime.focused_element(), Some(editor));
     assert_eq!(runtime.tree().render_id(editor), Some(render));
@@ -202,7 +235,7 @@ fn an_unlinked_hidden_follower_keeps_the_editor_and_refocuses_on_the_first_relin
     runtime.run_frame(bounds).unwrap();
     tap(&mut runtime);
     assert!(!focus.has_primary_focus());
-    runtime.schedule_update(root, scene(true)).unwrap();
+    runtime.schedule_update(root, scene(Some(initial))).unwrap();
     runtime.run_frame(bounds).unwrap();
     tap(&mut runtime);
     assert!(focus.has_primary_focus());

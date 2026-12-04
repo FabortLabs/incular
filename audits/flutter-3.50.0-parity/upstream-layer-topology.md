@@ -171,3 +171,9 @@ wgpu test verifies every pixel: the 8 × 5 mark moves with its leader,
 and all pixels clear in both unlinked frames. There is no retained
 ink at either retired anchor. Both pinned probes and the required
 wgpu capture passed.
+
+Moving the live leader before unlinking also updates the platform
+editor transform to (65, 38) on the next frame, without replacing the
+input client, editor, or selection. Both the pinned channel log and
+native Flutter-compatible wire payload report that exact translation.
+Both authored probes and nine focused native checks passed.
