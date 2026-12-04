@@ -82,7 +82,7 @@ impl WgpuRenderer {
         brush: &Brush,
         placement: PathPlacement,
         filter: ColorFilter,
-        erase_destination: bool,
+        coverage_blend: incular_painting::PathCoverageBlend,
     ) {
         if clip == ClipState::Empty || !path_visible(path, kind, placement, clip) {
             return;
@@ -100,9 +100,14 @@ impl WgpuRenderer {
         }
         let gradient = self.ensure_gradient(brush);
         let ([stage, mode], color) = filter.stage().encoded();
+        let mask = match coverage_blend {
+            incular_painting::PathCoverageBlend::DestinationIn => 1,
+            incular_painting::PathCoverageBlend::Clear => 2,
+            _ => 0,
+        };
         let params = GpuColorMatrixParams {
             matrix: filter.to_matrix(),
-            stage: [stage, mode, 0, 0],
+            stage: [stage, mode, 0, mask],
             color,
         };
         let source_filter = if let Some(DrawBatch::Path {
@@ -112,7 +117,7 @@ impl WgpuRenderer {
         }) = batches.last()
             && *previous_gradient == gradient
             && previous_filter.params == params
-            && previous_filter.erase_destination == erase_destination
+            && previous_filter.coverage_blend == coverage_blend
         {
             previous_filter.clone()
         } else {
@@ -127,7 +132,7 @@ impl WgpuRenderer {
             };
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let binding = self.source_filter_bind_group(&view, &self.gradient_sampler, params);
-            std::sync::Arc::new(SourcePaintFilter { params, binding, erase_destination })
+            std::sync::Arc::new(SourcePaintFilter { params, binding, coverage_blend })
         };
         batches.push(DrawBatch::Path {
             clip,

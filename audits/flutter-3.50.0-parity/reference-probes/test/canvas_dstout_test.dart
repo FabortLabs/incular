@@ -146,4 +146,76 @@ void main() {
     expect(pixel(bytes, 16, 11).last, closeTo(191, 1));
     expect(pixel(bytes, 2, 2), [40, 96, 152, 255]);
   });
+  test(
+    'Clear, Dst, and DstIn preserve pixels outside their geometry',
+    () async {
+      const zero = ui.ColorFilter.matrix([
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+      ]);
+      const opaque = ui.ColorFilter.matrix([
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        255,
+      ]);
+      for (final (mode, source, filter, coverage, halfCovered) in [
+        (ui.BlendMode.dstIn, const ui.Color(0x60ff0000), null, 96, 176),
+        (ui.BlendMode.dstIn, const ui.Color(0xffffffff), zero, 0, 127),
+        (ui.BlendMode.dstIn, const ui.Color(0x00ff0000), opaque, 255, 255),
+        (ui.BlendMode.clear, const ui.Color(0x00000000), zero, 0, 127),
+        (ui.BlendMode.dst, const ui.Color(0xffffffff), opaque, 255, 255),
+      ]) {
+        final paint = ui.Paint()
+          ..color = source
+          ..colorFilter = filter
+          ..blendMode = mode;
+        final triangle = await read(paint);
+        expect(pixel(triangle, 11, 11).last, coverage, reason: '$mode');
+        expect(pixel(triangle, 22, 22), [40, 96, 152, 255], reason: '$mode');
+        expect(
+          pixel(triangle, 15, 16).last,
+          closeTo(halfCovered, 1),
+          reason: '$mode',
+        );
+        final rect = await read(paint, rectangle: true);
+        expect(pixel(rect, 22, 22).last, coverage, reason: '$mode');
+        expect(pixel(rect, 2, 2), [40, 96, 152, 255], reason: '$mode');
+      }
+    },
+  );
 }

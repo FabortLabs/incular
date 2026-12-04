@@ -101,6 +101,17 @@ pub struct BlurSampleBounds {
     pub stage: Arc<Transform>,
 }
 
+/// Direct path blend modes whose destination factor can be expressed
+/// using the path coverage and sampled source alpha.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PathCoverageBlend {
+    #[default]
+    SourceOver,
+    DestinationOut,
+    DestinationIn,
+    Clear,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PaintCommand {
     /// Begins a retained subtree that may be detached to another presentation
@@ -144,8 +155,7 @@ pub enum PaintCommand {
         filter: Arc<ColorFilter>,
         fill_rule: FillRule,
         stroke: Option<Stroke>,
-        /// Use the covered source alpha to erase existing destination pixels.
-        erase_destination: bool,
+        blend: PathCoverageBlend,
     },
     /// Source is image pixels; destination is local logical geometry.
     Image {
@@ -439,7 +449,7 @@ impl PaintCommand {
                     filter: fa,
                     fill_rule: ra,
                     stroke: sa,
-                    erase_destination: ea,
+                    blend: ea,
                 },
                 Self::FilteredPath {
                     path: b,
@@ -447,7 +457,7 @@ impl PaintCommand {
                     filter: fb,
                     fill_rule: rb,
                     stroke: sb,
-                    erase_destination: eb,
+                    blend: eb,
                 },
             ) => fa == fb && ra == rb && sa == sb && ea == eb && ba == bb && shared(a, b),
             (
@@ -954,6 +964,9 @@ enum SaveKind {
     Clip,
 }
 fn canvas_paint_brush(paint: &Paint) -> Cow<'_, Brush> {
+    if paint.blend_mode_value() == BlendMode::Clear {
+        return Cow::Owned(Brush::Solid(Color::WHITE));
+    }
     let brush = paint.brush_value();
     let (Brush::Solid(color), Some(filter)) = (brush, paint.color_filter_value()) else {
         return Cow::Borrowed(brush);
@@ -981,18 +994,35 @@ fn canvas_shader_filter(paint: &Paint) -> Option<ColorFilter> {
 
 struct CanvasPathEffect {
     filter: Arc<ColorFilter>,
-    erase_destination: bool,
+    blend: PathCoverageBlend,
+}
+
+fn canvas_coverage_blend(paint: &Paint) -> PathCoverageBlend {
+    match paint.blend_mode_value() {
+        BlendMode::DstOut => PathCoverageBlend::DestinationOut,
+        BlendMode::DstIn => PathCoverageBlend::DestinationIn,
+        BlendMode::Clear => PathCoverageBlend::Clear,
+        _ => PathCoverageBlend::SourceOver,
+    }
 }
 
 fn canvas_path_effect(paint: &Paint) -> Option<CanvasPathEffect> {
-    let erase_destination = paint.blend_mode_value() == BlendMode::DstOut;
-    let filter = canvas_shader_filter(paint)
-        .or_else(|| erase_destination.then(ColorFilter::identity))?;
-    Some(CanvasPathEffect { filter: Arc::new(filter), erase_destination })
+    let blend = canvas_coverage_blend(paint);
+    let filter = if blend == PathCoverageBlend::Clear {
+        ColorFilter::identity()
+    } else {
+        canvas_shader_filter(paint)
+            .or_else(|| (blend != PathCoverageBlend::SourceOver).then(ColorFilter::identity))?
+    };
+    Some(CanvasPathEffect {
+        filter: Arc::new(filter),
+        blend,
+    })
 }
 
 fn canvas_needs_path_effect(paint: &Paint) -> bool {
-    paint.blend_mode_value() == BlendMode::DstOut || canvas_shader_filter(paint).is_some()
+    canvas_coverage_blend(paint) != PathCoverageBlend::SourceOver
+        || canvas_shader_filter(paint).is_some()
 }
 
 fn canvas_brush_in_rect(mut brush: Brush, origin: Offset) -> Brush {
@@ -1057,9 +1087,13 @@ impl Canvas {
     }
     /// Lowers a [`Paint`] to the existing renderer-neutral path command.
     ///
-    /// Color filtering happens before geometric coverage. Destination-out
-    /// blends use the covered alpha to erase only the path's pixels.
+    /// Color filtering happens before geometric coverage. Canvas
+    /// destination-in, destination-out, and clear affect only covered pixels.
     pub fn draw_path(&mut self, path: Arc<Path>, paint: &Paint, fill_rule: FillRule) {
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
         if let Some(effect) = canvas_path_effect(paint) {
             self.list.push(PaintCommand::FilteredPath {
                 path,
@@ -1067,7 +1101,7 @@ impl Canvas {
                 filter: effect.filter,
                 fill_rule,
                 stroke: (paint.style_value() == PaintStyle::Stroke).then(|| paint.stroke_value()),
-                erase_destination: effect.erase_destination,
+                blend: effect.blend,
             });
             return;
         }
@@ -1085,6 +1119,10 @@ impl Canvas {
     /// Draws one segment. A line always uses the paint's stroke settings,
     /// regardless of its shape style.
     pub fn draw_line(&mut self, start: Offset, end: Offset, paint: &Paint) {
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
         let filter = canvas_path_effect(paint);
         self.draw_segment(
             start,
@@ -1098,6 +1136,10 @@ impl Canvas {
     /// Draws point marks or independent segments. In point mode, both
     /// butt and square caps make square marks, as do zero-width strokes.
     pub fn draw_points(&mut self, mode: PointMode, points: &[Offset], paint: &Paint) {
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
         let brush = canvas_paint_brush(paint);
         let filter = canvas_path_effect(paint);
         let mut stroke = paint.stroke_value();
@@ -1163,7 +1205,7 @@ impl Canvas {
                 filter: Arc::clone(&effect.filter),
                 fill_rule: FillRule::NonZero,
                 stroke: Some(stroke),
-                erase_destination: effect.erase_destination,
+                blend: effect.blend,
             });
         } else {
             self.stroke_path(path, brush.clone(), stroke);
@@ -1173,6 +1215,10 @@ impl Canvas {
     /// Draws a filled or center-stroked rectangle. As with an oval,
     /// reversed sides are sorted and a collapsed axis can still stroke.
     pub fn draw_rect(&mut self, rect: Rect, paint: &Paint) {
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
         let Some(rect) = sorted_canvas_rect(rect) else {
             return;
         };
@@ -1219,6 +1265,10 @@ impl Canvas {
 
     /// Draws a rounded rectangle using the paint's fill or stroke style.
     pub fn draw_rrect(&mut self, rounded: RRect, paint: &Paint) {
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
         if rounded.radii.is_zero() {
             self.draw_rect(rounded.rect, paint);
         } else if paint.style_value() == PaintStyle::Fill && !canvas_needs_path_effect(paint) {
@@ -1268,6 +1318,10 @@ impl Canvas {
     /// Draws a complete oval. Reversed input sides are sorted before
     /// painting. A single collapsed axis can still produce a stroke.
     pub fn draw_oval(&mut self, oval: Rect, paint: &Paint) {
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
         let Some(oval) = sorted_canvas_rect(oval) else {
             return;
         };
@@ -1304,6 +1358,10 @@ impl Canvas {
         use_center: bool,
         paint: &Paint,
     ) {
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
         if oval.size.width <= 0. || oval.size.height <= 0. {
             return;
         }

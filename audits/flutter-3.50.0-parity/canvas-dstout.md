@@ -18,3 +18,19 @@ coverage before a fixed-function destination-out blend. It does not
 sample an offscreen rectangle or erase its corners. Backdrop caching
 keys include whether the path erases prior paint. Other destination
 blend modes are not established by this slice.
+
+## Additional coverage-local destination modes
+
+The same comparisons now cover `DstIn`, `Clear`, and `Dst`.
+Destination-in retains the source alpha only on covered pixels: a
+96-alpha source leaves alpha 96 inside the shape, about 176 on its
+half-covered diagonal, and 255 outside. Filtering the source alpha
+to zero erases the covered region; forcing it to one leaves the
+backdrop. Clear ignores the source entirely and erases by coverage;
+Dst leaves the frame undrawn. Both rectangle and triangular paths
+preserve the separately painted background outside the draw.
+
+Pinned Flutter and six focused Vulkan/wgpu tests passed. These modes
+reuse the destination-out pipeline by selecting the appropriate
+mask before applying coverage, without sampling the framebuffer.
+Other source/color-combining blend modes still need separate lowering.

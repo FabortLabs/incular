@@ -162,7 +162,7 @@ impl WgpuRenderer {
     }
 
     fn filtered_path_pipeline_for(&self, filter: &SourcePaintFilter) -> &DeferredPipeline {
-        if filter.erase_destination {
+        if filter.coverage_blend != incular_painting::PathCoverageBlend::SourceOver {
             &self.erase_path_pipeline
         } else {
             &self.filtered_path_pipeline

@@ -61,7 +61,7 @@ pub(crate) enum BlendSource {
 pub(crate) struct SourcePaintFilter {
     pub(crate) params: GpuColorMatrixParams,
     pub(crate) binding: wgpu::BindGroup,
-    pub(crate) erase_destination: bool,
+    pub(crate) coverage_blend: incular_painting::PathCoverageBlend,
 }
 #[derive(Clone, Debug)]
 pub(crate) enum DrawBatch {
@@ -837,7 +837,7 @@ pub(crate) fn append_image(
             let Some(binding) = make_binding(params) else {
                 return;
             };
-            Some(std::sync::Arc::new(SourcePaintFilter { params, binding, erase_destination: false }))
+            Some(std::sync::Arc::new(SourcePaintFilter { params, binding, coverage_blend: incular_painting::PathCoverageBlend::SourceOver }))
         } else {
             None
         };

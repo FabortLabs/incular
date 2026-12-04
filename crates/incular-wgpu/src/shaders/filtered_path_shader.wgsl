@@ -1,5 +1,15 @@
 @group(0) @binding(2) var<uniform> path_filter_params: ColorFilterParams;
 
 fn filter_path_source(color: vec4<f32>) -> vec4<f32> {
-    return filter_color(vec4<f32>(color.rgb * color.a, color.a), path_filter_params);
+    // Stage.w selects the alpha sent to the destination-out blend. It is
+    // independent of the source filter's mode. The caller multiplies the
+    // selected alpha by pixel coverage, so untouched destination survives.
+    if (path_filter_params.stage.w == 2u) {
+        return vec4<f32>(0., 0., 0., 1.);
+    }
+    let filtered = filter_color(vec4<f32>(color.rgb * color.a, color.a), path_filter_params);
+    if (path_filter_params.stage.w == 1u) {
+        return vec4<f32>(filtered.rgb, 1. - filtered.a);
+    }
+    return filtered;
 }
