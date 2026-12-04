@@ -129,3 +129,19 @@ disagreement inside the shaded overlap still exists. The standalone
 opaque control also shows one-level color differences after compositing;
 it does not certify full straight-RGBA equality. No original-registry
 count changes.
+
+## Horizontal phase of translated convex edges
+
+The pinned probe translates an integer-spaced triangle through 23
+horizontal phases at each of four vertical phases. The recovered mask
+uses 1/16 physical pixel steps in X and 1/4-pixel steps in Y, followed
+by the same area calculation on either diagonal edge. At x=0.03125,
+for example, the two edge pixels already have alpha 112 and 143 rather
+than the unshifted 128 and 128.
+
+The native analytic path now preserves that finer horizontal grid on
+translated device-lattice polygons. All four pinned variants and the
+828 corresponding wgpu alpha samples match. Quantizing independent X
+endpoints of general affine polygons was tested but not adopted: it
+added 49 mismatches to the full logo and did not improve its
+transparency count. Other affine polygons keep their existing X path.

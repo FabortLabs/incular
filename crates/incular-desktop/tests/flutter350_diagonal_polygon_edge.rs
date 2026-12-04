@@ -194,3 +194,71 @@ fn concave_and_high_overdraw_paths_keep_the_ordinary_mesh() {
     assert_eq!(counters.path_fill_tessellations, 2);
     assert_eq!(counters.path_pipeline_creations, 1);
 }
+
+#[test]
+fn diagonal_edge_keeps_the_finer_horizontal_scanline_step() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(_) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => return,
+        Err(error) => panic!("Required WGPU renderer unavailable: {error}"),
+    };
+    let phases_x = [
+        0., 0.0078125, 0.015625, 0.0234375, 0.03125, 0.046875, 0.0625, 0.09375, 0.125, 0.1875,
+        0.25, 0.375, 0.5, 0.625, 0.75, 0.8125, 0.875, 0.9, 0.90625, 0.921875, 0.9375, 0.96875,
+        0.984375,
+    ];
+    let phases_y = [0., 0.125, 0.375, 0.9];
+    let mut canvas = Canvas::default();
+    for (column, phase_y) in phases_y.into_iter().enumerate() {
+        for (i, phase_x) in phases_x.into_iter().enumerate() {
+            let y = 14. * i as f32 + phase_y as f32;
+            let x = 24. * column as f32 + phase_x as f32;
+            let mut polygon = PathBuilder::default();
+            polygon
+                .move_to(Offset::new(x + 4., y + 10.))
+                .line_to(Offset::new(x + 12., y + 2.))
+                .line_to(Offset::new(x + 20., y + 10.))
+                .close();
+            canvas.fill_path(
+                std::sync::Arc::new(polygon.build()),
+                Color::WHITE,
+                FillRule::NonZero,
+            );
+        }
+    }
+    let width = 24 * phases_y.len();
+    let bounds = Rect::from_origin_size(
+        Offset::ZERO,
+        Size::new(width as f32, 14. * phases_x.len() as f32),
+    );
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let picture = tree.create_picture(canvas.finish(), bounds);
+    tree.set_root(root);
+    tree.set_children(root, vec![picture]);
+    let scene = tree
+        .record_offset_layer_for_image(root, bounds, 1.)
+        .unwrap();
+    let image = renderer.capture_layer_image(&scene).unwrap();
+    // The pinned Canvas probe verifies this area model independently for
+    // all 92 subpixel translations of the same integer-spaced triangle.
+    let xs = [6, 7, 8, 9, 14, 15, 16, 17, 18];
+    for (column, phase_y) in phases_y.into_iter().enumerate() {
+        let dy = (4_f64 * phase_y).round() / 4.;
+        for (i, phase_x) in phases_x.into_iter().enumerate() {
+            let dx = (16_f64 * phase_x).round() / 16.;
+            let pinned = xs.map(|x| {
+                let x = x as f64;
+                let t = (x - 7. - dx).min(16. + dx - x) - dy;
+                let area = if t < 0. {
+                    0.5 * (1. + t.max(-1.)).powi(2)
+                } else {
+                    1. - 0.5 * (1. - t.min(1.)).powi(2)
+                };
+                (area * 255.).round() as u8
+            });
+            let actual = xs.map(|x| image.rgba8[((14 * i + 6) * width + 24 * column + x) * 4 + 3]);
+            assert_eq!(actual, pinned, "subpixel phase ({phase_x}, {phase_y})");
+        }
+    }
+}
