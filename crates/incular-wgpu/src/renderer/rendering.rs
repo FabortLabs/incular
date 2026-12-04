@@ -311,12 +311,24 @@ impl WgpuRenderer {
         let clip_bindings = if self.soft_clips.is_empty() {
             self.no_soft_clip.clone()
         } else {
-            SoftClipBindings::create(
+            let table = self.soft_clip_table.get_or_insert_with(|| {
+                self.counters.soft_clip_table_allocations += 1;
+                SoftClipTable::new(
+                    &self.device,
+                    &self.soft_clip_layout,
+                    SoftClipTable::capacity_for(self.soft_clips.len()),
+                )
+            });
+            if table.update(
                 &self.device,
                 &self.queue,
                 &self.soft_clip_layout,
                 &self.soft_clips,
-            )
+                &mut self.counters.texture_upload_bytes,
+            ) {
+                self.counters.soft_clip_table_allocations += 1;
+            }
+            table.bindings.clone()
         };
         let mut pending = batches.iter().peekable();
         while let Some(batch) = pending.next() {

@@ -339,6 +339,13 @@ a version and date when publishing.
   shrinks back to 64 MB once the scene is calm or the window idles
   (`GpuCounters::offscreen_budget_growths`).
 
+- The antialiased clip table persists across passes and frames. Each
+  pass writes only the clip nodes that changed, instead of creating a
+  texture, an index buffer and a bind group, and the table is reallocated
+  only when a frame needs more clips than ever before
+  (`GpuCounters::soft_clip_table_allocations`). A frame of 384 clipped cells
+  in eight opacity groups renders 12% faster (`benches/clipped_frames.rs`).
+
 - **Breaking (`incular-rendering`):** flattened scenes share retained
   pictures instead of copying their commands. `LayerTree::flatten` emits
   `PaintCommand::Picture { picture: PictureRef }` between the picture's

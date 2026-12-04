@@ -89,6 +89,9 @@ pub struct WgpuRenderer {
     pub(super) soft_clip_layout: wgpu::BindGroupLayout,
     #[cfg(not(incular_d3d11))]
     pub(super) no_soft_clip: SoftClipBindings,
+    /// Created on the first pass that pushes a clip.
+    #[cfg(not(incular_d3d11))]
+    pub(super) soft_clip_table: Option<SoftClipTable>,
     pub(super) composite_sampler: wgpu::Sampler,
     pub(super) blur_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) blur_sampler: wgpu::Sampler,
@@ -444,6 +447,8 @@ impl WgpuRenderer {
             soft_clip_layout: pipelines.soft_clip_layout.clone(),
             #[cfg(not(incular_d3d11))]
             no_soft_clip: pipelines.no_soft_clip.clone(),
+            #[cfg(not(incular_d3d11))]
+            soft_clip_table: None,
             composite_sampler: pipelines.composite_sampler.clone(),
             blur_bind_group_layout: pipelines.blur_bind_group_layout.clone(),
             blur_sampler: pipelines.blur_sampler.clone(),

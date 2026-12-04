@@ -242,6 +242,10 @@ pub struct GpuCounters {
     /// Instance streams not uploaded because the buffer already held
     /// exactly the packed bytes.
     pub instance_uploads_reused: u64,
+    /// Times the analytic clip table texture was created or grown. Steady
+    /// frames update it in place, so this stops climbing once the largest
+    /// clip stack has been seen.
+    pub soft_clip_table_allocations: u64,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderStats {

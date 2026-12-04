@@ -104,8 +104,8 @@ const SOFT_CLIPS_PER_ROW: usize = 256;
 #[cfg(not(incular_d3d11))]
 const SOFT_CLIP_TEXELS: usize = size_of::<GpuSoftClip>() / 16;
 
-/// The frame's clip table and per-draw index uniforms. The table is a
-/// `Rgba32Uint` texture rather than a storage buffer because WebGL2 has no
+/// Per-draw bindings for the clip table and its index uniforms. The table is
+/// a `Rgba32Uint` texture rather than a storage buffer because WebGL2 has no
 /// fragment storage buffers; `textureLoad` returns the exact bits.
 #[cfg(not(incular_d3d11))]
 #[derive(Clone)]
@@ -114,44 +114,131 @@ pub(crate) struct SoftClipBindings {
     pub(crate) stride: u32,
 }
 
+/// The renderer's persistent clip table. Every pass is submitted right
+/// after it is encoded, so queue writes land in order and the table can be
+/// updated in place: only nodes that differ from what the texture already
+/// holds are written, and the texture and bind group are reallocated only
+/// when a frame needs more nodes than ever before.
 #[cfg(not(incular_d3d11))]
-impl SoftClipBindings {
-    pub(crate) fn create(
+pub(crate) struct SoftClipTable {
+    pub(crate) bindings: SoftClipBindings,
+    texture: wgpu::Texture,
+    /// Nodes the texture holds, including the empty stack at index zero.
+    capacity: usize,
+    /// Nodes `1..` as last written to the texture.
+    uploaded: Vec<GpuSoftClip>,
+}
+
+#[cfg(not(incular_d3d11))]
+impl SoftClipTable {
+    /// An all-zero table. Node zero, the empty stack, is all zeros, so a new
+    /// texture needs no upload until a clip is pushed.
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        capacity: usize,
+    ) -> Self {
+        let row = capacity.min(SOFT_CLIPS_PER_ROW);
+        let rows = capacity.div_ceil(SOFT_CLIPS_PER_ROW);
+        let capacity = row * rows;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("incular rounded clip stack"),
+            size: wgpu::Extent3d {
+                width: (row * SOFT_CLIP_TEXELS) as u32,
+                height: rows as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let bindings = SoftClipBindings::create(device, layout, &texture, capacity);
+        Self {
+            bindings,
+            texture,
+            capacity,
+            uploaded: Vec::new(),
+        }
+    }
+
+    /// Room for `nodes` plus the empty stack, rounded up so a stack that
+    /// grows by a few clips per frame does not reallocate every frame.
+    pub(crate) fn capacity_for(nodes: usize) -> usize {
+        (nodes + 1).next_power_of_two().max(SOFT_CLIPS_PER_ROW)
+    }
+
+    /// Makes the texture hold `nodes` at indices `1..`, writing only the
+    /// nodes that changed. Returns whether the table had to be reallocated.
+    pub(crate) fn update(
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
         nodes: &[GpuSoftClip],
-    ) -> Self {
-        let stride = device.limits().min_uniform_buffer_offset_alignment.max(16);
-        let count = nodes.len() + 1;
-        let row = count.min(SOFT_CLIPS_PER_ROW);
-        let rows = count.div_ceil(SOFT_CLIPS_PER_ROW);
-        // Index zero is the empty stack; the last row is padded so the
-        // upload covers whole texture rows.
-        let mut storage = Vec::with_capacity(row * rows);
-        storage.push(GpuSoftClip::zeroed());
-        storage.extend_from_slice(nodes);
-        storage.resize(row * rows, GpuSoftClip::zeroed());
-        let masks = device.create_texture_with_data(
-            queue,
-            &wgpu::TextureDescriptor {
-                label: Some("incular rounded clip stack"),
-                size: wgpu::Extent3d {
-                    width: (row * SOFT_CLIP_TEXELS) as u32,
-                    height: rows as u32,
+        uploaded_bytes: &mut u64,
+    ) -> bool {
+        let grown = nodes.len() + 1 > self.capacity;
+        if grown {
+            *self = Self::new(device, layout, Self::capacity_for(nodes.len()));
+        }
+        let unchanged = self
+            .uploaded
+            .iter()
+            .zip(nodes)
+            .take_while(|(held, node)| bytemuck::bytes_of(*held) == bytemuck::bytes_of(*node))
+            .count();
+        let mut first = unchanged;
+        while first < nodes.len() {
+            // Node `n` lives at table index `n + 1`; write one row segment.
+            let index = first + 1;
+            let row_end = (index / SOFT_CLIPS_PER_ROW + 1) * SOFT_CLIPS_PER_ROW;
+            let last = nodes.len().min(row_end - 1);
+            let bytes = bytemuck::cast_slice(&nodes[first..last]);
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: (index % SOFT_CLIPS_PER_ROW * SOFT_CLIP_TEXELS) as u32,
+                        y: (index / SOFT_CLIPS_PER_ROW) as u32,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes.len() as u32),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d {
+                    width: ((last - first) * SOFT_CLIP_TEXELS) as u32,
+                    height: 1,
                     depth_or_array_layers: 1,
                 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba32Uint,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            },
-            wgpu::util::TextureDataOrder::LayerMajor,
-            bytemuck::cast_slice(&storage),
-        );
-        let masks = masks.create_view(&wgpu::TextureViewDescriptor::default());
+            );
+            *uploaded_bytes += bytes.len() as u64;
+            first = last;
+        }
+        self.uploaded.truncate(unchanged);
+        self.uploaded.extend_from_slice(&nodes[unchanged..]);
+        grown
+    }
+}
+
+#[cfg(not(incular_d3d11))]
+impl SoftClipBindings {
+    fn create(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        texture: &wgpu::Texture,
+        count: usize,
+    ) -> Self {
+        let stride = device.limits().min_uniform_buffer_offset_alignment.max(16);
+        let masks = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut indices = vec![0; count * stride as usize];
         for (index, block) in indices.chunks_exact_mut(stride as usize).enumerate() {
             block[..4].copy_from_slice(&(index as u32).to_le_bytes());
@@ -1086,7 +1173,7 @@ pub(crate) async fn create_shared_pipeline_resources(
             soft_clip: soft_clip_layout,
     } = owned_bind_group_layouts.clone();
     #[cfg(not(incular_d3d11))]
-    let no_soft_clip = SoftClipBindings::create(device, queue, &soft_clip_layout, &[]);
+    let no_soft_clip = SoftClipTable::new(device, &soft_clip_layout, 1).bindings;
     let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("incular glyph atlas sampler"),
         address_mode_u: wgpu::AddressMode::ClampToEdge,
