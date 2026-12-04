@@ -23,3 +23,22 @@ Evidence:
 - `scroll_viewport_lists::nested_drag_drops_an_outer_route_that_changes_axis`
 
 This authored comparison does not change the upstream registration count.
+
+## Pending alternate axis
+
+Two more pinned variants start a touch over the vertical child before
+it moves, while its parent is still horizontal. They reorient the
+parent to vertical, either leaving it there or switching back to
+horizontal before the first motion. In both variants an old horizontal
+move is ignored. After restoring the horizontal axis, a fresh touch
+can move the parent 25 px.
+
+Before the fix, Incular's pending recognizer could still adopt the old
+horizontal parent route and move the newly vertical position from
+0 to 25 on a horizontal motion. Reorienting an ancestor now drops that
+route before acceptance. A stale recognizer that later accepts the old
+axis is canceled, even when a subsequent rebuild has restored the
+original configuration. The ordinary inner route is left in place.
+
+The mounted native test is
+`scroll_viewport_lists::pending_nested_cross_drag_cannot_drive_a_reoriented_ancestor`.

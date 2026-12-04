@@ -1,6 +1,41 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+Future<void> mountNested(
+  WidgetTester tester,
+  ScrollController outer,
+  ScrollController inner,
+  Axis axis,
+) => tester.pumpWidget(
+  Directionality(
+    textDirection: TextDirection.ltr,
+    child: Align(
+      alignment: Alignment.topLeft,
+      child: SizedBox.square(
+        dimension: 200,
+        child: SingleChildScrollView(
+          controller: outer,
+          scrollDirection: axis,
+          physics: const ClampingScrollPhysics(),
+          child: Stack(
+            children: [
+              const SizedBox.square(dimension: 350),
+              SizedBox.square(
+                dimension: 150,
+                child: SingleChildScrollView(
+                  controller: inner,
+                  physics: const ClampingScrollPhysics(),
+                  child: const SizedBox(width: 150, height: 300),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
 void main() {
   testWidgets(
     'A live vertical child drag does not cross into a reoriented parent',
@@ -9,35 +44,7 @@ void main() {
       final inner = ScrollController(initialScrollOffset: 140);
       addTearDown(outer.dispose);
       addTearDown(inner.dispose);
-      Future<void> mount(Axis axis) => tester.pumpWidget(
-        Directionality(
-          textDirection: TextDirection.ltr,
-          child: Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox.square(
-              dimension: 200,
-              child: SingleChildScrollView(
-                controller: outer,
-                scrollDirection: axis,
-                physics: const ClampingScrollPhysics(),
-                child: Stack(
-                  children: [
-                    const SizedBox.square(dimension: 350),
-                    SizedBox.square(
-                      dimension: 150,
-                      child: SingleChildScrollView(
-                        controller: inner,
-                        physics: const ClampingScrollPhysics(),
-                        child: const SizedBox(width: 150, height: 300),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
+      Future<void> mount(Axis axis) => mountNested(tester, outer, inner, axis);
 
       await mount(Axis.vertical);
       final gesture = await tester.startGesture(const Offset(90, 70));
@@ -77,4 +84,45 @@ void main() {
       await fresh.cancel();
     },
   );
+
+  for (final restoreOldAxis in [false, true]) {
+    testWidgets(
+      'Pending horizontal parent drag cannot cross an axis change (restore: $restoreOldAxis)',
+      (tester) async {
+        final outer = ScrollController();
+        final inner = ScrollController();
+        addTearDown(outer.dispose);
+        addTearDown(inner.dispose);
+        Future<void> mount(Axis axis) =>
+            mountNested(tester, outer, inner, axis);
+
+        await mount(Axis.horizontal);
+        final old = await tester.startGesture(const Offset(90, 70));
+        await mount(Axis.vertical);
+        if (restoreOldAxis) {
+          await mount(Axis.horizontal);
+        }
+        final offset = outer.offset;
+        await old.moveBy(const Offset(-25, 0));
+        await tester.pump(const Duration(milliseconds: 20));
+        await old.moveBy(const Offset(-25, 0));
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(outer.offset, offset);
+        expect(inner.offset, 0);
+        await old.up();
+        await tester.pump();
+        expect(outer.position.isScrollingNotifier.value, isFalse);
+
+        if (restoreOldAxis) {
+          final fresh = await tester.startGesture(const Offset(90, 70));
+          await fresh.moveBy(const Offset(-25, 0));
+          await tester.pump(const Duration(milliseconds: 20));
+          await fresh.moveBy(const Offset(-25, 0));
+          await tester.pump(const Duration(milliseconds: 20));
+          expect(outer.offset, offset + 25);
+          await fresh.cancel();
+        }
+      },
+    );
+  }
 }

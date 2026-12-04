@@ -3140,29 +3140,30 @@ fn nested_drag_partial_then_boundary_spills_outward() {
     );
 }
 
+fn square_nested_viewports(outer: ScrollController, inner: ScrollController, axis: Axis) -> Widget {
+    use incular_widgets::Stack;
+    let inner_view: Widget =
+        SingleChildScrollView::new(Widget::box_(Size::new(150., 300.), Color::WHITE))
+            .controller(inner)
+            .into();
+    let fixed: Widget = SizedBox::from_dimensions(Some(150.), Some(150.), Some(inner_view)).into();
+    SingleChildScrollView::new(Stack::new([
+        Widget::box_(Size::new(350., 350.), Color::WHITE),
+        fixed,
+    ]))
+    .scroll_direction(axis)
+    .controller(outer)
+    .into()
+}
+
 #[test]
 fn nested_drag_drops_an_outer_route_that_changes_axis() {
     use incular_core::PointerPhase::{Down, Move, Up};
     use incular_scroll::ScrollNotificationType::{End, Metrics, Start, Update};
-    use incular_widgets::Stack;
 
     let outer = ScrollController::new();
     let inner = ScrollController::new();
-    let view = |axis| -> Widget {
-        let inner_view: Widget =
-            SingleChildScrollView::new(Widget::box_(Size::new(150., 300.), Color::WHITE))
-                .controller(inner.clone())
-                .into();
-        let fixed: Widget =
-            SizedBox::from_dimensions(Some(150.), Some(150.), Some(inner_view)).into();
-        SingleChildScrollView::new(Stack::new([
-            Widget::box_(Size::new(350., 350.), Color::WHITE),
-            fixed,
-        ]))
-        .scroll_direction(axis)
-        .controller(outer.clone())
-        .into()
-    };
+    let view = |axis| square_nested_viewports(outer.clone(), inner.clone(), axis);
     let mut tree = WidgetTree::new();
     let root = mount_tight(&mut tree, view(Axis::Vertical), 200., 200.);
     assert!(inner.jump_to(140.));
@@ -3229,6 +3230,55 @@ fn nested_drag_drops_an_outer_route_that_changes_axis() {
         horizontal_offset + 25.,
         "a fresh horizontal drag still works"
     );
+}
+
+#[test]
+fn pending_nested_cross_drag_cannot_drive_a_reoriented_ancestor() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+
+    for restore_old_axis in [false, true] {
+        let outer = ScrollController::new();
+        let inner = ScrollController::new();
+        let view = |axis| square_nested_viewports(outer.clone(), inner.clone(), axis);
+        let mut tree = WidgetTree::new();
+        let root = mount_tight(&mut tree, view(Axis::Horizontal), 200., 200.);
+
+        touch(&mut tree, 1, Offset::new(90., 70.), Down, 0);
+        tree.update(root, view(Axis::Vertical))
+            .expect("reorient outer");
+        let constraints = Constraints::tight(Size::new(200., 200.));
+        tree.layout(constraints).expect("layout");
+        if restore_old_axis {
+            tree.update(root, view(Axis::Horizontal))
+                .expect("restore axis");
+            tree.layout(constraints).expect("layout");
+        }
+        assert!(outer.max_offset() > 50.);
+        let offset = outer.offset();
+
+        touch(&mut tree, 1, Offset::new(65., 70.), Move, 10);
+        touch(&mut tree, 1, Offset::new(40., 70.), Move, 20);
+        assert_eq!(
+            outer.offset(),
+            offset,
+            "the press-time horizontal route was retired"
+        );
+        assert_eq!(inner.offset(), 0.);
+        touch(&mut tree, 1, Offset::new(40., 70.), Up, 2_000);
+        assert!(outer.current_activity_id().is_none());
+
+        if restore_old_axis {
+            touch(&mut tree, 2, Offset::new(90., 70.), Down, 3_000);
+            touch(&mut tree, 2, Offset::new(65., 70.), Move, 3_010);
+            touch(&mut tree, 2, Offset::new(40., 70.), Move, 3_020);
+            touch(&mut tree, 2, Offset::new(40., 70.), Up, 5_000);
+            assert_eq!(
+                outer.offset(),
+                offset + 25.,
+                "the current route accepts a fresh contact"
+            );
+        }
+    }
 }
 
 #[test]

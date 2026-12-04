@@ -4323,7 +4323,14 @@ impl WidgetTree {
                         // Removing an ancestor route must not end the
                         // same-axis child drag that supplied its remainder.
                         retire_links(&mut bracket.outer);
-                        if let Some(cross) = &mut bracket.cross {
+                        if bracket.cross.as_ref().is_some_and(|cross| {
+                            cross.attachment == attachment
+                        }) {
+                            // The pending alternate recognizer was installed
+                            // for the ancestor's old axis. It cannot be adopted
+                            // even if a later rebuild restores that axis.
+                            bracket.cross = None;
+                        } else if let Some(cross) = &mut bracket.cross {
                             retire_links(&mut cross.outer);
                         }
                     }

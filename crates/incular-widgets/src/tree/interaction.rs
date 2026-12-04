@@ -925,19 +925,25 @@ impl WidgetTree {
     /// A scroll member whose drag starts along its bracket's cross axis
     /// drives that viewport from now on: the bracket and the member's
     /// element switch to it, so liveness, remainder routing and the
-    /// release fling all follow the viewport that actually moves.
-    fn adopt_cross_scroll(&mut self, key: GestureArenaKey, member: GestureArenaMember, axis: Axis) {
+    /// release fling all follow the viewport that actually moves. Returns
+    /// false if the recognizer accepted along a retired axis.
+    fn adopt_cross_scroll(
+        &mut self,
+        key: GestureArenaKey,
+        member: GestureArenaMember,
+        axis: Axis,
+    ) -> bool {
         let Some(bracket) = self.input.scroll_brackets.get_mut(&key) else {
-            return;
+            return true;
         };
-        if bracket.member != member
-            || bracket.axis == axis
-            || bracket
-                .cross
-                .as_ref()
-                .is_none_or(|cross| cross.axis != axis)
-        {
-            return;
+        if bracket.member != member || bracket.axis == axis {
+            return true;
+        }
+        if bracket.cross.as_ref().is_none_or(|cross| cross.axis != axis) {
+            // A press-time cross axis may still accept in the recognizer
+            // after the old ancestor route has been retired. Never
+            // dispatch its callbacks against either attachment.
+            return false;
         }
         let cross = *bracket.cross.take().expect("checked above");
         bracket.controller = cross.controller;
@@ -955,6 +961,7 @@ impl WidgetTree {
         }) {
             candidate.element = cross.element;
         }
+        true
     }
 
     /// Closes and forgets the scroll bracket for a dying stream. Only a
@@ -3681,14 +3688,16 @@ impl WidgetTree {
         member: GestureArenaMember,
         action: GestureAction,
     ) {
-        match action {
-            GestureAction::HorizontalDragStart(_) => {
-                self.adopt_cross_scroll(key, member, Axis::Horizontal)
-            }
-            GestureAction::VerticalDragStart(_) => {
-                self.adopt_cross_scroll(key, member, Axis::Vertical)
-            }
-            _ => {}
+        let drag_axis = match action {
+            GestureAction::HorizontalDragStart(_) => Some(Axis::Horizontal),
+            GestureAction::VerticalDragStart(_) => Some(Axis::Vertical),
+            _ => None,
+        };
+        if let Some(axis) = drag_axis
+            && !self.adopt_cross_scroll(key, member, axis)
+        {
+            self.cancel_gesture_stream(key, true);
+            return;
         }
         // A captured recognizer must not drive a replaced viewport's controller,
         // even if that controller has since acquired another live attachment.
