@@ -730,3 +730,25 @@ Regenerate the reference and native captures by setting
 `diagonal_butt_stroke_and_geometric_outline_readback` in the native
 `projective_group_readback` target. This is authored evidence and
 adds no paired original.
+
+### A compound stroke cannot use the same outline shortcut
+
+On pinned Flutter, the compound path was drawn as the original stroke
+and as two mathematically equivalent filled descriptions. The first
+uses a Boolean union; the second keeps the full intersecting segments
+with nonzero winding, including the reversed inner rectangle. Both
+retain the tested opaque crossing and leave the exterior transparent.
+
+| Filled description | Flat differing pixels | Projected differing pixels |
+| --- | ---: | ---: |
+| Boolean union | 227 | 152 |
+| Untrimmed nonzero contours | 0 | 22 |
+
+At projected (38, 28), Flutter's stroke is transparent while its
+untrimmed fill has alpha 9. The flat Boolean union adds a pixel with
+alpha 5 at (17, 11) that the stroke leaves transparent. This rules out
+blindly expanding and unioning compound paths before applying the
+single-quad shortcut. The native fallback stays unchanged. Pinned
+`compound_stroke_union_test.dart` asserts the observed differences;
+set `INCULAR_COMPOUND_UNION_DIR` to save the six raw captures. No
+original coverage credit is added.
