@@ -9,10 +9,10 @@ use incular_core::{Color, Offset, PointerPhase, Size, Transform};
 use incular_gestures::PointerEvent;
 use incular_rendering::{Brush, PaintCommand};
 use incular_widgets::{
+    internal::{ElementId, RenderKind, WidgetTree},
     CustomScrollView, Directionality, GlowingOverscrollIndicator, NotificationListener,
     OverscrollIndicatorNotification, ScrollBehavior, ScrollConfiguration, ScrollController,
     ScrollPhysics, SizedBox, Sliver, SliverToBoxAdapter, StretchingOverscrollIndicator, Widget,
-    internal::{ElementId, RenderKind, WidgetTree},
 };
 
 const SIZE: Size = Size {
@@ -1236,5 +1236,75 @@ fn near_zero_velocity_at_the_edge_under_high_friction_leaves_no_stretch() {
     assert!(
         (0. ..25.).contains(terminal),
         "unexpected edge velocity: {terminal}"
+    );
+}
+
+#[test]
+#[ignore = "known Flutter 3.50 gap: mounted two-axis grids do not install edge indicators"]
+fn two_axis_grid_paints_the_requested_edge_only() {
+    use incular_config::Axis;
+    use incular_widgets::{Center, TwoDimensionalChildDelegate, TwoDimensionalScrollView};
+
+    let mut observed = Vec::new();
+    for (axis, delta) in [
+        (Axis::Horizontal, Offset::new(5., 0.)),
+        (Axis::Vertical, Offset::new(0., 5.)),
+    ] {
+        for enabled in [false, true] {
+            let horizontal = ScrollController::new();
+            let vertical = ScrollController::new();
+            let grid = TwoDimensionalScrollView::with_controllers(
+                TwoDimensionalChildDelegate::new(8, 8, |_| {
+                    Some(Widget::box_(Size::new(100., 100.), Color::TRANSPARENT))
+                }),
+                horizontal.clone(),
+                vertical.clone(),
+                100.,
+                100.,
+            );
+            let pulls = Rc::new(RefCell::new(Vec::new()));
+            let confirmations = Rc::new(RefCell::new(Vec::new()));
+            let root = NotificationListener::new(Center::new(
+                SizedBox::new().width(320.).height(260.).child(grid),
+            ))
+            .on_notification({
+                let pulls = pulls.clone();
+                move |event| {
+                    if event.kind == incular_scroll::ScrollNotificationType::Overscroll
+                        && event.drag_position.is_some()
+                    {
+                        pulls.borrow_mut().push(event.metrics.axis);
+                    }
+                    false
+                }
+            })
+            .on::<OverscrollIndicatorNotification>({
+                let confirmations = confirmations.clone();
+                move |event| {
+                    confirmations.borrow_mut().push(event.leading);
+                    false
+                }
+            });
+            let mut scene = Scene::new(habitat(root, enabled));
+            assert!(scene.glows().is_empty());
+            scene.slow_drag(Offset::new(400., 300.), delta);
+            let glows = scene.glows();
+            assert_eq!((horizontal.offset(), vertical.offset()), (0., 0.));
+            assert!(
+                !pulls.borrow().is_empty(),
+                "no contact overscroll on {axis:?}"
+            );
+            assert!(pulls.borrow().iter().all(|actual| *actual == axis));
+            observed.push((axis, enabled, confirmations.borrow().clone(), glows.len()));
+        }
+    }
+    assert_eq!(
+        observed,
+        [
+            (Axis::Horizontal, false, vec![], 0),
+            (Axis::Horizontal, true, vec![true], 1),
+            (Axis::Vertical, false, vec![], 0),
+            (Axis::Vertical, true, vec![true], 1),
+        ]
     );
 }

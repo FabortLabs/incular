@@ -70,3 +70,26 @@ The pinned Flutter probe and 32 focused Rust grid, contact, reveal and
 ordinary scroll/sliver accessibility tests passed. Docs lint and type
 checks could not start because Biome and TypeScript are not installed
 in the cloud checkout.
+
+## Neutral two-axis edge decorations
+
+All six unchanged variants of :1047 passed again. The authored
+`two_dimensional_edge_decorations_test.dart` mounts an Android-policy
+grid in a smaller, centered viewport, distinct from the outer screen.
+The neutral Flutter behavior builds a vertical and a horizontal glow
+and passes the corresponding anti-aliased decoration clip to each.
+A real contact pull at either leading edge emits one confirmation and
+overscroll notifications only on the pulled axis. Neither offset moves.
+
+The native viewport already produces the correct contact overscroll
+with stationary offsets. It currently installs no edge indicator, so
+enabling neutral Android decoration still produces no confirmation or
+glow. The native fixture also exercises the disabled control. Run its known
+failure explicitly while implementing the retained indicators; the full
+original still stays partial, and the authored probe adds no registration:
+
+```sh
+cargo test --locked --offline -j1 -p incular-widgets \
+  --test flutter350_overscroll_edge_routing -- \
+  two_axis_grid_paints_the_requested_edge_only --ignored --exact --test-threads=1
+```
