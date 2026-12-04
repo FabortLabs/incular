@@ -8182,7 +8182,7 @@ packages/flutter/test/widgets/editable_text_scribe_test.dart	112	when Scribe is 
 packages/flutter/test/widgets/editable_text_scribe_test.dart	139	tap down event must be from a stylus in order to start handwriting	paired-match	upstream-editable-scribe-routing.md
 packages/flutter/test/widgets/editable_text_scribe_test.dart	162	tap down event on a collapsed selection handle is handled by the handle and does not start handwriting	paired-match	upstream-editable-scribe-routing.md
 packages/flutter/test/widgets/editable_text_scribe_test.dart	207	tap down event on the end selection handle is handled by the handle and does not start handwriting	paired-match	upstream-editable-scribe-routing.md
-packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	26	asserts the axis directions do not conflict with one another	partial-match	upstream-two-dimensional-scroll-contact.md#mounted-direction-and-drag-configuration
+packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	26	asserts the axis directions do not conflict with one another	paired-mismatch	upstream-two-dimensional-scroll-contact.md#mounted-direction-and-drag-configuration
 packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	325	TwoDimensionalScrollable receives the correct details from TwoDimensionalScrollView	paired-match	upstream-two-dimensional-scroll-contact.md#mounted-direction-and-drag-configuration
 packages/flutter/test/widgets/text_golden_test.dart	31	Centered text	paired-mismatch	upstream-original-text-goldens.md
 packages/flutter/test/widgets/text_golden_test.dart	153	Text Background	paired-mismatch	upstream-original-text-goldens.md

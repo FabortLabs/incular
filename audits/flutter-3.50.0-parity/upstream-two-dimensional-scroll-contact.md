@@ -55,10 +55,15 @@ first movement contributes zero immediately in Start mode and all
 proves the setting reaches the recognizer rather than only the scope.
 
 The checked Rust view setter rejects incompatible axes without
-mutating either controller model. :26 remains a partial comparison:
-Flutter reports its assertion and message when building an invalid
-declaration; Incular rejects it earlier with a typed error. Across the
-scope, validation and actual contact targets, 10 native tests passed.
+mutating either controller model. :26 is a paired diagnostic and
+timing mismatch: Flutter's three invalid declarations produce build
+assertions, and Incular's identical horizontal-only, vertical-only and
+both-wrong options produce typed errors before mount. The retained
+native grid already owns both positions at offsets 75 and 125 px.
+Rejecting any of those configurations and resubmitting the unchanged
+descriptor preserves both attachment IDs, all published metrics, and
+the same cell at (−75, −125). Six pinned variants and ten focused
+native scope and viewport guard tests passed. No production change.
 
 ## Pan with no range on one axis, and cache units
 
