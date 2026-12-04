@@ -262,7 +262,7 @@ pub mod prelude {
     };
     pub use incular_rendering::{PathBooleanError, PathMetric, PathMetrics, PathOperation, PathTangent};
     pub use incular_rendering::{
-        ArcToPointOptions, AtlasSprite, BackdropKey, BlendMode, Border as RenderBorder, Brush, Canvas, CanvasImagePaint,
+        ArcToPointOptions, AtlasSprite, BackdropKey, BlendMode, Border as RenderBorder, Brush, Canvas, CanvasImagePaint, CanvasLayerPaint,
         ClipOp, ColorFilter, ColorMatrix, CornerRadii, Decoration, DisplayList, DropShadowEffect, Effect,
         EffectChain, FillRule, FilterQuality, GaussianBlur, GradientId, GradientStop, GradientStops,
         GradientStopsError, ImageSampling, LineCap, LineJoin, LinearGradient, Paint, PaintStyle,

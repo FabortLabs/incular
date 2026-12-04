@@ -96,8 +96,11 @@ call `restore()` once to recover the previous clip.
 `save_opacity_layer(Some(bounds), opacity)` draws into an isolated group,
 then applies opacity once when restored. Overlapping children do not get
 faded individually. Pass `None` to omit the local bounds. The group uses
-source-over compositing; layer color filters and destination-changing
-blend modes are not part of this method.
+source-over compositing. For a layer-wide color filter, use
+`save_layer(bounds, CanvasLayerPaint { opacity, color_filter })`. The filter
+receives the faded group. A filter that paints transparent pixels uses the
+previous clip rather than the optional bounds. Destination-changing layer
+blend modes are not yet supported.
 
 ## DisplayList and CustomPaint
 

@@ -252,9 +252,12 @@ pub enum PaintCommand {
         transform: Transform,
     },
     PopTransform,
-    /// Begins a Canvas source-over opacity group in the current local space.
+    /// Begins a Canvas source-over layer in the current local space.
     /// Ends at PopEffect, independently of retained layer generation.
-    PushCanvasLayer { bounds: Option<Rect>, opacity: f32 },
+    PushCanvasLayer {
+        bounds: Option<Rect>,
+        paint: CanvasLayerPaint,
+    },
     /// Begins an isolated retained opacity group. The compositor renders the
     /// enclosed commands into a transparent target and applies `alpha` once
     /// when that target is composited back into its parent.
@@ -411,6 +414,21 @@ pub enum ImageSampling {
     /// Mitchell-Netravali sampling of an image or isolated matrix source.
     MatrixCubic,
 }
+/// Paint applied once when restoring an isolated Canvas source-over layer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasLayerPaint {
+    /// Source opacity before filtering the layer, rounded to eight-bit paint alpha.
+    pub opacity: f32,
+    /// A filter on the composited group, including transparent pixels.
+    pub color_filter: Option<ColorFilter>,
+}
+
+impl Default for CanvasLayerPaint {
+    fn default() -> Self {
+        Self { opacity: 1., color_filter: None }
+    }
+}
+
 /// Source-over image paint for the high-level Canvas image draws.
 /// Defaults match a new Flutter Paint: nearest sampling, opaque paint
 /// alpha, no color filter, and an antialiased destination edge.
@@ -1913,11 +1931,13 @@ impl Canvas {
     /// it does not clip draws after the matching restore. Opacity is clamped
     /// and rounded to Flutter's eight-bit paint alpha.
     pub fn save_opacity_layer(&mut self, bounds: Option<Rect>, opacity: f32) {
+        self.save_layer(bounds, CanvasLayerPaint { opacity, ..CanvasLayerPaint::default() });
+    }
+    /// Saves a source-over layer filtered and faded once on restore.
+    pub fn save_layer(&mut self, bounds: Option<Rect>, mut paint: CanvasLayerPaint) {
+        paint.opacity = crate::flutter_layer_opacity(paint.opacity);
         self.saves.push(SaveKind::Layer);
-        self.list.push(PaintCommand::PushCanvasLayer {
-            bounds,
-            opacity: crate::flutter_layer_opacity(opacity),
-        });
+        self.list.push(PaintCommand::PushCanvasLayer { bounds, paint });
     }
     /// Number of saves that still need a matching restore.
     #[must_use]

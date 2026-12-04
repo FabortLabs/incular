@@ -128,7 +128,7 @@ impl WgpuRenderer {
         for (bits, value) in matrix_bits.iter_mut().zip(coefficients) {
             *bits = value.to_bits();
         }
-        let stage_bits = [mode, source.width, source.height, 0, 0, 0];
+        let stage_bits = [mode, source.width, source.height, 0, 0, 0, 0];
         if let Some(entry) = self.effect_cache.get_mut(&layer)
             && entry.source_generation == generation
             && entry.width == width

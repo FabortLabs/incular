@@ -1278,15 +1278,15 @@ impl WgpuRenderer {
                     batches.extend(child);
                     continue;
                 }
-                PaintCommand::PushCanvasLayer { bounds, opacity } => {
+                PaintCommand::PushCanvasLayer { bounds, paint } => {
                     let end = find_effect_end(commands, command_index)?;
-                    if let Some(batch) = self.lower_canvas_opacity(
+                    if let Some(batch) = self.lower_canvas_layer(
                         &commands[command_index + 1..end],
                         transform,
                         clip,
                         scale,
                         *bounds,
-                        *opacity,
+                        *paint,
                     )? {
                         batches.push(batch);
                     }
@@ -2054,16 +2054,22 @@ impl WgpuRenderer {
         }))
     }
 
-    fn lower_canvas_opacity(
+    fn lower_canvas_layer(
         &mut self,
         commands: &[PaintCommand],
         transform: Transform,
         parent_clip: ClipState,
         scale: f32,
         bounds: Option<Rect>,
-        opacity: f32,
+        paint: incular_painting::CanvasLayerPaint,
     ) -> Result<Option<DrawBatch>, RendererError> {
-        if opacity <= 0. || commands.is_empty() || !transform.has_drawable_area() {
+        let opacity = normalize_opacity(paint.opacity);
+        let filters_transparent = paint
+            .color_filter
+            .is_some_and(|filter| filter.apply([0.; 4])[3] > 0.);
+        if (!filters_transparent && (opacity <= 0. || commands.is_empty()))
+            || !transform.has_drawable_area()
+        {
             return Ok(None);
         }
         let Some(visible) =
@@ -2075,7 +2081,11 @@ impl WgpuRenderer {
             Offset::new(visible.x as f32 / scale, visible.y as f32 / scale),
             Size::new(visible.width as f32 / scale, visible.height as f32 / scale),
         );
-        let rect = if let Some(bounds) = bounds {
+        let rect = if filters_transparent {
+            // A filter that paints transparent black also affects the prior
+            // clip outside the supplied layer bounds.
+            crop
+        } else if let Some(bounds) = bounds {
             if bounds.size.width <= 0. || bounds.size.height <= 0. {
                 return Ok(None);
             }
@@ -2134,18 +2144,49 @@ impl WgpuRenderer {
         };
         let index = self.canvas_group_count;
         self.canvas_group_count = index.checked_add(1).expect("Canvas group count exhausted");
-        self.lower_opacity_group(
-            LayerGroup {
-                commands,
-                scale,
-                layer: incular_painting::LayerId::canvas_group(index),
-                generation: 0,
-                bounds: Rect::from_origin_size(rect.origin + self.target_origin, rect.size),
-                parent_clip,
-                translation,
-            },
+        let group = LayerGroup {
+            commands,
+            scale,
+            layer: incular_painting::LayerId::canvas_group(index),
+            generation: 0,
+            bounds: Rect::from_origin_size(rect.origin + self.target_origin, rect.size),
+            parent_clip,
+            translation,
+        };
+        let Some(filter) = paint.color_filter else {
+            return self.lower_opacity_group(group, opacity);
+        };
+        let Some((source, _)) = self.render_offscreen_group(
+            group,
+            "incular Canvas layer filter source",
+            None,
+            filters_transparent,
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(effect) = self.render_color_filter_from_source(
+            scale,
+            group.layer,
+            group.generation,
+            filter,
+            source,
             opacity,
-        )
+        )?
+        else {
+            return Ok(None);
+        };
+        self.counters.effect_chain_compilations += 1;
+        Ok(Some(DrawBatch::Filtered {
+            clip: parent_clip,
+            layer: group.layer,
+            instance: composite_instance(
+                Placed::new(effect.origin, effect.width, effect.height),
+                Placed::new(self.target_origin, self.target_width, self.target_height),
+                scale,
+                1.,
+            ),
+        }))
     }
 
     pub(super) fn lower_opacity_group(
@@ -2156,7 +2197,7 @@ impl WgpuRenderer {
         let (parent_clip, layer, scale) = (group.parent_clip, group.layer, group.scale);
         let active = Placed::new(self.target_origin, self.target_width, self.target_height);
         let Some((target, hit)) =
-            self.render_offscreen_group(group, "incular retained opacity group", None)?
+            self.render_offscreen_group(group, "incular retained opacity group", None, false)?
         else {
             return Ok(None);
         };
@@ -2191,7 +2232,7 @@ impl WgpuRenderer {
         let (parent_clip, layer, scale) = (group.parent_clip, group.layer, group.scale);
         let active = Placed::new(self.target_origin, self.target_width, self.target_height);
         let Some((target, hit)) =
-            self.render_offscreen_group(group, "incular retained shader mask group", Some(mask))?
+            self.render_offscreen_group(group, "incular retained shader mask group", Some(mask), false)?
         else {
             return Ok(None);
         };
@@ -2288,7 +2329,7 @@ impl WgpuRenderer {
                 sigma_x_bits: 0,
                 sigma_y_bits: 0,
                 matrix_bits: [0; 20],
-                stage_bits: [0; 6],
+                stage_bits: [0; 7],
                 device_generation: self.device_generation,
                 last_used_frame: self.counters.frames,
                 bytes,
@@ -2411,7 +2452,7 @@ impl WgpuRenderer {
     ) -> Result<Option<CachedSource>, RendererError> {
         let base_source = !commands_have_effects(group.commands);
         let Some((source, hit)) =
-            self.render_offscreen_group(group, "incular retained effect source", None)?
+            self.render_offscreen_group(group, "incular retained effect source", None, false)?
         else {
             return Ok(None);
         };
@@ -2439,6 +2480,7 @@ impl WgpuRenderer {
         group: LayerGroup<'_>,
         label: &'static str,
         mask: Option<&ShaderMaskStage<'_>>,
+        keep_transparent: bool,
     ) -> Result<Option<(CachedSource, bool)>, RendererError> {
         let LayerGroup {
             commands,
@@ -2534,6 +2576,7 @@ impl WgpuRenderer {
             generation,
             label,
             placed_mask,
+            keep_transparent,
         );
         self.target_width = saved_target.0;
         self.target_height = saved_target.1;
@@ -2559,6 +2602,7 @@ impl WgpuRenderer {
         generation: u64,
         label: &'static str,
         mask: Option<(&ShaderMaskStage<'_>, Transform)>,
+        keep_transparent: bool,
     ) -> Result<bool, RendererError> {
         let mut batches = self.lower_commands(
             commands,
@@ -2568,7 +2612,7 @@ impl WgpuRenderer {
         )?;
         // Clip-only command streams (or an effect around no child) have no
         // pixels to isolate: allocate no target and submit no pass for them.
-        if !batches_have_content(&batches) {
+        if !keep_transparent && !batches_have_content(&batches) {
             return Ok(false);
         }
         if let Some((mask, placement)) = mask {

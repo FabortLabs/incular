@@ -26,7 +26,19 @@ allocate only around their painted extent; other unbounded groups use the
 prior target clip. Allocations may be recycled after submission, but
 Canvas source pixels are not reused across occurrences or frames.
 
-Frames 3–5 (Source blend) and 7 (color-filtered layer) are still open.
+## Layer-wide color filters
+
+Native `Canvas::save_layer` also accepts a layer-wide color filter in
+source-over mode. Frame 7 and five additional frames in
+`reference-probes/fixtures/canvas-save-layer-filters/filtered-layers.rgba`
+check the distinction between SourceIn, which preserves input alpha,
+and Source, which replaces input with opaque green even at layer opacity
+zero. The layer opacity is applied **before** the filter. A filter that
+changes transparent black ignores the supplied hint and can color the full
+previous clip, even when the group recorded no draws. The renderer clears
+the empty isolated target when such a filter needs transparent input.
+
+Frames 3–5 (destination Source blend on restore) remain open.
 
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh

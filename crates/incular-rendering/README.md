@@ -53,7 +53,9 @@ rectangle with `ClipOp::Intersect` or cut a hole with `ClipOp::Difference`.
 The explicit antialias flag selects hard or fractional edges, and
 `restore` recovers the previous clip. `Canvas::save_opacity_layer` isolates
 source-over drawing and applies the requested opacity once on restore.
-An optional local bounds rectangle crops that group, not later draws.
+An optional local bounds rectangle crops an unfiltered group, not later draws.
+`save_layer` also accepts a color filter applied after source opacity. A
+filter that colors transparent pixels can affect the full prior clip.
 
 `LayerTree` stores stable generational `Picture`, `Transform`, and
 `ClipRect` layers. Pictures retain `Arc<DisplayList>` payloads, transforms and

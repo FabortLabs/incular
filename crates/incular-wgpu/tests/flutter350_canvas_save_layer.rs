@@ -124,3 +124,74 @@ fn reused_recording_gets_independent_isolation_under_reflection() {
     assert_eq!(pixel(15, 2), [0, 0, 0, 0]);
     assert_eq!(capture(&mut renderer, scene), pixels);
 }
+
+#[test]
+fn layer_color_filter_uses_faded_source_and_can_fill_transparent_pixels() {
+    use incular_rendering::{BlendMode, CanvasLayerPaint, ColorFilter};
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let pinned = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/canvas-save-layer-filters/filtered-layers.rgba"
+    );
+    let original = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/canvas-save-layer/save-layer.rgba"
+    );
+    const STRIDE: usize = 16 * 16 * 4;
+    assert_eq!(pinned.len(), 5 * STRIDE);
+    let blue = Color::rgba(0, 0, 255, 255);
+    let red = Color::rgba(255, 0, 0, 255);
+    let green = Color::rgba(0, 255, 0, 255);
+    for case in 0..6 {
+        let mut canvas = Canvas::default();
+        draw(&mut canvas, rect(0., 0., 16., 16.), blue);
+        canvas.save_clip(if case == 5 {
+            rect(4., 4., 8., 8.)
+        } else {
+            rect(2., 2., 12., 12.)
+        });
+        let filter = match case {
+            0 => ColorFilter::blend(green, BlendMode::SrcIn),
+            5 => ColorFilter::blend(Color::rgba(0, 255, 0, 128), BlendMode::SrcIn),
+            _ => ColorFilter::blend(green, BlendMode::Src),
+        };
+        canvas.save_layer(
+            matches!(case, 1 | 2).then(|| rect(4., 4., 8., 8.)),
+            CanvasLayerPaint {
+                opacity: match case {
+                    4 => 0.,
+                    5 => 1.,
+                    _ => 0.5,
+                },
+                color_filter: Some(filter),
+            },
+        );
+        if !matches!(case, 2 | 3) {
+            let mark = if case == 5 {
+                rect(2., 2., 8., 8.)
+            } else {
+                rect(6., 6., 3., 3.)
+            };
+            draw(&mut canvas, mark, red);
+        }
+        canvas.restore();
+        canvas.restore();
+        let expected = if case == 5 {
+            &original[7 * STRIDE..8 * STRIDE]
+        } else {
+            &pinned[case * STRIDE..(case + 1) * STRIDE]
+        };
+        let actual = capture(&mut renderer, canvas.finish());
+        assert_eq!(actual.len(), expected.len());
+        assert_eq!(
+            actual
+                .chunks_exact(4)
+                .zip(expected.chunks_exact(4))
+                .enumerate()
+                .find(|(_, (actual, expected))| actual != expected),
+            None,
+            "filtered frame {case}: first mismatched pixel"
+        );
+    }
+}

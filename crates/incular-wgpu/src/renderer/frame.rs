@@ -673,7 +673,12 @@ impl WgpuRenderer {
         // Reuse the allocations, never their pixels or occurrence identity.
         let canvas_group_count = std::mem::take(&mut self.canvas_group_count);
         for index in 0..canvas_group_count {
-            self.release_opacity_sources(&[incular_painting::LayerId::canvas_group(index)]);
+            let layer = incular_painting::LayerId::canvas_group(index);
+            self.release_opacity_sources(&[layer]);
+            if let Some(entry) = self.effect_cache.remove(&layer) {
+                self.remove_effect_cache_bytes(entry.bytes);
+                self.offscreen_target_pool.recycle(entry.target);
+            }
         }
         if !self.retained_layer_images.is_empty() {
             self.retained_layer_images.retain(|_, image| image.is_live());

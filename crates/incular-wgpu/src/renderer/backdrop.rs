@@ -452,6 +452,7 @@ impl WgpuRenderer {
                                 &input.color_view,
                                 &target.color_view,
                                 filter,
+                                1.,
                             )?;
                             self.counters.color_matrix_passes += 1;
                             target
@@ -513,7 +514,7 @@ impl WgpuRenderer {
                 sigma_x_bits: 0,
                 sigma_y_bits: 0,
                 matrix_bits,
-                stage_bits: [0; 6],
+                stage_bits: [0; 7],
                 device_generation: self.device_generation,
                 last_used_frame: self.counters.frames,
                 bytes,

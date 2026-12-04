@@ -201,9 +201,9 @@ fn a_balanced_opacity_layer_survives_mounted_custom_paint() {
     assert!(frame.commands().windows(3).any(|commands| matches!(
         commands,
         [
-            PaintCommand::PushCanvasLayer { bounds: None, opacity },
+            PaintCommand::PushCanvasLayer { bounds: None, paint },
             PaintCommand::Rect { color, .. },
             PaintCommand::PopEffect,
-        ] if *opacity == 128. / 255. && *color == RECOVERED_COLOR
+        ] if paint.opacity == 128. / 255. && *color == RECOVERED_COLOR
     )));
 }

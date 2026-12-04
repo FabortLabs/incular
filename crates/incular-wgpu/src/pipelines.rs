@@ -175,8 +175,8 @@ pub(crate) struct GpuBlurParams {
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct GpuColorMatrixParams {
     pub(crate) matrix: [f32; 20],
-    /// Stage code, blend mode, enclosing image opacity bits (zero for the
-    /// offscreen filter), and a shader-specific mask.
+    /// Stage code, blend mode, shader-specific opacity bits, and a
+    /// shader-specific mask.
     pub(crate) stage: [u32; 4],
     /// The premultiplied blend source of a blend stage.
     pub(crate) color: [f32; 4],

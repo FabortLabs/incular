@@ -276,7 +276,7 @@ impl WgpuRenderer {
             return Ok(None);
         };
         let Some(effect) =
-            self.render_color_filter_from_source(scale, layer, generation, filter, source)?
+            self.render_color_filter_from_source(scale, layer, generation, filter, source, 1.)?
         else {
             return Ok(None);
         };
@@ -362,6 +362,7 @@ impl WgpuRenderer {
         generation: u64,
         filter: ColorFilter,
         source: CachedSource,
+        source_opacity: f32,
     ) -> Result<Option<CachedEffect>, RendererError> {
         let frame = self.counters.frames;
         let matrix_bits = filter.to_matrix().map(f32::to_bits);
@@ -371,7 +372,7 @@ impl WgpuRenderer {
             && entry.height == source.height
             && entry.scale_factor_bits == scale.to_bits()
             && entry.matrix_bits == matrix_bits
-            && entry.stage_bits == stage_bits(filter)
+            && entry.stage_bits == stage_bits(filter, source_opacity)
             && entry.sigma_x_bits == 0
             && entry.sigma_y_bits == 0
             && entry.target.format == self.window_gpu.config.format
@@ -407,7 +408,7 @@ impl WgpuRenderer {
             .target
             .color_view
             .clone();
-        self.run_color_matrix_pass(&source_view, &target.color_view, filter)?;
+        self.run_color_matrix_pass(&source_view, &target.color_view, filter, source_opacity)?;
         let bind_group =
             self.create_composite_bind_group(&target, "incular color matrix bind group");
         let bytes = target.bytes();
@@ -423,7 +424,7 @@ impl WgpuRenderer {
                 sigma_x_bits: 0,
                 sigma_y_bits: 0,
                 matrix_bits,
-                stage_bits: stage_bits(filter),
+                stage_bits: stage_bits(filter, source_opacity),
                 device_generation: self.device_generation,
                 last_used_frame: frame,
                 bytes,
@@ -707,6 +708,7 @@ impl WgpuRenderer {
             0,
             0,
             0,
+            0,
         ];
         let frame = self.counters.frames;
         if let Some(entry) = self.effect_cache.get_mut(&layer)
@@ -852,7 +854,7 @@ impl WgpuRenderer {
                 sigma_x_bits: sigma[0].to_bits(),
                 sigma_y_bits: sigma[1].to_bits(),
                 matrix_bits: [0; 20],
-                stage_bits: [0; 6],
+                stage_bits: [0; 7],
                 device_generation: self.device_generation,
                 last_used_frame: self.counters.frames,
                 bytes,
@@ -1058,11 +1060,12 @@ impl WgpuRenderer {
         source: &wgpu::TextureView,
         destination: &wgpu::TextureView,
         filter: ColorFilter,
+        source_opacity: f32,
     ) -> Result<(), RendererError> {
         let ([stage, mode], color) = filter.stage().encoded();
         let params = GpuColorMatrixParams {
             matrix: filter.to_matrix(),
-            stage: [stage, mode, 0, 0],
+            stage: [stage, mode, source_opacity.to_bits(), 1],
             color,
         };
         self.queue
@@ -1478,10 +1481,10 @@ fn resample_params(
 }
 
 /// The cache-key bits of a color filter's stage.
-fn stage_bits(filter: ColorFilter) -> [u32; 6] {
+fn stage_bits(filter: ColorFilter, source_opacity: f32) -> [u32; 7] {
     let ([stage, mode], color) = filter.stage().encoded();
     let [r, g, b, a] = color.map(f32::to_bits);
-    [stage, mode, r, g, b, a]
+    [stage, mode, r, g, b, a, source_opacity.to_bits()]
 }
 
 pub(super) fn bounded_source_params(
