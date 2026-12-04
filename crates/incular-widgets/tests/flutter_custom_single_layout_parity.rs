@@ -315,3 +315,70 @@ fn a_childless_notifier_delegate_constrains_to_zero_and_never_lays_out_a_child()
     assert_eq!(bounds(&tree, LAYOUT).size, size.get());
     assert_eq!(child_layouts.get(), 0);
 }
+
+#[test]
+fn explicit_dry_delegate_sizes_without_calling_wet_layout_or_child_policy() {
+    #[derive(Clone)]
+    struct Probe {
+        dry_allowed: bool,
+        dry: Rc<Cell<u32>>,
+        wet: Rc<Cell<u32>>,
+        child: Rc<Cell<u32>>,
+    }
+
+    impl SingleChildLayoutDelegate for Probe {
+        fn get_size(&self, _: Constraints) -> Size {
+            self.wet.set(self.wet.get() + 1);
+            Size::new(50., 40.)
+        }
+
+        fn get_dry_size(&self, _: Constraints) -> Option<Size> {
+            self.dry.set(self.dry.get() + 1);
+            self.dry_allowed.then(|| Size::new(50., 40.))
+        }
+
+        fn get_constraints_for_child(&self, bounds: Constraints) -> Constraints {
+            self.child.set(self.child.get() + 1);
+            bounds
+        }
+
+        fn should_relayout(&self, _: &Self) -> bool {
+            true
+        }
+    }
+
+    for allowed in [true, false] {
+        let probe = Probe {
+            dry_allowed: allowed,
+            dry: Rc::default(),
+            wet: Rc::default(),
+            child: Rc::default(),
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(CustomSingleChildLayout::new(probe.clone(), SizedBox::shrink()).into())
+            .unwrap();
+        let id = tree.render_id(root).unwrap();
+        let bounds = Constraints::at_most(100., 100.);
+        let capped = Constraints::at_most(32., 25.);
+        assert_eq!(
+            tree.dry_layout_size(id, bounds),
+            allowed.then(|| Size::new(50., 40.))
+        );
+        assert_eq!(probe.dry.get(), 1);
+        assert_eq!(probe.wet.get(), 0);
+        assert_eq!(probe.child.get(), 0);
+        assert_eq!(tree.element_layout_size(root), None);
+
+        tree.layout(bounds).unwrap();
+        assert_eq!(tree.element_layout_size(root), Some(Size::new(50., 40.)));
+        assert_eq!(
+            tree.dry_layout_size(id, capped),
+            allowed.then(|| Size::new(32., 25.))
+        );
+        assert_eq!(probe.dry.get(), 2);
+        assert_eq!(probe.wet.get(), 1);
+        assert_eq!(probe.child.get(), 1);
+        assert_eq!(tree.element_layout_size(root), Some(Size::new(50., 40.)));
+    }
+}

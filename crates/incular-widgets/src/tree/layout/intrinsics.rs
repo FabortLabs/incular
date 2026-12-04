@@ -701,7 +701,12 @@ impl WidgetTree {
                 .dry_paragraph_metrics(id, constraints)
                 .map(|(size, _)| size),
             RenderKind::TextField(field) => self.dry_editable_layout_size(node, field, constraints),
-            RenderKind::Align { .. } | RenderKind::Padding { .. } | RenderKind::Baseline { .. } => self
+            RenderKind::Align { .. }
+            | RenderKind::Padding { .. }
+            | RenderKind::Baseline { .. }
+            | RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Single(_),
+            } => self
                 .dry_size_and_baseline(id, constraints, false)
                 .map(|(size, _)| size),
             RenderKind::ProxyLayout {

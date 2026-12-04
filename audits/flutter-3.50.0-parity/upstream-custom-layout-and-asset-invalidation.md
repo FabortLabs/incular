@@ -44,3 +44,18 @@ The pinned authored control also changes the real no-child delegate and
 verifies retained element/render identity and no child callback. This
 supersedes the earlier partial comparison for :172. Eighteen focused
 native checks passed.
+
+## Explicit dry measurement for custom single-child layout
+
+The authored pinned `custom_single_child_dry_size_test.dart` gives the
+delegate nominal bounds of 50 × 40. A dry query under a tighter 32 × 25
+cap reports 32 × 25 without calling the child-constraint policy or
+changing the previously laid-out parent or its child. Flutter calls
+the delegate's ordinary size policy to do this.
+
+Incular exposes the same dry sizing geometry through the delegate's
+opt-in `get_dry_size`. The previously missing size query now uses that
+path without running the delegate's live size, layout, or placement
+callbacks. A delegate that declines dry measurement still returns
+no size, rather than speculatively executing application code.
+This authored comparison adds no original registration.
