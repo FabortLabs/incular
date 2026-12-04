@@ -124,6 +124,25 @@ cargo test --locked -j 1 -p incular-devtools --features preview-watch --test flu
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh tooling preview_detector/preview_detector_regression_178317_test.dart 'PreviewDetector regression test https://github.com/flutter/flutter/issues/178317'
 ```
 
+## Restart after a reported backend gap
+
+A transient native watcher interruption used to propagate to the live
+preview command and end its watch loop. The focused native test injects a
+reported `Interrupted` callback, checks that the watcher requests a rescan,
+then writes a Rust file and receives a real filesystem event from the
+replacement watcher. Current watch roots and source directories must be
+registered before the old subscription is dropped. Its old queue is
+discarded; the replacement keeps events that arrived while it was being
+installed. A second immediate interruption or a resource-limit error is
+reported rather than starting a retry loop.
+
+Two backend tests and 15 neighboring watcher and source-coordinator tests
+passed. A separate CLI-launched Chromium WebGPU test verified that the
+same tab still renders edits, dependency edits and added or removed
+preview modules. That browser test does not inject the interruption. These
+are authored checks, not evidence for the Windows-only pinned test, which
+can involve an interruption that the native backend does not report.
+
 ## Reload completion, retries, and timing
 
 Six pinned hermetic `lsp_preview_detector_test.dart` registrations
