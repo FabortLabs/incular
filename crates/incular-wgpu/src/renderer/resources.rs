@@ -397,7 +397,7 @@ impl WgpuRenderer {
     /// The Canvas has already validated and assembled these triangles. Use
     /// the normal retained GPU path buffers without allocating a second CPU
     /// geometry copy or running a tessellator.
-    pub(super) fn ensure_solid_vertices(
+    pub(super) fn ensure_vertex_mesh(
         &mut self,
         key: PathMeshKey,
         geometry: &incular_painting::Vertices,
@@ -405,7 +405,7 @@ impl WgpuRenderer {
         let triangles = geometry.triangle_indices();
         let triangle_count = triangles.len() / 3;
         let buffer_limit = self.device.limits().max_buffer_size;
-        if triangle_count as u64 * 4 * std::mem::size_of::<[f32; 8]>() as u64 > buffer_limit
+        if triangle_count as u64 * 4 * std::mem::size_of::<crate::pipelines::GpuVertexMesh>() as u64 > buffer_limit
             || triangle_count as u64 * 6 * std::mem::size_of::<u32>() as u64 > buffer_limit
             || triangle_count > (u32::MAX / 6) as usize
         {
@@ -418,15 +418,25 @@ impl WgpuRenderer {
         }
         // Each retained quad carries its original triangle to the vertex
         // stage. The fragment shader applies the hard fixed-point span.
-        let mut packed = Vec::<[f32; 8]>::with_capacity(triangle_count * 4);
+        let mut packed = Vec::with_capacity(triangle_count * 4);
         let mut raster_indices = Vec::<u32>::with_capacity(triangle_count * 6);
         for triangle in triangles.chunks_exact(3) {
             let a = geometry.positions()[triangle[0] as usize];
             let b = geometry.positions()[triangle[1] as usize];
             let c = geometry.positions()[triangle[2] as usize];
             let base = packed.len() as u32;
-            for [x, y] in [[0., 0.], [1., 0.], [1., 1.], [0., 1.]] {
-                packed.push([x, y, a.x, a.y, b.x, b.y, c.x, c.y]);
+            let colors = geometry.colors().map_or([0; 3], |colors| {
+                [triangle[0], triangle[1], triangle[2]].map(|i| {
+                    let c = colors[i as usize];
+                    u32::from_le_bytes([c.red, c.green, c.blue, c.alpha])
+                })
+            });
+            for corner in [[0., 0.], [1., 0.], [1., 1.], [0., 1.]] {
+                packed.push(crate::pipelines::GpuVertexMesh {
+                    corner,
+                    points: [[a.x, a.y], [b.x, b.y], [c.x, c.y]],
+                    colors,
+                });
             }
             raster_indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
         }

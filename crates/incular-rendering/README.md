@@ -59,7 +59,9 @@ source opacity, filtering, and then blending. When transparent source pixels
 would change the output, compositing uses the full prior clip.
 `Vertices` records immutable indexed triangles, strips, or fans.
 `Canvas::draw_solid_vertices` paints them in input order with hard edges
-and a single source-over color.
+and a single source-over color. For a colored mesh, add one color per
+position with `Vertices::with_colors`, then call `draw_colored_vertices`
+with the source opacity. Interpolation is premultiplied per vertex.
 
 `LayerTree` stores stable generational `Picture`, `Transform`, and
 `ClipRect` layers. Pictures retain `Arc<DisplayList>` payloads, transforms and

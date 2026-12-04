@@ -618,7 +618,7 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             shader: VERTEX_MESH_SHADER,
             resources: ResourceSet::Gradients,
             streams: VertexStreams::VertexMeshInstances,
-            blend: ColorBlend::StraightAlpha,
+            blend: ColorBlend::PremultipliedAlpha,
             stencil: StencilRequirement::ContentEqualKeep,
             color_writes: wgpu::ColorWrites::ALL,
         },
@@ -1512,18 +1512,26 @@ pub(crate) fn quad_layout() -> wgpu::VertexBufferLayout<'static> {
         }],
     }
 }
-/// Retained path vertices: position, antialiasing extrusion and coverage
-/// (`PathMesh::gpu_vertices`). The extrusion and coverage sit past the
-/// instance attributes so path and clip-mask shaders share one layout.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct GpuVertexMesh {
+    pub(crate) corner: [f32; 2],
+    pub(crate) points: [[f32; 2]; 3],
+    pub(crate) colors: [u32; 3],
+}
+
 pub(crate) fn vertex_mesh_layout() -> wgpu::VertexBufferLayout<'static> {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
-        wgpu::vertex_attr_array![0 => Float32x2, 8 => Float32x2, 9 => Float32x2, 10 => Float32x2];
+    const ATTRIBUTES: [wgpu::VertexAttribute; 5] =
+        wgpu::vertex_attr_array![0 => Float32x2, 8 => Float32x2, 9 => Float32x2, 10 => Float32x2, 11 => Uint32x3];
     wgpu::VertexBufferLayout {
-        array_stride: std::mem::size_of::<[f32; 8]>() as u64,
+        array_stride: std::mem::size_of::<GpuVertexMesh>() as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &ATTRIBUTES,
     }
 }
+/// Retained path vertices: position, antialiasing extrusion and coverage
+/// (`PathMesh::gpu_vertices`). The extrusion and coverage sit past the
+/// instance attributes so path and clip-mask shaders share one layout.
 pub(crate) fn path_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     const ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
         wgpu::VertexAttribute {

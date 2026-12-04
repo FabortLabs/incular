@@ -830,7 +830,16 @@ impl WgpuRenderer {
                 // A width-zero analytic Border has no paint; a Flutter hairline
                 // is represented by StrokePath instead.
                 PaintCommand::Border { .. } => {}
-                PaintCommand::SolidVertices { vertices, color } => {
+                command @ (PaintCommand::SolidVertices { vertices, .. }
+                    | PaintCommand::ColoredVertices { vertices, .. }) => {
+                    let (color, colored) = match command {
+                        PaintCommand::SolidVertices { color, .. } => (*color, false),
+                        PaintCommand::ColoredVertices { opacity, .. } => (
+                            Color::rgba(255, 255, 255, *opacity),
+                            true,
+                        ),
+                        _ => unreachable!(),
+                    };
                     if clip != ClipState::Empty
                         && color.alpha != 0
                         && transform.has_drawable_area()
@@ -840,22 +849,22 @@ impl WgpuRenderer {
                             path: vertices.mesh_id(),
                             kind: PathMeshKind::VertexList,
                         };
-                        if !self.ensure_solid_vertices(key, vertices) {
-                            command_index += 1;
-                            continue;
-                        }
-                        batches.push(DrawBatch::Path {
-                            clip,
-                            key,
-                            gradient: None,
-                            filter: None,
-                            instance: path_instance(
-                                &Brush::Solid(*color),
+                        if self.ensure_vertex_mesh(key, vertices) {
+                            let mut instance = path_instance(
+                                &Brush::Solid(color),
                                 key.kind,
                                 PathPlacement { transform, scale },
                                 [self.target_width as f32, self.target_height as f32],
-                            ),
-                        });
+                            );
+                            instance.surface[2] = f32::from(u8::from(colored));
+                            batches.push(DrawBatch::Path {
+                                clip,
+                                key,
+                                gradient: None,
+                                filter: None,
+                                instance,
+                            });
+                        }
                     }
                 }
                 PaintCommand::FillPath {

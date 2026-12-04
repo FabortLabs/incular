@@ -250,6 +250,8 @@ pub enum PaintCommand {
     PopClip,
     /// Hard-edged solid mesh; triangles retain their input draw order.
     SolidVertices { vertices: crate::Vertices, color: Color },
+    /// A hard-edged mesh with interpolated premultiplied vertex colors.
+    ColoredVertices { vertices: crate::Vertices, opacity: u8 },
     PushTransform {
         transform: Transform,
     },
@@ -1875,6 +1877,29 @@ impl Canvas {
         if color.alpha != 0 && !vertices.triangle_indices().is_empty() {
             self.list.push(PaintCommand::SolidVertices { vertices: vertices.clone(), color });
         }
+    }
+    /// Interpolates premultiplied vertex colors and applies source opacity.
+    /// Blends each triangle source-over without a Paint shader.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the mesh does not have vertex colors.
+    pub fn draw_colored_vertices(
+        &mut self,
+        vertices: &crate::Vertices,
+        opacity: f32,
+    ) -> Result<(), crate::VerticesError> {
+        if vertices.colors().is_none() {
+            return Err(crate::VerticesError::MissingColors);
+        }
+        let opacity = (crate::normalize_opacity(opacity) * 255.).round() as u8;
+        if opacity != 0 && !vertices.triangle_indices().is_empty() {
+            self.list.push(PaintCommand::ColoredVertices {
+                vertices: vertices.clone(),
+                opacity,
+            });
+        }
+        Ok(())
     }
     pub fn save_transform(&mut self, transform: Transform) {
         self.saves.push(SaveKind::Transform);

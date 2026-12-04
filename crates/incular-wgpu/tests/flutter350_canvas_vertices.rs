@@ -128,3 +128,83 @@ fn true_triangle_overlap_blends_twice_and_a_repeat_reuses_the_mesh() {
     assert_eq!(first, capture(&mut renderer, &vertices.clone(), color));
     assert_eq!(renderer.counters().path_gpu_uploads, uploads);
 }
+
+#[test]
+fn premultiplied_vertex_colors_match_flutter_before_layer_opacity() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let [a, b, c, d] = [
+        Offset::new(2., 2.),
+        Offset::new(13., 2.),
+        Offset::new(13., 13.),
+        Offset::new(2., 13.),
+    ];
+    let colors = [
+        Color::rgba(255, 0, 0, 255),
+        Color::rgba(0, 255, 0, 255),
+        Color::rgba(0, 0, 255, 255),
+        Color::rgba(255, 255, 255, 128),
+    ];
+    let grid = Vertices::new(
+        VertexMode::Triangles,
+        &[a, b, c, d],
+        Some(&[0, 1, 2, 0, 2, 3]),
+    )
+    .unwrap()
+    .with_colors(&colors)
+    .unwrap();
+    let tri = Vertices::new(VertexMode::Triangles, &[a, b, c], None)
+        .unwrap()
+        .with_colors(&colors[..3])
+        .unwrap();
+    let pinned = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/canvas-vertices/vertices.rgba"
+    );
+    const FRAME: usize = 16 * 16 * 4;
+    let overlap = Vertices::new(VertexMode::Triangles, &[a, b, c, a, b, c], None)
+        .unwrap()
+        .with_colors(&[
+            colors[0], colors[0], colors[0], colors[2], colors[2], colors[2],
+        ])
+        .unwrap();
+    for (case, mesh) in [(1, grid), (9, tri), (10, overlap)] {
+        let region = Rect::from_origin_size(Offset::ZERO, SIZE);
+        let mut canvas = Canvas::default();
+        canvas.draw_colored_vertices(&mesh, 0.5).unwrap();
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let child = tree.create_picture(canvas.finish(), region);
+        tree.set_children(root, vec![child]);
+        tree.set_root(root);
+        let actual = renderer
+            .capture_layer_image(
+                &tree
+                    .record_offset_layer_for_image(root, region, 1.)
+                    .unwrap(),
+            )
+            .unwrap()
+            .rgba8;
+        if let Ok(output) = std::env::var("INCULAR_VERTEX_CAPTURE_DIR") {
+            std::fs::write(
+                std::path::Path::new(&output).join(format!("native-{case}.rgba")),
+                &actual,
+            )
+            .unwrap();
+        }
+        let expected = &pinned[case * FRAME..(case + 1) * FRAME];
+        assert_eq!(actual.len(), expected.len());
+        let differences: Vec<_> = actual
+            .chunks_exact(4)
+            .zip(expected.chunks_exact(4))
+            .enumerate()
+            .filter(|(_, (actual, expected))| actual != expected)
+            .collect();
+        assert!(
+            differences.is_empty(),
+            "mesh frame {case}: {} differences, first {:?}",
+            differences.len(),
+            differences.first()
+        );
+    }
+}

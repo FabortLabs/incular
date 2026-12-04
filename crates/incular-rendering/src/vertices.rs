@@ -2,7 +2,7 @@
 
 use std::{fmt, sync::Arc};
 
-use incular_core::{Offset, Rect, Size};
+use incular_core::{Color, Offset, Rect, Size};
 
 use crate::PathId;
 
@@ -20,6 +20,8 @@ pub enum VertexMode {
 pub enum VerticesError {
     NonFinitePosition,
     IndexOutOfRange,
+    ColorCountMismatch,
+    MissingColors,
     TooLarge,
 }
 
@@ -28,6 +30,8 @@ impl fmt::Display for VerticesError {
         f.write_str(match self {
             Self::NonFinitePosition => "vertex positions and bounds must be finite",
             Self::IndexOutOfRange => "vertex index is not in the position array",
+            Self::ColorCountMismatch => "one color is required per vertex position",
+            Self::MissingColors => "the mesh has no vertex colors",
             Self::TooLarge => "mesh exceeds the 32-bit vertex or index limit",
         })
     }
@@ -43,8 +47,9 @@ pub struct Vertices(Arc<Geometry>);
 #[derive(Debug)]
 struct Geometry {
     id: PathId,
-    positions: Box<[Offset]>,
-    triangles: Box<[u32]>,
+    positions: Arc<[Offset]>,
+    triangles: Arc<[u32]>,
+    colors: Option<Arc<[Color]>>,
     bounds: Rect,
 }
 
@@ -123,9 +128,34 @@ impl Vertices {
         Ok(Self(Arc::new(Geometry {
             id: crate::paths::next_path_id(),
             positions: positions.into(),
-            triangles: triangles.into_boxed_slice(),
+            triangles: triangles.into(),
+            colors: None,
             bounds,
         })))
+    }
+
+    /// Adds one color per local vertex. Indices address both its color and position.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the color count disagrees with the position count.
+    pub fn with_colors(&self, colors: &[Color]) -> Result<Self, VerticesError> {
+        if colors.len() != self.positions().len() {
+            return Err(VerticesError::ColorCountMismatch);
+        }
+        Ok(Self(Arc::new(Geometry {
+            id: crate::paths::next_path_id(),
+            positions: self.0.positions.clone(),
+            triangles: self.0.triangles.clone(),
+            colors: Some(colors.into()),
+            bounds: self.0.bounds,
+        })))
+    }
+
+    /// Per-vertex colors, when supplied by the caller.
+    #[must_use]
+    pub fn colors(&self) -> Option<&[Color]> {
+        self.0.colors.as_deref()
     }
 
     /// Bounds of the supplied positions, including any unused positions.

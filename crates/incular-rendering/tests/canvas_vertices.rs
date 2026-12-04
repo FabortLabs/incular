@@ -48,3 +48,24 @@ fn indexed_strips_keep_input_order_and_flip_the_alternating_winding() {
         incomplete.triangle_indices()
     );
 }
+
+#[test]
+fn vertex_colors_require_one_value_per_position_and_an_explicit_draw() {
+    let p = [Offset::ZERO, Offset::new(8., 0.), Offset::new(0., 8.)];
+    let geometry = Vertices::new(VertexMode::Triangles, &p, None).unwrap();
+    assert_eq!(
+        geometry.with_colors(&[Color::WHITE]).unwrap_err(),
+        VerticesError::ColorCountMismatch,
+    );
+    let mut canvas = Canvas::default();
+    assert_eq!(
+        canvas.draw_colored_vertices(&geometry, 0.5),
+        Err(VerticesError::MissingColors),
+    );
+    assert!(canvas.finish().is_empty());
+    let colors = [Color::WHITE, Color::TRANSPARENT, Color::BLACK];
+    let colored = geometry.with_colors(&colors).unwrap();
+    assert_eq!(colored.positions(), geometry.positions());
+    assert_eq!(colored.triangle_indices(), geometry.triangle_indices());
+    assert_eq!(colored.colors(), Some(colors.as_slice()));
+}

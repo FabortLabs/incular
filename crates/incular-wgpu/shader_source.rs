@@ -116,6 +116,8 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
     // The other source shaders output straight color and only weight alpha.
     let (math, coverage) = if name == "composite_shader" {
         ("", "color * weight")
+    } else if name == "vertex_mesh_shader" {
+        (include_str!("src/clip_math.wgsl"), "color * weight")
     } else {
         (
             include_str!("src/clip_math.wgsl"),

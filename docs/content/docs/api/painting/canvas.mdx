@@ -66,7 +66,9 @@ Create a `Vertices` mesh from positions and optional 16-bit indices. Set
 `VertexMode` to `Triangles`, `TriangleStrip`, or `TriangleFan`. Drawing
 with `draw_solid_vertices` uses hard triangle edges and one source-over
 color. Shared edges are covered once, while overlapping triangle interiors
-still blend in order. This method does not use vertex colors or shaders.
+still blend in order. Use `Vertices::with_colors` and
+`draw_colored_vertices` to interpolate the vertex colors and their alpha.
+These two drawing methods do not apply a Paint shader.
 
 ## Images
 

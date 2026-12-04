@@ -1,6 +1,6 @@
 struct Out {
   @builtin(position) position: vec4<f32>,
-  @location(0) @interpolate(flat) color: vec4<f32>,
+  @location(0) @interpolate(linear) color: vec4<f32>,
   @location(1) @interpolate(flat) edge_ab: vec4<i32>,
   @location(2) @interpolate(flat) edge_bc: vec4<i32>,
   @location(3) @interpolate(flat) edge_ca: vec4<i32>,
@@ -36,6 +36,7 @@ fn scan_edge(a: vec2<f32>, b: vec2<f32>) -> vec4<i32> {
   @location(8) local_a: vec2<f32>,
   @location(9) local_b: vec2<f32>,
   @location(10) local_c: vec2<f32>,
+  @location(11) packed_color: vec3<u32>,
 ) -> Out {
   let a = place(local_a, affine, translation.xy);
   let b = place(local_b, affine, translation.xy);
@@ -68,7 +69,20 @@ fn scan_edge(a: vec2<f32>, b: vec2<f32>) -> vec4<i32> {
   out.position = vec4<f32>(
     physical.x / surface.x * 2. - 1., 1. - physical.y / surface.y * 2., 0., 1.,
   );
-  out.color = color;
+  out.color = vec4<f32>(color.rgb * color.a, color.a);
+  let det = ab.x * ac.y - ab.y * ac.x;
+  if (surface.z > 0. && abs(det) > 1e-16) {
+    let delta = physical - a;
+    let wb = (delta.x * ac.y - delta.y * ac.x) / det;
+    let wc = (ab.x * delta.y - ab.y * delta.x) / det;
+    let ca = unpack4x8unorm(packed_color.x);
+    let cb = unpack4x8unorm(packed_color.y);
+    let cc = unpack4x8unorm(packed_color.z);
+    let mixed = vec4<f32>(ca.rgb * ca.a, ca.a) * (1. - wb - wc)
+              + vec4<f32>(cb.rgb * cb.a, cb.a) * wb
+              + vec4<f32>(cc.rgb * cc.a, cc.a) * wc;
+    out.color = mixed * color.a;
+  }
   return out;
 }
 
@@ -86,7 +100,7 @@ fn draw_color(input: Out) -> vec4<f32> {
     let ca = crossed(input.edge_ca, pixel.y, pixel.x);
     if ((ab != bc) == ca) { discard; }
   }
-  return input.color;
+  return clamp(input.color, vec4<f32>(0.), vec4<f32>(1.));
 }
 
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {

@@ -16,7 +16,7 @@ void main() {
       const blue = ui.Color(0xff0000ff);
       const white = ui.Color(0x80ffffff);
       final bytes = <int>[];
-      for (var i = 0; i < 9; i++) {
+      for (var i = 0; i < 11; i++) {
         final recorder = ui.PictureRecorder();
         final canvas = ui.Canvas(recorder);
         final vertices = switch (i) {
@@ -30,6 +30,11 @@ void main() {
           3 => ui.Vertices(ui.VertexMode.triangleFan, [a, b, c, d]),
           7 => ui.Vertices(ui.VertexMode.triangles, [a, b, c, a, b, c]),
           8 => ui.Vertices(ui.VertexMode.triangles, [a, b, c], indices: []),
+          10 => ui.Vertices(
+            ui.VertexMode.triangles,
+            [a, b, c, a, b, c],
+            colors: [red, red, red, blue, blue, blue],
+          ),
           _ => ui.Vertices(
             ui.VertexMode.triangles,
             [a, b, c],
