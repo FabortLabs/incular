@@ -198,7 +198,7 @@ fn outset(rect: Rect, by: Offset) -> Rect {
     )
 }
 
-fn uniform_outset(rect: Rect, by: f32) -> Rect {
+pub(crate) fn uniform_outset(rect: Rect, by: f32) -> Rect {
     outset(rect, Offset::new(by, by))
 }
 
@@ -275,6 +275,10 @@ pub(crate) fn display_list_composition_bounds(
                     world
                 };
                 add_composition_bounds(&mut bounds, bounds_with_coverage);
+            }
+            PaintCommand::ClipBacking { bounds: local, .. } => {
+                let world = transform.transform_rect_bbox(*local);
+                add_composition_bounds(&mut bounds, uniform_outset(world, 1. / scale));
             }
             PaintCommand::HardEdgeRect { rect, .. }
             | PaintCommand::LayerImage {

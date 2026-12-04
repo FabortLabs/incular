@@ -942,9 +942,16 @@ impl CustomPainter for PhysicalGroupFill {
             .and_then(|outline| outline.get(size).tight_bounds())
             .unwrap_or(Rect::from_origin_size(Offset::ZERO, size));
         if bounds.size.width > 0. && bounds.size.height > 0. {
-            list.push(PaintCommand::HardEdgeRect {
-                rect: bounds,
-                color: self.color,
+            list.push(if self.outline.is_some() {
+                PaintCommand::ClipBacking {
+                    bounds,
+                    color: self.color,
+                }
+            } else {
+                PaintCommand::HardEdgeRect {
+                    rect: bounds,
+                    color: self.color,
+                }
             });
         }
         list

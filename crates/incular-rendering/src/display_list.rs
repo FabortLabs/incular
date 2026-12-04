@@ -142,6 +142,12 @@ pub enum PaintCommand {
         rect: Rect,
         color: Color,
     },
+    /// A solid field behind a path in an isolated clip. The local bounds
+    /// enclose the clip geometry; they are not a second shape or mask.
+    ClipBacking {
+        bounds: Rect,
+        color: Color,
+    },
     RRect {
         rrect: RRect,
         brush: Brush,

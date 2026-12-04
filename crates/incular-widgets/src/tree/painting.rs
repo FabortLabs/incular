@@ -3885,7 +3885,8 @@ fn painted_bounds(commands: &[PaintCommand], size: Size) -> Rect {
         let local = match command {
             PaintCommand::Rect { rect, .. }
             | PaintCommand::CanvasRect { rect, .. }
-            | PaintCommand::HardEdgeRect { rect, .. } => {
+            | PaintCommand::HardEdgeRect { rect, .. }
+            | PaintCommand::ClipBacking { bounds: rect, .. } => {
                 Some(*rect)
             }
             PaintCommand::RRect { rrect, .. } | PaintCommand::Border { rrect, .. } => {

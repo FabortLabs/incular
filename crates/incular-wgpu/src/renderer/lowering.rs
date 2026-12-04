@@ -423,6 +423,39 @@ impl WgpuRenderer {
                         );
                     }
                 }
+                PaintCommand::ClipBacking { bounds, color } => {
+                    if color.alpha != 0
+                        && bounds.size.width > 0.
+                        && bounds.size.height > 0.
+                        && let Some(world) = transform.try_transform_rect_bbox(*bounds)
+                    {
+                        // drawPaint supplies color to the clip's entire
+                        // fringe. Use a device-aligned cover, never sample
+                        // the transformed local bounds as a second edge.
+                        let area = intersect_clip_with_rect(
+                            clip,
+                            ClipRect::hard(crate::compositor::uniform_outset(world, 1. / scale)),
+                        );
+                        if let Some(pixels) = clip_device_region(
+                            area,
+                            scale,
+                            self.target_width,
+                            self.target_height,
+                        ) {
+                            append_rectangle(
+                                batches,
+                                clip,
+                                RectangleInstance {
+                                    rect: Rect::from_origin_size(
+                                        Offset::new(pixels.x as f32 / scale, pixels.y as f32 / scale),
+                                        Size::new(pixels.width as f32 / scale, pixels.height as f32 / scale),
+                                    ),
+                                    color: *color,
+                                },
+                            );
+                        }
+                    }
+                }
                 PaintCommand::HardEdgeRect { rect, color } => {
                     if transform.is_translation() {
                         append_rectangle(

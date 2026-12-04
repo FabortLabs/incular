@@ -93,6 +93,32 @@ fn verify_replacement(surface: Surface) {
         assert_eq!(tree.element_with_key(&child_key), Some(mounted_child));
         assert_eq!(tree.render_id(mounted_child), Some(mounted_child_render));
         assert_eq!(coverages(&mut tree), expected, "{clip:?}");
+        let display = tree.paint();
+        let mut clips = Vec::new();
+        let mut backing = 0;
+        for command in display.commands() {
+            match command {
+                PaintCommand::PushClip { .. } => clips.push(ClipCoverage::HardEdge),
+                PaintCommand::PushClipRRect { coverage, .. }
+                | PaintCommand::PushClipOval { coverage, .. }
+                | PaintCommand::PushClipPath { coverage, .. } => clips.push(*coverage),
+                PaintCommand::PopClip => {
+                    clips.pop().expect("physical clip restores its scope");
+                }
+                PaintCommand::ClipBacking { bounds, color } => {
+                    assert_eq!(clips.last(), Some(&ClipCoverage::AntiAliasWithSaveLayer));
+                    assert_eq!(Some(*bounds), inner_path().tight_bounds());
+                    assert_eq!(*color, Color::WHITE);
+                    backing += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(clips.is_empty());
+        assert_eq!(
+            backing,
+            usize::from(matches!(surface, Surface::Path) && clip == Clip::AntiAliasWithSaveLayer)
+        );
     }
 }
 

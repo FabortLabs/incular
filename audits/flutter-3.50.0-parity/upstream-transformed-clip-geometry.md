@@ -550,3 +550,29 @@ has 239 changed pixels, down from 240; the four other original clip
 captures are byte-for-byte unchanged. No paired-mismatch was promoted.
 
 [pinned-bevel-strip]: https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L923-L1022
+
+#### The saved path backing is a solid field, not a hard-edged shape
+
+The isolated clip mask was already exact, but the complete saved
+bevel still exceeded its budget. In a Vulkan capture, 147 pixel
+centers just outside the rotated child square accounted for 8,172
+of the remaining 10,157 channel levels. The reference can show red
+there: `RenderPhysicalShape.paint` paints a solid field inside the
+saved clip, not a second hard rectangle that ends at the local box.
+
+The retained saved path now records a backing field. Its local
+bounds identify the clip geometry for culling. WGPU paints an
+outward-aligned device-space cover around those bounds; the path
+clip alone controls the final coverage. The child still paints on top
+within the same isolation group. This adds no offscreen pass and
+does not change ordinary hard rectangles or the rounded model's
+backing path.
+
+The saved bevel is down to 272 changed pixels, a peak delta of 23,
+and 2,319 total channel levels (previously 336 / 64 / 10,157).
+The original physical controls pass all eight historical coverage
+budgets without changing any allowance; the four rounded comparisons
+and the elevated shadow control keep their previous results. The
+isolated bevel backing and mask still match Flutter exactly. The
+full physical captures still differ at some edges, so the original
+paired-mismatch dispositions are unchanged.

@@ -73,12 +73,12 @@ fn capture(
     }
     let mut inner = DisplayList::new();
     if component != Component::Child && isolate {
-        // Fill beyond the whole bevel, so only the isolation mask shades
-        // the red edge. This is the bounded equivalent of drawPaint.
-        inner.push(rect(
-            Rect::from_origin_size(Offset::new(-52., -52.), Size::new(104., 104.)),
-            RED,
-        ));
+        // Use the same field as the widget, with no inflated local
+        // rectangle hiding a second edge at fractional clip pixels.
+        inner.push(PaintCommand::ClipBacking {
+            bounds: square,
+            color: RED,
+        });
     }
     if component != Component::Surface {
         inner.push(if contour_child {

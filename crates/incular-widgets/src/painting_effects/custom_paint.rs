@@ -235,6 +235,7 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             PaintCommand::Rect { .. }
             | PaintCommand::CanvasRect { .. }
             | PaintCommand::HardEdgeRect { .. }
+            | PaintCommand::ClipBacking { .. }
             | PaintCommand::RRect { .. }
             | PaintCommand::Border { .. }
             | PaintCommand::FillPath { .. }
