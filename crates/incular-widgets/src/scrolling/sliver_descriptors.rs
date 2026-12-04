@@ -3124,7 +3124,6 @@ impl Sliver for SliverCrossAxisExpanded {
 /// Constrains the cross-axis dimension of a sliver.
 #[derive(TypedBuilder)]
 pub struct SliverConstrainedCrossAxis {
-    #[builder(setter(transform = |extent: f32| extent.max(0.0)))]
     max_extent: f32,
     #[builder(setter(transform = |sliver: impl Sliver + 'static| {
         Box::new(sliver) as Box<dyn Sliver>
@@ -3136,9 +3135,25 @@ impl SliverConstrainedCrossAxis {
     #[must_use]
     pub fn new(max_extent: f32, sliver: impl Sliver + 'static) -> Self {
         Self {
-            max_extent: max_extent.max(0.0),
+            max_extent,
             sliver: Box::new(sliver),
         }
+    }
+
+    fn resolved_max_extent(&self) -> f32 {
+        #[cfg(debug_assertions)]
+        if self.max_extent < 0.0 || self.max_extent.is_nan() {
+            incular_core::FlutterError::report_error(
+                &incular_core::FlutterErrorDetails::new(
+                    "SliverConstrainedCrossAxis maxExtent must be nonnegative.",
+                )
+                .library("widgets library")
+                .context(incular_core::ErrorDescription::new(
+                    "while creating sliver cross-axis constraints",
+                )),
+            );
+        }
+        self.max_extent.max(0.0)
     }
 }
 
@@ -3148,10 +3163,11 @@ impl Sliver for SliverConstrainedCrossAxis {
     }
 
     fn build_with_config(&self, controller: &ScrollController, axis: Axis, reverse: bool) -> Widget {
+        let max_extent = self.resolved_max_extent();
         let bounds = if axis.is_vertical() {
-            Size::new(self.max_extent, f32::INFINITY)
+            Size::new(max_extent, f32::INFINITY)
         } else {
-            Size::new(f32::INFINITY, self.max_extent)
+            Size::new(f32::INFINITY, max_extent)
         };
         crate::layout::ConstrainedBox::new(
             Constraints::loose(bounds),
@@ -3169,8 +3185,10 @@ impl Sliver for SliverConstrainedCrossAxis {
         axis: Axis,
         reverse: bool,
     ) -> Box<dyn RenderSliver> {
+        let max_extent = self.resolved_max_extent();
         Box::new(super::layout::ConstrainedCrossAxisRenderSliver::new(
-            self.sliver.create_render_sliver(controller, axis, reverse), self.max_extent,
+            self.sliver.create_render_sliver(controller, axis, reverse),
+            max_extent,
         ))
     }
 }

@@ -169,3 +169,17 @@ unsigned, but both the direct constructor and typed builder previously
 silently treated zero as one. Both now diagnose zero in debug builds.
 Positive weights and the release fallback are unchanged. This authored
 check does not add an original registration.
+
+### Constrained lanes diagnose invalid width limits
+
+The authored pinned probe rejects negative, negative-infinite and NaN
+limits in the render constructor. Mounted zero, 125 px and positive
+infinity limits in an 800 px viewport produce widths 0, 125 and 800 px,
+each with the same 18 px main-axis height.
+
+Both native descriptor constructors formerly erased invalid values before
+the render could diagnose them. The lowering path now reports invalid
+limits in debug builds and keeps the existing safe zero-width fallback.
+The valid mounted widths match, including zero and positive infinity.
+Both pinned probe cases and 20 focused native tests passed. These are
+supplementary cases, not additional original registrations.

@@ -74,6 +74,46 @@ fn layout_reports_when_fixed_lanes_leave_no_width_for_a_flex_lane() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
+fn lowering_a_constrained_sliver_reports_negative_and_nan_limits() {
+    const INVALID: &str = "SliverConstrainedCrossAxis maxExtent must be nonnegative.";
+    for limit in [-1., f32::NAN, f32::NEG_INFINITY] {
+        assert_eq!(
+            report(SliverConstrainedCrossAxis::new(limit, lane(18.)), SIZE),
+            [INVALID]
+        );
+        assert_eq!(
+            report(
+                SliverConstrainedCrossAxis::builder()
+                    .sliver(lane(18.))
+                    .max_extent(limit)
+                    .build(),
+                SIZE,
+            ),
+            [INVALID]
+        );
+    }
+}
+
+#[test]
+fn zero_and_infinite_cross_axis_limits_resolve_against_the_viewport() {
+    for (limit, width) in [(0., 0.), (125., 125.), (f32::INFINITY, 800.)] {
+        let child = Widget::from(SizedBox::new().height(18.)).with_key("lane child");
+        let sliver = SliverConstrainedCrossAxis::new(limit, SliverToBoxAdapter::new(child));
+        let mut tree = WidgetTree::new();
+        tree.mount(scene(sliver, ScrollController::new())).unwrap();
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        let child = tree.element_with_key(&"lane child".into()).unwrap();
+        assert_eq!(
+            tree.element_bounds(child).unwrap().size,
+            Size::new(width, 18.)
+        );
+        tree.verify_invariants().unwrap();
+    }
+}
+
+#[test]
 fn a_cross_axis_group_still_accepts_a_zero_width_viewport() {
     let child = Box::new(lane(200.)) as Box<dyn Sliver>;
     assert!(report(SliverCrossAxisGroup::new([child]), Size::new(0., 600.)).is_empty());
