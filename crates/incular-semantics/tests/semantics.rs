@@ -285,16 +285,25 @@ fn sort_keys_reject_incompatible_concrete_types_before_consulting_names() {
     let ordinal = OrdinalSortKey::new(0.);
     let number = Custom::new(0_i32);
     let other_type = Custom::named(0_i64, "elsewhere");
-    assert_eq!(Key::Ordinal(&ordinal).compare_to(Key::Custom(&number)),
-        Err(IncompatibleSemanticsSortKeyTypes));
-    assert_eq!(Key::Custom(&number).compare_to(Key::Ordinal(&ordinal)),
-        Err(IncompatibleSemanticsSortKeyTypes));
-    assert_eq!(Key::Custom(&number).compare_to(Key::Custom(&other_type)),
-        Err(IncompatibleSemanticsSortKeyTypes));
+    assert_eq!(
+        Key::Ordinal(&ordinal).compare_to(Key::Custom(&number)),
+        Err(IncompatibleSemanticsSortKeyTypes)
+    );
+    assert_eq!(
+        Key::Custom(&number).compare_to(Key::Ordinal(&ordinal)),
+        Err(IncompatibleSemanticsSortKeyTypes)
+    );
+    assert_eq!(
+        Key::Custom(&number).compare_to(Key::Custom(&other_type)),
+        Err(IncompatibleSemanticsSortKeyTypes)
+    );
     assert!(!Key::Custom(&number).shares_group_with(Key::Custom(&other_type)));
 
     let another_group = Custom::named(-99_i32, "group");
-    assert_eq!(Key::Custom(&number).compare_to(Key::Custom(&another_group)), Ok(Less));
+    assert_eq!(
+        Key::Custom(&number).compare_to(Key::Custom(&another_group)),
+        Ok(Less)
+    );
     assert!(!Key::Custom(&number).shares_group_with(Key::Custom(&another_group)));
 }
 
@@ -303,12 +312,18 @@ fn ordinal_comparison_within_the_same_name_has_all_eight_cases() {
     use incular_semantics::SemanticsSortKeyRef as Key;
     for name in [None, Some("a")] {
         for (left, right, expected) in [
-            (0., 0., Equal), (0., 1., Less), (1., 0., Greater), (1., 1., Equal),
+            (0., 0., Equal),
+            (0., 1., Less),
+            (1., 0., Greater),
+            (1., 1., Equal),
         ] {
             let left = ordinal(left, name);
             let right = ordinal(right, name);
             assert!(Key::Ordinal(&left).shares_group_with(Key::Ordinal(&right)));
-            assert_eq!(Key::Ordinal(&left).compare_to(Key::Ordinal(&right)), Ok(expected));
+            assert_eq!(
+                Key::Ordinal(&left).compare_to(Key::Ordinal(&right)),
+                Ok(expected)
+            );
         }
     }
 }
@@ -320,28 +335,56 @@ fn visibility_inspection_allows_only_a_childless_empty_root_or_consumed_empty_ch
     let empty = Rect::from_origin_size(Offset::ZERO, Size::new(0., 10.));
     let visible = Rect::from_origin_size(Offset::ZERO, Size::new(10., 10.));
     let mut tree = SemanticsTree::new();
-    let root = tree.insert(SemanticNode { bounds: empty, ..node(placeholder()) });
-    let child = tree.insert(SemanticNode { bounds: empty, ..node(placeholder()) });
-    let collapsed_grandchild = tree.insert(SemanticNode { bounds: empty, ..node(placeholder()) });
+    let root = tree.insert(SemanticNode {
+        bounds: empty,
+        ..node(placeholder())
+    });
+    let child = tree.insert(SemanticNode {
+        bounds: empty,
+        ..node(placeholder())
+    });
+    let collapsed_grandchild = tree.insert(SemanticNode {
+        bounds: empty,
+        ..node(placeholder())
+    });
     tree.update_geometry(child, empty, &[collapsed_grandchild]);
     tree.set_root(Some(root));
     assert!(tree.validate_visibility().is_ok(), "empty root alone");
 
     tree.update_geometry(root, visible, &[child]);
-    assert!(tree.validate_visibility_with_merge_boundaries(|node| node.id == root).is_ok());
+    assert!(
+        tree.validate_visibility_with_merge_boundaries(|node| node.id == root)
+            .is_ok()
+    );
 
     tree.update_geometry(child, visible, &[]);
     assert!(tree.validate_visibility().is_ok());
 
     tree.update_geometry(root, empty, &[child]);
     tree.update_geometry(child, empty, &[collapsed_grandchild]);
-    let error = tree.validate_visibility_with_merge_boundaries(|node| node.id == root).unwrap_err();
-    assert_eq!(error.nodes(), &[InvisibleSemanticsNode { node: root, parent: None, bounds: empty }]);
+    let error = tree
+        .validate_visibility_with_merge_boundaries(|node| node.id == root)
+        .unwrap_err();
+    assert_eq!(
+        error.nodes(),
+        &[InvisibleSemanticsNode {
+            node: root,
+            parent: None,
+            bounds: empty
+        }]
+    );
     assert!(error.to_string().contains("root with children"));
 
     tree.update_geometry(root, visible, &[child]);
     let error = tree.validate_visibility().unwrap_err();
-    assert_eq!(error.nodes(), &[InvisibleSemanticsNode { node: child, parent: Some(root), bounds: empty }]);
+    assert_eq!(
+        error.nodes(),
+        &[InvisibleSemanticsNode {
+            node: child,
+            parent: Some(root),
+            bounds: empty
+        }]
+    );
     assert!(error.to_string().contains("is a child of"));
 
     // Hidden viewport cache entries are valid when their geometry is nonempty.
@@ -422,7 +465,10 @@ fn diagnostic_names_custom_actions_in_order_and_bounds_the_list() {
     let stamp = tree.revision();
     let dump = tree.debug_dump();
     assert!(dump.contains("actions=[Custom]"), "{dump}");
-    assert!(dump.contains("customActions: action1, action2, action3"), "{dump}");
+    assert!(
+        dump.contains("customActions: action1, action2, action3"),
+        "{dump}"
+    );
     let limited = tree.debug_dump_limited(1, 4, 11);
     assert!(limited.contains("customActions: action1, ac…"), "{limited}");
     assert!(!limited.contains("action2"));
@@ -455,14 +501,19 @@ fn exhausting_the_flutter_id_range_never_aliases_a_recycled_semantic_node() {
     let replacement = tree.insert(node(placeholder()));
     assert!(live.insert(replacement));
     assert_eq!(replacement.0.index(), removed.0.index());
-    assert_ne!(replacement, removed, "the recycled slot has a new generation");
+    assert_ne!(
+        replacement, removed,
+        "the recycled slot has a new generation"
+    );
     assert_eq!(tree.iter().count(), count);
     assert!(tree.node(removed).is_none());
     assert!(!tree.update(removed, node(removed)));
     assert!(tree.remove(removed).is_none());
     assert!(tree.node(replacement).is_some());
     assert_eq!(
-        tree.changed_since(cutover).map(|(id, _)| id).collect::<Vec<_>>(),
+        tree.changed_since(cutover)
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>(),
         [replacement]
     );
 }
@@ -525,7 +576,9 @@ fn a_replacement_node_cannot_change_the_retained_identity_of_its_slot() {
     assert_eq!(tree.node(other).unwrap().label, None);
     assert_eq!(tree.root(), Some(original));
     assert_eq!(
-        tree.changed_since(revision).map(|(slot, node)| (slot, node.id)).collect::<Vec<_>>(),
+        tree.changed_since(revision)
+            .map(|(slot, node)| (slot, node.id))
+            .collect::<Vec<_>>(),
         [(original, original)]
     );
 }
@@ -580,7 +633,10 @@ fn a_parked_owner_is_absent_from_accessibility_until_its_id_is_restored() {
     let before_restore = tree.revision();
     assert!(tree.restore_parked(
         original,
-        SemanticNode { label: Some("current label".into()), ..node(placeholder()) },
+        SemanticNode {
+            label: Some("current label".into()),
+            ..node(placeholder())
+        },
     ));
     assert_eq!(
         tree.changed_since(before_restore)
