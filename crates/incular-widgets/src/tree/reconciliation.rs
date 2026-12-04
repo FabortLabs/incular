@@ -3700,7 +3700,7 @@ impl WidgetTree {
             };
             let controller = controller.clone();
             let dispatcher = if style != OverscrollStyle::None {
-                { crate::NotificationDispatcher::of(&BuildContext::new(&element.build_context)) }
+                crate::NotificationDispatcher::of(&BuildContext::new(&element.build_context))
             } else {
                 Default::default()
             };
