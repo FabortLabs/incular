@@ -170,3 +170,14 @@ match their complete independent absolute-path controls with
 mask stays at the previous position. The two pinned cases and three
 focused wgpu tests passed; the shadow kernels are not compared
 pixel-for-pixel across renderers.
+
+### Live reclip keeps a focused editor connected
+
+A real pointer tap focuses the editor while its first word is inside
+the original clip. A clip notification then moves the hit region
+away without remounting the editor, clearing the selected range, or
+hiding or replacing the keyboard client. The same Backspace edits
+the selected characters in `draft` to leave `dft` in both engines.
+The [pinned Flutter probe](reference-probes/test/live_physical_editor_focus_test.dart)
+and five focused native cases passed. This checks the framework's
+input connection, not a physical IME.
