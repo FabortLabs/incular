@@ -698,6 +698,7 @@ fn list_view_prototype_item_measures_children() {
     let display = tree.paint();
     assert!(
         !display
+            .expanded()
             .commands()
             .iter()
             .any(|cmd| matches!(cmd, PaintCommand::Rect { color, .. } if *color == prototype_ink))
@@ -1496,10 +1497,7 @@ fn wheel_sample_completion_preserves_reentrant_activity() {
         .expect("listener retained its takeover");
     assert!(!controller.begin_activity(), "newer bracket still open");
     assert!(taken.finish());
-    assert_eq!(
-        events.borrow().as_slice(),
-        &[UserScroll, Start, End]
-    );
+    assert_eq!(events.borrow().as_slice(), &[UserScroll, Start, End]);
 }
 
 fn touch(
@@ -1834,13 +1832,25 @@ fn touch_drag_unmount_ends_bracket() {
     // y=52 updates, and unmount ends the bracket.
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, UserScroll, incular_scroll::ScrollNotificationType::Update, End, UserScroll]
+        &[
+            Start,
+            UserScroll,
+            incular_scroll::ScrollNotificationType::Update,
+            End,
+            UserScroll
+        ]
     );
     assert_eq!(controller.metric_owner(), None);
     touch(&mut tree, 1, Offset::new(50., 74.), Up, 20);
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, UserScroll, incular_scroll::ScrollNotificationType::Update, End, UserScroll],
+        &[
+            Start,
+            UserScroll,
+            incular_scroll::ScrollNotificationType::Update,
+            End,
+            UserScroll
+        ],
         "dead-stream release stays silent"
     );
 }
@@ -2109,8 +2119,8 @@ fn fling_interrupted_by_new_drag_continues() {
     assert_eq!(
         events.borrow().as_slice(),
         &[
-            Start, UserScroll, Update, Update, Update, End, UserScroll,
-            Start, UserScroll, Update, Update, End, UserScroll
+            Start, UserScroll, Update, Update, Update, End, UserScroll, Start, UserScroll, Update,
+            Update, End, UserScroll
         ]
     );
     assert_eq!(
@@ -2289,7 +2299,9 @@ fn fling_arriving_at_upper_boundary_finishes_on_that_step() {
     assert_eq!(controller.offset(), 200.);
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, UserScroll, Update, Update, Update, Overscroll, End, UserScroll],
+        &[
+            Start, UserScroll, Update, Update, Update, Overscroll, End, UserScroll
+        ],
         "final movement and its Update are preserved; the clamped excess reports Overscroll"
     );
     assert_eq!(directions.borrow().as_slice(), &[1, 0]);
@@ -2352,7 +2364,9 @@ fn fling_arriving_at_lower_boundary_finishes_on_that_step() {
     assert_eq!(controller.offset(), 0.);
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, UserScroll, Update, Update, Update, Overscroll, End, UserScroll],
+        &[
+            Start, UserScroll, Update, Update, Update, Overscroll, End, UserScroll
+        ],
         "final movement and its Update are preserved; the clamped excess reports Overscroll"
     );
     assert_eq!(directions.borrow().as_slice(), &[-1, 0]);
@@ -2848,7 +2862,10 @@ fn tap_child_taps_and_still_scrolls() {
     touch(&mut tree, 2, Offset::new(50., 74.), Up, 2_000);
     assert_eq!(taps.get(), 1, "drag is not a tap");
     assert_eq!(controller.offset(), 78.);
-    assert_eq!(events.borrow().as_slice(), &[Start, UserScroll, Update, End, UserScroll]);
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[Start, UserScroll, Update, End, UserScroll]
+    );
 }
 
 #[test]
@@ -2914,7 +2931,10 @@ fn competing_drag_child_arbitrates_by_axis() {
     // The accepting move starts the drag with no update; the move to y=74 scrolls by 22.
     assert_eq!(controller.offset(), 78.);
     assert_eq!(child_deltas.borrow().len(), 1, "child stays silent");
-    assert_eq!(events.borrow().as_slice(), &[Start, UserScroll, Update, End, UserScroll]);
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[Start, UserScroll, Update, End, UserScroll]
+    );
 }
 
 #[test]
@@ -3083,7 +3103,10 @@ fn nested_drag_inner_consumes_all() {
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
     assert_eq!(inner.offset(), 22.);
     assert_eq!(outer.offset(), 0.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, Update, End, UserScroll]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, Update, End, UserScroll]
+    );
     assert!(outer_events.borrow().is_empty());
 }
 
@@ -3120,7 +3143,10 @@ fn nested_drag_partial_then_boundary_spills_outward() {
         44.,
         "input displacement is fully consumed"
     );
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, Update, End, UserScroll]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, Update, End, UserScroll]
+    );
     assert_eq!(
         outer_events.borrow().as_slice(),
         &[Start, Update, Update, End]
@@ -3154,7 +3180,10 @@ fn nested_drag_inner_at_boundary_spills_all_outward() {
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 22.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
+    );
     assert_eq!(outer_events.borrow().as_slice(), &[Start, Update, End]);
 }
 
@@ -3186,7 +3215,10 @@ fn nested_drag_both_pinned_moves_nothing_but_brackets_both() {
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 90.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
+    );
     assert_eq!(outer_events.borrow().as_slice(), &[Start, End]);
 }
 
@@ -3243,7 +3275,10 @@ fn nested_drag_reversed_pair_converts_signs_once() {
         44.,
         "reversed units convert exactly once per viewport"
     );
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, Update, End, UserScroll]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, Update, End, UserScroll]
+    );
     assert_eq!(
         outer_events.borrow().as_slice(),
         &[Start, Update, Update, End]
@@ -3298,7 +3333,10 @@ fn nested_drag_mixed_reversal_spills_with_opposite_sign() {
     touch(&mut tree, 1, Offset::new(50., 114.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 28.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
+    );
     assert_eq!(outer_events.borrow().as_slice(), &[Start, Update, End]);
 }
 
@@ -3379,7 +3417,10 @@ fn nested_drag_cancel_closes_every_bracket() {
     fling_touch(&mut tree, base, 1, Offset::new(50., 26.), Cancel, 30);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 22.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
+    );
     assert_eq!(outer_events.borrow().as_slice(), &[Start, Update, End]);
     assert!(!tree.pump_scroll_flings(base + Duration::from_millis(46), false));
 }
@@ -3433,7 +3474,10 @@ fn nested_drag_unmount_inner_midstream_completes_coherently() {
     touch(&mut tree, 1, Offset::new(50., 4.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 22., "spilled offset survives");
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
+    );
     assert_eq!(outer_events.borrow().as_slice(), &[Start, Update, End]);
 }
 
@@ -3485,7 +3529,10 @@ fn nested_drag_outer_replacement_stops_routing() {
             .count(),
         1
     );
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
+    );
 }
 
 #[test]
@@ -3585,7 +3632,10 @@ fn nested_drag_shared_controller_rejected_and_inert() {
     touch(&mut tree, 1, Offset::new(50., 4.), Up, 5_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 44.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
+    );
     assert_eq!(
         outer_events.borrow().as_slice(),
         &[Start, Update, Update, End]
@@ -3637,7 +3687,10 @@ fn nested_drag_outer_start_listener_jump_keeps_one_tenure() {
         outer_events.borrow().as_slice(),
         &[Update, Start, Update, End]
     );
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
+    );
 }
 
 #[test]
@@ -4236,7 +4289,9 @@ fn fling_update_listener_jump_away_never_resumes() {
     // Start, the two moves' Updates, the fling step's Update, the listener's jump Update, End.
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, UserScroll, Update, Update, Update, Update, End, UserScroll],
+        &[
+            Start, UserScroll, Update, Update, Update, Update, End, UserScroll
+        ],
         "driver step, listener jump, then close — no resume"
     );
     assert!(!tree.pump_scroll_flings(base + Duration::from_millis(62), false));

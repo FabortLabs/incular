@@ -46,6 +46,7 @@ fn color_change_and_zero_opacity_leave_unpainted_text_hittable() {
     tree.layout(viewport()).unwrap();
     assert!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .any(|op| matches!(op, PaintCommand::GlyphRun { .. }))
@@ -68,6 +69,7 @@ fn color_change_and_zero_opacity_leave_unpainted_text_hittable() {
     tree.layout(viewport()).unwrap();
     assert!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .all(|op| !matches!(op, PaintCommand::GlyphRun { .. }))

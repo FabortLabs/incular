@@ -47,6 +47,7 @@ fn transparent_image() -> ImageHandle {
 fn color_paints_first_then_a_compound_border_paints_outside_to_inside() {
     let display = mounted(ShapeDecoration::new(compound()).color(BLUE), None);
     let colors: Vec<_> = display
+        .expanded()
         .commands()
         .iter()
         .filter_map(|item| match item {
@@ -71,7 +72,7 @@ fn image_draws_before_both_borders_and_is_clipped_inside_the_compound_stroke() {
     );
     let mut operations = vec![];
     let mut clip_depth = 0;
-    for item in display.commands() {
+    for item in display.expanded().commands() {
         match item {
             PaintCommand::PushClipPath { path, .. } => {
                 assert!(!path.contains(Offset::new(1.5, 20.), FillRule::NonZero));
@@ -187,7 +188,8 @@ fn directional_radial_gradient_resolves_the_radius_and_focal_point_inside_the_sh
         ShapeDecoration::new(border)
             .aligned_gradient(AlignedShapeGradient::Radial(gradient.into())),
         Some(TextDirection::Rtl),
-    );
+    )
+    .expanded();
     let shader = display
         .commands()
         .iter()
@@ -324,6 +326,7 @@ fn debug_shadow_override_leaves_the_spread_shape_and_can_restore_live_blur() {
             .unwrap();
         let list = tree.paint();
         let has_blur = list
+            .expanded()
             .commands()
             .iter()
             .any(|item| matches!(item, PaintCommand::PushBlur { .. }));
@@ -332,7 +335,7 @@ fn debug_shadow_override_leaves_the_spread_shape_and_can_restore_live_blur() {
         assert_eq!(tree.element_bounds(child), Some(bounding_box));
         if disable {
             let spread = Rect::from_origin_size(Offset::new(-5., -5.), Size::new(120., 120.));
-            assert!(list.commands().iter().any(|item| match item {
+            assert!(list.expanded().commands().iter().any(|item| match item {
                 PaintCommand::Rect { color, rect, .. } => *color == RED && *rect == spread,
                 PaintCommand::FillPath {
                     brush: Brush::Solid(color),

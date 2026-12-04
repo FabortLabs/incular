@@ -198,7 +198,7 @@ fn background_and_foreground_painters_publish_their_actual_retained_picture_cach
         }
         layout(&mut tree, Size::new(800., 600.));
         let paint = tree.paint();
-        assert!(paint.commands().iter().any(|command| matches!(
+        assert!(paint.expanded().commands().iter().any(|command| matches!(
             command, PaintCommand::Rect { color: actual, rect } if *actual == color && rect.size == slot
         )));
         let layers = tree.compositor_layers();

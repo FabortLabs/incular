@@ -43,6 +43,7 @@ fn expected(direction: TextDirection) -> CornerRadii {
 
 fn check_fill(list: &incular_rendering::DisplayList, direction: TextDirection) {
     let rounded: Vec<_> = list
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

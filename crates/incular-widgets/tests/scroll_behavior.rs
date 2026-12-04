@@ -452,11 +452,13 @@ fn pull_android_edge_and_count_glows(tree: &mut WidgetTree) -> usize {
     let paint = tree.paint();
     assert!(
         !paint
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::PushMatrixFilter { .. }))
     );
     paint
+        .expanded()
         .commands()
         .iter()
         .filter(|command| matches!(command, PaintCommand::FillPath { .. }))

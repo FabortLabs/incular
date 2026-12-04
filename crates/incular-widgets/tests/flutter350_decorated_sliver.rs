@@ -48,7 +48,7 @@ fn border_rects(list: &DisplayList) -> Vec<Rect> {
 fn border_rects_with_color(list: &DisplayList, color: Color) -> Vec<Rect> {
     let mut transforms = vec![Offset::ZERO];
     let mut result = Vec::new();
-    for cmd in list.commands() {
+    for cmd in list.expanded().commands() {
         match cmd {
             PaintCommand::PushTransform { transform } => {
                 transforms
@@ -179,6 +179,7 @@ fn box_decoration_paints_in_front_or_behind_without_changing_the_hit_target() {
         tree.update_compositor(Instant::now()).unwrap();
         let layer_order: Vec<_> = tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| {
@@ -272,10 +273,11 @@ fn decorated_pinned_header_keeps_its_outline_at_the_viewport_edge() {
                 Size::new(299., 49.)
             )],
         );
-        let border = list.commands().iter().position(|command| {
+        let border = list.expanded().commands().iter().position(|command| {
             matches!(command, PaintCommand::Border { border, .. } if border.color == EDGE)
         }).unwrap();
         let content = list
+            .expanded()
             .commands()
             .iter()
             .position(
@@ -325,7 +327,7 @@ fn assert_stretched_outline(tree: &mut WidgetTree, height: f32) {
     tree.update_compositor(Instant::now()).unwrap();
     let mut transforms = vec![Offset::ZERO];
     let mut found = Vec::new();
-    for command in tree.paint().commands() {
+    for command in tree.paint().expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms

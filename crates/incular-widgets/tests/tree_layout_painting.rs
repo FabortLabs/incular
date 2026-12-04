@@ -294,6 +294,7 @@ fn icons_fit_and_center_their_declared_logical_box() {
         .unwrap();
     let display = tree.paint();
     let bounds = display
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {
@@ -793,7 +794,7 @@ fn custom_paint_replays_its_display_list_in_the_retained_picture() {
         .unwrap();
     tree.layout(Constraints::tight(Size::new(10., 8.)))
         .expect("layout");
-    assert!(tree.paint().commands().iter().any(|command| {
+    assert!(tree.paint().expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::Rect { rect, .. } if rect.size == Size::new(4., 3.))
     }));
 }
@@ -1191,7 +1192,7 @@ fn effect_parameter_animation_is_compositor_only_and_keeps_semantics() {
         .expect("compositor update");
     assert!(changed);
     let list = tree.paint();
-    assert!(list.commands().iter().any(|command| {
+    assert!(list.expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::PushBlur { blur, .. } if blur.sigma_x == 14.)
     }));
     assert_eq!(tree.diagnostics().paints, paints);

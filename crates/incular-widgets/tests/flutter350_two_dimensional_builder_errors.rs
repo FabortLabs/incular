@@ -23,7 +23,7 @@ fn fallback_drawn(tree: &mut WidgetTree) -> bool {
     } else {
         0xf0c0c0c0
     };
-    tree.paint().commands().iter().any(|command| {
+    tree.paint().expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::Rect { color, .. } if color.to_argb32() == expected)
     })
 }

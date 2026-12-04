@@ -177,6 +177,7 @@ fn both_unbounded_axes_report_an_error_instead_of_laying_out_at_zero() {
         assert_eq!(tree.element_bounds(child).unwrap().size, expected);
         let painted = tree.paint();
         let sizes = painted
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

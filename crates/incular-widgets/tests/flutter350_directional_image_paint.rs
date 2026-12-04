@@ -85,7 +85,7 @@ fn image_draws(list: &DisplayList, source: &ImageHandle) -> Draws {
         clips: vec![],
     };
     let mut stack = vec![Transform::IDENTITY];
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         let current = *stack.last().expect("transform stack");
         match command {
             PaintCommand::PushTransform { transform } => stack.push(current.then(*transform)),

@@ -126,7 +126,7 @@ fn converted_shapes_keep_relative_shader_image_and_shadow_until_painting() {
         tree.layout(Constraints::tight(SIZE)).unwrap();
         tree.update_compositor(incular_core::time::Instant::now())
             .unwrap();
-        let list = tree.paint();
+        let list = tree.paint().expanded();
         let brush = list
             .commands()
             .iter()

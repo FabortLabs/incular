@@ -31,7 +31,7 @@ fn glyph_bounds(list: &incular_rendering::DisplayList) -> (f32, f32) {
     let mut stack = vec![Offset::ZERO];
     let mut min = f32::INFINITY;
     let mut max = f32::NEG_INFINITY;
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let top = *stack.last().expect("transform stack");
@@ -100,10 +100,14 @@ fn assert_right_at(bounds: (f32, f32), edge: f32, message: &str) {
 }
 
 fn caret_edges(list: &incular_rendering::DisplayList, color: incular_core::Color) -> (f32, f32) {
-    let rect = list.commands().iter().find_map(|command| match command {
-        PaintCommand::Rect { rect, color: paint } if *paint == color => Some(*rect),
-        _ => None,
-    });
+    let rect = list
+        .expanded()
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::Rect { rect, color: paint } if *paint == color => Some(*rect),
+            _ => None,
+        });
     let rect = rect.expect("focused EditableText must paint its caret");
     (rect.origin.x, rect.origin.x + rect.size.width)
 }
@@ -115,7 +119,7 @@ fn glyph_cluster_bounds(
 ) -> (f32, f32) {
     let mut stack = vec![Offset::ZERO];
     let mut bounds: Option<(f32, f32)> = None;
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let top = *stack.last().expect("transform stack");
@@ -146,7 +150,8 @@ fn glyph_cluster_bounds(
 }
 
 fn colored_rects(list: &incular_rendering::DisplayList, color: Color) -> Vec<incular_core::Rect> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { rect, color: paint } if *paint == color => Some(*rect),

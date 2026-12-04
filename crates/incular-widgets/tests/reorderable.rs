@@ -1262,7 +1262,7 @@ fn sliver_reorder_proxy_preserves_ambient_text_and_icon_paint() {
         let paint = tree.paint();
         let mut text = Vec::new();
         let mut icons = Vec::new();
-        for command in paint.commands() {
+        for command in paint.expanded().commands() {
             match command {
                 PaintCommand::GlyphRun { color, .. } => text.push(*color),
                 PaintCommand::FillPath {
@@ -1926,6 +1926,7 @@ fn reorder_proxy_decorator_lifts_and_fades_only_the_mounted_dragged_row() {
         let _ = tree.tick_animations(at);
         tree.layout(Constraints::tight(size)).unwrap();
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|cmd| match cmd {

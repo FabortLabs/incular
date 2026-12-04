@@ -272,6 +272,7 @@ fn clipping_defaults_to_none_and_explicit_antialias_changes_paint_immediately() 
         scene
             .tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .filter(|command| {
@@ -397,6 +398,7 @@ fn childless_container_updates_the_same_render_object_and_paints_the_final_color
         scene
             .tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|cmd| match cmd {

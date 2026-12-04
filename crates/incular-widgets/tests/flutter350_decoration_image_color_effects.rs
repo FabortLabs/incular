@@ -31,7 +31,7 @@ fn commands_in(image: DecorationImage, size: Size) -> Vec<PaintCommand> {
     tree.layout(Constraints::tight(size)).unwrap();
     tree.update_compositor(incular_core::time::Instant::now())
         .unwrap();
-    tree.paint().commands().to_vec()
+    tree.paint().expanded().commands().to_vec()
 }
 
 fn sample_center(commands: &[PaintCommand]) -> [u8; 4] {

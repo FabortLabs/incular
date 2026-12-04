@@ -179,8 +179,8 @@ fn duplicate_child_paint_reports_once_and_keeps_the_previous_scene_until_recover
     assert!(error.starts_with("Cannot call paintChild twice for the same child."));
     assert!(error.contains("Layout attempted to paint child 0 multiple times."));
     assert_eq!(
-        previous.commands(),
-        rejected.commands(),
+        previous.expanded().commands(),
+        rejected.expanded().commands(),
         "no partial paint replaces the good scene"
     );
 
@@ -188,6 +188,7 @@ fn duplicate_child_paint_reports_once_and_keeps_the_previous_scene_until_recover
     tree.layout(dimension).unwrap();
     let corrected = tree.try_paint().unwrap();
     let ink: Vec<_> = corrected
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -221,6 +222,7 @@ fn flow_child_is_painted_with_requested_twenty_percent_opacity() {
     layout(&mut tree, Size::new(800., 600.));
     let picture = tree.paint();
     let alphas: Vec<_> = picture
+        .expanded()
         .commands()
         .iter()
         .filter_map(|c| match c {
@@ -291,6 +293,7 @@ fn overlap_dispatches_to_the_last_child_in_delegate_paint_order() {
         layout(&mut tree, Size::new(800., 600.));
         let actual = tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

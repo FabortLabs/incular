@@ -53,6 +53,7 @@ fn fixed_horizontal_offset_clips_fitting_text_and_does_not_relayout_on_change() 
     let render = tree.render_id(root).unwrap();
     assert!(
         paint(&mut tree)
+            .expanded()
             .commands()
             .iter()
             .all(|command| { !matches!(command, PaintCommand::PushClip { .. }) })
@@ -71,7 +72,8 @@ fn fixed_horizontal_offset_clips_fitting_text_and_does_not_relayout_on_change() 
     let list = paint(&mut tree);
     assert_eq!(tree.diagnostics().layouts, initial_layouts);
     assert!(
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .any(|command| { matches!(command, PaintCommand::PushClip { rect } if *rect == clip) })
     );

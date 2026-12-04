@@ -216,10 +216,16 @@ fn a_live_snapshot_painter_can_omit_or_record_the_real_child() {
             child.clone(),
         ))
         .unwrap();
-    assert!(frame(&mut tree).commands().iter().all(|command| matches!(
-        command,
-        PaintCommand::PushTransform { .. } | PaintCommand::PopTransform
-    )));
+    assert!(
+        frame(&mut tree)
+            .expanded()
+            .commands()
+            .iter()
+            .all(|command| matches!(
+                command,
+                PaintCommand::PushTransform { .. } | PaintCommand::PopTransform
+            ))
+    );
     assert_eq!(calls.get(), 0);
 
     // Turning on snapshotting invokes the real child before presenting
@@ -240,9 +246,14 @@ fn a_live_snapshot_painter_can_omit_or_record_the_real_child() {
     )
     .unwrap();
     let live = frame(&mut tree);
-    assert!(live.commands().iter().any(|command| matches!(command,
-        PaintCommand::Rect { color, .. } if *color == Color::WHITE
-    )));
+    assert!(
+        live.expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::Rect { color, .. } if *color == Color::WHITE
+            ))
+    );
 }
 
 #[cfg(debug_assertions)]

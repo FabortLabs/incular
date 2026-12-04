@@ -36,7 +36,8 @@ fn layout(tree: &mut WidgetTree) {
 
 /// Solid colors in paint order.
 fn painted_colors(list: &DisplayList) -> Vec<Color> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { color, .. } => Some(*color),
@@ -395,7 +396,8 @@ fn decorated_box_transition_interpolates_the_fill_of_mixed_decoration_kinds() {
 /// The sampling of every matrix filter stage in paint order
 /// (transitions-003).
 fn matrix_filter_samplings(list: &DisplayList) -> Vec<incular_rendering::ImageSampling> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::PushMatrixFilter { sampling, .. } => Some(*sampling),

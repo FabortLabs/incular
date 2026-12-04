@@ -25,7 +25,7 @@ fn layout(tree: &mut WidgetTree) -> DisplayList {
 }
 
 fn rgb(frame: &DisplayList, expected: Color) -> bool {
-    frame.commands().iter().any(|command| {
+    frame.expanded().commands().iter().any(|command| {
         matches!(
             command, PaintCommand::Rect { color, .. }
             | PaintCommand::HardEdgeRect { color, .. }
@@ -67,6 +67,7 @@ fn scene_with_content(content: Widget) -> Widget {
 
 fn glyphs(frame: &DisplayList) -> Vec<u32> {
     frame
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -114,6 +115,7 @@ fn a_build_panic_reports_its_message_draws_a_fallback_and_preserves_the_mounted_
                     assert!(rgb(&frame, RED) && rgb(&frame, GREEN));
                     assert!(
                         frame
+                            .expanded()
                             .commands()
                             .iter()
                             .any(|cmd| matches!(cmd, PaintCommand::GlyphRun { .. }))
@@ -133,6 +135,7 @@ fn a_build_panic_reports_its_message_draws_a_fallback_and_preserves_the_mounted_
                     assert!(rgb(&recovered, RED) && rgb(&recovered, GREEN));
                     assert!(
                         !recovered
+                            .expanded()
                             .commands()
                             .iter()
                             .any(|cmd| matches!(cmd, PaintCommand::GlyphRun { .. }))
@@ -183,6 +186,7 @@ fn a_panicking_error_widget_factory_reports_the_new_failure_and_uses_the_default
                     assert!(rgb(&frame, RED) && rgb(&frame, GREEN));
                     assert!(
                         frame
+                            .expanded()
                             .commands()
                             .iter()
                             .any(|cmd| matches!(cmd, PaintCommand::GlyphRun { .. }))
@@ -287,7 +291,7 @@ fn a_custom_empty_error_message_draws_its_surface_without_any_glyphs() {
                     assert!(glyphs(&frame).is_empty());
                     let id = tree.element_with_key(&Key::from("empty error")).unwrap();
                     assert_eq!(tree.element_layout_size(id), Some(Size::new(600., 400.)));
-                    assert!(frame.commands().iter().any(|command| matches!(
+                    assert!(frame.expanded().commands().iter().any(|command| matches!(
                         command,
                         PaintCommand::Rect { rect, .. }
                             if *rect == incular_core::Rect::from_origin_size(incular_core::Offset::ZERO, Size::new(600., 400.))

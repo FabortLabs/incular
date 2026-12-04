@@ -57,7 +57,7 @@ fn builder_default_allocates_one_live_layer_per_cell_and_opt_out_does_not() {
         matches!(tree.compositor_layers().layer(layer), Some((LayerKind::Transform { transform, sampling: None }, _)) if transform.is_translation())
     );
     assert!(tree.render_compositing_layer(child).is_none());
-    assert!(display.commands().iter().any(|command| {
+    assert!(display.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::Rect {

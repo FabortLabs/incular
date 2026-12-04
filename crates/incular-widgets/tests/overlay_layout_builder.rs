@@ -14,7 +14,7 @@ use incular_widgets::{
 fn painted_rects(list: &DisplayList) -> Vec<(Rect, Color)> {
     let mut transforms = vec![Transform::IDENTITY];
     let mut rects = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let current = *transforms.last().unwrap();

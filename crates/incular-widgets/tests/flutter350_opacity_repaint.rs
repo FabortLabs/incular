@@ -39,19 +39,22 @@ fn frame(tree: &mut WidgetTree, now: Instant) -> DisplayList {
 }
 
 fn opacity_group(list: &DisplayList) -> Option<(LayerId, f32, u64)> {
-    list.commands().iter().find_map(|command| match command {
-        PaintCommand::PushOpacity {
-            layer,
-            alpha,
-            generation,
-            ..
-        } => Some((*layer, *alpha, *generation)),
-        _ => None,
-    })
+    list.expanded()
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::PushOpacity {
+                layer,
+                alpha,
+                generation,
+                ..
+            } => Some((*layer, *alpha, *generation)),
+            _ => None,
+        })
 }
 
 fn shows_child(list: &DisplayList) -> bool {
-    list.commands().iter().any(|op| {
+    list.expanded().commands().iter().any(|op| {
         matches!(
             op,
             PaintCommand::Rect {

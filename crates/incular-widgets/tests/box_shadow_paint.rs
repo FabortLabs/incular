@@ -29,7 +29,7 @@ fn painted(decoration: BoxDecoration) -> Vec<PaintCommand> {
         tree.update_compositor(incular_core::time::Instant::now())
             .expect("composite");
     }
-    tree.paint().commands().to_vec()
+    tree.paint().expanded().commands().to_vec()
 }
 
 fn shadowed() -> BoxDecoration {

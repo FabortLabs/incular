@@ -34,7 +34,7 @@ fn painted(root: Widget, size: Size) -> Vec<PaintCommand> {
         tree.update_compositor(incular_core::time::Instant::now())
             .expect("composite");
     }
-    tree.paint().commands().to_vec()
+    tree.paint().expanded().commands().to_vec()
 }
 
 fn placed(child: impl Into<Widget>, width: f32, height: f32) -> Widget {
@@ -286,7 +286,7 @@ fn linear_border_paints_only_its_edges() {
     let area = rect(0., 0., 100., 40.);
     let mut canvas = Canvas::default();
     border.paint(&mut canvas, area);
-    let list = canvas.finish();
+    let list = canvas.finish().expanded();
     let [PaintCommand::FillPath { path, .. }] = list.commands() else {
         panic!("one edge: {:?}", list.commands());
     };
@@ -434,6 +434,7 @@ fn backdrop_filter_accepts_executable_filters() {
         .expect("layout");
     let list = tree.paint();
     let filters: Vec<_> = list
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -458,6 +459,7 @@ fn flutter350_color_filtered_reuses_layer_when_the_color_changes() {
         tree.update_compositor(incular_core::time::Instant::now())
             .unwrap();
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .find_map(|cmd| match cmd {
@@ -509,7 +511,8 @@ fn childless_color_filter_uses_minimum_constraints_without_a_matte() {
         let list = tree.paint();
         (
             tree.root_layout_size(),
-            list.commands()
+            list.expanded()
+                .commands()
                 .iter()
                 .any(|command| matches!(command, PaintCommand::Rect { .. })),
         )
@@ -643,8 +646,11 @@ fn raw_image_defaults_to_source_over_and_skips_the_effect_layer() {
         tree.update_compositor(incular_core::time::Instant::now())
             .expect("composite");
         let display = tree.paint();
-        assert_eq!(images(display.commands()).len(), 1);
-        assert_eq!(raw_image_destination_blend(display.commands()), None);
+        assert_eq!(images(display.expanded().commands()).len(), 1);
+        assert_eq!(
+            raw_image_destination_blend(display.expanded().commands()),
+            None
+        );
     }
 }
 
@@ -685,11 +691,11 @@ fn raw_image_retains_its_render_and_image_across_destination_blend_updates() {
             mode
         );
         let display = tree.paint();
-        assert!(display.commands().iter().any(|command| matches!(
+        assert!(display.expanded().commands().iter().any(|command| matches!(
             command,
             PaintCommand::Image { image: active, .. } if active == &image
         )));
-        let blend = raw_image_destination_blend(display.commands());
+        let blend = raw_image_destination_blend(display.expanded().commands());
         if mode == BlendMode::SrcOver {
             assert_eq!(blend, None);
         } else {
@@ -984,8 +990,8 @@ fn raw_image_reacts_to_direction_changes_without_replacing_its_render() {
         let display = tree.paint();
         assert_eq!(tree.render_id(child), Some(render));
         assert_eq!(tree.render_size(render), Some(Size::new(20., 15.)));
-        assert_eq!(images(display.commands()).len(), 1);
-        let flipped = display.commands().iter().any(|command| {
+        assert_eq!(images(display.expanded().commands()).len(), 1);
+        let flipped = display.expanded().commands().iter().any(|command| {
             matches!(
                 command,
                 PaintCommand::PushTransform { transform } if transform.coefficients()[0] < 0.
@@ -1055,7 +1061,7 @@ fn raw_image_tint_opacity_and_blend_edit_the_same_render_and_keep_existing_stage
         let display = tree.paint();
         tree.verify_invariants().expect("raster layer ownership");
         assert_eq!(tree.render_id(id), Some(render));
-        assert_eq!(images(display.commands()).len(), 1);
+        assert_eq!(images(display.expanded().commands()).len(), 1);
         let compositor = tree.compositor_layers();
         let root_layer = compositor.root().unwrap();
         let ids = std::iter::once(root_layer)
@@ -1075,10 +1081,11 @@ fn raw_image_tint_opacity_and_blend_edit_the_same_render_and_keep_existing_stage
             }
             _ => false,
         });
-        let blend = raw_image_destination_blend(display.commands()).map(|(layer, mode, _)| {
-            assert_eq!(mode, BlendMode::Src);
-            layer
-        });
+        let blend =
+            raw_image_destination_blend(display.expanded().commands()).map(|(layer, mode, _)| {
+                assert_eq!(mode, BlendMode::Src);
+                layer
+            });
         assert_eq!(
             [filter.is_some(), opacity.is_some(), blend.is_some()],
             expected
@@ -1112,13 +1119,15 @@ fn raw_image_tint_opacity_and_blend_edit_the_same_render_and_keep_existing_stage
         .expect("composite");
     let display = tree.paint();
     assert_eq!(tree.render_id(id), Some(render));
-    assert!(images(display.commands()).is_empty());
-    assert!(!display.commands().iter().any(|command| matches!(
-        command,
-        PaintCommand::PushImageColorFilter { .. }
-            | PaintCommand::PushImageOpacity { .. }
-            | PaintCommand::PushBlend { .. }
-    )));
+    assert!(images(display.expanded().commands()).is_empty());
+    assert!(
+        !display.expanded().commands().iter().any(|command| matches!(
+            command,
+            PaintCommand::PushImageColorFilter { .. }
+                | PaintCommand::PushImageOpacity { .. }
+                | PaintCommand::PushBlend { .. }
+        ))
+    );
     tree.verify_invariants()
         .expect("no raster layers after clear");
 }
@@ -1226,10 +1235,11 @@ fn raw_image_updates_loaded_configuration_on_the_original_render() {
     // Source opacity is applied before Difference and inversion. These
     // operations can build opaque white from a transparent image sample.
     let paint = tree.paint();
-    assert!(paint.commands().iter().any(|command| matches!(
+    assert!(paint.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::PushImageOpacity { alpha } if *alpha == 0.
     )));
     let filter = paint
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {
@@ -1238,7 +1248,7 @@ fn raw_image_updates_loaded_configuration_on_the_original_render() {
         })
         .expect("retained source filter");
     assert_eq!(filter.apply([0.; 4]), [1.; 4]);
-    assert!(!images(paint.commands()).is_empty());
+    assert!(!images(paint.expanded().commands()).is_empty());
 }
 
 #[test]
@@ -1284,12 +1294,12 @@ fn raw_image_logical_alignment_follows_direction_independently_of_mirroring() {
             let display = tree.paint();
             assert_eq!(tree.render_id(id), Some(render));
             assert_eq!(
-                raw_image_destination_blend(display.commands())
+                raw_image_destination_blend(display.expanded().commands())
                     .expect("blend")
                     .2,
                 rect(left, 0., 10., 10.)
             );
-            let mirrored = display.commands().iter().any(|command| matches!(
+            let mirrored = display.expanded().commands().iter().any(|command| matches!(
                 command, PaintCommand::PushTransform { transform } if transform.coefficients()[0] < 0.,
             ));
             assert_eq!(mirrored, mirror && direction == TextDirection::Rtl);

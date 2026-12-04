@@ -142,6 +142,7 @@ fn main_axis_changes_the_live_child_order_in_partial_and_complete_grids() {
             }
             if rows == shown_rows && cols == shown_cols {
                 let painted: Vec<_> = display
+                    .expanded()
                     .commands()
                     .iter()
                     .filter_map(|command| match command {

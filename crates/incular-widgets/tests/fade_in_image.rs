@@ -198,7 +198,7 @@ fn unhandled_target_failure_uses_the_debug_error_widget_or_retains_live_placehol
         assert_eq!(harness.scan(), (0, vec![]));
         // Flutter's debug Image error bypasses frameBuilder and paints the
         // diagnostic Placeholder, rather than preserving the fade branch.
-        assert!(harness.tree.paint().commands().iter().any(|command| {
+        assert!(harness.tree.paint().expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::StrokePath { brush: incular_rendering::Brush::Solid(color), .. }
                 if *color == incular_core::Color::rgba(141, 2, 31, 207))
         }));
@@ -237,7 +237,7 @@ impl Harness {
         let list = self.tree.paint();
         let mut opacity = vec![1.];
         let mut images = Vec::new();
-        for command in list.commands() {
+        for command in list.expanded().commands() {
             match command {
                 PaintCommand::PushOpacity { alpha, .. } => {
                     opacity.push(opacity.last().unwrap() * alpha);
@@ -662,6 +662,7 @@ fn placeholder_fit_inherits_from_the_target_or_uses_its_own_override() {
     let painted_source = |h: &mut Harness| {
         h.tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .find_map(|c| match c {
@@ -722,10 +723,15 @@ fn provider_fades_apply_independent_tints_and_blend_modes_to_the_two_images() {
             .into(),
     );
     let find_filter = |h: &mut Harness| {
-        h.tree.paint().commands().iter().find_map(|c| match c {
-            PaintCommand::PushColorFilter { filter, .. } => Some(*filter),
-            _ => None,
-        })
+        h.tree
+            .paint()
+            .expanded()
+            .commands()
+            .iter()
+            .find_map(|c| match c {
+                PaintCommand::PushColorFilter { filter, .. } => Some(*filter),
+                _ => None,
+            })
     };
     placeholder_ready.complete(opaque_image(30));
     h.frame(1);
@@ -774,6 +780,7 @@ fn placeholder_high_quality_reaches_the_mounted_cubic_draw() {
         let mut harness = Harness::new(fade.into());
         let list = harness.tree.paint();
         let sampling = list
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| {
@@ -796,6 +803,7 @@ fn mounted_fade_defaults_both_images_to_medium_and_overrides_only_the_placeholde
         harness
             .tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

@@ -45,6 +45,7 @@ fn labels(tree: &WidgetTree, label: &str) -> usize {
 
 fn text_is_painted(tree: &mut WidgetTree) -> bool {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .any(|op| matches!(op, PaintCommand::GlyphRun { .. }))

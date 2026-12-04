@@ -46,6 +46,7 @@ fn default_android_glow_matches_white_alpha_after_a_deliberately_slow_drag() {
     tree.layout(limits).unwrap();
     let colors = |tree: &mut WidgetTree| {
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

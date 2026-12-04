@@ -29,7 +29,7 @@ enum Painted {
 fn painted(list: &DisplayList) -> Vec<Painted> {
     let mut transforms = vec![CoreTransform::IDENTITY];
     let mut found = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         let current = *transforms.last().unwrap();
         match command {
             PaintCommand::PushTransform { transform } => transforms.push(current.then(*transform)),

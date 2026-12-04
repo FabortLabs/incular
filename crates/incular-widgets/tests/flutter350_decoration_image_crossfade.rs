@@ -34,7 +34,7 @@ fn mounted_images(
     let mut images = Vec::new();
     let mut blending = Vec::new();
     let mut opacity = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushBlend { mode, .. } => blending.push(*mode),
             PaintCommand::PopEffect => {

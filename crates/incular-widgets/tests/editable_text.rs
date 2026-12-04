@@ -168,7 +168,8 @@ fn desired_size_expands_and_unbounded_width() {
 }
 
 fn placeholder_gray_runs(list: &DisplayList) -> usize {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter(|command| {
             matches!(
@@ -204,7 +205,7 @@ fn empty_field_paints_placeholder_then_text() {
         "committed text replaces the placeholder"
     );
     assert!(
-        list.commands().iter().any(|command| matches!(
+        list.expanded().commands().iter().any(|command| matches!(
             command,
             PaintCommand::GlyphRun { color, .. }
                 if *color == TextStyle::default().color
@@ -230,6 +231,7 @@ fn cursor_paints_geometry_and_color_when_focused() {
     controller.reset_caret(Instant::now());
     let caret_rects: Vec<Rect> = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -263,10 +265,15 @@ fn cursor_paints_geometry_and_color_when_focused() {
             .expect("focus field");
         controller.reset_caret(Instant::now());
         assert!(
-            !tree.paint().commands().iter().any(|command| matches!(
-                command,
-                PaintCommand::Rect { color, .. } if *color == caret
-            )),
+            !tree
+                .paint()
+                .expanded()
+                .commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    PaintCommand::Rect { color, .. } if *color == caret
+                )),
             "caret must disappear"
         );
     }
@@ -274,10 +281,15 @@ fn cursor_paints_geometry_and_color_when_focused() {
     tree.set_focused(root, false, Instant::now())
         .expect("unfocus field");
     assert!(
-        !tree.paint().commands().iter().any(|command| matches!(
-            command,
-            PaintCommand::Rect { color, .. } if *color == caret
-        )),
+        !tree
+            .paint()
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                PaintCommand::Rect { color, .. } if *color == caret
+            )),
         "unfocused field paints no caret"
     );
 }
@@ -300,13 +312,14 @@ fn cursor_height_and_radius_shape() {
     controller.reset_caret(Instant::now());
     let list = tree.paint();
     assert!(
-        list.commands().iter().any(|command| matches!(
+        list.expanded().commands().iter().any(|command| matches!(
             command,
             PaintCommand::RRect { brush, .. } if *brush == Brush::Solid(caret)
         )),
         "rounded caret paints as a rounded rect"
     );
     let heights: Vec<f32> = list
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -330,29 +343,43 @@ fn raw_selection_highlight_follows_the_range_and_color_not_focus() {
     tree.set_focused(root, true, Instant::now())
         .expect("focus field");
     assert!(
-        tree.paint().commands().iter().any(|command| matches!(
-            command,
-            PaintCommand::Rect { color, .. } if *color == highlight
-        )),
+        tree.paint()
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                PaintCommand::Rect { color, .. } if *color == highlight
+            )),
         "focused selection paints the highlight"
     );
 
     tree.set_focused(root, false, Instant::now())
         .expect("unfocus field");
     assert!(
-        tree.paint().commands().iter().any(|command| matches!(
-            command,
-            PaintCommand::Rect { color, .. } if *color == highlight
-        )),
+        tree.paint()
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                PaintCommand::Rect { color, .. } if *color == highlight
+            )),
         "a valid controller range still paints after blur"
     );
     controller.set_selection(TextSelection::collapsed(2));
-    tree.layout(Constraints::tight(Size::new(180., 32.))).unwrap();
+    tree.layout(Constraints::tight(Size::new(180., 32.)))
+        .unwrap();
     assert!(
-        !tree.paint().commands().iter().any(|command| matches!(
-            command,
-            PaintCommand::Rect { color, .. } if *color == highlight
-        )),
+        !tree
+            .paint()
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                PaintCommand::Rect { color, .. } if *color == highlight
+            )),
         "a collapsed range has no highlight"
     );
 }
@@ -362,7 +389,7 @@ fn center_alignment_shifts_glyphs() {
     // Glyph-run origins stay zero; alignment lives in per-glyph offsets.
     fn first_glyph_x(list: &DisplayList) -> f32 {
         let mut shift = Offset::ZERO;
-        for command in list.commands() {
+        for command in list.expanded().commands() {
             match command {
                 PaintCommand::PushTransform { transform } => {
                     shift = shift + transform.translation_offset();
@@ -587,8 +614,14 @@ fn semantic_text_selection_and_actions() {
     assert!(node.actions.contains(&SemanticActionKind::Focus));
     // Flutter keeps selection metadata for a valid range, but both
     // mutation actions require input focus (rendering/editable.dart).
-    for action in [SemanticActionKind::SetSelection, SemanticActionKind::SetText] {
-        assert!(!node.actions.contains(&action), "unfocused field has {action:?}");
+    for action in [
+        SemanticActionKind::SetSelection,
+        SemanticActionKind::SetText,
+    ] {
+        assert!(
+            !node.actions.contains(&action),
+            "unfocused field has {action:?}"
+        );
     }
     assert!(node.state.editable);
 
@@ -597,8 +630,14 @@ fn semantic_text_selection_and_actions() {
     tree.update_semantics();
     let sid = semantic_id(&mut tree, root);
     let node = tree.semantics().node(sid).expect("node");
-    for action in [SemanticActionKind::SetSelection, SemanticActionKind::SetText] {
-        assert!(node.actions.contains(&action), "focused editable field lacks {action:?}");
+    for action in [
+        SemanticActionKind::SetSelection,
+        SemanticActionKind::SetText,
+    ] {
+        assert!(
+            node.actions.contains(&action),
+            "focused editable field lacks {action:?}"
+        );
     }
 
     let snapshot = tree

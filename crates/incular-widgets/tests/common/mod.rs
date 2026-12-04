@@ -65,7 +65,7 @@ pub(super) fn restoration_scope() -> RestorationScope {
 pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
     let mut transforms = vec![Offset::ZERO];
     let mut origins = Vec::new();
-    for command in list.commands() {
+    for command in incular_rendering::expand_pictures(list.commands()) {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(*transforms.last().unwrap() + transform.translation_offset());
@@ -105,6 +105,7 @@ pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::PushBackdropFilter { .. }
             | PaintCommand::PushMatrixFilter { .. }
             | PaintCommand::PushProjectiveTransform { .. }
+            | PaintCommand::Picture { .. }
             | PaintCommand::PopEffect => {}
         }
     }
@@ -113,7 +114,7 @@ pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
 pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
     let mut transforms = vec![Offset::ZERO];
     let mut origins = Vec::new();
-    for command in list.commands() {
+    for command in incular_rendering::expand_pictures(list.commands()) {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(*transforms.last().unwrap() + transform.translation_offset());
@@ -153,6 +154,7 @@ pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::PushBackdropFilter { .. }
             | PaintCommand::PushMatrixFilter { .. }
             | PaintCommand::PushProjectiveTransform { .. }
+            | PaintCommand::Picture { .. }
             | PaintCommand::PopEffect => {}
         }
     }
@@ -161,7 +163,7 @@ pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
 pub(super) fn rrect_origins(list: &DisplayList) -> Vec<Offset> {
     let mut transforms = vec![Offset::ZERO];
     let mut origins = Vec::new();
-    for command in list.commands() {
+    for command in incular_rendering::expand_pictures(list.commands()) {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(*transforms.last().unwrap() + transform.translation_offset());
@@ -181,8 +183,7 @@ pub(super) fn box_(key: u64) -> Widget {
     Widget::box_(Size::new(10., 10.), Color::WHITE).with_key(key)
 }
 pub(super) fn glyph_count(list: &DisplayList) -> usize {
-    list.commands()
-        .iter()
+    incular_rendering::expand_pictures(list.commands())
         .filter_map(|command| match command {
             PaintCommand::GlyphRun { run, .. } => Some(run.glyphs.len()),
             _ => None,

@@ -38,7 +38,7 @@ fn red_box(width: f32, height: f32) -> Widget {
 fn red_rect(list: &DisplayList) -> Option<Rect> {
     let mut translation = Offset::ZERO;
     let mut stack = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 stack.push(translation);
@@ -114,6 +114,7 @@ fn fade_transition_from_an_animation_updates_only_its_layer() {
     ));
     let opacity = |tree: &mut WidgetTree| {
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .find_map(|command| match command {
@@ -148,6 +149,7 @@ fn size_transition_clips_the_child_to_its_factor() {
     layout(&mut tree);
     let list = tree.paint();
     let clips: Vec<Size> = list
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -240,7 +242,7 @@ fn matrix_transition_applies_the_transform_of_the_animation() {
     );
     controller.set_value(0.5);
     layout(&mut tree);
-    let translated = tree.paint().commands().iter().any(|command| {
+    let translated = tree.paint().expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::PushTransform { transform }
             if (transform.transform_point(Offset::ZERO).x - 15.).abs() < 1e-3)
     });

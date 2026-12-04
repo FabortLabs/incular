@@ -38,6 +38,7 @@ fn paints(tree: &mut WidgetTree) -> Vec<(ImageId, Size, u8)> {
     tree.layout(Constraints::loose(Size::new(200., 200.)))
         .unwrap();
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

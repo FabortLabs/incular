@@ -82,6 +82,7 @@ fn retained_opacity_toggles_child_label_at_the_original_thresholds() {
             .unwrap();
         let display = tree.paint();
         let paragraph_count = display
+            .expanded()
             .commands()
             .iter()
             .filter(|command| matches!(command, PaintCommand::GlyphRun { .. }))

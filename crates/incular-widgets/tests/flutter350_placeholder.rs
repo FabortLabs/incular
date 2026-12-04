@@ -69,6 +69,7 @@ fn paints_the_cross_as_a_local_path_with_the_exact_color_and_stroke_width() {
         let mut tree = frame(placeholder(widget));
         let paint = tree.paint();
         let paths: Vec<_> = paint
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -209,6 +210,7 @@ fn layout_builder_updates_both_placeholder_paints_across_constraint_changes() {
         }
         let paint = tree.paint();
         let strokes: Vec<_> = paint
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -231,7 +233,7 @@ fn fluent_and_typed_builder_preserve_hairline_and_subpixel_widths() {
         ] {
             let mut tree = frame(placeholder(widget));
             let paint = tree.paint();
-            assert!(paint.commands().iter().any(|command| {
+            assert!(paint.expanded().commands().iter().any(|command| {
                 matches!(command, PaintCommand::StrokePath { stroke, .. } if stroke.width == width)
             }), "missing stroke width {width}");
         }

@@ -49,7 +49,7 @@ fn follower_button(link: &LayerLink) -> Widget {
 fn painted_rects(list: &DisplayList) -> Vec<Rect> {
     let mut transforms = vec![CoreTransform::IDENTITY];
     let mut out = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let top = *transforms.last().unwrap();
@@ -458,19 +458,18 @@ fn unlink_relink_follows_show_policy_and_new_leader() {
 fn unlinked_hidden_follower_is_not_interactive_or_exposed() {
     let link = LayerLink::new();
     let mut tree = WidgetTree::new();
-    tree
-        .mount(
-            Column::new([Widget::from(
-                CompositedTransformFollower::new(
-                    link.clone(),
-                    action(Size::new(FOLLOWER.0, FOLLOWER.1), Color::WHITE, ActionId(1))
-                        .accessibility_label("linked child"),
-                )
-                .show_when_unlinked(false),
-            )])
-            .into(),
-        )
-        .unwrap();
+    tree.mount(
+        Column::new([Widget::from(
+            CompositedTransformFollower::new(
+                link.clone(),
+                action(Size::new(FOLLOWER.0, FOLLOWER.1), Color::WHITE, ActionId(1))
+                    .accessibility_label("linked child"),
+            )
+            .show_when_unlinked(false),
+        )])
+        .into(),
+    )
+    .unwrap();
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .expect("layout");
     assert!(!link.is_linked());

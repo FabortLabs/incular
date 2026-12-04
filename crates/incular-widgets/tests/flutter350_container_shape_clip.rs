@@ -25,7 +25,7 @@ fn paint(deco: impl Into<Decoration>, clip: Clip, size: Size) -> incular_renderi
     tree.mount(Directionality::new(TextDirection::Rtl, child).into())
         .unwrap();
     tree.layout(Constraints::tight(size)).unwrap();
-    tree.paint()
+    tree.paint().expanded()
 }
 
 fn clip_before_child(list: &incular_rendering::DisplayList) -> &PaintCommand {
@@ -160,7 +160,7 @@ fn a_shape_foreground_paints_after_the_unclipped_child() {
         .foreground_decoration(ShapeDecoration::new(BottomStrip).color(shade));
     tree.mount(stack.into()).unwrap();
     tree.layout(Constraints::tight(SIZE)).unwrap();
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     let child = list
         .commands()
         .iter()
@@ -184,7 +184,7 @@ fn the_animated_container_preserves_its_shape_clip() {
     tree.mount(Directionality::new(TextDirection::Rtl, scene).into())
         .unwrap();
     tree.layout(Constraints::tight(SIZE)).unwrap();
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     let path = path_for_child(&list);
     assert!(path.contains(Offset::new(50., 50.), FillRule::NonZero));
     assert!(!path.contains(Offset::new(1., 1.), FillRule::NonZero));

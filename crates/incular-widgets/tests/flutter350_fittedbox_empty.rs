@@ -127,7 +127,7 @@ fn a_retained_fitted_box_rebinds_its_draw_when_a_child_comes_and_goes() {
         );
         let list = tree.paint();
         assert_eq!(
-            list.commands().iter().any(|op| matches!(
+            list.expanded().commands().iter().any(|op| matches!(
                 op,
                 incular_rendering::PaintCommand::Rect { color, .. } if *color == Color::WHITE
             )),

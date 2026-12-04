@@ -72,7 +72,7 @@ struct MaskStage {
 fn mask_stages(list: &DisplayList) -> Vec<MaskStage> {
     let mut transforms = vec![CoreTransform::IDENTITY];
     let mut out = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let top = *transforms.last().unwrap();
@@ -110,7 +110,8 @@ struct BackdropStage {
 }
 
 fn backdrop_stages(list: &DisplayList) -> Vec<BackdropStage> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::PushBackdropFilter {
@@ -527,11 +528,13 @@ fn backdrop_filter_bounds_child_with_prior_backdrop() {
     let stages = backdrop_stages(&list);
     // The enclosing clip stays active across the filter stage.
     let clip_at = list
+        .expanded()
         .commands()
         .iter()
         .position(|command| matches!(command, PaintCommand::PushClip { .. }))
         .expect("enclosing clip");
     let filter_at = list
+        .expanded()
         .commands()
         .iter()
         .position(|command| matches!(command, PaintCommand::PushBackdropFilter { .. }))
@@ -549,12 +552,13 @@ fn backdrop_filter_bounds_child_with_prior_backdrop() {
         "backdrop bounds cover the child only",
     );
     let backdrop_end = list
+        .expanded()
         .commands()
         .iter()
         .position(|command| matches!(command, PaintCommand::PushBackdropFilter { .. }))
         .expect("backdrop stage");
     assert!(
-        list.commands()[..backdrop_end]
+        list.expanded().commands()[..backdrop_end]
             .iter()
             .any(|command| matches!(
                 command,
@@ -616,7 +620,7 @@ fn backdrop_disabled_and_zero_sigma_pass_through() {
         "disabled filter records no stage"
     );
     assert!(
-        list.commands().iter().any(|command| matches!(
+        list.expanded().commands().iter().any(|command| matches!(
             command,
             PaintCommand::Rect { rect, .. } if rect.size == Size::new(40., 40.)
         )),

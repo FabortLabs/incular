@@ -31,7 +31,8 @@ fn read(tree: &mut WidgetTree) -> (Rect, Rect) {
     tree.pump_scrollbar_fades(at + Duration::from_millis(300));
     let list = tree.paint();
     let by_color = |target| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .rev()
             .find_map(|command| match command {

@@ -376,9 +376,15 @@ fn a_nested_ordinary_preview_builder_keeps_generic_recovery_and_the_neighbor() {
             } else {
                 0xf0c0c0c0
             };
-            assert!(tree.paint().commands().iter().any(|command| matches!(
-                command, PaintCommand::Rect { color, .. } if color.to_argb32() == fallback
-            )));
+            assert!(
+                tree.paint()
+                    .expanded()
+                    .commands()
+                    .iter()
+                    .any(|command| matches!(
+                        command, PaintCommand::Rect { color, .. } if color.to_argb32() == fallback
+                    ))
+            );
         },
     );
 }

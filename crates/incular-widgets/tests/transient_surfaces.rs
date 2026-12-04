@@ -176,7 +176,7 @@ fn painted_transient_subtree_is_marked_with_the_snapshot_partition_identity() {
     let list = tree.paint();
     let partition = snapshot.id.surface_partition();
 
-    assert!(list.commands().iter().any(|command| {
+    assert!(list.expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::PushSurfacePartition { id } if *id == partition)
     }));
     let selected = [partition].into_iter().collect();
@@ -186,7 +186,7 @@ fn painted_transient_subtree_is_marked_with_the_snapshot_partition_identity() {
             .get(&partition)
             .is_some_and(|list| !list.is_empty())
     );
-    assert!(parent.commands().iter().all(|command| !matches!(
+    assert!(parent.expanded().commands().iter().all(|command| !matches!(
         command,
         PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition
     )));
@@ -217,7 +217,7 @@ fn simultaneous_transients_keep_distinct_retained_and_render_partition_identity(
                 .is_some_and(|list| !list.is_empty())
         );
     }
-    assert!(parent.commands().iter().all(|command| !matches!(
+    assert!(parent.expanded().commands().iter().all(|command| !matches!(
         command,
         PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition
     )));
@@ -310,7 +310,7 @@ fn nested_transient_hit_protects_its_retained_parent_chain() {
 /// the display list.
 fn painted_rect(list: &incular_rendering::DisplayList, color: Color) -> Option<(usize, Offset)> {
     let mut transforms = vec![Offset::ZERO];
-    for (index, command) in list.commands().iter().enumerate() {
+    for (index, command) in list.expanded().commands().iter().enumerate() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let next = *transforms.last().unwrap() + transform.translation_offset();

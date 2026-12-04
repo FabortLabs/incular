@@ -49,6 +49,7 @@ fn inner_path() -> Arc<Path> {
 
 fn coverages(tree: &mut WidgetTree) -> Vec<ClipCoverage> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -189,7 +190,7 @@ fn physical_shape_sends_its_circle_fill_shadow_color_and_elevation_to_painting()
         tree.update(root, scene(elevation)).unwrap();
         tree.layout(Constraints::tight(view)).unwrap();
         tree.update_compositor(Instant::now()).unwrap();
-        let display = tree.paint();
+        let display = tree.paint().expanded();
         let mut fills = display.commands().iter().filter_map(|op| match op {
             PaintCommand::FillPath {
                 path,

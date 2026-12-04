@@ -105,7 +105,7 @@ fn inherited_theme_changes_reach_the_same_physical_surface_and_its_display_list(
             (element, render)
         );
 
-        let display = tree.paint();
+        let display = tree.paint().expanded();
         let expected = theme.path();
         let fills: Vec<_> = display
             .commands()

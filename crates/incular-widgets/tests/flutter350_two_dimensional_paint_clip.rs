@@ -60,7 +60,7 @@ fn viewport_clips_partial_pixels_and_does_not_paint_fully_cached_children() {
         tree.update(root, view(behavior)).unwrap();
         tree.layout(Constraints::tight(size)).unwrap();
         tree.update_compositor(Instant::now()).unwrap();
-        let display = tree.try_paint().unwrap();
+        let display = tree.try_paint().unwrap().expanded();
 
         let layer = tree
             .render_compositing_layer(root)

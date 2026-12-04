@@ -128,6 +128,7 @@ fn mounted_layout_paint_and_semantic_parentage_keep_pipeline_order() {
         ]
     );
     let paint_order: Vec<_> = display
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

@@ -55,7 +55,7 @@ fn a_disabled_child_never_registers_itself_or_its_text() {
     assert!(!outer.selection_geometry().has_content);
 
     // A disabled subtree still lays out and paints its text.
-    assert!(!tree.paint().commands().is_empty());
+    assert!(!tree.paint().expanded().commands().is_empty());
 }
 
 #[test]

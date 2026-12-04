@@ -86,7 +86,7 @@ fn paint_sliver(tree: &mut WidgetTree) {
     tree.layout(Constraints::tight(VIEW)).unwrap();
     tree.update_compositor(Instant::now()).unwrap();
     let commands = tree.paint();
-    assert!(commands.commands().iter().any(|command| {
+    assert!(commands.expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::Rect { rect, color } if *color == PAINT
             && *rect == Rect::from_origin_size(Offset::ZERO, Size::new(800., 100.)))
     }));

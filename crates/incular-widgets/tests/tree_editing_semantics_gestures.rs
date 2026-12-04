@@ -252,14 +252,14 @@ fn transparent_button_focus_is_an_outline_not_a_surface_fill() {
     tree.set_focused(root, true, Instant::now()).unwrap();
     let list = tree.paint();
 
-    assert!(list.commands().iter().any(|command| {
+    assert!(list.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::Border { border, .. }
                 if border.width == 2.0 && border.color == Color::rgba(85, 150, 255, 200)
         )
     }));
-    assert!(!list.commands().iter().any(|command| {
+    assert!(!list.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::RRect {
@@ -269,6 +269,7 @@ fn transparent_button_focus_is_an_outline_not_a_surface_fill() {
         )
     }));
     let content_index = list
+        .expanded()
         .commands()
         .iter()
         .position(|command| {
@@ -279,6 +280,7 @@ fn transparent_button_focus_is_an_outline_not_a_surface_fill() {
         })
         .expect("focused button content should be painted");
     let ring_index = list
+        .expanded()
         .commands()
         .iter()
         .position(|command| {
@@ -313,11 +315,12 @@ fn focused_text_field_does_not_paint_framework_outline() {
 
     assert!(
         !list
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Border { .. }))
     );
-    assert!(!list.commands().iter().any(|command| {
+    assert!(!list.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::Rect { rect, color }

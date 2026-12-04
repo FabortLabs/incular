@@ -42,7 +42,7 @@ fn layout_tight(tree: &mut WidgetTree, width: f32, height: f32) {
 fn glyph_edges(list: &incular_rendering::DisplayList) -> Vec<(f32, f32)> {
     let mut shift = Offset::ZERO;
     let mut edges = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 shift = shift + transform.translation_offset();
@@ -72,7 +72,8 @@ fn ink_bounds(edges: &[(f32, f32)]) -> (f32, f32) {
 }
 
 fn selection_rects(list: &incular_rendering::DisplayList, color: Color) -> Vec<Rect> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { rect, color: paint } if *paint == color => Some(*rect),

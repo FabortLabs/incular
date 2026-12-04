@@ -42,7 +42,7 @@ impl CustomPainter for Broken {
 }
 
 fn has_color(list: &DisplayList, color: Color) -> bool {
-    list.commands().iter().any(
+    list.expanded().commands().iter().any(
         |command| matches!(command, PaintCommand::Rect { color: actual, .. } if *actual == color),
     )
 }

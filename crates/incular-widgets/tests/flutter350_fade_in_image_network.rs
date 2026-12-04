@@ -117,6 +117,7 @@ fn images(tree: &mut WidgetTree) -> Vec<ImagePaint> {
         .unwrap();
     tree.update_compositor(Instant::now()).unwrap();
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| {

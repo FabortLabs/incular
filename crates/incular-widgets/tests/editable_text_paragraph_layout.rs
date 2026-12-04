@@ -77,6 +77,7 @@ impl Field {
     fn painted_runs(&mut self) -> Vec<(Offset, Option<u16>, usize)> {
         self.tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

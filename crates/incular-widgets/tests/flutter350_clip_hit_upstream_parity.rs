@@ -134,7 +134,7 @@ fn rounded_clip_direction_changes_on_the_same_render_object_after_tap() {
     let (corners, after) = rounded_clip_state(&tree, &key);
     assert_eq!(after, Some(TextDirection::Rtl));
     assert_eq!((corners.top_left, corners.top_right), (30., 15.));
-    assert!(tree.paint().commands().iter().any(|op| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|op| matches!(
         op, PaintCommand::PushClipRRect { rrect, .. } if rrect.radii == corners
     )));
 }
@@ -261,11 +261,12 @@ fn expect_current_rect(tree: &mut WidgetTree, expected: Rect) {
     let paint = tree.paint();
     assert!(
         paint
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::PushClip { rect } if *rect == expected)),
         "expected clip {expected:?}, got {:?}",
-        paint.commands()
+        paint.expanded().commands()
     );
 }
 
@@ -431,14 +432,21 @@ fn custom_rect_hit_clip_persists_across_paint_policy_changes_and_excludes_traili
 
     tree.update(root, scene(Clip::HardEdge)).unwrap();
     layout(&mut tree);
-    assert!(tree.paint().commands().iter().any(|command| matches!(
-        command, PaintCommand::PushClip { rect } if *rect == area
-    )));
+    assert!(
+        tree.paint()
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(
+                command, PaintCommand::PushClip { rect } if *rect == area
+            ))
+    );
     tree.update(root, scene(Clip::None)).unwrap();
     layout(&mut tree);
     assert!(
         !tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::PushClip { .. }))
@@ -463,10 +471,11 @@ fn retained_debug_shape_uses_the_same_live_reclip_as_the_child() {
     tree.set_debug_paint_clip_shapes(true);
     let assert_geometry = |tree: &mut WidgetTree, expected| {
         let list = tree.paint();
-        assert!(list.commands().iter().any(
+        assert!(list.expanded().commands().iter().any(
             |command| matches!(command, PaintCommand::PushClip { rect } if *rect == expected)
         ));
         let outlines: Vec<_> = list
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

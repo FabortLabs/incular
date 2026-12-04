@@ -67,7 +67,7 @@ fn raw_rich_text_ignores_media_spacing_and_the_default_text_style() {
     }
     assert_eq!(strut.height, Some(0.9));
     let frame = tree.paint();
-    assert!(frame.commands().iter().any(|op| matches!(op,
+    assert!(frame.expanded().commands().iter().any(|op| matches!(op,
         PaintCommand::GlyphRun { run, color } if run.font_size == 14. && *color == TextStyle::default().color)));
 }
 
@@ -141,6 +141,7 @@ fn text_uses_style_overflow_before_the_inherited_paragraph_default() {
     );
     assert!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .any(|op| matches!(op, PaintCommand::PushShaderMask { .. }))
@@ -158,10 +159,16 @@ fn text_uses_style_overflow_before_the_inherited_paragraph_default() {
         (style.overflow, *overflow),
         (Some(TextOverflow::Fade), TextOverflow::Visible)
     );
-    assert!(tree.paint().commands().iter().all(|op| !matches!(
-        op,
-        PaintCommand::PushClip { .. } | PaintCommand::PushShaderMask { .. }
-    )));
+    assert!(
+        tree.paint()
+            .expanded()
+            .commands()
+            .iter()
+            .all(|op| !matches!(
+                op,
+                PaintCommand::PushClip { .. } | PaintCommand::PushShaderMask { .. }
+            ))
+    );
 }
 
 #[test]
@@ -204,6 +211,7 @@ fn rich_text_widget_inherits_default_size_and_keeps_span_styles() {
     );
     let frame = tree.paint();
     let runs: Vec<_> = frame
+        .expanded()
         .commands()
         .iter()
         .filter_map(|op| match op {
@@ -304,12 +312,14 @@ fn rich_text_ellipsis_disposes_no_widget_but_skips_its_paint_and_hit() {
     let frame = tree.paint();
     assert!(
         frame
+            .expanded()
             .commands()
             .iter()
             .any(|op| matches!(op, PaintCommand::GlyphRun { .. }))
     );
     assert!(
         frame
+            .expanded()
             .commands()
             .iter()
             .all(|op| !matches!(op, PaintCommand::GlyphRun { color, .. } if *color == red))

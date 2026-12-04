@@ -56,6 +56,7 @@ fn scrolled(order: Option<SliverPaintOrder>) -> (WidgetTree, ElementId, ElementI
 
 fn rect_colors(tree: &mut WidgetTree) -> Vec<Color> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

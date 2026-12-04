@@ -86,7 +86,7 @@ fn painted(image: ProviderImage, ambient: Arc<dyn AssetBundle>) -> ([u8; 4], f64
     .unwrap();
     tree.layout(Constraints::loose(Size::new(100., 100.)))
         .unwrap();
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     let mut images = list.commands().iter().filter_map(|command| match command {
         PaintCommand::Image {
             image, destination, ..

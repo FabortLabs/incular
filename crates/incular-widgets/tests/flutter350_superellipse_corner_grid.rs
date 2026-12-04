@@ -153,7 +153,7 @@ fn retained_decoration_can_paint_outside_its_analytical_hit_region() {
     )
     .unwrap();
     tree.layout(Constraints::tight(extent)).unwrap();
-    let scene = tree.paint();
+    let scene = tree.paint().expanded();
     let path = scene
         .commands()
         .iter()

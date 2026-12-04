@@ -17,7 +17,7 @@ fn paint(tree: &mut WidgetTree, size: Size) -> (Rect, Color, Option<Offset>) {
     let mut transforms = vec![Transform::IDENTITY];
     let mut background = None;
     let mut first_glyph = None;
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(transforms.last().unwrap().then(*transform));

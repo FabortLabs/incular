@@ -38,7 +38,7 @@ fn paints_border(style: Option<BorderStyle>) -> bool {
     .unwrap();
     tree.layout(Constraints::tight(size)).unwrap();
 
-    tree.paint().commands().iter().any(|cmd| {
+    tree.paint().expanded().commands().iter().any(|cmd| {
         matches!(cmd, PaintCommand::Border { border, .. }
         if border.width == 2.0 && border.color == tint)
     })

@@ -66,6 +66,7 @@ fn column_element_render_layout_and_glyph_order_follow_the_exact_keyed_permutati
         }
         let painted = tree.paint();
         let actual: Vec<_> = painted
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

@@ -293,6 +293,7 @@ fn sized_overflow_box_reports_size_and_overflows() {
     // grandchild paints past the edge: find its 100px white rect.
     let widest = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -501,6 +502,7 @@ fn constraint_transform_box_routes_clip_behavior() {
 
     let clip_rects = |tree: &mut WidgetTree| -> Vec<Rect> {
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

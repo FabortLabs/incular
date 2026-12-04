@@ -41,11 +41,12 @@ fn icon_widget(icon: ImageIcon) -> Widget {
 
 fn painted_icon(tree: &mut WidgetTree) -> (Option<ColorFilter>, Vec<(ImageHandle, Size)>) {
     let list = tree.paint();
-    let filter = list.commands().iter().find_map(|op| match op {
+    let filter = list.expanded().commands().iter().find_map(|op| match op {
         PaintCommand::PushColorFilter { filter, .. } => Some(filter.clone()),
         _ => None,
     });
     let images = list
+        .expanded()
         .commands()
         .iter()
         .filter_map(|op| match op {
@@ -174,7 +175,7 @@ fn a_tight_zero_area_image_icon_does_not_paint() {
     let (mut tree, icon) = mount(SizedBox::shrink().child(icon_widget(ImageIcon::new(source()))));
     assert_eq!(tree.element_bounds(icon).unwrap().size, Size::ZERO);
     let paint = tree.paint();
-    assert!(paint.commands().iter().all(|op| match op {
+    assert!(paint.expanded().commands().iter().all(|op| match op {
         PaintCommand::Image { .. } => false,
         PaintCommand::PushColorFilter { bounds, .. } => bounds.size == Size::ZERO,
         _ => true,

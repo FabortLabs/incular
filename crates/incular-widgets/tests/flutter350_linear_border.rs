@@ -103,7 +103,7 @@ fn sample_rect(rect: Rect) -> [Offset; 5] {
 fn assert_painted_edge(border: LinearBorder, dir: TextDirection, include: Rect, exclude: Rect) {
     let mut canvas = Canvas::default();
     border.paint_with_direction(&mut canvas, rect(0., 0., 100., 100.), Some(dir));
-    let list = canvas.finish();
+    let list = canvas.finish().expanded();
     let [
         PaintCommand::FillPath {
             path,
@@ -326,7 +326,7 @@ fn linear_shape_padding_follows_live_direction_without_remounting_the_child() {
         );
         let paint = tree.paint();
         let covered = |point| {
-            paint.commands().iter().any(|command| {
+            paint.expanded().commands().iter().any(|command| {
                 matches!(command, PaintCommand::FillPath {
                     path, brush: Brush::Solid(Color::BLACK), fill_rule, ..
                 } if path.contains(point, *fill_rule))

@@ -64,7 +64,7 @@ fn capture(tree: &mut WidgetTree, wanted: (u32, u32)) -> (u32, u32) {
             let _ = run_one_scheduled_task();
         }
         tree.layout(limits).unwrap();
-        let list = tree.paint();
+        let list = tree.paint().expanded();
         let mut images = list.commands().iter().filter_map(|command| match command {
             PaintCommand::Image { image, .. } => {
                 let decoded = image.decoded();

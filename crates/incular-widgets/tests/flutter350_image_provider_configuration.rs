@@ -58,7 +58,7 @@ fn media(key: GlobalKey, density: f64, child: Widget) -> Widget {
 fn paint_density(tree: &mut WidgetTree) -> u8 {
     tree.layout(Constraints::loose(Size::new(100., 100.)))
         .unwrap();
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     let mut pixels = list.commands().iter().filter_map(|command| match command {
         PaintCommand::Image { image, .. } => Some(image.decoded().pixels()[0]),
         _ => None,

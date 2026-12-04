@@ -104,7 +104,7 @@ fn bounds(tree: &WidgetTree, group: u64, index: u64) -> Option<Rect> {
 
 fn painted_bounds(display: &DisplayList, color: Color) -> Option<Rect> {
     let mut ancestors = vec![Transform::IDENTITY];
-    for command in display.commands() {
+    for command in display.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 ancestors.push(transform.then(*ancestors.last().unwrap()));

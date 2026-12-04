@@ -183,6 +183,7 @@ fn stateful_widget_replaces_decorations_without_reinitializing_its_state() {
         tree.update_compositor(Instant::now()).unwrap();
         let scene = tree.try_paint().unwrap();
         let colors: Vec<_> = scene
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

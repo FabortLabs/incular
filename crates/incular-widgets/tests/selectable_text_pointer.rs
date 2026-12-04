@@ -91,7 +91,7 @@ fn drag(tree: &mut WidgetTree, id: ElementId, from: Offset, to: Offset) {
 fn glyph_edges(tree: &mut WidgetTree) -> Vec<(f32, f32)> {
     let mut shift = Offset::ZERO;
     let mut edges = Vec::new();
-    for command in tree.paint().commands() {
+    for command in tree.paint().expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 shift = shift + transform.translation_offset();
@@ -123,6 +123,7 @@ fn ink_span(tree: &mut WidgetTree) -> (f32, f32) {
 
 fn highlight_rects(tree: &mut WidgetTree) -> Vec<Rect> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

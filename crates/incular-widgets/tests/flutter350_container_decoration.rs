@@ -28,14 +28,18 @@ fn builder_and_fluent_plain_decoration_fill_the_same_sized_box() {
             .expect("layout");
         let bounds = Rect::from_origin_size(Offset::ZERO, size);
         assert!(
-            tree.paint().commands().iter().any(|command| match command {
-                PaintCommand::Rect { rect, color } => *rect == bounds && *color == Color::WHITE,
-                PaintCommand::RRect {
-                    rrect,
-                    brush: Brush::Solid(color),
-                } => rrect.rect == bounds && *color == Color::WHITE,
-                _ => false,
-            }),
+            tree.paint()
+                .expanded()
+                .commands()
+                .iter()
+                .any(|command| match command {
+                    PaintCommand::Rect { rect, color } => *rect == bounds && *color == Color::WHITE,
+                    PaintCommand::RRect {
+                        rrect,
+                        brush: Brush::Solid(color),
+                    } => rrect.rect == bounds && *color == Color::WHITE,
+                    _ => false,
+                }),
             "constructor {index} did not paint its 40×40 decoration"
         );
     }
@@ -60,7 +64,8 @@ fn a_nonsquare_circle_clips_only_the_child_and_only_when_requested() {
                 .clip_behavior(mode)
                 .decoration(BoxDecoration::new().shape(BoxShape::Circle))
                 .child(Widget::box_(size, Color::WHITE)),
-        );
+        )
+        .expanded();
         let clips: Vec<_> = commands
             .commands()
             .iter()
@@ -112,7 +117,8 @@ fn child_clip_does_not_clip_the_decoration_shadow() {
             .clip_behavior(Clip::HardEdge)
             .child(Widget::box_(size, child_color))
             .margin(EdgeInsets::all(30.0)),
-    );
+    )
+    .expanded();
     let commands = list.commands();
     let shadow = commands
         .iter()
@@ -167,7 +173,7 @@ fn control_container_paints_background_child_and_foreground_in_reference_order()
         .unwrap();
     let mut transforms = vec![Transform::IDENTITY];
     let mut fills = Vec::new();
-    for command in tree.paint().commands() {
+    for command in tree.paint().expanded().commands() {
         let current = *transforms.last().unwrap();
         match command {
             PaintCommand::PushTransform { transform } => transforms.push(current.then(*transform)),
@@ -244,7 +250,7 @@ fn directional_decoration_crosses_lookup_only_boundaries_but_not_isolation() {
     tree.mount(root).unwrap();
     tree.layout(Constraints::tight(Size::new(80., 80.)))
         .unwrap();
-    assert!(tree.paint().commands().iter().any(|command| {
+    assert!(tree.paint().expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::RRect { rrect, .. }
             if rrect.radii.top_left == 4.)
     }));
@@ -255,7 +261,7 @@ fn directional_decoration_crosses_lookup_only_boundaries_but_not_isolation() {
     tree.mount(root).unwrap();
     tree.layout(Constraints::tight(Size::new(80., 80.)))
         .unwrap();
-    assert!(tree.paint().commands().iter().any(|command| {
+    assert!(tree.paint().expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::RRect { rrect, .. }
             if rrect.radii.top_left == 4.)
     }));
@@ -305,11 +311,11 @@ fn only_an_explicit_clip_mounts_a_clip_path_under_the_decoration() {
         let paint = tree.paint();
         if mode == Clip::None {
             assert!(clips.is_empty());
-            assert!(!paint.commands().iter().any(is_clip));
+            assert!(!paint.expanded().commands().iter().any(is_clip));
         } else {
             assert_eq!(clips, [Clip::HardEdge]);
             assert!(matches!(
-                paint.commands().iter().filter(|cmd| is_clip(cmd)).collect::<Vec<_>>().as_slice(),
+                paint.expanded().commands().iter().filter(|cmd| is_clip(cmd)).collect::<Vec<_>>().as_slice(),
                 [PaintCommand::PushClipRRect { rrect, .. }]
                     if rrect.radii == incular_rendering::CornerRadii::uniform(1.)
             ));
@@ -377,7 +383,7 @@ fn a_retained_path_clipper_can_switch_between_analytic_and_path_geometry() {
         tree.update(root, widget(shape)).unwrap();
         tree.layout(Constraints::tight(size)).unwrap();
         assert_eq!(tree.render_id(root), Some(retained));
-        let paint = tree.paint();
+        let paint = tree.paint().expanded();
         let commands = paint
             .commands()
             .iter()

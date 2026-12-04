@@ -41,7 +41,7 @@ mod paint_phase_tests {
         let _ = std::fs::remove_dir_all(directory);
 
         let list = tree.paint();
-        assert!(list.commands().iter().any(|command| matches!(
+        assert!(list.expanded().commands().iter().any(|command| matches!(
             command, PaintCommand::Rect { rect, color: Color::WHITE, .. }
             if rect.size == Size::new(100., 100.)
         )));
@@ -57,14 +57,14 @@ mod paint_phase_tests {
         tree.layout(Constraints::tight(Size::new(80., 60.)))
             .unwrap();
         let before = tree.try_paint().unwrap();
-        assert!(before.commands().iter().any(|command| matches!(
+        assert!(before.expanded().commands().iter().any(|command| matches!(
             command, PaintCommand::Rect { rect, color: Color::WHITE, .. }
             if rect.size == Size::new(80., 60.)
         )));
         tree.update_compositor(incular_core::time::Instant::now())
             .unwrap();
         let after = tree.try_paint().unwrap();
-        assert_eq!(before.commands(), after.commands());
+        assert_eq!(before.expanded().commands(), after.expanded().commands());
     }
 }
 

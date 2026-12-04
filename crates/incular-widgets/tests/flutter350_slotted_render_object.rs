@@ -68,6 +68,7 @@ fn paint(tree: &mut WidgetTree) -> Vec<Color> {
     tree.layout(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

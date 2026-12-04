@@ -30,11 +30,12 @@ fn laid_out(widget: Widget) -> WidgetTree {
 }
 
 fn has_command(tree: &mut WidgetTree, matches: impl Fn(&PaintCommand) -> bool) -> bool {
-    tree.paint().commands().iter().any(matches)
+    tree.paint().expanded().commands().iter().any(matches)
 }
 
 fn white_fill_bounds(tree: &mut WidgetTree) -> Option<Rect> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {
@@ -163,7 +164,7 @@ fn a_path_clipper_keeps_rounded_and_oval_contours_instead_of_their_bounding_rect
                 .custom_clipper(Outline(oval))
                 .into(),
         );
-        let paint = tree.paint();
+        let paint = tree.paint().expanded();
         let (path, rule) = paint
             .commands()
             .iter()

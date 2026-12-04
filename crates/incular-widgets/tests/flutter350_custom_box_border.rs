@@ -174,7 +174,7 @@ fn box_decoration_scale_keeps_the_custom_border_contract() {
     let size = Size::new(20., 10.);
     let display = scaled.paint_border(size).unwrap();
     assert_eq!(
-        display.commands(),
+        display.expanded().commands(),
         &[PaintCommand::Rect {
             rect: Rect::from_origin_size(Offset::ZERO, Size::new(2., 10.)),
             color: INK,
@@ -227,6 +227,7 @@ fn mounted_custom_border_resolves_rtl_padding_and_never_draws_an_opposite_edge()
         assert_eq!(bounds.size, Size::new(10., 8.));
         let paint = tree.paint();
         let found: Vec<_> = paint
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

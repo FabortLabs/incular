@@ -1184,7 +1184,7 @@ fn shrink_wrap_converges_when_estimate_smaller_than_content() {
     assert_eq!(tree.render_size(row_render), Some(Size::new(200., 120.)));
     assert_eq!(tree.render_origin(row_render), Offset::ZERO);
     assert_eq!(tree.hit_test(Offset::new(100., 60.)), Some(row_render));
-    assert!(tree.paint().commands().iter().any(|command| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Rect { rect, color }
             if rect.origin == Offset::ZERO && rect.size == Size::new(200., 120.) && *color == Color::WHITE
@@ -1498,7 +1498,7 @@ fn shrink_wrap_viewport_dependent_content_uses_bounded_fallback() {
         Some(Some(root)),
         "hit beyond the retained viewport must reach the outer viewport"
     );
-    assert!(tree.paint().commands().iter().any(|command| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Rect { rect, color }
             if rect.origin == Offset::ZERO && rect.size == Size::new(200., 400.) && *color == Color::WHITE
@@ -1553,7 +1553,7 @@ fn shrink_wrap_viewport_dependent_content_converges_when_capped() {
             .map(|hit| tree.element_for_render(hit)),
         Some(Some(root))
     );
-    assert!(tree.paint().commands().iter().any(|command| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Rect { rect, color }
             if rect.origin == Offset::ZERO && rect.size == Size::new(200., 250.) && *color == Color::WHITE
@@ -1640,7 +1640,7 @@ fn shrink_wrap_fallback_keeps_reverse_offset_coherent() {
             .map(|hit| tree.element_for_render(hit)),
         Some(Some(row))
     );
-    assert!(tree.paint().commands().iter().any(|command| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Rect { rect, color }
             if rect.origin == Offset::ZERO && rect.size == Size::new(200., 400.) && *color == Color::WHITE
@@ -1699,7 +1699,7 @@ fn nested_natural_header_with_mismatched_initial_content() {
     let inner_render = tree.render_id(inner).expect("inner render");
     assert_eq!(tree.render_size(inner_render), Some(Size::new(200., 100.)));
     assert_eq!(tree.render_origin(inner_render), Offset::ZERO);
-    assert!(tree.paint().commands().iter().any(|command| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Rect { rect, color }
             if rect.origin == Offset::ZERO && rect.size == Size::new(200., 100.) && *color == Color::WHITE
@@ -1953,7 +1953,7 @@ fn nested_shrink_wrap_content_change_during_outer_overscroll() {
         header_hit, body_hit,
         "hits must identify header versus body descendants"
     );
-    assert!(tree.paint().commands().iter().any(|command| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Rect { rect, color }
             if rect.origin == Offset::ZERO && rect.size == Size::new(200., 100.) && *color == Color::WHITE

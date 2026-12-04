@@ -46,6 +46,7 @@ fn static_dot_and_dash_intervals_are_independent_of_thickness() {
         for thickness in [1., 4.] {
             let display = paint(text(style(pattern, thickness)));
             let rects: Vec<_> = display
+                .expanded()
                 .commands()
                 .iter()
                 .filter_map(|cmd| match cmd {
@@ -69,6 +70,7 @@ fn zero_thickness_static_dashes_paint_finite_hairlines() {
     ] {
         let display = paint(text(style(pattern, 0.)));
         let dashes: Vec<_> = display
+            .expanded()
             .commands()
             .iter()
             .filter_map(|cmd| match cmd {
@@ -92,6 +94,7 @@ fn rich_decorations_are_limited_to_the_owning_span() {
         .child(TextSpan::new(" no"));
     let display = paint(Text::rich(content).text_direction(TextDirection::Ltr));
     let decorations: Vec<_> = display
+        .expanded()
         .commands()
         .iter()
         .filter_map(|cmd| match cmd {
@@ -103,6 +106,7 @@ fn rich_decorations_are_limited_to_the_owning_span() {
         panic!("expected one styled decoration, got {decorations:?}");
     };
     let glyph_right = display
+        .expanded()
         .commands()
         .iter()
         .filter_map(|cmd| match cmd {

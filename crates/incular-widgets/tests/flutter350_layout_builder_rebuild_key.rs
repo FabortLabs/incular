@@ -77,6 +77,7 @@ fn equal_build_key_keeps_the_child_while_its_paint_offset_changes() {
         let display = tree.paint();
         assert!(
             display
+                .expanded()
                 .commands()
                 .iter()
                 .any(|command| matches!(command, PaintCommand::GlyphRun { .. }))

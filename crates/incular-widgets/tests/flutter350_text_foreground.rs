@@ -15,6 +15,7 @@ fn glyph_color(child: impl Into<Widget>) -> Color {
     tree.layout(Constraints::loose(Size::new(600., 80.)))
         .unwrap();
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .find_map(|cmd| match cmd {
@@ -94,6 +95,7 @@ fn rich_spans_paint_their_own_explicit_foregrounds() {
         .unwrap();
     let colors: Vec<_> = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -123,7 +125,7 @@ fn foreground_only_update_repaints_without_reshaping_or_replacing_text() {
     assert_eq!(tree.root_layout_size(), measured);
     assert_eq!(tree.render_id(root), render);
     assert_eq!(tree.diagnostics().layouts, layouts);
-    assert!(display.commands().iter().any(|command| matches!(
+    assert!(display.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::GlyphRun { color, .. } if *color == BLUE
     )));
 }
@@ -150,6 +152,7 @@ fn a_uniform_inline_span_foreground_overrides_the_inherited_widget_style() {
             .unwrap();
         let display = tree.try_paint().unwrap();
         let runs: Vec<_> = display
+            .expanded()
             .commands()
             .iter()
             .filter_map(|cmd| match cmd {
@@ -221,11 +224,11 @@ fn brush_foreground_preserves_paint_precedence_and_uses_one_paragraph_coordinate
     tree.layout(Constraints::loose(Size::new(600., 80.)))
         .unwrap();
     let display = tree.try_paint().unwrap();
-    assert!(display.commands().iter().any(|cmd| matches!(cmd,
+    assert!(display.expanded().commands().iter().any(|cmd| matches!(cmd,
         PaintCommand::StrokePath { path, brush: Brush::LinearGradient(actual), stroke }
             if *actual == gradient && stroke.width == 2. && path.bounds().unwrap().size.width > 20.
     )));
-    assert!(display.commands().iter().any(|cmd| matches!(cmd,
+    assert!(display.expanded().commands().iter().any(|cmd| matches!(cmd,
         PaintCommand::GlyphRun { color, .. } if *color == BLUE
     )));
 }

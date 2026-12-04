@@ -26,7 +26,7 @@ fn painted(widget: Widget) -> Vec<PaintCommand> {
     tree.mount(widget).expect("mount");
     tree.layout(Constraints::loose(Size::new(200., 200.)))
         .expect("layout");
-    tree.paint().commands().to_vec()
+    tree.paint().expanded().commands().to_vec()
 }
 
 fn assert_rect(got: Rect, want: Rect) {
@@ -189,6 +189,7 @@ fn icon_scope_updates_retained_geometry_and_multiplies_color_opacity() {
     let id = tree.element_with_key(&key).unwrap();
     let paint = |tree: &mut WidgetTree| {
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .find_map(|command| match command {

@@ -117,6 +117,7 @@ fn a_horizontal_scroll_view_has_a_horizontal_thumb_along_its_bottom() {
     );
     let list = tree.paint();
     let thumbs: Vec<_> = list
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

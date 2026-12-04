@@ -77,6 +77,7 @@ fn editor() -> TextEditingController {
 
 fn commands(tree: &mut WidgetTree) -> Vec<Color> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -195,7 +196,7 @@ fn auxiliary_paint_stays_in_the_viewport_when_the_text_has_scrolled() {
         .unwrap();
     tree.layout(Constraints::tight(VIEW)).unwrap();
     let list = tree.paint();
-    assert!(list.commands().iter().any(|command| matches!(
+    assert!(list.expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Rect { rect, color }
             if *color == BACK && rect.origin == Offset::new(1., 1.)
@@ -320,6 +321,7 @@ fn aux_changes_advance_the_isolated_clip_generation_and_preserve_its_layer() {
     tree.layout(Constraints::tight(VIEW)).unwrap();
     let clip = |tree: &mut WidgetTree| {
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .find_map(|command| match command {

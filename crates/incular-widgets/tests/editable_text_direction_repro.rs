@@ -26,7 +26,7 @@ fn glyph_bounds(list: &incular_rendering::DisplayList) -> (f32, f32) {
     let mut shift = Offset::ZERO;
     let mut min = f32::INFINITY;
     let mut max = f32::NEG_INFINITY;
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 shift = shift + transform.translation_offset();

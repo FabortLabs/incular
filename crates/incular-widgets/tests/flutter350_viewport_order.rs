@@ -75,6 +75,7 @@ fn centered_slivers_paint_in_configured_callback_and_display_order() {
         let list = tree.try_paint().unwrap();
         assert_eq!(&*trace.borrow(), &expected, "{order:?} callbacks");
         let recorded: Vec<_> = list
+            .expanded()
             .commands()
             .iter()
             .filter_map(|cmd| match cmd {

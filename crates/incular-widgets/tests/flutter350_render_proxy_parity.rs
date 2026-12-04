@@ -88,6 +88,7 @@ fn fitted_box_clip_matches_all_modes_for_a_200_square_within_a_100_square() {
         tree.layout(Constraints::loose(bounds)).unwrap();
         let display = tree.paint();
         let actual: Vec<_> = display
+            .expanded()
             .commands()
             .iter()
             .filter_map(|cmd| match cmd {
@@ -122,7 +123,7 @@ fn physical_model_emits_ambient_and_spot_only_for_positive_elevation() {
         tree.layout(Constraints::loose(Size::new(800., 600.)))
             .unwrap();
         assert_eq!(tree.render_id(root), Some(render));
-        let display = tree.paint();
+        let display = tree.paint().expanded();
         let shadows: Vec<_> = display
             .commands()
             .iter()
@@ -390,7 +391,8 @@ fn empty_physical_layers_do_not_composite_a_shadow_at_any_elevation() {
             );
             let list = tree.paint();
             assert_eq!(
-                list.commands()
+                list.expanded()
+                    .commands()
                     .iter()
                     .any(|cmd| matches!(cmd, PaintCommand::PushDropShadow { .. })),
                 paints_shadow,
@@ -426,6 +428,7 @@ fn a_repaint_boundary_records_only_painted_content_and_independent_image_dpr() {
         assert!(
             image
                 .display_list()
+                .expanded()
                 .commands()
                 .iter()
                 .any(|command| matches!(
@@ -447,6 +450,7 @@ fn a_repaint_boundary_records_only_painted_content_and_independent_image_dpr() {
     assert!(
         image
             .display_list()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(
@@ -490,7 +494,7 @@ fn explicit_clip_diagnostics_draw_one_real_outline_and_label_only_when_clipping(
             .unwrap();
         let paint =
             |tree: &mut WidgetTree, strokes, labels| {
-                let list = tree.paint();
+                let list = tree.paint().expanded();
                 let native_outlines: Vec<_> = list
                     .commands()
                     .iter()
@@ -570,7 +574,7 @@ fn debug_clip_outlines_keep_paint_order_and_inherit_ancestor_clips() {
     let classify = |list: &DisplayList| {
         let mut depth = 0usize;
         let mut events = Vec::new();
-        for command in list.commands() {
+        for command in list.expanded().commands() {
             match command {
                 PaintCommand::PushClip { rect } => {
                     depth += 1;

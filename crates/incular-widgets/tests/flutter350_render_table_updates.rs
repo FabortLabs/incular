@@ -25,7 +25,7 @@ fn an_empty_table_shrinks_under_loose_constraints() {
     tree.layout(Constraints::loose(HOST)).unwrap();
     assert_eq!(tree.element_bounds(root).unwrap().size, Size::ZERO);
     assert!(tree.children(root).unwrap().is_empty());
-    assert!(tree.paint().commands().is_empty());
+    assert!(tree.paint().expanded().commands().is_empty());
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn an_explicit_table_border_paints_even_with_no_row_height() {
         tree.update(root, scene(columns, cells, Some(explicit)))
             .unwrap();
         tree.layout(Constraints::tight(HOST)).unwrap();
-        let list = tree.paint();
+        let list = tree.paint().expanded();
         let produced = list
             .commands()
             .iter()
@@ -190,7 +190,7 @@ fn an_explicit_table_border_paints_even_with_no_row_height() {
         assert_eq!(tree.render_id(root), render);
         if cells != 0 {
             let black_at = |point| {
-                list.commands().iter().any(|op| match op {
+                list.expanded().commands().iter().any(|op| match op {
                     PaintCommand::FillPath {
                         path,
                         fill_rule,
@@ -212,7 +212,7 @@ fn an_explicit_table_border_paints_even_with_no_row_height() {
 
     tree.update(root, scene(3, 6, None)).unwrap();
     tree.layout(Constraints::tight(HOST)).unwrap();
-    assert!(tree.paint().commands().iter().all(|op| {
+    assert!(tree.paint().expanded().commands().iter().all(|op| {
         !matches!(
             op,
             PaintCommand::StrokePath { .. } | PaintCommand::FillPath { .. }
@@ -238,7 +238,7 @@ fn a_rounded_table_border_keeps_both_dividers_without_an_extra_outer_line_at_zer
     tree.layout(Constraints::tight(HOST)).unwrap();
     tree.update(root, scene(4)).unwrap();
     tree.layout(Constraints::tight(HOST)).unwrap();
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     let paths: Vec<_> = list
         .commands()
         .iter()
@@ -294,7 +294,7 @@ fn an_empty_table_has_zero_intrinsics_at_finite_and_infinite_dimensions() {
     }
     tree.layout(Constraints::tight(HOST)).unwrap();
     assert_eq!(tree.element_bounds(root).unwrap().size, HOST);
-    assert!(tree.paint().commands().is_empty());
+    assert!(tree.paint().expanded().commands().is_empty());
     for size in [100., f32::INFINITY] {
         assert_eq!(tree.min_intrinsic_width(render, size), Some(0.));
         assert_eq!(tree.max_intrinsic_width(render, size), Some(0.));
@@ -345,7 +345,7 @@ fn retained_combined_widths_shrink_against_their_intrinsic_floor() {
         assert_eq!(actual[0].size.height, 10.);
         assert_eq!(actual[1].size.height, 10.);
         let paint = tree.paint();
-        for command in paint.commands() {
+        for command in paint.expanded().commands() {
             use incular_rendering::PaintCommand;
             assert!(
                 match command {

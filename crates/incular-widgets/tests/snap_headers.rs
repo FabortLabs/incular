@@ -69,6 +69,7 @@ fn header_child(tree: &WidgetTree, root: ElementId) -> ElementId {
 fn white_rects(tree: &mut WidgetTree) -> Vec<(Offset, Size)> {
     use incular_rendering::PaintCommand;
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

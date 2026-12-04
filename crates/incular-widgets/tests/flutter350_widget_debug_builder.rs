@@ -72,7 +72,7 @@ fn mounted_builder_rejects_own_descriptor_before_installing_children() {
                 } else {
                     0xf0c0c0c0
                 };
-                assert!(tree.paint().commands().iter().any(|command| matches!(
+                assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
                     command, PaintCommand::Rect { color, .. } if color.to_argb32() == error_color
                 )));
                 tree.layout(constraints).unwrap();
@@ -87,7 +87,7 @@ fn mounted_builder_rejects_own_descriptor_before_installing_children() {
                 tree.layout(constraints).unwrap();
                 assert_eq!(tree.root(), Some(root));
                 assert_eq!(reports.borrow().len(), 1);
-                assert!(!tree.paint().commands().iter().any(|command| matches!(
+                assert!(!tree.paint().expanded().commands().iter().any(|command| matches!(
                     command, PaintCommand::Rect { color, .. } if color.to_argb32() == error_color
                 )));
                 tree.verify_invariants().unwrap();

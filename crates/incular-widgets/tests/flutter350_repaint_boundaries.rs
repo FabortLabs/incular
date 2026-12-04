@@ -85,6 +85,7 @@ fn nested_repaint_boundaries_survive_consecutive_opacity_updates() {
             assert_eq!(tree.render_id(inner_element), inner_render);
             if visible {
                 let alphas: Vec<_> = list
+                    .expanded()
                     .commands()
                     .iter()
                     .filter_map(|op| match op {
@@ -138,14 +139,14 @@ fn a_dirty_repaint_boundary_keeps_its_render_identity_after_reparenting() {
         tree.element_bounds(element).unwrap().origin,
         Offset::new(50., 50.)
     );
-    assert!(display.commands().iter().any(|op| matches!(
+    assert!(display.expanded().commands().iter().any(|op| matches!(
         op,
         PaintCommand::Rect {
             color: Color::BLACK,
             ..
         }
     )));
-    assert!(!display.commands().iter().any(|op| matches!(
+    assert!(!display.expanded().commands().iter().any(|op| matches!(
         op,
         PaintCommand::Rect {
             color: Color::WHITE,
@@ -200,7 +201,7 @@ fn a_painter_failure_cannot_replace_the_live_boundary_or_its_child_effect() {
         Opacity::new(1., boundary).into()
     };
     let has_color = |list: &DisplayList, color| {
-        list.commands().iter().any(|command|
+        list.expanded().commands().iter().any(|command|
         matches!(command, PaintCommand::Rect { color: actual, .. } if *actual == color)
     )
     };
@@ -227,7 +228,7 @@ fn a_painter_failure_cannot_replace_the_live_boundary_or_its_child_effect() {
     assert!(!has_color(&invalid, Color::BLACK));
     assert!(!has_color(&invalid, Color::WHITE));
     assert!(has_color(&invalid, effect_color));
-    assert!(invalid.commands().iter().any(|command| matches!(
+    assert!(invalid.expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::PushOpacity { layer, alpha, .. } if *layer == effect_layer && *alpha == 50. / 255.
     )));
@@ -290,7 +291,7 @@ fn a_pending_boundary_enters_and_leaves_its_new_parents_opacity_scope() {
         assert_eq!(tree.element_bounds(element).unwrap().origin, origin);
         let mut alpha = Vec::new();
         let mut painted = Vec::new();
-        for op in display.commands() {
+        for op in display.expanded().commands() {
             match op {
                 PaintCommand::PushOpacity { alpha: value, .. } => alpha.push(*value),
                 PaintCommand::PopOpacity => {

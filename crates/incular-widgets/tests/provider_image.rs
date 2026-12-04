@@ -198,7 +198,7 @@ fn a_failure_without_an_error_builder_uses_the_debug_placeholder_or_empty_releas
     if cfg!(debug_assertions) {
         assert_eq!(reports.borrow().len(), 1);
         assert!(reports.borrow()[0].contains("invalid image dimensions"));
-        assert!(harness.tree.paint().commands().iter().any(|command| {
+        assert!(harness.tree.paint().expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::StrokePath { brush: incular_rendering::Brush::Solid(color), .. }
                 if *color == Color::rgba(141, 2, 31, 207))
         }));
@@ -271,6 +271,7 @@ fn updating_memory_image_density_reflows_without_replacing_the_source_pixels() {
     assert_eq!(harness.size(), Size::new(8., 8.));
     let painted = |tree: &mut WidgetTree| {
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .find_map(|cmd| match cmd {
@@ -341,6 +342,7 @@ fn an_image_without_an_error_builder_does_not_suppress_the_provider_report() {
 
 fn painted_images(tree: &mut WidgetTree) -> Vec<ImageHandle> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

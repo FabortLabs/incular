@@ -37,7 +37,8 @@ fn view(ambient: &str, explicit: Option<&str>) -> Widget {
 
 fn painted_glyphs(tree: &mut WidgetTree) -> Vec<(u16, i32)> {
     let list = tree.paint();
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::GlyphRun { run, .. } => Some(run.glyphs.iter()),

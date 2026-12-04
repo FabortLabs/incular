@@ -200,7 +200,7 @@ fn layout(tree: &mut WidgetTree) {
 }
 
 fn misspelled_glyphs(list: &DisplayList) -> usize {
-    list.commands()
+    list.expanded().commands()
         .iter()
         .filter(|command| {
             matches!(command, PaintCommand::GlyphRun { color, .. } if *color == MISSPELLED)
@@ -209,7 +209,8 @@ fn misspelled_glyphs(list: &DisplayList) -> usize {
 }
 
 fn wavy_lines(list: &DisplayList) -> usize {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter(|command| matches!(command, PaintCommand::StrokePath { .. }))
         .count()

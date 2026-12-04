@@ -97,7 +97,7 @@ fn transformed_child_can_overflow_and_every_clip_mode_is_observed() {
             tree.diagnostics().unclipped_constraint_overflows - before,
             u64::from(coverage.is_none() && cfg!(debug_assertions))
         );
-        let list = tree.paint();
+        let list = tree.paint().expanded();
         let clip = list.commands().iter().find_map(|command| match command {
             PaintCommand::PushClip { rect } => Some((*rect, ClipCoverage::HardEdge)),
             PaintCommand::PushClipRRect {
@@ -331,25 +331,29 @@ fn both_axis_overflow_reports_only_when_the_requested_clip_is_none() {
         );
 
         let clip = |display: &DisplayList| {
-            display.commands().iter().find_map(|op| match *op {
-                PaintCommand::PushClip { rect } => Some((rect, ClipCoverage::HardEdge)),
-                PaintCommand::PushClipRRect {
-                    rrect,
-                    coverage,
-                    isolation,
-                } => {
-                    assert_eq!(
-                        isolation.is_some(),
-                        coverage == ClipCoverage::AntiAliasWithSaveLayer
-                    );
-                    Some((rrect.rect, coverage))
-                }
-                _ => None,
-            })
+            display
+                .expanded()
+                .commands()
+                .iter()
+                .find_map(|op| match *op {
+                    PaintCommand::PushClip { rect } => Some((rect, ClipCoverage::HardEdge)),
+                    PaintCommand::PushClipRRect {
+                        rrect,
+                        coverage,
+                        isolation,
+                    } => {
+                        assert_eq!(
+                            isolation.is_some(),
+                            coverage == ClipCoverage::AntiAliasWithSaveLayer
+                        );
+                        Some((rrect.rect, coverage))
+                    }
+                    _ => None,
+                })
         };
         let display = tree.paint();
         assert_eq!(clip(&display), expected.map(|coverage| (rect, coverage)));
-        assert!(display.commands().iter().any(|op| matches!(
+        assert!(display.expanded().commands().iter().any(|op| matches!(
             op,
             PaintCommand::Rect {
                 color: Color::WHITE,
@@ -418,7 +422,7 @@ fn unconstrained_box_updates_clip_in_place_before_an_overflowing_child_mounts() 
     assert_eq!(tree.render_id(root), Some(render));
     assert_eq!(size(&tree, root), Size::new(200., 200.));
     let painted = tree.paint();
-    assert!(painted.commands().iter().any(|op| matches!(
+    assert!(painted.expanded().commands().iter().any(|op| matches!(
         op,
         PaintCommand::PushClipRRect {
             coverage: ClipCoverage::AntiAlias,
@@ -430,7 +434,7 @@ fn unconstrained_box_updates_clip_in_place_before_an_overflowing_child_mounts() 
     tree.layout(view).unwrap();
     assert_eq!(tree.render_id(root), Some(render));
     let painted = tree.paint();
-    assert!(!painted.commands().iter().any(|op| matches!(
+    assert!(!painted.expanded().commands().iter().any(|op| matches!(
         op,
         PaintCommand::PushClip { .. } | PaintCommand::PushClipRRect { .. }
     )));

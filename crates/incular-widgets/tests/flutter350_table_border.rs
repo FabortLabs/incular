@@ -36,16 +36,22 @@ fn identity_aware_interpolation_retains_radius_only_for_the_same_table_border() 
     };
     let round = draw(*same);
     assert!(matches!(
-        round.commands(),
+        round.expanded().commands(),
         [PaintCommand::FillPath {
             brush: Brush::Solid(BLUE),
             fill_rule: FillRule::EvenOdd,
             ..
         }]
     ));
-    assert_ne!(round.commands(), draw(*separate).commands());
-    assert_eq!(draw(*separate).commands(), draw(square).commands());
-    assert!(draw(empty).commands().is_empty());
+    assert_ne!(
+        round.expanded().commands(),
+        draw(*separate).expanded().commands()
+    );
+    assert_eq!(
+        draw(*separate).expanded().commands(),
+        draw(square).expanded().commands()
+    );
+    assert!(draw(empty).expanded().commands().is_empty());
 }
 
 #[test]
@@ -134,7 +140,7 @@ fn border_defaults_to_no_paint_then_draws_vertical_horizontal_and_outer_in_order
     };
     let mut canvas = Canvas::default();
     border.paint(&mut canvas, rect, &[25.], &[40.]);
-    let list = canvas.finish();
+    let list = canvas.finish().expanded();
     let [vertical, horizontal, outside] = list.commands() else {
         panic!("{list:?}");
     };
@@ -217,7 +223,7 @@ fn retained_table_adds_only_explicit_strokes_over_cells_and_clears_them_on_remov
         tree.paint()
     };
     let default = paint(&mut tree);
-    assert!(default.commands().iter().all(|command| {
+    assert!(default.expanded().commands().iter().all(|command| {
         !matches!(
             command,
             PaintCommand::StrokePath { .. } | PaintCommand::FillPath { .. }
@@ -228,11 +234,13 @@ fn retained_table_adds_only_explicit_strokes_over_cells_and_clears_them_on_remov
         tree.update(root, scene(direction, Some(explicit))).unwrap();
         let list = paint(&mut tree);
         let last_cell = list
+            .expanded()
             .commands()
             .iter()
             .rposition(|op| matches!(op, PaintCommand::Rect { color: CELL, .. }))
             .unwrap();
         let first_line = list
+            .expanded()
             .commands()
             .iter()
             .position(|op| matches!(op, PaintCommand::StrokePath { .. }))
@@ -242,6 +250,7 @@ fn retained_table_adds_only_explicit_strokes_over_cells_and_clears_them_on_remov
             "table border must overlay cell paint"
         );
         let lines: Vec<_> = list
+            .expanded()
             .commands()
             .iter()
             .filter_map(|op| match op {
@@ -276,7 +285,7 @@ fn retained_table_adds_only_explicit_strokes_over_cells_and_clears_them_on_remov
     )
     .unwrap();
     let list = paint(&mut tree);
-    assert!(list.commands().iter().all(|op| !matches!(
+    assert!(list.expanded().commands().iter().all(|op| !matches!(
         op,
         PaintCommand::StrokePath { .. } | PaintCommand::FillPath { .. }
     )));
@@ -290,7 +299,7 @@ fn all_preserves_the_radius_and_paints_a_rounded_one_pixel_ring() {
     let rect = Rect::from_origin_size(Offset::ZERO, Size::new(80., 50.));
     let mut canvas = Canvas::default();
     border.paint(&mut canvas, rect, &[], &[]);
-    let list = canvas.finish();
+    let list = canvas.finish().expanded();
     let [
         PaintCommand::FillPath {
             path,
@@ -338,7 +347,7 @@ fn different_inside_dividers_do_not_make_the_outer_edges_different() {
         );
     let list = canvas.finish();
     assert!(matches!(
-        list.commands(),
+        list.expanded().commands(),
         [
             PaintCommand::StrokePath {
                 brush: Brush::Solid(BLUE),
@@ -383,7 +392,7 @@ fn same_color_nonuniform_widths_keep_the_rounded_corners_and_independent_insets(
         &[],
         &[],
     );
-    let list = canvas.finish();
+    let list = canvas.finish().expanded();
     let [
         PaintCommand::FillPath {
             path,
@@ -437,7 +446,7 @@ fn table_border_value_hash_distinguishes_an_absent_edge_from_a_hairline() {
     hairline.paint(&mut canvas, rect, &[], &[]);
     let list = canvas.finish();
     assert!(matches!(
-        list.commands(),
+        list.expanded().commands(),
         [PaintCommand::StrokePath { stroke, brush: Brush::Solid(Color::BLACK), .. }]
             if stroke.width == 0.
     ));

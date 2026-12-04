@@ -33,10 +33,14 @@ fn frame(tree: &mut WidgetTree) -> DisplayList {
 }
 
 fn alpha_in_frame(display: &DisplayList) -> Option<f32> {
-    display.commands().iter().find_map(|command| match command {
-        PaintCommand::PushImageOpacity { alpha } => Some(*alpha),
-        _ => None,
-    })
+    display
+        .expanded()
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::PushImageOpacity { alpha } => Some(*alpha),
+            _ => None,
+        })
 }
 
 #[test]
@@ -52,7 +56,7 @@ fn flutter_memory_png_decodes_mounts_and_uses_the_native_image_command() {
     let output = frame(&mut tree);
     let image = find_image(&tree, root);
     assert_eq!(tree.element_layout_size(image), Some(Size::new(1.0, 1.0)));
-    assert!(output.commands().iter().any(|command| matches!(
+    assert!(output.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::Image { image, .. }
         if image.decoded().width() == 1 && image.decoded().height() == 1
             && image.decoded().pixels()[3] == 0
@@ -71,7 +75,7 @@ fn format_independent_color_and_clear_mode_reach_the_retained_image_filter() {
         )
         .unwrap();
     let output = frame(&mut tree);
-    assert!(output.commands().iter().any(|command| matches!(
+    assert!(output.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::PushImageColorFilter { filter }
             if *filter == ColorFilter::blend(GREEN, BlendMode::Clear)
     )));
@@ -98,6 +102,7 @@ fn constant_and_live_opacity_affect_only_paint_and_keep_the_decoded_image() {
     assert_eq!(alpha_in_frame(&output), Some(0.25));
     let image_id = |display: &DisplayList| {
         display
+            .expanded()
             .commands()
             .iter()
             .find_map(|command| match command {

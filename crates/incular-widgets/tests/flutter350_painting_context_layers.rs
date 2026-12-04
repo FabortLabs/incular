@@ -39,7 +39,8 @@ fn draw(
     let expected = if second { Color::BLACK } else { Color::WHITE };
     let stale = if second { Color::WHITE } else { Color::BLACK };
     let painted = |tint| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == tint))
     };

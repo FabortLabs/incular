@@ -260,7 +260,8 @@ fn a_detached_compositing_change_repaints_the_same_child_only_after_attachment()
     ));
     for list in [initial, adopted] {
         assert_eq!(
-            list.commands()
+            list.expanded()
+                .commands()
                 .iter()
                 .filter(|command| matches!(
                     command, PaintCommand::Rect { rect, color: Color::WHITE, .. }

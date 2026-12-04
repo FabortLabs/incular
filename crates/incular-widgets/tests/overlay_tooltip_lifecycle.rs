@@ -116,7 +116,7 @@ fn paint_rect_sizes(tree: &mut WidgetTree) -> Vec<Rect> {
     let list = tree.paint();
     let mut transforms = vec![Offset::ZERO];
     let mut rects = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(*transforms.last().unwrap() + transform.translation_offset());
@@ -138,6 +138,7 @@ fn paint_rect_sizes(tree: &mut WidgetTree) -> Vec<Rect> {
 
 fn glyph_run_count(tree: &mut WidgetTree) -> usize {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter(|command| matches!(command, PaintCommand::GlyphRun { .. }))
@@ -148,7 +149,7 @@ fn tooltip_glyphs(tree: &mut WidgetTree) -> Vec<Offset> {
     let list = tree.paint();
     let mut transforms = vec![Offset::ZERO];
     let mut origins = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(*transforms.last().unwrap() + transform.translation_offset());
@@ -313,6 +314,7 @@ fn overlay_portal_owner_unmount_clears_state() {
     assert!(!tree.element_exists(popup_element));
     assert!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .all(|command| !matches!(command, PaintCommand::PushSurfacePartition { .. }))
@@ -1150,7 +1152,7 @@ fn tooltip_builder_replacement_while_shown() {
         .into()
     };
     let painted = |tree: &mut WidgetTree, color| {
-        tree.paint().commands().iter().any(
+        tree.paint().expanded().commands().iter().any(
             |command| matches!(command, PaintCommand::GlyphRun { color: actual, .. } if *actual == color),
         )
     };

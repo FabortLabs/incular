@@ -103,7 +103,7 @@ impl Scene {
     fn glows(&mut self) -> Vec<(f32, Transform, Color)> {
         let mut transforms = vec![Transform::IDENTITY];
         let mut fills = Vec::new();
-        for command in self.tree.paint().commands() {
+        for command in self.tree.paint().expanded().commands() {
             match command {
                 PaintCommand::PushTransform { transform } => {
                     transforms.push(transforms.last().copied().unwrap().then(*transform));
@@ -562,6 +562,7 @@ fn stretch_filter(scene: &mut Scene) -> bool {
     scene
         .tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .any(|op| matches!(op, PaintCommand::PushMatrixFilter { .. }))

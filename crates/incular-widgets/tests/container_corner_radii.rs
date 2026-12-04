@@ -14,6 +14,7 @@ fn painted_radii(widget: Widget) -> Vec<CornerRadii> {
     tree.layout(Constraints::loose(Size::new(200., 200.)))
         .expect("layout");
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

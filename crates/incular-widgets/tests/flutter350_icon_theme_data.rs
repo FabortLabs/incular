@@ -150,6 +150,7 @@ fn icon_frame(child: impl Into<Widget>) -> Vec<Color> {
     tree.layout(Constraints::tight(Size::new(300., 200.)))
         .unwrap();
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|op| match op {

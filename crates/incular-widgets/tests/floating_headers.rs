@@ -155,6 +155,7 @@ fn returning_header_paints_and_hits_above_flowing_content() {
     assert_eq!(tree.hit_test(Offset::new(10., 5.)), Some(header));
     let display = tree.paint();
     let colors: Vec<_> = display
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

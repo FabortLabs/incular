@@ -24,6 +24,7 @@ fn painted_colors(widget: impl Into<Widget>) -> Vec<Color> {
     tree.layout(Constraints::loose(Size::new(100., 100.)))
         .expect("layout preview");
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

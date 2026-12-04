@@ -133,7 +133,8 @@ fn scrolling_a_cross_axis_group_paints_only_lanes_with_positive_visible_extent()
         tree.paint()
     };
     let painted = |list: DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|command| {
                 let PaintCommand::Rect { color, .. } = command else {

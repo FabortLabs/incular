@@ -68,6 +68,7 @@ fn mount_tight(
 
 fn thumb_rects(tree: &mut WidgetTree) -> Vec<incular_core::Rect> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -1279,7 +1280,10 @@ fn two_dimensional_layout_panic_preserves_the_pair_for_retry() {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         incular_core::FlutterError::with_error_handler(
             |details| {
-                assert_eq!(details.summary().as_str(), "application child builder failure");
+                assert_eq!(
+                    details.summary().as_str(),
+                    "application child builder failure"
+                );
                 panic!("application error reporter failed");
             },
             || tree.layout(Constraints::tight(Size::new(100., 100.))),
@@ -1911,7 +1915,11 @@ fn raw_takeover_mid_drag_stays_silent_on_release() {
     assert!(controller.end_activity());
     assert!(controller.begin_activity());
     assert!(!bar.pointer_move(size, Offset::new(116., 50.)));
-    assert_eq!(controller.offset(), 0., "the retired press cannot move the new activity");
+    assert_eq!(
+        controller.offset(),
+        0.,
+        "the retired press cannot move the new activity"
+    );
     bar.pointer_up();
     assert_eq!(
         events.borrow().as_slice(),
@@ -1955,7 +1963,11 @@ fn raw_reentrant_start_listener_takes_over_quietly() {
     let mut bar = shown_bar(controller.clone());
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
     assert!(!bar.pointer_move(size, Offset::new(116., 50.)));
-    assert_eq!(controller.offset(), 0., "the retired press cannot move the new activity");
+    assert_eq!(
+        controller.offset(),
+        0.,
+        "the retired press cannot move the new activity"
+    );
     bar.pointer_up();
     // The press token went stale at takeover, so release stayed silent;
     // the retained takeover token still owns the open bracket. (The
@@ -2122,6 +2134,7 @@ fn two_dimensional_delegate_and_constraints() {
 fn painted_alpha(tree: &mut WidgetTree, now: Instant) -> Option<u8> {
     tree.update_compositor(now).expect("compositor");
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {

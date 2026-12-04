@@ -30,7 +30,7 @@ fn empty_caret_uses_the_reserved_margin_in_both_directions_and_line_modes() {
                 let now = Instant::now();
                 tree.set_focused(root, true, now).unwrap();
                 controller.reset_caret(now);
-                let list = tree.paint();
+                let list = tree.paint().expanded();
                 let painted = list
                     .commands()
                     .iter()

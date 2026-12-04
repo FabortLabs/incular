@@ -132,6 +132,7 @@ fn disposing_interleaved_paint_retires_both_pictures_and_the_boundary_layers() {
     tree.layout(Constraints::tight(VIEW)).unwrap();
     let draw = tree.paint();
     let colors: Vec<_> = draw
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -154,7 +155,7 @@ fn disposing_interleaved_paint_retires_both_pictures_and_the_boundary_layers() {
         .filter(|&&layer| {
             matches!(
                 tree.compositor_layers().layer(layer),
-                Some((LayerKind::Picture { display_list, .. }, _)) if !display_list.commands().is_empty()
+                Some((LayerKind::Picture { display_list, .. }, _)) if !display_list.expanded().commands().is_empty()
             )
         })
         .count();
@@ -168,7 +169,7 @@ fn disposing_interleaved_paint_retires_both_pictures_and_the_boundary_layers() {
     )
     .unwrap();
     tree.layout(Constraints::tight(VIEW)).unwrap();
-    assert!(tree.paint().commands().is_empty());
+    assert!(tree.paint().expanded().commands().is_empty());
     assert!(tree.render_compositing_layer(outer).is_none());
     assert!(tree.render_compositing_layer(inner).is_none());
     for render in old_renders {

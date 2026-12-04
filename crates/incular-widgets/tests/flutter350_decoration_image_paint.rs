@@ -36,7 +36,7 @@ fn decoration_draws(
         .unwrap();
     let mut transforms = vec![Transform::IDENTITY];
     let mut draws = Vec::new();
-    for command in tree.paint().commands() {
+    for command in tree.paint().expanded().commands() {
         let current = *transforms.last().unwrap();
         match command {
             PaintCommand::PushTransform { transform } => transforms.push(current.then(*transform)),

@@ -10,6 +10,7 @@ use incular_widgets::{GlowingOverscrollIndicator, ListView, Widget};
 
 fn glow_alphas(tree: &mut WidgetTree) -> Vec<u8> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

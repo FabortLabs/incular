@@ -119,7 +119,7 @@ fn fitted_box_republishes_visible_semantics_after_a_zero_size_frame() {
             tree.layout(bounds).unwrap();
             let list = tree.paint();
             assert_eq!(
-                list.commands().iter().any(|op| matches!(
+                list.expanded().commands().iter().any(|op| matches!(
                     op,
                     PaintCommand::Rect {
                         color: Color::WHITE,

@@ -46,7 +46,7 @@ fn equivalent_directionality_does_not_layout_a_recolored_child() {
         &clusters,
         &tree.text_layout(render).unwrap().lines[0].clusters,
     ));
-    assert!(tree.paint().commands().iter().any(|command| {
+    assert!(tree.paint().expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::GlyphRun { color, .. } if *color == Color::BLACK)
     }));
 

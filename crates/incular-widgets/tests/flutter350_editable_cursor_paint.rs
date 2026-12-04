@@ -63,6 +63,7 @@ impl Editor {
         self.controller.reset_caret(Instant::now());
         self.tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

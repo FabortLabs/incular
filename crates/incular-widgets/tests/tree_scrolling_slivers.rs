@@ -1787,7 +1787,7 @@ fn decorated_sliver_paints_its_background_and_border() {
         .expect("compositor update");
     let list = tree.paint();
     assert!(
-        list.commands().iter().any(|command| {
+        list.expanded().commands().iter().any(|command| {
             matches!(
                 command,
                 PaintCommand::RRect {
@@ -1799,7 +1799,7 @@ fn decorated_sliver_paints_its_background_and_border() {
         "configured background must paint"
     );
     assert!(
-        list.commands().iter().any(|command| {
+        list.expanded().commands().iter().any(|command| {
             matches!(
                 command,
                 PaintCommand::Border { border, .. }

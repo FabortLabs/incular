@@ -147,7 +147,7 @@ fn actual_box_decoration_paints_interpolated_shader_in_both_directions() {
         )
         .unwrap();
         tree.layout(Constraints::tight(frame)).unwrap();
-        let paint = tree.paint();
+        let paint = tree.paint().expanded();
         let shader = paint
             .commands()
             .iter()

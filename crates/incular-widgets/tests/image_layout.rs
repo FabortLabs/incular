@@ -50,7 +50,8 @@ fn bounds(tree: &WidgetTree, id: incular_widgets::internal::ElementId) -> (f32, 
 }
 
 fn image_commands(list: &DisplayList) -> Vec<(Rect, Rect)> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Image {
@@ -384,6 +385,7 @@ fn raw_image_tint_uses_a_color_matrix_layer() {
     );
     assert!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::PushImageColorFilter { .. }))
@@ -406,6 +408,7 @@ fn raw_image_tint_uses_a_color_matrix_layer() {
             .expect("layout");
         let filter = tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .find_map(|command| match command {
@@ -437,6 +440,7 @@ fn raw_image_tint_uses_a_color_matrix_layer() {
             .expect("layout");
         assert!(
             tree.paint()
+                .expanded()
                 .commands()
                 .iter()
                 .any(|command| matches!(command, PaintCommand::PushImageColorFilter { .. })),
@@ -461,6 +465,7 @@ fn raw_image_tint_uses_a_color_matrix_layer() {
     assert!(
         !plain
             .paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::PushImageColorFilter { .. }))
@@ -485,6 +490,7 @@ fn image_icon_tint_and_scale_default() {
         .expect("layout");
     assert!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::PushImageColorFilter { .. }))
@@ -505,6 +511,7 @@ fn image_icon_tint_and_scale_default() {
     assert!(
         !plain
             .paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::PushImageColorFilter { .. }))
@@ -544,6 +551,7 @@ fn tint_replacement_updates_the_retained_filter() {
     assert!(changed.0);
     assert!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::PushImageColorFilter { .. }))
@@ -628,7 +636,7 @@ fn filter_quality_selects_sampling() {
         .expect("mount");
         tree.layout(Constraints::loose(Size::new(16., 16.)))
             .expect("layout");
-        let is_nearest = tree.paint().commands().iter().any(|command| {
+        let is_nearest = tree.paint().expanded().commands().iter().any(|command| {
             matches!(
                 command,
                 PaintCommand::Image {
@@ -692,6 +700,7 @@ fn raw_image_invert_uses_flutter_bias_units_and_opacity_reaches_each_sample() {
         .expect("layout");
     let filters: Vec<[f32; 20]> = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -723,11 +732,18 @@ fn raw_image_invert_uses_flutter_bias_units_and_opacity_reaches_each_sample() {
         tree.compositor_debug_tree().contains("Opacity"),
         "retained paint opacity owns its own stage"
     );
-    assert!(tree.paint().commands().iter().any(|command| matches!(
-        command, PaintCommand::PushImageOpacity { alpha } if *alpha == 0.5
-    )));
     assert!(
         tree.paint()
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(
+                command, PaintCommand::PushImageOpacity { alpha } if *alpha == 0.5
+            ))
+    );
+    assert!(
+        tree.paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Image { .. })),
@@ -827,7 +843,7 @@ fn repeating_image_clips_partial_tiles_and_elides_an_unneeded_clip() {
         let mut clip_depth = 0;
         let mut clips = 0;
         let mut offsets = Vec::new();
-        for command in canvas.commands() {
+        for command in canvas.expanded().commands() {
             match command {
                 PaintCommand::PushClipRRect {
                     rrect, coverage, ..
@@ -1023,9 +1039,9 @@ fn raw_image_keeps_aspect_ratio_until_parent_limits_conflict() {
                     Rect::from_origin_size(Offset::new(7.5, 7.5), Size::new(10., 10.)),
                 )]
             );
-            assert!(paint.commands().iter().any(|op| matches!(op,
+            assert!(paint.expanded().commands().iter().any(|op| matches!(op,
                 PaintCommand::Image { image: drawn, .. } if drawn == &image)));
-            assert!(!paint.commands().iter().any(|op| matches!(
+            assert!(!paint.expanded().commands().iter().any(|op| matches!(
                 op,
                 PaintCommand::PushColorFilter { .. } | PaintCommand::PushImageColorFilter { .. }
             )));
@@ -1052,6 +1068,7 @@ fn raw_image_only_remeasures_source_replacements_that_can_change_size() {
             .expect("composite");
         let display = tree.paint();
         let painted: Vec<_> = display
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -1160,7 +1177,7 @@ fn image_info_scale_remeasures_the_original_render_without_replacing_the_pixels(
             image_commands(&painted),
             [(full, Rect::from_origin_size(Offset::ZERO, size))]
         );
-        assert!(painted.commands().iter().any(|command| {
+        assert!(painted.expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::Image { image, .. } if image.id() == original.id())
         }));
     }
@@ -1198,7 +1215,7 @@ fn raw_image_keeps_the_configured_color_blend_mode_without_an_image_or_tint() {
     tree.update(root, explicit.image(handle(10, 10)).color(color).into())
         .unwrap();
     tree.layout(bounds).unwrap();
-    assert!(tree.paint().commands().iter().any(|command| {
+    assert!(tree.paint().expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::PushImageColorFilter { filter }
             if *filter == ColorFilter::blend(color, BlendMode::Color))
     }));

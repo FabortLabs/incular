@@ -82,7 +82,7 @@ fn sliver_alpha(tree: &mut WidgetTree) -> f32 {
     let list = tree.paint();
     let mut group_alpha = None;
     let mut marker_visible = false;
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match *command {
             PaintCommand::PushOpacity { alpha, .. } => {
                 assert!(
@@ -113,7 +113,7 @@ fn sliver_alpha(tree: &mut WidgetTree) -> f32 {
 
 fn painted(tree: &mut WidgetTree) -> (Offset, Offset) {
     let mut stack = vec![Affine::IDENTITY];
-    for command in tree.paint().commands() {
+    for command in tree.paint().expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 stack.push(stack.last().unwrap().then(*transform))

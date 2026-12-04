@@ -158,6 +158,7 @@ fn glyphs_respect_zero_area_constraints_and_theme_opacity() {
 
 fn painted_glyph(tree: &mut WidgetTree) -> (f32, Color) {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {
@@ -276,6 +277,7 @@ fn changing_icon_weight_changes_the_shaped_glyph_paint_instance() {
     let sample = |tree: &mut WidgetTree| {
         tree.layout(Constraints::tight(WINDOW)).unwrap();
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .find_map(|op| match op {
@@ -355,10 +357,14 @@ fn icon_mirrors_only_directional_glyphs_in_the_resolved_right_to_left_direction(
             assert!(!transform_hit_tests);
         }
         assert_eq!(
-            tree.paint().commands().iter().any(|command| matches!(
-                command, PaintCommand::PushTransform { transform }
-                    if transform.coefficients()[..4] == [-1., 0., 0., 1.]
-            )),
+            tree.paint()
+                .expanded()
+                .commands()
+                .iter()
+                .any(|command| matches!(
+                    command, PaintCommand::PushTransform { transform }
+                        if transform.coefficients()[..4] == [-1., 0., 0., 1.]
+                )),
             mirrored,
         );
     }
@@ -398,6 +404,7 @@ fn clear_is_a_foreground_paint_and_keeps_normal_shadows_in_paint_order() {
     assert_eq!(style.foreground_blend, TextForegroundBlend::Clear);
     assert_eq!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -448,6 +455,7 @@ fn identical_colors_with_different_foreground_blends_remain_separate_glyph_runs(
     let (mut tree, _) = mount(RichText::new(spans));
     let runs = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

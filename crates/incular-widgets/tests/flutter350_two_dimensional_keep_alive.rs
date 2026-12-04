@@ -28,7 +28,7 @@ fn is_semantic(tree: &WidgetTree) -> bool {
 }
 
 fn is_painted(display: &DisplayList) -> bool {
-    display.commands().iter().any(|command| {
+    display.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::Rect {

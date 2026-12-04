@@ -45,7 +45,8 @@ fn fill(color: Color) -> Fill {
 
 /// Colors of the rects painted, in record order.
 fn painted_colors(list: &DisplayList) -> Vec<Color> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { color, .. } => Some(*color),
@@ -56,7 +57,8 @@ fn painted_colors(list: &DisplayList) -> Vec<Color> {
 
 /// World-space rectangles of the clip layers, in record order.
 fn clip_rects(list: &DisplayList) -> Vec<Rect> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::PushClip { rect } => Some(*rect),
@@ -141,6 +143,7 @@ fn custom_paint_painter_sees_the_laid_out_size() {
         .expect("layout");
     let list = tree.paint();
     let rects: Vec<Rect> = list
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

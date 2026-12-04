@@ -95,6 +95,7 @@ fn assert_network_image_request(headers: Option<BTreeMap<String, String>>) {
     assert!(
         !tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Image { .. }))
@@ -125,6 +126,7 @@ fn assert_network_image_request(headers: Option<BTreeMap<String, String>>) {
     };
     assert!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command,

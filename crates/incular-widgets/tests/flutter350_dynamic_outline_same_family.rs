@@ -47,8 +47,13 @@ fn a_top_to_bottom_linear_border_paints_only_the_interpolated_segments() {
             let mut canvas = Canvas::default();
             outline.paint(&mut canvas, rect(0., 0., 100., 60.));
             let list = canvas.finish();
-            assert_eq!(list.commands().len(), 2, "no extra edge may paint");
+            assert_eq!(
+                list.expanded().commands().len(),
+                2,
+                "no extra edge may paint"
+            );
             for (command, expected) in list
+                .expanded()
                 .commands()
                 .iter()
                 .zip([rect(12.5, 0., 75., 3.), rect(37.5, 57., 25., 3.)])
@@ -134,6 +139,7 @@ fn direction_check<B: OutlinedBorder + 'static>(
         assert_eq!(tree.element_with_key(&key.into()), Some(before));
         let painted = tree.paint();
         let strokes = painted
+            .expanded()
             .commands()
             .iter()
             .filter(|command| matches!(command, PaintCommand::StrokePath { .. }))

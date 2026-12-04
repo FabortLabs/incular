@@ -16,7 +16,7 @@ use incular_widgets::{
 fn painted_rects(list: &DisplayList) -> Vec<Rect> {
     let mut transforms = vec![CoreTransform::IDENTITY];
     let mut rects = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let current = *transforms.last().unwrap();
@@ -222,6 +222,7 @@ fn flow_paints_children_with_the_delegates_transforms() {
     // Flutter rounds the delegate's half opacity to byte 128 before paint.
     let alphas: Vec<f32> = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

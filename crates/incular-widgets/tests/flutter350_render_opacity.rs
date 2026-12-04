@@ -23,15 +23,18 @@ fn paint(tree: &mut WidgetTree) -> DisplayList {
 }
 
 fn layer(list: &DisplayList) -> Option<(LayerId, f32, u64)> {
-    list.commands().iter().find_map(|command| match command {
-        PaintCommand::PushOpacity {
-            layer,
-            alpha,
-            generation,
-            ..
-        } => Some((*layer, *alpha, *generation)),
-        _ => None,
-    })
+    list.expanded()
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::PushOpacity {
+                layer,
+                alpha,
+                generation,
+                ..
+            } => Some((*layer, *alpha, *generation)),
+            _ => None,
+        })
 }
 
 #[test]
@@ -65,7 +68,7 @@ fn opacity_only_has_source_draw_work_when_its_flutter_byte_is_nonzero() {
             byte != 0
         );
         assert_eq!(
-            list.commands().iter().any(|cmd| matches!(
+            list.expanded().commands().iter().any(|cmd| matches!(
                 cmd,
                 PaintCommand::Rect {
                     color: Color::WHITE,
@@ -87,7 +90,7 @@ fn changing_child_paint_reuses_the_same_half_opacity_layer() {
     let second = layer(&changed).unwrap();
     assert_eq!((first.0, first.1), (second.0, second.1));
     assert_ne!(first.2, second.2);
-    assert!(changed.commands().iter().any(|cmd| matches!(
+    assert!(changed.expanded().commands().iter().any(|cmd| matches!(
         cmd,
         PaintCommand::Rect {
             color: Color::BLACK,
@@ -112,7 +115,7 @@ fn animated_opacity_composites_only_when_the_layer_has_a_visible_source() {
             layer(&list).map(|(_, alpha, _)| alpha),
             (byte != 0).then_some(f32::from(byte) / 255.)
         );
-        let drawn = list.commands().iter().any(|op| {
+        let drawn = list.expanded().commands().iter().any(|op| {
             matches!(
                 op,
                 PaintCommand::Rect {
@@ -141,7 +144,7 @@ fn tiny_animated_opacity_reports_child_eligibility_without_raster_work() {
         .unwrap();
     let list = paint(&mut tree);
     assert!(layer(&list).is_none());
-    assert!(!list.commands().iter().any(|op| matches!(
+    assert!(!list.expanded().commands().iter().any(|op| matches!(
         op,
         PaintCommand::Rect {
             color: Color::WHITE,

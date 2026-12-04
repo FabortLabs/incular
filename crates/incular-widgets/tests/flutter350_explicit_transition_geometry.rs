@@ -385,6 +385,7 @@ fn sliver_fade_transition_records_exact_alpha_at_each_quarter_step() {
         frame(&mut tree, Constraints::tight(VIEW));
         let list = tree.paint();
         let alphas: Vec<_> = list
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -398,7 +399,7 @@ fn sliver_fade_transition_records_exact_alpha_at_each_quarter_step() {
         assert_eq!(*alpha, f32::from(byte) / 255.);
         assert_eq!(*expected_layer.get_or_insert(*layer), *layer);
         assert_eq!(
-            list.commands().iter().any(|command| matches!(
+            list.expanded().commands().iter().any(|command| matches!(
                 command,
                 PaintCommand::Rect {
                     color: Color::WHITE,
@@ -456,6 +457,7 @@ fn matrix_scale_and_rotation_filters_exist_only_on_intermediate_animation_sample
             frame(&mut tree, Constraints::loose(VIEW));
             let draw = tree.paint();
             let filters: Vec<_> = draw
+                .expanded()
                 .commands()
                 .iter()
                 .filter_map(|operation| match operation {
@@ -552,6 +554,7 @@ fn opposite_sliver_fades_do_not_cancel_each_others_layout_revision() {
     let sample = |tree: &mut WidgetTree| {
         frame(tree, Constraints::tight(VIEW));
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

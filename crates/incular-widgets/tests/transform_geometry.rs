@@ -80,7 +80,8 @@ fn translation_update_is_compositor_only() {
     // The cached child picture is reused verbatim; only the cheap
     // wrapping translation command reflects the new offset.
     fn child_commands(list: &DisplayList) -> Vec<PaintCommand> {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter(|command| {
                 !matches!(
@@ -517,7 +518,7 @@ fn quarter_turn_paint_matrices_are_exact_at_the_reference_viewport_size() {
     let painted_transform = |list: &DisplayList| {
         let mut stack = vec![CoreTransform::IDENTITY];
         let mut actual = Vec::new();
-        for op in list.commands() {
+        for op in list.expanded().commands() {
             let current = *stack.last().unwrap();
             match op {
                 PaintCommand::PushTransform { transform } => stack.push(current.then(*transform)),
@@ -590,7 +591,7 @@ fn a_scale_inside_padding_does_not_scale_its_outer_layout_offset() {
     let list = tree.paint();
     let mut stack = vec![CoreTransform::IDENTITY];
     let mut found = 0;
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         let world = *stack.last().unwrap();
         match command {
             PaintCommand::PushTransform { transform } => stack.push(world.then(*transform)),

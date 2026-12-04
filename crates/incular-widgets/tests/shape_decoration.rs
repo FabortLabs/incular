@@ -26,6 +26,7 @@ fn rounded(rect: Rect) -> Rect {
 
 fn fills(tree: &mut WidgetTree) -> Vec<(Color, Rect)> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -89,6 +90,7 @@ fn clip_path_shape_clips_to_the_outer_path() {
         .expect("layout");
     let clip = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {
@@ -112,7 +114,7 @@ fn clip_path_shape_under_loose_constraints_uses_the_childs_size() {
     .unwrap();
     tree.layout(Constraints::loose(Size::new(300., 300.)))
         .unwrap();
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     let actual = list.commands().iter().find_map(|command| match command {
         PaintCommand::PushClipPath { path, .. } => path.bounds().map(rounded),
         _ => None,
@@ -216,10 +218,11 @@ fn shape_decoration_paints_its_image_between_fill_and_border() {
         .expect("layout");
     let list = tree.paint();
     let position = |matches: &dyn Fn(&PaintCommand) -> bool| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .position(matches)
-            .unwrap_or_else(|| panic!("command missing from {:?}", list.commands()))
+            .unwrap_or_else(|| panic!("command missing from {:?}", list.expanded().commands()))
     };
     let fill = position(&|command| matches!(command, PaintCommand::FillPath { .. }));
     let image_at = position(&|command| matches!(command, PaintCommand::Image { .. }));
@@ -229,6 +232,7 @@ fn shape_decoration_paints_its_image_between_fill_and_border() {
         "fill {fill}, image {image_at}, border {border}"
     );
     let destination = list
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {
@@ -304,6 +308,7 @@ fn superellipse_clip_uses_actual_loose_child_and_inherited_direction() {
     assert!(
         !tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .any(|cmd| matches!(cmd, PaintCommand::PushClipPath { .. }))

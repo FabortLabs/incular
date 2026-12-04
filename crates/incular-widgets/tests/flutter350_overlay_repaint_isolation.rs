@@ -54,6 +54,7 @@ fn verify_repaint_invalidation(was_open: bool) {
     tree.layout(viewport).unwrap();
     let assert_panel = |list: DisplayList, shown: bool| {
         let panels = list
+            .expanded()
             .commands()
             .iter()
             .filter(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == PANEL_COLOR))

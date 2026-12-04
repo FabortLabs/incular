@@ -62,7 +62,8 @@ fn marker(rect: Rect) -> (Offset, Size) {
 }
 
 fn markers(list: &DisplayList) -> Vec<(Offset, Size)> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| {
             if let PaintCommand::RRect {
@@ -171,7 +172,7 @@ fn flex_indicators_appear_only_for_nonzero_overflowing_boxes() {
 #[test]
 fn constraint_indicators_are_above_children_and_disappear_when_clipped() {
     let mut host = Host::new(scene(false, Some(100.), Clip::None, true));
-    let list = host.paint();
+    let list = host.paint().expanded();
     let commands = list.commands();
     let child = commands
         .iter()
@@ -286,7 +287,7 @@ fn flex_reports_and_paints_exact_overflow_for_every_clip_mode() {
             })
             .unwrap();
         tree.layout(Constraints::at_most(100., 100.)).unwrap();
-        let list = tree.try_paint().unwrap();
+        let list = tree.try_paint().unwrap().expanded();
 
         assert_eq!(tree.element_bounds(root), Some(bounds));
         assert_eq!(
@@ -405,6 +406,7 @@ fn constraints_transform_reports_max_finite_overflow_only_without_a_clip() {
 
         let painted = tree.try_paint().unwrap();
         let actual_clips: Vec<_> = painted
+            .expanded()
             .commands()
             .iter()
             .filter_map(|op| match op {
@@ -446,6 +448,7 @@ fn every_label_rotates_around_its_own_marker_anchor() {
     );
     let scene = host.paint();
     let transforms: Vec<_> = scene
+        .expanded()
         .commands()
         .windows(3)
         .filter_map(|ops| match ops {

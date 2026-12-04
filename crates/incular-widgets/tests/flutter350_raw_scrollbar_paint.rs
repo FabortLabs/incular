@@ -127,6 +127,7 @@ fn a_mounted_explicit_scrollbar_paints_above_its_child_and_insets_only_its_thumb
     tree.layout(Constraints::tight(viewport)).unwrap();
     let extract = |tree: &mut WidgetTree| {
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -152,6 +153,7 @@ const RAW_INK: Color = Color::rgba(188, 188, 188, 102);
 
 fn ink(tree: &mut WidgetTree) -> Option<Rect> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .rev()
@@ -320,7 +322,8 @@ fn explicit_track_commands(
     tree.pump_scrollbar_fades(now);
     tree.pump_scrollbar_fades(now + Duration::from_millis(300));
     let list = tree.paint();
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter(|command| match command {
             PaintCommand::PushTransform { transform } => {
@@ -546,7 +549,7 @@ fn shaped_scrollbar_fills_beveled_thumb_without_an_unsolicited_border() {
     )
     .unwrap();
     settle(&mut tree, viewport, now);
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     let (path, rule) = list
         .commands()
         .iter()
@@ -578,7 +581,7 @@ fn shaped_scrollbar_fills_beveled_thumb_without_an_unsolicited_border() {
             "point ({x}, {y})"
         );
     }
-    assert!(!list.commands().iter().any(|command| matches!(
+    assert!(!list.expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::StrokePath { .. } | PaintCommand::Border { .. }
     )));
@@ -599,7 +602,7 @@ fn shaped_scrollbar_circle_fills_then_strokes_the_exact_inset_circle() {
         )
         .unwrap();
     settle(&mut tree, viewport, now);
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     let paths = list
         .commands()
         .iter()
@@ -637,10 +640,17 @@ fn shaped_scrollbar_circle_fills_then_strokes_the_exact_inset_circle() {
             Size::new(36., 360.)
         ),)
     );
-    assert!(!tree.paint().commands().iter().any(|command| matches!(
-        command,
-        PaintCommand::FillPath { .. } | PaintCommand::StrokePath { .. }
-    )));
+    assert!(
+        !tree
+            .paint()
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                PaintCommand::FillPath { .. } | PaintCommand::StrokePath { .. }
+            ))
+    );
 }
 
 #[test]
@@ -662,7 +672,7 @@ fn shaped_scrollbar_independently_rounds_only_the_requested_corner() {
     )
     .unwrap();
     settle(&mut tree, viewport, now);
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     let (path, rule) = list
         .commands()
         .iter()
@@ -686,7 +696,7 @@ fn shaped_scrollbar_independently_rounds_only_the_requested_corner() {
     assert!(path.contains(Offset::new(788., 1.), rule));
     assert!(path.contains(Offset::new(799., 1.), rule));
     assert!(path.contains(Offset::new(781., 359.), rule));
-    assert!(!list.commands().iter().any(|command| matches!(
+    assert!(!list.expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::StrokePath { .. } | PaintCommand::Border { .. }
     )));

@@ -29,6 +29,7 @@ fn snapshot(tree: &mut WidgetTree) -> Composition {
         .unwrap();
     assert!(
         !display
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::PushOpacity { .. }))
@@ -52,6 +53,7 @@ fn snapshot(tree: &mut WidgetTree) -> Composition {
         }
         if let LayerKind::Picture { display_list, .. } = kind
             && display_list
+                .expanded()
                 .commands()
                 .iter()
                 .any(|command| matches!(command, PaintCommand::GlyphRun { .. }))
@@ -180,6 +182,7 @@ fn hidden_maintained_child_does_not_leave_its_boundary_uncapturable() {
         let display = tree.paint();
         let assert_marker = |list: &incular_rendering::DisplayList| {
             let colors: Vec<_> = list
+                .expanded()
                 .commands()
                 .iter()
                 .filter_map(|command| match command {

@@ -25,6 +25,7 @@ fn a_non_square_physical_circle_paints_a_full_ellipse() {
     let picture = tree.paint();
     let contains = |position| {
         picture
+            .expanded()
             .commands()
             .iter()
             .find_map(|command| match command {

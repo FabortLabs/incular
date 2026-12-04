@@ -26,6 +26,7 @@ fn editor(text: &str, obscured: bool) -> (WidgetTree, ElementId) {
 
 fn glyphs(tree: &mut WidgetTree) -> Vec<u16> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
