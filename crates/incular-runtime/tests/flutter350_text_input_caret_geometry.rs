@@ -195,3 +195,66 @@ fn native_ime_updates_the_projected_caret_without_reattaching_the_editor() {
     assert_eq!(*current, client);
     check(*rect, 1.28);
 }
+
+#[test]
+fn a_projected_glyph_touch_focuses_the_editor_at_the_correct_byte() {
+    use incular_config::Alignment;
+    use incular_core::{
+        Matrix4, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, time::Instant,
+    };
+    use incular_widgets::{Align, RawPointerEvent, SizedBox, Transform};
+
+    const FAMILY: &str = "Pinned perspective touch Ahem";
+    let Some(ahem) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    register_application_font_as(FAMILY, std::fs::read(ahem).expect("read pinned Ahem"));
+    let focus = FocusNode::new();
+    let controller = TextEditingController::with_text("a".repeat(10));
+    controller.set_selection(TextSelection::collapsed(0));
+    let editor = EditableText::new(controller.clone())
+        .focus_node(focus.clone())
+        .text_direction(TextDirection::Ltr)
+        .style(TextStyle::new().font_family(FAMILY).font_size(14.));
+    let mut matrix = *Matrix4::IDENTITY.columns();
+    matrix[7] = 0.01;
+    let editor = Transform::from_matrix4(
+        Matrix4::from_columns(matrix),
+        SizedBox::new().width(400.).child(editor),
+    )
+    .unwrap();
+    let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, editor).into()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+    let view = Constraints::tight(Size::new(800., 600.));
+    let start = Instant::now();
+    runtime.run_frame_at(view, start).unwrap();
+    assert!(!focus.has_primary_focus());
+    let painted = Offset::new(75., 12. / 1.12);
+    assert!(runtime.tree().text_field_at(painted).is_some());
+    for (step, phase) in [PointerPhase::Down, PointerPhase::Up]
+        .into_iter()
+        .enumerate()
+    {
+        let _ = runtime.handle_raw_pointer_event(
+            RawPointerEvent::new(
+                1,
+                0,
+                PointerDeviceKind::Touch,
+                if phase == PointerPhase::Down {
+                    PRIMARY_POINTER_BUTTON
+                } else {
+                    0
+                },
+                painted,
+                phase,
+                start + std::time::Duration::from_millis(1 + step as u64),
+            )
+            .with_button(Some(PRIMARY_POINTER_BUTTON)),
+        );
+    }
+    runtime
+        .run_frame_at(view, start + std::time::Duration::from_millis(16))
+        .unwrap();
+    assert!(focus.has_primary_focus());
+    assert_eq!(controller.selection(), TextSelection::collapsed(6));
+}

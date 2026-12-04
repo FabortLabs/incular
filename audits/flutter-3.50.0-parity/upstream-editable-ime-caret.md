@@ -55,3 +55,18 @@ the geometry message on the same client, and a repeat sample is
 silent. All 42 focused protocol, keyboard and native caret checks
 passed with both pinned fonts present. This covers the wire and
 native-command boundaries, not a physical keyboard.
+
+## Touch chooses the painted character under perspective
+
+A real Android-policy touch lands at (75, 12/1.12), the painted
+location of local glyph coordinate (84, 12) in a pinned Ahem
+editor. Flutter focuses the editor and places the caret at
+offset 6. Incular also found and focused the correct editor, but
+its flat text-position lookup selected offset 5.
+
+The editor now maps that view point back onto the painted plane
+before applying its usual padding and content scroll offsets.
+The pinned reference and all 27 focused native pointer, caret,
+keyboard and perspective tests passed. This verifies a real
+touch down/up; it does not assert every drag or wheel policy under
+perspective and adds no upstream registration credit.
