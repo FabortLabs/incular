@@ -142,3 +142,35 @@ fn semantic_bounds_follow_perspective_even_with_pointer_transform_disabled() {
         );
     }
 }
+
+#[test]
+fn changing_the_perspective_does_not_detach_the_primary_focus() {
+    use incular_widgets::{Focus, FocusNode, Widget};
+
+    let focus = FocusNode::new();
+    let target = Widget::from(Focus::new(SizedBox::square(100.)).node(focus.clone()))
+        .with_key("focus perspective");
+    let scene = |coefficient| {
+        let mut matrix = *Matrix4::IDENTITY.columns();
+        matrix[7] = coefficient;
+        let transform =
+            Transform::from_matrix4(Matrix4::from_columns(matrix), target.clone()).unwrap();
+        Widget::from(Align::new(Alignment::TOP_LEFT, transform))
+    };
+    let mut runtime = Runtime::new(scene(0.01)).unwrap();
+    let view = Constraints::tight(Size::new(800., 600.));
+    runtime.run_frame(view).unwrap();
+    focus.request_focus();
+    runtime.run_frame(view).unwrap();
+    assert!(focus.has_primary_focus());
+    let root = runtime.tree().root().unwrap();
+    let owner = runtime.focused_element();
+    assert!(owner.is_some());
+    assert_eq!(focus.rect().size.width, 50.);
+
+    runtime.schedule_update(root, scene(0.02)).unwrap();
+    runtime.run_frame(view).unwrap();
+    assert!(focus.has_primary_focus());
+    assert_eq!(runtime.focused_element(), owner);
+    assert!((focus.rect().size.width - 100. / 3.).abs() < 0.001);
+}

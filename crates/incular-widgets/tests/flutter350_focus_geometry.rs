@@ -86,3 +86,43 @@ fn paint_only_transforms_refresh_geometry_even_for_a_nontraversable_focus_node()
     bounds(&node, Offset::new(25., 15.), 50., 30.);
     assert!(tree.focusable_elements().is_empty());
 }
+
+#[test]
+fn focus_keeps_projected_opposite_corners_separate_from_its_traversal_bounds() {
+    use incular_config::Alignment;
+    use incular_core::Matrix4;
+    use incular_widgets::Align;
+
+    for hosted in [false, true] {
+        let node = FocusNode::new();
+        let child = Widget::from(
+            Focus::new(Widget::box_(Size::new(100., 100.), Color::WHITE)).node(node.clone()),
+        )
+        .with_key("projective focus target");
+        let scene = |coefficient| {
+            let mut matrix = *Matrix4::IDENTITY.columns();
+            matrix[7] = coefficient;
+            let transform =
+                Transform::from_matrix4(Matrix4::from_columns(matrix), child.clone()).unwrap();
+            Widget::from(Align::new(Alignment::TOP_LEFT, transform))
+        };
+        let mut tree = WidgetTree::new();
+        if hosted {
+            tree.enable_hosted_focus();
+        }
+        let root = tree.mount(scene(0.01)).unwrap();
+        let view = Constraints::tight(Size::new(800., 600.));
+        let mut retained = None;
+        for (coefficient, corner) in [(0.01, 50.), (0.02, 100. / 3.)] {
+            tree.update(root, scene(coefficient)).unwrap();
+            tree.layout(view).unwrap();
+            let target = tree
+                .element_with_key(&"projective focus target".into())
+                .unwrap();
+            assert_eq!(target, *retained.get_or_insert(target));
+            bounds(&node, Offset::ZERO, corner, corner);
+            close(node.bounds().size.width, 100.);
+            close(node.bounds().size.height, corner);
+        }
+    }
+}

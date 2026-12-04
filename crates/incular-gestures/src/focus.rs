@@ -2,7 +2,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
-use incular_core::{Offset, Rect, Size, Transform};
+use incular_core::{Matrix4, Offset, Point64, Rect, Size, Transform};
 
 use crate::details::PointerDeviceKind;
 
@@ -901,6 +901,52 @@ impl FocusNode {
                 },
             },
             traversal: local_to_world.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size)),
+        });
+    }
+
+    /// Publishes the projected corners separately from the conservative
+    /// traversal bounds. A plane that crosses the camera horizon cannot
+    /// describe a finite focus region.
+    #[doc(hidden)]
+    pub fn set_mounted_projective_geometry(&self, size: Size, local_to_world: Matrix4) {
+        let (width, height) = (f64::from(size.width), f64::from(size.height));
+        let corners = [(0., 0.), (width, 0.), (0., height), (width, height)];
+        let values = local_to_world.columns();
+        if corners.iter().any(|&(x, y)| {
+            let w = values[3] * x + values[7] * y + values[15];
+            !w.is_finite() || w <= 0.
+        }) {
+            self.state.geometry.set(FocusGeometry::default());
+            return;
+        }
+        let corners = corners.map(|(x, y)| local_to_world.transform_point(Point64::new(x, y)));
+        let [first, _, _, last] = corners;
+        let extent = |coordinate: fn(Point64) -> f64| {
+            let positions = corners.map(coordinate);
+            (
+                positions.into_iter().fold(f64::INFINITY, f64::min),
+                positions.into_iter().fold(f64::NEG_INFINITY, f64::max),
+            )
+        };
+        let (left, right) = extent(|point| point.x);
+        let (top, bottom) = extent(|point| point.y);
+        let traversal = Size::maybe_new((right - left) as f32, (bottom - top) as f32);
+        let (left, top) = (left as f32, top as f32);
+        let (oriented_width, oriented_height) = ((last.x - first.x) as f32, (last.y - first.y) as f32);
+        let origin = Offset::new(first.x as f32, first.y as f32);
+        let Some(traversal) = traversal.filter(|_| {
+            [left, top, origin.x, origin.y, oriented_width, oriented_height]
+                .iter().all(|v| v.is_finite())
+        }) else {
+            self.state.geometry.set(FocusGeometry::default());
+            return;
+        };
+        self.state.geometry.set(FocusGeometry {
+            oriented: FocusRect {
+                origin,
+                size: FocusExtent { width: oriented_width, height: oriented_height },
+            },
+            traversal: Rect::from_origin_size(Offset::new(left, top), traversal),
         });
     }
 
