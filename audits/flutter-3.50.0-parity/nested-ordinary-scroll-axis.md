@@ -42,3 +42,22 @@ original configuration. The ordinary inner route is left in place.
 
 The mounted native test is
 `scroll_viewport_lists::pending_nested_cross_drag_cannot_drive_a_reoriented_ancestor`.
+
+## Reversing a route without changing the axis
+
+Flutter's directly dragged parent keeps its scrolling position
+attached when only `reverse` changes. From offset 84, two 8 px
+movements with reverse first enabled and then disabled give 76 and
+84. The child is not driven in this control; independent Flutter
+scroll views still do not share same-axis remainder.
+
+In the Incular nested control, the child reaches its limit and the
+parent gets the remaining motion at offset 12. The first 8 px
+movement after reversing the parent must take it to 4, not the old
+result of 20. Restoring the direction takes it back to 12. Both
+drag activity IDs stay live across the rebuilds and finish at
+release. Routing now converts the remainder using the attachment's
+current effective direction, rejects an incompatible axis, and
+identifies an ancestor route by attachment rather than element alone.
+
+All four pinned probes and 125 focused native scroll and PageView checks passed.

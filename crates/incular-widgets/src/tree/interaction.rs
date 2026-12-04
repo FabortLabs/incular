@@ -3867,7 +3867,7 @@ impl WidgetTree {
             reverse: bool,
             physics: ScrollPhysics,
         }
-        let (mut remaining, jobs) = {
+        let (mut remaining, axis, jobs) = {
             let Some(bracket) = self.input.scroll_brackets.get(&key) else {
                 return;
             };
@@ -3891,7 +3891,7 @@ impl WidgetTree {
                     physics: link.physics,
                 })
                 .collect::<Vec<_>>();
-            (remaining, jobs)
+            (remaining, bracket.axis, jobs)
         };
         if jobs.is_empty() {
             return;
@@ -3902,9 +3902,17 @@ impl WidgetTree {
             }
             // A descriptor alone cannot authorize a drive after a failed claim.
             if !self.viewport_scroll_attachment_is_live(job.element, &job.controller, job.attachment) {
-                self.drop_nested_link(key, job.element);
+                self.drop_nested_link(key, job.attachment);
                 continue;
             }
+            let reverse = match job.controller.viewport_axis_context() {
+                Some((live_axis, reverse)) if live_axis == axis => reverse,
+                Some(_) => {
+                    self.drop_nested_link(key, job.attachment);
+                    continue;
+                }
+                None => job.reverse,
+            };
             // Ownership, mirroring open_scroll_bracket: drive under a
             // foreign tenure, open only onto an idle controller.
             {
@@ -3914,7 +3922,7 @@ impl WidgetTree {
                 let Some(link) = bracket
                     .outer
                     .iter_mut()
-                    .find(|link| link.element == job.element)
+                    .find(|link| link.attachment == job.attachment)
                 else {
                     // Reentrant teardown dropped the link mid-route.
                     continue;
@@ -3931,9 +3939,11 @@ impl WidgetTree {
                     }
                 }
             }
-            let logical = if job.reverse { remaining } else { -remaining };
-            let result = job.controller.apply_physics(job.physics, logical);
-            remaining -= (if job.reverse { 1. } else { -1. }) * result.consumed;
+            // A direction-only rebuild keeps the route and its activity.
+            // Convert both ways with its current effective scroll direction.
+            let sign = if reverse { 1. } else { -1. };
+            let result = job.controller.apply_physics(job.physics, sign * remaining);
+            remaining -= sign * result.consumed;
         }
     }
 
@@ -3943,7 +3953,7 @@ impl WidgetTree {
     /// is correct because the stream opened that tenure. A stale token
     /// (a takeover closed the bracket elsewhere) finishes silently;
     /// the drop then only forgets the descriptor.
-    fn drop_nested_link(&mut self, key: GestureArenaKey, element: ElementId) {
+    fn drop_nested_link(&mut self, key: GestureArenaKey, attachment: u64) {
         let activity = self
             .input
             .scroll_brackets
@@ -3952,7 +3962,7 @@ impl WidgetTree {
                 bracket
                     .outer
                     .iter()
-                    .position(|link| link.element == element)
+                    .position(|link| link.attachment == attachment)
                     .map(|index| bracket.outer.remove(index).activity)
             })
             .flatten();

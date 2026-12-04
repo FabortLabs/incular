@@ -5,8 +5,9 @@ Future<void> mountNested(
   WidgetTester tester,
   ScrollController outer,
   ScrollController inner,
-  Axis axis,
-) => tester.pumpWidget(
+  Axis axis, {
+  bool reverse = false,
+}) => tester.pumpWidget(
   Directionality(
     textDirection: TextDirection.ltr,
     child: Align(
@@ -16,6 +17,7 @@ Future<void> mountNested(
         child: SingleChildScrollView(
           controller: outer,
           scrollDirection: axis,
+          reverse: reverse,
           physics: const ClampingScrollPhysics(),
           child: Stack(
             children: [
@@ -125,4 +127,41 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'A directly dragged outer viewport uses its new reverse direction',
+    (tester) async {
+      final outer = ScrollController(initialScrollOffset: 40);
+      final inner = ScrollController();
+      addTearDown(outer.dispose);
+      addTearDown(inner.dispose);
+      Future<void> mount(bool reverse) =>
+          mountNested(tester, outer, inner, Axis.vertical, reverse: reverse);
+      await mount(false);
+
+      // This pointer starts outside the inner viewport's horizontal bounds.
+      final gesture = await tester.startGesture(const Offset(180, 70));
+      await gesture.moveBy(const Offset(0, -22));
+      await tester.pump(const Duration(milliseconds: 20));
+      await gesture.moveBy(const Offset(0, -22));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(outer.offset, 84);
+      final position = outer.position;
+      expect(position.isScrollingNotifier.value, isTrue);
+
+      await mount(true);
+      expect(outer.position, same(position));
+      expect(position.isScrollingNotifier.value, isTrue);
+      await gesture.moveBy(const Offset(0, -8));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(outer.offset, 76);
+
+      await mount(false);
+      await gesture.moveBy(const Offset(0, -8));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(outer.offset, 84);
+      expect(inner.offset, 0);
+      await gesture.cancel();
+    },
+  );
 }

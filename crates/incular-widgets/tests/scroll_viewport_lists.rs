@@ -3140,7 +3140,12 @@ fn nested_drag_partial_then_boundary_spills_outward() {
     );
 }
 
-fn square_nested_viewports(outer: ScrollController, inner: ScrollController, axis: Axis) -> Widget {
+fn square_nested_viewports(
+    outer: ScrollController,
+    inner: ScrollController,
+    axis: Axis,
+    reverse: bool,
+) -> Widget {
     use incular_widgets::Stack;
     let inner_view: Widget =
         SingleChildScrollView::new(Widget::box_(Size::new(150., 300.), Color::WHITE))
@@ -3152,6 +3157,7 @@ fn square_nested_viewports(outer: ScrollController, inner: ScrollController, axi
         fixed,
     ]))
     .scroll_direction(axis)
+    .reverse(reverse)
     .controller(outer)
     .into()
 }
@@ -3163,7 +3169,7 @@ fn nested_drag_drops_an_outer_route_that_changes_axis() {
 
     let outer = ScrollController::new();
     let inner = ScrollController::new();
-    let view = |axis| square_nested_viewports(outer.clone(), inner.clone(), axis);
+    let view = |axis| square_nested_viewports(outer.clone(), inner.clone(), axis, false);
     let mut tree = WidgetTree::new();
     let root = mount_tight(&mut tree, view(Axis::Vertical), 200., 200.);
     assert!(inner.jump_to(140.));
@@ -3239,7 +3245,7 @@ fn pending_nested_cross_drag_cannot_drive_a_reoriented_ancestor() {
     for restore_old_axis in [false, true] {
         let outer = ScrollController::new();
         let inner = ScrollController::new();
-        let view = |axis| square_nested_viewports(outer.clone(), inner.clone(), axis);
+        let view = |axis| square_nested_viewports(outer.clone(), inner.clone(), axis, false);
         let mut tree = WidgetTree::new();
         let root = mount_tight(&mut tree, view(Axis::Horizontal), 200., 200.);
 
@@ -3279,6 +3285,56 @@ fn pending_nested_cross_drag_cannot_drive_a_reoriented_ancestor() {
             );
         }
     }
+}
+
+#[test]
+fn live_nested_remainder_uses_the_ancestors_current_direction() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let view =
+        |reverse| square_nested_viewports(outer.clone(), inner.clone(), Axis::Vertical, reverse);
+    let mut tree = WidgetTree::new();
+    let root = mount_tight(&mut tree, view(false), 200., 200.);
+    assert!(inner.jump_to(140.));
+    touch(&mut tree, 1, Offset::new(90., 70.), Down, 0);
+    touch(&mut tree, 1, Offset::new(90., 48.), Move, 10);
+    touch(&mut tree, 1, Offset::new(90., 26.), Move, 20);
+    assert_eq!(inner.offset(), 150.);
+    assert_eq!(outer.offset(), 12.);
+    let outer_activity = outer
+        .current_activity_id()
+        .expect("parent owns the remainder");
+    let inner_activity = inner.current_activity_id().expect("child owns the gesture");
+    let constraints = Constraints::tight(Size::new(200., 200.));
+
+    for (reverse, y, expected) in [(true, 18., 4.), (false, 10., 12.)] {
+        tree.update(root, view(reverse)).expect("change direction");
+        tree.layout(constraints).expect("layout");
+        assert_eq!(
+            outer.viewport_axis_context(),
+            Some((Axis::Vertical, reverse))
+        );
+        touch(
+            &mut tree,
+            1,
+            Offset::new(90., y),
+            Move,
+            if reverse { 30 } else { 40 },
+        );
+        assert_eq!(
+            outer.offset(),
+            expected,
+            "remaining motion follows the live parent direction"
+        );
+        assert_eq!(inner.offset(), 150.);
+        assert_eq!(outer.current_activity_id(), Some(outer_activity));
+        assert_eq!(inner.current_activity_id(), Some(inner_activity));
+    }
+    touch(&mut tree, 1, Offset::new(90., 10.), Up, 2_000);
+    assert!(inner.current_activity_id().is_none());
+    assert!(outer.current_activity_id().is_none());
 }
 
 #[test]
