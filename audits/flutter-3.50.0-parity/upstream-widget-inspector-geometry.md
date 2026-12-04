@@ -696,3 +696,9 @@ it does not surface an obsolete error or duplicate the pending
 membership request. The eventual target information selects the
 surviving window and loads its tree. A direct membership refresh also
 purges retired target-side tree caches if their notification was lost.
+
+If two membership requests overlap, the newer reply establishes
+which windows are live. A delayed older reply cannot restore a
+closed window or issue a new tree request for its reused slot.
+The ordering resets at the next connection handshake so a
+reconnected client can use a fresh request sequence.

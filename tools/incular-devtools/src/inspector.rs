@@ -218,6 +218,7 @@ pub struct InspectorModel {
     pub(crate) error: Option<String>,
     pub(crate) target: String,
     pub(crate) target_info: Option<TargetInfo>,
+    pub(crate) latest_target_info_response: u64,
     pub(crate) windows: Vec<WindowSummary>,
     pub(crate) active_window: Option<DevWindowId>,
     pub(crate) nodes: HashMap<DevWidgetId, WidgetNode>,

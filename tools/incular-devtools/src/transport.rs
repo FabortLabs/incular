@@ -759,6 +759,15 @@ async fn apply_message<S>(
                 return;
             }
             let (window, load_tree, starting) = if let Ok(mut state) = model.lock() {
+                // Requests are ordered within one connection; replies can
+                // arrive later. A new connection's id-zero ack resets the
+                // cursor before its request IDs start over.
+                if request_id != 0 && request_id < state.latest_target_info_response {
+                    drop(state);
+                    notify(model, updates, Change::Content);
+                    return;
+                }
+                state.latest_target_info_response = request_id;
                 let starting = request_id == 0 || state.active_window.is_none();
                 if starting {
                     state.transition(ConnectionState::Connected, None, None);
@@ -1810,6 +1819,77 @@ mod tests {
             assert!(!state.rows.is_empty());
             assert_ne!(state.selected_node(), Some(id));
         });
+    }
+
+    #[test]
+    fn a_delayed_window_list_cannot_restore_a_retired_window() {
+        use incular_devtools_protocol::{TargetInfo, WindowSummary};
+        let old = DevWindowId::new(2, 10);
+        let live = DevWindowId::new(2, 11);
+        let info = |window: DevWindowId| {
+            Box::new(TargetInfo {
+                protocol_version: PROTOCOL_VERSION,
+                framework_version: "test".into(),
+                pid: 1,
+                executable: "devtools-target".into(),
+                platform: "test".into(),
+                windows: vec![WindowSummary {
+                    id: window,
+                    title: "Window".into(),
+                    logical_size: [200., 120.],
+                    scale_factor: 1.,
+                }],
+            })
+        };
+        let mut state = InspectorModel::default();
+        state.transition(ConnectionState::Connected, None, None);
+        state.active_window = Some(old);
+        state.windows = info(old).windows;
+        let model = Arc::new(crate::inspector::ModelCell::new(state));
+        let updates = Arc::new(tokio::sync::Notify::new());
+        tokio::runtime::Builder::new_current_thread()
+            .build().unwrap().block_on(async {
+                let mut sink = futures_util::sink::drain();
+                let mut next = 1;
+                let mut pending = HashMap::new();
+                for _ in 0..2 {
+                    apply_message(
+                        &model, &updates, Message::Event(TargetEvent::WindowsChanged),
+                        0, &mut sink, &mut next, &mut pending,
+                    ).await;
+                }
+                for (request_id, window) in [(2, live), (1, old)] {
+                    apply_message(
+                        &model, &updates,
+                        Message::Response { request_id, payload: Ok(ResponsePayload::TargetInfo(info(window))) },
+                        0, &mut sink, &mut next, &mut pending,
+                    ).await;
+                    let state = model.lock().unwrap();
+                    assert_eq!(state.active_window, Some(live));
+                    assert_eq!(state.windows[0].id, live);
+                }
+                assert_eq!(pending.len(), 1);
+                assert!(matches!(pending[&3].body, RequestMethod::GetWidgetTree { window } if window == live));
+
+                // Reconnecting starts a new request sequence on the same model.
+                pending.clear();
+                next = 1;
+                let mut hello = info(live);
+                hello.windows.clear();
+                apply_message(
+                    &model, &updates,
+                    Message::Response { request_id: 0, payload: Ok(ResponsePayload::TargetInfo(hello)) },
+                    0, &mut sink, &mut next, &mut pending,
+                ).await;
+                assert!(matches!(pending[&1].body, RequestMethod::GetTargetInfo));
+                let reconnected = DevWindowId::new(2, 12);
+                apply_message(
+                    &model, &updates,
+                    Message::Response { request_id: 1, payload: Ok(ResponsePayload::TargetInfo(info(reconnected))) },
+                    0, &mut sink, &mut next, &mut pending,
+                ).await;
+                assert_eq!(model.lock().unwrap().active_window, Some(reconnected));
+            });
     }
 
     #[test]
