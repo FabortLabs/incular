@@ -731,6 +731,13 @@ Regenerate the reference and native captures by setting
 `projective_group_readback` target. This is authored evidence and
 adds no paired original.
 
+The same isolated diagonal fixture now also verifies a genuine 2× capture
+(128×96), not an upscaled 1× raster. All 12,288 pixels match the pinned
+Flutter stroke in each placement. Exact physical edge samples and reversed
+endpoints are checked at both device scales. The two full native wheel
+captures were also replayed and are byte-identical to the prior native
+checkpoint; they still differ from their pinned originals.
+
 ### A compound stroke cannot use the same outline shortcut
 
 On pinned Flutter, the compound path was drawn as the original stroke

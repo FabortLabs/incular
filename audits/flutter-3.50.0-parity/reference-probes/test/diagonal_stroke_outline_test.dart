@@ -29,11 +29,16 @@ void main() {
       const p = .018;
       const dx = 6.0;
       const dy = 9.25;
-      for (final projected in [false, true]) {
+      for (final (scale, projected) in [
+        (1, false),
+        (1, true),
+        (2, false),
+        (2, true),
+      ]) {
         Uint8List? outline;
         for (final stroke in [false, true]) {
           final recorder = ui.PictureRecorder();
-          final canvas = ui.Canvas(recorder);
+          final canvas = ui.Canvas(recorder)..scale(scale.toDouble());
           if (projected) {
             canvas.transform(
               Float64List.fromList([
@@ -64,7 +69,7 @@ void main() {
           );
           final picture = recorder.endRecording();
           try {
-            final image = await picture.toImage(64, 48);
+            final image = await picture.toImage(64 * scale, 48 * scale);
             try {
               final data = (await image.toByteData(
                 format: ui.ImageByteFormat.rawStraightRgba,
@@ -81,26 +86,44 @@ void main() {
                     .any((sample) => sample.$1 % 4 == 0 && sample.$2 == 255),
                 isTrue,
               );
-              final expected = projected
-                  ? [
-                      (14, 16, 24),
-                      (15, 16, 137),
-                      (16, 17, 238),
-                      (18, 17, 6),
-                      (14, 18, 12),
-                      (23, 23, 0),
-                    ]
-                  : [
-                      (10, 8, 126),
-                      (11, 8, 47),
-                      (9, 9, 65),
-                      (10, 10, 82),
-                      (13, 10, 242),
-                      (52, 33, 0),
-                    ];
+              final expected = switch ((scale, projected)) {
+                (1, false) => [
+                  (10, 8, 126),
+                  (11, 8, 47),
+                  (9, 9, 65),
+                  (10, 10, 82),
+                  (13, 10, 242),
+                  (52, 33, 0),
+                ],
+                (1, true) => [
+                  (14, 16, 24),
+                  (15, 16, 137),
+                  (16, 17, 238),
+                  (18, 17, 6),
+                  (14, 18, 12),
+                  (23, 23, 0),
+                ],
+                (2, false) => [
+                  (20, 16, 41),
+                  (20, 17, 184),
+                  (20, 20, 155),
+                  (21, 21, 47),
+                  (22, 17, 221),
+                  (22, 16, 0),
+                ],
+                (2, true) => [
+                  (30, 32, 22),
+                  (29, 36, 12),
+                  (32, 34, 242),
+                  (75, 57, 106),
+                  (76, 57, 4),
+                  (46, 46, 0),
+                ],
+                _ => throw StateError('Unexpected device scale: $scale'),
+              };
               for (final (x, y, alpha) in expected) {
                 expect(
-                  rgba[(y * 64 + x) * 4 + 3],
+                  rgba[(y * 64 * scale + x) * 4 + 3],
                   alpha,
                   reason: 'pixel ($x, $y)',
                 );
@@ -113,7 +136,8 @@ void main() {
               if (output != null) {
                 final placement = projected ? 'projected' : 'flat';
                 final geometry = stroke ? 'stroke' : 'outline';
-                File('$output/flutter_${placement}_$geometry.rgba')
+                final suffix = scale == 1 ? '' : '_2x';
+                File('$output/flutter_${placement}_$geometry$suffix.rgba')
                     .writeAsBytesSync(rgba);
               }
             } finally {

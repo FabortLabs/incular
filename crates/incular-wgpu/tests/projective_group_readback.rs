@@ -484,7 +484,7 @@ fn diagonal_butt_stroke_and_geometric_outline_readback() {
         corner(end, -1.),
         corner(start, -1.),
     ];
-    for projected in [false, true] {
+    for (scale, projected) in [(1., false), (1., true), (2., false), (2., true)] {
         let mut first = None;
         for (stroke, reversed) in [(false, false), (true, false), (true, true)] {
             let mut path = Path::builder();
@@ -535,7 +535,7 @@ fn diagonal_butt_stroke_and_geometric_outline_readback() {
             }
             tree.set_root(root);
             let image = tree
-                .record_offset_layer_for_image(root, bounds, 1.)
+                .record_offset_layer_for_image(root, bounds, scale)
                 .unwrap();
             let direct = renderer.counters().projective_stroke_direct_passes;
             let frame = renderer.capture_layer_image(&image).unwrap();
@@ -547,24 +547,40 @@ fn diagonal_butt_stroke_and_geometric_outline_readback() {
             assert!(frame.rgba8.chunks_exact(4).any(|rgba| rgba[3] == 255));
 
             // Exact phase samples from pinned diagonal_stroke_outline_test.dart.
-            let expected = if projected {
-                [
-                    (14, 16, 24),
-                    (15, 16, 137),
-                    (16, 17, 238),
-                    (18, 17, 6),
-                    (14, 18, 12),
-                    (23, 23, 0),
-                ]
-            } else {
-                [
+            let expected = match (scale as u32, projected) {
+                (1, false) => [
                     (10, 8, 126),
                     (11, 8, 47),
                     (9, 9, 65),
                     (10, 10, 82),
                     (13, 10, 242),
                     (52, 33, 0),
-                ]
+                ],
+                (1, true) => [
+                    (14, 16, 24),
+                    (15, 16, 137),
+                    (16, 17, 238),
+                    (18, 17, 6),
+                    (14, 18, 12),
+                    (23, 23, 0),
+                ],
+                (2, false) => [
+                    (20, 16, 41),
+                    (20, 17, 184),
+                    (20, 20, 155),
+                    (21, 21, 47),
+                    (22, 17, 221),
+                    (22, 16, 0),
+                ],
+                (2, true) => [
+                    (30, 32, 22),
+                    (29, 36, 12),
+                    (32, 34, 242),
+                    (75, 57, 106),
+                    (76, 57, 4),
+                    (46, 46, 0),
+                ],
+                _ => unreachable!(),
             };
             for (x, y, alpha) in expected {
                 assert_eq!(pixel(&frame, x, y)[3], alpha, "pixel ({x}, {y})");
@@ -572,10 +588,11 @@ fn diagonal_butt_stroke_and_geometric_outline_readback() {
 
             if !reversed && let Some(output) = std::env::var_os("INCULAR_DIAGONAL_STROKE_DIR") {
                 let placement = if projected { "projected" } else { "flat" };
+                let suffix = if scale == 1. { "" } else { "_2x" };
                 let geometry = if stroke { "stroke" } else { "outline" };
                 std::fs::write(
                     std::path::PathBuf::from(output)
-                        .join(format!("incular_{placement}_{geometry}.rgba")),
+                        .join(format!("incular_{placement}_{geometry}{suffix}.rgba")),
                     &frame.rgba8,
                 )
                 .unwrap();
