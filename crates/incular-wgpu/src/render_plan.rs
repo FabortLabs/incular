@@ -1060,6 +1060,75 @@ pub(crate) fn convex_path_instance(
     })
 }
 
+/// A constant-hue linear ramp on a convex triangle needs only one
+/// interpolated component. Keep it on the analytic path without using
+/// a separate gradient texture or increasing the retained instance.
+pub(crate) fn convex_gradient_triangle_instance(
+    path: &Path,
+    gradient: &incular_painting::LinearGradient,
+    placement: PathPlacement,
+    surface: [f32; 2],
+) -> Option<GpuPathInstance> {
+    if path.bez_path().elements().len() != 4 {
+        return None;
+    }
+    let [start, end] = gradient.stops.as_slice() else {
+        return None;
+    };
+    let a = start.color;
+    let b = end.color;
+    if start.offset != 0.
+        || end.offset != 1.
+        || gradient.tile_mode != incular_painting::TileMode::Clamp
+        || (a.red, a.green, a.blue) != (b.red, b.green, b.blue)
+    {
+        return None;
+    }
+    let mut instance = convex_path_instance(path, Color::WHITE, placement, surface)?;
+    if instance.options[2] != 3. {
+        return None;
+    }
+
+    let direction = gradient.end - gradient.start;
+    let norm = f64::from(direction.x).mul_add(
+        f64::from(direction.x),
+        f64::from(direction.y) * f64::from(direction.y),
+    );
+    if norm < 0.0001 || placement.scale <= 0. {
+        return None;
+    }
+    let [xx, yx, xy, yy, tx, ty] = placement.transform.to_kurbo().inverse().as_coeffs();
+    let along = kurbo::Vec2::new(f64::from(direction.x), f64::from(direction.y)) / norm;
+    let scale = f64::from(placement.scale);
+    let origin = kurbo::Point::new(
+        f64::from(instance.gradient[0]) / scale,
+        f64::from(instance.gradient[1]) / scale,
+    );
+    let local = kurbo::Point::new(
+        xx * origin.x + xy * origin.y + tx,
+        yx * origin.x + yy * origin.y + ty,
+    );
+    let start = kurbo::Point::new(f64::from(gradient.start.x), f64::from(gradient.start.y));
+    let basis = [
+        along.dot(kurbo::Vec2::new(xx, yx)) / scale,
+        along.dot(kurbo::Vec2::new(xy, yy)) / scale,
+        along.dot(local - start),
+    ]
+    .map(|x| x as f32);
+    if !basis.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    // Triangles leave their fourth vertex and slope unused. The first
+    // position is also the gradient anchor, avoiding large-coordinate
+    // cancellation when reconstructing its parameter at a fragment.
+    instance.color = incular_painting::working_rgba(a);
+    instance.options[..2].copy_from_slice(&basis[..2]);
+    instance.surface[3] = basis[2];
+    instance.gradient_ext[2] = incular_painting::working_rgba(b)[3];
+    instance.gradient_ext[3] = 1.;
+    Some(instance)
+}
+
 /// Device-space conservative draw geometry. Each basis axis gets the
 /// projection of a half-pixel square and the maximum horizontal scanline
 /// rounding displacement. Coverage still comes from the original polygon.

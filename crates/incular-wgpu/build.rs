@@ -21,6 +21,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/image_mitchell.wgsl");
     println!("cargo:rerun-if-changed=src/image_sampling.wgsl");
     println!("cargo:rerun-if-changed=src/gradient_sample.wgsl");
+    println!("cargo:rerun-if-changed=src/gradient_dither.wgsl");
     println!("cargo:rerun-if-changed=src/color_filter_math.wgsl");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"));
     let mut paths: Vec<_> = fs::read_dir(&source_dir)

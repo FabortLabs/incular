@@ -293,3 +293,31 @@ gradient, conservative-cover and placeholder stroke controls passed.
 The overdraw fallback test now uses a thin triangle: its old thin
 quadrilateral already selected the bounded oriented quad on the
 parent commit, so it no longer exercised the fallback.
+
+## Translucent shade triangle
+
+A separate [pinned shade probe](reference-probes/test/logo_shade_triangle_test.dart)
+draws the actual constant-hue triangle over clear pixels and over the
+opaque bottom-beam color. The ordinary Vulkan path mismatched 304 alpha
+bytes and 483 straight-RGBA pixels over clear, and 233 pixels over the
+opaque color. The latter excludes straight-RGBA unpremultiplication
+as a source of the deviation.
+
+A convex triangle with a clamped, two-stop, constant-hue linear
+gradient now combines the fixed-slope coverage and ordered gradient
+rounding in one draw. The gradient's scalar projection occupies lanes
+already unused by a triangle, and needs neither an uploaded ramp nor
+fill tessellation. Other tile modes, multiple hues, and unsupported
+geometries retain their existing path. Eight exact pinned sample pixels,
+the two fallback gradients and the existing solid and mask controls
+were checked in Vulkan.
+
+The isolated net differences are now 41 alpha bytes and 246
+straight-RGBA pixels over clear, and 13 pixels over opaque blue.
+The full exact golden remains a mismatch, now at 192 RGBA pixels
+instead of 421 of 480,000, including 11 opaque-color differences
+and one transparency-coverage disagreement. The white matte fell from
+272 to 23 differences (maximum byte delta 8); the dark matte fell from
+238 to 21 (maximum byte delta 4). The comparison threshold for the
+full golden is still zero, and these authored samples add no upstream
+registration-site credit.

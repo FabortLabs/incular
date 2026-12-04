@@ -15,22 +15,30 @@ impl WgpuRenderer {
         if clip == ClipState::Empty || !path_visible(path, kind, placement, clip) {
             return;
         }
-        if let (PathMeshKind::Fill(_), Brush::Solid(color)) = (kind, brush)
-            && let Some(instance) = convex_path_instance(
-                path,
-                *color,
-                placement,
-                [self.target_width as f32, self.target_height as f32],
-            )
-        {
-            let unit = self.shape_path(false, Size::new(1., 1.));
-            let key = PathMeshKey {
-                path: unit.id(),
-                kind: PathMeshKind::HardEdgeRect,
+        if matches!(kind, PathMeshKind::Fill(_)) {
+            let surface = [self.target_width as f32, self.target_height as f32];
+            let convex_instance = match brush {
+                Brush::Solid(color) => convex_path_instance(path, *color, placement, surface),
+                Brush::LinearGradient(gradient) => {
+                    convex_gradient_triangle_instance(path, gradient, placement, surface)
+                }
+                _ => None,
             };
-            if self.ensure_path_mesh(key, &unit) {
-                batches.push(DrawBatch::Path { clip, key, gradient: None, instance });
-                return;
+            if let Some(instance) = convex_instance {
+                let unit = self.shape_path(false, Size::new(1., 1.));
+                let key = PathMeshKey {
+                    path: unit.id(),
+                    kind: PathMeshKind::HardEdgeRect,
+                };
+                if self.ensure_path_mesh(key, &unit) {
+                    batches.push(DrawBatch::Path {
+                        clip,
+                        key,
+                        gradient: None,
+                        instance,
+                    });
+                    return;
+                }
             }
         }
         let key = PathMeshKey {

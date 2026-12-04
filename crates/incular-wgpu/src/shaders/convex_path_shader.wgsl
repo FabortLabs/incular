@@ -9,6 +9,7 @@ struct Out {
   @location(3) @interpolate(flat) count: u32,
   @location(4) @interpolate(flat) slopes: vec4<f32>,
   @location(5) @interpolate(flat) phase_margin: f32,
+  @location(6) @interpolate(flat) ramp_basis: vec2<f32>,
 };
 
 @vertex fn vs_main(
@@ -27,7 +28,7 @@ struct Out {
   }
   let ndc = physical / surface.xy * vec2(2., -2.) + vec2(-1., 1.);
   return Out(vec4(ndc, 0., 1.), color, first, last, u32(options.z),
-      vec4(translation.zw, surface.zw), options.w);
+      vec4(translation.zw, surface.zw), options.w, options.xy);
 }
 
 fn cross2(a: vec2<f32>, b: vec2<f32>) -> f32 {
@@ -137,7 +138,13 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: array<vec2<f32>, 4>, count:
 fn draw_color(i: Out) -> vec4<f32> {
   let corners = array<vec2<f32>, 4>(i.first.xy, i.first.zw, i.last.xy, i.last.zw);
   let area = convex_pixel_coverage(i.position.xy, corners, i.count, i.slopes, i.phase_margin);
-  return vec4(i.color.rgb, round(area * 255.) / 255.);
+  var color = i.color;
+  if (i.count == 3u && i.last.w == 1.) {
+    let t = clamp(dot(i.position.xy - i.first.xy, i.ramp_basis) + i.slopes.w, 0., 1.);
+    color.a = mix(color.a, i.last.z, t);
+    color = dither_gradient_rgb(color, i.position.xy);
+  }
+  return vec4(color.rgb, color.a * (round(area * 255.) / 255.));
 }
 
 @fragment fn fs_main(i: Out) -> @location(0) vec4<f32> { return draw_color(i); }

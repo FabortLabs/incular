@@ -862,6 +862,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Clamped, constant-hue gradients on convex triangles now use analytic
+  edge coverage without an extra gradient texture or fill mesh.
+
 - Thin diagonal edges on convex paths now match Flutter’s coverage
   across regular scanlines in the retained wgpu fill path.
 
