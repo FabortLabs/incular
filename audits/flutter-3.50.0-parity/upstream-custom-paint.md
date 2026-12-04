@@ -266,3 +266,17 @@ The authored demand probe adds no registration credit.
 The pinned authored probe, both unchanged upstream cases at :381 and
 :765, and 75 focused native checks passed. The getter-call difference
 at :765 is unchanged.
+
+### A debugger mounted by a later layout builder
+
+The authored [first-frame probe](reference-probes/test/late_painter_semantics_debugger_test.dart)
+starts without accessibility demand, and lays out a custom painter
+before a sibling whose layout builder mounts SemanticsDebugger.
+Flutter builds the painter's region in the same frame. Incular
+previously finished that frame with an owner but no painter region.
+A changed painter-demand revision now flushes the newly dirty
+layout dependency before the frame publishes semantics. An unchanged
+revision takes the usual single layout path. This authored probe adds
+no upstream registration credit.
+The pinned authored probe and 59 focused native checks passed,
+including debugger input and retained-work performance contracts.

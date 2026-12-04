@@ -492,10 +492,14 @@ impl WidgetTree {
             .painter_semantics_demand
             .get()
             .expect("demand was already observed");
-        if !needed {
-            demand.owner_epoch.set(demand.owner_epoch.get().wrapping_add(1));
-        }
+        demand.owner_epoch.set(demand.owner_epoch.get().wrapping_add(1));
         demand.changed.notify();
+    }
+
+    pub(super) fn painter_semantics_revision(&self) -> u64 {
+        self.painter_semantics_demand
+            .get()
+            .map_or(0, |demand| demand.owner_epoch.get())
     }
 
     pub(super) fn observe_painter_semantics_demand(&self) -> Option<u64> {

@@ -217,3 +217,68 @@ fn zero_area_semantic_children_do_not_add_labels_to_a_nonempty_debugger() {
         .count();
     assert_eq!(backgrounds, 1);
 }
+
+#[test]
+fn a_debugger_mounted_during_layout_activates_sibling_painter_regions_that_frame() {
+    use incular_core::{Offset, Rect};
+    use incular_widgets::{
+        Column, CustomPaint, CustomPainter, CustomPainterSemantics, LayoutBuilder, SemanticsBuilder,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    struct RegionPainter(Rc<Cell<usize>>);
+    impl CustomPainter for RegionPainter {
+        fn paint(&self, _: Size) -> DisplayList {
+            DisplayList::new()
+        }
+        fn should_repaint(&self, _: &Self) -> bool {
+            false
+        }
+        fn semantics_builder(&self) -> Option<SemanticsBuilder> {
+            let builds = self.0.clone();
+            Some(Rc::new(move |size| {
+                builds.set(builds.get() + 1);
+                vec![CustomPainterSemantics::new(
+                    Rect::from_origin_size(Offset::ZERO, size),
+                    Semantics::builder().label("painted region").build(),
+                )]
+            }))
+        }
+    }
+    let builds = Rc::new(Cell::new(0));
+    let painted: Widget =
+        CustomPaint::from_painter(Size::new(42., 26.), RegionPainter(builds.clone())).into();
+    let scene = |show| -> Widget {
+        Directionality::new(
+            TextDirection::Ltr,
+            Column::new([
+                painted.clone(),
+                LayoutBuilder::new(move |_, _| {
+                    let slot = SizedBox::new().width(42.).height(26.);
+                    if show {
+                        SemanticsDebugger::new(slot).into()
+                    } else {
+                        slot.into()
+                    }
+                })
+                .into(),
+            ]),
+        )
+        .into()
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    runtime.set_platform_semantics_enabled(false);
+    frame(&mut runtime);
+    assert_eq!(builds.get(), 0);
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(true))
+        .unwrap();
+    frame(&mut runtime);
+    assert!(runtime.semantics_enabled());
+    assert_eq!(builds.get(), 1);
+    assert!(
+        labels(&runtime)
+            .iter()
+            .any(|label| label == "painted region")
+    );
+}

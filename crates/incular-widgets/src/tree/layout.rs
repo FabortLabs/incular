@@ -499,7 +499,18 @@ impl WidgetTree {
     }
 
     pub fn layout(&mut self, constraints: Constraints) -> Result<(), TreeError> {
-        let result = self.layout_transaction(constraints);
+        let demand_before_layout = self.painter_semantics_revision();
+        let result = self.layout_transaction(constraints).and_then(|()| {
+            // A LayoutBuilder can mount or remove a debugger after an
+            // earlier painter sibling was laid out. Flush the demand-driven
+            // invalidation before publishing or painting this frame.
+            if demand_before_layout != self.painter_semantics_revision()
+                && self.has_dirty_dependencies()
+            {
+                self.layout_transaction(constraints)?;
+            }
+            Ok(())
+        });
         // New providers resolve while builders materialize in layout.
         // Once this transaction ends, an unobserved source is no longer
         // discoverable through a retired mount's live cache entry.
