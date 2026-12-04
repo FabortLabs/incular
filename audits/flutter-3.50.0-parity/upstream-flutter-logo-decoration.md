@@ -76,3 +76,20 @@ from the complete-logo golden and adds no upstream registration credit.
 
 Both pinned variants and 14 required Vulkan raster checks passed, including
 336 sampled alpha values across the trapezoid and rectangle fixture.
+
+## Remaining diagonal coverage
+
+The authored `diagonal_polygon_edge_coverage_test.dart` reads both
+45-degree edges of a solid triangle at twelve vertical phases. Pinned
+Flutter repeats the same coverage over each quarter-row phase and
+matches the area cut out of a square pixel at that phase. For example,
+at a 0.125 translation, the last outer sample and neighboring inner
+sample are 72 and 247 on both sides. Current wgpu gives 104 and 255.
+At phase 0.75 Flutter still has an alpha-8 edge sample where wgpu is
+transparent. Snapping alpha alone cannot restore that omitted pixel.
+
+`flutter350_diagonal_polygon_edge::diagonal_polygon_edge_coverage`
+keeps the exact failing comparison as an opt-in Vulkan test. It is
+marked ignored until the renderer handles the diagonal fringe; it
+does not add an original registration or relax the complete logo
+golden.
