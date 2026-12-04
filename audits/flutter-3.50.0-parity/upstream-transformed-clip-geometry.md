@@ -377,3 +377,26 @@ parity. In particular, the default mode has fewer accumulated channel
 differences than the older recorded comparison while differing at more
 pixels. Do not count that as a successful regression test or loosen
 its bounds without isolating the coverage change.
+
+#### Isolating the affine sampling change
+
+A local Vulkan experiment varied only how the square-fill shader gets
+the sample center and its pixel footprint. It left the clip shaders,
+geometry, and historical edge checks intact. Keeping the exact device
+pixel center but using interpolated derivatives still exceeded all
+four beveled budgets. Using the raster-interpolated center with the
+exact inverse footprint passed those budgets; restoring both old
+interpolated inputs reproduced the older metrics. The main difference
+therefore comes from where the rectangular fill samples, rather than
+how it computes the area around that sample or from a changed bevel
+boundary.
+
+Neither experimental shader was kept. The exact device center fixes
+earlier triangle-edge sampling artifacts and remains the production
+path. The results point to investigating the reference's sampling
+phase, not weakening edge budgets or introducing a shape-specific
+offset. These tests use the same required wgpu Vulkan renderer as the
+replay above.
+After restoring production, all three focused rectangle and oval
+coverage controls passed. The original beveled edge budgets remain
+open.
