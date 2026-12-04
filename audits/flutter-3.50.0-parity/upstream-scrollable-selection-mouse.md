@@ -60,9 +60,7 @@ For :742, the mounted native row now retains the 2–4 range across
 both scroll-away-and-return sequences, even when it is past the cache
 window. The same row is parked, not painted in the viewport or remounted
 on return. Read-only selection uses the existing automatic keep-alive
-protocol and holds leases for at most the two endpoints, not every
-crossed row. Clearing the selection releases the lease, allowing the
-row to be evicted normally on the next scroll-away. This covers the
+protocol. Clearing the selection releases its leases. This covers the
 default automatically retained lazy list; it does not override an
 application that opts out of automatic keep-alives.
 
@@ -113,3 +111,27 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/scroll
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe selection_edge_scroll_release_test.dart
 cargo test --locked --offline -j1 -p incular-runtime   --test flutter350_scrollable_selection_mouse --test flutter350_selectable_region_handles   -- --test-threads=1
 ```
+
+## Retain the middle of a selection, not just its endpoints
+
+A pinned design-neutral probe selects `em 0Item 1Item 2Ite` across
+four adjacent lazy rows, then scrolls far enough to discard an adjacent
+unselected row. The same four Flutter paragraphs keep their ranges and
+return without remounting in both ListView and a two-dimensional
+viewport. Clearing while parked releases all four without moving
+the scroll controller.
+
+Incular previously held leases for the two endpoint paragraphs only:
+the first middle row was unmounted and its selected text was lost.
+The runtime now acquires one lease per selected paragraph inside an
+automatic keep-alive scope, reuses existing leases, and releases any
+paragraph that leaves the range. The two mounted native checks preserve
+all four ranges, the combined selected string, and element identity
+through an offscreen round trip. An unselected row is still evicted.
+
+The pinned two-dimensional fixture excludes the parked cells from
+semantic visitation but still hits their stale former positions. The
+one-dimensional fixture does not. Incular intentionally excludes
+parked rows from mouse hit testing in both viewports, so the invisible
+text cannot intercept a pointer. These are authored checks, not extra
+upstream registrations.

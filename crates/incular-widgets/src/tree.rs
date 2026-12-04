@@ -1744,13 +1744,11 @@ struct StaticSelection {
     extent: StaticSelectionPoint,
 }
 
-/// A nonempty selection keeps only its endpoint widgets alive. A lazy
-/// viewport can park these children, keeping the directed range stable
-/// without retaining every paragraph crossed by the pointer.
+/// Retains a selected descendant while its lazy viewport parks the row.
 struct SelectionKeepAlive {
-    element: ElementId,
     handle: crate::KeepAliveHandle,
     route: crate::notification::NotificationRoute,
+    seen: bool,
 }
 
 impl Drop for SelectionKeepAlive {
@@ -2246,7 +2244,7 @@ pub struct WidgetTree {
         Option<retained::TransientPaintOrder>,
     )>,
     static_selections: FastHashMap<ElementId, StaticSelection>,
-    selection_keep_alives: FastHashMap<ElementId, Vec<SelectionKeepAlive>>,
+    selection_keep_alives: FastHashMap<ElementId, FastHashMap<ElementId, SelectionKeepAlive>>,
     keyboard_selection_carets: FastHashMap<ElementId, KeyboardSelectionCarets>,
     /// Last command order for paint; it avoids sorting every selected leaf.
     selection_paint_order: FastHashMap<ElementId, Vec<SelectionMember>>,

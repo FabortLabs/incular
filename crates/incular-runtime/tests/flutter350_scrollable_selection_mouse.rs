@@ -1128,3 +1128,96 @@ fn releasing_the_start_handle_stops_the_viewport_mid_extent() {
 fn releasing_the_end_handle_stops_the_viewport_mid_extent() {
     drag_selection_handle_through_viewport(false, false);
 }
+
+fn check_selected_middle_rows_retained(mut scene: ListSelection) {
+    scene.press(1);
+    scene.drag(0, 4, 0.);
+    scene.frame();
+    scene.drag(3, 3, 0.);
+    scene.finish(3, 3, 0.);
+    let spans = [(2, 6), (0, 6), (0, 6), (0, 3)];
+    let original: [_; 4] = std::array::from_fn(|index| scene.item(index as u64));
+    for (index, span) in spans.into_iter().enumerate() {
+        scene.expect(index as u64, Some(span));
+    }
+    let expected_text = "em 0Item 1Item 2Ite";
+    assert_eq!(scene.selection.selected_text(), expected_text);
+    let unselected = scene.item(4);
+
+    assert!(scene.scroll.jump_to(1500.));
+    scene.frame();
+    assert!(!scene.runtime.tree().element_exists(unselected));
+    for (index, id) in original.into_iter().enumerate() {
+        assert_eq!(
+            scene
+                .runtime
+                .tree()
+                .element_with_key(&(index as u64).into()),
+            Some(id),
+            "selected Item {index} unmounted while outside the cache"
+        );
+    }
+    assert_eq!(scene.selection.selected_text(), expected_text);
+    let tree = scene.runtime.tree();
+    for index in 0..original.len() {
+        let point = Offset::new(20., 48. * index as f32 + 6.);
+        let hit = tree
+            .hit_test(point)
+            .and_then(|id| tree.element_for_render(id));
+        assert!(hit.is_none_or(|id| !original.contains(&id)));
+    }
+
+    assert!(scene.scroll.jump_to(0.));
+    scene.frame();
+    for (index, span) in spans.into_iter().enumerate() {
+        assert_eq!(scene.item(index as u64), original[index]);
+        scene.expect(index as u64, Some(span));
+    }
+    assert_eq!(scene.selection.selected_text(), expected_text);
+
+    assert!(scene.scroll.jump_to(1500.));
+    scene.frame();
+    assert!(
+        scene
+            .runtime
+            .tree_mut()
+            .selectable_text_clear_selection(original[0])
+    );
+    scene.frame();
+    assert_eq!(scene.scroll.offset(), 1500.);
+    assert!(scene.selection.selected_text().is_empty());
+    assert!(
+        original
+            .into_iter()
+            .all(|id| !scene.runtime.tree().element_exists(id)),
+        "clearing the selection must release parked rows without scrolling again"
+    );
+}
+
+#[test]
+fn selected_middle_rows_survive_scrolling_out_and_return() {
+    check_selected_middle_rows_retained(ListSelection::mount_with(Axis::Vertical, 50, 48.));
+}
+
+#[test]
+fn selected_middle_cells_survive_scrolling_out_of_a_two_axis_viewport() {
+    use incular_widgets::{CacheExtentStyle, TwoDimensionalChildDelegate, TwoDimensionalViewport};
+
+    let scroll = ScrollController::new();
+    let delegate = TwoDimensionalChildDelegate::new(50, 1, |vicinity| {
+        let index = vicinity.y_index;
+        let text =
+            Widget::from(Text::new(format!("Item {index}")).style(TextStyle::new().font_size(20.)))
+                .with_key(index as u64);
+        Some(Align::new(Alignment::TOP_LEFT, text).into())
+    });
+    let mut grid = TwoDimensionalViewport::new(
+        delegate,
+        ScrollController::new(),
+        scroll.clone(),
+        48.,
+        SIZE.width,
+    );
+    grid.set_cache_extent(0., CacheExtentStyle::Pixels);
+    check_selected_middle_rows_retained(ListSelection::mount_scene(grid, scroll));
+}

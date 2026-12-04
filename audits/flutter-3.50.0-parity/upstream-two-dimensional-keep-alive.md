@@ -21,8 +21,10 @@ viewport does not scroll again.
 The native focused editor check also verifies that parking retains the
 input client, prevents invisible hit testing, and relinquishes the cell
 after focus is cleared. This is an additional native check, not a paired
-upstream registration. Explicit parent-data requests and selection-driven
-retention in a 2D grid are not covered by these registrations.
+upstream registration. Explicit custom parent-data requests and
+selection-driven retention are not covered by these registrations.
+The separate [parked selection regression](upstream-scrollable-selection-mouse.md#retain-the-middle-of-a-selection-not-just-its-endpoints)
+compares retention and hit testing for selected 2D cells.
 
 Native targets: `flutter350_two_dimensional_keep_alive`,
 `flutter350_two_dimensional_viewport_resize`,
