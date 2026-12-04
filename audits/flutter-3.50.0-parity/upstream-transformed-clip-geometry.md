@@ -431,3 +431,46 @@ across the four pinned scenes. It passes on required wgpu Vulkan and
 GL, as does the adjacent-draw check: three overlapping fills occupy
 one indexed draw without changing which color is on top. The original
 continuous-area renderer control still passes independently.
+
+### Isolating the backing, child and clip
+
+The new hard-stencil control renders both Canvas rectangle routes with
+a transformed clip. Their full RGBA frames are identical. Away from
+binary clip ties, every admitted pixel equals the unmasked pinned
+Flutter fixture, including fractional fill coverage, and rejected
+pixels are transparent. This tests the Canvas route, not equality with
+Flutter's binary path clip at the bevel boundary.
+
+The physical scene was then split into a red eight-vertex bevel alone,
+a white rectangular child alone, and both draws over white. The
+Flutter probe follows the ordering in `RenderPhysicalShape.paint`: the
+red bevel is painted before clipping, except in saved mode where a
+solid backing is painted inside the isolated layer. The corresponding
+Vulkan probe renders the child with either the retained rectangle or
+the existing Canvas contour scan. On the opaque composite, absolute
+channel error over the full 192 × 192 cropped frame was:
+
+| Mode | Retained child | Canvas-scan child |
+| --- | ---: | ---: |
+| None | 3,740 | 3,520 |
+| Hard edge | 6,590 | 8,032 |
+| Anti-alias | 5,254 | 5,416 |
+| Save layer | 3,114 | 5,020 |
+
+The unclipped Canvas-scan child matches Flutter exactly on transparent
+pixels, but the red bevel alone already differs at 422 pixels before
+the clip is applied (3,529 total alpha levels of error). In saved mode
+the uniformly painted red backing measures the clip in isolation:
+its alpha differs by 3,047 total levels. The white child therefore
+cannot account for the remaining differences on its own. These are
+isolated measurements without the original fixture's inner repaint
+boundary, not replacement budgets or original-case promotions.
+
+To repeat this component comparison, use a writable output directory
+shared by the two serial probes, set
+`INCULAR_BEVEL_COMPONENT_CAPTURE` to its absolute path, run
+`run-reference-linux.sh probe rotated_bevel_coverage_components_test.dart`
+against the pinned reference, run the
+`flutter350_rotated_bevel_coverage_components` target with required
+wgpu Vulkan, then run
+`python3 audits/flutter-3.50.0-parity/compare-rotated-bevel-components.py "$INCULAR_BEVEL_COMPONENT_CAPTURE"`.
