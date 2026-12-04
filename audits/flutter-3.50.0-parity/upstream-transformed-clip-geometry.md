@@ -725,3 +725,28 @@ To regenerate the fixture, run the pinned
 `flutter.N.clip.alpha` files in ascending N. For those cases,
 the reference ordinary and saved masks are identical. No original
 registration is promoted for this authored probe.
+
+#### Fixed-point scan for two separate or nested polygons
+
+The same bounded scan now preserves signed winding for two small
+straight contours whose boundaries do not meet. Under nonzero fill,
+a same-winding inner contour leaves the interior filled, but its
+endpoints can still divide a fractional scan row and change alpha
+on the outer contour. Even-odd fill and opposite winding create
+the expected hole. A fully covered or empty cell uses winding
+without sorting; only partial scan rows assemble spans. No mask
+texture or additional render pass is allocated.
+
+The pinned fixture records twelve 18 × 18 alpha masks: two nested
+polygon arrangements and one disjoint pair, both rules and both
+windings of the second contour. The Flutter probe independently
+checks that an isolated layer yields the same mask. Native Vulkan
+and GL match all 3,888 alpha bytes in each clip mode. Raw and snapped
+boundaries are validated separately, so a small gap that collapses
+during quantization retains the prior geometric fallback. Intersecting
+nonrectangular contours still use the existing stencil path.
+
+To regenerate, set `INCULAR_CONCAVE_PHASE_OUTPUT` to a writable
+directory and run `run-reference-linux.sh probe compound_clip_phase_test.dart`;
+copy the generated `phases.alpha` to `reference-probes/fixtures/compound-clip/`.
+These are authored comparisons and do not change the original test ledger.

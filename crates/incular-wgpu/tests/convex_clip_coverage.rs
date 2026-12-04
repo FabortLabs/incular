@@ -325,7 +325,8 @@ fn a_rotated_concave_compound_clip_matches_square_area_under_both_fill_rules() {
     let outer = [world[0], world[1], world[2], world[4]];
     let notch = [world[2], world[3], world[4]];
     // Keep the geometric comparison independent of fixed raster
-    // rounding; the extra disjoint triangle takes the compound path.
+    // rounding: the extra disjoint triangle touches the padded target guard,
+    // so the compound clip uses the geometric fallback.
     let extra = [(0.125_f32, 0.125_f32), (1.75, 0.125), (0.125, 1.75)];
     let extra_area = extra.map(|(x, y)| (f64::from(x), f64::from(y)));
     let mut builder = Path::builder();
@@ -686,6 +687,78 @@ fn a_scissor_that_trims_concave_endpoints_keeps_the_geometric_fallback() {
             );
             assert_eq!(alpha(&result, 5, 10), expected_alpha);
             assert_eq!(alpha(&result, width as u32, 9), 0);
+        }
+    }
+}
+
+#[test]
+fn compound_polygon_rows_match_pinned_flutter_with_both_fill_rules() {
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    let pinned = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/compound-clip/phases.alpha"
+    );
+    type Contour = &'static [(f32, f32)];
+    let cases: [(Contour, Contour); 3] = [
+        (
+            &[(2.25, 2.1), (14.1, 1.75), (15.2, 14.2), (2.8, 14.75)],
+            &[(6.35, 5.4), (11.3, 6.05), (8.85, 11.1)],
+        ),
+        (
+            &[(2.125, 2.25), (6.375, 2.875), (6.125, 9.25), (1.75, 8.625)],
+            &[(9.375, 6.25), (15.125, 7.125), (11.875, 14.375)],
+        ),
+        (
+            &[(4.85, 2.1), (14.25, 3.5), (12.35, 14.2), (2.8, 13.75)],
+            &[(6.5, 5.25), (11.625, 6.5), (10.5, 10.75), (6., 10.)],
+        ),
+    ];
+    for (case, (first, second)) in cases.into_iter().enumerate() {
+        for (mode, rule) in [FillRule::NonZero, FillRule::EvenOdd]
+            .into_iter()
+            .enumerate()
+        {
+            for (winding, reverse) in [false, true].into_iter().enumerate() {
+                let mut other = second.to_vec();
+                if reverse {
+                    other.reverse();
+                }
+                let mut builder = Path::builder();
+                for contour in [first, &other] {
+                    let [(x, y), rest @ ..] = contour else {
+                        unreachable!()
+                    };
+                    builder.move_to(Offset::new(*x, *y));
+                    for &(x, y) in rest {
+                        builder.line_to(Offset::new(x, y));
+                    }
+                    builder.close();
+                }
+                let shape = Arc::new(builder.build());
+                let start = (case * 4 + mode * 2 + winding) * 324;
+                for coverage in [
+                    ClipCoverage::AntiAlias,
+                    ClipCoverage::AntiAliasWithSaveLayer,
+                ] {
+                    let frame = capture_with_rule(
+                        &mut renderer,
+                        shape.clone(),
+                        rule,
+                        coverage,
+                        &[Color::WHITE],
+                    );
+                    for (i, rgba) in frame.rgba8.chunks_exact(4).enumerate() {
+                        assert_eq!(
+                            rgba[3],
+                            pinned[start + i],
+                            "case {case} {rule:?} reversed={reverse} {coverage:?} at ({}, {})",
+                            i % 18,
+                            i / 18
+                        );
+                    }
+                }
+            }
         }
     }
 }

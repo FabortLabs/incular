@@ -273,11 +273,11 @@ impl WgpuRenderer {
             self.soft_clips.extend(scan.edges[..scan.len].iter().map(|edge| GpuSoftClip {
                 rect: edge.points,
                 radii: [0.; 4],
-                link: [edge.slope as u32, edge.reciprocal, 0, 0],
+                link: [edge.slope as u32, edge.reciprocal, edge.winding as u32, 0],
             }));
             self.soft_clips.push(GpuSoftClip {
                 rect: [0.; 4],
-                radii: [0.; 4],
+                radii: [f32::from(u8::from(scan.even_odd)), 0., 0., 0.],
                 link: [parent.soft_index(), 9, first, scan.len as u32],
             });
         } else {

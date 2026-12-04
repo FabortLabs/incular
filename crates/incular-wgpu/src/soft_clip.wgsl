@@ -348,13 +348,22 @@ fn local_crossings(edge: vec4<i32>) -> vec3<i32> {
   return vec3(clamp(edge.xy, vec2(-8388608), vec2(8388608)), edge.z);
 }
 
-fn linear_quantized_weight(point: vec2<f32>, first: u32, count: u32) -> f32 {
+struct DirectedCrossing {
+  coords: vec4<i32>,
+  winding: i32,
+}
+
+fn scan_inside(winding: i32, even_odd: bool) -> bool {
+  return select(winding != 0, (winding & 1) != 0, even_odd);
+}
+
+fn linear_quantized_weight(point: vec2<f32>, first: u32, count: u32, even_odd: bool) -> f32 {
   let origin = point - vec2(0.5);
   let finish = origin.y + 1.;
   // Interior and empty pixels are the common cases. If the row crosses
   // neither a vertex nor an edge at this cell, a winding test is enough.
   var simple_pixel = true;
-  var right_crossings = 0u;
+  var right_winding = 0;
   for (var i = 0u; i < count; i += 1u) {
     let data = soft_clips[first + i];
     if ((data.rect.y > origin.y && data.rect.y < finish) ||
@@ -366,13 +375,13 @@ fn linear_quantized_weight(point: vec2<f32>, first: u32, count: u32) -> f32 {
     let e = linear_crossings(data, origin, origin.y, 4);
     if (max(e.x, e.y) <= 0) { continue; }
     if (min(e.x, e.y) >= 65536) {
-      right_crossings += 1u;
+      right_winding += bitcast<i32>(data.link.z);
     } else {
       simple_pixel = false;
       break;
     }
   }
-  if (simple_pixel) { return f32(right_crossings & 1u); }
+  if (simple_pixel) { return select(0., 1., scan_inside(right_winding, even_odd)); }
 
   var top = origin.y;
   var alpha = 0;
@@ -384,7 +393,7 @@ fn linear_quantized_weight(point: vec2<f32>, first: u32, count: u32) -> f32 {
       if (data.w > top && data.w < bottom) { bottom = data.w; }
     }
     if (bottom - top == 0.75) { bottom = top + 0.25; }
-    var sorted: array<vec4<i32>, 8>;
+    var sorted: array<DirectedCrossing, 8>;
     var n = 0u;
     var quarters = i32((bottom - top) * 4.);
     for (var i = 0u; i < count; i += 1u) {
@@ -394,11 +403,11 @@ fn linear_quantized_weight(point: vec2<f32>, first: u32, count: u32) -> f32 {
       var j = n;
       while (j > 0u) {
         let prev = sorted[j - 1u];
-        if (prev.x < entry.x || (prev.x == entry.x && prev.w <= entry.w)) { break; }
+        if (prev.coords.x < entry.x || (prev.coords.x == entry.x && prev.coords.w <= entry.w)) { break; }
         sorted[j] = prev;
         j -= 1u;
       }
-      sorted[j] = entry;
+      sorted[j] = DirectedCrossing(entry, bitcast<i32>(data.link.z));
       n += 1u;
     }
     // A one-row lookahead can reorder close edges even if their
@@ -406,21 +415,33 @@ fn linear_quantized_weight(point: vec2<f32>, first: u32, count: u32) -> f32 {
     // a quarter-row step when that reordering is possible.
     if (quarters > 1) {
       for (var i = 1u; i < n; i += 1u) {
-        let left = sorted[i - 1u];
-        let right = sorted[i];
+        let left = sorted[i - 1u].coords;
+        let right = sorted[i].coords;
         if (left.x + left.w > right.x + right.w) {
           bottom = top + 0.25;
           quarters = 1;
           for (var j = 0u; j < n; j += 1u) {
-            sorted[j].y = sorted[j].x + advance_scan(sorted[j].w, 1);
+            let edge = sorted[j].coords;
+            sorted[j].coords.y = edge.x + advance_scan(edge.w, 1);
           }
           break;
         }
       }
     }
     let height = min(quarters * 64, 255);
-    for (var i = 0u; i + 1u < n; i += 2u) {
-      alpha += quantized_span_in_pixel(local_crossings(sorted[i]), local_crossings(sorted[i + 1u]), height);
+    var winding = 0;
+    var left = vec4<i32>(0);
+    for (var i = 0u; i < n; i += 1u) {
+      let edge = sorted[i];
+      let was_inside = scan_inside(winding, even_odd);
+      winding += edge.winding;
+      if (was_inside != scan_inside(winding, even_odd)) {
+        if (was_inside) {
+          alpha += quantized_span_in_pixel(local_crossings(left), local_crossings(edge.coords), height);
+        } else {
+          left = edge.coords;
+        }
+      }
     }
     top = bottom;
   }
@@ -445,7 +466,7 @@ fn clip_weight(point: vec2<f32>) -> f32 {
     } else if (mask.link.y == 8u) {
       weight *= paired_rect_clip_weight(point, mask);
     } else if (mask.link.y == 9u) {
-      weight *= linear_quantized_weight(point, mask.link.z, mask.link.w);
+      weight *= linear_quantized_weight(point, mask.link.z, mask.link.w, mask.radii.x != 0.);
     } else {
       weight *= analytic_coverage(point, mask.rect, mask.radii, mask.link.y);
     }
