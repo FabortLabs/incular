@@ -826,15 +826,29 @@ fn a_nonzero_grid_contact_observes_one_axis_shrink_and_return() {
     use incular_core::DragStartBehavior;
     use incular_widgets::{ScrollController, ScrollPhysics};
 
-    for mode in [DiagonalDragBehavior::None, DiagonalDragBehavior::Free] {
+    for (mode, tappable) in [DiagonalDragBehavior::None, DiagonalDragBehavior::Free]
+        .into_iter()
+        .flat_map(|mode| [false, true].map(|tappable| (mode, tappable)))
+    {
+        let taps = Rc::new(std::cell::Cell::new(0));
         let x = ScrollController::new();
         let y = ScrollController::new();
         let build = |large| {
             let rows = 6;
             let columns = if large { 7 } else { 4 };
+            let taps = taps.clone();
             let mut view = TwoDimensionalScrollView::with_controllers(
-                TwoDimensionalChildDelegate::new(rows, columns, |vicinity| {
-                    let cell: Widget = SizedBox::square(CELL).into();
+                TwoDimensionalChildDelegate::new(rows, columns, move |vicinity| {
+                    let body = SizedBox::square(CELL);
+                    let cell: Widget = if tappable {
+                        let taps = taps.clone();
+                        GestureDetector::new(body)
+                            .behavior(incular_widgets::HitTestBehavior::Opaque)
+                            .on_tap(move || taps.set(taps.get() + 1))
+                            .into()
+                    } else {
+                        body.into()
+                    };
                     Some(if vicinity == ChildVicinity::new(1, 1) {
                         cell.with_key("preserved-grid-cell")
                     } else {
@@ -907,26 +921,14 @@ fn a_nonzero_grid_contact_observes_one_axis_shrink_and_return() {
         contact.frame(1);
         samples.push(offsets());
         contact.touch(PointerPhase::Up, end, 380);
-        let expected = if mode == DiagonalDragBehavior::None {
-            [
-                (0., 100.),
-                (0., 100.),
-                (0., 108.),
-                (0., 132.),
-                (0., 132.),
-                (32., 132.),
-            ]
-        } else {
-            [
-                (0., 100.),
-                (0., 100.),
-                (0., 100.),
-                (0., 100.),
-                (0., 100.),
-                (32., 108.),
-            ]
+        let (first, second, fresh) = match (mode, tappable) {
+            (DiagonalDragBehavior::None, _) => ((0., 108.), (0., 132.), (32., 132.)),
+            (DiagonalDragBehavior::Free, true) => ((32., 108.), (64., 132.), (96., 140.)),
+            _ => ((0., 100.), (0., 100.), (32., 108.)),
         };
-        assert_eq!(samples, expected, "{mode:?}");
+        let expected = [(0., 100.), (0., 100.), first, second, second, fresh];
+        assert_eq!(samples, expected, "{mode:?}, tappable={tappable}");
+        assert_eq!(taps.get(), 0);
     }
 }
 

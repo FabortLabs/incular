@@ -240,3 +240,13 @@ pan is rearmed. Both engines dispatch exactly one tap to the same
 mounted cell on release and leave both scroll offsets at zero. Three
 pinned variants and 21 focused native contact, grid geometry, and
 locked-drag cases passed.
+
+With a tappable child and only the horizontal range collapsing, free
+mode keeps its pending recognizer. After regrowth, the old contact
+moves to (32, 108), then (64, 132); a fresh drag reaches (96, 140).
+In locked mode the horizontal route stays retired: the first diagonal
+move exceeds the child's tap tolerance, leaving the vertical candidate
+to apply its buffered 8 px. The next move reaches (0, 132), just as
+without the tap contender. Neither drag delivers a child tap.
+The pinned 15-probe pack and all 11 focused native cases passed; the
+two new variants are supplemental.

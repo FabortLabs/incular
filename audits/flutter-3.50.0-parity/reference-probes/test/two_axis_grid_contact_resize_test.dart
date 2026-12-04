@@ -7,10 +7,15 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   const modes = [DiagonalDragBehavior.none, DiagonalDragBehavior.free];
-  for (final mode in modes) {
+  for (final (mode, tappable) in [
+    for (final mode in modes)
+      for (final tappable in [false, true]) (mode, tappable),
+  ]) {
     testWidgets(
-      'A held ${mode.name} grid contact after shrinking and regrowing one axis',
+      'A held ${mode.name} grid contact after shrinking and regrowing one axis'
+      '${tappable ? ' over a tappable cell' : ''}',
       (tester) async {
+        var taps = 0;
         final horizontal = ScrollController();
         final vertical = ScrollController();
         addTearDown(horizontal.dispose);
@@ -35,10 +40,17 @@ void main() {
                 delegate: TwoDimensionalChildBuilderDelegate(
                   maxXIndex: columns - 1,
                   maxYIndex: 5,
-                  builder: (_, cell) => ColoredBox(
-                    key: ValueKey(cell),
-                    color: const Color(0xff91bfff),
-                  ),
+                  builder: (_, cell) {
+                    const body = ColoredBox(color: Color(0xff91bfff));
+                    return tappable
+                        ? GestureDetector(
+                            key: ValueKey(cell),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => taps++,
+                            child: body,
+                          )
+                        : ColoredBox(key: ValueKey(cell), color: body.color);
+                  },
                 ),
               ),
             ),
@@ -74,23 +86,38 @@ void main() {
           timeStamp: const Duration(milliseconds: 70),
         );
         await tester.pump();
-        expect(offsets(), locked ? (0.0, 108.0) : (0.0, 100.0));
+        final afterFirst = switch ((locked, tappable)) {
+          (true, _) => (0.0, 108.0),
+          (false, true) => (32.0, 108.0),
+          _ => (0.0, 100.0),
+        };
+        expect(offsets(), afterFirst);
         await hold.moveBy(
           const Offset(-32, -24),
           timeStamp: const Duration(milliseconds: 90),
         );
         await tester.pump();
-        expect(offsets(), locked ? (0.0, 132.0) : (0.0, 100.0));
+        final afterSecond = switch ((locked, tappable)) {
+          (true, _) => (0.0, 132.0),
+          (false, true) => (64.0, 132.0),
+          _ => (0.0, 100.0),
+        };
+        expect(offsets(), afterSecond);
+        await tester.pump(const Duration(milliseconds: 310));
         await hold.up(timeStamp: const Duration(milliseconds: 400));
         await tester.pumpAndSettle();
-        expect(offsets(), locked ? (0.0, 132.0) : (0.0, 100.0));
+        expect(offsets(), afterSecond);
+        expect(taps, 0);
         final fresh = await tester.startGesture(const Offset(240, 200));
         await fresh.moveBy(
           const Offset(-32, -8),
           timeStamp: const Duration(milliseconds: 20),
         );
         await tester.pump();
-        expect(offsets(), locked ? (32.0, 132.0) : (32.0, 108.0));
+        expect(offsets(), (
+          afterSecond.$1 + 32,
+          afterSecond.$2 + (locked ? 0 : 8),
+        ));
         await fresh.up(timeStamp: const Duration(milliseconds: 400));
         await tester.pumpAndSettle();
       },
