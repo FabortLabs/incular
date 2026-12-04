@@ -318,8 +318,8 @@ impl WidgetTree {
                 alignment,
                 fit,
             } => {
-                if !measure_baseline && *fit == OverflowBoxFit::DeferToChild {
-                    return child(constraints);
+                if !measure_baseline {
+                    return Some((self.dry_layout_size(id, constraints)?, None));
                 }
                 let min_width = min_width.unwrap_or(constraints.min_width());
                 let min_height = min_height.unwrap_or(constraints.min_height());
@@ -332,37 +332,21 @@ impl WidgetTree {
                         .max(min_height),
                 );
                 let result = child(inner)?;
-                let size = match fit {
-                    OverflowBoxFit::Max => Size::new(
-                        if constraints.is_width_bounded() {
-                            constraints.max_width()
-                        } else {
-                            result.0.width
-                        },
-                        if constraints.is_height_bounded() {
-                            constraints.max_height()
-                        } else {
-                            result.0.height
-                        },
-                    ),
-                    OverflowBoxFit::DeferToChild if inner == constraints => result.0,
-                    OverflowBoxFit::DeferToChild => match node.children.first() {
-                        Some(&child) => {
-                            with_recursive_tree_stack(|| {
-                                self.dry_size_and_baseline(child, constraints, false)
-                            })?
-                            .0
-                        }
-                        None => constraints.smallest(),
-                    },
+                let size = if *fit == OverflowBoxFit::DeferToChild && inner == constraints {
+                    result.0
+                } else {
+                    self.dry_layout_size(id, constraints)?
                 };
                 Some(shifted(result, *alignment, size))
             }
-            RenderKind::SizedOverflow { size, alignment } => Some(shifted(
-                child(constraints)?,
-                *alignment,
-                constraints.constrain(*size),
-            )),
+            RenderKind::SizedOverflow { size, alignment } => {
+                let size = constraints.constrain(*size);
+                if measure_baseline {
+                    Some(shifted(child(constraints)?, *alignment, size))
+                } else {
+                    Some((size, None))
+                }
+            }
             RenderKind::Fractional {
                 width_factor,
                 height_factor,

@@ -53,3 +53,82 @@ fn reducing_the_child_height_does_not_clamp_its_text_baseline() {
     assert_eq!(overflow_baseline, normal_baseline);
     assert!(overflow_baseline > child_height);
 }
+
+#[test]
+fn overflow_dry_and_real_sizes_use_the_reference_inputs_for_each_fit() {
+    use incular_widgets::{OverflowBoxFit, SizedBox};
+
+    let bounds = Constraints::at_most(200., 140.);
+    for (fit, dry, live) in [
+        (
+            OverflowBoxFit::Max,
+            Size::new(200., 140.),
+            Size::new(200., 140.),
+        ),
+        (
+            OverflowBoxFit::DeferToChild,
+            Size::new(100., 70.),
+            Size::new(50., 40.),
+        ),
+    ] {
+        let mut tree = WidgetTree::new();
+        let leaf = SizedBox::new().width(100.).height(70.);
+        let root = tree
+            .mount(
+                OverflowBox::new(leaf)
+                    .max_width(50.)
+                    .max_height(40.)
+                    .fit(fit)
+                    .into(),
+            )
+            .unwrap();
+        let id = tree.render_id(root).unwrap();
+        assert_eq!(tree.dry_layout_size(id, bounds), Some(dry));
+        assert_eq!(tree.element_layout_size(root), None);
+        tree.layout(bounds).unwrap();
+        assert_eq!(tree.element_layout_size(root), Some(live));
+        assert_eq!(tree.dry_layout_size(id, bounds), Some(dry));
+        assert_eq!(tree.element_layout_size(root), Some(live));
+    }
+}
+
+#[test]
+fn fixed_overflow_dry_size_does_not_measure_a_layout_builder_and_fractions_can_be_empty() {
+    use incular_widgets::{FractionallySizedBox, LayoutBuilder, SizedBox, SizedOverflowBox};
+    use std::{cell::Cell, rc::Rc};
+
+    let calls = Rc::new(Cell::new(0));
+    let child = LayoutBuilder::new({
+        let calls = calls.clone();
+        move |_, _| {
+            calls.set(calls.get() + 1);
+            SizedBox::new().width(42.).height(18.).into()
+        }
+    });
+    let bounds = Constraints::new(5., 200., 8., 140.);
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(SizedOverflowBox::new(Size::new(13., 19.), child).into())
+        .unwrap();
+    let id = tree.render_id(root).unwrap();
+    assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(13., 19.)));
+    assert_eq!(calls.get(), 0);
+    tree.layout(bounds).unwrap();
+    assert_eq!(calls.get(), 1);
+    assert_eq!(tree.element_layout_size(root), Some(Size::new(13., 19.)));
+
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            FractionallySizedBox::empty()
+                .width_factor(0.5)
+                .height_factor(0.25)
+                .into(),
+        )
+        .unwrap();
+    let id = tree.render_id(root).unwrap();
+    assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(100., 35.)));
+    assert_eq!(tree.element_layout_size(root), None);
+    tree.layout(bounds).unwrap();
+    assert_eq!(tree.element_layout_size(root), Some(Size::new(100., 35.)));
+}

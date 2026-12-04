@@ -653,6 +653,19 @@ impl WidgetTree {
                 ).ok()?;
                 child(bounds).map(|size| constraints.constrain(size))
             }
+            RenderKind::Overflow { fit, .. } => match fit {
+                OverflowBoxFit::Max => (constraints.is_width_bounded()
+                    && constraints.is_height_bounded())
+                    .then(|| constraints.biggest()),
+                // Flutter intentionally dry-measures the child with the
+                // original bounds, not the inner bounds used by real layout.
+                OverflowBoxFit::DeferToChild => child(constraints),
+            },
+            RenderKind::SizedOverflow { size, .. } => Some(constraints.constrain(*size)),
+            RenderKind::Fractional { width_factor, height_factor, .. } => {
+                child(fractional_constraints(constraints, *width_factor, *height_factor))
+                    .map(|size| constraints.constrain(size))
+            }
             RenderKind::Flex {
                 flex,
                 text_baseline,
