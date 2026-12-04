@@ -641,3 +641,164 @@ fn a_hidden_retained_guard_owns_back_until_it_really_unmounts() {
     }
     assert_eq!(*attempts.borrow(), [false, false]);
 }
+
+#[test]
+fn disabled_hidden_tab_does_not_intercept_back_or_pop_its_detail() {
+    use incular_widgets::{IndexedStack, NavigatorPopHandler};
+    use std::cell::Cell;
+
+    let outer = Navigator::new();
+    let inner = Navigator::new();
+    let inside = inner.push(Route::new(
+        "/inner",
+        Widget::from(SizedBox::expand()).with_key("inner root"),
+    ));
+    let tab = Rc::new(Cell::new(0));
+    let calls = Rc::new(Cell::new(0));
+    let (mut runtime, outlet, inner_outlet) = scene(&outer, Some(&inner));
+    let inner_outlet = inner_outlet.unwrap();
+    let handler = NavigatorPopHandler::new(RouteOutlet::nested_widget(&inner_outlet)).on_pop({
+        let inner = inner.clone();
+        let calls = calls.clone();
+        move || {
+            calls.set(calls.get() + 1);
+            inner.pop();
+        }
+    });
+    let enabled = handler.controller();
+    let tab_child: Widget = handler.into();
+    let home = outer.push(Route::new(
+        "/",
+        Widget::stateful_builder(tab.clone(), {
+            let tab = tab.clone();
+            move |_| {
+                IndexedStack::new([
+                    tab_child.clone(),
+                    Widget::from(SizedBox::expand()).with_key("other tab"),
+                ])
+                .index((tab.get() < 2).then_some(tab.get() as usize))
+                .into()
+            }
+        }),
+    ));
+    begin(&mut runtime, &outlet, Some(&inner_outlet));
+    let detail = inner.push(Route::new(
+        "/inner/detail",
+        Widget::from(SizedBox::expand()).with_key("inner detail"),
+    ));
+    draw(&mut runtime, &outlet);
+    draw(&mut runtime, &outlet);
+    let detail_key = "inner detail".into();
+    let detail_mount = runtime.tree().element_with_key(&detail_key).unwrap();
+    assert!(runtime.framework_handles_back());
+
+    enabled.set_enabled(false);
+    for inactive in [1, 2] {
+        tab.set(inactive);
+        draw(&mut runtime, &outlet);
+        draw(&mut runtime, &outlet);
+        assert_eq!(
+            runtime.tree().element_with_key(&detail_key),
+            Some(detail_mount)
+        );
+        let host_owns = runtime.framework_handles_back();
+        let framework_consumed = runtime.handle_back_button();
+        assert_eq!(
+            (
+                host_owns,
+                framework_consumed,
+                inner.current().unwrap().id,
+                calls.get()
+            ),
+            (false, false, detail, 0),
+        );
+    }
+
+    enabled.set_enabled(true);
+    tab.set(0);
+    draw(&mut runtime, &outlet);
+    draw(&mut runtime, &outlet);
+    assert_eq!(
+        runtime.tree().element_with_key(&detail_key),
+        Some(detail_mount)
+    );
+    assert!(runtime.framework_handles_back());
+    assert!(runtime.handle_back_button());
+    draw(&mut runtime, &outlet);
+    assert_eq!(inner.current().unwrap().id, inside);
+    assert_eq!(outer.current().unwrap().id, home);
+    assert!(!runtime.framework_handles_back());
+    runtime.tree().verify_invariants().unwrap();
+}
+
+#[test]
+fn switching_tabs_cancels_an_in_flight_predictive_back_without_popping_the_hidden_route() {
+    use incular_core::{Offset, time::Instant};
+    use incular_navigation::PageRouteBuilder;
+    use incular_widgets::{BackGestureEvent, IndexedStack, PredictiveBackEvent, SwipeEdge};
+    use std::{cell::Cell, time::Duration};
+
+    let outer = Navigator::new();
+    let inner = Navigator::new();
+    let inside = inner.push(Route::new("/inner", SizedBox::expand()));
+    let tab = Rc::new(Cell::new(0));
+    let (mut runtime, outlet, inner_outlet) = scene(&outer, Some(&inner));
+    let inner_outlet = inner_outlet.unwrap();
+    let nested = RouteOutlet::nested_widget(&inner_outlet);
+    let home = outer.push(Route::new(
+        "/",
+        Widget::stateful_builder(tab.clone(), {
+            let tab = tab.clone();
+            move |_| {
+                IndexedStack::new([nested.clone(), SizedBox::expand().into()])
+                    .index(tab.get() as usize)
+                    .into()
+            }
+        }),
+    ));
+    begin(&mut runtime, &outlet, Some(&inner_outlet));
+
+    let detail = PageRouteBuilder::new("/inner/detail", SizedBox::expand()).build();
+    let animation = detail.transition.animation().unwrap();
+    let detail = inner.push(detail);
+    let time = Instant::now();
+    let draw_at = |runtime: &mut Runtime, elapsed| {
+        RouteOutlet::present_frame_at(
+            &outlet,
+            runtime,
+            Constraints::tight(VIEW),
+            time + Duration::from_millis(elapsed),
+        )
+        .unwrap();
+    };
+    draw_at(&mut runtime, 0);
+    draw_at(&mut runtime, 350);
+    assert!(animation.is_completed());
+    let sample = |progress| {
+        PredictiveBackEvent::new(Some(Offset::new(15., 120.)), progress, SwipeEdge::Left)
+    };
+    assert!(runtime.handle_back_gesture(BackGestureEvent::Start(sample(0.25))));
+    assert!(inner.user_gesture_in_progress());
+    assert!((animation.value() - 0.75).abs() < 0.001);
+
+    tab.set(1);
+    draw_at(&mut runtime, 400);
+    assert!(!runtime.framework_handles_back());
+    assert!(!runtime.handle_back_gesture(BackGestureEvent::Update(sample(0.8))));
+    assert!(!runtime.handle_back_gesture(BackGestureEvent::Commit));
+    assert!(!runtime.handle_back_button());
+    assert_eq!(inner.current().unwrap().id, detail);
+
+    draw_at(&mut runtime, 450);
+    draw_at(&mut runtime, 850);
+    assert!(!inner.user_gesture_in_progress());
+    assert!(animation.is_completed());
+
+    tab.set(0);
+    draw_at(&mut runtime, 900);
+    assert!(runtime.framework_handles_back());
+    assert!(runtime.handle_back_gesture(BackGestureEvent::Start(sample(0.35))));
+    assert!(runtime.handle_back_gesture(BackGestureEvent::Commit));
+    assert_eq!(inner.current().unwrap().id, inside);
+    assert_eq!(outer.current().unwrap().id, home);
+}
