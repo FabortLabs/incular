@@ -137,3 +137,20 @@ A companion pinned and wgpu readback now verifies both inset frames
 and checks that an explicit zero padding keeps the thumb at the
 physical edge, overriding the inherited value. No explicit-bar
 production change was needed.
+
+## Horizontal automatic thumb at fractional edges
+
+The authored pinned Linux case and the mounted Vulkan wgpu fixture
+check a horizontal 96 × 80 viewport at offset 96. All 23,040 pixels
+agree across the initial LTR frame, the updated RTL frame, and a live
+padding change. Both one-half-pixel thumb edges have the same
+straight-RGBA coverage, the 18 × 6 thumb stays square, and the rest of
+the viewport has no border.
+
+The same mouse drag does nothing on the old physical bottom edge
+but moves the thumb on its actual padded track. In RTL, a 14.5 px
+leftward drag moves the scroll offset from 96 to 192 in both engines.
+Flutter paints the old horizontal thumb placement for one frame after
+the direction change. Incular updates its paint and hit geometry in the
+first new frame; the difference is retained rather than adding a delay.
+These are authored probes and add no original registration credit.
