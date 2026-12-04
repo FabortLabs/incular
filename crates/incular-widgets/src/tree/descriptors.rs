@@ -830,9 +830,9 @@ impl From<DecoratedBox> for Widget {
         let background = value.background.or_else(|| {
             let decoration = decoration?;
             decoration
-                .color
-                .map(Brush::Solid)
-                .or_else(|| decoration.gradient.clone())
+                .gradient
+                .clone()
+                .or_else(|| decoration.color.map(Brush::Solid))
         });
         let border = value.border.or_else(|| {
             let border = decoration?.border?;

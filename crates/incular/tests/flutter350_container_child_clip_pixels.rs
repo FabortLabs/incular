@@ -267,3 +267,48 @@ fn original_container_child_clip_keeps_its_whole_shadow() {
     eprintln!("corner discrepancies: {differing} pixels, premultiplied max {maximum}, sum {total}");
     assert!(differing <= 480 && maximum <= 54 && total <= 18_000);
 }
+
+#[test]
+fn a_box_decoration_color_sets_gradient_opacity_without_tinting() {
+    use incular_rendering::{GradientStops, LinearGradient};
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let green = Color::rgba(0, 255, 0, 255);
+    let ramp = LinearGradient::new(
+        Offset::ZERO,
+        Offset::new(16., 0.),
+        GradientStops::even(&[green, green]),
+    );
+    let mut problems = Vec::new();
+    for alpha in [None, Some(255), Some(128), Some(0)] {
+        let mut decoration = BoxDecoration::new().gradient(ramp.clone());
+        if let Some(alpha) = alpha {
+            decoration = decoration.color(Color::rgba(255, 0, 0, alpha));
+        }
+        let expected = match alpha {
+            Some(0) => [0; 4],
+            alpha => [0, 255, 0, alpha.unwrap_or(255)],
+        };
+        for foreground in [false, true] {
+            let container = Container::new().child(SizedBox::expand());
+            let widget = if foreground {
+                container.foreground_decoration(decoration.clone())
+            } else {
+                container.decoration(decoration.clone())
+            };
+            let actual = capture(&mut renderer, (16, 16), widget);
+            if let Some((i, actual)) = actual
+                .chunks_exact(4)
+                .enumerate()
+                .find(|(_, actual)| *actual != expected)
+            {
+                problems.push(format!(
+                    "alpha {alpha:?}, foreground {foreground}, pixel {i}: {actual:?} vs {expected:?}"
+                ));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

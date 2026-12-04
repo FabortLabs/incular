@@ -48,6 +48,7 @@ impl BoxDecoration {
         !self.box_shadow.is_empty()
             || self.background_blend_mode.is_some()
             || self.has_aligned_gradient()
+            || (self.gradient.is_some() && self.color.is_some_and(|color| color.alpha != 255))
             || self.directional_border.is_some()
             || self.custom_border.is_some()
             || self.shape == BoxShape::Circle
@@ -123,9 +124,14 @@ impl BoxDecoration {
         rect: Rect,
         aligned: Option<Brush>,
     ) -> Option<DisplayList> {
-        let brush = aligned
-            .or_else(|| self.gradient.clone())
-            .or_else(|| self.color.map(Brush::Solid))?;
+        let gradient = aligned.or_else(|| self.gradient.clone());
+        // With a shader Flutter ignores the paint's RGB, but its alpha
+        // fades the interpolated source. Do not prequantize each stop.
+        let alpha = gradient
+            .as_ref()
+            .and(self.color)
+            .map_or(255, |color| color.alpha);
+        let brush = gradient.or_else(|| self.color.map(Brush::Solid))?;
         let adjusted = match self.border.filter(|_| self.custom_border.is_none()) {
             Some(border) => {
                 let adjusted_side = |side: BorderSide| {
@@ -148,7 +154,13 @@ impl BoxDecoration {
             None => rect,
         };
         let mut canvas = Canvas::default();
+        if alpha != 255 {
+            canvas.save_opacity_layer(Some(adjusted), f32::from(alpha) / 255.);
+        }
         self.fill_box(&mut canvas, adjusted, brush);
+        if alpha != 255 {
+            canvas.restore();
+        }
         Some(canvas.finish())
     }
 
