@@ -203,6 +203,18 @@ fn an_unlinked_hidden_follower_keeps_the_editor_and_refocuses_on_the_first_relin
 
     runtime.schedule_update(root, scene(None, false)).unwrap();
     runtime.run_frame(bounds).unwrap();
+    assert!(
+        runtime
+            .publish_flutter_text_input_snapshot(&mut controls)
+            .unwrap()
+    );
+    let messages = controls.take_platform_calls();
+    let geometry = messages
+        .iter()
+        .find(|message| message.method == "TextInput.setEditableSizeAndTransform")
+        .expect("the absent leader retires its last host geometry");
+    assert_eq!(geometry.arguments["transform"][12], 0.);
+    assert_eq!(geometry.arguments["transform"][13], 0.);
     assert_eq!(runtime.focused_element(), Some(editor));
     assert_eq!(runtime.tree().render_id(editor), Some(render));
     assert!(focus.has_primary_focus());

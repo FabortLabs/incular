@@ -92,8 +92,12 @@ void main() {
       expect(text.selection, selected);
       expect(tester.state(find.byKey(editor)), same(state));
 
+      tester.testTextInput.log.clear();
       target.value = (null, false);
       await tester.pump();
+      final fallback = (transforms.last.arguments as Map)['transform'] as List;
+      expect(fallback[12], 0);
+      expect(fallback[13], 0);
       expect(tester.state(find.byKey(editor)), same(state));
       expect(tester.renderObject(find.byKey(editor)), same(render));
       expect(focus.hasPrimaryFocus, isTrue);

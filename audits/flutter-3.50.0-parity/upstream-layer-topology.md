@@ -178,6 +178,12 @@ input client, editor, or selection. Both the pinned channel log and
 native Flutter-compatible wire payload report that exact translation.
 Both authored probes and nine focused native checks passed.
 
+Removing that moved leader sends an updated text-input transform with
+zero translation on the next frame in both implementations. The
+editor stays focused with the same client and selection; only its
+reported geometry stops following the obsolete anchor. Both pinned
+probes and nine focused native follower and keyboard cases passed.
+
 Changing the same unlinked follower to show its fallback lets the
 first tap at (8, 8) focus the existing editor in both frameworks.
 It does not need a new leader to restore input at the layout slot.
