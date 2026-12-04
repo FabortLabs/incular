@@ -862,6 +862,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Fractional vertices on small and large convex paths now preserve
+  their distinct Flutter edge coverage in wgpu.
+
 - Straight RGBA8 capture now follows Flutter’s rounding of partially
   transparent pixels without changing the rendered colors.
 

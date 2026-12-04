@@ -354,3 +354,33 @@ native captures, still 23 white and 21 dark differences versus
 Flutter. Twelve surface tests and seventeen focused blend, capture,
 filter and gradient tests passed. No original registration credit
 was added, and the full logo assertion still requires zero errors.
+
+## Fractional vertex rows
+
+The prior beam comparison left 16 alpha differences at vertices.
+The pinned [fractional-tip probe](reference-probes/test/convex_vertex_row_coverage_test.dart)
+holds the tip and first rows constant while changing the path's
+extent. In one pair, a small mask retains an alpha-4 fringe at the tip;
+the wider path suppresses it. Another pair is below the width cutoff
+on both sides but crosses the aligned mask-byte budget, changing
+an alpha-2 fringe to zero. The neighboring full row still retains
+faint coverage.
+
+The [pinned rasterizer's bounds](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AntiPath.cpp)
+select the small-mask or wide-row path. Its
+[scanline resolve](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp)
+accounts for the different rounding near vertices. Incular retains
+the short-edge inverse correction and the partial row policy in the
+same wgpu draw instance. Short fractional strips are rounded before
+they are added; near-transparent and near-opaque bytes are snapped only
+when resolving partial rows of a path outside the small-mask limits.
+Regular rows, short masks, and strokes keep their coverage behavior.
+
+Vulkan matches all 216 tip-case samples, and the strict six-beam
+comparison now matches all 2,880,000 alpha samples, including every
+vertex row. Thirteen targeted geometry, time-independent clip, shader
+and stroke checks passed. The full logo still differs at 13 of 480,000
+pixels, down from 22, with no disagreements on transparent versus visible
+pixels. White and dark opaque mattes each differ at 13 pixels, with a
+maximum channel delta of four. These authored comparisons do not add
+original-registration credit or relax the full-logo golden.

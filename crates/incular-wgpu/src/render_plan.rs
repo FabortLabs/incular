@@ -922,6 +922,16 @@ pub(crate) fn clip_path_instance(
     }
 }
 
+// Slopes use 16.16 precision; short edges use a quantized reciprocal
+// before multiplication. Both directions are prepared on the CPU.
+fn convex_edge_ratio(numerator: i64, denominator: i64) -> i64 {
+    if (8..1024).contains(&denominator) && numerator.abs() < 131072 {
+        (numerator * ((1 << 22) / denominator)) >> 6
+    } else {
+        (numerator << 16) / denominator
+    }
+}
+
 /// A small convex solid polygon can cover a pixel analytically with a
 /// single conservative unit quad. Keep curves, self-intersections,
 /// nearly collapsed polygons and high-overdraw slivers on the mesh path.
@@ -968,6 +978,20 @@ pub(crate) fn convex_path_instance(
     }
 
     let vertices = &mut polygon[..count];
+    let mut raw_lo = vertices[0];
+    let mut raw_hi = vertices[0];
+    for point in &vertices[1..] {
+        raw_lo.x = raw_lo.x.min(point.x);
+        raw_lo.y = raw_lo.y.min(point.y);
+        raw_hi.x = raw_hi.x.max(point.x);
+        raw_hi.y = raw_hi.y.max(point.y);
+    }
+    let pixel_width = (raw_hi.x.ceil() - raw_lo.x.floor()) as i64;
+    let pixel_height = (raw_hi.y.ceil() - raw_lo.y.floor()) as i64;
+    let wide_scanlines = pixel_width > 32 || ((pixel_width + 3) & !3) * pixel_height > 1024;
+    // Count, partial-row mode, and the four small reciprocal
+    // corrections share the existing per-instance metadata word.
+    let mut scan_shape = count as u32 | (u32::from(wide_scanlines) << 3);
     // Retain the edge anchors at fixed subpixel precision. The coarser
     // horizontal phase still belongs to scanline crossings, not vertices.
     for point in &mut *vertices {
@@ -1005,8 +1029,21 @@ pub(crate) fn convex_path_instance(
         }
         let dx = (delta.x * 64.).floor() as i64;
         let dy = (delta.y * 64.) as i64;
-        let slope = (((dx << 16) / dy) as f64 / 65536.) as f32;
+        let slope = convex_edge_ratio(dx, dy) as f32 / 65536.;
         slopes[index] = slope;
+        if slope.abs() >= 1. / 16. {
+            // Only two-column edges use this correction. The inverse is
+            // independently rounded from the edge deltas, not the stored slope.
+            let inverse = convex_edge_ratio(dy, dx.abs()) >> 11;
+            let shader_inverse = (32. / slope.abs()).floor() as i64;
+            let correction = match inverse - shader_inverse {
+                -1 => 1,
+                0 => 0,
+                1 => 2,
+                _ => return None,
+            };
+            scan_shape |= correction << (4 + 2 * index);
+        }
         edge_drift = edge_drift.max((delta.x - f64::from(slope) * delta.y).abs());
     }
     // Highly shifted fixed edges are not suitable for this bounded quad.
@@ -1055,7 +1092,7 @@ pub(crate) fn convex_path_instance(
         surface: [surface[0], surface[1], slopes[2], slopes[3]],
         color: incular_painting::working_rgba(color),
         gradient: xy(0, 1),
-        options: [0., 0., count as f32, phase_margin as f32],
+        options: [0., 0., scan_shape as f32, phase_margin as f32],
         gradient_ext: xy(2, 3),
     })
 }
@@ -1085,7 +1122,7 @@ pub(crate) fn convex_gradient_triangle_instance(
         return None;
     }
     let mut instance = convex_path_instance(path, Color::WHITE, placement, surface)?;
-    if instance.options[2] != 3. {
+    if (instance.options[2] as u32 & 7) != 3 {
         return None;
     }
 
