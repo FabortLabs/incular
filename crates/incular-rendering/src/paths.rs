@@ -787,7 +787,21 @@ impl PathBuilder {
         sweep_angle: f32,
         force_move_to: bool,
     ) -> &mut Self {
-        let (start, sweep) = (oval_arc_degrees(start_angle), oval_arc_degrees(sweep_angle));
+        self.arc_to_degrees(
+            oval,
+            oval_arc_degrees(start_angle),
+            oval_arc_degrees(sweep_angle),
+            force_move_to,
+        )
+    }
+
+    fn arc_to_degrees(
+        &mut self,
+        oval: Rect,
+        start: f32,
+        sweep: f32,
+        force_move_to: bool,
+    ) -> &mut Self {
         if !start.is_finite() || !sweep.is_finite() || !valid_oval_arc(oval) {
             return self;
         }
@@ -1262,6 +1276,55 @@ impl PathBuilder {
     pub fn build(self) -> Path {
         Path::from_bez_path(self.path).with_conic_spans(self.conics)
     }
+}
+
+pub(crate) fn canvas_arc_path(
+    oval: Rect,
+    start: f32,
+    sweep: f32,
+    use_center: bool,
+    fill: bool,
+) -> Option<Path> {
+    let mut start = oval_arc_degrees(start);
+    let mut sweep = oval_arc_degrees(sweep);
+    if !valid_oval_arc(oval)
+        || oval.size.width <= 0.
+        || oval.size.height <= 0.
+        || !start.is_finite()
+        || !sweep.is_finite()
+        || sweep == 0.
+    {
+        return None;
+    }
+    let mut path = Path::builder();
+    if sweep.abs() >= 360. && (fill || !use_center) {
+        path.add_oval(oval);
+        return Some(path.build());
+    }
+    let mut separate = !use_center;
+    if use_center {
+        path.move_to(oval.origin + Offset::new(oval.size.width * 0.5, oval.size.height * 0.5));
+    }
+    // Path.arcTo measures angular endpoints and cannot draw an entire
+    // turn in one verb. Canvas arcs retain the turns and both radii.
+    start %= 360.;
+    if sweep.abs() > 3600. {
+        sweep = 3600_f32.copysign(sweep) + sweep % 360.;
+    }
+    while sweep.abs() >= 360. {
+        let half = 180_f32.copysign(sweep);
+        path.arc_to_degrees(oval, start, half, separate);
+        path.arc_to_degrees(oval, start + half, half, false);
+        sweep -= 2. * half;
+        separate = false;
+    }
+    if sweep != 0. {
+        path.arc_to_degrees(oval, start, sweep, separate);
+    }
+    if use_center {
+        path.close();
+    }
+    Some(path.build())
 }
 
 const OVAL_ARC_NEAR: f32 = 1. / 4096.;

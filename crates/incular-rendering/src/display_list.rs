@@ -8,7 +8,7 @@ use crate::gradients::Brush;
 use crate::paint::{Border, FillRule, Paint, PaintStyle, Stroke};
 use crate::paths::Path;
 use incular_config::Axis;
-use incular_core::{Color, IdGenerator, Matrix4, Rect, Size, Transform};
+use incular_core::{Color, IdGenerator, Matrix4, Offset, Rect, Size, Transform};
 use incular_image::ImageHandle;
 use std::sync::Arc;
 
@@ -954,6 +954,57 @@ impl Canvas {
             }
         }
     }
+    /// Draws an oval arc with radians measured clockwise from the right.
+    /// With `use_center`, the arc includes both radii; otherwise only fill
+    /// implicitly crosses the chord and stroke draws the curved edge alone.
+    pub fn draw_arc(
+        &mut self,
+        oval: Rect,
+        start_angle: f32,
+        sweep_angle: f32,
+        use_center: bool,
+        paint: &Paint,
+    ) {
+        if oval.size.width <= 0. || oval.size.height <= 0. {
+            return;
+        }
+        let raw_stroke = paint.stroke_value().width;
+        let wide_stroke = paint.style_value() == PaintStyle::Stroke
+            && raw_stroke > oval.size.width.max(oval.size.height);
+        let (oval, use_center) = if wide_stroke {
+            let radius = raw_stroke * 0.5;
+            let Some(size) =
+                Size::maybe_new(oval.size.width + raw_stroke, oval.size.height + raw_stroke)
+            else {
+                return;
+            };
+            (
+                Rect::from_origin_size(oval.origin - Offset::new(radius, radius), size),
+                true,
+            )
+        } else {
+            (oval, use_center)
+        };
+        let Some(path) = crate::paths::canvas_arc_path(
+            oval,
+            start_angle,
+            sweep_angle,
+            use_center,
+            wide_stroke || paint.style_value() == PaintStyle::Fill,
+        ) else {
+            return;
+        };
+        if wide_stroke {
+            self.fill_path(
+                Arc::new(path),
+                paint.brush_value().clone(),
+                FillRule::NonZero,
+            );
+        } else {
+            self.draw_path(Arc::new(path), paint, FillRule::NonZero);
+        }
+    }
+
     pub fn image(&mut self, image: ImageHandle, source: Rect, destination: Rect) {
         self.image_with_sampling(image, source, destination, ImageSampling::Linear);
     }
