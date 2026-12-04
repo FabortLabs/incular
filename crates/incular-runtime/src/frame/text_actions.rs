@@ -156,12 +156,12 @@ pub(super) enum ShortcutOverlays {
     ManagedByIntent,
 }
 
-/// An active keyboard selection edge and its retained vertical x baseline.
+/// An active keyboard selection edge and its column in the region's local coordinates.
 #[derive(Clone, Copy)]
 pub(super) struct SelectableKeyboardEdge {
     pub(super) area: ElementId,
     extent: bool,
-    baseline: Option<f32>,
+    local_x: Option<f32>,
 }
 
 impl Runtime {
@@ -1068,12 +1068,12 @@ impl Runtime {
             let extent = previous.map(|edge| edge.extent);
             let next = if let Some(unit) = unit {
                 self.tree.extend_selectable_region_granularly(area, forward, extent, unit)
-                    .map(|extent| SelectableKeyboardEdge { area, extent, baseline: None })
+                    .map(|extent| SelectableKeyboardEdge { area, extent, local_x: None })
             } else {
                 self.tree.extend_selectable_region_directionally(
-                    area, forward, extent, previous.and_then(|edge| edge.baseline),
-                ).map(|(extent, baseline)| SelectableKeyboardEdge {
-                    area, extent, baseline: Some(baseline),
+                    area, forward, extent, previous.and_then(|edge| edge.local_x),
+                ).map(|(extent, local_x)| SelectableKeyboardEdge {
+                    area, extent, local_x: Some(local_x),
                 })
             };
             self.selectable_keyboard_edge = next;

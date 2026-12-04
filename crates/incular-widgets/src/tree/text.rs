@@ -2585,15 +2585,15 @@ impl WidgetTree {
         Some(adjusting_extent)
     }
 
-    /// Extends by visual lines, keeping the global horizontal baseline
-    /// even after reaching the first or last line of the whole region.
+    /// Extends by visual lines. The retained column is local to the
+    /// selection region, so later keys follow its current paint placement.
     #[doc(hidden)]
     pub fn extend_selectable_region_directionally(
         &mut self,
         area: ElementId,
         forward: bool,
         adjusting_extent: Option<bool>,
-        baseline: Option<f32>,
+        local_x: Option<f32>,
     ) -> Option<(bool, f32)> {
         use crate::SelectionExtendDirection::{Backward, Forward, NextLine, PreviousLine};
 
@@ -2603,23 +2603,26 @@ impl WidgetTree {
             self.selectable_edge_matching_direction(area, members, selection, forward)
         });
         let old_edge = if adjusting_extent { selection.extent } else { selection.anchor };
-        let baseline = if let Some(baseline) = baseline {
-            baseline
+        let local_x = if let Some(x) = local_x {
+            x
         } else {
-            let point = self.selection_point(
+            self.selection_point(
                 area, members, selection, old_edge, SelectionHandleType::Collapsed,
-            )?;
-            let render = self.render_id(area)?;
-            self.render_world_transform(render)
-                .transform_point(Offset::new(point.local_position.x, 0.))
-                .x
+            )?.local_position.x
         };
+        let render = self.render_id(area)?;
+        let global_x = self.render_world_paint_matrix_with_wheel_projection(render, true)
+            .transform_point(incular_core::Point64::new(f64::from(local_x), 0.))
+            .x as f32;
+        if !global_x.is_finite() {
+            return None;
+        }
         let edge = if adjusting_extent { &mut selection.extent } else { &mut selection.anchor };
         let index = selection_member_index(members, old_edge)?;
         let (byte, affinity, result) = self.extend_paragraph_directionally(
             old_edge, members[index].range,
             if forward { NextLine } else { PreviousLine },
-            baseline,
+            global_x,
         )?;
         *edge = StaticSelectionPoint { byte, affinity, ..old_edge };
         let mut touched = vec![*edge];
@@ -2637,7 +2640,7 @@ impl WidgetTree {
             let (byte, affinity, _) = self.extend_paragraph_directionally(
                 position, next.range,
                 if forward { Forward } else { Backward },
-                baseline,
+                global_x,
             )?;
             *edge = StaticSelectionPoint { byte, affinity, ..position };
             touched.push(*edge);
@@ -2645,7 +2648,7 @@ impl WidgetTree {
         self.record_keyboard_selection_carets(area, selection, touched);
         self.static_selections.insert(area, selection);
         self.sync_static_selection(area);
-        Some((adjusting_extent, baseline))
+        Some((adjusting_extent, local_x))
     }
 
     /// Reveals just the keyboard-adjusted edge. The horizontal request is

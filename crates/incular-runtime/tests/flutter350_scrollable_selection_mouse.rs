@@ -1298,3 +1298,115 @@ fn long_edge_drag_releases_parked_rows_when_the_range_contracts() {
         wall_start.elapsed()
     );
 }
+
+#[test]
+fn moving_region_keeps_the_same_keyboard_column() {
+    use incular_widgets::{SelectedContentRange, Transform};
+    use std::{cell::Cell, rc::Rc};
+
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    const FONT: &str = "FlutterTest moving selection region";
+    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    let text = Widget::from(
+        Text::new("abcdefghi\njklmnopqr\nstuvwxyz0")
+            .style(TextStyle::new().font_size(14.).font_family(FONT)),
+    )
+    .with_key("moving text");
+    let selection = SelectionAreaController::new();
+    let region = Widget::from(SelectableRegion::new(text).controller(selection.clone()))
+        .with_key("moving region");
+    let shift = Rc::new(Cell::new(0.));
+    let revision = Rc::new(Cell::new(0));
+    let moving = Widget::stateful_builder(revision.clone(), {
+        let shift = shift.clone();
+        move |_| {
+            Transform::new(
+                incular_core::Transform::translation(Offset::new(shift.get(), 0.)),
+                region.clone(),
+            )
+            .into()
+        }
+    });
+    let mut runtime = Runtime::new(
+        Align::new(
+            Alignment::TOP_LEFT,
+            Directionality::new(TextDirection::Ltr, moving),
+        )
+        .into(),
+    )
+    .unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Linux);
+    let mut scene = ListSelection {
+        runtime,
+        scroll: ScrollController::new(),
+        selection,
+        now: Instant::now(),
+    };
+    scene.frame();
+    let paragraph = scene
+        .runtime
+        .tree()
+        .element_with_key(&"moving text".into())
+        .unwrap();
+    let area = scene
+        .runtime
+        .tree()
+        .element_with_key(&"moving region".into())
+        .unwrap();
+    scene.pointer_at(PointerPhase::Down, Offset::new(14., 7.));
+    scene.frame();
+    scene.pointer_at(PointerPhase::Move, Offset::new(42., 7.));
+    scene.frame();
+    scene.pointer_at(PointerPhase::Up, Offset::new(42., 7.));
+    scene.frame();
+    assert_eq!(
+        scene.selection.selection().range,
+        Some(SelectedContentRange::new(1, 3))
+    );
+
+    let down = |scene: &mut ListSelection| {
+        let mut event =
+            KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::ArrowDown), Code::ArrowDown);
+        event.modifiers = Modifiers::SHIFT;
+        let _ = scene
+            .runtime
+            .handle_input_at(InputEvent::Key(event), scene.now);
+        scene.frame();
+    };
+    down(&mut scene);
+    assert_eq!(
+        scene.selection.selection().range,
+        Some(SelectedContentRange::new(1, 13))
+    );
+    shift.set(28.);
+    revision.set(1);
+    scene.frame();
+    assert_eq!(
+        scene.runtime.tree().element_with_key(&"moving text".into()),
+        Some(paragraph)
+    );
+    assert_eq!(
+        scene
+            .runtime
+            .tree()
+            .element_with_key(&"moving region".into()),
+        Some(area)
+    );
+    assert_eq!(
+        scene
+            .runtime
+            .tree()
+            .element_bounds(paragraph)
+            .unwrap()
+            .origin
+            .x,
+        28.
+    );
+    down(&mut scene);
+    assert_eq!(
+        scene.selection.selection().range,
+        Some(SelectedContentRange::new(1, 23))
+    );
+}
