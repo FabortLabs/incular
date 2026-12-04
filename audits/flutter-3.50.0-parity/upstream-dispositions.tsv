@@ -7943,7 +7943,7 @@ packages/flutter/test/widgets/semantics_tester_test.dart	230	includesNodeWith ac
 packages/flutter/test/widgets/semantics_tester_test.dart	249	includesNodeWith accepts attributed fields and hint alone	paired-match	upstream-semantic-tree-inspection.md
 packages/flutter/test/widgets/container_test.dart	635	getClipPath() works for lots of kinds of decorations	paired-mismatch	upstream-container-decoration-clips.md
 packages/flutter/test/widgets/container_test.dart	66	has reasonable default diagnostics	paired-match	upstream-container-render-diagnostics.md
-packages/flutter/test/widgets/container_test.dart	75	has expected info diagnostics	partial-match	upstream-container-render-diagnostics.md
+packages/flutter/test/widgets/container_test.dart	75	has expected info diagnostics	paired-mismatch	upstream-container-render-diagnostics.md#info-level-colors-and-geometry
 packages/flutter/test/widgets/container_test.dart	140	has expected debug diagnostics	partial-match	upstream-container-render-diagnostics.md
 packages/flutter/test/widgets/container_test.dart	244	has expected fine diagnostics	partial-match	upstream-container-render-diagnostics.md
 packages/flutter/test/widgets/container_test.dart	374	has expected hidden diagnostics	partial-match	upstream-container-render-diagnostics.md

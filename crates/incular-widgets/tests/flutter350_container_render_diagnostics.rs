@@ -131,3 +131,95 @@ fn canvas_diagnostics_distinguish_two_unclosed_saves_from_an_extra_restore() {
     painter.rect(box_, Color::WHITE);
     assert_eq!(painter.try_finish().unwrap().commands().len(), 1);
 }
+
+/// container_test.dart:75: mounted paint facts in the Info-level snapshot.
+#[test]
+fn info_snapshot_keeps_the_three_real_paint_colors_and_measured_sizes() {
+    use incular_config::RuntimeEnvironment;
+    use incular_rendering::{Brush, PaintCommand};
+
+    let child = Widget::from(container(53.)).with_key("diagnostic container");
+    let mut tree = WidgetTree::new();
+    tree.set_environment(RuntimeEnvironment {
+        viewport: Size::new(800., 600.),
+        scale_factor: 3.,
+        ..Default::default()
+    });
+    tree.mount(Align::new(Alignment::TOP_LEFT, child).into())
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let frame = tree.try_paint().unwrap();
+    let outer = tree
+        .element_with_key(&"diagnostic container".into())
+        .unwrap();
+    let diagnostic = tree.element_diagnostics(outer).unwrap();
+    let mut pending = vec![&diagnostic];
+    let mut measured = Vec::new();
+    while let Some(node) = pending.pop() {
+        let mut argb = None;
+        let mut position = None;
+        let mut size = None;
+        for prop in node.properties() {
+            let json = prop.to_json(DiagnosticsSerializationOptions::default(), &());
+            match json["name"].as_str() {
+                Some("decorationColor") => argb = json["argb"].as_u64(),
+                Some("decorationPosition") => {
+                    position = json["description"].as_str().map(str::to_owned)
+                }
+                Some("size") => size = json["description"].as_str().map(str::to_owned),
+                _ => {}
+            }
+        }
+        if let Some(argb) = argb {
+            measured.push((argb, position.unwrap(), size.unwrap()));
+        }
+        pending.extend(node.children());
+    }
+    measured.sort_unstable_by_key(|entry| entry.0);
+    let box_size = format!("{:?}", Size::new(53., 78.));
+    assert_eq!(
+        measured,
+        [
+            (0x7f0000ff, "foreground".into(), box_size.clone()),
+            (0xff00ff00, "background".into(), box_size),
+            (
+                0xffffff00,
+                "background".into(),
+                format!("{:?}", Size::new(25., 33.))
+            ),
+        ]
+    );
+
+    let mut transforms = vec![Transform::IDENTITY];
+    let mut drawn = Vec::new();
+    for command in frame.commands() {
+        let active = *transforms.last().unwrap();
+        match command {
+            PaintCommand::PushTransform { transform } => transforms.push(active.then(*transform)),
+            PaintCommand::PopTransform => {
+                transforms.pop();
+            }
+            PaintCommand::Rect { rect, color } => {
+                drawn.push((active.transform_rect_bbox(*rect), color.to_argb32()))
+            }
+            PaintCommand::RRect {
+                rrect,
+                brush: Brush::Solid(color),
+            } => {
+                drawn.push((active.transform_rect_bbox(rrect.rect), color.to_argb32()));
+            }
+            _ => {}
+        }
+    }
+    let rect =
+        |x, y, width, height| Rect::from_origin_size(Offset::new(x, y), Size::new(width, height));
+    assert_eq!(
+        drawn,
+        [
+            (rect(5., 5., 53., 78.), 0xff00ff00),
+            (rect(26., 43., 25., 33.), 0xffffff00),
+            (rect(5., 5., 53., 78.), 0x7f0000ff),
+        ],
+    );
+}
