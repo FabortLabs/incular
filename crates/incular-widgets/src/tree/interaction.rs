@@ -341,6 +341,7 @@ impl WidgetTree {
             })
         };
         let carried_for_drive = carried_velocity.clone();
+        let release_driver = Rc::clone(&driver);
         let drive = Rc::new(move |details: DragUpdateDetails| {
             let primary = details.primary_delta.unwrap_or(0.);
             if primary != 0. {
@@ -366,7 +367,9 @@ impl WidgetTree {
                 driver.remainder.set(0.);
                 return;
             }
-            // Content follows the finger.
+            // A reverse-only update keeps the current contact, but the
+            // viewport interprets the next physical sample in its new direction.
+            let reverse = controller.viewport_axis_context().map_or(reverse, |(_, value)| value);
             let logical = if reverse { step } else { -step };
             let sample = ScrollDragDetails::Update {
                 source_time: details.source_time,
@@ -395,6 +398,8 @@ impl WidgetTree {
         let release_for_callback = release.clone();
         let record = Rc::new(move |details: DragEndDetails| {
             let main = details.primary_velocity.unwrap_or(0.);
+            let reverse = release_driver.controller.borrow().viewport_axis_context()
+                .map_or(reverse, |(_, value)| value);
             let mut velocity = if reverse { main } else { -main };
             // Flutter `ScrollDragController.end`: momentum carried from a
             // caught fling joins a release in the same direction, unless that

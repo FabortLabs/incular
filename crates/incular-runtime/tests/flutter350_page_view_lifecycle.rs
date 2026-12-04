@@ -291,3 +291,80 @@ fn changing_axis_during_a_drag_retires_that_contact_and_accepts_a_fresh_vertical
     );
     send(&mut runtime, 3, PointerPhase::Cancel, 130., 25., 20);
 }
+
+#[test]
+fn changing_reverse_keeps_the_contact_and_uses_the_new_direction_immediately() {
+    use incular_core::{
+        InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
+        PointerSampleMetadata,
+    };
+
+    let controller = PageController::new().with_initial_page(2);
+    let viewport = Constraints::tight(Size::new(200., 120.));
+    let scene = |reverse| {
+        Widget::from(
+            PageView::new((0..6).map(|_| Widget::box_(Size::new(1., 1.), Color::WHITE)))
+                .controller(controller.clone())
+                .page_snapping(false)
+                .reverse(reverse),
+        )
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    let mut now = Instant::now();
+    runtime.run_frame_at(viewport, now).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let position = controller.try_page_position().unwrap();
+    assert_eq!(position.offset(), 400.);
+    let mut send = |runtime: &mut Runtime, phase, x| {
+        now += Duration::from_millis(20);
+        runtime.handle_input_at(
+            InputEvent::PointerWithMetadata {
+                pointer: 1,
+                device: 0,
+                kind: PointerDeviceKind::Touch,
+                buttons: if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
+                    0
+                } else {
+                    PRIMARY_POINTER_BUTTON
+                },
+                button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+                sample: PointerSampleMetadata::default(),
+                phase,
+                position: Offset::new(x, 70.),
+            },
+            now,
+        );
+        runtime.run_frame_at(viewport, now).unwrap();
+        now
+    };
+    send(&mut runtime, PointerPhase::Down, 140.);
+    send(&mut runtime, PointerPhase::Move, 110.);
+    let time = send(&mut runtime, PointerPhase::Move, 85.);
+    let before = position.offset();
+    assert!(before > 400. && position.is_scrolling());
+    let activity = position.current_activity_id();
+    runtime.schedule_update(root, scene(true)).unwrap();
+    runtime.run_frame_at(viewport, time).unwrap();
+    assert_eq!(position.offset(), before);
+    assert_eq!(
+        position.current_activity_id(),
+        activity,
+        "same axis keeps the active drag"
+    );
+    send(&mut runtime, PointerPhase::Move, 65.);
+    assert_eq!(position.offset(), before - 20.);
+    send(&mut runtime, PointerPhase::Move, 75.);
+    assert_eq!(position.offset(), before - 10.);
+    for x in [55., 35., 15.] {
+        send(&mut runtime, PointerPhase::Move, x);
+    }
+    let release = position.offset();
+    let time = send(&mut runtime, PointerPhase::Up, 15.);
+    runtime
+        .run_frame_at(viewport, time + Duration::from_millis(100))
+        .unwrap();
+    assert!(
+        position.offset() < release,
+        "the release velocity is expressed in the live direction"
+    );
+}

@@ -4285,7 +4285,9 @@ impl WidgetTree {
             ..update
         };
         let changes_axis = !self.input.scroll_brackets.is_empty()
-            && update.context.is_some_and(|(axis, _)| controller.metrics().axis != axis);
+            && update.context.is_some_and(|(axis, _)| {
+                controller.viewport_axis_context().is_some_and(|(old, _)| old != axis)
+            });
         match element.and_then(|element| {
             self.scroll_attachments
                 .get(&element)

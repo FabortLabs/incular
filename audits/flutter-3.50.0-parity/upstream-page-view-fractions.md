@@ -96,3 +96,20 @@ nothing, and the first fresh swipe along the new axis scrolls normally.
 The mounted position, page rebase, and other scroll activities are
 not replaced to clear the contact. The pinned authored probe and 50
 focused native gesture, controller, and viewport checks passed.
+
+### Reversing direction without changing axes
+
+The [pinned reversal probe](reference-probes/test/page_view_reverse_active_drag_test.dart)
+keeps the same stream when only `reverse` changes. The page does not
+jump on update. The next 20 px of leftward motion subtracts 20 px
+from the offset, the following 10 px to the right adds 10, and a
+leftward release flings toward smaller offsets.
+
+Incular already retained the drag but initially applied the 20 px
+leftward movement in its old direction. It now reads only the current
+axis/reversal pair for each drive and release sample, without copying
+the other viewport metrics. The same activity continues through the
+update, both exact movements match, and the release uses the new
+direction. The pinned probe and 30 focused native gesture and
+controller checks passed. This does not change the deliberate contact
+retirement when the axis itself changes.

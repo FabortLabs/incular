@@ -137,6 +137,14 @@ impl std::ops::Deref for PageMetrics {
 use crate::controller::ScrollController;
 
 impl ScrollController {
+    /// The last published viewport axis and reversal, without collecting
+    /// extents or a physics snapshot for each physical pointer sample.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn viewport_axis_context(&self) -> Option<(incular_config::Axis, bool)> {
+        self.state.borrow().notification_context
+    }
+
     /// Returns the current metrics snapshot used by scroll notifications and
     /// accessibility adapters.
     #[must_use]
