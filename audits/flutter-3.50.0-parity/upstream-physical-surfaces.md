@@ -145,3 +145,18 @@ fast path now keeps the counter at 8; a stadium still paints a
 different outline. Custom shapes without declared value equality
 continue to compare by identity. Both pinned cases and 27 focused
 native checks passed, including the wgpu resize readback.
+
+### Live custom clippers
+
+The [authored Flutter probe](reference-probes/test/physical_shape_live_reclip_test.dart)
+moves a clipped 20-pixel strip from x=0 to x=40 by notifying the
+clipper. It inverts the opaque-blue and transparent samples at x=10
+and x=50, moves the input target with the paint, and lays out no child
+again. `PhysicalShape::from_custom_clipper` now supports the same
+notification using one shared path for the clip and its painters.
+Native wgpu readback checks all four pixels, the mounted child and
+the unchanged layout count. A separate native case replaces the
+clipper and changes the color: when the delegate declines reclipping,
+both paint and hits keep the existing outline until the box resizes.
+The pinned probe and 25 focused native checks passed. This authored
+follow-up adds no registration credit.

@@ -312,3 +312,71 @@ fn a_physical_shape_uses_its_retained_shape_clipper_at_each_size() {
         assert_eq!(shadow_masks, 2);
     }
 }
+
+#[test]
+fn replacement_clipper_can_keep_the_existing_outline_until_size_changes() {
+    use incular_core::Rect;
+    use incular_rendering::Brush;
+    use incular_widgets::{ClipShape, CustomClipper};
+
+    struct ConditionalClip(f32);
+    impl CustomClipper for ConditionalClip {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            ClipShape::Rect(Rect::from_origin_size(
+                Offset::new(self.0, 0.),
+                Size::new(20., size.height),
+            ))
+        }
+        fn should_reclip(&self, _: &Self) -> bool {
+            false
+        }
+    }
+
+    let blue = Color::rgba(0, 0, 255, 255);
+    let green = Color::rgba(0, 255, 0, 255);
+    let key = Key::from("child with existing clip");
+    let scene = |left, color| {
+        PhysicalShape::from_custom_clipper(
+            ConditionalClip(left),
+            color,
+            Widget::box_(Size::new(20., 20.), Color::WHITE).with_key(key.clone()),
+        )
+        .clip_behavior(Clip::HardEdge)
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(0., blue)).unwrap();
+    let child = tree.element_with_key(&key).unwrap();
+    let target = tree.render_id(child).unwrap();
+    let read_fill = |tree: &mut WidgetTree, width, color| {
+        tree.layout(Constraints::tight(Size::new(width, 40.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        tree.paint()
+            .commands()
+            .iter()
+            .find_map(|op| match op {
+                PaintCommand::FillPath {
+                    path,
+                    brush: Brush::Solid(fill),
+                    ..
+                } if *fill == color => path.bounds(),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(read_fill(&mut tree, 60., blue).origin, Offset::ZERO);
+
+    tree.update(root, scene(40., green)).unwrap();
+    assert_eq!(read_fill(&mut tree, 60., green).origin, Offset::ZERO);
+    assert_eq!(tree.hit_test(Offset::new(10., 20.)), Some(target));
+    assert_eq!(tree.hit_test(Offset::new(50., 20.)), None);
+
+    assert_eq!(
+        read_fill(&mut tree, 80., green).origin,
+        Offset::new(40., 0.)
+    );
+    assert_eq!(tree.hit_test(Offset::new(10., 20.)), None);
+    assert_eq!(tree.hit_test(Offset::new(50., 20.)), Some(target));
+    assert_eq!(tree.element_with_key(&key), Some(child));
+}

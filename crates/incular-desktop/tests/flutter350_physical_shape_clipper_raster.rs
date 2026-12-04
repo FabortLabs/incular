@@ -93,3 +93,76 @@ fn a_shape_border_clipper_resizes_without_leaving_its_old_pixels() {
         }
     }
 }
+
+#[test]
+fn a_reclip_signal_moves_physical_pixels_and_hits_without_layout() {
+    use incular_widgets::{ClipReclip, ClipShape, CustomClipper, HitTestBehavior, Listener};
+    use std::cell::Cell;
+
+    struct MovingOutline {
+        x: Rc<Cell<f32>>,
+        signal: ClipReclip,
+    }
+
+    impl CustomClipper for MovingOutline {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            ClipShape::Rect(Rect::from_origin_size(
+                Offset::new(self.x.get(), 0.),
+                Size::new(20., size.height),
+            ))
+        }
+
+        fn reclip(&self) -> Option<ClipReclip> {
+            Some(self.signal.clone())
+        }
+    }
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for physical-shape readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let key = Key::from("physical-live-child");
+    let child = Widget::from(Listener::new(SizedBox::expand()).behavior(HitTestBehavior::Opaque))
+        .with_key(key.clone());
+    let x = Rc::new(Cell::new(0.));
+    let signal = ClipReclip::default();
+    let mut runtime = Runtime::new(
+        PhysicalShape::from_custom_clipper(
+            MovingOutline {
+                x: x.clone(),
+                signal: signal.clone(),
+            },
+            BLUE,
+            child,
+        )
+        .clip_behavior(Clip::HardEdge)
+        .into(),
+    )
+    .unwrap();
+
+    let size = Size::new(60., 40.);
+    let a = Offset::new(10., 20.);
+    let b = Offset::new(50., 20.);
+    let left = capture(&mut renderer, &mut runtime, size);
+    let child = runtime.tree().element_with_key(&key).unwrap();
+    assert!(runtime.tree().hit_test(a).is_some());
+    assert!(runtime.tree().hit_test(b).is_none());
+    assert_eq!(sample(&left, 10, 20), [0, 0, 255, 255]);
+    assert_eq!(sample(&left, 50, 20), [0, 0, 0, 0]);
+
+    let layout_work = runtime.tree().diagnostics().layouts;
+    x.set(40.);
+    signal.notify();
+    assert!(runtime.frame_requested());
+    let right = capture(&mut renderer, &mut runtime, size);
+    assert_eq!(runtime.tree().element_with_key(&key), Some(child));
+    assert_eq!(runtime.tree().diagnostics().layouts, layout_work);
+    assert!(runtime.tree().hit_test(a).is_none());
+    assert!(runtime.tree().hit_test(b).is_some());
+    assert_eq!(sample(&right, 10, 20), [0, 0, 0, 0]);
+    assert_eq!(sample(&right, 50, 20), [0, 0, 255, 255]);
+}

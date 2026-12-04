@@ -7,12 +7,14 @@ use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::{Canvas, CornerRadii, DisplayList, FillRule, PaintCommand, Path, RRect, RSuperellipse, Stroke};
 use typed_builder::TypedBuilder;
 
+use crate::layout::ClipDelegate;
+
 use super::{
     BorderRadiusGeometry, OvalBorder, ShapeBorder, ShapeBorderClipper,
     decoration::{BorderSide, BoxShape},
 };
 use crate::{
-    ClipPath, ClipRRect, ClipShape, CustomClipper, CustomPaint, CustomPainter, Positioned,
+    ClipPath, ClipRRect, ClipReclip, ClipShape, CustomClipper, CustomPaint, CustomPainter, Positioned,
     Stack, StackFit, Widget,
 };
 
@@ -236,7 +238,9 @@ impl CustomPainter for PhysicalShadowStroke {
             PhysicalShadowOutline::Model { shape, corners } => {
                 let rect = Rect::from_origin_size(Offset::ZERO, size);
                 match shape {
-                    BoxShape::Circle => Arc::new(OvalBorder::new(BorderSide::NONE).outer_path(rect)),
+                    BoxShape::Circle => {
+                        Arc::new(OvalBorder::new(BorderSide::NONE).outer_path(rect))
+                    }
                     BoxShape::Rectangle => {
                         let mut path = Path::builder();
                         path.rounded_rect(rect, *corners);
@@ -246,12 +250,32 @@ impl CustomPainter for PhysicalShadowStroke {
             }
         };
         let mut canvas = Canvas::default();
-        canvas.stroke_path(path, self.color, Stroke { width: self.width, ..Stroke::default() });
+        canvas.stroke_path(
+            path,
+            self.color,
+            Stroke {
+                width: self.width,
+                ..Stroke::default()
+            },
+        );
         canvas.finish()
     }
 
     fn should_repaint(&self, old: &Self) -> bool {
-        self != old
+        let reclip = match (&self.outline, &old.outline) {
+            (PhysicalShadowOutline::Path(next), PhysicalShadowOutline::Path(previous)) => {
+                next.reclips_from(previous)
+            }
+            _ => self.outline != old.outline,
+        };
+        reclip || self.color != old.color || self.width != old.width
+    }
+
+    fn repaint_source(&self) -> Option<incular_core::reactivity::DependencySource> {
+        match &self.outline {
+            PhysicalShadowOutline::Path(path) => path.repaint_source(),
+            _ => None,
+        }
     }
 
     fn hit_test(&self, _: Offset) -> Option<bool> {
@@ -502,12 +526,15 @@ pub enum PhysicalShapeClipper {
     Path(Arc<Path>),
     /// A clipper that regenerates the border outline on resize.
     Shape(ShapeBorderClipper),
+    /// A custom clipper, including one that issues live reclip signals.
+    Custom(ClipDelegate),
 }
 
 impl fmt::Debug for PhysicalShapeClipper {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Path(path) => f.debug_tuple("Path").field(path).finish(),
+            Self::Custom(clipper) => f.debug_tuple("Custom").field(clipper).finish(),
             Self::Shape(clipper) => f
                 .debug_struct("ShapeBorderClipper")
                 .field("text_direction", &clipper.text_direction)
@@ -521,6 +548,7 @@ impl PartialEq for PhysicalShapeClipper {
         match (self, other) {
             (Self::Path(a), Self::Path(b)) => a == b,
             (Self::Shape(a), Self::Shape(b)) => !a.should_reclip(b),
+            (Self::Custom(a), Self::Custom(b)) => a == b,
             _ => false,
         }
     }
@@ -550,9 +578,80 @@ impl From<ShapeBorderClipper> for PhysicalShapeClipper {
     }
 }
 
+impl From<ClipDelegate> for PhysicalShapeClipper {
+    fn from(clipper: ClipDelegate) -> Self {
+        Self::Custom(clipper)
+    }
+}
+
+#[derive(Clone)]
+struct CustomPhysicalPath {
+    delegate: ClipDelegate,
+    cache: Rc<RefCell<Option<(Size, u64, Arc<Path>)>>>,
+}
+
+impl CustomPhysicalPath {
+    fn revision(&self) -> u64 {
+        self.delegate
+            .reclip_signal()
+            .map_or(0, ClipReclip::revision)
+    }
+
+    fn get(&self, size: Size) -> Arc<Path> {
+        let revision = self.revision();
+        if let Some((_size, _revision, path)) = self
+            .cache
+            .borrow()
+            .as_ref()
+            .filter(|(old_size, old_revision, _)| *old_size == size && *old_revision == revision)
+        {
+            return path.clone();
+        }
+        let path = match self.delegate.clip(size) {
+            ClipShape::Path(path) => path,
+            ClipShape::Rect(rect) => {
+                let mut path = Path::builder();
+                path.rounded_rect(rect, CornerRadii::ZERO);
+                Arc::new(path.build())
+            }
+            ClipShape::RRect(rrect) => {
+                let mut path = Path::builder();
+                path.rounded_rect(rrect.rect, rrect.radii);
+                Arc::new(path.build())
+            }
+            ClipShape::Oval(rect) => Arc::new(OvalBorder::new(BorderSide::NONE).outer_path(rect)),
+            ClipShape::RSuperellipse(shape) => Arc::new(shape.to_path()),
+        };
+        *self.cache.borrow_mut() = Some((size, revision, path.clone()));
+        path
+    }
+
+    fn reclips_from(&self, old: &Self) -> bool {
+        if Rc::ptr_eq(&self.cache, &old.cache) {
+            return false;
+        }
+        if self.delegate.reclips_from(&old.delegate) {
+            return true;
+        }
+        // Honor the replacement's decision for the current laid-out size,
+        // even if an unrelated color update still needs to paint. Subsequent
+        // resize or reclip notification resolves the new delegate.
+        if let Some((size, _, path)) = old
+            .cache
+            .borrow()
+            .as_ref()
+            .filter(|(_, revision, _)| *revision == old.revision())
+        {
+            *self.cache.borrow_mut() = Some((*size, self.revision(), path.clone()));
+        }
+        false
+    }
+}
+
 #[derive(Clone)]
 enum PhysicalPath {
     Fixed(Arc<Path>),
+    Custom(CustomPhysicalPath),
     Shape {
         clipper: ShapeBorderClipper,
         // The fill, hit clip, both shadow masks and diagnostic outline all
@@ -565,6 +664,10 @@ impl PhysicalPath {
     fn new(clipper: PhysicalShapeClipper) -> Self {
         match clipper {
             PhysicalShapeClipper::Path(path) => Self::Fixed(path),
+            PhysicalShapeClipper::Custom(delegate) => Self::Custom(CustomPhysicalPath {
+                delegate,
+                cache: Rc::new(RefCell::new(None)),
+            }),
             PhysicalShapeClipper::Shape(clipper) => Self::Shape {
                 clipper,
                 cache: Rc::new(RefCell::new(None)),
@@ -575,6 +678,7 @@ impl PhysicalPath {
     fn get(&self, size: Size) -> Arc<Path> {
         match self {
             Self::Fixed(path) => path.clone(),
+            Self::Custom(path) => path.get(size),
             Self::Shape { clipper, cache } => {
                 if let Some((_, path)) = cache
                     .borrow()
@@ -592,12 +696,24 @@ impl PhysicalPath {
             }
         }
     }
+
+    fn reclips_from(&self, old: &Self) -> bool {
+        match (self, old) {
+            (Self::Custom(a), Self::Custom(b)) => a.reclips_from(b),
+            _ => self != old,
+        }
+    }
+
+    fn repaint_source(&self) -> Option<incular_core::reactivity::DependencySource> {
+        self.reclip().map(|signal| signal.source())
+    }
 }
 
 impl PartialEq for PhysicalPath {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Fixed(a), Self::Fixed(b)) => a == b,
+            (Self::Custom(a), Self::Custom(b)) => Rc::ptr_eq(&a.cache, &b.cache),
             (Self::Shape { clipper: a, .. }, Self::Shape { clipper: b, .. }) => !a.should_reclip(b),
             _ => false,
         }
@@ -610,7 +726,21 @@ impl CustomClipper for PhysicalPath {
     }
 
     fn should_reclip(&self, old: &Self) -> bool {
-        self != old
+        self.reclips_from(old)
+    }
+
+    fn get_approximate_clip_rect(&self, size: Size) -> Rect {
+        match self {
+            Self::Custom(path) => path.delegate.approximate_clip_rect(size),
+            _ => Rect::from_origin_size(Offset::ZERO, size),
+        }
+    }
+
+    fn reclip(&self) -> Option<ClipReclip> {
+        match self {
+            Self::Custom(path) => path.delegate.reclip_signal().cloned(),
+            _ => None,
+        }
     }
 }
 
@@ -667,6 +797,24 @@ impl PhysicalShape {
         }
     }
 
+    /// Creates a physical shape using a live custom clipper.
+    #[must_use]
+    pub fn from_custom_clipper(
+        clipper: impl CustomClipper,
+        color: Color,
+        child: impl Into<Widget>,
+    ) -> Self {
+        Self::new(ClipDelegate::new(clipper), color, child)
+    }
+
+    /// Replaces the outline with a custom clipper. Its reclip signal refreshes
+    /// paint and hit testing without rebuilding the child.
+    #[must_use]
+    pub fn custom_clipper(mut self, clipper: impl CustomClipper) -> Self {
+        self.clipper = PhysicalShapeClipper::Custom(ClipDelegate::new(clipper));
+        self
+    }
+
     /// The configured outline, before resolving it to the child's size.
     #[must_use]
     pub fn clipper(&self) -> &PhysicalShapeClipper {
@@ -717,7 +865,7 @@ impl From<PhysicalShape> for Widget {
             PhysicalPath::Fixed(path) => ClipPath::new(path.clone(), child)
                 .clip_behavior(clip_behavior)
                 .into(),
-            PhysicalPath::Shape { .. } => ClipPath::builder()
+            PhysicalPath::Shape { .. } | PhysicalPath::Custom(_) => ClipPath::builder()
                 .clip_behavior(clip_behavior)
                 .child(child)
                 .build()
@@ -784,7 +932,18 @@ impl CustomPainter for PhysicalGroupFill {
     }
 
     fn should_repaint(&self, old: &Self) -> bool {
-        self != old
+        let reclip = match (&self.outline, &old.outline) {
+            (Some(next), Some(previous)) => next.reclips_from(previous),
+            _ => self.outline != old.outline,
+        };
+        reclip || self.color != old.color
+    }
+
+    fn repaint_source(&self) -> Option<incular_core::reactivity::DependencySource> {
+        if self.color.alpha == 0 {
+            return None;
+        }
+        self.outline.as_ref()?.repaint_source()
     }
 
     fn hit_test(&self, _: Offset) -> Option<bool> {
@@ -809,7 +968,14 @@ impl CustomPainter for PhysicalPathSurface {
     }
 
     fn should_repaint(&self, old: &Self) -> bool {
-        self != old
+        self.path.reclips_from(&old.path) || self.color != old.color
+    }
+
+    fn repaint_source(&self) -> Option<incular_core::reactivity::DependencySource> {
+        if self.color.alpha == 0 {
+            return None;
+        }
+        self.path.repaint_source()
     }
 
     fn hit_test(&self, _: Offset) -> Option<bool> {
