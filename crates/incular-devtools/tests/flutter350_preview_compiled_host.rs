@@ -466,6 +466,13 @@ fn browser_machine_start_opens_the_preview_and_renders_webgpu() {
     exercise_machine_start(true, MachineReload::None);
 }
 
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles and opens the selected preview from its working directory"]
+fn browser_machine_start_from_cwd_reports_one_timing_and_renders_its_factory() {
+    exercise_machine_start_in(true, MachineReload::None, true);
+}
+
 #[test]
 #[ignore = "compiles and restarts a real server-only widget preview process"]
 fn web_server_machine_restart_keeps_its_url_and_its_bundle_on_failure() {
@@ -495,12 +502,16 @@ enum MachineReload {
 }
 
 fn exercise_machine_start(launch_browser: bool, reload: MachineReload) {
+    exercise_machine_start_in(launch_browser, reload, false);
+}
+
+fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, implicit: bool) {
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::{Ipv4Addr, TcpStream},
         process::{Child, Stdio},
         sync::mpsc,
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     let restart_on_stdin = reload == MachineReload::Manual;
@@ -548,7 +559,7 @@ fn exercise_machine_start(launch_browser: bool, reload: MachineReload) {
     let diagnostics = temp.path().join("stderr");
     let mut command = Command::new(env!("CARGO_BIN_EXE_incular-preview"));
     command
-        .current_dir(&invocation)
+        .current_dir(if implicit { &selected } else { &invocation })
         .args(["start", "--machine"]);
     let profile_path = temp.path().join("browser-profile-path");
     if launch_browser {
@@ -562,9 +573,12 @@ fn exercise_machine_start(launch_browser: bool, reload: MachineReload) {
     } else if !watching {
         command.arg("--no-watch");
     }
+    if !implicit {
+        command.arg("../selected project");
+    }
+    let startup = Instant::now();
     let mut child = Process(
         command
-            .arg("../selected project")
             .arg("--host-manifest")
             .arg(template)
             .arg("--target-dir")
@@ -600,6 +614,17 @@ fn exercise_machine_start(launch_browser: bool, reload: MachineReload) {
     assert_eq!(initializing["params"]["pid"], child.0.id());
     let started = next_for(Duration::from_secs(300));
     assert_eq!(started["event"], "widget_preview.started");
+    let reported_ms = started["params"]["startupMillis"].as_f64().unwrap();
+    assert!(reported_ms > 0.);
+    assert!(reported_ms <= startup.elapsed().as_secs_f64() * 1000.);
+    if !watching {
+        assert_eq!(started["params"]["previewCount"], 1);
+        let registry = fs::read_to_string(selected.join(".widget_preview/src/generated_previews.rs"))
+            .unwrap();
+        assert!(registry.contains("use ::actual_library_name::cards as _i1;"));
+        assert!(registry.contains("build: _i1::card"));
+        assert!(registry.contains("custom/cards.rs"));
+    }
     let url = url::Url::parse(started["params"]["url"].as_str().unwrap()).unwrap();
     assert_eq!(url.host_str(), Some("127.0.0.1"));
     assert_eq!(url.scheme(), "http");
@@ -881,6 +906,11 @@ fn exercise_machine_start(launch_browser: bool, reload: MachineReload) {
     }
     drop(child);
     reader.join().unwrap();
+    for line in lines.try_iter() {
+        let value: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+        assert_ne!(value[0]["event"], "widget_preview.started");
+        assert!(value[0]["params"].get("startupMillis").is_none());
+    }
 }
 
 #[cfg(unix)]

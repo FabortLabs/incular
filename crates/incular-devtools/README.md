@@ -62,8 +62,10 @@ framework checkout or local dependency patches.
 
 With `--machine`, stdout emits newline-delimited JSON arrays with one event
 per line: `widget_preview.initializing` contains `params.pid`, and
-`widget_preview.started` contains `params.url` and `params.previewCount`
-once the server is reachable.
+`widget_preview.started` contains `params.url`, `params.previewCount`, and
+`params.startupMillis` once the server is reachable and the browser, if
+requested, has been launched. The duration is local to this command and is
+reported once; restarts do not send it again.
 Server-only mode does not launch a browser. The startup event does not wait
 for a GPU frame.
 

@@ -14,6 +14,7 @@ use std::{
     path::PathBuf,
     process::{self, ExitCode},
     sync::Arc,
+    time::Instant,
 };
 
 use incular_devtools::{
@@ -216,6 +217,7 @@ async fn wait_for_browser(
 }
 
 fn run(args: Args) -> Result<(), Box<dyn Error>> {
+    let startup = Instant::now();
     let invocation = env::current_dir()?;
     let project = PreviewProject::locate(&invocation, &args.project)?;
     let browser = (!args.server)
@@ -276,10 +278,16 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
             let mut browser = browser
                 .map(|browser| browser.launch(server.url(), args.headless))
                 .transpose()?;
+            // A local machine diagnostic, not analytics. It ends at
+            // successful publication and launch, not at first paint.
             report(
                 args.machine,
                 "widget_preview.started",
-                json!({ "url": server.url().as_str(), "previewCount": initial_count }),
+                json!({
+                    "url": server.url().as_str(),
+                    "previewCount": initial_count,
+                    "startupMillis": startup.elapsed().as_secs_f64() * 1000.,
+                }),
                 &format!("Serving the WebGPU preview at {}", server.url()),
             )?;
             let stop = tokio::signal::ctrl_c();

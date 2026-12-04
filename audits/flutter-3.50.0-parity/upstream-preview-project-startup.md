@@ -145,3 +145,28 @@ and the desktop default is disabled. A second real path dependency
 also resolves and executes. The exact native dependency, project,
 and scaffold targets passed 16 checks, plus the actual two-host smoke.
 This is not a browser renderer test.
+
+### CLI startup with a local timing sample
+
+The pinned originals :737 (LSP, explicit project), :905 (legacy,
+explicit project), and :937 (legacy, current directory) passed unchanged.
+They verify the generated registry and one startup timing event through
+the mocked device launcher.
+
+The real Incular CLI now reports one local `startupMillis` value on
+`widget_preview.started`. It measures startup through publication of the
+servable WebGPU bundle and the requested browser launch, not the browser's
+first rendered frame. It does not transmit timing analytics or repeat a
+startup sample on restart.
+
+Both native startup controls compile their selected project's registry
+and launch a real Chromium tab, one with the project supplied explicitly
+and one from that project's working directory. Each checks the selected
+custom library's `cards::card` factory, the serving URL, one monotonic
+startup sample, and the actual WebGPU pixels rendered from that factory.
+The unselected directory and source lockfile stay untouched.
+
+These are paired differences: Incular uses its Rust scanner for both
+project selections rather than Flutter's separate Dart LSP and legacy
+paths. Its timing is local machine output; it does not emulate the Dart
+analytics event or device framework.
