@@ -1392,12 +1392,14 @@ impl WidgetTree {
                 vertical.attached_physics().scrollability != never,
             )
         });
-        let (restoration_bucket, scroll_options) =
+        let (restoration_bucket, scroll_options, drag_mode) =
             match self.render_live(id, "mounted grid").object.kind() {
-                RenderKind::TwoDimensionalScrollView { config } => {
-                    (config.restoration_bucket.clone(), Some(config.scrollable_options()))
-                }
-                _ => (None, None),
+                RenderKind::TwoDimensionalScrollView { config } => (
+                    config.restoration_bucket.clone(),
+                    Some(config.scrollable_options()),
+                    Some(config.diagonal_drag_behavior),
+                ),
+                _ => (None, None, None),
             };
         self.two_dimensional_state_live_mut(id)
             .sync_scrollable_scope(restoration_bucket, &horizontal, &vertical, scroll_options);
@@ -1478,21 +1480,26 @@ impl WidgetTree {
         }
         self.reconcile_advanced_children_with_parked(element_id, desired, Some(&layout.children))?;
         self.two_dimensional_state_live_mut(id).layout = Some(layout);
-        if let Some((was_horizontal, was_vertical)) = old_pan_admission {
+        if let (Some((was_horizontal, was_vertical)), Some(mode)) = (old_pan_admission, drag_mode)
+            && let (Some(horizontal_attachment), Some(vertical_attachment)) =
+                (horizontal.attachment_id(), vertical.attachment_id())
+        {
             let never = incular_scroll::Scrollability::Never;
-            let horizontal = horizontal.attached_physics().scrollability != never;
+            let admits_horizontal = horizontal.attached_physics().scrollability != never;
             let admits_vertical = vertical.attached_physics().scrollability != never;
             // The outer vertical recognizer is replaced when its own
             // admission changes or the inner axis reenables the shared pan.
             // Unlike Flutter, when both axes reject input don't retain an
             // earlier recognizer that would keep both moving anyway.
-            if (was_vertical != admits_vertical
-                || (!was_horizontal && horizontal)
-                || (!horizontal && !admits_vertical))
-                && let Some(attachment) = vertical.attachment_id()
-            {
-                self.retire_grid_pan_contact(attachment);
-            }
+            let retire_shared = was_vertical != admits_vertical
+                || (!was_horizontal && admits_horizontal)
+                || (!admits_horizontal && !admits_vertical);
+            self.refresh_grid_pan_contacts(
+                horizontal_attachment,
+                vertical_attachment,
+                mode,
+                retire_shared,
+            );
         }
         Ok(())
     }

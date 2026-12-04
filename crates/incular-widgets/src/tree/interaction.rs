@@ -440,19 +440,16 @@ impl WidgetTree {
     }
 
     fn grid_pan_callbacks(
-        mode: crate::DiagonalDragBehavior,
+        pan: Rc<GridPanContact>,
         horizontal: GestureCallbacks,
         vertical: GestureCallbacks,
     ) -> GestureCallbacks {
         use crate::DiagonalDragBehavior::{Weighted, WeightedContinuous, WeightedEvent};
-        let origin = Rc::new(Cell::new(None));
-        let locked = Rc::new(Cell::new(None));
         let start = {
-            let origin = origin.clone();
-            let locked = locked.clone();
+            let pan = pan.clone();
             Rc::new(move |details: DragStartDetails| {
-                origin.set(Some(details.global_position));
-                locked.set(None);
+                pan.origin.set(Some(details.global_position));
+                pan.locked.set(None);
                 if let Some(start) = &horizontal.on_horizontal_drag_start {
                     start(details);
                 }
@@ -465,13 +462,15 @@ impl WidgetTree {
             let horizontal_update = horizontal.on_horizontal_drag_update.clone();
             let vertical_update = vertical.on_vertical_drag_update.clone();
             Rc::new(move |details: DragUpdateDetails| {
-                if mode == WeightedContinuous || (mode == WeightedEvent && locked.get().is_none()) {
-                    locked.set(crate::TwoDimensionalScrollable::evaluate_locked_axis(
-                        origin.get(), details.global_position,
+                let mode = pan.mode.get();
+                let uses_axis_lock = matches!(mode, WeightedContinuous | WeightedEvent);
+                if mode == WeightedContinuous || (mode == WeightedEvent && pan.locked.get().is_none()) {
+                    pan.locked.set(crate::TwoDimensionalScrollable::evaluate_locked_axis(
+                        pan.origin.get(), details.global_position,
                     ));
                 }
                 if mode == WeightedContinuous {
-                    origin.set(Some(details.global_position));
+                    pan.origin.set(Some(details.global_position));
                 }
                 let mut step = details.delta;
                 if mode == Weighted {
@@ -483,7 +482,7 @@ impl WidgetTree {
                         );
                     }
                 }
-                if locked.get() != Some(Axis::Vertical)
+                if (!uses_axis_lock || pan.locked.get() != Some(Axis::Vertical))
                     && let Some(update) = &horizontal_update
                 {
                     update(DragUpdateDetails {
@@ -492,7 +491,7 @@ impl WidgetTree {
                         ..details
                     });
                 }
-                if locked.get() != Some(Axis::Horizontal)
+                if (!uses_axis_lock || pan.locked.get() != Some(Axis::Horizontal))
                     && let Some(update) = &vertical_update
                 {
                     update(DragUpdateDetails {
@@ -831,15 +830,19 @@ impl WidgetTree {
             return false;
         }
         let primary_accepts = bracket.controller.accepts_viewport_drag();
+        let grid_mode = self.grid_drag_mode(candidate.element);
         let Some(parallel) = &bracket.parallel_grid else {
-            return primary_accepts;
+            return primary_accepts && grid_mode.is_none_or(|mode| mode == crate::DiagonalDragBehavior::None);
         };
         // The outer vertical dimension owns the pan recognizer even when
         // its scroll range is empty. Flutter's inner horizontal position
         // enables that recognizer if it can scroll. Require both live
         // attachments but allow either position to accept the gesture.
-        self.grid_drag_mode(candidate.element) == Some(parallel.mode)
-            && bracket.outer.iter().any(|link| {
+        let Some(mode) = grid_mode.filter(|mode| *mode != crate::DiagonalDragBehavior::None) else {
+            return false;
+        };
+        parallel.pan.mode.set(mode);
+        bracket.outer.iter().any(|link| {
                 link.attachment == parallel.attachment
                     && self.viewport_scroll_attachment_is_live(
                         link.element,
@@ -850,9 +853,28 @@ impl WidgetTree {
             })
     }
 
-    pub(super) fn retire_grid_pan_contact(&mut self, attachment: u64) {
+    pub(super) fn refresh_grid_pan_contacts(
+        &mut self,
+        horizontal: u64,
+        vertical: u64,
+        mode: crate::DiagonalDragBehavior,
+        retire_shared: bool,
+    ) {
+        let shared = mode != crate::DiagonalDragBehavior::None;
         let retired = self.input.scroll_brackets.iter().filter_map(|(&key, bracket)| {
-            (bracket.attachment == attachment && bracket.parallel_grid.is_some()).then_some(key)
+            if bracket.attachment != horizontal && bracket.attachment != vertical {
+                return None;
+            }
+            // Locked drags and a shared pan have different recognizer
+            // state. End the incompatible contact before it can release
+            // old velocity or strand an activity on the other position.
+            if bracket.parallel_grid.is_some() != shared || (shared && retire_shared) {
+                return Some(key);
+            }
+            if let Some(parallel) = &bracket.parallel_grid {
+                parallel.pan.mode.set(mode);
+            }
+            None
         }).collect::<Vec<_>>();
         for key in retired {
             self.cancel_gesture_stream(key, true);
@@ -1867,10 +1889,15 @@ impl WidgetTree {
                             *physics,
                             Rc::new(Cell::new(None)),
                         );
-                        callbacks = Self::grid_pan_callbacks(mode, horizontal_callbacks, callbacks);
+                        let pan = Rc::new(GridPanContact {
+                            mode: Cell::new(mode),
+                            origin: Cell::new(None),
+                            locked: Cell::new(None),
+                        });
+                        callbacks = Self::grid_pan_callbacks(pan.clone(), horizontal_callbacks, callbacks);
                         parallel_grid = Some(ParallelGridDrive {
                             attachment: horizontal.attachment_id().expect("grid holds a live horizontal lease"),
-                            mode,
+                            pan,
                             release: horizontal_release,
                         });
                     }

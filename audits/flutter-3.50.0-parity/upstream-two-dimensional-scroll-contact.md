@@ -162,3 +162,34 @@ and `flutter350_two_dimensional_locked_drag`. These authored variants
 do not change the upstream registration count.
 
 All eight pinned variants and 141 focused native input, semantics, and performance checks passed.
+
+## Changing the active pan mode
+
+The pinned probe crosses between locked and shared recognizers while
+a genuine touch is down. Switching Free to None leaves Flutter's old
+pan alive and it continues to route motion vertically; even the next
+touch is still handled that way in this mounted fixture. Switching
+None to Free can leave the old horizontal hold active, and the next
+touch raises the debug assertion `_hold == null`. The reference asserts
+this observation rather than treating it as Incular's target behavior.
+
+Incular now retires incompatible recognizer topology immediately.
+An old pointer's next sample and even a fast release with no intervening
+motion cannot move the reconfigured grid. A fresh touch uses the new
+configuration: the fixture moves (30, 0) in locked mode and (60, 24)
+in free mode.
+
+Changing modes within one shared pan does not require retirement.
+The same controller activities remain active. In the pinned
+WeightedEvent to WeightedContinuous trace, the next mostly vertical
+sample changes (60, 0) to (60, 110). A switch to Free instead consumes
+both components, reaching (65, 110) from the weighted state. The native
+test also checks a live Free to WeightedContinuous transition. The
+mode and the existing angle history share one per-contact object;
+the retained controller leases and scroll policies do not change.
+
+Evidence: `reference-probes/test/two_dimensional_drag_mode_reconfiguration_test.dart`
+and `flutter350_two_dimensional_locked_drag`. No original-registration
+credit is added for these authored cases.
+
+Ten pinned variants and 129 focused native gesture and scroll checks passed.

@@ -1399,8 +1399,14 @@ struct ScrollBracket {
 
 struct ParallelGridDrive {
     attachment: u64,
-    mode: crate::DiagonalDragBehavior,
+    pan: Rc<GridPanContact>,
     release: Rc<Cell<Option<ScrollDragRelease>>>,
+}
+
+struct GridPanContact {
+    mode: Cell<crate::DiagonalDragBehavior>,
+    origin: Cell<Option<Offset>>,
+    locked: Cell<Option<Axis>>,
 }
 
 /// The cross-axis drive of a [`ScrollBracket`], adopted when the drag starts

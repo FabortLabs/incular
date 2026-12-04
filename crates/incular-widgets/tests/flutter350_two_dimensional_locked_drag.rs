@@ -208,3 +208,140 @@ fn free_pan_routes_both_positions_until_the_shared_recognizer_retires() {
         }
     }
 }
+
+#[test]
+fn a_grid_mode_change_retires_only_incompatible_recognizer_topology() {
+    use incular_scroll::{ScrollController, ScrollPhysics};
+    use incular_widgets::DiagonalDragBehavior::{
+        self, Free, None, WeightedContinuous, WeightedEvent,
+    };
+
+    for (before, after) in [
+        (Free, None),
+        (None, Free),
+        (WeightedEvent, WeightedContinuous),
+        (WeightedEvent, Free),
+        (Free, WeightedContinuous),
+    ] {
+        for more_motion in [false, true] {
+            let horizontal = ScrollController::new();
+            let vertical = ScrollController::new();
+            let view = |mode| {
+                let delegate = TwoDimensionalChildDelegate::new(10, 10, |_| {
+                    Some(Widget::box_(Size::new(200., 200.), Color::WHITE))
+                });
+                let mut view = TwoDimensionalScrollView::with_controllers(
+                    delegate,
+                    horizontal.clone(),
+                    vertical.clone(),
+                    200.,
+                    200.,
+                );
+                view.scrollable_mut().set_diagonal_drag_behavior(mode);
+                view.scrollable_mut()
+                    .set_physics(ScrollPhysics::clamping(), ScrollPhysics::clamping());
+                Widget::from(view)
+            };
+            let offsets = || (horizontal.offset(), vertical.offset());
+            let activities = || {
+                (
+                    horizontal.current_activity_id(),
+                    vertical.current_activity_id(),
+                )
+            };
+            let mut tree = WidgetTree::new();
+            let root = tree.mount(view(before)).expect("mount");
+            frame(&mut tree);
+            let start = Instant::now();
+            let send = |tree: &mut WidgetTree, pointer, phase, x, y, ms| {
+                tree.dispatch_pointer_gesture_in_window(
+                    0,
+                    1,
+                    PointerDeviceKind::Touch,
+                    PointerEvent {
+                        pointer,
+                        position: Offset::new(x, y),
+                        phase,
+                        time: start + Duration::from_millis(ms),
+                    },
+                );
+            };
+
+            send(&mut tree, 1, PointerPhase::Down, 240., 200., 0);
+            send(&mut tree, 1, PointerPhase::Move, 210., 188., 20);
+            frame(&mut tree);
+            send(&mut tree, 1, PointerPhase::Move, 180., 176., 40);
+            frame(&mut tree);
+            let old_pixels = offsets();
+            let old_activities = activities();
+            assert!(old_activities.0.is_some());
+
+            tree.update(root, view(after)).expect("change mode");
+            frame(&mut tree);
+            assert_eq!(offsets(), old_pixels);
+            let topology_changed =
+                before == DiagonalDragBehavior::None || after == DiagonalDragBehavior::None;
+            if topology_changed {
+                assert_eq!(
+                    activities(),
+                    (Option::None, Option::None),
+                    "{before:?} → {after:?}"
+                );
+            } else {
+                assert_eq!(
+                    activities(),
+                    old_activities,
+                    "a compatible pan keeps its activity IDs"
+                );
+            }
+            let (x, y) = if more_motion && !topology_changed {
+                (175., 66.)
+            } else if more_motion {
+                (150., 164.)
+            } else {
+                (180., 176.)
+            };
+            if more_motion {
+                send(&mut tree, 1, PointerPhase::Move, x, y, 60);
+                frame(&mut tree);
+                if topology_changed {
+                    assert_eq!(offsets(), old_pixels);
+                } else {
+                    let expected_x = old_pixels.0 + if after == Free { 5. } else { 0. };
+                    assert_eq!(offsets(), (expected_x, old_pixels.1 + 110.));
+                }
+            }
+            send(
+                &mut tree,
+                1,
+                PointerPhase::Up,
+                x,
+                y,
+                if more_motion { 80 } else { 60 },
+            );
+            if topology_changed {
+                tree.pump_scroll_flings(start + Duration::from_millis(80), false);
+                tree.pump_scroll_flings(start + Duration::from_millis(160), false);
+                assert_eq!(
+                    offsets(),
+                    old_pixels,
+                    "retired velocity cannot move the new mode"
+                );
+                assert_eq!(activities(), (Option::None, Option::None));
+
+                send(&mut tree, 2, PointerPhase::Down, 240., 200., 500);
+                send(&mut tree, 2, PointerPhase::Move, 210., 188., 520);
+                frame(&mut tree);
+                send(&mut tree, 2, PointerPhase::Move, 180., 176., 540);
+                frame(&mut tree);
+                let fresh = match after {
+                    Free => (60., 24.),
+                    None => (30., 0.),
+                    _ => unreachable!(),
+                };
+                assert_eq!(offsets(), (old_pixels.0 + fresh.0, old_pixels.1 + fresh.1));
+                send(&mut tree, 2, PointerPhase::Cancel, 180., 176., 2_000);
+            }
+        }
+    }
+}
