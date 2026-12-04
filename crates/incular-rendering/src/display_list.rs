@@ -110,6 +110,9 @@ pub enum PathCoverageBlend {
     DestinationOut,
     DestinationIn,
     Clear,
+    DestinationOver,
+    SourceAtop,
+    Xor,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1002,6 +1005,9 @@ fn canvas_coverage_blend(paint: &Paint) -> PathCoverageBlend {
         BlendMode::DstOut => PathCoverageBlend::DestinationOut,
         BlendMode::DstIn => PathCoverageBlend::DestinationIn,
         BlendMode::Clear => PathCoverageBlend::Clear,
+        BlendMode::DstOver => PathCoverageBlend::DestinationOver,
+        BlendMode::SrcAtop => PathCoverageBlend::SourceAtop,
+        BlendMode::Xor => PathCoverageBlend::Xor,
         _ => PathCoverageBlend::SourceOver,
     }
 }
@@ -1087,8 +1093,8 @@ impl Canvas {
     }
     /// Lowers a [`Paint`] to the existing renderer-neutral path command.
     ///
-    /// Color filtering happens before geometric coverage. Canvas
-    /// destination-in, destination-out, and clear affect only covered pixels.
+    /// Color filtering happens before geometric coverage. Supported
+    /// Canvas blend modes affect only the path's covered pixels.
     pub fn draw_path(&mut self, path: Arc<Path>, paint: &Paint, fill_rule: FillRule) {
         if paint.blend_mode_value() == BlendMode::Dst {
             return;

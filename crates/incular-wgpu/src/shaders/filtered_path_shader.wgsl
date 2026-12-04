@@ -13,3 +13,12 @@ fn filter_path_source(color: vec4<f32>) -> vec4<f32> {
     }
     return filtered;
 }
+
+fn filter_path_output(color: vec4<f32>) -> vec4<f32> {
+    // Fixed-function DstOver, SrcAtop and Xor use weighted premultiplied
+    // source. Apply coverage first, including any soft clip.
+    if (path_filter_params.stage.w == 3u) {
+        return vec4<f32>(color.rgb * color.a, color.a);
+    }
+    return color;
+}

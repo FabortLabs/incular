@@ -15,8 +15,10 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
             let common = include_str!("src/shaders/path_shader.wgsl");
             let identity = "fn filter_path_source(color: vec4<f32>) -> vec4<f32> { return color; }";
             let (before, after) = common.split_once(identity).expect("path filter hook");
+            let output = "fn filter_path_output(color: vec4<f32>) -> vec4<f32> { return color; }";
+            let (between, after) = after.split_once(output).expect("path output hook");
             return format!(
-                "{before}\n{base}\n{after}\n{}\n{}\n{}\n{}",
+                "{before}\n{base}\n{between}\n{after}\n{}\n{}\n{}\n{}",
                 include_str!("src/gradient_sample.wgsl"),
                 include_str!("src/gradient_dither.wgsl"),
                 include_str!("src/artistic_blend.wgsl"),
@@ -85,6 +87,11 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
     // The other source shaders output straight color and only weight alpha.
     let (math, coverage) = if name == "composite_shader" {
         ("", "color * weight")
+    } else if name == "filtered_path_shader" {
+        (
+            include_str!("src/clip_math.wgsl"),
+            "filter_path_output(vec4<f32>(color.rgb, color.a * weight))",
+        )
     } else {
         (
             include_str!("src/clip_math.wgsl"),

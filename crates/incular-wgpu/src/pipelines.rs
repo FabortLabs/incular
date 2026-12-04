@@ -269,6 +269,7 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) path_pipeline: DeferredPipeline,
     pub(crate) filtered_path_pipeline: DeferredPipeline,
     pub(crate) erase_path_pipeline: DeferredPipeline,
+    pub(crate) covered_path_blend_pipelines: [DeferredPipeline; 3],
     pub(crate) convex_path_pipeline: DeferredPipeline,
     pub(crate) composite_pipeline: DeferredPipeline,
     pub(crate) straight_alpha_present_pipeline: DeferredPipeline,
@@ -331,6 +332,7 @@ impl SharedPipelineResources {
         ]
         .into_iter()
         .chain(self.fixed_blend_pipelines.iter())
+        .chain(self.covered_path_blend_pipelines.iter())
         .filter(|pipeline| pipeline.is_created())
         .count()
     }
@@ -349,6 +351,9 @@ impl From<ClipStencilDirection> for wgpu::StencilOperation {
         }
     }
 }
+
+pub(crate) const COVERED_PATH_BLEND_MODES: [BlendMode; 3] =
+    [BlendMode::DstOver, BlendMode::SrcAtop, BlendMode::Xor];
 
 /// Identifies exactly one production render pipeline class. This enum is the
 /// registry of deferred descriptors the renderer retains per target format.
@@ -369,6 +374,7 @@ pub(crate) enum PipelineClass {
     Path,
     FilteredPath,
     ErasePath,
+    CoveredPathBlend(BlendMode),
     /// Analytic device-pixel coverage of a small solid convex polygon.
     ConvexPath,
     /// Offscreen group composite (opacity, drop shadows).
@@ -690,6 +696,17 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             color_writes: wgpu::ColorWrites::ALL,
         },
     ];
+    contracts.extend(COVERED_PATH_BLEND_MODES.map(|mode| PipelineContract {
+        class: PipelineClass::CoveredPathBlend(mode),
+        label: "incular covered path blend pipeline",
+        shader_module_label: "incular filtered path shader",
+        shader: FILTERED_PATH_SHADER,
+        resources: ResourceSet::ColorMatrixUniforms,
+        streams: VertexStreams::PathInstances,
+        blend: ColorBlend::FixedPorterDuff(mode),
+        stencil: StencilRequirement::ContentEqualKeep,
+        color_writes: wgpu::ColorWrites::ALL,
+    }));
     contracts.extend(PORTER_DUFF_BLEND_MODES.map(|mode| PipelineContract {
         class: PipelineClass::FixedBlend(mode),
         label: "incular fixed-function blend pipeline",
@@ -1023,6 +1040,7 @@ pub(crate) fn create_contract_pipeline(
                 | PipelineClass::Path
                 | PipelineClass::FilteredPath
                 | PipelineClass::ErasePath
+                | PipelineClass::CoveredPathBlend(_)
                 | PipelineClass::ConvexPath
                 | PipelineClass::Composite
         );
@@ -1245,6 +1263,7 @@ pub(crate) async fn create_shared_pipeline_resources(
     let path_pipeline = take_pipeline(PipelineClass::Path);
     let filtered_path_pipeline = take_pipeline(PipelineClass::FilteredPath);
     let erase_path_pipeline = take_pipeline(PipelineClass::ErasePath);
+    let covered_path_blend_pipelines = COVERED_PATH_BLEND_MODES.map(|mode| take_pipeline(PipelineClass::CoveredPathBlend(mode)));
     let convex_path_pipeline = take_pipeline(PipelineClass::ConvexPath);
     let composite_pipeline = take_pipeline(PipelineClass::Composite);
     let straight_alpha_present_pipeline = take_pipeline(PipelineClass::StraightAlphaPresent);
@@ -1277,6 +1296,7 @@ pub(crate) async fn create_shared_pipeline_resources(
         path_pipeline,
         filtered_path_pipeline,
         erase_path_pipeline,
+        covered_path_blend_pipelines,
         convex_path_pipeline,
         composite_pipeline,
         straight_alpha_present_pipeline,

@@ -103,6 +103,9 @@ impl WgpuRenderer {
         let mask = match coverage_blend {
             incular_painting::PathCoverageBlend::DestinationIn => 1,
             incular_painting::PathCoverageBlend::Clear => 2,
+            incular_painting::PathCoverageBlend::DestinationOver
+            | incular_painting::PathCoverageBlend::SourceAtop
+            | incular_painting::PathCoverageBlend::Xor => 3,
             _ => 0,
         };
         let params = GpuColorMatrixParams {

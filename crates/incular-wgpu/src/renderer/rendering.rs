@@ -162,11 +162,17 @@ impl WgpuRenderer {
     }
 
     fn filtered_path_pipeline_for(&self, filter: &SourcePaintFilter) -> &DeferredPipeline {
-        if filter.coverage_blend != incular_painting::PathCoverageBlend::SourceOver {
-            &self.erase_path_pipeline
-        } else {
-            &self.filtered_path_pipeline
-        }
+        use incular_painting::PathCoverageBlend as Blend;
+        let mode = match filter.coverage_blend {
+            Blend::SourceOver => return &self.filtered_path_pipeline,
+            Blend::Clear | Blend::DestinationIn | Blend::DestinationOut => return &self.erase_path_pipeline,
+            Blend::DestinationOver => BlendMode::DstOver,
+            Blend::SourceAtop => BlendMode::SrcAtop,
+            Blend::Xor => BlendMode::Xor,
+        };
+        let index = crate::pipelines::COVERED_PATH_BLEND_MODES.iter()
+            .position(|candidate| *candidate == mode).expect("covered path blend pipeline");
+        &self.covered_path_blend_pipelines[index]
     }
 
     #[expect(

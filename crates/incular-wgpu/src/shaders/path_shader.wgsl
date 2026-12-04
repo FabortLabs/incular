@@ -88,6 +88,7 @@ fn stable_sample(i: Out) -> vec2<f32> {
     return i.local.xy;
 }
 fn filter_path_source(color: vec4<f32>) -> vec4<f32> { return color; }
+fn filter_path_output(color: vec4<f32>) -> vec4<f32> { return color; }
 fn draw_color(i: Out) -> vec4<f32> {
   let gradient = vec2<f32>(dpdx(i.coverage), dpdy(i.coverage));
   // Solid fills, the common case, never touch the gradient texture.
@@ -118,4 +119,4 @@ fn draw_color(i: Out) -> vec4<f32> {
   let coverage = select(a, 128. / 255., a == .5 && i.options.x == 0. && c.a == 1.);
   return vec4(c.rgb, c.a * coverage); }
 
-@fragment fn fs_main(input: Out) -> @location(0) vec4<f32> { return draw_color(input); }
+@fragment fn fs_main(input: Out) -> @location(0) vec4<f32> { return filter_path_output(draw_color(input)); }
