@@ -1272,25 +1272,35 @@ impl WidgetTree {
             .map_or(ambient, |physics| physics.apply_to(ambient))
     }
 
-    /// Applies a pointer drag in the editor's private viewport coordinates.
+    /// Captures the editor's inverse hit mapping for the whole contact.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn editable_scroll_pointer_mapping(&self, id: ElementId) -> Option<PointerLocalTransform> {
+        self.pointer_listener_mapping(self.render_id(id)?)
+    }
+
+    /// Applies two view-space points using the current editor hit mapping.
     #[doc(hidden)]
     pub fn editable_drag_scroll(&mut self, id: ElementId, axis: Axis, from: Offset, to: Offset) -> bool {
-        if self.editable_drag_scroll_axis(id) != Some(axis) {
+        let Some(mapping) = self.editable_scroll_pointer_mapping(id) else {
+            return false;
+        };
+        let (Some(from), Some(to)) = (mapping.map_point(from), mapping.map_point(to)) else {
+            return false;
+        };
+        self.editable_drag_scroll_by(id, axis, from - to)
+    }
+
+    /// Applies a drag delta already expressed in the editor's private viewport.
+    #[doc(hidden)]
+    pub fn editable_drag_scroll_by(&mut self, id: ElementId, axis: Axis, local: Offset) -> bool {
+        let delta = if axis.is_vertical() { local.y } else { local.x };
+        if !delta.is_finite() || self.editable_drag_scroll_axis(id) != Some(axis) {
             return false;
         }
         let Some(render) = self.render_id(id) else {
             return false;
         };
-        let world = self.render_world_transform(render);
-        let (Some(from), Some(to)) =
-            (world.inverse_transform_point(from), world.inverse_transform_point(to))
-        else {
-            return false;
-        };
-        let delta = if axis.is_vertical() { from.y - to.y } else { from.x - to.x };
-        if !delta.is_finite() {
-            return false;
-        }
         let Some(maximum) = self.editable_max_scroll_extent(id) else {
             return false;
         };

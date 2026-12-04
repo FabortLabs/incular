@@ -960,3 +960,98 @@ fn dragging_the_android_base_handle_reveals_the_base_and_not_the_stationary_exte
     assert_eq!(text.selection(), TextSelection::new(0, 600));
     assert_eq!(offset(&runtime), 0.);
 }
+
+#[test]
+fn a_projected_unfocused_horizontal_editor_scrolls_in_local_pixels() {
+    use incular_config::Alignment;
+    use incular_core::Matrix4;
+    use incular_text::TextStyle;
+    use incular_widgets::{Align, FocusNode, Transform};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    const FONT: &str = "Projected editable scroll Ahem";
+    incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+    for (coefficient, changed, transform_hits) in [
+        (0., None, true),
+        (0.01_f64, None, true),
+        (0.01, Some(0.02), true),
+        (0.01, None, false),
+    ] {
+        let focus = FocusNode::new();
+        let controller = TextEditingController::with_text("X".repeat(40));
+        let editor = Widget::from(
+            EditableText::new(controller.clone())
+                .focus_node(focus.clone())
+                .text_direction(TextDirection::Ltr)
+                .style(TextStyle::new().font_family(FONT).font_size(14.)),
+        )
+        .with_key("projected scroll editor");
+        let scene = |coefficient| {
+            let mut matrix = *Matrix4::IDENTITY.columns();
+            matrix[7] = coefficient;
+            let transform = Transform::from_matrix4(
+                Matrix4::from_columns(matrix),
+                SizedBox::new().width(100.).child(editor.clone()),
+            )
+            .unwrap()
+            .transform_hit_tests(transform_hits);
+            Widget::from(Align::new(Alignment::TOP_LEFT, transform))
+        };
+        let mut runtime = Runtime::new(scene(coefficient)).unwrap();
+        runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+        let now = Instant::now();
+        frame(&mut runtime, now);
+        let field = runtime
+            .tree()
+            .element_with_key(&"projected scroll editor".into())
+            .unwrap();
+        assert!(runtime.tree().editable_max_scroll_extent(field).unwrap() > 100.);
+        let point = |x| {
+            let local = Offset::new(x, 7.);
+            if transform_hits {
+                runtime
+                    .tree()
+                    .element_local_to_global(field, local, None)
+                    .unwrap()
+            } else {
+                local
+            }
+        };
+        let [down, first, second] = [85., 50., 30.].map(point);
+        let time = |ms| now + Duration::from_millis(ms);
+        let offset = |runtime: &Runtime| runtime.tree().text_field_scroll_offset(field).unwrap();
+        pointer(&mut runtime, PointerPhase::Down, down, time(10));
+        pointer(&mut runtime, PointerPhase::Move, first, time(40));
+        frame(&mut runtime, time(40));
+        let after_slop = offset(&runtime);
+        if let Some(changed) = changed {
+            runtime
+                .schedule_update(runtime.tree().root().unwrap(), scene(changed))
+                .unwrap();
+            frame(&mut runtime, time(55));
+            assert_eq!(
+                runtime
+                    .tree()
+                    .element_with_key(&"projected scroll editor".into()),
+                Some(field)
+            );
+            let now_projected = runtime
+                .tree()
+                .element_local_to_global(field, Offset::new(30., 7.), None)
+                .unwrap();
+            assert!((now_projected.x - second.x).abs() > 0.01);
+        }
+        pointer(&mut runtime, PointerPhase::Move, second, time(70));
+        frame(&mut runtime, time(70));
+        let delta = offset(&runtime) - after_slop;
+        assert!(
+            (delta.x - 20.).abs() < 0.001 && delta.y == 0.,
+            "{coefficient}: {delta:?}"
+        );
+        assert!(!focus.has_primary_focus());
+        assert!(controller.selection_if_set().is_none());
+        pointer(&mut runtime, PointerPhase::Up, second, time(100));
+    }
+}

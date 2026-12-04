@@ -17,7 +17,7 @@ use incular_text::{
     word_boundary_at,
 };
 use incular_widgets::internal::{
-    TextSelectionHandleEndpoint,
+    PointerLocalTransform, TextSelectionHandleEndpoint,
     gesture_constants::{LONG_PRESS_TIMEOUT, PRECISE_POINTER_HIT_SLOP, TOUCH_SLOP},
 };
 use incular_widgets::{
@@ -3508,7 +3508,9 @@ pub(crate) struct EditableScrollDrag {
     field: ElementId,
     axis: Axis,
     down: Offset,
-    last: Offset,
+    local_down: Offset,
+    local_last: Offset,
+    mapping: PointerLocalTransform,
     started: bool,
     remember_toolbar: bool,
     velocity: Option<VelocityTracker>,
@@ -3593,18 +3595,24 @@ impl Runtime {
         {
             fling.finish();
         }
+        let Some(mapping) = self.tree.editable_scroll_pointer_mapping(field) else {
+            return;
+        };
+        let Some(local_down) = mapping.map_point(position) else {
+            return;
+        };
         let velocity = (ios && axis.is_vertical()).then(|| {
             let mut tracker = VelocityTracker::new(VelocityTrackerKind::IosScrollViewFling);
-            if let Ok(local) = self.tree.element_global_to_local(field, position, None) {
-                let _ = tracker.try_add_position(self.input_now(), local);
-            }
+            let _ = tracker.try_add_position(self.input_now(), local_down);
             tracker
         });
         self.editable_scroll_drag = Some(EditableScrollDrag {
             field,
             axis,
             down: position,
-            last: position,
+            local_down,
+            local_last: local_down,
+            mapping,
             started: false,
             remember_toolbar: toolbar_was_visible,
             velocity,
@@ -3615,11 +3623,11 @@ impl Runtime {
         let Some(mut drag) = self.editable_scroll_drag.take() else {
             return false;
         };
-        if let Some(tracker) = drag.velocity.as_mut()
-            && let Ok(local) = self
-                .tree
-                .element_global_to_local(drag.field, position, None)
-        {
+        let Some(local) = drag.mapping.map_point(position) else {
+            self.editable_scroll_drag = Some(drag);
+            return false;
+        };
+        if let Some(tracker) = drag.velocity.as_mut() {
             let _ = tracker.try_add_position(self.input_now(), local);
         }
         if !drag.started {
@@ -3641,7 +3649,7 @@ impl Runtime {
             drag.started = true;
             if self.tree.editable_drag_start_behavior(drag.field) == Some(DragStartBehavior::Start)
             {
-                drag.last = position;
+                drag.local_last = local;
             }
             self.frame_requested = true;
             self.cancel_pending_mobile_text_touch();
@@ -3661,8 +3669,8 @@ impl Runtime {
         }
         self.frame_requested |= self
             .tree
-            .editable_drag_scroll(drag.field, drag.axis, drag.last, position);
-        drag.last = position;
+            .editable_drag_scroll_by(drag.field, drag.axis, drag.local_last - local);
+        drag.local_last = local;
         self.editable_scroll_drag = Some(drag);
         true
     }
@@ -3682,7 +3690,7 @@ impl Runtime {
             return false;
         };
         if released && let Some(tracker) = drag.velocity.as_ref() {
-            self.start_editable_scroll_fling(drag.field, tracker, drag.down, drag.last);
+            self.start_editable_scroll_fling(drag.field, tracker, drag.local_down, drag.local_last);
         }
         if let Some(restore) = self.editable_toolbar_restore.as_mut()
             && drag.field == restore.field
@@ -3697,25 +3705,21 @@ impl Runtime {
         &mut self,
         field: ElementId,
         tracker: &VelocityTracker,
-        down: Offset,
-        last: Offset,
+        local_down: Offset,
+        local_last: Offset,
     ) {
         let Some((metrics, physics, controller)) =
             self.tree.editable_vertical_fling_position(field)
         else {
             return;
         };
-        let (Ok(down), Ok(last), Ok(estimate)) = (
-            self.tree.element_global_to_local(field, down, None),
-            self.tree.element_global_to_local(field, last, None),
-            tracker.try_velocity_at(self.input_now()),
-        ) else {
+        let Ok(estimate) = tracker.try_velocity_at(self.input_now()) else {
             return;
         };
         let speed = -estimate.pixels_per_second.y;
         if !speed.is_finite()
             || speed.abs() <= physics.min_fling_velocity()
-            || (last.y - down.y).abs() <= physics.min_fling_distance()
+            || (local_last.y - local_down.y).abs() <= physics.min_fling_distance()
             || (speed < 0. && metrics.pixels <= metrics.min_scroll_extent)
             || (speed > 0. && metrics.pixels >= metrics.max_scroll_extent)
             || controller

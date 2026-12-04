@@ -1839,13 +1839,29 @@ struct MeasuredOverlayGraft {
     entry: RenderObjectId,
 }
 
+/// Inverse input mapping captured when a pointer establishes its route.
+#[doc(hidden)]
 #[derive(Clone)]
-enum PointerLocalTransform {
+pub enum PointerLocalTransform {
     Affine(CoreTransform),
     Projective(Rc<incular_core::Matrix4>),
 }
 
 impl PointerLocalTransform {
+    #[must_use]
+    pub fn map_point(&self, world: Offset) -> Option<Offset> {
+        let local = match self {
+            Self::Affine(transform) => transform.transform_point(world),
+            Self::Projective(inverse) => {
+                let point = inverse.transform_point(incular_core::Point64::new(
+                    f64::from(world.x), f64::from(world.y),
+                ));
+                Offset::new(point.x as f32, point.y as f32)
+            }
+        };
+        (local.x.is_finite() && local.y.is_finite()).then_some(local)
+    }
+
     fn configure_recognizer(self, recognizer: &mut incular_gestures::PointerGestureRecognizer) {
         match self {
             Self::Affine(transform) => recognizer.set_local_transform(transform),

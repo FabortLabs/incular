@@ -16,7 +16,7 @@ pub use crate::hero::{HeroFlights, RouteHeroes};
 pub use crate::navigation::ModalBarrierDismissScope;
 pub use crate::provider_image::ImagePlaybackLoader;
 pub use crate::recursion::FramePhase;
-pub use crate::tree::{DirectionalFocusResolution, RenderObjectId, SequentialFocusResolution};
+pub use crate::tree::{DirectionalFocusResolution, PointerLocalTransform, RenderObjectId, SequentialFocusResolution};
 
 /// Host callback for one window's counted initial-frame holds.
 #[doc(hidden)]

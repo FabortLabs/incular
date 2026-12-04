@@ -227,3 +227,21 @@ It hides only the toolbar, including when both touch selection handles
 are visible. The native control checks both handle geometries stay put
 until an explicit full hide. Existing tooltip Escape precedence and
 raw menu traversal passed their focused tests.
+
+## Touch scrolling under perspective
+
+The pinned Android-policy probes scroll an unfocused single-line
+editor by 20 logical pixels on the second touch move. Both the flat
+and projected hit paths agree. Setting `transformHitTests: false`
+instead uses the unprojected input coordinates. In a separate probe,
+changing perspective during the drag does not change the coordinates
+of the already-held contact. Neither probe focuses or selects text.
+
+The native baseline used an affine approximation for an editor in
+perspective and moved only 18.69159 px. The editor now captures the
+actual hit mapping on touch down and reuses it for each scroll delta
+and for local velocity and travel distance. All four pinned probes
+and 58 distinct focused native tests passed, including the existing
+editor scrolling, toolbar, pointer, and simulated iOS fling checks.
+These authored cases add no original registration credit or OS
+keyboard verification.
