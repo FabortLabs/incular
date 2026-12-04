@@ -547,14 +547,22 @@ impl WidgetTree {
         let render = self.render_id(paragraph)?;
         let node = self.renders.get(render.0)?;
         let layout = node.text_layout()?;
-        let Some(inverse) = self.render_world_transform(render).inverse() else {
+        // The directional command applies the inverse 4×4 to the view
+        // baseline at y=z=0. Unlike a pointer hit, it does not unproject
+        // onto the paragraph's local z=0 plane.
+        let Some(inverse) = self
+            .render_world_paint_matrix_with_wheel_projection(render, true)
+            .inverse()
+        else {
             return Some((
                 position.byte,
                 position.affinity,
                 movement_boundary(direction.forward()),
             ));
         };
-        let x = inverse.transform_point(Offset::new(dx, 0.)).x;
+        let x = inverse
+            .transform_point(incular_core::Point64::new(f64::from(dx), 0.))
+            .x as f32;
         if !x.is_finite() {
             return None;
         }

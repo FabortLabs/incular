@@ -63,3 +63,22 @@ tested independently.
 All 58 focused native fragment, selection, paragraph, and registry
 checks passed. The authored pixel and boundary controls do not add
 an upstream registration.
+
+## Directional selection through a 4×4 transform
+
+The pinned authored directional probe holds global `dx=45` fixed while
+moving the same edge on the first line, down one line, then back up. The
+ordinary paragraph ends at 3, 15, 3. With positive perspective it ends at
+6, 18, 6; negative perspective gives 2, 14, 2. A matrix that mixes x
+with depth also gives 6, 18, 6 despite leaving the local XY paint plane
+unchanged. The stationary start stays at offset zero in every control.
+
+The old native affine inverse moved only three characters under positive
+perspective. Directional selection now inverts the complete retained
+paint matrix at the command's view-space baseline. This is not pointer
+hit unprojection: a pointer must land on the rendered XY plane, whereas
+the directional command explicitly supplies a point at world depth zero.
+No original registration is added by this authored probe.
+
+Both unchanged directional originals, all four authored matrix controls,
+and 87 focused native checks passed.

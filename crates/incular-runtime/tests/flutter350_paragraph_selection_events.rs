@@ -20,6 +20,10 @@ struct Scene {
 
 impl Scene {
     fn new() -> Option<Self> {
+        Self::with_transform(None)
+    }
+
+    fn with_transform(matrix: Option<incular_core::Matrix4>) -> Option<Self> {
         let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
         const FONT: &str = "FlutterTest paragraph selection events";
         incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
@@ -28,6 +32,11 @@ impl Scene {
             .text_direction(TextDirection::Ltr)
             .style(TextStyle::new().font_family(FONT).font_size(14.));
         let label = Widget::from(text).with_key(Key::from("paragraph"));
+        let label = if let Some(matrix) = matrix {
+            incular_widgets::Transform::from_matrix4(matrix, label).unwrap().into()
+        } else {
+            label
+        };
         let mut runtime = Runtime::new(Widget::selection_area(
             controller.clone(),
             Align::new(Alignment::TOP_LEFT, label).into(),
@@ -365,4 +374,64 @@ fn word_pointer_updates_keep_the_origin_word_when_moving_either_edge() {
         controller.selection().range,
         Some(SelectedContentRange::new(7, 11))
     );
+}
+
+
+#[test]
+fn directional_baseline_uses_the_full_paint_transform_inverse() {
+    use SelectionExtendDirection::{Forward, NextLine, PreviousLine};
+    use incular_core::Matrix4;
+
+    for (name, matrix, steps) in [
+        ("flat", Matrix4::IDENTITY, [3, 15, 3]),
+        (
+            "perspective",
+            {
+                let mut columns = *Matrix4::IDENTITY.columns();
+                columns[3] = 0.01;
+                Matrix4::from_columns(columns)
+            },
+            [6, 18, 6],
+        ),
+        (
+            "opposite perspective",
+            {
+                let mut columns = *Matrix4::IDENTITY.columns();
+                columns[3] = -0.01;
+                Matrix4::from_columns(columns)
+            },
+            [2, 14, 2],
+        ),
+        (
+            "depth mixing",
+            {
+                let mut columns = *Matrix4::IDENTITY.columns();
+                columns[8] = 1.;
+                columns[2] = 0.5;
+                Matrix4::from_columns(columns)
+            },
+            [6, 18, 6],
+        ),
+    ] {
+        let Some(mut scene) = Scene::with_transform(Some(matrix)) else {
+            return;
+        };
+        scene.select(0, 3);
+        for (direction, end) in [Forward, NextLine, PreviousLine].into_iter().zip(steps) {
+            assert_eq!(
+                scene.send(SelectionEvent::DirectionallyExtend {
+                    dx: 45.,
+                    is_end: true,
+                    direction
+                }),
+                SelectionResult::End,
+                "{name} {direction:?}"
+            );
+            assert_eq!(
+                scene.controller.selection().range,
+                Some(SelectedContentRange::new(0, end)),
+                "{name} {direction:?}"
+            );
+        }
+    }
 }
