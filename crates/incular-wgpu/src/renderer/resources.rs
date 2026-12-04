@@ -121,6 +121,7 @@ impl WgpuRenderer {
             | incular_painting::PathCoverageBlend::Xor => 3,
             incular_painting::PathCoverageBlend::Source => 5,
             incular_painting::PathCoverageBlend::SourceIn => 6,
+            incular_painting::PathCoverageBlend::DestinationAtop => 8,
             _ => 0,
         };
         let params = GpuColorMatrixParams {
@@ -152,58 +153,16 @@ impl WgpuRenderer {
         };
         let surface = [self.target_width as f32, self.target_height as f32];
         let instance = path_instance(brush, kind, placement, surface);
-        if coverage_blend == incular_painting::PathCoverageBlend::Source {
-            // Src interpolates between the existing destination and the
-            // premultiplied source using coverage, not source alpha.
-            // Encode D' = D(1 - coverage), then add S * coverage. Both
-            // draws share one cached mesh, placement, and clip.
-            let mask = GpuColorMatrixParams {
-                matrix: ColorFilter::identity().to_matrix(),
-                stage: [0, 0, 0, 4],
-                color: [0.; 4],
-            };
-            let Some(binding) = make_binding(mask) else {
-                return;
-            };
-            batches.push(DrawBatch::Path {
-                clip,
-                key,
-                gradient,
-                filter: Some(std::sync::Arc::new(SourcePaintFilter {
-                    params: mask,
-                    binding,
-                    coverage_blend: incular_painting::PathCoverageBlend::Clear,
-                    alpha_only: false,
-                })),
-                instance,
-            });
-        }
-        let alpha_pass = if coverage_blend == incular_painting::PathCoverageBlend::SourceIn {
-            // Write RGB while the original destination alpha is still
-            // available. Then retain its covered alpha contribution
-            // separately, without touching the RGB written by the first pass.
-            let mut alpha = params;
-            alpha.stage[3] = 7;
-            let Some(binding) = make_binding(alpha) else {
-                return;
-            };
+        use incular_painting::PathCoverageBlend as Blend;
+        let extra_filter = |params, coverage_blend, alpha_only| {
             Some(std::sync::Arc::new(SourcePaintFilter {
-                params: alpha,
-                binding,
+                binding: make_binding(params)?,
+                params,
                 coverage_blend,
-                alpha_only: true,
+                alpha_only,
             }))
-        } else {
-            None
         };
-        batches.push(DrawBatch::Path {
-            clip,
-            key,
-            gradient,
-            filter: Some(source_filter),
-            instance,
-        });
-        if let Some(filter) = alpha_pass {
+        let mut append = |filter| {
             batches.push(DrawBatch::Path {
                 clip,
                 key,
@@ -211,6 +170,49 @@ impl WgpuRenderer {
                 filter: Some(filter),
                 instance,
             });
+        };
+        let mask = GpuColorMatrixParams {
+            matrix: ColorFilter::identity().to_matrix(),
+            stage: [0, 0, 0, 4],
+            color: [0.; 4],
+        };
+        match coverage_blend {
+            Blend::Source => {
+                // D' = D(1 - coverage), then add S * coverage. Both
+                // draws share one cached mesh, placement, and clip.
+                let Some(erase) = extra_filter(mask, Blend::Clear, false) else {
+                    return;
+                };
+                append(erase);
+                append(source_filter);
+            }
+            Blend::SourceIn => {
+                // RGB must read the original destination alpha; update
+                // alpha separately without touching the RGB already written.
+                let mut alpha = params;
+                alpha.stage[3] = 7;
+                let Some(retain) = extra_filter(alpha, Blend::SourceIn, true) else {
+                    return;
+                };
+                append(source_filter);
+                append(retain);
+            }
+            Blend::DestinationAtop => {
+                // Keep the original destination alpha available to RGB,
+                // then interpolate alpha between destination and source.
+                let mut alpha = params;
+                alpha.stage[3] = 5;
+                let (Some(erase), Some(add)) = (
+                    extra_filter(mask, Blend::Clear, true),
+                    extra_filter(alpha, Blend::Source, true),
+                ) else {
+                    return;
+                };
+                append(source_filter);
+                append(erase);
+                append(add);
+            }
+            _ => append(source_filter),
         }
     }
 

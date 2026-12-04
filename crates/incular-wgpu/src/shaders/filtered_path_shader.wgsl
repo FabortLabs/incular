@@ -21,6 +21,11 @@ fn filter_path_output(color: vec4<f32>, coverage: f32) -> vec4<f32> {
         // while RGB is already premultiplied by source alpha and coverage.
         return vec4<f32>(color.rgb * alpha, coverage);
     }
+    if (path_filter_params.stage.w == 8u) {
+        // DstAtop RGB-only pass: fixed DstAtop uses SrcAlpha to retain
+        // the destination. Outside coverage, retain it regardless of As.
+        return vec4<f32>(color.rgb * alpha, 1. - coverage + alpha);
+    }
     // Fixed-function DstOver, Src, SrcAtop and Xor use weighted
     // premultiplied source. Coverage already includes the soft clip.
     if (path_filter_params.stage.w == 3u || path_filter_params.stage.w == 5u) {

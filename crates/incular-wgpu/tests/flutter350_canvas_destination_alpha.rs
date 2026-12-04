@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 fn read(
     renderer: &mut WgpuRenderer,
+    mode: BlendMode,
     source: Color,
     filter: Option<ColorFilter>,
     soft_clip: bool,
@@ -17,7 +18,7 @@ fn read(
     let paint = Paint::new()
         .brush(source)
         .color_filter(filter)
-        .blend_mode(BlendMode::SrcIn);
+        .blend_mode(mode);
     if soft_clip {
         canvas.save_clip_rrect(RRect::uniform(
             Rect::from_origin_size(Offset::new(8.5, 8.), Size::new(16., 16.)),
@@ -54,10 +55,19 @@ fn premultiplied(frame: &CapturedFrame, x: u32, y: u32) -> [u8; 4] {
 
 #[test]
 fn canvas_src_in_reads_original_destination_alpha_at_covered_pixels() {
+    check(BlendMode::SrcIn, [45, 6, 24, 48], [35, 27, 48, 88]);
+}
+
+#[test]
+fn canvas_dst_atop_keeps_the_weighted_destination_color_and_replaces_alpha() {
+    check(BlendMode::DstAtop, [54, 24, 51, 96], [39, 36, 62, 112]);
+}
+
+fn check(mode: BlendMode, source_interior: [u8; 4], source_edge: [u8; 4]) {
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
         Ok(renderer) => renderer,
         Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
-            eprintln!("No WGPU renderer for Canvas SrcIn readback: {error}");
+            eprintln!("No WGPU renderer for Canvas {mode:?} readback: {error}");
             return;
         }
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
@@ -69,8 +79,8 @@ fn canvas_src_in_reads_original_destination_alpha_at_covered_pixels() {
         (
             Color::rgba(240, 32, 128, 96),
             None,
-            [45, 6, 24, 48],
-            [35, 27, 48, 88],
+            source_interior,
+            source_edge,
         ),
         (
             Color::rgba(255, 0, 0, 255),
@@ -79,8 +89,8 @@ fn canvas_src_in_reads_original_destination_alpha_at_covered_pixels() {
             [12, 24, 36, 64],
         ),
     ] {
-        let triangle = read(&mut renderer, source, filter, false);
-        let clipped = read(&mut renderer, source, filter, true);
+        let triangle = read(&mut renderer, mode, source, filter, false);
+        let clipped = read(&mut renderer, mode, source, filter, true);
         assert_eq!(premultiplied(&triangle, 22, 22), [24, 48, 72, 128]);
         assert_eq!(premultiplied(&clipped, 7, 11), [24, 48, 72, 128]);
         for (actual, want) in [
@@ -93,7 +103,7 @@ fn canvas_src_in_reads_original_destination_alpha_at_covered_pixels() {
                     .into_iter()
                     .zip(want)
                     .all(|(a, b)| a.abs_diff(b) <= 1),
-                "{source:?}: {actual:?} vs {want:?}"
+                "{mode:?} {source:?}: {actual:?} vs {want:?}"
             );
         }
     }

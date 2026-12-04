@@ -270,7 +270,9 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) filtered_path_pipeline: DeferredPipeline,
     pub(crate) erase_path_pipeline: DeferredPipeline,
     pub(crate) src_in_rgb_path_pipeline: DeferredPipeline,
-    pub(crate) src_in_alpha_path_pipeline: DeferredPipeline,
+    pub(crate) erase_alpha_path_pipeline: DeferredPipeline,
+    pub(crate) dst_atop_rgb_path_pipeline: DeferredPipeline,
+    pub(crate) add_alpha_path_pipeline: DeferredPipeline,
     pub(crate) covered_path_blend_pipelines: [DeferredPipeline; 4],
     pub(crate) convex_path_pipeline: DeferredPipeline,
     pub(crate) composite_pipeline: DeferredPipeline,
@@ -321,7 +323,9 @@ impl SharedPipelineResources {
             &self.filtered_path_pipeline,
             &self.erase_path_pipeline,
             &self.src_in_rgb_path_pipeline,
-            &self.src_in_alpha_path_pipeline,
+            &self.erase_alpha_path_pipeline,
+            &self.dst_atop_rgb_path_pipeline,
+            &self.add_alpha_path_pipeline,
             &self.convex_path_pipeline,
             &self.composite_pipeline,
             &self.straight_alpha_present_pipeline,
@@ -380,7 +384,9 @@ pub(crate) enum PipelineClass {
     FilteredPath,
     ErasePath,
     SrcInRgbPath,
-    SrcInAlphaPath,
+    EraseAlphaPath,
+    DstAtopRgbPath,
+    AddAlphaPath,
     CoveredPathBlend(BlendMode),
     /// Analytic device-pixel coverage of a small solid convex polygon.
     ConvexPath,
@@ -639,13 +645,35 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             color_writes: wgpu::ColorWrites::RED | wgpu::ColorWrites::GREEN | wgpu::ColorWrites::BLUE,
         },
         PipelineContract {
-            class: PipelineClass::SrcInAlphaPath,
-            label: "incular source-in alpha path pipeline",
+            class: PipelineClass::EraseAlphaPath,
+            label: "incular erase alpha-only path pipeline",
             shader_module_label: "incular filtered path shader",
             shader: FILTERED_PATH_SHADER,
             resources: ResourceSet::ColorMatrixUniforms,
             streams: VertexStreams::PathInstances,
             blend: ColorBlend::FixedPorterDuff(BlendMode::DstOut),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALPHA,
+        },
+        PipelineContract {
+            class: PipelineClass::DstAtopRgbPath,
+            label: "incular destination-atop RGB path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::FixedPorterDuff(BlendMode::DstAtop),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::RED | wgpu::ColorWrites::GREEN | wgpu::ColorWrites::BLUE,
+        },
+        PipelineContract {
+            class: PipelineClass::AddAlphaPath,
+            label: "incular add alpha-only path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::FixedPorterDuff(BlendMode::Plus),
             stencil: StencilRequirement::ContentEqualKeep,
             color_writes: wgpu::ColorWrites::ALPHA,
         },
@@ -1072,7 +1100,9 @@ pub(crate) fn create_contract_pipeline(
                 | PipelineClass::FilteredPath
                 | PipelineClass::ErasePath
                 | PipelineClass::SrcInRgbPath
-                | PipelineClass::SrcInAlphaPath
+                | PipelineClass::EraseAlphaPath
+                | PipelineClass::DstAtopRgbPath
+                | PipelineClass::AddAlphaPath
                 | PipelineClass::CoveredPathBlend(_)
                 | PipelineClass::ConvexPath
                 | PipelineClass::Composite
@@ -1297,7 +1327,9 @@ pub(crate) async fn create_shared_pipeline_resources(
     let filtered_path_pipeline = take_pipeline(PipelineClass::FilteredPath);
     let erase_path_pipeline = take_pipeline(PipelineClass::ErasePath);
     let src_in_rgb_path_pipeline = take_pipeline(PipelineClass::SrcInRgbPath);
-    let src_in_alpha_path_pipeline = take_pipeline(PipelineClass::SrcInAlphaPath);
+    let erase_alpha_path_pipeline = take_pipeline(PipelineClass::EraseAlphaPath);
+    let dst_atop_rgb_path_pipeline = take_pipeline(PipelineClass::DstAtopRgbPath);
+    let add_alpha_path_pipeline = take_pipeline(PipelineClass::AddAlphaPath);
     let covered_path_blend_pipelines = COVERED_PATH_BLEND_MODES.map(|mode| take_pipeline(PipelineClass::CoveredPathBlend(mode)));
     let convex_path_pipeline = take_pipeline(PipelineClass::ConvexPath);
     let composite_pipeline = take_pipeline(PipelineClass::Composite);
@@ -1332,7 +1364,9 @@ pub(crate) async fn create_shared_pipeline_resources(
         filtered_path_pipeline,
         erase_path_pipeline,
         src_in_rgb_path_pipeline,
-        src_in_alpha_path_pipeline,
+        erase_alpha_path_pipeline,
+        dst_atop_rgb_path_pipeline,
+        add_alpha_path_pipeline,
         covered_path_blend_pipelines,
         convex_path_pipeline,
         composite_pipeline,
