@@ -3,9 +3,32 @@ use super::*;
 #[cfg(not(incular_d3d11))]
 use crate::affine_oval::AffineOvalClip;
 #[cfg(not(incular_d3d11))]
-use crate::convex_clip::ConvexClip;
+use crate::convex_clip::{ConvexClip, LinearClip};
 #[cfg(not(incular_d3d11))]
 use incular_painting::EllipticalRRectClip;
+
+#[cfg(not(incular_d3d11))]
+#[expect(clippy::large_enum_variant, reason = "short retained clip nodes stay on the stack")]
+enum AnalyticPathClip {
+    Convex(ConvexClip),
+    Linear(LinearClip),
+}
+
+#[cfg(not(incular_d3d11))]
+impl AnalyticPathClip {
+    fn new(path: &Path, transform: Transform, scale: f32) -> Option<Self> {
+        ConvexClip::new(path, transform, scale)
+            .map(Self::Convex)
+            .or_else(|| LinearClip::new(path, transform, scale).map(Self::Linear))
+    }
+
+    fn bounds(&self) -> Rect {
+        match self {
+            Self::Convex(clip) => clip.bounds,
+            Self::Linear(clip) => clip.bounds,
+        }
+    }
+}
 
 enum AnalyticClip {
     Rounded([f32; 4]),
@@ -198,6 +221,41 @@ impl WgpuRenderer {
             rect: bounds,
             soft: self.soft_clips.len() as u32,
         })
+    }
+
+    #[cfg(not(incular_d3d11))]
+    fn push_analytic_path_clip(
+        &mut self,
+        parent: ClipState,
+        shape: AnalyticPathClip,
+        scale: f32,
+    ) -> ClipState {
+        let shape = match shape {
+            AnalyticPathClip::Convex(convex) => return self.push_convex_clip(parent, convex, scale),
+            AnalyticPathClip::Linear(linear) => linear,
+        };
+        let bounds = crate::compositor::uniform_outset(shape.bounds, 1. / scale);
+        if intersect_clip_with_rect(parent, ClipRect::hard(bounds)) == ClipState::Empty {
+            return ClipState::Empty;
+        }
+        let first = self.soft_clips.len() as u32 + 1;
+        self.soft_clips.extend(shape.edges().map(|edge| GpuSoftClip {
+            rect: edge,
+            radii: [0.; 4],
+            link: [0; 4],
+        }));
+        self.soft_clips.push(GpuSoftClip {
+            rect: [0.; 4],
+            radii: [0.; 4],
+            link: [parent.soft_index(), 7, first, shape.len() as u32],
+        });
+        intersect_clip_with_rect(
+            parent,
+            ClipRect {
+                rect: bounds,
+                soft: self.soft_clips.len() as u32,
+            },
+        )
     }
 
     /// Two entries in the shared analytic clip buffer: one for four radii
@@ -1508,7 +1566,7 @@ impl WgpuRenderer {
                     #[cfg(not(incular_d3d11))]
                     if *coverage == incular_painting::ClipCoverage::AntiAliasWithSaveLayer
                         && let Some(isolation) = isolation
-                        && let Some(convex) = ConvexClip::new(path, transform, scale)
+                        && let Some(shape) = AnalyticPathClip::new(path, transform, scale)
                     {
                         let end = crate::compositor::find_clip_end(commands, command_index)?;
                         let visible = Rect::from_origin_size(
@@ -1516,11 +1574,11 @@ impl WgpuRenderer {
                             Size::new(self.target_width as f32 / scale, self.target_height as f32 / scale),
                         );
                         let world_bounds = Rect::from_origin_size(
-                            self.target_origin + convex.bounds.origin,
-                            convex.bounds.size,
+                            self.target_origin + shape.bounds().origin,
+                            shape.bounds().size,
                         );
                         if let Some(bounds) = world_bounds.intersection(visible) {
-                            let final_clip = self.push_convex_clip(parent, convex, scale);
+                            let final_clip = self.push_analytic_path_clip(parent, shape, scale);
                             // Rasterize the source without the path. The
                             // final compositor samples it exactly once with
                             // the path and its ancestors as the parent clip.
@@ -1550,8 +1608,8 @@ impl WgpuRenderer {
                         ))
                         && let Some(state) = path.elliptical_rrect_clip()
                             .and_then(|shape| self.push_elliptical_rrect_clip(parent, shape, transform, scale))
-                            .or_else(|| ConvexClip::new(path, transform, scale)
-                                .map(|convex| self.push_convex_clip(parent, convex, scale)))
+                            .or_else(|| AnalyticPathClip::new(path, transform, scale)
+                                .map(|shape| self.push_analytic_path_clip(parent, shape, scale)))
                     {
                         clips.push(state);
                         clip_masks.push(None);

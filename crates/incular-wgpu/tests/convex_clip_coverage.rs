@@ -23,10 +23,20 @@ fn capture(
     coverage: ClipCoverage,
     colors: &[Color],
 ) -> CapturedFrame {
+    capture_with_rule(renderer, path, FillRule::NonZero, coverage, colors)
+}
+
+fn capture_with_rule(
+    renderer: &mut WgpuRenderer,
+    path: Arc<Path>,
+    rule: FillRule,
+    coverage: ClipCoverage,
+    colors: &[Color],
+) -> CapturedFrame {
     let mut tree = LayerTree::new();
     let area = Rect::from_origin_size(Offset::ZERO, Size::new(18., 18.));
     let root = tree.create_transform(Transform::IDENTITY);
-    let clip = tree.create_clip_path_with_coverage(path, FillRule::NonZero, coverage);
+    let clip = tree.create_clip_path_with_coverage(path, rule, coverage);
     let mut list = DisplayList::new();
     for &color in colors {
         list.push(PaintCommand::Rect { rect: area, color });
@@ -83,26 +93,6 @@ fn a_diagonal_convex_path_covers_exactly_half_a_pixel_in_either_winding() {
         assert!(matches!(alpha(&hard, 7, 8), 0 | 255));
     }
 
-    let concave = polygon(&[(0., 0.), (16., 0.), (4., 4.), (0., 16.)]);
-    let aa = capture(
-        &mut renderer,
-        concave.clone(),
-        ClipCoverage::AntiAlias,
-        &[Color::WHITE],
-    );
-    let stencil = capture(
-        &mut renderer,
-        concave,
-        ClipCoverage::HardEdge,
-        &[Color::WHITE],
-    );
-    assert_eq!(
-        aa.rgba8, stencil.rgba8,
-        "concave contours retain the stencil"
-    );
-    assert_eq!(alpha(&aa, 2, 2), 255);
-    assert_eq!(alpha(&aa, 8, 8), 0);
-
     let twice = polygon(&[
         (0., 0.),
         (16., 0.),
@@ -127,6 +117,59 @@ fn a_diagonal_convex_path_covers_exactly_half_a_pixel_in_either_winding() {
         aa.rgba8, stencil.rgba8,
         "a repeated circuit is not an analytic contour"
     );
+}
+
+#[test]
+fn a_simple_concave_polygon_keeps_fractional_coverage_and_its_notch() {
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    let mut points = [(2., 2.), (14., 2.), (14., 14.), (8., 8.), (2., 14.)];
+    let colors = [Color::rgba(255, 0, 0, 255), Color::WHITE];
+    for _ in 0..2 {
+        let path = polygon(&points);
+        for coverage in [
+            ClipCoverage::HardEdge,
+            ClipCoverage::AntiAlias,
+            ClipCoverage::AntiAliasWithSaveLayer,
+        ] {
+            let image = capture(&mut renderer, path.clone(), coverage, &colors);
+            assert_eq!(at(&image, 7, 7), [255; 4]);
+            assert_eq!(at(&image, 8, 12), [0; 4]);
+            assert_eq!(at(&image, 1, 2), [0; 4]);
+            let edge = at(&image, 5, 10);
+            match coverage {
+                ClipCoverage::HardEdge => {
+                    assert!(matches!(edge, [0, 0, 0, 0] | [255, 255, 255, 255]))
+                }
+                ClipCoverage::AntiAlias => assert_eq!(edge, [255, 170, 170, 192]),
+                ClipCoverage::AntiAliasWithSaveLayer => assert_eq!(edge, [255, 255, 255, 128]),
+            }
+        }
+        points.reverse();
+    }
+}
+
+#[test]
+fn a_crossing_contour_retains_the_winding_stencil() {
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    let path = polygon(&[(2., 2.), (14., 14.), (2., 14.), (14., 2.)]);
+    let hard = capture(
+        &mut renderer,
+        path.clone(),
+        ClipCoverage::HardEdge,
+        &[Color::WHITE],
+    );
+    let aa = capture(
+        &mut renderer,
+        path,
+        ClipCoverage::AntiAlias,
+        &[Color::WHITE],
+    );
+    assert_eq!(aa.rgba8, hard.rgba8);
+    assert!(hard.rgba8.chunks_exact(4).any(|pixel| pixel[3] == 255));
 }
 
 #[test]
@@ -209,4 +252,78 @@ fn an_open_path_hit_test_matches_its_fill_without_closing_its_stroke() {
     assert_eq!(alpha(&open_stroke, 8, 8), 0);
     assert_eq!(alpha(&closed_stroke, 8, 8), 255);
     assert_eq!(alpha(&open_stroke, 10, 2), 255);
+}
+
+#[test]
+fn a_rotated_concave_clip_matches_square_area_under_both_fill_rules() {
+    fn clipped_area(points: &[(f64, f64)], x: u32, y: u32) -> f64 {
+        let mut polygon = points.to_vec();
+        for (axis, edge, sign) in [
+            (0, f64::from(x), 1.),
+            (0, f64::from(x + 1), -1.),
+            (1, f64::from(y), 1.),
+            (1, f64::from(y + 1), -1.),
+        ] {
+            let Some(mut prev) = polygon.last().copied() else {
+                return 0.;
+            };
+            let dist = |p: (f64, f64)| ((if axis == 0 { p.0 } else { p.1 }) - edge) * sign;
+            for next in std::mem::take(&mut polygon) {
+                let (a, b) = (dist(prev), dist(next));
+                if (a < 0.) != (b < 0.) {
+                    let t = a / (a - b);
+                    polygon.push((
+                        prev.0 + t * (next.0 - prev.0),
+                        prev.1 + t * (next.1 - prev.1),
+                    ));
+                }
+                if b >= 0. {
+                    polygon.push(next);
+                }
+                prev = next;
+            }
+        }
+        polygon
+            .iter()
+            .copied()
+            .zip(polygon.iter().copied().cycle().skip(1))
+            .map(|(a, b)| a.0 * b.1 - a.1 * b.0)
+            .sum::<f64>()
+            .abs()
+            * 0.5
+    }
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    let (sin, cos) = 0.37_f64.sin_cos();
+    let place = |x: f64, y: f64| {
+        // Round once to the same coordinates as the public path builder.
+        (
+            (8.125 + x * cos - y * sin) as f32,
+            (8.375 + x * sin + y * cos) as f32,
+        )
+    };
+    let points = [(-6., -6.), (6., -6.), (6., 6.), (0., 0.), (-6., 6.)].map(|(x, y)| place(x, y));
+    let world = points.map(|(x, y)| (f64::from(x), f64::from(y)));
+    let outer = [world[0], world[1], world[2], world[4]];
+    let notch = [world[2], world[3], world[4]];
+    for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+        let image = capture_with_rule(
+            &mut renderer,
+            polygon(&points),
+            rule,
+            ClipCoverage::AntiAlias,
+            &[Color::WHITE],
+        );
+        let mut partial = 0;
+        for y in 0..18 {
+            for x in 0..18 {
+                let area = clipped_area(&outer, x, y) - clipped_area(&notch, x, y);
+                let expected = (area * 255.).round() as u8;
+                assert_eq!(alpha(&image, x, y), expected, "{rule:?} at ({x}, {y})");
+                partial += usize::from((1..255).contains(&expected));
+            }
+        }
+        assert!(partial > 20);
+    }
 }

@@ -1,5 +1,5 @@
-//! Bounded analytic coverage geometry for a single convex contour.
-//! Small curves flatten to subpixel line segments; complex paths keep stencil.
+//! Bounded geometry for analytic clipping of one simple contour.
+//! Small convex curves flatten to subpixel lines; complex paths keep stencil.
 
 use crate::render_plan::{ConvexScan, prepare_convex_scan};
 use incular_core::{Rect, Transform};
@@ -233,4 +233,106 @@ fn near_chord(a: Point, b: Point, control: Point) -> bool {
         ((control - a).dot(line) / squared).clamp(0., 1.)
     };
     (control - (a + line * t)).hypot2() <= FLATNESS_PX * FLATNESS_PX
+}
+
+/// One small simple contour of straight edges, in positive device winding.
+/// Curves, multiple contours, repeated vertices, and crossing edges keep
+/// the general stencil path. A simple contour has the same interior under
+/// either supported fill rule.
+pub(crate) struct LinearClip {
+    pub(crate) bounds: Rect,
+    vertices: [Point; 8],
+    len: usize,
+}
+
+impl LinearClip {
+    pub(crate) fn new(path: &Path, transform: Transform, scale: f32) -> Option<Self> {
+        if !scale.is_finite() || scale <= 0. || !transform.has_drawable_area() {
+            return None;
+        }
+        let elements = path.bez_path().elements();
+        if !(3..=9).contains(&elements.len()) {
+            return None;
+        }
+        let mut vertices = [Point::ZERO; 8];
+        let mut len = 0;
+        let affine = transform.to_kurbo();
+        for (index, el) in elements.iter().enumerate() {
+            let p = match *el {
+                PathEl::MoveTo(p) if index == 0 => p,
+                PathEl::LineTo(p) if index > 0 => p,
+                PathEl::ClosePath if index + 1 == elements.len() => break,
+                _ => return None,
+            };
+            let p = ((affine * p).to_vec2() * f64::from(scale)).to_point();
+            if !p.is_finite()
+                || p.x.abs().max(p.y.abs()) > 65_536.
+                || vertices[..len].iter().any(|q| (p - *q).hypot2() < 1e-12)
+            {
+                return None;
+            }
+            *vertices.get_mut(len)? = p;
+            len += 1;
+        }
+        if len < 3 {
+            return None;
+        }
+        let contour = &mut vertices[..len];
+        // Reject any self-intersection, including a nonadjacent vertex
+        // touching an edge. At adjacent edges, reject backtracking as well
+        // as degenerate turns, which keeps the fragment winding unambiguous.
+        let side = |a: Point, b: Point, c: Point| (b - a).cross(c - a);
+        for i in 0..len {
+            let a = contour[i];
+            let b = contour[(i + 1) % len];
+            if side(a, b, contour[(i + 2) % len]).abs() <= 1e-8 {
+                return None;
+            }
+            for j in (i + 2)..len {
+                if i == 0 && j + 1 == len {
+                    continue;
+                }
+                let c = contour[j];
+                let d = contour[(j + 1) % len];
+                let overlap =
+                    |a: f64, b: f64, c: f64, d: f64| a.min(b) <= c.max(d) && c.min(d) <= a.max(b);
+                if overlap(a.x, b.x, c.x, d.x)
+                    && overlap(a.y, b.y, c.y, d.y)
+                    && side(a, b, c) * side(a, b, d) <= 0.
+                    && side(c, d, a) * side(c, d, b) <= 0.
+                {
+                    return None;
+                }
+            }
+        }
+        // Reject silhouettes whose signed area collapses after placement.
+        let origin = contour[0];
+        let area: f64 = contour[1..]
+            .windows(2)
+            .map(|pair| side(origin, pair[0], pair[1]))
+            .sum();
+        if area.abs() <= 1e-8 {
+            return None;
+        }
+        if area < 0. {
+            contour.reverse();
+        }
+        Some(Self {
+            bounds: transform.try_transform_rect_bbox(path.tight_bounds()?)?,
+            vertices,
+            len,
+        })
+    }
+
+    pub(crate) fn edges(&self) -> impl Iterator<Item = [f32; 4]> + '_ {
+        (0..self.len).map(|i| {
+            let a = self.vertices[i];
+            let b = self.vertices[(i + 1) % self.len];
+            [a.x as f32, a.y as f32, b.x as f32, b.y as f32]
+        })
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
 }

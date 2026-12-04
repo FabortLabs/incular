@@ -131,6 +131,31 @@ fn convex_scan_clip_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
   return convex_pixel_coverage(point, vertices, mask.link.w, slopes, mask.radii.x);
 }
 
+// For a simple polygon, right edges add and left edges subtract
+// their area to the left of the crossing. This integrates concave
+// corners without painting rectilinear holes or multiplying corners
+// that lie on different portions of the same contour.
+fn linear_clip_weight(point: vec2<f32>, first: u32, count: u32) -> f32 {
+  let origin = point - vec2(0.5);
+  var area = 0.;
+  for (var i = 0u; i < count; i += 1u) {
+    let edge = soft_clips[first + i].rect;
+    let a = edge.xy - origin;
+    let b = edge.zw - origin;
+    let ys = vec2(max(min(a.y, b.y), 0.), min(max(a.y, b.y), 1.));
+    if (ys.x >= ys.y || max(a.x, b.x) <= 0.) { continue; }
+    let height = sign(b.y - a.y) * (ys.y - ys.x);
+    if (min(a.x, b.x) >= 1.) {
+      area += height;
+    } else {
+      let t = (ys - a.y) / (b.y - a.y);
+      let xs = vec2(a.x) + t * (b.x - a.x);
+      area += height * average_unit_clamp(xs);
+    }
+  }
+  return round(clamp(area, 0., 1.) * 255.) / 255.;
+}
+
 fn clip_weight(point: vec2<f32>) -> f32 {
   var index = soft_clip_index.x;
   var weight = 1.0;
@@ -142,6 +167,8 @@ fn clip_weight(point: vec2<f32>) -> f32 {
       weight *= elliptical_rrect_clip_weight(point, mask);
     } else if (mask.link.y == 6u) {
       weight *= convex_scan_clip_weight(point, mask);
+    } else if (mask.link.y == 7u) {
+      weight *= linear_clip_weight(point, mask.link.z, mask.link.w);
     } else {
       weight *= analytic_coverage(point, mask.rect, mask.radii, mask.link.y);
     }

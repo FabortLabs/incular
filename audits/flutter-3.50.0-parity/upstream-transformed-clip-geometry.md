@@ -584,3 +584,30 @@ different rotations and fractional translations. The frames match
 and pixels to the right of the outer scissor stay transparent. This
 tests the backing construction independently of remaining Flutter
 versus WGPU edge differences at those device scales.
+
+## A small simple concave path retains antialiased coverage
+
+Previously the concavity alone sent both ordinary AA and saved-layer
+clips through a hard stencil. A verified simple contour of at most
+eight straight edges now uses the shared soft-clip buffer. The
+fragment integrates the signed area between the pixel boundary and
+each crossing; subtracting the left crossings leaves the interior,
+including partially covered pixels around the notch. A saved layer
+applies the result once to the composed contents. This requires
+no mask texture, and the existing hard stencil is unchanged for
+hard coverage, crossings, repeated vertices, unsupported curves or
+larger contours. The restriction on destination-reading draws in an
+ordinary soft clip is unchanged.
+
+The pinned `concave_clip_coverage_test.dart` and the native counterpart
+draw red, then white. They both leave the notch transparent, distinguish
+binary coverage from ordinary AA, and show a white-only fractional
+edge after isolation. At the tested half-square edge, Flutter reports
+straight RGBA `[255,175,175,202]` without isolation and
+`[255,255,255,139]` with isolation; WGPU reports
+`[255,170,170,192]` and `[255,255,255,128]`, respectively.
+The mode behavior now agrees, but the exact fractional raster values
+do not. Native readback also compares the full rotated, fractional
+contour against an independent clipped-polygon area calculation under
+both fill rules. These are authored comparisons, not original
+registration credit.
