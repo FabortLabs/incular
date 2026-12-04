@@ -238,17 +238,25 @@ impl WgpuRenderer {
         if intersect_clip_with_rect(parent, ClipRect::hard(bounds)) == ClipState::Empty {
             return ClipState::Empty;
         }
-        let first = self.soft_clips.len() as u32 + 1;
-        self.soft_clips.extend(shape.edges().iter().map(|edge| GpuSoftClip {
-            rect: *edge,
-            radii: [0.; 4],
-            link: [0; 4],
-        }));
-        self.soft_clips.push(GpuSoftClip {
-            rect: [0.; 4],
-            radii: [0.; 4],
-            link: [parent.soft_index(), 7, first, shape.edges().len() as u32],
-        });
+        if let Some(pair) = shape.rectangles {
+            self.soft_clips.push(GpuSoftClip {
+                rect: pair.first,
+                radii: pair.second,
+                link: [parent.soft_index(), 8, u32::from(pair.overlap_cancels), 0],
+            });
+        } else {
+            let first = self.soft_clips.len() as u32 + 1;
+            self.soft_clips.extend(shape.edges().iter().map(|edge| GpuSoftClip {
+                rect: *edge,
+                radii: [0.; 4],
+                link: [0; 4],
+            }));
+            self.soft_clips.push(GpuSoftClip {
+                rect: [0.; 4],
+                radii: [0.; 4],
+                link: [parent.soft_index(), 7, first, shape.edges().len() as u32],
+            });
+        }
         intersect_clip_with_rect(
             parent,
             ClipRect {

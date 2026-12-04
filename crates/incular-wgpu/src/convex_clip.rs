@@ -241,7 +241,16 @@ fn near_chord(a: Point, b: Point, control: Point) -> bool {
 pub(crate) struct LinearClip {
     pub(crate) bounds: Rect,
     edges: [[f32; 4]; 8],
+    pub(crate) rectangles: Option<RectPair>,
     len: usize,
+}
+
+/// A pair of intersecting device-aligned rectangles. The intersection
+/// is subtracted once for a union, or twice when the overlap cancels.
+pub(crate) struct RectPair {
+    pub(crate) first: [f32; 4],
+    pub(crate) second: [f32; 4],
+    pub(crate) overlap_cancels: bool,
 }
 
 impl LinearClip {
@@ -298,7 +307,17 @@ impl LinearClip {
             if linear_edges(first)
                 .any(|(a, b)| linear_edges(second).any(|(c, d)| segments_meet(a, b, c, d)))
             {
-                return None;
+                return Some(Self {
+                    bounds: transform.try_transform_rect_bbox(path.tight_bounds()?)?,
+                    edges: [[0.; 4]; 8],
+                    len: 0,
+                    rectangles: Some(RectPair {
+                        first: axis_rectangle(first)?,
+                        second: axis_rectangle(second)?,
+                        overlap_cancels: rule == incular_rendering::FillRule::EvenOdd
+                            || first_area.signum() != second_area.signum(),
+                    }),
+                });
             }
             let makes_hole = rule == incular_rendering::FillRule::EvenOdd
                 || first_area.signum() != second_area.signum();
@@ -317,6 +336,7 @@ impl LinearClip {
         let mut result = Self {
             bounds: transform.try_transform_rect_bbox(path.tight_bounds()?)?,
             edges: [[0.; 4]; 8],
+            rectangles: None,
             len: 0,
         };
         for (vertices, direction) in [(first, first_direction), (second, second_direction)] {
@@ -387,4 +407,19 @@ fn contour_contains(points: &[Point], p: Point) -> bool {
             (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y);
         inside ^ crossed
     })
+}
+
+fn axis_rectangle(points: &[Point]) -> Option<[f32; 4]> {
+    if points.len() != 4 || linear_edges(points).any(|(a, b)| a.x != b.x && a.y != b.y) {
+        return None;
+    }
+    let mut lo = points[0];
+    let mut hi = points[0];
+    for point in &points[1..] {
+        lo.x = lo.x.min(point.x);
+        lo.y = lo.y.min(point.y);
+        hi.x = hi.x.max(point.x);
+        hi.y = hi.y.max(point.y);
+    }
+    Some([lo.x as f32, lo.y as f32, hi.x as f32, hi.y as f32])
 }

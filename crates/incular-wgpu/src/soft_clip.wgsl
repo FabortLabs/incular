@@ -156,6 +156,19 @@ fn linear_clip_weight(point: vec2<f32>, first: u32, count: u32) -> f32 {
   return round(clamp(area, 0., 1.) * 255.) / 255.;
 }
 
+fn rect_pixel_area(origin: vec2<f32>, rect: vec4<f32>) -> f32 {
+  let span = max(vec2(0.), min(origin + vec2(1.), rect.zw) - max(origin, rect.xy));
+  return span.x * span.y;
+}
+
+fn paired_rect_clip_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
+  let origin = point - vec2(0.5);
+  let overlap = vec4(max(mask.rect.xy, mask.radii.xy), min(mask.rect.zw, mask.radii.zw));
+  let covered = rect_pixel_area(origin, mask.rect) + rect_pixel_area(origin, mask.radii)
+      - (1. + f32(mask.link.z)) * rect_pixel_area(origin, overlap);
+  return round(clamp(covered, 0., 1.) * 255.) / 255.;
+}
+
 fn clip_weight(point: vec2<f32>) -> f32 {
   var index = soft_clip_index.x;
   var weight = 1.0;
@@ -169,6 +182,8 @@ fn clip_weight(point: vec2<f32>) -> f32 {
       weight *= convex_scan_clip_weight(point, mask);
     } else if (mask.link.y == 7u) {
       weight *= linear_clip_weight(point, mask.link.z, mask.link.w);
+    } else if (mask.link.y == 8u) {
+      weight *= paired_rect_clip_weight(point, mask);
     } else {
       weight *= analytic_coverage(point, mask.rect, mask.radii, mask.link.y);
     }

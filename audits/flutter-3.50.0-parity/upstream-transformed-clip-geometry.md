@@ -632,3 +632,20 @@ alpha parity. Ordinary and saved native captures agree when drawing
 one color. The overlap control still distinguishes a filled nonzero
 intersection from an even-odd hole. No extra mask texture is used,
 and there is no change to the original registration count.
+
+#### Overlapping device-aligned rectangles
+
+Two intersecting straight contours can also stay antialiased when both
+are rectangles aligned to the device axes. The shader computes the
+coverage of each rectangle and subtracts the overlap once for a union,
+or twice for the symmetric difference. The latter applies to even-odd
+or oppositely wound nonzero contours. This is one clip-buffer record,
+with no raster mask or per-pixel edge loop. Rotated overlapping pairs
+and other intersecting polygons keep the winding stencil.
+
+The overlay fixture preserves the entire solid union for nonzero
+and the transparent overlap under even-odd. At the boundary of that
+hole, pinned Flutter produces alpha 63 and WGPU 64; the outer edge
+matches at alpha 191. Native checks also reverse the inner winding
+under both rules and exercise the saved layer. No original-case
+disposition changed.

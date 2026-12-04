@@ -93,7 +93,7 @@ pub(crate) struct GpuSoftClip {
     pub(crate) radii: [f32; 4],
     /// Parent index and shape tag (0 rounded, 1 ellipse, 2 rect,
     /// 3 affine ellipse, 4 convex half-planes, 5 elliptical rounded rect,
-    /// 6 scan-converted convex path, 7 simple polygon), then shape-specific payload.
+    /// 6 scan-converted convex path, 7 simple polygon, 8 rectangle pair).
     pub(crate) link: [u32; 4],
 }
 

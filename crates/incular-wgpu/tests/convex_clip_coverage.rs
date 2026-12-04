@@ -382,13 +382,26 @@ fn fractional_path_holes_respect_fill_rule_orientation_and_contour_order() {
 }
 
 #[test]
-fn overlapping_contours_still_use_the_existing_fill_rule_stencil() {
+fn overlapping_rotated_contours_still_use_the_existing_fill_rule_stencil() {
     let Some(mut renderer) = headless() else {
         return;
     };
     let mut builder = Path::builder();
+    let (sin, cos) = 0.37_f32.sin_cos();
     for (x, y) in [(2.25, 2.25), (6.25, 6.25)] {
-        builder.add_rect(Rect::from_origin_size(Offset::new(x, y), Size::new(8., 8.)));
+        for (i, (px, py)) in [(x, y), (x + 8., y), (x + 8., y + 8.), (x, y + 8.)]
+            .into_iter()
+            .enumerate()
+        {
+            let (dx, dy) = (px - 8., py - 8.);
+            let point = Offset::new(8. + dx * cos - dy * sin, 8. + dx * sin + dy * cos);
+            if i == 0 {
+                builder.move_to(point);
+            } else {
+                builder.line_to(point);
+            }
+        }
+        builder.close();
     }
     let path = Arc::new(builder.build());
     for (rule, middle) in [(FillRule::NonZero, 255), (FillRule::EvenOdd, 0)] {
@@ -437,5 +450,44 @@ fn disjoint_contours_contribute_only_their_combined_fraction_of_a_pixel() {
         assert_eq!(alpha(&image, 6, 6), 128);
         assert_eq!(alpha(&image, 7, 6), 255);
         assert_eq!(alpha(&image, 6, 11), 0);
+    }
+}
+
+#[test]
+fn overlapping_device_rectangles_antialias_the_union_or_symmetric_difference() {
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    for reverse in [false, true] {
+        let mut builder = Path::builder();
+        builder.add_rect(Rect::from_origin_size(
+            Offset::new(2.25, 2.25),
+            Size::new(8., 8.),
+        ));
+        let mut inside = [(6.25, 6.25), (14.25, 6.25), (14.25, 14.25), (6.25, 14.25)];
+        if reverse {
+            inside.reverse();
+        }
+        let [first, rest @ ..] = inside;
+        builder.move_to(Offset::new(first.0, first.1));
+        for (x, y) in rest {
+            builder.line_to(Offset::new(x, y));
+        }
+        builder.close();
+        let path = Arc::new(builder.build());
+        for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+            for coverage in [
+                ClipCoverage::AntiAlias,
+                ClipCoverage::AntiAliasWithSaveLayer,
+            ] {
+                let image =
+                    capture_with_rule(&mut renderer, path.clone(), rule, coverage, &[Color::WHITE]);
+                let xor = rule == FillRule::EvenOdd || reverse;
+                assert_eq!(alpha(&image, 7, 7), if xor { 0 } else { 255 });
+                assert_eq!(alpha(&image, 6, 7), if xor { 64 } else { 255 });
+                assert_eq!(alpha(&image, 2, 4), 191);
+                assert_eq!(alpha(&image, 15, 15), 0);
+            }
+        }
     }
 }

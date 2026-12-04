@@ -106,4 +106,35 @@ void main() {
       });
     },
   );
+
+  testWidgets(
+    'Overlapping rectangular clips keep fractional union and xor edges',
+    (tester) async {
+      await tester.runAsync(() async {
+        for (final rule in ui.PathFillType.values) {
+          final path = ui.Path()
+            ..fillType = rule
+            ..addRect(const ui.Rect.fromLTWH(2.25, 2.25, 8, 8))
+            ..addRect(const ui.Rect.fromLTWH(6.25, 6.25, 8, 8));
+          final recorder = ui.PictureRecorder();
+          ui.Canvas(recorder)
+            ..clipPath(path)
+            ..drawPaint(ui.Paint()..color = _white);
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(_width, _width);
+          final data = (await image.toByteData(
+            format: ui.ImageByteFormat.rawStraightRgba,
+          ))!;
+          int alpha(int x, int y) => data.getUint8(4 * (y * _width + x) + 3);
+          final xor = rule == ui.PathFillType.evenOdd;
+          expect(alpha(7, 7), xor ? 0 : 255);
+          expect(alpha(6, 7), xor ? 63 : 255);
+          expect(alpha(2, 4), 191);
+          expect(alpha(15, 15), 0);
+          image.dispose();
+          picture.dispose();
+        }
+      });
+    },
+  );
 }
