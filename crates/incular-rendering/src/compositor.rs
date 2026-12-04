@@ -1136,7 +1136,7 @@ impl LayerTree {
     #[must_use]
     pub fn scene_bounds(&self) -> Option<Rect> {
         self.root
-            .and_then(|root| self.visual_subtree_bounds(root, Transform::IDENTITY))
+            .and_then(|root| self.visual_subtree_bounds(root, Transform::IDENTITY, None))
     }
     pub fn create_picture(&mut self, display_list: DisplayList, bounds: Rect) -> LayerId {
         self.insert(LayerKind::Picture {
@@ -3571,7 +3571,7 @@ impl LayerTree {
                 let bounds = if invisible {
                     Rect::from_origin_size(Offset::ZERO, Size::ZERO)
                 } else {
-                    self.effect_source_bounds(id, world_transform)
+                    self.effect_source_bounds_with_clip(id, world_transform, clip)
                         .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO))
                 };
                 // Keep the command marker and layer identity for retained
@@ -4412,33 +4412,50 @@ impl LayerTree {
     // The source of an isolated group is its children's already-composited
     // output, including effects that paint outside their input geometry.
     fn effect_source_bounds(&self, id: LayerId, world_transform: Transform) -> Option<Rect> {
+        self.effect_source_bounds_with_clip(id, world_transform, None)
+    }
+
+    fn effect_source_bounds_with_clip(
+        &self,
+        id: LayerId,
+        world_transform: Transform,
+        clip: Option<Rect>,
+    ) -> Option<Rect> {
         let layer = self.layers.get(id.0)?;
         join_bounds(
-            layer.children.iter().filter_map(|child| self.visual_subtree_bounds(*child, world_transform)),
+            layer
+                .children
+                .iter()
+                .filter_map(|child| self.visual_subtree_bounds(*child, world_transform, clip)),
         )
     }
 
-    fn visual_subtree_bounds(&self, id: LayerId, world_transform: Transform) -> Option<Rect> {
+    fn visual_subtree_bounds(
+        &self,
+        id: LayerId,
+        world_transform: Transform,
+        clip: Option<Rect>,
+    ) -> Option<Rect> {
         let layer = self.layers.get(id.0)?;
-        let child_bounds = |tree: &Self, transform: Transform| {
-            join_bounds(
-                layer.children.iter().filter_map(|child| tree.visual_subtree_bounds(*child, transform)),
-            )
-        };
+        let child_bounds_at_clip =
+            |transform: Transform, clip| self.effect_source_bounds_with_clip(id, transform, clip);
+        let child_bounds = |transform| child_bounds_at_clip(transform, clip);
         match &layer.kind {
             LayerKind::Picture { bounds, .. } => world_transform.try_transform_rect_bbox(*bounds),
-            LayerKind::Transform { transform: local, .. } => {
+            LayerKind::Transform {
+                transform: local, ..
+            } => {
                 let world = world_transform.then(*local);
                 if !world.has_drawable_area() {
                     return None;
                 }
-                child_bounds(self, world)
+                child_bounds(world)
             }
             LayerKind::ProjectiveTransform { matrix, pieces } => Self::projective_pieces_bounds(
                 **matrix,
                 pieces.as_deref(),
                 world_transform,
-                child_bounds(self, world_transform)?,
+                child_bounds(world_transform)?,
             ),
             LayerKind::ClipRect { .. }
             | LayerKind::ClipRRect { .. }
@@ -4446,12 +4463,33 @@ impl LayerTree {
             | LayerKind::ClipRSuperellipse { .. }
             | LayerKind::ClipPath { .. } => {
                 if self.debug_disable_clip_layers() {
-                    return child_bounds(self, world_transform);
+                    return child_bounds(world_transform);
                 }
                 let world = clip_world_bounds(&layer.kind, world_transform)?;
-                child_bounds(self, world_transform).and_then(|bounds| bounds.intersection(world))
+                let visible = match clip {
+                    Some(active) => active.intersection(world)?,
+                    None => world,
+                };
+                child_bounds_at_clip(world_transform, Some(visible))?.intersection(visible)
             }
             LayerKind::Opacity { alpha } if opacity_is_transparent(*alpha) => None,
+            LayerKind::BackdropFilter {
+                blur,
+                enabled,
+                matrix,
+                image_filter,
+                ..
+            } if crate::backdrop_stage_is_active(
+                *blur,
+                *enabled,
+                matrix.as_deref().copied(),
+                image_filter.as_deref(),
+            ) =>
+            {
+                // Backdrops paint the receiving clip even when they have no
+                // child draw there. Child picture bounds alone are too small.
+                clip.or_else(|| child_bounds(world_transform))
+            }
             LayerKind::Opacity { .. }
             | LayerKind::ImageOpacity { .. }
             | LayerKind::ProjectiveBandGroup { .. }
@@ -4459,22 +4497,24 @@ impl LayerTree {
             | LayerKind::Blend { .. }
             | LayerKind::ShaderMask { .. }
             | LayerKind::BackdropFilter { .. }
-            | LayerKind::AnnotatedRegion { .. } => child_bounds(self, world_transform),
+            | LayerKind::AnnotatedRegion { .. } => child_bounds(world_transform),
             LayerKind::Leader { offset, .. } => {
-                child_bounds(self, leader_world_transform(world_transform, *offset))
+                child_bounds(leader_world_transform(world_transform, *offset))
             }
-            LayerKind::Blur { blur, .. } => child_bounds(self, world_transform)
+            LayerKind::Blur { blur, .. } => child_bounds(world_transform)
                 .map(|bounds| blur_bounds(bounds, blur.sigma_x, blur.sigma_y)),
             LayerKind::ViewportStretch { strength, size, .. } => {
                 match active_stretch_viewport(*strength, *size) {
                     Some(bounds) => world_transform.try_transform_rect_bbox(bounds),
-                    None => child_bounds(self, world_transform),
+                    None => child_bounds(world_transform),
                 }
             }
-            LayerKind::Morphology { filter } => child_bounds(self, world_transform)
+            LayerKind::Morphology { filter } => child_bounds(world_transform)
                 .map(|bounds| filter.visual_bounds(bounds, world_transform)),
-            LayerKind::DropShadow { shadow } if shadow.shadow_only && shadow.color.alpha == 0 => None,
-            LayerKind::DropShadow { shadow } => child_bounds(self, world_transform).map(|bounds| {
+            LayerKind::DropShadow { shadow } if shadow.shadow_only && shadow.color.alpha == 0 => {
+                None
+            }
+            LayerKind::DropShadow { shadow } => child_bounds(world_transform).map(|bounds| {
                 // A zero-area source cannot cast a shadow. Do not turn an
                 // empty rectangle into positive GPU bounds by inflating it.
                 if shadow.color.alpha == 0 || bounds.size.width <= 0. || bounds.size.height <= 0. {
@@ -4485,7 +4525,7 @@ impl LayerTree {
             }),
             LayerKind::Follower(follower) => {
                 let next = self.follower_transform(world_transform, follower)?;
-                child_bounds(self, next)
+                child_bounds(next)
             }
         }
     }

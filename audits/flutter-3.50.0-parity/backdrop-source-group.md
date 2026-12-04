@@ -68,11 +68,25 @@ Both complete 16 × 16 frames match Flutter on Vulkan and GL.
 
 A separate control places an opaque yellow sibling above the filter's
 green marker inside the same half-opacity group. In pinned Flutter,
-both Source and Multiply retain the filtered ancestor at (4, 4),
+both Source and Multiply keep the clip-wide filter visible at (4, 4),
 with (64, 0, 191, 255). The sibling covers the green marker and the
 outer group fades it once, producing (128, 128, 126, 255) at (8, 7).
-The Vulkan and GL Source baselines first differ at (3, 3): (0, 0, 255, 255)
-instead of (64, 0, 191, 255). A regular wgpu opacity group has no
-ancestor backdrop when it paints into its own transparent target.
-The exact native test is ignored pending a fix; run it explicitly
-with `--ignored`. These scenes are additional authored probes.
+The Vulkan and GL Source baselines first differ at (3, 3):
+(0, 0, 255, 255) instead of (64, 0, 191, 255). The opacity target was
+cropped to the small painted marker and sibling, omitting the rest of
+the receiving clip. Isolated source bounds now include an active
+backdrop's receiving clip. Disabling the filter restores ordinary
+picture-derived bounds.
+
+The pinned color-matrix sampling control independently varies the
+ancestor background (opaque blue, half-transparent blue, transparent)
+and compares Source, SourceOver, and Multiply. The filter samples the
+earlier sibling inside the isolated group, not the outside background.
+Expanding the backing does not seed it with ancestor pixels.
+
+The native bounds regression checks both complete overlap frames,
+apart from an explicit blend-rounding difference confined to the
+opaque yellow marker. Native records blue 127 there where Flutter
+records 126; the strict native pixel comparison remains runnable with
+`--ignored`. These are supplemental probes. No extra original
+registration receives credit.

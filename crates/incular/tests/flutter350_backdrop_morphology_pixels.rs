@@ -5,8 +5,8 @@ use incular_core::{Color, Size, time::Instant};
 use incular_rendering::ImageFilter;
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
-    BackdropFilter, ClipRect, ColoredBox, Directionality, Positioned, RepaintBoundary, SizedBox, Stack,
-    StackFit, Widget, internal::WidgetTree,
+    BackdropFilter, ClipRect, ColoredBox, Directionality, Positioned, RepaintBoundary, SizedBox,
+    Stack, StackFit, Widget, internal::WidgetTree,
 };
 
 #[test]
@@ -365,31 +365,56 @@ fn isolated_backdrop_multiply_and_screen_blend_the_complete_group() {
 #[test]
 fn backdrop_restore_inside_parent_opacity_matches_flutter() {
     use incular_rendering::BlendMode;
-    assert_backdrop_parent_opacity(BlendMode::Src, false, 0);
-    assert_backdrop_parent_opacity(BlendMode::Multiply, false, 1);
+    assert_backdrop_parent_opacity(BlendMode::Src, false, 0, false);
+    assert_backdrop_parent_opacity(BlendMode::Multiply, false, 1, false);
 }
 
 #[test]
-#[ignore = "Current wgpu opacity group hides ancestor backdrop; pinned exact-pixel reproducer"]
-fn backdrop_restore_inside_parent_opacity_with_overlapping_sibling_matches_flutter() {
+fn backdrop_inside_parent_opacity_keeps_filter_outside_overlapping_child() {
     use incular_rendering::BlendMode;
-    assert_backdrop_parent_opacity(BlendMode::Src, true, 2);
-    assert_backdrop_parent_opacity(BlendMode::Multiply, true, 3);
+    assert_backdrop_parent_opacity(BlendMode::Src, true, 2, true);
+    assert_backdrop_parent_opacity(BlendMode::Multiply, true, 3, true);
 }
 
-fn assert_backdrop_parent_opacity(mode: incular_rendering::BlendMode, overlap: bool, index: usize) {
+#[test]
+#[ignore = "Opaque sibling blue channel differs by one byte from pinned Flutter"]
+fn backdrop_restore_inside_parent_opacity_with_overlapping_sibling_matches_flutter() {
+    use incular_rendering::BlendMode;
+    assert_backdrop_parent_opacity(BlendMode::Src, true, 2, false);
+    assert_backdrop_parent_opacity(BlendMode::Multiply, true, 3, false);
+}
+
+fn assert_backdrop_parent_opacity(
+    mode: incular_rendering::BlendMode,
+    overlap: bool,
+    index: usize,
+    isolate_sibling_rounding: bool,
+) {
     let expected = include_bytes!(
         "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/backdrop-source-layer/parent-opacity.rgba"
     );
     let (actual, _) =
-        source_backdrop_frame_with_opacity(mode, false, SourceChild::Marker, true, overlap).unwrap();
+        source_backdrop_frame_with_opacity(mode, false, SourceChild::Marker, true, overlap)
+            .unwrap();
     let reference = &expected[index * 1024..(index + 1) * 1024];
     assert_eq!(actual.len(), reference.len());
     let difference = actual
         .chunks_exact(4)
         .zip(reference.chunks_exact(4))
         .enumerate()
-        .find(|(_, (a, b))| a != b);
+        .find(|(index, (actual, expected))| {
+            if actual == expected {
+                return false;
+            }
+            let (x, y) = (*index % 16, *index / 16);
+            // The opaque yellow sibling covers exactly this marker. Keep the
+            // independent blend-rounding mismatch out of the bounds check.
+            !(isolate_sibling_rounding
+                && (7..10).contains(&x)
+                && (6..10).contains(&y)
+                && *actual == [128, 128, 127, 255]
+                && *expected == [128, 128, 126, 255])
+        });
     assert_eq!(
         difference, None,
         "backdrop {mode:?} under Opacity, overlap: {overlap}"
