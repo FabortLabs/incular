@@ -36,3 +36,16 @@ performance target passed 10 of 11 controls; its existing tiny signal
 update guard also reported five rebuilds without this fix, as verified
 separately on the parent commit. This host-only regression adds no
 pinned registration-site credit.
+
+## Current branch performance guard
+
+The earlier five-rebuild failure no longer reproduces on the parity
+branch based on the performance commits. All twelve focused
+`performance_contracts` cases pass. The strengthened guard changes
+three subscribed leaves twice at both 1,000 and 10,000 siblings:
+each real change reaches exactly three existing render objects
+without revisiting their large sibling list. Equal writes leave
+the following frame at zero build, layout and paint work. The
+separate root-driven fixture still distinguishes its expected five
+descriptor updates. These are structural checks, not a wall-clock
+benchmark or additional Flutter registration credit.

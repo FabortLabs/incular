@@ -108,28 +108,42 @@ fn tiny_signal_update_rebuilds_only_dependents_in_large_tree() {
         runtime.run_frame(tight(600.)).unwrap();
         assert_eq!(counter.dependent_count(), 3);
         let renders = elements.map(|element| runtime.tree().render_id(element));
-        let before = runtime.tree().diagnostics();
-        calls.set(0);
-        assert!(counter.set(1));
-        let (_, stats) = runtime.run_frame(tight(600.)).unwrap();
-        let after = runtime.tree().diagnostics();
+        for value in [1, 2] {
+            let before = runtime.tree().diagnostics();
+            calls.set(0);
+            assert!(counter.set(value));
+            assert!(
+                !counter.set(value),
+                "an equal write must not enqueue more work"
+            );
+            let (_, stats) = runtime.run_frame(tight(600.)).unwrap();
+            let after = runtime.tree().diagnostics();
 
-        assert_eq!(calls.get(), 3, "tree size {tree_size}");
-        assert_eq!(stats.updated_elements, 3);
-        assert_eq!(stats.rebuilt_elements, 3);
-        // An empty child-list reconciliation is counted as a scan too.
-        // No child is matched on the update, so the parent's large
-        // sibling list was not scanned.
-        assert!(after.child_list_scans - before.child_list_scans <= 6);
-        assert_eq!(
-            after.reconciliation_fast_paths,
-            before.reconciliation_fast_paths
-        );
-        assert_eq!(after.elements_reused, before.elements_reused);
-        assert_eq!(
-            elements.map(|element| runtime.tree().render_id(element)),
-            renders
-        );
+            assert_eq!(calls.get(), 3, "tree size {tree_size}, value {value}");
+            assert_eq!(stats.updated_elements, 3);
+            assert_eq!(stats.rebuilt_elements, 3);
+            // The empty child-list reconciliation is counted as a scan
+            // too. No big parent sibling list should be revisited.
+            assert!(after.child_list_scans - before.child_list_scans <= 6);
+            assert_eq!(
+                after.reconciliation_fast_paths,
+                before.reconciliation_fast_paths
+            );
+            assert_eq!(after.elements_reused, before.elements_reused);
+            assert_eq!(
+                elements.map(|element| runtime.tree().render_id(element)),
+                renders,
+            );
+
+            calls.set(0);
+            assert!(!counter.set(value));
+            let (_, quiet) = runtime.run_frame(tight(600.)).unwrap();
+            assert_eq!(calls.get(), 0);
+            assert_eq!(quiet.updated_elements, 0);
+            assert_eq!(quiet.rebuilt_elements, 0);
+            assert_eq!(quiet.laid_out_render_objects, 0);
+            assert_eq!(quiet.repainted_render_objects, 0);
+        }
     }
 }
 
