@@ -268,7 +268,7 @@ impl WidgetTree {
     /// Tests already-mounted Stack parent data without running any builder
     /// or measuring an overlay layer. Follow only the wrappers wet layout
     /// also treats as transparent to Stack positioning.
-    fn participates_in_stack_intrinsics(&self, mut child: RenderObjectId) -> bool {
+    pub(super) fn participates_in_stack_intrinsics(&self, mut child: RenderObjectId) -> bool {
         while self.forwards_container_parent_data(child) {
             let Some(node) = self.renders.get(child.0) else {
                 break;

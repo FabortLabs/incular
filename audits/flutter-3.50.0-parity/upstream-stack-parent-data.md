@@ -133,3 +133,22 @@ element and render ID survive. This verifies built-in compatible
 owners, not the upstream fixture's arbitrary typed string field or
 user-supplied render subclasses, so :458 stays partial. Six native
 parent-data diagnostics and retained-layout tests passed.
+
+## Intrinsic sizing must not lay out a Stack to guess its size
+
+The authored pinned `layout_builder_intrinsic_boundary_reference_test.dart`
+compares Stack, IndexedStack, and a Positioned with all offsets unset.
+An intrinsic width query rejects a participating LayoutBuilder before
+running its callback. A genuinely positioned LayoutBuilder contributes
+no intrinsic width: an ordinary 30 × 10 sibling determines the stack
+extent, and the positioned builder runs once at its real tight 17 px
+width during actual layout.
+
+The native baseline ran a non-positioned builder when a dry query
+returned no result, because the fallback laid out the whole Stack.
+The normal dry result still short-circuits. The fallback now measures
+only non-positioned children and forwards the existing unsupported
+intrinsic diagnostic instead of running application code. The original
+positioned path still invokes the builder exactly once. All four
+authored Flutter checks and 24 focused native tests passed. These
+authored checks add no original registration credit.

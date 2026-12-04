@@ -5,7 +5,8 @@ use std::{cell::RefCell, rc::Rc};
 use incular_config::{Constraints, TextDirection};
 use incular_core::Size;
 use incular_widgets::{
-    Center, Expanded, IntrinsicWidth, LayoutBuilder, Row, SizedBox, Widget,
+    Center, Expanded, IndexedStack, IntrinsicWidth, LayoutBuilder, Positioned, Row, SizedBox,
+    Stack, Widget,
     internal::{Key, TreeError, WidgetTree},
 };
 
@@ -89,4 +90,71 @@ fn tight_width_calls_the_builder_once_and_checked_queries_do_not_call_it_again()
     assert_eq!(tree.max_intrinsic_width(render, 20.), None);
     assert_eq!(tree.dry_layout_size(render, bounds()), None);
     assert_eq!(*calls.borrow(), [bounds()]);
+}
+
+fn stack_fixture(indexed: bool, dynamic: Widget) -> Widget {
+    let children = [
+        Widget::from(SizedBox::new().width(30.).height(10.)),
+        dynamic,
+    ];
+    if indexed {
+        IndexedStack::new(children)
+            .text_direction(TextDirection::Ltr)
+            .index(1)
+            .into()
+    } else {
+        Stack::new(children)
+            .text_direction(TextDirection::Ltr)
+            .into()
+    }
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn participating_stack_children_cannot_run_a_layout_builder_speculatively() {
+    for (indexed, all_null_position) in [(false, false), (false, true), (true, false)] {
+        let calls = Rc::default();
+        let dynamic = builder(&calls);
+        let dynamic = if all_null_position {
+            Positioned::new(dynamic).into()
+        } else {
+            dynamic
+        };
+        let mut tree = WidgetTree::new();
+        tree.mount(Center::new(IntrinsicWidth::new(stack_fixture(indexed, dynamic))).into())
+            .unwrap();
+        let error = tree.layout(bounds()).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("{INTRINSIC}\n{INTRINSIC_REASON}")
+        );
+        assert!(
+            calls.borrow().is_empty(),
+            "speculative sizing ran the builder"
+        );
+    }
+}
+
+#[test]
+fn positioned_stack_children_only_run_during_real_layout() {
+    for indexed in [false, true] {
+        let calls = Rc::default();
+        let dynamic = Positioned::new(builder(&calls)).left(3.).top(0.).width(17.);
+        let mut tree = WidgetTree::new();
+        let intrinsic = Widget::from(IntrinsicWidth::new(stack_fixture(indexed, dynamic.into())))
+            .with_key("intrinsic");
+        tree.mount(Center::new(intrinsic).into()).unwrap();
+        tree.layout(bounds()).unwrap();
+        let id = tree.element_with_key(&Key::from("builder")).unwrap();
+        assert_eq!(
+            calls.borrow().as_slice(),
+            [Constraints::new(17., 17., 0., f32::INFINITY)]
+        );
+        assert_eq!(tree.element_layout_size(id), Some(Size::new(17., 10.)));
+        let intrinsic = tree.element_with_key(&Key::from("intrinsic")).unwrap();
+        assert_eq!(
+            tree.element_layout_size(intrinsic),
+            Some(Size::new(30., 10.))
+        );
+    }
 }

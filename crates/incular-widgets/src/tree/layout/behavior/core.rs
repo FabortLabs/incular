@@ -96,10 +96,29 @@ impl WidgetTree {
                     self.render_live(child, "rotated intrinsic child remains live").size,
                 ));
             }
-            RenderKind::Text { .. }
-            | RenderKind::InlineScale { .. }
-            | RenderKind::Stack { .. }
-            | RenderKind::IndexedStack { .. } => {
+            RenderKind::Stack { .. } | RenderKind::IndexedStack { .. } => {
+                let cross = dimension.cross_extent(probe.biggest());
+                if let Some(extent) =
+                    self.dry_intrinsic_extent(child, dimension, IntrinsicKind::Max, cross)
+                {
+                    return Ok(extent);
+                }
+                // Measuring the whole stack with temporary layout constraints
+                // can execute a LayoutBuilder that could not answer a dry
+                // query. Probe only the children contributing to its size.
+                let children = node.children.clone();
+                let mut extent = 0.0_f32;
+                for grandchild in children {
+                    if self.participates_in_stack_intrinsics(grandchild) {
+                        let natural = with_recursive_tree_stack(|| {
+                            self.probe_intrinsic_extent(grandchild, dimension, probe)
+                        })?;
+                        extent = extent.max(natural);
+                    }
+                }
+                return Ok(extent);
+            }
+            RenderKind::Text { .. } | RenderKind::InlineScale { .. } => {
                 let cross = match dimension {
                     Axis::Horizontal => probe.max_height(),
                     Axis::Vertical => probe.max_width(),
@@ -202,7 +221,7 @@ impl WidgetTree {
                     self.probe_intrinsic_extent(grandchild, dimension, probe)
                 });
             }
-            kind if forwards_intrinsic_child(kind) => {
+            kind if forwards_intrinsic_child(kind) || matches!(kind, RenderKind::Positioned { .. }) => {
                 let Some(&grandchild) = node.children.first() else {
                     return Ok(0.0);
                 };
