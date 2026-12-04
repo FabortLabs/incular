@@ -29,14 +29,21 @@ Native coverage: `global_keys`, `tree_reconciliation`,
 
 ## Recreating a sliver child
 
-The unchanged :1111 fixture passed. A mounted 100-pixel Incular viewport
-now tests the same GlobalKey through two real delegate removals and
-re-creations. Each removal clears the registry and the old element; each
-re-addition mounts exactly one new element and render object, paints the
-text again, and preserves the original scroll attachment. All six focused
-keyed-sliver tests passed. This is partial: Flutter invokes the element's
-child manager directly within one frame, while the verified Incular
-test applies each delegate update in a separate frame.
+The unchanged :1111 fixture passed. The native 100-pixel viewport now
+also calls its actual child manager directly twice within one layout
+phase, without a frame pump or a new descriptor. Each removal empties
+the viewport's active slot. The temporarily detached global key can be
+claimed again without a duplicate-key error; each re-creation leaves
+exactly one active child, a live render object, and the original scroll
+attachment. Finishing the layout phase preserves the retained tree
+invariants. This covers the original's manual same-frame operations,
+using Incular's viewport-scoped child manager rather than a Dart
+SliverMultiBoxAdaptorElement.
+
+The separate mounted control still tests two complete frame-to-frame
+delegate removals and re-creations. An unclaimed key is disposed at the
+end of each removal frame; each re-addition mounts and paints a new
+child. All six focused keyed-sliver controls passed.
 
 ## Flex descriptor identity and direction changes
 
