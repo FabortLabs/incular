@@ -277,3 +277,19 @@ alert, cancellation and shutdown controls. The originals are paired
 with a transport difference: Flutter uses its default binary messenger
 and Incular uses a window service with an explicitly bound adapter.
 This verifies requests only, not playback or Wayland support.
+
+## Implicit path contours and exceptional conic weights
+
+The pinned path probe sees the first line, quadratic, cubic, or conic
+begin at (0,0). After a contour closes, each of those verbs starts a
+new contour at the closed contour's first point, not its endpoint.
+Native line construction previously reached an uninitialized Kurbo
+subpath, and a conic after close could drop the whole new segment.
+
+A conic with nonpositive weight, including negative infinity, emits a
+line straight to its endpoint. Positive infinity and NaN instead emit
+two lines through the control point; the resulting open fill contains
+the sample (10,17). Weight one gives the ordinary quadratic. Both
+pinned cases and 18 focused native path tests passed. No original
+registration was added. Positive rational-conic public control bounds
+are a separate comparison from topology and containment.

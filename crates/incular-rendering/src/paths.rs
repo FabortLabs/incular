@@ -444,19 +444,41 @@ pub struct PathBuilder {
     path: BezPath,
 }
 impl PathBuilder {
+    /// Flutter begins an implicit contour at zero, or at the starting point
+    /// of the contour just closed. A drawable Kurbo contour needs that move.
+    fn ensure_open_contour(&mut self) {
+        let elements = self.path.elements();
+        let start = match elements.last() {
+            None => Point::ORIGIN,
+            Some(PathEl::ClosePath) => elements
+                .iter()
+                .rev()
+                .find_map(|element| match element {
+                    PathEl::MoveTo(start) => Some(*start),
+                    _ => None,
+                })
+                .unwrap_or(Point::ORIGIN),
+            _ => return,
+        };
+        self.path.move_to(start);
+    }
+
     pub fn move_to(&mut self, p: Offset) -> &mut Self {
         self.path.move_to(point(p));
         self
     }
     pub fn line_to(&mut self, p: Offset) -> &mut Self {
+        self.ensure_open_contour();
         self.path.line_to(point(p));
         self
     }
     pub fn quadratic_to(&mut self, c: Offset, p: Offset) -> &mut Self {
+        self.ensure_open_contour();
         self.path.quad_to(point(c), point(p));
         self
     }
     pub fn cubic_to(&mut self, a: Offset, b: Offset, p: Offset) -> &mut Self {
+        self.ensure_open_contour();
         self.path.curve_to(point(a), point(b), point(p));
         self
     }
@@ -467,18 +489,19 @@ impl PathBuilder {
     /// circular arc of angle θ (weight `cos(θ/2)`) that is the usual
     /// `(4/3)·tan(θ/4)·r` handle length.
     pub fn conic_to(&mut self, control: Offset, end: Offset, weight: f32) -> &mut Self {
-        let Some(start) = self
-            .path
-            .elements()
-            .last()
-            .and_then(|element| element.end_point())
-        else {
-            return self.move_to(end);
-        };
-        let weight = f64::from(weight);
-        if !(weight.is_finite() && weight > 0.0) {
+        if weight <= 0. {
             return self.line_to(end);
         }
+        if !weight.is_finite() {
+            return self.line_to(control).line_to(end);
+        }
+        if weight == 1. {
+            return self.quadratic_to(control, end);
+        }
+        self.ensure_open_contour();
+        let start = self.path.elements().last().and_then(PathEl::end_point)
+            .expect("drawing has an open contour");
+        let weight = f64::from(weight);
         fn append_conic(
             path: &mut BezPath,
             p0: Point,
