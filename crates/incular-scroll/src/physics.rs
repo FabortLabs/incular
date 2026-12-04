@@ -1836,10 +1836,10 @@ impl ScrollController {
             {
                 // Like applying new dimensions to Flutter's idle position,
                 // enabling page physics starts a zero-velocity ballistic.
-                state.queue_idle_page_snap(update.physics);
+                state.queue_idle_snap(update.physics);
             }
-        } else {
-            state.pending_page_snap = false;
+        } else if !matches!(update.physics.snap, SnapPhysics::FixedExtent { .. }) {
+            state.pending_idle_snap = false;
         }
         ExtentPublication {
             persistence,

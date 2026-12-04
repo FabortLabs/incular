@@ -3078,12 +3078,12 @@ impl WidgetTree {
             if controller.has_pending_settle() {
                 // An out-of-range jump or enabling PageView snapping on an
                 // idle position can start Flutter's `goBallistic(0)` motion.
-                let page_snap = controller.has_pending_page_snap();
+                let idle_snap = controller.has_pending_idle_snap();
                 let Some(simulation) = controller.take_pending_settle() else {
                     continue;
                 };
                 if reduced_motion {
-                    let target = if page_snap {
+                    let target = if idle_snap {
                         simulation.final_x()
                     } else {
                         controller
@@ -5993,6 +5993,10 @@ impl WidgetTree {
             RenderKind::SliverViewport { config } => {
                 (&config.controller, config.axis, config.physics)
             }
+            RenderKind::ListWheelScrollView { config } => {
+                let (controller, _) = config.scroll_interaction();
+                (controller, Axis::Vertical, controller.attached_physics())
+            }
             _ => return false,
         };
         if !self.viewport_lease_live(id, controller)
@@ -6033,6 +6037,10 @@ impl WidgetTree {
                 config.reverse,
                 config.physics,
             ),
+            RenderKind::ListWheelScrollView { config } => {
+                let (controller, _) = config.scroll_interaction();
+                (controller, Axis::Vertical, false, controller.attached_physics())
+            }
             _ => return false,
         };
         let offset = controller.offset();
@@ -6051,10 +6059,12 @@ impl WidgetTree {
         } else {
             return false;
         };
-        let changed = if matches!(physics.snap, incular_scroll::SnapPhysics::PageViewport) {
-            // A physical accessibility action first requests the ordinary
-            // 80% increment. A snapped PageView settles to a page afterward,
-            // rather than stopping in the middle like an ordinary viewport.
+        let changed = if matches!(
+            physics.snap,
+            incular_scroll::SnapPhysics::PageViewport | incular_scroll::SnapPhysics::FixedExtent { .. }
+        ) {
+            // The accessibility action requests the usual 80% increment.
+            // A page or wheel then settles at its configured snap point.
             let target = (offset + delta).clamp(min, max);
             controller.reveal_at(target);
             controller.offset() != offset
@@ -6159,6 +6169,10 @@ impl WidgetTree {
             } => (controller.clone(), *reverse, *physics),
             RenderKind::SliverViewport { config } => {
                 (config.controller.clone(), config.reverse, config.physics)
+            }
+            RenderKind::ListWheelScrollView { config } => {
+                let (controller, _) = config.scroll_interaction();
+                (controller.clone(), false, controller.attached_physics())
             }
             _ => return false,
         };

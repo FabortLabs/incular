@@ -392,7 +392,7 @@ impl MetricAttachment {
                     {
                         state.drive_delegate = None;
                     }
-                    state.pending_page_snap = false;
+                    state.pending_idle_snap = false;
                     state.cached_zero_page = None;
                     // Do not leave an awaitable request stranded in the
                     // detached position. Legacy untracked requests keep

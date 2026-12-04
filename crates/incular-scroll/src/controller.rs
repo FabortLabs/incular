@@ -355,7 +355,7 @@ pub(crate) struct ScrollState {
     pub(crate) pending_settle: bool,
     /// The idle PageView just enabled snapping; settle with its newly
     /// published viewport-based page geometry.
-    pub(crate) pending_page_snap: bool,
+    pub(crate) pending_idle_snap: bool,
     /// Set while a position beyond an extent is springing back, so unchanged
     /// republications keep it until it re-enters the range.
     pub(crate) springing_back: bool,
@@ -463,8 +463,11 @@ impl ScrollState {
 
 
 impl ScrollState {
-    pub(crate) fn queue_idle_page_snap(&mut self, physics: ScrollPhysics) -> bool {
-        if matches!(physics.snap, crate::physics::SnapPhysics::PageViewport)
+    pub(crate) fn queue_idle_snap(&mut self, physics: ScrollPhysics) -> bool {
+        if matches!(
+            physics.snap,
+            crate::physics::SnapPhysics::PageViewport | crate::physics::SnapPhysics::FixedExtent { .. }
+        )
             && self.metric_attachment.is_some()
             && self.viewport_extent > 0.
             && !self.activity_active
@@ -480,7 +483,7 @@ impl ScrollState {
                 self.viewport_extent,
             ) != self.offset
         {
-            self.pending_page_snap = true;
+            self.pending_idle_snap = true;
             true
         } else {
             false
@@ -1225,7 +1228,7 @@ impl ScrollController {
             let mut state = self.state.borrow_mut();
             let replaced = state.pending_animation.take();
             state.pending_settle = false;
-            state.pending_page_snap = false;
+            state.pending_idle_snap = false;
             state.pending_ballistic = None;
             (state.activity_active, replaced)
         };
@@ -1372,7 +1375,7 @@ impl ScrollController {
                 state.offset = value;
                 state.pending_restored_offset = None;
                 state.pending_settle = false;
-                state.pending_page_snap = false;
+                state.pending_idle_snap = false;
                 state.springing_back = false;
                 state.revision += 1;
             }
@@ -1387,8 +1390,8 @@ impl ScrollController {
     }
 
     /// Flutter's implicit reveal jumps to the target, then starts the
-    /// paged position's zero-velocity ballistic if the target is between
-    /// pages. It does not change the contract of an explicit Rust jump.
+    /// snap position's zero-velocity ballistic if the target is between
+    /// pages or fixed items. It does not change an explicit Rust jump.
     #[doc(hidden)]
     pub fn reveal_at(&self, offset: f32) {
         if !self.jump_to(offset) {
@@ -1398,7 +1401,7 @@ impl ScrollController {
             let mut state = self.state.borrow_mut();
             state
                 .last_physics
-                .is_some_and(|physics| state.queue_idle_page_snap(physics))
+                .is_some_and(|physics| state.queue_idle_snap(physics))
         };
         if scheduled {
             self.changes.notify();
@@ -1409,14 +1412,14 @@ impl ScrollController {
     #[must_use]
     pub fn has_pending_settle(&self) -> bool {
         let state = self.state.borrow();
-        state.pending_settle || state.pending_page_snap || state.pending_ballistic.is_some()
+        state.pending_settle || state.pending_idle_snap || state.pending_ballistic.is_some()
     }
 
     #[doc(hidden)]
     #[must_use]
-    pub fn has_pending_page_snap(&self) -> bool {
+    pub fn has_pending_idle_snap(&self) -> bool {
         let state = self.state.borrow();
-        state.pending_page_snap && !state.pending_settle && state.pending_ballistic.is_none()
+        state.pending_idle_snap && !state.pending_settle && state.pending_ballistic.is_none()
     }
 
     /// Takes a pending ballistic simulation from the current position,
@@ -1425,7 +1428,7 @@ impl ScrollController {
     #[doc(hidden)]
     pub fn take_pending_settle(&self) -> Option<FlingSimulation> {
         let mut state = self.state.borrow_mut();
-        let snap = std::mem::take(&mut state.pending_page_snap);
+        let snap = std::mem::take(&mut state.pending_idle_snap);
         if let Some((velocity, physics)) = state.pending_ballistic.take() {
             state.pending_settle = false;
             return crate::coordinator::clamped_ballistic(
@@ -1635,7 +1638,7 @@ impl ScrollController {
     ) {
         let (replaced, publish_start) = {
             let mut state = self.state.borrow_mut();
-            state.pending_page_snap = false;
+            state.pending_idle_snap = false;
             if exact_target || matches!(motion, ScrollDriveRequest::Simulation { .. }) {
                 state.pending_settle = false;
                 state.pending_ballistic = None;

@@ -2036,7 +2036,9 @@ impl WidgetTree {
                     Vec::new(),
                 )
             }
-            WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. } => {
+            WidgetKind::Scroll { .. }
+            | WidgetKind::SliverViewport { .. }
+            | WidgetKind::ListWheelScrollView { .. } => {
                 let (state, actions) = semantic_scroll_state_and_actions(render.object.kind());
                 (Some(SemanticRole::ScrollView), None, None, state, actions)
             }
@@ -2915,7 +2917,9 @@ impl WidgetTree {
                 return false;
             };
             match entry.widget.kind() {
-                WidgetKind::Scroll { .. } | WidgetKind::TwoDimensionalScrollView { .. } => {
+                WidgetKind::Scroll { .. }
+                | WidgetKind::ListWheelScrollView { .. }
+                | WidgetKind::TwoDimensionalScrollView { .. } => {
                     return true;
                 }
                 WidgetKind::SliverViewport { config }
@@ -3120,6 +3124,7 @@ impl WidgetTree {
             | WidgetKind::SelectableText { .. }
             | WidgetKind::TextField(_)
             | WidgetKind::Scroll { .. }
+            | WidgetKind::ListWheelScrollView { .. }
             | WidgetKind::SliverViewport { .. } => true,
             WidgetKind::Image { .. } => properties.label.is_some(),
             kind @ (WidgetKind::Gesture { .. } | WidgetKind::RawInput { .. }) => {
@@ -3352,6 +3357,7 @@ impl WidgetTree {
                     | WidgetKind::TextField(_)
                     | WidgetKind::SelectableText { .. }
                     | WidgetKind::Scroll { .. }
+                    | WidgetKind::ListWheelScrollView { .. }
                     | WidgetKind::SliverViewport { .. }
                     | WidgetKind::Table { .. }
             )
@@ -3446,6 +3452,7 @@ impl WidgetTree {
                 WidgetKind::Button(_) | WidgetKind::Image { .. } | WidgetKind::Gesture { .. }
                     | WidgetKind::RawInput { .. } | WidgetKind::TextField(_)
                     | WidgetKind::SelectableText { .. } | WidgetKind::Scroll { .. }
+                    | WidgetKind::ListWheelScrollView { .. }
                     | WidgetKind::SliverViewport { .. } | WidgetKind::Table { .. }
             ) {
                 return false;
@@ -3493,6 +3500,7 @@ impl WidgetTree {
                                 | WidgetKind::TextField(_)
                                 | WidgetKind::SelectableText { .. }
                                 | WidgetKind::Scroll { .. }
+                                | WidgetKind::ListWheelScrollView { .. }
                                 | WidgetKind::SliverViewport { .. }
                                 | WidgetKind::Table { .. }
                         );
@@ -3511,6 +3519,7 @@ impl WidgetTree {
                         && !matches!(kind, WidgetKind::Button(_) | WidgetKind::TextField(_)
                             | WidgetKind::Gesture { .. } | WidgetKind::RawInput { .. }
                             | WidgetKind::Image { .. } | WidgetKind::Scroll { .. }
+                            | WidgetKind::ListWheelScrollView { .. }
                             | WidgetKind::SliverViewport { .. } | WidgetKind::Table { .. });
                 }
                 let merges_validation = policy == SemanticTextMerge::CompatibleLabels;
@@ -3558,6 +3567,7 @@ impl WidgetTree {
                             | WidgetKind::TextField(_)
                             | WidgetKind::SelectableText { .. }
                             | WidgetKind::Scroll { .. }
+                            | WidgetKind::ListWheelScrollView { .. }
                             | WidgetKind::SliverViewport { .. }
                             | WidgetKind::Table { .. }
                     )
@@ -4764,6 +4774,10 @@ fn semantic_scroll_state_and_actions(
             config.semantic_child_count,
             config.physics,
         ),
+        RenderKind::ListWheelScrollView { config } => {
+            let (controller, _) = config.scroll_interaction();
+            (controller, Axis::Vertical, false, None, controller.attached_physics())
+        }
         _ => return (SemanticState::default(), Vec::new()),
     };
     semantic_scroll_position(controller, axis, reverse, child_count, physics)
@@ -5623,6 +5637,7 @@ fn is_simple_semantic_text_fragment(entry: &Element, delegated: bool) -> bool {
                 | WidgetKind::TextField(_)
                 | WidgetKind::SelectableText { .. }
                 | WidgetKind::Scroll { .. }
+                | WidgetKind::ListWheelScrollView { .. }
                 | WidgetKind::SliverViewport { .. }
                 | WidgetKind::Table { .. }
                 | WidgetKind::IndexedSemantics { .. }
@@ -5784,7 +5799,9 @@ pub(super) fn semantic_action_is_executable(
         | SemanticActionKind::ScrollDown => {
             matches!(
                 kind,
-                WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }
+                WidgetKind::Scroll { .. }
+                    | WidgetKind::SliverViewport { .. }
+                    | WidgetKind::ListWheelScrollView { .. }
             ) || matches!(kind, WidgetKind::TwoDimensionalScrollView { config } if !config.exclude_from_semantics)
                 || gesture_can_execute(kind, callbacks.gesture_policy, action)
         }
@@ -5804,7 +5821,9 @@ pub(super) fn semantic_action_is_executable(
         | SemanticActionKind::ScrollToOffset => {
             matches!(
                 kind,
-                WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }
+                WidgetKind::Scroll { .. }
+                    | WidgetKind::SliverViewport { .. }
+                    | WidgetKind::ListWheelScrollView { .. }
             ) || matches!(kind, WidgetKind::TwoDimensionalScrollView { config } if !config.exclude_from_semantics)
         }
         SemanticActionKind::Increment | SemanticActionKind::Decrement => {

@@ -559,3 +559,23 @@ still centers the logical row independently of its current projection.
 Thirty-six focused native wheel and scroll-accessibility tests passed.
 This is an authored comparison and does not add original registration
 credit.
+
+## Accessible scrolling belongs to the interactive wheel
+
+The [pinned wheel probe](reference-probes/test/wheel_accessibility_scroll_test.dart)
+mounts eight 40 px items in a 120 px wheel. Its retained scroll node
+reports offset 80, range 0–280, and the two vertical swipe actions,
+with no horizontal action. An upward accessibility swipe selects
+item 4 exactly once. Without snapping it stops at 176 px; fixed-item
+physics settle within one physical pixel of item 4's 160 px position
+at 3× scale. At 280 px the same node withdraws the forward swipe, and
+a stale forward request does not move it past the last item.
+
+Incular previously had projected semantic bounds for individual rows
+but no scroll node for their wheel. It now publishes and routes the
+live wheel position, and reuses the idle snapping path for fixed
+items. The raw layout viewport remains distinct from the interactive
+scroll view. Both pinned variants and 22 focused native checks passed,
+including projected row hits, reveal, and PageView snapping. The
+comparison uses host actions and does not exercise a physical screen
+reader. No original registration is added.
