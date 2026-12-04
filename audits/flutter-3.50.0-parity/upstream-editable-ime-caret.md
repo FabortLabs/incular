@@ -92,8 +92,24 @@ The full Kotlin shell compiles against Android API 35. The JVM
 fixture exercises the production subscription and payload with
 reversed selection, a composing emoji, changed and invalid
 composition, every immediate/monitor combination, and retirement.
-Run it with `run-android-cursor-anchor-jvm.sh /path/to/android.jar`.
+Run it with `run-android-ime-jvm.sh /path/to/android.jar`.
 This verifies the Kotlin subscription and payload, not dispatch
 on a real device or candidate-window position. Android still does
 not consume the separate `SetCaretRect` command. No registry cases
 were added.
+
+### Text snapshots for Android fullscreen keyboards
+
+The same pinned input connection responds to `getExtractedText`
+with the whole text, selection, and full-snapshot offsets. It
+supplies spans when requested and associates ongoing updates with
+the caller's request token. Incular now implements that host request
+instead of inheriting the platform's base implementation.
+
+The production subscription's JVM checks cover a reversed UTF-16
+selection, styled and plain snapshots, the monitor token being
+replaced, stopping monitoring, a null request, and a retired
+connection that can neither read nor publish. The fresh connection
+does not inherit a token. The same test runner compiles the whole
+Android shell and runs both IME subscription fixtures. A fullscreen
+keyboard program itself was not run; this adds no upstream cases.

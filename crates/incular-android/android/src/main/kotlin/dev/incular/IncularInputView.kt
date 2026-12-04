@@ -15,6 +15,8 @@ import android.view.SurfaceView
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedText
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 
@@ -139,6 +141,10 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
         )
     }
 
+    internal fun publishExtractedText(token: Int, snapshot: ExtractedTextSnapshot) {
+        imm.updateExtractedText(this, token, snapshot.toAndroid())
+    }
+
     internal fun publishCursorAnchor(snapshot: CursorAnchorSnapshot) {
         val builder = cursorAnchorBuilder
         builder.reset()
@@ -203,11 +209,33 @@ internal class IncularInputConnection(
 
     private fun active() = view.owns(this, client)
     private val cursorUpdates = CursorAnchorUpdates(::active, ::mirrorState, view::publishCursorAnchor)
+    private val extractedUpdates = ExtractedTextUpdates(
+        ::active,
+        ::extractedTextSnapshot,
+        view::publishExtractedText,
+    )
+
+    override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? {
+        val query = request?.let {
+            ExtractedTextQuery(it.token, it.flags and InputConnection.GET_TEXT_WITH_STYLES != 0)
+        }
+        return extractedUpdates.request(query, flags)?.toAndroid()
+    }
+
+    private fun extractedTextSnapshot(withStyles: Boolean): ExtractedTextSnapshot =
+        ExtractedTextSnapshot(
+            if (withStyles) mirror else mirror.toString(),
+            Selection.getSelectionStart(mirror),
+            Selection.getSelectionEnd(mirror),
+        )
 
     override fun requestCursorUpdates(cursorUpdateMode: Int): Boolean =
         cursorUpdates.request(cursorUpdateMode)
 
-    internal fun editingStateChanged() = cursorUpdates.editingStateChanged()
+    internal fun editingStateChanged() {
+        extractedUpdates.editingStateChanged()
+        cursorUpdates.editingStateChanged()
+    }
 
     override fun getEditable(): Editable? = mirror.takeIf { active() }
 
@@ -357,4 +385,13 @@ internal class IncularInputConnection(
         editingStateChanged()
         IncularNative.nativeEditingState(client, state.text, state.selStart, state.selEnd, state.compStart, state.compEnd)
     }
+}
+
+private fun ExtractedTextSnapshot.toAndroid(): ExtractedText = ExtractedText().also {
+    it.startOffset = 0
+    it.partialStartOffset = -1
+    it.partialEndOffset = -1
+    it.selectionStart = selectionStart
+    it.selectionEnd = selectionEnd
+    it.text = text
 }
