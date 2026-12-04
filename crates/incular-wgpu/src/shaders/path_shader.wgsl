@@ -1,7 +1,7 @@
 
 // Per-instance values are passed flat; only `local` and `coverage` vary
 // across the mesh.
-struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f32>, @location(1) @interpolate(flat) color: vec4<f32>, @location(2) @interpolate(flat) gradient: vec4<f32>, @location(3) @interpolate(flat) options: vec4<f32>, @location(4) @interpolate(flat) gradient_ext: vec4<f32>, @location(5) @interpolate(linear) coverage: f32, @location(6) @interpolate(flat) device_mapping: vec3<f32> };
+struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec3<f32>, @location(1) @interpolate(flat) color: vec4<f32>, @location(2) @interpolate(flat) gradient: vec4<f32>, @location(3) @interpolate(flat) options: vec4<f32>, @location(4) @interpolate(flat) gradient_ext: vec4<f32>, @location(5) @interpolate(linear) coverage: f32, @location(6) @interpolate(flat) device_mapping: vec3<f32> };
 @group(0) @binding(0) var gradient_lut: texture_2d<f32>;
 @group(0) @binding(1) var gradient_sampler: sampler;
 @vertex fn vs_main(@location(0) local: vec2<f32>, @location(1) affine: vec4<f32>, @location(2) translation: vec4<f32>, @location(3) surface: vec4<f32>, @location(4) color: vec4<f32>, @location(5) gradient: vec4<f32>, @location(6) options: vec4<f32>, @location(7) gradient_ext: vec4<f32>, @location(8) extrude: vec2<f32>, @location(9) coverage: f32) -> Out {
@@ -42,7 +42,10 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
   out.coverage = coverage;
   out.position = vec4<f32>((physical.x / surface.x * 2. - 1.) * w, (1. - physical.y / surface.y * 2.) * w, 0., w);
   out.color = color;
-  out.local = local;
+  // Both sides of a horizontal AA fringe share the unexpanded device
+  // boundary Y. Keep it alongside the gradient coordinates, independent
+  // of the triangle rasterizer's subpixel snapping of the expanded mesh.
+  out.local = vec3(local, numerator.y / w);
   out.gradient = gradient;
   out.options = options;
   out.gradient_ext = gradient_ext;
@@ -70,12 +73,22 @@ fn stable_sample(i: Out) -> vec2<f32> {
     if (i.device_mapping.z > 0.) {
         return (i.position.xy - i.device_mapping.xy) / i.device_mapping.z;
     }
-    return i.local;
+    return i.local.xy;
 }
 fn draw_color(i: Out) -> vec4<f32> {
   // Solid fills, the common case, never touch the gradient texture.
   var c=i.color; if(i.options.x>0.) { c=gradient_sample(stable_sample(i),i.options.x,i.gradient,i.gradient_ext); }
-  let a = clamp(i.coverage, 0., 1.);
+  var a = clamp(i.coverage, 0., 1.);
+  let gradient = vec2<f32>(dpdx(i.coverage), dpdy(i.coverage));
+  if (i.options.y == 0. && i.options.x == 0. && c.a == 1.
+      && abs(gradient.x) < 0.0005 && abs(abs(gradient.y) - 1.) < 0.0005) {
+    // A horizontal path edge uses the path scan converter's quarter-pixel
+    // row position, not the continuous fractional rect coverage. Snap
+    // the edge position, not alpha, so top and bottom edges agree at ties.
+    let direction = sign(gradient.y);
+    let snapped_y = floor(i.local.z * 4. + 0.5001) * 0.25;
+    a = clamp(0.5 + (i.position.y - snapped_y) * direction, 0., 1.);
+  }
   // Choose the byte-mask tie consistently at an exact half-covered
   // sample. The path coverage at other locations remains continuous.
   let coverage = select(a, 128. / 255., a == .5 && i.options.x == 0. && c.a == 1.);

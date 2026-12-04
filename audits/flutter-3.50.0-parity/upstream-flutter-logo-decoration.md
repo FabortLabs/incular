@@ -43,3 +43,36 @@ directory. Set `INCULAR_LOGO_REFERENCE_RGBA` to that file and run the
 ignored `full_default_logo_golden_matches_pinned_flutter_pixels`
 test in `incular-desktop` with a working wgpu backend. Binary
 captures are not committed.
+
+## Horizontal path fringes on the current Vulkan capture
+
+On the same SwiftShader Vulkan setup, the two complete renders differ
+at 5,024 RGBA pixels before the change and 4,528 after it. Pixels that
+disagree on zero versus nonzero alpha drop from 724 to 392. The two
+long faint rows just outside the horizontal logo beams disappear
+(physical x=532 check: alpha 32 → 0 at y=30 and y=569). The
+1,921 differences where both samples are opaque are unchanged. These
+numbers are for this backend and do not replace the older Mesa result
+above. The full golden remains an exact, failing comparison.
+
+A neutral pinned Canvas fixture tells apart a horizontal edge on a
+trapezoid from the same edge on a rectangle. The trapezoid's path fill
+snaps the edge to quarter-device-pixel rows, rounding an exact tie
+toward increasing Y. The rectangle retains finer fractional coverage.
+At a top edge fraction of 0.9 the pinned trapezoid gives alpha 0
+outside while the rectangle gives 26; the old native trapezoid gave 32.
+
+For opaque solid path fills with a horizontal device-space coverage
+ramp, wgpu now carries the unexpanded device Y of the fringe vertices
+and snaps that edge before deriving alpha. Inferring the boundary from
+interpolated coverage can instead move a 569.109 edge up to the 569.125
+tie and leave a visible row; the vertex coordinate avoids that error.
+The ordinary rectangle, gradients, hairline paths and diagonal ramp
+keep their own existing coverage rules.
+
+The authored `horizontal_polygon_edge_coverage_test.dart` and native
+`flutter350_horizontal_polygon_edge` sample at 1× and 2×. This is distinct
+from the complete-logo golden and adds no upstream registration credit.
+
+Both pinned variants and 14 required Vulkan raster checks passed, including
+336 sampled alpha values across the trapezoid and rectangle fixture.
