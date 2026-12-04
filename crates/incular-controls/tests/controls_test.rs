@@ -230,6 +230,7 @@ fn theme_scope_changes_materialized_button_surface() {
             .expect("layout");
         let root = scoped_child(&tree, scope);
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .find_map(|command| match command {
@@ -404,7 +405,7 @@ fn text_field_focus_outline_traces_the_outer_rounded_box() {
         .expect("focus");
     tree.layout(Constraints::loose(Size::new(400.0, 300.0)))
         .expect("layout focused");
-    let rects = border_rects(&tree.paint(), focus_color);
+    let rects = border_rects(&tree.paint().expanded(), focus_color);
     assert_eq!(rects.len(), 1, "one focus outline: {rects:?}");
     let outline = rects[0];
     for (got, want, what) in [
