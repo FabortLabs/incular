@@ -100,6 +100,25 @@ pub mod devtools {
 /// injecting OS input or capturing the desktop.
 pub mod testing {
     pub use incular_runtime::{PointSpace, Screenshot, Simulation, SimulationError};
+
+    /// Evaluates the mounted view without asking the caller to supply pixels.
+    /// Text contrast uses an offscreen WGPU capture of the last painted
+    /// retained application frame. Semantic-only requests do not read the GPU.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "desktop-host"))]
+    pub fn flutter_accessibility_evaluations(
+        runtime: &mut incular_runtime::Runtime,
+        renderer: &mut incular_wgpu::WgpuRenderer,
+        parameters: &std::collections::HashMap<String, String>,
+    ) -> Result<
+        incular_runtime::FlutterAccessibilityEvaluationResult,
+        incular_runtime::FlutterAccessibilityEvaluationError,
+    > {
+        runtime.flutter_accessibility_evaluations_from_current_frame(parameters, |scene| {
+            let frame = renderer.capture_layer_image(scene)?;
+            Screenshot::from_rgba8(frame.width, frame.height, frame.rgba8)
+                .map_err(|error| error.to_string())
+        })
+    }
 }
 
 /// Motion: `.motion()` states, presence, layout and shared elements; `.transition()`;

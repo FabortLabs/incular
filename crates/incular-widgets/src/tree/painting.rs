@@ -905,6 +905,34 @@ impl WidgetTree {
         self.compositor.record_offset_layer_for_image(layer, bounds, pixel_ratio)
     }
 
+    /// Records the entire last painted view without inserting a repaint
+    /// boundary or advancing the frame. Native surfaces outside the retained
+    /// compositor are not part of this recording.
+    #[must_use]
+    pub fn record_painted_view_for_image(
+        &mut self,
+        pixel_ratio: f64,
+    ) -> Option<incular_rendering::LayerImageScene> {
+        let render = self.render_id(self.root?)?;
+        let node = self.renders.get(render.0)?;
+        if !node.participates_in_paint()
+            || node.geometry.constraints.is_none()
+            || node.dirty.contains(DirtyFlags::LAYOUT)
+            || node.subtree_needs_paint
+        {
+            return None;
+        }
+        let viewport = self.environment().viewport;
+        let size = if viewport.width > 0. && viewport.height > 0. {
+            viewport
+        } else {
+            node.size
+        };
+        let layer = self.compositor.root()?;
+        let bounds = Rect::from_origin_size(Offset::ZERO, size);
+        self.compositor.record_offset_layer_for_image(layer, bounds, pixel_ratio)
+    }
+
     fn release_closed_detached_overlay_layers(
         &mut self,
         detached: &[super::retained::DetachedOverlayRoot],

@@ -15,10 +15,42 @@ names as the pinned callback; the other rules remain separately
 available rather than being silently accepted by this interface.
 Invalid input is rejected before capture is required.
 
-Text contrast can return a finding from an actual WGPU frame of the
-mounted view. That comparison is partial: the native caller supplies
-the capture, while the Flutter callback obtains its image internally.
-The Incular method is a direct native request interface, not a
+The initial text-contrast comparison supplied a captured WGPU frame
+from the caller. The follow-up below removes that requirement. The
+Incular method remains a direct native request interface rather than a
 Dart VM service registration.
 
 Seven focused runtime JSON/request checks and four WGPU contrast checks passed.
+
+## Text contrast captures the retained view
+
+Pinned `:116` passed unchanged. Native testing now invokes a single
+accessibility evaluation request on its mounted view and WGPU renderer.
+The request validates arguments first and captures the current retained
+compositor root itself at one pixel per logical unit; callers neither
+insert a `RepaintBoundary` nor supply image bytes. Invalid requests and
+semantic-only rules never ask the renderer to rasterize.
+
+The native view matches the reference's centered 14px light-gray text on
+white. A genuine 800×600 WGPU readback at a configured 2× device scale
+produces one contrast finding with an actual retained semantic node ID.
+Changing that same mounted view to black text, then completing its frame,
+makes the result empty. The capture does not cause a build, layout, paint,
+or presentation of a new application frame. A request before initial
+paint or after invalidation is rejected without readback, and a renderer
+returning mismatched dimensions is rejected rather than sampled.
+
+This pairs :116 with an interface difference. Incular's renderer-backed
+native testing request uses the painted view; Flutter reaches its view
+through the Dart service extension. Native surfaces outside the retained
+compositor are not captured.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
+  widgets/accessibility_evaluations_service_extension_test.dart \
+  'accessibilityEvaluations service extension returns violations for MinimumTextContrastEvaluation'
+cargo test --locked --offline -j1 -p incular --no-default-features \
+  --features vulkan --test flutter350_accessibility_contrast_pixels -- --test-threads=1
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_accessibility_evaluation_service -- --test-threads=1
+```

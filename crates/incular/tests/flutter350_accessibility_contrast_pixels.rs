@@ -302,3 +302,119 @@ fn flutter_shaped_request_reports_text_contrast_from_a_captured_runtime_frame() 
     );
     assert!(finding.node_id.parse::<u64>().is_ok());
 }
+
+#[test]
+fn flutter_shaped_contrast_command_captures_the_current_view_without_a_boundary() {
+    use incular_config::{RuntimeEnvironment, TextDirection};
+    use incular_runtime::{FlutterAccessibilityEvaluationError as Error, Runtime, Screenshot};
+    use incular_text::TextStyle;
+    use incular_widgets::Text;
+    use std::cell::Cell;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let mount = |color| {
+        let label = Text::new("low contrast")
+            .text_direction(TextDirection::Ltr)
+            .style(TextStyle::default().font_size(14.).color(color));
+        ColoredBox::new(
+            Color::WHITE,
+            Center::new(
+                SizedBox::new()
+                    .width(100.)
+                    .height(100.)
+                    .child(Center::new(label)),
+            ),
+        )
+        .into()
+    };
+    let size = Size::new(800., 600.);
+    let constraints = Constraints::tight(size);
+    let mut runtime = Runtime::new(mount(LIGHT_GREY)).unwrap();
+    runtime.set_environment(RuntimeEnvironment {
+        viewport: size,
+        scale_factor: 2.,
+        ..Default::default()
+    });
+    runtime.set_platform_semantics_enabled(true);
+    let arguments = [
+        ("type", "minimumTextContrast"),
+        ("minNormalTextContrastRatio", "4.5"),
+        ("minLargeTextContrastRatio", "3.0"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value.to_owned()))
+    .collect();
+    let no_capture = |_: &incular_rendering::LayerImageScene| -> Result<Screenshot, String> {
+        panic!("this request must not touch the renderer")
+    };
+    assert_eq!(
+        runtime.flutter_accessibility_evaluations_from_current_frame(&arguments, no_capture),
+        Err(Error::MissingCapture)
+    );
+    runtime.run_frame_at(constraints, Instant::now()).unwrap();
+    let root = runtime.tree().root().unwrap();
+    assert!(
+        runtime
+            .tree_mut()
+            .record_repaint_boundary_for_image(root, 1.)
+            .is_none(),
+        "the view must not rely on a test-only repaint boundary"
+    );
+
+    let diag = runtime.tree().diagnostics();
+    let captures = Cell::new(0);
+    let mut capture = |scene: &incular_rendering::LayerImageScene| -> Result<Screenshot, String> {
+        captures.set(captures.get() + 1);
+        assert_eq!(
+            scene.physical_size(),
+            (800, 600),
+            "logical-pixel contrast frame"
+        );
+        let frame = renderer.capture_layer_image(scene)?;
+        Screenshot::from_rgba8(frame.width, frame.height, frame.rgba8)
+            .map_err(|error| error.to_string())
+    };
+    let response = runtime
+        .flutter_accessibility_evaluations_from_current_frame(&arguments, &mut capture)
+        .unwrap();
+    let [finding] = response.result.as_slice() else {
+        panic!("{response:?}")
+    };
+    assert!(
+        finding
+            .message
+            .contains("Expected contrast ratio of at least 4.5")
+    );
+    assert!(finding.node_id.parse::<u64>().is_ok());
+    assert_eq!(captures.get(), 1);
+    assert_eq!(runtime.tree().diagnostics(), diag);
+
+    // A renderer returning the wrong view size is not a valid contrast frame.
+    assert!(matches!(
+        runtime.flutter_accessibility_evaluations_from_current_frame(&arguments, |_| {
+            Screenshot::from_rgba8(1, 1, vec![0; 4])
+        }),
+        Err(Error::CaptureFailed(_))
+    ));
+    runtime.tree_mut().mark_paint(root).unwrap();
+    assert_eq!(
+        runtime.flutter_accessibility_evaluations_from_current_frame(&arguments, no_capture),
+        Err(Error::MissingCapture)
+    );
+    runtime.schedule_update(root, mount(Color::BLACK)).unwrap();
+    runtime.run_frame_at(constraints, Instant::now()).unwrap();
+    assert!(
+        incular::testing::flutter_accessibility_evaluations(
+            &mut runtime,
+            &mut renderer,
+            &arguments,
+        )
+        .unwrap()
+        .result
+        .is_empty()
+    );
+    assert_eq!(captures.get(), 1);
+}
