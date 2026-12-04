@@ -11,6 +11,18 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
             );
         }
         "composite_shader" => include_str!("src/clip_math.wgsl"),
+        "filtered_path_shader" => {
+            let common = include_str!("src/shaders/path_shader.wgsl");
+            let identity = "fn filter_path_source(color: vec4<f32>) -> vec4<f32> { return color; }";
+            let (before, after) = common.split_once(identity).expect("path filter hook");
+            return format!(
+                "{before}\n{base}\n{after}\n{}\n{}\n{}\n{}",
+                include_str!("src/gradient_sample.wgsl"),
+                include_str!("src/gradient_dither.wgsl"),
+                include_str!("src/artistic_blend.wgsl"),
+                include_str!("src/color_filter_math.wgsl"),
+            );
+        }
         "path_shader" | "rrect_shader" | "square_rect_shader" => {
             return format!(
                 "{base}\n{}\n{}",
@@ -61,6 +73,7 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
                 | "convex_path_shader"
                 | "image_shader"
                 | "filtered_image_shader"
+                | "filtered_path_shader"
                 | "text_shader"
                 | "composite_shader"
         )

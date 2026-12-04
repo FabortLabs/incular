@@ -60,6 +60,7 @@ impl BatchPlan {
                 | PaintCommand::RRect { .. }
                 | PaintCommand::Border { .. }
                 | PaintCommand::FillPath { .. }
+                | PaintCommand::FilteredPath { .. }
                 | PaintCommand::StrokePath { .. }
                 | PaintCommand::PushClip { .. }
                 | PaintCommand::PushClipRRect { .. }

@@ -58,7 +58,7 @@ pub(crate) enum BlendSource {
     Effect,
 }
 #[derive(Debug)]
-pub(crate) struct ImagePaintFilter {
+pub(crate) struct SourcePaintFilter {
     pub(crate) params: GpuColorMatrixParams,
     pub(crate) binding: wgpu::BindGroup,
 }
@@ -79,7 +79,7 @@ pub(crate) enum DrawBatch {
         sampling: ImageSampling,
         clip: ClipState,
         instances: Vec<GpuImageInstance>,
-        filter: Option<std::sync::Arc<ImagePaintFilter>>,
+        filter: Option<std::sync::Arc<SourcePaintFilter>>,
     },
     RoundedRects {
         clip: ClipState,
@@ -93,6 +93,7 @@ pub(crate) enum DrawBatch {
         key: PathMeshKey,
         gradient: Option<GradientId>,
         instance: GpuPathInstance,
+        filter: Option<std::sync::Arc<SourcePaintFilter>>,
     },
     StencilRRect {
         clip: ClipState,
@@ -835,7 +836,7 @@ pub(crate) fn append_image(
             let Some(binding) = make_binding(params) else {
                 return;
             };
-            Some(std::sync::Arc::new(ImagePaintFilter { params, binding }))
+            Some(std::sync::Arc::new(SourcePaintFilter { params, binding }))
         } else {
             None
         };

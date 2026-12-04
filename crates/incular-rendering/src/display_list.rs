@@ -137,6 +137,14 @@ pub enum PaintCommand {
         brush: Brush,
         stroke: Stroke,
     },
+    /// Applies a source filter to the sampled brush before path coverage.
+    FilteredPath {
+        path: Arc<Path>,
+        brush: Brush,
+        filter: Arc<ColorFilter>,
+        fill_rule: FillRule,
+        stroke: Option<Stroke>,
+    },
     /// Source is image pixels; destination is local logical geometry.
     Image {
         image: ImageHandle,
@@ -422,6 +430,22 @@ impl PaintCommand {
                     stroke: sb,
                 },
             ) => sa == sb && ba == bb && shared(a, b),
+            (
+                Self::FilteredPath {
+                    path: a,
+                    brush: ba,
+                    filter: fa,
+                    fill_rule: ra,
+                    stroke: sa,
+                },
+                Self::FilteredPath {
+                    path: b,
+                    brush: bb,
+                    filter: fb,
+                    fill_rule: rb,
+                    stroke: sb,
+                },
+            ) => fa == fb && ra == rb && sa == sb && ba == bb && shared(a, b),
             (
                 Self::PushClipPath {
                     path: a,
@@ -942,6 +966,15 @@ fn canvas_paint_brush(paint: &Paint) -> Cow<'_, Brush> {
     Cow::Owned(Brush::Solid(Color::rgba(r, g, b, a)))
 }
 
+fn canvas_shader_filter(paint: &Paint) -> Option<ColorFilter> {
+    match paint.brush_value() {
+        Brush::Solid(_) => None,
+        _ => paint
+            .color_filter_value()
+            .filter(|filter| !filter.is_identity()),
+    }
+}
+
 fn canvas_brush_in_rect(mut brush: Brush, origin: Offset) -> Brush {
     // Canvas shader positions are expressed in the canvas's local space.
     // The analytic rectangle primitive instead samples relative to its box.
@@ -1004,9 +1037,19 @@ impl Canvas {
     }
     /// Lowers a [`Paint`] to the existing renderer-neutral path command.
     ///
-    /// A solid color filter is applied before geometric coverage. Shader
-    /// color filters and nondefault blend modes are not lowered here.
+    /// Color filtering happens before geometric coverage. Nondefault
+    /// destination blend modes are not lowered here.
     pub fn draw_path(&mut self, path: Arc<Path>, paint: &Paint, fill_rule: FillRule) {
+        if let Some(filter) = canvas_shader_filter(paint) {
+            self.list.push(PaintCommand::FilteredPath {
+                path,
+                brush: paint.brush_value().clone(),
+                filter: Arc::new(filter),
+                fill_rule,
+                stroke: (paint.style_value() == PaintStyle::Stroke).then(|| paint.stroke_value()),
+            });
+            return;
+        }
         match paint.style_value() {
             PaintStyle::Fill => {
                 self.fill_path(path, canvas_paint_brush(paint).into_owned(), fill_rule)
@@ -1021,13 +1064,21 @@ impl Canvas {
     /// Draws one segment. A line always uses the paint's stroke settings,
     /// regardless of its shape style.
     pub fn draw_line(&mut self, start: Offset, end: Offset, paint: &Paint) {
-        self.draw_segment(start, end, &canvas_paint_brush(paint), paint.stroke_value());
+        let filter = canvas_shader_filter(paint).map(Arc::new);
+        self.draw_segment(
+            start,
+            end,
+            &canvas_paint_brush(paint),
+            paint.stroke_value(),
+            filter.as_ref(),
+        );
     }
 
     /// Draws point marks or independent segments. In point mode, both
     /// butt and square caps make square marks, as do zero-width strokes.
     pub fn draw_points(&mut self, mode: PointMode, points: &[Offset], paint: &Paint) {
         let brush = canvas_paint_brush(paint);
+        let filter = canvas_shader_filter(paint).map(Arc::new);
         let mut stroke = paint.stroke_value();
         match mode {
             PointMode::Points => {
@@ -1035,31 +1086,45 @@ impl Canvas {
                     stroke.cap = LineCap::Square;
                 }
                 for &at in points {
-                    self.record_segment(at, at, &brush, stroke);
+                    self.record_segment(at, at, &brush, stroke, filter.as_ref());
                 }
             }
             PointMode::Lines => {
                 for pair in points.chunks_exact(2) {
-                    self.draw_segment(pair[0], pair[1], &brush, stroke);
+                    self.draw_segment(pair[0], pair[1], &brush, stroke, filter.as_ref());
                 }
             }
             PointMode::Polygon => {
                 for pair in points.windows(2) {
-                    self.draw_segment(pair[0], pair[1], &brush, stroke);
+                    self.draw_segment(pair[0], pair[1], &brush, stroke, filter.as_ref());
                 }
             }
         }
     }
 
-    fn draw_segment(&mut self, start: Offset, end: Offset, brush: &Brush, mut stroke: Stroke) {
+    fn draw_segment(
+        &mut self,
+        start: Offset,
+        end: Offset,
+        brush: &Brush,
+        mut stroke: Stroke,
+        filter: Option<&Arc<ColorFilter>>,
+    ) {
         // Hairline line and polygon modes use butt behavior, unlike hairline stamps.
         if stroke.width == 0. {
             stroke.cap = LineCap::Butt;
         }
-        self.record_segment(start, end, brush, stroke);
+        self.record_segment(start, end, brush, stroke, filter);
     }
 
-    fn record_segment(&mut self, start: Offset, end: Offset, brush: &Brush, stroke: Stroke) {
+    fn record_segment(
+        &mut self,
+        start: Offset,
+        end: Offset,
+        brush: &Brush,
+        stroke: Stroke,
+        filter: Option<&Arc<ColorFilter>>,
+    ) {
         if start == end && stroke.cap == LineCap::Butt
             || ![start.x, start.y, end.x, end.y]
                 .into_iter()
@@ -1069,7 +1134,18 @@ impl Canvas {
         }
         let mut path = Path::builder();
         path.move_to(start).line_to(end);
-        self.stroke_path(Arc::new(path.build()), brush.clone(), stroke);
+        let path = Arc::new(path.build());
+        if let Some(filter) = filter {
+            self.list.push(PaintCommand::FilteredPath {
+                path,
+                brush: brush.clone(),
+                filter: Arc::clone(filter),
+                fill_rule: FillRule::NonZero,
+                stroke: Some(stroke),
+            });
+        } else {
+            self.stroke_path(path, brush.clone(), stroke);
+        }
     }
 
     /// Draws a filled or center-stroked rectangle. As with an oval,
@@ -1081,7 +1157,7 @@ impl Canvas {
         if self.draw_collapsed_outline(rect, paint) {
             return;
         }
-        if paint.style_value() == PaintStyle::Fill {
+        if paint.style_value() == PaintStyle::Fill && canvas_shader_filter(paint).is_none() {
             let brush = canvas_paint_brush(paint);
             if let Brush::Solid(color) = brush.as_ref() {
                 self.rect(rect, *color);
@@ -1113,6 +1189,7 @@ impl Canvas {
                     cap: LineCap::Butt,
                     ..paint.stroke_value()
                 },
+                canvas_shader_filter(paint).map(Arc::new).as_ref(),
             );
         }
         true
@@ -1122,7 +1199,7 @@ impl Canvas {
     pub fn draw_rrect(&mut self, rounded: RRect, paint: &Paint) {
         if rounded.radii.is_zero() {
             self.draw_rect(rounded.rect, paint);
-        } else if paint.style_value() == PaintStyle::Fill {
+        } else if paint.style_value() == PaintStyle::Fill && canvas_shader_filter(paint).is_none() {
             self.rrect(
                 rounded,
                 canvas_brush_in_rect(canvas_paint_brush(paint).into_owned(), rounded.rect.origin),
@@ -1235,11 +1312,7 @@ impl Canvas {
             return;
         };
         if wide_stroke {
-            self.fill_path(
-                Arc::new(path),
-                canvas_paint_brush(paint).into_owned(),
-                FillRule::NonZero,
-            );
+            self.draw_path(Arc::new(path), &paint.clone().fill(), FillRule::NonZero);
         } else {
             self.draw_path(Arc::new(path), paint, FillRule::NonZero);
         }

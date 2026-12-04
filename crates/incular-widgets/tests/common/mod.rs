@@ -86,6 +86,7 @@ pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::Border { .. }
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
+            | PaintCommand::FilteredPath { .. }
             | PaintCommand::PushClip { .. }
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipPath { .. }
@@ -134,6 +135,7 @@ pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::Border { .. }
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
+            | PaintCommand::FilteredPath { .. }
             | PaintCommand::PushClip { .. }
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipPath { .. }

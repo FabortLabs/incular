@@ -64,6 +64,7 @@ impl WgpuRenderer {
             clip,
             key,
             gradient: gradient_id,
+            filter: None,
             instance: path_instance(
                 brush,
                 kind,
@@ -72,6 +73,78 @@ impl WgpuRenderer {
             ),
         });
     }
+    pub(super) fn append_filtered_path(
+        &mut self,
+        batches: &mut Vec<DrawBatch>,
+        clip: ClipState,
+        path: &Path,
+        kind: PathMeshKind,
+        brush: &Brush,
+        placement: PathPlacement,
+        filter: ColorFilter,
+    ) {
+        if clip == ClipState::Empty || !path_visible(path, kind, placement, clip) {
+            return;
+        }
+        let kind = match kind {
+            PathMeshKind::Fill(rule) => crate::render_plan::fill_mesh_kind(rule, placement),
+            _ => crate::render_plan::stroke_fringe_for_placement(path, kind, placement),
+        };
+        let key = PathMeshKey {
+            path: path.id(),
+            kind,
+        };
+        if !self.ensure_path_mesh(key, path) {
+            return;
+        }
+        let Some(gradient) = self.ensure_gradient(brush) else {
+            return;
+        };
+        let ([stage, mode], color) = filter.stage().encoded();
+        let params = GpuColorMatrixParams {
+            matrix: filter.to_matrix(),
+            stage: [stage, mode, 0, 0],
+            color,
+        };
+        let source_filter = if let Some(DrawBatch::Path {
+            gradient: Some(previous_gradient),
+            filter: Some(previous_filter),
+            ..
+        }) = batches.last()
+            && *previous_gradient == gradient
+            && previous_filter.params == params
+        {
+            previous_filter.clone()
+        } else {
+            let key = GradientResourceKey {
+                gradient,
+                format: self.window_gpu.config.format,
+            };
+            let Some(entry) = self.gradient_cache.get(&key) else {
+                return;
+            };
+            let view = entry
+                .resource
+                .resource
+                ._texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            let binding = self.source_filter_bind_group(&view, &self.gradient_sampler, params);
+            std::sync::Arc::new(SourcePaintFilter { params, binding })
+        };
+        batches.push(DrawBatch::Path {
+            clip,
+            key,
+            gradient: Some(gradient),
+            filter: Some(source_filter),
+            instance: path_instance(
+                brush,
+                kind,
+                placement,
+                [self.target_width as f32, self.target_height as f32],
+            ),
+        });
+    }
+
     pub(super) fn append_convex_path(
         &mut self,
         batches: &mut Vec<DrawBatch>,
@@ -91,6 +164,7 @@ impl WgpuRenderer {
             key,
             gradient: None,
             instance,
+            filter: None,
         });
         true
     }
@@ -542,13 +616,24 @@ impl WgpuRenderer {
             &image.resource.view
         };
         let sampler = self.image_samplers.get(&sampling)?;
-        let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("incular image paint filter parameters"),
-            contents: bytemuck::bytes_of(&params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("incular image paint filter"),
+        Some(self.source_filter_bind_group(view, sampler, params))
+    }
+
+    fn source_filter_bind_group(
+        &self,
+        view: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+        params: GpuColorMatrixParams,
+    ) -> wgpu::BindGroup {
+        let uniform = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("incular source paint filter parameters"),
+                contents: bytemuck::bytes_of(&params),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("incular source paint filter"),
             layout: &self.color_matrix_bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -564,7 +649,7 @@ impl WgpuRenderer {
                     resource: uniform.as_entire_binding(),
                 },
             ],
-        }))
+        })
     }
 
     pub(super) fn image_bind_group(

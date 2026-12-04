@@ -200,7 +200,9 @@ impl WgpuRenderer {
                     }
                     &self.rounded_rect_pipeline
                 }
-                DrawBatch::Path { instance, .. } => self.path_pipeline_for(instance),
+                DrawBatch::Path { instance, filter, .. } => {
+                    if filter.is_some() { &self.filtered_path_pipeline } else { self.path_pipeline_for(instance) }
+                }
                 DrawBatch::StencilRRect {
                     increment: true, ..
                 } => &self.stencil_rrect_increment_pipeline,
@@ -485,7 +487,7 @@ impl WgpuRenderer {
                         run_start = run_end;
                     }
                 }
-                DrawBatch::Path { key, gradient, instance, .. } => {
+                DrawBatch::Path { key, gradient, instance, filter, .. } => {
                     let start = path_offset;
                     path_offset += std::mem::size_of::<GpuPathInstance>() as u64;
                     if let Some(mesh) = self.gpu_path_cache.get_mut(key) {
@@ -497,8 +499,13 @@ impl WgpuRenderer {
                     let Some(mesh) = self.gpu_path_cache.get(key) else {
                         continue;
                     };
-                    pass.set_pipeline(self.path_pipeline_for(instance).get_for(stenciled)?);
-                    pass.set_bind_group(0, gradient_bind_group, &[]);
+                    if let Some(filter) = filter {
+                        pass.set_pipeline(self.filtered_path_pipeline.get_for(stenciled)?);
+                        pass.set_bind_group(0, &filter.binding, &[]);
+                    } else {
+                        pass.set_pipeline(self.path_pipeline_for(instance).get_for(stenciled)?);
+                        pass.set_bind_group(0, gradient_bind_group, &[]);
+                    }
                     quad_bound = false;
                     pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                     pass.set_vertex_buffer(1, self.path_instances.slice(start..path_offset));

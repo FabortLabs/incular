@@ -293,6 +293,7 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
             | PaintCommand::Border { .. }
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
+            | PaintCommand::FilteredPath { .. }
             | PaintCommand::PushClip { .. }
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipOval { .. }

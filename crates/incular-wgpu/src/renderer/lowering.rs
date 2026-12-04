@@ -490,6 +490,24 @@ impl WgpuRenderer {
                         self.append_path(batches, clip, path, kind, brush, placement);
                     }
                 }
+                PaintCommand::FilteredPath {
+                    path,
+                    brush,
+                    filter,
+                    fill_rule,
+                    stroke,
+                } => {
+                    let placement = PathPlacement { transform, scale };
+                    let kind = match stroke {
+                        None => Some(PathMeshKind::Fill(*fill_rule)),
+                        Some(stroke) => stroke_mesh_kind(*stroke, placement),
+                    };
+                    if let Some(kind) = kind {
+                        self.append_filtered_path(
+                            batches, clip, path, kind, brush, placement, **filter,
+                        );
+                    }
+                }
                 PaintCommand::GlyphRun { run, .. } | PaintCommand::ClearGlyphRun { run } => {
                     let (color, clear) = match command {
                         PaintCommand::GlyphRun { color, .. } => (*color, false),
@@ -1837,7 +1855,7 @@ impl WgpuRenderer {
         if !self.ensure_path_mesh(key, path) {
             return false;
         }
-        batches.push(DrawBatch::Path { clip, key, gradient: None, instance });
+        batches.push(DrawBatch::Path { clip, key, gradient: None, instance, filter: None });
         true
     }
 

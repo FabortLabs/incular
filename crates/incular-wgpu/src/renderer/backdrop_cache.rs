@@ -272,10 +272,15 @@ impl WgpuRenderer {
                 key,
                 gradient,
                 instance,
+                filter,
             } if visible(*clip) => {
                 Header::new(4, *clip).write(hasher);
                 key.hash(hasher);
                 gradient.hash(hasher);
+                filter.is_some().hash(hasher);
+                if let Some(filter) = filter {
+                    hasher.write(bytemuck::bytes_of(&filter.params));
+                }
                 hasher.write(bytemuck::bytes_of(instance));
             }
             // A mask changes what every draw up to its pop covers.

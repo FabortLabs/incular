@@ -267,6 +267,7 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) rounded_rect_pipeline: DeferredPipeline,
     pub(crate) square_rect_pipeline: DeferredPipeline,
     pub(crate) path_pipeline: DeferredPipeline,
+    pub(crate) filtered_path_pipeline: DeferredPipeline,
     pub(crate) convex_path_pipeline: DeferredPipeline,
     pub(crate) composite_pipeline: DeferredPipeline,
     pub(crate) straight_alpha_present_pipeline: DeferredPipeline,
@@ -313,6 +314,7 @@ impl SharedPipelineResources {
             &self.rounded_rect_pipeline,
             &self.square_rect_pipeline,
             &self.path_pipeline,
+            &self.filtered_path_pipeline,
             &self.convex_path_pipeline,
             &self.composite_pipeline,
             &self.straight_alpha_present_pipeline,
@@ -363,6 +365,7 @@ pub(crate) enum PipelineClass {
     SquareRect,
     /// Retained tessellated geometry: Kurbo paths filled/stroked through Lyon.
     Path,
+    FilteredPath,
     /// Analytic device-pixel coverage of a small solid convex polygon.
     ConvexPath,
     /// Offscreen group composite (opacity, drop shadows).
@@ -577,6 +580,17 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             shader_module_label: "incular retained path shader",
             shader: PATH_SHADER,
             resources: ResourceSet::Gradients,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::FilteredPath,
+            label: "incular filtered path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
             streams: VertexStreams::PathInstances,
             blend: ColorBlend::StraightAlpha,
             stencil: StencilRequirement::ContentEqualKeep,
@@ -991,6 +1005,7 @@ pub(crate) fn create_contract_pipeline(
                 | PipelineClass::RoundedRect
                 | PipelineClass::SquareRect
                 | PipelineClass::Path
+                | PipelineClass::FilteredPath
                 | PipelineClass::ConvexPath
                 | PipelineClass::Composite
         );
@@ -1211,6 +1226,7 @@ pub(crate) async fn create_shared_pipeline_resources(
     let rounded_rect_pipeline = take_pipeline(PipelineClass::RoundedRect);
     let square_rect_pipeline = take_pipeline(PipelineClass::SquareRect);
     let path_pipeline = take_pipeline(PipelineClass::Path);
+    let filtered_path_pipeline = take_pipeline(PipelineClass::FilteredPath);
     let convex_path_pipeline = take_pipeline(PipelineClass::ConvexPath);
     let composite_pipeline = take_pipeline(PipelineClass::Composite);
     let straight_alpha_present_pipeline = take_pipeline(PipelineClass::StraightAlphaPresent);
@@ -1241,6 +1257,7 @@ pub(crate) async fn create_shared_pipeline_resources(
         rounded_rect_pipeline,
         square_rect_pipeline,
         path_pipeline,
+        filtered_path_pipeline,
         convex_path_pipeline,
         composite_pipeline,
         straight_alpha_present_pipeline,

@@ -87,6 +87,7 @@ fn stable_sample(i: Out) -> vec2<f32> {
     }
     return i.local.xy;
 }
+fn filter_path_source(color: vec4<f32>) -> vec4<f32> { return color; }
 fn draw_color(i: Out) -> vec4<f32> {
   let gradient = vec2<f32>(dpdx(i.coverage), dpdy(i.coverage));
   // Solid fills, the common case, never touch the gradient texture.
@@ -99,6 +100,7 @@ fn draw_color(i: Out) -> vec4<f32> {
       c = dither_gradient_rgb(c, i.position.xy);
     }
   }
+  c = filter_path_source(c);
   var a = clamp(i.coverage, 0., 1.);
   let flat_affine = i.options.y == 0. && abs(abs(gradient.y) - 1.) < 0.0005;
   let flat_projected = i.options.y < 0. && i.options.w == 1. && abs(gradient.y) > 0.5;
