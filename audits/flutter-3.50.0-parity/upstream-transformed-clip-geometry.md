@@ -869,3 +869,14 @@ The 12 added native frames match Flutter pixel for pixel on both
 Vulkan and GL and do not tessellate the oval. The 11 contained affine
 frames continue to match. These are authored cases, so the original
 registration tally is unchanged.
+
+For axis-aligned reflections, the canonical device rectangle also
+handles integer clipping. The pinned trim probe now checks all four
+axis signs at each of seven cuts, including the nested parent and
+fully excluded shape. The reflected Path and RRect outputs retain
+their corresponding unreflected scanlines. The native test positions
+the same integer parent clip in device space and verifies the four
+signs at both 1× and 2× canvas scales. The previous code fell back to
+stencil for a mirrored cutoff. Removing the sign restriction adds
+114 exact frames on Vulkan and GL, for 246 axis-aligned frames, with
+no tessellation or stencil use. This does not add original sites.

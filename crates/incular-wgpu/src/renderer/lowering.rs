@@ -647,7 +647,7 @@ impl WgpuRenderer {
         transform: Transform,
         scale: f32,
     ) -> Option<ClipState> {
-        let [a, b, c, d, _, _] = transform.coefficients();
+        let [_, b, c, _, _, _] = transform.coefficients();
         if !scale.is_finite() || scale <= 0. || !transform.has_drawable_area() {
             return None;
         }
@@ -670,7 +670,8 @@ impl WgpuRenderer {
             (visible.x + visible.width) as f32, (visible.y + visible.height) as f32,
         ];
         let oval = if b == 0. && c == 0. {
-            crate::hard_oval::HardOval::new(rect, scale, device_clip, integer_crop && a > 0. && d > 0.)
+            // The canonical device rect already absorbs an axis reflection.
+            crate::hard_oval::HardOval::new(rect, scale, device_clip, integer_crop)
         } else {
             crate::hard_oval::HardOval::from_affine(local, transform, scale, device_clip, integer_crop)
         }?;

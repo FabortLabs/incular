@@ -336,7 +336,7 @@ fn hard_oval_clip_matches_fractional_reference_scanlines() {
         } else {
             &["oval"]
         };
-        let flips: &[(f32, f32)] = if case["parent"].is_null() && case["name"] != "circle" {
+        let flips: &[(f32, f32)] = if case["name"] != "circle" {
             &[(1., 1.), (-1., 1.), (1., -1.), (-1., -1.)]
         } else {
             &[(1., 1.)]
@@ -351,6 +351,14 @@ fn hard_oval_clip_matches_fractional_reference_scanlines() {
                         Size::new(width / scale, height / scale),
                     );
                     let mut canvas = Canvas::default();
+                    let outer = case["parent"].as_array().map(|values| {
+                        let [x, y, w, h] =
+                            std::array::from_fn(|i| values[i].as_f64().unwrap() as f32);
+                        Rect::from_origin_size(Offset::new(x, y), Size::new(w, h))
+                    });
+                    if let Some(outer) = outer {
+                        canvas.save_clip(outer);
+                    }
                     let origin = Offset::new(
                         if sx < 0. { 100. } else { 0. },
                         if sy < 0. { 80. } else { 0. },
@@ -359,14 +367,6 @@ fn hard_oval_clip_matches_fractional_reference_scanlines() {
                         Transform::translation(origin)
                             .then(Transform::scale_non_uniform(sx * scale, sy * scale)),
                     );
-                    let outer = case["parent"].as_array().map(|values| {
-                        let [x, y, w, h] =
-                            std::array::from_fn(|i| values[i].as_f64().unwrap() as f32 / scale);
-                        Rect::from_origin_size(Offset::new(x, y), Size::new(w, h))
-                    });
-                    if let Some(outer) = outer {
-                        canvas.save_clip(outer);
-                    }
                     match consumer {
                         "path" => {
                             let mut shape = Path::builder();
@@ -384,10 +384,10 @@ fn hard_oval_clip_matches_fractional_reference_scanlines() {
                         Color::rgba(0, 255, 0, 255),
                     );
                     canvas.restore();
+                    canvas.restore();
                     if outer.is_some() {
                         canvas.restore();
                     }
-                    canvas.restore();
                     let tessellations = renderer.counters().path_tessellation_cache_misses;
                     let max_stencil_depth = renderer.counters().stencil_depth_max;
                     let actual = capture(
