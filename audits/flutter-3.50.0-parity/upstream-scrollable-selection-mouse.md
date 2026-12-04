@@ -135,3 +135,12 @@ one-dimensional fixture does not. Incular intentionally excludes
 parked rows from mouse hit testing in both viewports, so the invisible
 text cannot intercept a pointer. These are authored checks, not extra
 upstream registrations.
+
+A longer native control holds a real drag below the viewport until
+all 64 rows are selected, then reverses direction and shrinks to
+three rows. Mounted rows are 18 initially, 64 at the long selection,
+18 after contracting, and 18 after clearing and jumping to the
+opposite end. An interior parked row still contributes to copied text
+when selected and is evicted when the range no longer includes it.
+All 47 focused scroll selection and keep-alive tests passed. Elapsed
+time is logged only as a diagnostic, not a machine-dependent gate.

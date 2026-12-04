@@ -1221,3 +1221,80 @@ fn selected_middle_cells_survive_scrolling_out_of_a_two_axis_viewport() {
     grid.set_cache_extent(0., CacheExtentStyle::Pixels);
     check_selected_middle_rows_retained(ListSelection::mount_scene(grid, scroll));
 }
+
+#[test]
+fn long_edge_drag_releases_parked_rows_when_the_range_contracts() {
+    const ROWS: u64 = 64;
+    let mut scene = ListSelection::mount_with(Axis::Vertical, ROWS as usize, 48.);
+    let live_rows = |scene: &ListSelection| {
+        (0..ROWS)
+            .filter(|&row| scene.runtime.tree().element_with_key(&row.into()).is_some())
+            .count()
+    };
+    let initial = live_rows(&scene);
+    assert!((12..32).contains(&initial));
+    let wall_start = std::time::Instant::now();
+    let anchor = scene.item(0);
+    scene.press(1);
+    scene.drag(0, 4, 0.);
+    scene.frame();
+
+    let bottom = Offset::new(800., 620.);
+    scene.pointer_at(PointerPhase::Move, bottom);
+    let max = scene.scroll.max_offset();
+    for _ in 0..200 {
+        if scene.scroll.offset() == max {
+            break;
+        }
+        scene.advance(1000);
+    }
+    assert_eq!(scene.scroll.offset(), max);
+    assert_eq!(live_rows(&scene), ROWS as usize);
+    assert_eq!(anchor, scene.item(0));
+    assert!(
+        scene.selection.selected_text().contains("Item 31"),
+        "a parked interior row remains in the copied content"
+    );
+    scene.expect(31, Some((0, 7)));
+
+    let top = Offset::new(0., -20.);
+    scene.pointer_at(PointerPhase::Move, top);
+    for _ in 0..200 {
+        if scene.scroll.offset() == 0. {
+            break;
+        }
+        scene.advance(1000);
+    }
+    assert_eq!(scene.scroll.offset(), 0.);
+    scene.drag(2, 4, 0.);
+    scene.finish(2, 4, 0.);
+    scene.frame();
+    assert_eq!(live_rows(&scene), initial);
+    assert_eq!(anchor, scene.item(0));
+    assert_eq!(scene.selection.selected_text(), "em 0Item 1Item");
+    assert!(
+        scene
+            .runtime
+            .tree()
+            .element_with_key(&31_u64.into())
+            .is_none(),
+        "contracting the selection releases an already parked row"
+    );
+
+    assert!(
+        scene
+            .runtime
+            .tree_mut()
+            .selectable_text_clear_selection(anchor)
+    );
+    assert!(scene.scroll.jump_to(max));
+    scene.frame();
+    assert!(scene.selection.selected_text().is_empty());
+    assert!(!scene.runtime.tree().element_exists(anchor));
+    let cleared = live_rows(&scene);
+    assert!(cleared < 32);
+    eprintln!(
+        "retained lazy rows: initial {initial}, extended {ROWS}, contracted {initial}, cleared {cleared}; elapsed {:?}",
+        wall_start.elapsed()
+    );
+}
