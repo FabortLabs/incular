@@ -179,6 +179,17 @@ fn cold_projects_compile_and_mount_their_own_preview_or_empty_gallery() {
         "From explicit project",
         113,
     );
+    // Keep the public import independent of the selected module's file name.
+    fs::rename(
+        selected.join("custom/cards.rs"),
+        selected.join("custom/selected_card.rs"),
+    )
+    .unwrap();
+    put(
+        &selected,
+        "custom/entry.rs",
+        "#[path = \"selected_card.rs\"] pub mod cards;\n",
+    );
     make_project(&empty, &framework, "empty-preview", "Unused", 0);
     put(&empty, "custom/cards.rs", "pub fn ordinary_function() {}\n");
     put(

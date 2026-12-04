@@ -7,7 +7,7 @@ use std::{
 };
 
 use syn::{
-    Attribute, Block, Ident, Item, LitStr, Token, Visibility,
+    Attribute, Block, Expr, ExprLit, Ident, Item, Lit, LitStr, Meta, Token, Visibility,
     parse::{Parse, ParseStream},
 };
 
@@ -53,9 +53,9 @@ pub enum PreviewDiscoveryError {
 /// Supply the Cargo package name, Rust library target (also the generated
 /// host dependency name), package directory, and absolute or package-relative
 /// library entry path. Only explicit `incular::widget_preview!` invocations
-/// reachable through ordinary public modules are discovered. Conditional
-/// compilation, custom module paths, and reexports require compiler-backed
-/// discovery; this conservative scanner does not guess their results.
+/// reachable through public modules are discovered, including unconditional
+/// literal paths inside the package. Conditional compilation and reexports
+/// require compiler-backed discovery; this scanner does not guess their results.
 pub fn discover_library_previews(
     package: &str,
     library: &str,
@@ -101,6 +101,25 @@ fn conditional(attrs: &[Attribute]) -> bool {
     attrs
         .iter()
         .any(|a| a.path().is_ident("cfg") || a.path().is_ident("cfg_attr"))
+}
+
+fn explicit_module_path(attrs: &[Attribute]) -> syn::Result<Option<PathBuf>> {
+    let Some(attr) = attrs.iter().find(|attr| attr.path().is_ident("path")) else {
+        return Ok(None);
+    };
+    if let Meta::NameValue(meta) = &attr.meta
+        && let Expr::Lit(ExprLit {
+            lit: Lit::Str(literal),
+            ..
+        }) = &meta.value
+    {
+        Ok(Some(PathBuf::from(literal.value())))
+    } else {
+        Err(syn::Error::new_spanned(
+            attr,
+            "module path must be a string literal",
+        ))
+    }
 }
 
 struct Factory {
@@ -151,7 +170,10 @@ impl Scanner<'_> {
         let text = fs::read_to_string(&path).map_err(|source| read_error(&path, source))?;
         let file = syn::parse_file(&text).map_err(|source| syntax_error(&path, source))?;
         if !conditional(&file.attrs) {
-            self.items(&file.items, &path, directory, namespace)?;
+            // Explicit paths written directly in a file start at that file's
+            // parent, even when its conventional child modules live below it.
+            let file_dir = spelling.parent().unwrap_or(&self.root).to_path_buf();
+            self.items(&file.items, &path, directory, &file_dir, namespace)?;
         }
         self.active.remove(&path);
         Ok(())
@@ -162,6 +184,7 @@ impl Scanner<'_> {
         items: &[Item],
         path: &Path,
         directory: &Path,
+        explicit_base: &Path,
         namespace: &str,
     ) -> Result<(), PreviewDiscoveryError> {
         for item in items {
@@ -202,17 +225,29 @@ impl Scanner<'_> {
                 }
                 Item::Mod(module)
                     if matches!(module.vis, Visibility::Public(_))
-                        && !conditional(&module.attrs)
-                        && !module.attrs.iter().any(|attr| attr.path().is_ident("path")) =>
+                        && !conditional(&module.attrs) =>
                 {
                     let name = module.ident.to_string();
                     if !valid_identifier(&name) {
                         continue;
                     }
                     let namespace = format!("{namespace}::{name}");
+                    let explicit = explicit_module_path(&module.attrs)
+                        .map_err(|error| syntax_error(path, error))?;
                     let nested_dir = directory.join(&name);
                     if let Some((_, items)) = &module.content {
-                        self.items(items, path, &nested_dir, &namespace)?;
+                        // Inside inline modules, paths are relative to the
+                        // module directory, not directly to the source file.
+                        let nested_dir = explicit.map_or(nested_dir, |dir| explicit_base.join(dir));
+                        self.items(items, path, &nested_dir, &nested_dir, &namespace)?;
+                        continue;
+                    }
+                    if let Some(explicit) = explicit {
+                        let selected = explicit_base.join(explicit);
+                        // Like mod.rs, a file chosen by #[path] resolves
+                        // conventional children beside itself.
+                        let child_dir = selected.parent().unwrap_or(explicit_base);
+                        self.file(&selected, child_dir, &namespace)?;
                         continue;
                     }
                     let flat = directory.join(format!("{name}.rs"));

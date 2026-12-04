@@ -26,7 +26,8 @@ exercise multi-file discovery, not Dart's `part` semantics. These are
 partial counterparts: the tests stop at generated source, rather than
 compiling and reloading a live previewer through LSP and verifying the
 remote preview service. The scanner intentionally does not resolve
-aliases, reexports, custom module paths, or conditional compilation.
+macro aliases, reexports, or conditional compilation. Literal Rust module
+paths have separate authored coverage below.
 
 Validation: four focused discovery and filesystem watcher cases passed.
 A standalone facade test with no default features also compiled and
@@ -106,3 +107,20 @@ browser startup claim.
 
 All 38 focused native checks passed. The watch-only and
 discovery-only feature profiles also compiled independently.
+
+
+## Unconditional Rust module paths
+
+Rust authors can put a public module in a file with a different name
+using `#[path = "..."]`. The previous scanner skipped those modules
+entirely, so their real factories never appeared in the preview gallery.
+Discovery now follows literal paths using Rust's rules for file and inline
+modules. It reports the declared import path and the actual file's source
+location, and still rejects cyclic modules and paths outside the package.
+
+The focused fixtures compile and invoke the generated registry for seven
+different module and directory combinations. A native filesystem watcher
+also verifies that atomic saves in an explicitly located module add, edit,
+and remove its factory. Live watching still requires the file to be under
+a watched source directory. These are authored counterparts to Flutter's
+multi-file discovery, not additional Flutter registration matches.

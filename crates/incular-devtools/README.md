@@ -36,6 +36,11 @@ Chrome, Chromium, or Edge with an isolated temporary profile. Use
 `--headless` to start the browser without a window. Pass one project directory
 to select a different project. Press Ctrl-C to stop the preview.
 
+Factories in public modules with unconditional literal `#[path = "..."]`
+are discovered within the Cargo package. For live updates, keep their files
+under a watched source directory, such as `src/` or the Cargo library entry
+point's directory.
+
 The command requires the Rust `wasm32-unknown-unknown` target, cached Cargo
 dependencies, and a `wasm-bindgen` executable matching the generated Cargo.lock.
 It builds offline with one job without modifying the project's lockfile.
