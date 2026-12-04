@@ -8,6 +8,8 @@
 use super::effects::EffectPasses;
 use super::*;
 
+const MATRIX_HALF_BYTE_BOX: u32 = 15;
+
 impl WgpuRenderer {
     /// Lowers a matrix filter group to the `Filtered` composite of its
     /// resampled source, clipped by `parent_clip`. A singular matrix or
@@ -193,6 +195,11 @@ impl WgpuRenderer {
     ) -> Result<(), RendererError> {
         let mode = matrix_mode(quality);
         let coefficients = sampling.to_kurbo().as_coeffs().map(|value| value as f32);
+        let mode = if mode == 6 && aligned_byte_half_scale(coefficients, source, target) {
+            MATRIX_HALF_BYTE_BOX
+        } else {
+            mode
+        };
         let mut weights = [0.; BLUR_WEIGHT_SLOTS];
         weights[..6].copy_from_slice(&coefficients);
         let mut passes = self.begin_effect_passes("incular matrix sampling");
@@ -300,6 +307,29 @@ impl WgpuRenderer {
         }
         Ok(texture.create_view(&wgpu::TextureViewDescriptor::default()))
     }
+}
+
+/// At an aligned 2:1 reduction the base-level bilinear and level-one
+/// mip footprints cover the same four texels. On byte targets a single
+/// exact box can replace both levels. Odd sizes, misaligned origins and
+/// targets that sample in a different color space keep the general path.
+fn aligned_byte_half_scale(
+    [a, b, c, d, x, y]: [f32; 6],
+    source: &OffscreenTarget,
+    target: &OffscreenTarget,
+) -> bool {
+    [a, b, c, d] == [2., 0., 0., 2.]
+        && source.width.is_multiple_of(2)
+        && source.height.is_multiple_of(2)
+        // Leave ample integer precision for adding the output texel.
+        && [x, y]
+            .into_iter()
+            .all(|v| v.abs() < (1 << 22) as f32 && v % 2. == 0.)
+        && matches!(
+            source.format,
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+        )
+        && source.format == target.format
 }
 
 fn matrix_mode(quality: incular_painting::ImageSampling) -> u32 {

@@ -362,3 +362,32 @@ the bounds agree and 479,236 pixels match exactly. Of the remaining
 pixels, 385 differ by more than one level, almost all in alpha. The
 bitmap does not reproduce the original display-list crop: it checks
 sampling with the same input and bounds, not full-scene equivalence.
+
+### Byte-identical aligned half-scale sampling
+
+An authored pinned probe reduces four 2×2 blocks containing opaque,
+transparent and mixed-color pixels. The reference adds the four
+premultiplied byte values and truncates their mean. For example,
+two opaque blues and two clear pixels give alpha 127, not 128.
+The native test compares every pixel, including transparent pixels
+around the reduced image.
+
+An even-sized byte surface sampled at exactly 2:1 on both axes with
+a mip-aligned origin now uses one four-texel wgpu box instead of copying
+the source and rendering a mip level just to sample the same footprint
+twice. The shader widens the sum before integer division and keeps
+transparent output outside the source. Odd sizes, other ratios,
+misaligned origins, rotation, and sRGB targets keep their existing
+sampling paths.
+
+The shared-bitmap half-scale replay now matches all 480,000 pixels
+(479,344 before); the comparator enforces exact RGBA. Both unchanged
+originals still have source-scene differences, including text and
+shape rasterization, and remain partial. The rotated shared-bitmap
+case is unchanged. This authored comparison adds no registration.
+
+The adjacent magnification test already failed on the parent: its
+top-row bilinear expectation omitted the vertical transparent tap.
+The fixture now checks all RGBA channels across the whole 8×8 result,
+including the transparent borders and unchanged nearest duplication.
+The five mounted matrix tests and all 14 effect-sampling tests passed.

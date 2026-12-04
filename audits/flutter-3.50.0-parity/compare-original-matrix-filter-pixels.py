@@ -32,8 +32,8 @@ for suffix in suffixes:
 
     if suffix == "_bitmap" and exact != expected.width * expected.height:
         raise SystemExit("The shared bitmap control does not use identical source pixels.")
-    if suffix == "_bitmap_scale" and (visible_difference or expected.getbbox() != actual.getbbox()):
-        raise SystemExit("Half-scale sampling changed bounds or differs by more than one 8-bit level.")
+    if suffix == "_bitmap_scale" and exact != expected.width * expected.height:
+        raise SystemExit("Aligned half-scale sampling of the shared input is not byte-identical.")
 
     print(
         f"{suffix or 'scale'}: reference bounds {expected.getbbox()}, "

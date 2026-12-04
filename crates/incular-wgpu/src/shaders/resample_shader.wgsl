@@ -139,6 +139,24 @@ fn matrix_mip_tap(extent: u32, index: u32) -> f32 {
   }
   return select(0.25, 0.5, index == 1u);
 }
+
+// The aligned 2:1 byte path has no partial footprint at an outer edge.
+// Widen the four premultiplied bytes before summing and truncate once,
+// rather than rounding the average in each sampled mip level.
+fn matrix_half_box(position: vec2<f32>) -> vec4<f32> {
+  let first = vec2<i32>(floor(position) * 2. + params.weights[1].xy);
+  if (any(first < vec2<i32>(0)) || any(first + vec2<i32>(1) >= vec2<i32>(params.source_size))) {
+    return vec4<f32>(0.);
+  }
+  let sum = textureLoad(source, first, 0)
+    + textureLoad(source, first + vec2<i32>(1, 0), 0)
+    + textureLoad(source, first + vec2<i32>(0, 1), 0)
+    + textureLoad(source, first + vec2<i32>(1, 1), 0);
+  // Four normalized byte texels sum within half a level of the exact
+  // integer sum. Recover that sum before division, not its average.
+  return vec4<f32>(vec4<u32>(round(sum * 255.)) / 4u) / 255.;
+}
+
 // A separable rectangle morphology pass. Coordinates refer to integer
 // device texels, including the offset between source and output origins.
 // Transparent exterior is neutral for dilation and absorbing for erosion.
@@ -254,6 +272,9 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
 }
 
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
+  if (params.mode == 15u) {
+    return matrix_half_box(input.position.xy);
+  }
   if (params.mode == 14u) {
     return viewport_stretch(input.position.xy);
   }

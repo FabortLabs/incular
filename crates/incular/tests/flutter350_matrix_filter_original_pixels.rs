@@ -359,3 +359,71 @@ fn half_scale_odd_capture_preserves_the_pinned_origin_and_edge_footprint() {
         }
     }
 }
+
+#[test]
+fn exact_half_scale_truncates_premultiplied_box_averages() {
+    use incular_widgets::{Positioned, Stack};
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let red = |r| [r, 0, 0, 255];
+    let blue = |a| [0, 0, 255, a];
+    let source = [
+        red(0),
+        red(2),
+        blue(255),
+        blue(255),
+        red(0),
+        red(0),
+        blue(0),
+        blue(0),
+        [255, 0, 0, 255],
+        blue(129),
+        blue(9),
+        blue(1),
+        [255, 0, 0, 65],
+        [0; 4],
+        blue(0),
+        blue(1),
+    ]
+    .concat();
+    let image = incular_image::ImageHandle::from_rgba8(4, 4, source).unwrap();
+    let bitmap = RawImage::new()
+        .image(image)
+        .alignment(Alignment::TOP_LEFT)
+        .filter_quality(incular_rendering::FilterQuality::None);
+    let filtered = ImageFiltered::new(ImageFilter::matrix(Affine::scale(0.5)), bitmap).unwrap();
+    let mut tree = WidgetTree::new();
+    let boundary = tree
+        .mount(
+            RepaintBoundary::new(Stack::new([Positioned::new(filtered)
+                .left(2.)
+                .top(2.)
+                .width(4.)
+                .height(4.)]))
+            .into(),
+        )
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(8., 8.))).unwrap();
+    tree.update_compositor(Instant::now()).unwrap();
+    let _ = tree.paint();
+    let scene = tree
+        .record_repaint_boundary_for_image(boundary, 1.)
+        .unwrap();
+    let frame = renderer.capture_layer_image(&scene).unwrap();
+    for y in 0..8 {
+        for x in 0..8 {
+            let at = (y * 8 + x) * 4;
+            let expected = match (x, y) {
+                (2, 2) => red(0),
+                (3, 2) => blue(127),
+                (2, 3) => [182, 0, 73, 112],
+                (3, 3) => blue(2),
+                _ => [0; 4],
+            };
+            assert_eq!(frame.rgba8[at..at + 4], expected, "at {x},{y}");
+        }
+    }
+}
