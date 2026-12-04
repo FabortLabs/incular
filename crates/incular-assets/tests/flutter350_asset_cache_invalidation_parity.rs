@@ -1,5 +1,4 @@
-//! Text-cache behavior from Flutter 3.50.0 services/asset_bundle_test.dart.
-//! Structured binary parsing has no public Incular counterpart.
+//! Cache behavior from Flutter 3.50.0 services and Foundation.
 
 use std::{
     convert::Infallible,
@@ -9,7 +8,9 @@ use std::{
     },
 };
 
-use incular_assets::{AssetBundle, AssetError, CachingAssetBundle};
+use incular_assets::{
+    AssetBundle, AssetError, CachingAssetBundle, replace_root_asset_bundle, root_asset_bundle,
+};
 
 const MANIFEST: &str = "AssetManifest.json";
 
@@ -39,7 +40,12 @@ fn flutter350_service_evict_drops_parsed_data_without_loading_the_asset() {
             })
             .unwrap()
     };
-    let counts = || (loads.load(Ordering::Relaxed), parses.load(Ordering::Relaxed));
+    let counts = || {
+        (
+            loads.load(Ordering::Relaxed),
+            parses.load(Ordering::Relaxed),
+        )
+    };
     assert!(load(true));
     assert_eq!(counts(), (1, 1));
     assert!(load(false), "cache returns the original parsed result");
@@ -48,6 +54,114 @@ fn flutter350_service_evict_drops_parsed_data_without_loading_the_asset() {
     assert_eq!(counts(), (1, 1), "eviction must not preload or parse");
     assert!(!load(false));
     assert_eq!(counts(), (2, 2));
+}
+
+#[test]
+fn root_bundle_evicts_the_shared_structured_value_by_key() {
+    struct RestoreRoot(Option<Arc<dyn AssetBundle>>);
+
+    impl Drop for RestoreRoot {
+        fn drop(&mut self) {
+            replace_root_asset_bundle(self.0.take());
+        }
+    }
+
+    let loads = Arc::new(AtomicUsize::new(0));
+    let bundle = Arc::new(CachingAssetBundle::new(StructuredEvictionAssets(
+        loads.clone(),
+    )));
+    let _restore = RestoreRoot(replace_root_asset_bundle(Some(bundle)));
+    let root = root_asset_bundle();
+    let parse_once = |text: &str| {
+        assert_eq!(text.as_bytes(), &[0; 5]);
+        Ok::<_, Infallible>(true)
+    };
+    let first = root
+        .load_cached_structured_data("test", parse_once)
+        .unwrap();
+    assert!(*first);
+    let hit = root_asset_bundle()
+        .load_cached_structured_data("test", |_| -> Result<bool, Infallible> {
+            panic!("the already parsed root value must be reused");
+        })
+        .unwrap();
+    assert!(Arc::ptr_eq(&first, &hit));
+    assert_eq!(loads.load(Ordering::Relaxed), 1);
+
+    root_asset_bundle().evict("test");
+    assert_eq!(
+        loads.load(Ordering::Relaxed),
+        1,
+        "the evict operation is lazy"
+    );
+    let reloaded = root
+        .load_cached_structured_data("test", |text| {
+            assert_eq!(text.as_bytes(), &[0; 5]);
+            Ok::<_, Infallible>(false)
+        })
+        .unwrap();
+    assert!(!*reloaded);
+    assert!(*first, "eviction does not invalidate an outstanding asset");
+    assert_eq!(loads.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn an_erased_bundle_and_its_typed_handle_use_the_same_per_kind_cache() {
+    struct NonClone(usize);
+
+    let loads = Arc::new(AtomicUsize::new(0));
+    let concrete = CachingAssetBundle::new(StructuredEvictionAssets(loads.clone()));
+    let erased: &dyn AssetBundle = &concrete;
+    assert_eq!(
+        concrete.load_structured_data("test", |text| Ok::<_, Infallible>(text.len())),
+        Ok(5)
+    );
+    assert_eq!(
+        *erased
+            .load_cached_structured_data("test", |_| Ok::<_, Infallible>(0_usize))
+            .unwrap(),
+        5
+    );
+    assert_eq!(
+        erased.load_cached_structured_data("test", |_| Ok::<_, Infallible>(false)),
+        Err(AssetError::TypeMismatch { key: "test".into() })
+    );
+    assert_eq!(loads.load(Ordering::Relaxed), 1);
+
+    let bytes = || {
+        erased
+            .load_cached_structured_binary_data("test", |bytes| {
+                assert_eq!(bytes, &[0; 5]);
+                Ok::<_, Infallible>(NonClone(bytes.len()))
+            })
+            .unwrap()
+    };
+    let first = bytes();
+    assert_eq!(first.0, 5);
+    assert!(Arc::ptr_eq(&first, &bytes()));
+    assert_eq!(loads.load(Ordering::Relaxed), 2);
+    erased.evict("test");
+    assert!(!Arc::ptr_eq(&first, &bytes()));
+    assert_eq!(loads.load(Ordering::Relaxed), 3);
+    assert_eq!(
+        *erased
+            .load_cached_structured_data("test", |_| Ok::<_, Infallible>(7_usize))
+            .unwrap(),
+        7
+    );
+    assert_eq!(loads.load(Ordering::Relaxed), 4);
+    assert_eq!(
+        erased.load_structured_data("test", |_| Ok::<_, Infallible>(8_usize)),
+        Ok(8),
+        "the existing uncached parser still reads independently",
+    );
+    assert_eq!(
+        *erased
+            .load_cached_structured_data("test", |_| Ok::<_, Infallible>(9_usize))
+            .unwrap(),
+        7
+    );
+    assert_eq!(loads.load(Ordering::Relaxed), 5);
 }
 
 #[derive(Default)]

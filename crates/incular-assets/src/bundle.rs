@@ -104,6 +104,18 @@ pub trait AssetBundle: Send + Sync + 'static {
         );
     }
 
+    /// Object-safe dispatch used by the shared parsed-value helpers.
+    /// A non-caching bundle invokes the loader directly.
+    #[doc(hidden)]
+    fn load_parsed_asset(
+        &self,
+        _key: &str,
+        _binary: bool,
+        load: &mut ParsedAssetLoader<'_>,
+    ) -> Result<ParsedAsset, AssetError> {
+        load()
+    }
+
     /// `AssetBundle.evict`: forgets anything cached for `key`.
     fn evict(&self, key: &str) {
         let _ = key;
@@ -121,8 +133,8 @@ fn decode(key: &str, bytes: &[u8]) -> Result<Arc<str>, AssetError> {
 
 impl dyn AssetBundle {
     /// `AssetBundle.loadStructuredData`: the asset's string parsed by
-    /// `parser`. Bundles do not cache parsed values; a
-    /// [`CachingAssetBundle`] does through its own method.
+    /// `parser`, without caching. Use [Self::load_cached_structured_data]
+    /// for a shared value retained by a caching bundle.
     ///
     /// # Errors
     /// As [`AssetBundle::load_string`], or the parser's message as
@@ -151,6 +163,55 @@ impl dyn AssetBundle {
     ) -> Result<T, AssetError> {
         let data = self.load(key)?;
         parser(&data).map_err(|error| parse_error(key, error))
+    }
+
+    /// Parses UTF-8 text, sharing the cached value when this bundle supports
+    /// caching. This works through an erased handle such as the root bundle.
+    ///
+    /// # Errors
+    /// A text load or parser error, or a different parsed type already
+    /// cached for the key. Failed parses are not cached.
+    pub fn load_cached_structured_data<T: Send + Sync + 'static, E: fmt::Display>(
+        &self,
+        key: &str,
+        parser: impl FnOnce(&str) -> Result<T, E>,
+    ) -> Result<Arc<T>, AssetError> {
+        self.load_shared_parsed(key, StructuredKind::Text, || {
+            self.load_structured_data(key, parser)
+        })
+    }
+
+    /// The binary equivalent of [Self::load_cached_structured_data].
+    /// Parsed binary and text values are cached separately.
+    ///
+    /// # Errors
+    /// A byte load or parser error, or a different binary type already
+    /// cached for the key. Failed parses are not cached.
+    pub fn load_cached_structured_binary_data<T: Send + Sync + 'static, E: fmt::Display>(
+        &self,
+        key: &str,
+        parser: impl FnOnce(&[u8]) -> Result<T, E>,
+    ) -> Result<Arc<T>, AssetError> {
+        self.load_shared_parsed(key, StructuredKind::Binary, || {
+            self.load_structured_binary_data(key, parser)
+        })
+    }
+
+    fn load_shared_parsed<T: Send + Sync + 'static>(
+        &self,
+        key: &str,
+        kind: StructuredKind,
+        load: impl FnOnce() -> Result<T, AssetError>,
+    ) -> Result<Arc<T>, AssetError> {
+        let mut load = Some(load);
+        self.load_parsed_asset(key, matches!(kind, StructuredKind::Binary), &mut || {
+            let value = load.take().expect("structured asset loader called twice")()?;
+            Ok(Arc::new(value))
+        })?
+        .downcast::<T>()
+        .map_err(|_| AssetError::TypeMismatch {
+            key: key.to_owned(),
+        })
     }
 }
 
@@ -243,7 +304,9 @@ fn parse_error(key: &str, error: impl fmt::Display) -> AssetError {
 
 type PendingManifest = Arc<Mutex<Vec<AssetManifestLoadCallback>>>;
 
-type StructuredCache = HashMap<String, Arc<dyn Any + Send + Sync>>;
+type ParsedAsset = Arc<dyn Any + Send + Sync>;
+type ParsedAssetLoader<'a> = dyn FnMut() -> Result<ParsedAsset, AssetError> + 'a;
+type StructuredCache = HashMap<String, ParsedAsset>;
 
 #[derive(Clone, Copy)]
 enum StructuredKind {
@@ -333,15 +396,9 @@ impl<B: AssetBundle> CachingAssetBundle<B> {
         kind: StructuredKind,
         fetch_and_parse: impl FnOnce() -> Result<T, AssetError>,
     ) -> Result<T, AssetError> {
-        let (cached, generation) = {
-            let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-            (
-                cache.structured_cache(kind).get(key).cloned(),
-                cache.generation,
-            )
-        };
-        if let Some(value) = cached {
-            return value
+        let (cached, generation) = self.cached_parsed(key, kind);
+        if let Some(cached) = cached {
+            return cached
                 .downcast_ref::<T>()
                 .cloned()
                 .ok_or_else(|| AssetError::TypeMismatch {
@@ -349,20 +406,31 @@ impl<B: AssetBundle> CachingAssetBundle<B> {
                 });
         }
         let value = fetch_and_parse()?;
-        let shared = Arc::new(value.clone());
+        self.cache_parsed(key, kind, generation, Arc::new(value.clone()));
+        Ok(value)
+    }
+
+    fn cached_parsed(&self, key: &str, kind: StructuredKind) -> (Option<ParsedAsset>, u64) {
+        let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        (
+            cache.structured_cache(kind).get(key).cloned(),
+            cache.generation,
+        )
+    }
+
+    fn cache_parsed(&self, key: &str, kind: StructuredKind, generation: u64, value: ParsedAsset) {
         let previous = {
             let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
             if cache.generation == generation {
                 cache
                     .structured_cache_mut(kind)
-                    .insert(key.to_owned(), shared)
+                    .insert(key.to_owned(), value)
             } else {
                 None
             }
         };
         // A custom cached value may run user code in its destructor.
         drop(previous);
-        Ok(value)
     }
 }
 
@@ -381,6 +449,26 @@ impl<B: AssetBundle> AssetBundle for CachingAssetBundle<B> {
 
     fn load_async(&self, key: &str, done: crate::AssetLoadCallback) {
         self.inner.load_async(key, done);
+    }
+
+    fn load_parsed_asset(
+        &self,
+        key: &str,
+        binary: bool,
+        load: &mut ParsedAssetLoader<'_>,
+    ) -> Result<ParsedAsset, AssetError> {
+        let kind = if binary {
+            StructuredKind::Binary
+        } else {
+            StructuredKind::Text
+        };
+        let (cached, generation) = self.cached_parsed(key, kind);
+        if let Some(cached) = cached {
+            return Ok(cached);
+        }
+        let value = load()?;
+        self.cache_parsed(key, kind, generation, Arc::clone(&value));
+        Ok(value)
     }
 
     fn cached_asset_manifest(&self, format: AssetManifestFormat) -> Option<AssetManifest> {

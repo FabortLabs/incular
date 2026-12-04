@@ -59,11 +59,12 @@ still expected the full suite's extension-coverage count.
 
 | Original line | Native behavior verified | Remaining gap |
 | --- | --- | --- |
-| 839, evict | The real caching bundle loads all five zero bytes and parses once. Repeated reads retain the original bool without loading or parsing. Evicting the named key does no eager I/O; the next read reloads those same bytes and returns the new parsed value. | The native operation targets an explicit bundle rather than a process-wide Flutter root bundle identified by the VM extension. |
+| 839, evict | The real root caching bundle loads all five zero bytes and parses once. Repeated reads retain the original bool without loading or parsing. Evicting the named key does no eager I/O; the next read reloads those same bytes and returns the new parsed value. | A typed root-bundle operation replaces the VM extension. See [the root comparison](#named-eviction-on-the-actual-root-asset-bundle). |
 | 1020, repaint rainbow | On a mounted idle window the typed flag defaults off, reads report its actual value, and enabling, disabling, and duplicate writes do not request an application frame or a fade redraw. On actual repaints the overlay rotates colors, persists at rest, and is removed when disabled. | The native desktop overlay and typed setting are not the Dart VM service callback or response map. |
 | 1309, performance overlay | The mounted idle window stays unscheduled on query and toggle. The real display list is empty by default; when enabled, it shows sampled CPU/GPU history bounded to 120 frames. | Native desktop DevTools handles the toggle; this comparison does not claim the VM extension or its web-specific registration behavior. |
 
-These are partial matches, not paired credit.
+The two diagnostic overlays remain partial. Named root eviction pairs
+with the interface difference above.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
@@ -281,3 +282,24 @@ corner. The route mounts only once. Neither an opted-out root nor
 a standalone CheckedModeBanner wakes or changes when the app override
 changes. Both mounted Flutter overrides and nine focused native debug
 paint/overlay tests passed; the :241 VM extension remains partial.
+
+### Named eviction on the actual root asset bundle
+
+The pinned :839 body passes. An Incular app gets its root as an erased
+asset bundle; the concrete caching bundle could previously cache the
+parsed value, but the erased path always ran the parser again. The
+root regression failed when its second parser was deliberately not
+usable. Cached structured text and binary reads now work on the erased
+handle as well as on the concrete bundle. Both paths share the same
+entries and retain the independent text and binary namespaces. The
+existing explicitly uncached methods still read and parse each call.
+
+On the native root, five zero bytes are read and parsed on the first
+request. Repeated reads return the same value object. Evicting the
+named key does no work until the next read, which loads the same bytes
+and then returns the newly parsed value. Already-held values remain
+valid. The native window memory-pressure test also reads through the
+root handle rather than retaining an otherwise inaccessible concrete
+bundle. This pairs the observed behavior with an interface difference:
+native takes a typed root-bundle operation, not the Dart VM callback
+and its response map.
