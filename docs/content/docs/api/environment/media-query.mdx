@@ -25,6 +25,11 @@ fn main() {
 }
 ```
 
+`MediaQuery::of(cx)` reads the nearest mounted scope. If there is no scope,
+it reports the requesting widget and its ancestors. Use `MediaQuery::try_of(cx)`
+to handle that diagnostic without a panic, or `MediaQuery::maybe_of(cx)` when the
+scope is optional. A host viewport value alone is not a MediaQuery ancestor.
+
 ## RuntimeEnvironment fields
 
 | Field | Type | Meaning |

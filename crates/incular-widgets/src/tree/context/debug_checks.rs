@@ -38,7 +38,11 @@ pub fn debug_check_has_media_query(context: &BuildContext<'_>) -> Result<bool, F
     {
         return Ok(true);
     }
-    Err(missing_scope(
+    Err(missing_media_query(context))
+}
+
+pub(crate) fn missing_media_query(context: &BuildContext<'_>) -> FlutterError {
+    missing_scope(
         context,
         "MediaQuery",
         "No MediaQuery widget ancestor found.",
@@ -47,7 +51,7 @@ pub fn debug_check_has_media_query(context: &BuildContext<'_>) -> Result<bool, F
              MediaQuery.of(). This can happen because the context used is not a descendant of a \
              View widget, which introduces a MediaQuery.",
         ),
-    ))
+    )
 }
 
 fn missing_scope(

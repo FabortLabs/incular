@@ -193,7 +193,7 @@ pub use context::{
     BuildContext, DisposableBuildContext, DisposableBuildContextError, InheritedScopeValue,
     debug_check_has_media_query, debug_check_has_table, debug_check_has_widgets_localizations,
 };
-pub(crate) use context::missing_widgets_localizations;
+pub(crate) use context::{missing_media_query, missing_widgets_localizations};
 pub use descriptors::*;
 pub(crate) use specs::WidgetKind;
 pub use specs::{

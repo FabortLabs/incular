@@ -6,7 +6,7 @@ use super::*;
 
 mod debug_checks;
 pub use debug_checks::{debug_check_has_media_query, debug_check_has_table, debug_check_has_widgets_localizations};
-pub(crate) use debug_checks::missing_widgets_localizations;
+pub(crate) use debug_checks::{missing_media_query, missing_widgets_localizations};
 use incular_config::{
     Brightness, DisplayFeature, InputCapabilities, Locale, LocaleResolver, RuntimeEnvironment,
     TextDirection,

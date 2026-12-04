@@ -4,7 +4,7 @@ use incular_config::{
     Axis, Locale, LocaleResolver, LocalizationCatalog, LocalizedMessage, RuntimeEnvironment,
     TargetPlatform, TextDirection,
 };
-use incular_core::Color;
+use incular_core::{Color, FlutterError};
 use incular_scroll::{ScrollController, ScrollPhysics};
 use incular_text::{
     TextAlign, TextHeightBehavior, TextOverflow, TextScaler, TextStyle, TextWidthBasis,
@@ -38,6 +38,24 @@ pub struct MediaQuery {
 /// type to keep synchronized.
 pub type MediaQueryData = RuntimeEnvironment;
 
+#[track_caller]
+fn required_media_query<T>(context: &BuildContext<'_>, value: Option<T>) -> T {
+    match value {
+        Some(value) => value,
+        None => missing_media_query_panic(context),
+    }
+}
+
+#[cold]
+#[track_caller]
+fn missing_media_query_panic(context: &BuildContext<'_>) -> ! {
+    let error = crate::tree::missing_media_query(context);
+    if cfg!(debug_assertions) {
+        panic!("{}", error.to_string_deep());
+    }
+    panic!("{error}");
+}
+
 macro_rules! media_field {
     ($read:ident, $maybe:ident, $ty:ty, $context_read:ident, $fallback:expr) => {
         #[doc = concat!("Reads only the nearest MediaQuery's `", stringify!($context_read), "` aspect, or its default.")]
@@ -57,7 +75,7 @@ macro_rules! media_field {
         #[must_use]
         #[track_caller]
         pub fn $read(context: &BuildContext<'_>) -> $ty {
-            Self::$maybe(context).expect("No MediaQuery widget ancestor found")
+            required_media_query(context, Self::$maybe(context))
         }
 
         #[doc = concat!("Subscribes to `", stringify!($context_read), "` in the nearest MediaQuery, if one exists.")]
@@ -138,7 +156,7 @@ impl MediaQuery {
     /// Panics if no MediaQuery is present; an unreported value returns None.
     #[must_use]
     pub fn display_corner_radii_of(context: &BuildContext<'_>) -> Option<DisplayCornerRadii> {
-        context.media_query_display_corner_radii().expect("No MediaQuery widget ancestor found")
+        required_media_query(context, context.media_query_display_corner_radii())
     }
 
     /// The nearest MediaQuery's corner radii, or None without a value or scope.
@@ -238,13 +256,23 @@ impl MediaQuery {
         context.depend_on()
     }
 
+    /// Subscribes to the nearest MediaQuery or returns its missing-ancestor
+    /// diagnostic. This never substitutes the unscoped host environment.
+    ///
+    /// # Errors
+    /// Returns the requesting widget and its ownership chain when there is
+    /// no inherited MediaQuery.
+    pub fn try_of(context: &BuildContext<'_>) -> Result<MediaQueryData, FlutterError> {
+        Self::maybe_of(context).ok_or_else(|| crate::tree::missing_media_query(context))
+    }
+
     /// Subscribes to all data in the nearest MediaQuery.
     ///
-    /// Panics if the context has no MediaQuery ancestor.
+    /// Panics with the mounted ownership chain if the context has no MediaQuery ancestor.
     #[must_use]
     #[track_caller]
     pub fn of(context: &BuildContext<'_>) -> MediaQueryData {
-        Self::maybe_of(context).expect("No MediaQuery widget ancestor found")
+        required_media_query(context, Self::maybe_of(context))
     }
 
     /// Reads and subscribes to the nearest media size only.
@@ -256,7 +284,7 @@ impl MediaQuery {
     #[must_use]
     #[track_caller]
     pub fn size_of(context: &BuildContext<'_>) -> incular_core::Size {
-        Self::maybe_size_of(context).expect("No MediaQuery widget ancestor found")
+        required_media_query(context, Self::maybe_size_of(context))
     }
 
     /// Reads and subscribes to the nearest media device-pixel ratio only.
@@ -268,7 +296,7 @@ impl MediaQuery {
     #[must_use]
     #[track_caller]
     pub fn device_pixel_ratio_of(context: &BuildContext<'_>) -> f64 {
-        Self::maybe_device_pixel_ratio_of(context).expect("No MediaQuery widget ancestor found")
+        required_media_query(context, Self::maybe_device_pixel_ratio_of(context))
     }
 
     /// Reads and subscribes to the nearest media width only.
@@ -280,7 +308,7 @@ impl MediaQuery {
     #[must_use]
     #[track_caller]
     pub fn width_of(context: &BuildContext<'_>) -> f32 {
-        Self::maybe_width_of(context).expect("No MediaQuery widget ancestor found")
+        required_media_query(context, Self::maybe_width_of(context))
     }
 
     /// Reads and subscribes to the nearest media height only.
@@ -292,7 +320,7 @@ impl MediaQuery {
     #[must_use]
     #[track_caller]
     pub fn height_of(context: &BuildContext<'_>) -> f32 {
-        Self::maybe_height_of(context).expect("No MediaQuery widget ancestor found")
+        required_media_query(context, Self::maybe_height_of(context))
     }
 
     /// Reads the nearest media orientation, only subscribing when it changes.
@@ -304,7 +332,7 @@ impl MediaQuery {
     #[must_use]
     #[track_caller]
     pub fn orientation_of(context: &BuildContext<'_>) -> Orientation {
-        Self::maybe_orientation_of(context).expect("No MediaQuery widget ancestor found")
+        required_media_query(context, Self::maybe_orientation_of(context))
     }
 
     /// Reads only the closest MediaQuery's animation preference.
@@ -316,7 +344,7 @@ impl MediaQuery {
     #[must_use]
     #[track_caller]
     pub fn disable_animations_of(context: &BuildContext<'_>) -> bool {
-        Self::maybe_disable_animations_of(context).expect("No MediaQuery widget ancestor found")
+        required_media_query(context, Self::maybe_disable_animations_of(context))
     }
 
     /// Reads only the nearest scope's separate reduced-motion preference.
@@ -328,7 +356,7 @@ impl MediaQuery {
     #[must_use]
     #[track_caller]
     pub fn reduce_motion_of(context: &BuildContext<'_>) -> bool {
-        Self::maybe_reduce_motion_of(context).expect("No MediaQuery widget ancestor found")
+        required_media_query(context, Self::maybe_reduce_motion_of(context))
     }
 
     media_field!(padding_of, maybe_padding_of, incular_config::EdgeInsets, safe_insets);
@@ -349,7 +377,7 @@ impl MediaQuery {
     #[must_use]
     #[track_caller]
     pub fn gesture_settings_of(context: &BuildContext<'_>) -> incular_config::DeviceGestureSettings {
-        Self::maybe_gesture_settings_of(context).expect("No MediaQuery widget ancestor found")
+        required_media_query(context, Self::maybe_gesture_settings_of(context))
     }
 
     /// Subscribes only to the nearest MediaQuery's gesture configuration.
