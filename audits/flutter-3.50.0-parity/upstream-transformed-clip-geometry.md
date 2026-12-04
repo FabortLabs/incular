@@ -576,3 +576,11 @@ and the elevated shadow control keep their previous results. The
 isolated bevel backing and mask still match Flutter exactly. The
 full physical captures still differ at some edges, so the original
 paired-mismatch dispositions are unchanged.
+
+A separate native Vulkan and GL control compares the bounded backing
+to a solid field under both an isolated beveled path and an enclosing
+hard scissor. It checks all pixels at 1×, 1.25× and 2×, with
+different rotations and fractional translations. The frames match
+and pixels to the right of the outer scissor stay transparent. This
+tests the backing construction independently of remaining Flutter
+versus WGPU edge differences at those device scales.

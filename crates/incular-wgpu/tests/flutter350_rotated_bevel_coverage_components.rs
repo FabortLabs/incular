@@ -298,3 +298,74 @@ fn a_device_scissor_clips_the_contour_before_coverage_quantization() {
         }
     }
 }
+
+#[test]
+fn clip_backing_covers_the_same_fractional_pixels_as_a_solid_field() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for backing field readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let frame = Rect::from_origin_size(Offset::ZERO, Size::new(160., 160.));
+    let local = Rect::from_origin_size(Offset::new(-50., -50.), Size::new(100., 100.));
+    let outer = Rect::from_origin_size(Offset::new(20., 16.), Size::new(80., 128.));
+    let outline = bevel();
+    for (angle, x, scale) in [(0.31, 80.25, 1.), (-1., 79.5, 1.25), (1., 80.375, 2.)] {
+        let render = |renderer: &mut WgpuRenderer, backing: PaintCommand| {
+            let mut tree = LayerTree::new();
+            let root = tree.create_transform(Transform::IDENTITY);
+            let hard = tree.create_clip_rect_with_coverage(outer, ClipCoverage::HardEdge);
+            let affine = tree.create_transform(
+                Transform::translation(Offset::new(x, 80.25)).then(Transform::rotation(angle)),
+            );
+            let isolation = tree.create_clip_path_with_coverage(
+                outline.clone(),
+                FillRule::NonZero,
+                ClipCoverage::AntiAliasWithSaveLayer,
+            );
+            let mut commands = DisplayList::new();
+            commands.push(backing);
+            let content = tree.create_picture(commands, local);
+            tree.set_children(isolation, vec![content]);
+            tree.set_children(affine, vec![isolation]);
+            tree.set_children(hard, vec![affine]);
+            tree.set_children(root, vec![hard]);
+            tree.set_root(root);
+            let input = tree
+                .record_offset_layer_for_image(root, frame, scale)
+                .unwrap();
+            renderer.capture_layer_image(&input).unwrap()
+        };
+        let fixed = render(
+            &mut renderer,
+            PaintCommand::ClipBacking {
+                bounds: local,
+                color: RED,
+            },
+        );
+        let field = render(
+            &mut renderer,
+            PaintCommand::HardEdgeRect {
+                rect: Rect::from_origin_size(Offset::new(-160., -160.), Size::new(320., 320.)),
+                color: RED,
+            },
+        );
+        assert_eq!(fixed.rgba8, field.rgba8, "angle={angle}, dpr={scale}");
+        assert!(
+            fixed
+                .rgba8
+                .chunks_exact(4)
+                .any(|p| (1..255).contains(&p[3]))
+        );
+        let right = (100. * scale) as usize;
+        assert!(
+            fixed
+                .rgba8
+                .chunks_exact(fixed.width as usize * 4)
+                .all(|row| row[right * 4..].iter().all(|v| *v == 0))
+        );
+    }
+}
