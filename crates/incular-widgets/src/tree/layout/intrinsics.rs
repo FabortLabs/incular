@@ -647,6 +647,18 @@ impl WidgetTree {
                 incular_layout::AspectRatio::new(*ratio),
             ),
             RenderKind::Wrap { wrap, .. } => self.dry_wrap_size(&node.children, wrap, constraints),
+            RenderKind::Stack { stack } => self.dry_stack_size(&node.children, *stack, constraints),
+            RenderKind::IndexedStack { alignment, fit, clip_behavior, .. } => self.dry_stack_size(
+                &node.children,
+                incular_layout::Stack {
+                    alignment: *alignment,
+                    fit: *fit,
+                    clip_behavior: *clip_behavior,
+                },
+                constraints,
+            ),
+            // An all-unset Positioned participates like an ordinary child.
+            RenderKind::Positioned { .. } => child(constraints),
             RenderKind::Text { .. } => self
                 .dry_paragraph_metrics(id, constraints)
                 .map(|(size, _)| size),
@@ -689,6 +701,40 @@ impl WidgetTree {
             kind if forwards_intrinsic_child(kind) => child(constraints),
             _ => None,
         }
+    }
+
+    fn dry_stack_size(
+        &self,
+        children: &[RenderObjectId],
+        stack: incular_layout::Stack,
+        constraints: Constraints,
+    ) -> Option<Size> {
+        let bounded = constraints.is_width_bounded() && constraints.is_height_bounded();
+        let bounds = match stack.fit {
+            StackFit::Loose => constraints.loosen(),
+            StackFit::Expand => Constraints::tight(constraints.biggest()),
+            StackFit::Passthrough => constraints,
+        };
+        let mut intrinsic = Size::ZERO;
+        let mut has_non_positioned = false;
+        for &child in children {
+            if !self.participates_in_stack_intrinsics(child) {
+                continue;
+            }
+            if !bounded && stack.fit == StackFit::Expand {
+                return None;
+            }
+            has_non_positioned = true;
+            let size = with_recursive_tree_stack(|| self.dry_layout_size(child, bounds))?;
+            intrinsic.width = intrinsic.width.max(size.width);
+            intrinsic.height = intrinsic.height.max(size.height);
+        }
+        if !bounded && !has_non_positioned && !children.is_empty() {
+            return None;
+        }
+        Some(incular_layout::stack_size(
+            constraints, &stack, intrinsic, has_non_positioned, children.len(),
+        ))
     }
 
     pub(super) fn measure_table_cell_widths(&self, child: RenderObjectId) -> Option<[f32; 2]> {

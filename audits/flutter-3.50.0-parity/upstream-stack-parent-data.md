@@ -152,3 +152,23 @@ intrinsic diagnostic instead of running application code. The original
 positioned path still invokes the builder exactly once. All four
 authored Flutter checks and 24 focused native tests passed. These
 authored checks add no original registration credit.
+
+## Non-mutating Stack and IndexedStack size
+
+The authored `render_stack_dry_layout_test.dart` measures both render
+stacks under all three fit policies. Ordinary children measuring
+21 × 9 and 15 × 25 yield 25 × 25 for loose and passthrough with
+a 25 px parent minimum; expand gives 100 × 80. IndexedStack still
+uses both children even when only the first paints. An all-unset
+Positioned participates; the separate 90 × 60 overlay with actual
+positioning takes no part in the measurement and is laid out only
+with the real layout. The dry query leaves the cold stack unlaid-out.
+
+Empty stacks fill 80 × 60 with bounded constraints and take the
+13 × 16 minima when the width is unbounded. A positioned-only stack
+fills under bounded constraints, but Flutter rejects the unbounded
+case. The native optional dry query returns no size for that case
+rather than claiming a finite result. It reuses the existing
+stack-size calculation without measuring the positioned subtree.
+These authored comparisons add no original registration credit.
+Both pinned authored tests and all 24 focused native checks passed.
