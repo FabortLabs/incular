@@ -248,3 +248,64 @@ fn a_focused_editor_keeps_its_input_client_when_its_cell_is_parked() {
     assert_ne!(tree.text_field_client_id(remounted), Some(client));
     assert_eq!(editing.value().text, "keep this draft");
 }
+
+#[test]
+fn explicit_parent_data_parks_and_releases_the_same_two_dimensional_cell() {
+    use incular_widgets::KeepAlive;
+
+    for initially_kept in [false, true] {
+        let key = GlobalKey::new();
+        let make = move |keep| {
+            let leaf = Semantics::new(Widget::box_(Size::new(200., 200.), Color::BLACK))
+                .container(true)
+                .label(LABEL);
+            Widget::from(KeepAlive::new(keep, leaf)).with_key(key)
+        };
+        let controller = ScrollController::new();
+        let delegate = TwoDimensionalChildDelegate::new(6, 1, move |vicinity| {
+            Some(if vicinity == ChildVicinity::new(0, 0) {
+                make(initially_kept)
+            } else {
+                Widget::box_(Size::new(200., 200.), Color::WHITE)
+            })
+        })
+        .add_automatic_keep_alives(false)
+        .add_repaint_boundaries(false);
+        let mut viewport = TwoDimensionalViewport::new(
+            delegate,
+            ScrollController::new(),
+            controller.clone(),
+            200.,
+            200.,
+        );
+        viewport.set_cache_extent(0., CacheExtentStyle::Pixels);
+        let mut tree = WidgetTree::new();
+        tree.mount(viewport.into()).unwrap();
+        assert!(is_painted(&frame(&mut tree)));
+        let first = tree.element_with_key(&key.into()).unwrap();
+        if !initially_kept {
+            let layouts = tree.diagnostics().layouts;
+            tree.update(first, make(true)).unwrap();
+            assert!(is_painted(&frame(&mut tree)));
+            assert_eq!(tree.diagnostics().layouts, layouts);
+        }
+
+        assert!(controller.jump_to(600.));
+        assert!(!is_painted(&frame(&mut tree)));
+        assert_eq!(
+            tree.element_with_key(&key.into()),
+            Some(first),
+            "initial={initially_kept}"
+        );
+        assert!(!is_semantic(&tree));
+        assert!(controller.jump_to(0.));
+        assert!(is_painted(&frame(&mut tree)));
+        assert_eq!(tree.element_with_key(&key.into()), Some(first));
+        assert!(controller.jump_to(600.));
+        assert!(!is_painted(&frame(&mut tree)));
+        tree.update(first, make(false)).unwrap();
+        assert!(!is_painted(&frame(&mut tree)));
+        assert!(!tree.element_exists(first));
+        assert_eq!(controller.offset(), 600.);
+    }
+}

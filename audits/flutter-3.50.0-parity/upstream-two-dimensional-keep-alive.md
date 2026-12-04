@@ -54,3 +54,25 @@ The viewport still does not support Flutter's user-defined extension
 of the direct child parent-data record. The alternate mounted layout
 verifies composability and lifecycle without claiming the same
 parent-data API or counting another fully paired registration.
+
+## Explicit parent data without automatic wrapping
+
+The [pinned authored probe](reference-probes/test/explicit_two_dimensional_keep_alive_test.dart)
+uses a one-column viewport with 200 px cells, no cache padding and
+no automatic keep-alive or repaint-boundary wrappers. An explicit
+`KeepAlive` request issued while a cell is visible does not relayout
+the viewport. The same cell stays mounted when moved 600 px out of
+view, comes back unchanged, then parks again. Releasing the request
+while parked unmounts it without changing the scroll offset. A
+second run starts with the explicit request already set.
+
+The native baseline lost the live-updated cell on the first scroll
+away. The two-dimensional viewport now tracks explicit requests
+separately from automatic and focus retention. A local change updates
+the cached descriptor's parent data so a later scroll cannot restore
+a stale request. The native comparison also checks that the parked
+cell does not paint or publish its semantic label. The authored probe
+does not add to the original registration count.
+
+Both pinned variants and 29 focused native retention, layout, and
+repaint-boundary checks passed.

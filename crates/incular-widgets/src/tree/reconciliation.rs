@@ -985,7 +985,26 @@ impl WidgetTree {
         let Some(parent) = self.parent(id) else {
             return;
         };
-        let render = self.element_live(parent, "updated child's parent").render;
+        let parent_element = self.element_live(parent, "updated child's parent");
+        let render = parent_element.render;
+        let explicit_vicinity = if source == SliverKeepAliveSource::Explicit
+            && self
+                .render_live(render, "updated child's parent")
+                .two_dimensional_state()
+                .is_some()
+        {
+            parent_element
+                .children
+                .iter()
+                .position(|child| *child == id)
+                .and_then(|index| parent_element.advanced_child_keys().get(index))
+                .and_then(|key| match key {
+                    AdvancedChildKey::TwoDimensional(vicinity) => Some(*vicinity),
+                    _ => None,
+                })
+        } else {
+            None
+        };
         if let Some(state) = self.renders
             .get_mut(render.0)
             .and_then(|node| node.two_dimensional_state_mut())
@@ -994,7 +1013,20 @@ impl WidgetTree {
                 || self.elements
                     .get(id.0)
                     .is_some_and(|cell| cell.widget.has_automatic_keep_alive_scope());
-            if accept && state.update_keep_alive(id, source, keep_alive) {
+            if let Some(vicinity) = explicit_vicinity
+                && let Some(cached) = state
+                    .viewport
+                    .as_mut()
+                    .and_then(|viewport| viewport.cached_child_mut(vicinity))
+            {
+                // Keep the parent data with the cached descriptor so an
+                // unrelated scroll pass cannot replay the old request.
+                *cached = cached.clone().with_keep_alive_request(keep_alive);
+            }
+            if accept
+                && state.update_keep_alive(id, source, keep_alive)
+                && (source != SliverKeepAliveSource::Explicit || !keep_alive)
+            {
                 self.mark_render_dirty(render, DirtyFlags::LAYOUT, true);
             }
             return;
@@ -2666,8 +2698,13 @@ impl WidgetTree {
 
         if let Some(active_grid) = active_grid {
             let render = self.element_live(element_id, "2D viewport cell owner").render;
+            let mut explicit = Vec::new();
             for (index, &child) in reconciled.children.iter().enumerate() {
-                let child_render = self.element_live(child, "mounted 2D cell").render;
+                let entry = self.element_live(child, "mounted 2D cell");
+                if entry.widget.explicit_keep_alive_request() {
+                    explicit.push(child);
+                }
+                let child_render = entry.render;
                 let node = self.render_live_mut(child_render, "mounted 2D cell render");
                 let parked = index >= active_grid.len();
                 let cache_only = active_grid.get(index).is_some_and(|geometry| !geometry.visible);
@@ -2682,9 +2719,15 @@ impl WidgetTree {
             let state = self.renders.get_mut(render.0)
                 .and_then(|node| node.two_dimensional_state_mut())
                 .expect("2D viewport owns its cell retention");
-            state.keep_alive.retain(|cell, _| {
-                elements.get(cell.0).is_some_and(|entry| entry.parent == Some(element_id))
+            state.retain_mounted_keep_alive(|cell| {
+                elements
+                    .get(cell.0)
+                    .filter(|entry| entry.parent == Some(element_id))
+                    .map(|entry| entry.widget.explicit_keep_alive_request())
             });
+            for cell in explicit {
+                state.update_keep_alive(cell, SliverKeepAliveSource::Explicit, true);
+            }
         }
         let element =
             self.element_live_mut(element_id, "advanced scrolling element must remain live");

@@ -449,6 +449,8 @@ impl RenderTwoDimensionalState {
         }
     }
 
+    const EXPLICIT_KEEP_ALIVE: u8 = 4;
+
     pub(crate) fn update_keep_alive(
         &mut self,
         cell: ElementId,
@@ -459,7 +461,7 @@ impl RenderTwoDimensionalState {
         let flag = match source {
             Automatic => 1,
             Focus => 2,
-            Explicit => return false,
+            Explicit => Self::EXPLICIT_KEEP_ALIVE,
         };
         let previous = self.keep_alive.get(&cell).copied().unwrap_or(0);
         let next = if keep { previous | flag } else { previous & !flag };
@@ -472,6 +474,21 @@ impl RenderTwoDimensionalState {
             self.keep_alive.insert(cell, next);
         }
         (previous == 0) != (next == 0)
+    }
+
+    pub(crate) fn retain_mounted_keep_alive(
+        &mut self,
+        mut mounted_explicit: impl FnMut(ElementId) -> Option<bool>,
+    ) {
+        self.keep_alive.retain(|&cell, flags| {
+            let Some(explicit) = mounted_explicit(cell) else {
+                return false;
+            };
+            if !explicit {
+                *flags &= !Self::EXPLICIT_KEEP_ALIVE;
+            }
+            *flags != 0
+        });
     }
 }
 

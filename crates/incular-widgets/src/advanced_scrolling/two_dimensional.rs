@@ -1443,6 +1443,10 @@ impl<T> TwoDimensionalViewport<T> {
         self.cache.get(&vicinity)
     }
 
+    pub(crate) fn cached_child_mut(&mut self, vicinity: ChildVicinity) -> Option<&mut T> {
+        self.cache.get_mut(&vicinity)
+    }
+
     /// The single implementation behind every 2D publication path, so
     /// headless, checked, and lease-driven layouts share identical
     /// measurement and caching behavior. Both convergence publications
