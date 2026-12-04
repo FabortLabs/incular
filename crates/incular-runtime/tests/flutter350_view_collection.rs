@@ -274,7 +274,7 @@ fn anchored_collection_removes_its_side_windows_without_replacing_the_focused_bo
         let show = show.clone();
         move |_| {
             let side = if show.get() {
-                ViewCollection::new([left.clone(), right.clone()])
+                ViewCollection::new([left.clone()]).with_group(ViewCollection::new([right.clone()]))
             } else {
                 ViewCollection::default()
             };
@@ -335,4 +335,67 @@ fn anchored_collection_removes_its_side_windows_without_replacing_the_focused_bo
     assert_eq!(app.active_window_ids(), [primary]);
     assert_eq!(body_mounts.mounted.get(), 1);
     assert_eq!(body_mounts.retired.get(), 0);
+}
+
+#[test]
+fn moving_views_between_root_and_nested_groups_keeps_their_live_content() {
+    let swapped = Signal::new(false);
+    let primary_mounts = Rc::new(Mounts::default());
+    let side_mounts = Rc::new(Mounts::default());
+    let primary_view = colored_view(ViewId::PRIMARY, ROOT, PARENT_COLOR, primary_mounts.clone());
+    let side = colored_view(ViewId::new(41), LEFT, LEFT_COLOR, side_mounts.clone());
+    let mut app = Application::new({
+        let swapped = swapped.clone();
+        move |_| {
+            let (direct, grouped) = if swapped.get() {
+                (side.clone(), primary_view.clone())
+            } else {
+                (primary_view.clone(), side.clone())
+            };
+            ViewCollection::new([direct])
+                .with_group(ViewCollection::new([grouped]))
+                .into()
+        }
+    })
+    .unwrap();
+    let primary = app.primary_window();
+    let _ = app.take_native_window_commands();
+    assert_eq!(colors(&frame(&mut app, primary, ROOT)), [PARENT_COLOR]);
+    let side = app.auxiliary_window_ids(primary)[0];
+    assert_eq!(colors(&frame(&mut app, side, LEFT)), [LEFT_COLOR]);
+    let _ = app.take_native_window_commands();
+    for value in [true, false] {
+        swapped.set(value);
+        assert_eq!(colors(&frame(&mut app, primary, ROOT)), [PARENT_COLOR]);
+        assert_eq!(app.auxiliary_window_ids(primary), [side]);
+        assert_eq!(colors(&frame(&mut app, side, LEFT)), [LEFT_COLOR]);
+        assert!(!app.take_native_window_commands().iter().any(|command| {
+            matches!(
+                command,
+                NativeWindowCommand::Create { .. }
+                    | NativeWindowCommand::Operate(incular_platform::WindowCommand {
+                        operation: WindowOperation::Close,
+                        ..
+                    })
+            )
+        }));
+        assert_eq!(primary_mounts.mounted.get(), 1);
+        assert_eq!(primary_mounts.retired.get(), 0);
+        assert_eq!(side_mounts.mounted.get(), 1);
+        assert_eq!(side_mounts.retired.get(), 0);
+    }
+}
+
+#[test]
+fn duplicate_view_ids_are_rejected_across_nested_groups_before_attach() {
+    let id = ViewId::new(21);
+    rejected_collection(
+        ViewCollection::new([View::new(id, Widget::box_(LEFT, LEFT_COLOR))])
+            .with_group(ViewCollection::new([View::new(
+                id,
+                Widget::box_(RIGHT, RIGHT_COLOR),
+            )]))
+            .into(),
+        "ViewCollection contains view 21 more than once",
+    );
 }

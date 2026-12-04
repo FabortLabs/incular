@@ -8551,7 +8551,7 @@ packages/flutter/test/widgets/tree_shape_test.dart	246	ViewCollection can be use
 packages/flutter/test/widgets/tree_shape_test.dart	259	ViewCollection cannot be used inside a View	paired-mismatch	upstream-view-tree-shape.md#a-root-view-collection-owns-independent-windows
 packages/flutter/test/widgets/tree_shape_test.dart	278	ViewCollection can be used as ViewAnchor.view	paired-mismatch	upstream-view-tree-shape.md#an-anchored-collection-preserves-the-surrounding-view
 packages/flutter/test/widgets/tree_shape_test.dart	291	ViewCollection cannot have render object widgets as children	paired-mismatch	upstream-view-tree-shape.md#a-root-view-collection-owns-independent-windows
-packages/flutter/test/widgets/tree_shape_test.dart	311	Views can be moved in and out of ViewCollections via GlobalKey	reference-ran-incular-open	upstream-view-tree-shape.md#viewcollection-reference-only-topology
+packages/flutter/test/widgets/tree_shape_test.dart	311	Views can be moved in and out of ViewCollections via GlobalKey	paired-mismatch	upstream-view-tree-shape.md#moving-a-view-across-a-nested-collection-boundary
 packages/flutter/test/widgets/tree_shape_test.dart	628	Can move stuff out of a view that is moving itself, stuff ends up before view	paired-match	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors
 packages/flutter/test/widgets/tree_shape_test.dart	700	Can move stuff out of a view that is moving itself, stuff ends up after view	paired-match	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors
 packages/flutter/test/widgets/tree_shape_test.dart	772	Can globalkey move down the tree from a view that is going away	paired-mismatch	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors

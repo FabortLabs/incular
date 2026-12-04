@@ -638,6 +638,7 @@ struct CollectionMemberKey;
 #[derive(Clone, Debug, Default)]
 pub struct ViewCollection {
     views: Vec<View>,
+    groups: Vec<ViewCollection>,
 }
 
 impl ViewCollection {
@@ -653,18 +654,65 @@ impl ViewCollection {
     pub fn new(views: impl IntoIterator<Item = View>) -> Self {
         Self {
             views: views.into_iter().collect(),
+            groups: Vec::new(),
         }
     }
 
-    /// The view descriptors in their declared order.
+    /// The collection's direct view descriptors in their declared order.
     #[must_use]
     pub fn views(&self) -> &[View] {
         &self.views
     }
 
+    /// Adds a nested group after the direct views and any previous groups.
+    #[must_use]
+    pub fn with_group(mut self, group: Self) -> Self {
+        self.groups.push(group);
+        self
+    }
+
+    /// Nested groups in declaration order.
+    #[must_use]
+    pub fn groups(&self) -> &[Self] {
+        &self.groups
+    }
+
+    fn find_view_id(&self, predicate: &mut impl FnMut(ViewId) -> bool) -> Option<ViewId> {
+        self.views
+            .iter()
+            .map(View::id)
+            .find(|id| predicate(*id))
+            .or_else(|| self.groups.iter().find_map(|group| group.find_view_id(predicate)))
+    }
+
     fn duplicate_id(&self) -> Option<ViewId> {
         let mut ids = std::collections::HashSet::new();
-        self.views.iter().map(View::id).find(|id| !ids.insert(*id))
+        self.find_view_id(&mut |id| !ids.insert(id))
+    }
+
+    fn widgets(&self, inline_primary: bool) -> impl Iterator<Item = Widget> + '_ {
+        self.views
+            .iter()
+            .cloned()
+            .map(move |view| {
+                let inline = inline_primary && view.id() == ViewId::PRIMARY;
+                Self::member(view, inline)
+            })
+            .chain(self.groups.iter().map(move |group| group.branch(inline_primary)))
+    }
+
+    fn branch(&self, inline_primary: bool) -> Widget {
+        let fit = if inline_primary {
+            incular_config::StackFit::Expand
+        } else {
+            incular_config::StackFit::Passthrough
+        };
+        let stack = crate::Stack::new(self.widgets(inline_primary)).fit(fit);
+        if inline_primary {
+            stack.into()
+        } else {
+            stack.clip_behavior(incular_config::Clip::None).into()
+        }
     }
 
     fn member(view: View, inline: bool) -> Widget {
@@ -691,13 +739,7 @@ impl ViewCollection {
             if let Some(id) = duplicate {
                 panic!("ViewCollection contains view {} more than once", id.get());
             }
-            let children = self.views.iter().cloned().map(|view| {
-                let inline = view.id() == ViewId::PRIMARY;
-                Self::member(view, inline)
-            });
-            crate::Stack::new(children)
-                .fit(incular_config::StackFit::Expand)
-                .into()
+            self.branch(true)
         })
         .into()
     }
@@ -1229,7 +1271,7 @@ impl ViewAnchor {
     pub fn with_view_collection(collection: ViewCollection, child: impl Into<Widget>) -> Widget {
         let child = child.into();
         let duplicate = collection.duplicate_id();
-        let contains_primary = collection.views.iter().any(|view| view.id() == ViewId::PRIMARY);
+        let contains_primary = collection.find_view_id(&mut |id| id == ViewId::PRIMARY).is_some();
         crate::Builder::new(move |_| {
             if let Some(id) = duplicate {
                 panic!("ViewCollection contains view {} more than once", id.get());
@@ -1238,8 +1280,7 @@ impl ViewAnchor {
                 !contains_primary,
                 "ViewCollection cannot attach the primary view as an auxiliary view",
             );
-            let sides = collection.views.iter().cloned().map(|view| ViewCollection::member(view, false));
-            crate::Stack::new(std::iter::once(child.clone()).chain(sides))
+            crate::Stack::new(std::iter::once(child.clone()).chain(collection.widgets(false)))
                 .fit(incular_config::StackFit::Passthrough)
                 .clip_behavior(incular_config::Clip::None)
                 .into()

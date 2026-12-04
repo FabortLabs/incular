@@ -229,8 +229,8 @@ At this pass the native ViewAnchor took one typed View and
 independent native windows were not one non-rendering collection
 subtree. The initial root and nesting registrations are superseded
 by the mounted checks below. The ordinary render-child rejection is also compared below.
-The collection-valued anchor case is checked below. Reparenting
-across nested collections remains reference-only.
+The collection-valued anchor case and movement across nested
+collections are also checked below.
 
 ## Independent view branches and anchor removal
 
@@ -357,8 +357,8 @@ compiler rejects it as a non-View member. A valid View member compiles
 against the same crate artifact. This is a paired rejection difference,
 not a native runtime error or identical diagnostic.
 
-The first root collection does not claim arbitrary non-rendering
-child widgets or nested collection moves.
+The root collection takes typed views and groups, not arbitrary
+non-rendering child widgets.
 
 ## An anchored collection preserves the surrounding view
 
@@ -377,3 +377,25 @@ uses existing native auxiliary window commands and separate mounted
 trees. No physical native windows were required for this test.
 Eleven focused native view and anchor tests passed, including the
 ordinary single-anchor tests unchanged.
+
+
+## Moving a view across a nested collection boundary
+
+The unchanged `tree_shape_test.dart:311` original passed. It swaps the
+direct and nested positions of its two globally keyed views while both
+remain visible. Incular's `ViewCollection::with_group` represents the
+nested branch. It validates IDs across the whole collection before
+attaching any member.
+
+The mounted native test swaps one primary view and one auxiliary view
+between direct and nested branches and then swaps them back. The two
+frames keep painting the same respective content; the mount counters
+stay at one each, the two native window IDs stay fixed, and no native
+create or close command is emitted. Nested auxiliary groups also pass
+the focused surrounding-body test. A duplicate ID spanning two groups
+reports a build error before requesting any auxiliary window.
+
+This is a paired ownership difference: the native auxiliary content
+keeps its own mounted runtime rather than moving Flutter render roots
+inside one engine binding. Seven collection and six adjacent retirement
+tests passed. No physical window presentation is asserted.
