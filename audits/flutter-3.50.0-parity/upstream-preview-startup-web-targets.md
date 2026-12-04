@@ -223,25 +223,27 @@ this production path; authored browser probes add no registration credit.
 
 ## Legacy hot reload after adding a preview file
 
-The exact upstream `widget_preview_legacy_test.dart:29` hit its
-120-second initial readiness deadline in the cloud run, while the
-framework was still compiling the preview. It never added the new
-file, so that run does not verify the watcher.
+The first run of exact upstream `widget_preview_legacy_test.dart:29`
+hit the 120-second initial readiness deadline before adding the file.
+The unchanged registration subsequently passed on pinned Flutter in
+actual headless Chromium. It reached “Done loading previews,” wrote the
+new annotated Dart file, observed the legacy change notification, and
+read `myNewPreview` in the newly generated registry.
 
-A separate [authored offline probe](reference-probes/run-legacy-preview-add.py)
-ran the pinned legacy detector and real headless Chrome to a ready,
-empty preview. It then created an annotated Dart source file and
-observed both the real reload request and the factory being inserted
-into the generated registry. The probe stops after scheduling the
-reload; it does not verify recompilation to a new browser frame.
+The earlier [authored offline probe](reference-probes/run-legacy-preview-add.py)
+also saw the reload request and registry update. It did not establish that
+the unchanged registration had passed; the exact run above does.
 
-The native counterpart checks an actual watched Rust module addition,
-then observes the generated registry at the moment its host receives
-HotReload. This is a partial comparison. The authored offline replay
-is not the unchanged Flutter registration or a claim about the
-original startup timeout.
+The Incular [live watcher comparison](upstream-preview-source-discovery.md#adding-and-removing-a-preview-while-the-browser-stays-open)
+starts with no factories, adds a watched public module, and verifies that
+the generated registry identifies its live factory before the successful
+rebuild event. The same WebGPU tab visibly paints all 680 expected pixels.
+This is a paired difference. Flutter's legacy Dart detector accepts a new
+standalone source under `lib`; Incular's Cargo library requires a public
+module declaration and uses native file notifications rather than Dart's
+legacy analysis path.
 
-The four focused source-scaffold tests and six watcher tests passed.
+The four focused source-scaffold tests and six watcher tests also passed.
 
 ## Recover missing generated dependency configuration
 
