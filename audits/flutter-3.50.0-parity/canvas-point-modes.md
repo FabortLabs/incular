@@ -18,7 +18,10 @@ registration credit.
   path-fringe fallback produced alpha 48 instead of 24 at all four
   quarter-covered samples. The existing analytic rectangular shader
   now produces 24 at 1× and 2×, and produces a single alpha-96 pixel
-  for a center-aligned mark. Non-solid and round-cap hairline fringe
-  parity is not established by this fixture.
+  for a center-aligned mark. All cap settings use that same square
+  stamp at width zero: at (10.25,10.25) the four alphas are 6, 18,
+  18, and 54. Coincident width-zero line pairs and polygon segments
+  draw nothing under any cap. Non-solid hairline fringe parity is
+  not established by this fixture.
 
 No renderer substitution or workspace-wide test was used.

@@ -1004,18 +1004,18 @@ impl Canvas {
         self.draw_segment(start, end, &canvas_paint_brush(paint), paint.stroke_value());
     }
 
-    /// Draws point marks or independent segments. Both butt and square
-    /// caps make square marks in point mode.
+    /// Draws point marks or independent segments. In point mode, both
+    /// butt and square caps make square marks, as do zero-width strokes.
     pub fn draw_points(&mut self, mode: PointMode, points: &[Offset], paint: &Paint) {
         let brush = canvas_paint_brush(paint);
         let mut stroke = paint.stroke_value();
         match mode {
             PointMode::Points => {
-                if stroke.cap == LineCap::Butt {
+                if stroke.width == 0. || stroke.cap == LineCap::Butt {
                     stroke.cap = LineCap::Square;
                 }
                 for &at in points {
-                    self.draw_segment(at, at, &brush, stroke);
+                    self.record_segment(at, at, &brush, stroke);
                 }
             }
             PointMode::Lines => {
@@ -1031,7 +1031,15 @@ impl Canvas {
         }
     }
 
-    fn draw_segment(&mut self, start: Offset, end: Offset, brush: &Brush, stroke: Stroke) {
+    fn draw_segment(&mut self, start: Offset, end: Offset, brush: &Brush, mut stroke: Stroke) {
+        // Hairline line and polygon modes use butt behavior, unlike hairline stamps.
+        if stroke.width == 0. {
+            stroke.cap = LineCap::Butt;
+        }
+        self.record_segment(start, end, brush, stroke);
+    }
+
+    fn record_segment(&mut self, start: Offset, end: Offset, brush: &Brush, stroke: Stroke) {
         if start == end && stroke.cap == LineCap::Butt
             || ![start.x, start.y, end.x, end.y]
                 .into_iter()

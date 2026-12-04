@@ -154,4 +154,29 @@ fn point_modes_do_not_connect_or_close_the_wrong_segments() {
         aligned.rgba8.chunks_exact(4).filter(|p| p[3] != 0).count(),
         1
     );
+    let phase = [Offset::new(10.25, 10.25)];
+    let square_phase = read(
+        &mut renderer,
+        PointMode::Points,
+        LineCap::Square,
+        0.,
+        &phase,
+    );
+    for cap in [LineCap::Butt, LineCap::Round, LineCap::Square] {
+        let actual = read(&mut renderer, PointMode::Points, cap, 0., &phase);
+        assert_eq!(actual.rgba8, square_phase.rgba8);
+        for mode in [PointMode::Lines, PointMode::Polygon] {
+            let degenerate = read(&mut renderer, mode, cap, 0., &[phase[0]; 2]);
+            assert!(degenerate.rgba8.chunks_exact(4).all(|p| p[3] == 0));
+        }
+    }
+    for (x, y, expected) in [
+        (9, 9, 6),
+        (10, 9, 18),
+        (9, 10, 18),
+        (10, 10, 54),
+        (10, 11, 0),
+    ] {
+        assert_eq!(alpha(&square_phase, x, y), expected);
+    }
 }

@@ -104,5 +104,28 @@ void main() {
       ],
       [96],
     );
+    const phase = ui.Offset(10.25, 10.25);
+    final squarePhase = await read(ui.PointMode.points, square, 0, [phase]);
+    for (final cap in [butt, round, square]) {
+      expect(
+        await read(ui.PointMode.points, cap, 0, [phase]),
+        orderedEquals(squarePhase),
+      );
+      for (final mode in [ui.PointMode.lines, ui.PointMode.polygon]) {
+        expect(
+          (await read(mode, cap, 0, [phase, phase])).every((byte) => byte == 0),
+          isTrue,
+        );
+      }
+    }
+    for (final (x, y, expected) in [
+      (9, 9, 6),
+      (10, 9, 18),
+      (9, 10, 18),
+      (10, 10, 54),
+      (10, 11, 0),
+    ]) {
+      expect(alpha(squarePhase, x, y), expected);
+    }
   });
 }
