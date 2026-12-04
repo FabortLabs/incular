@@ -417,7 +417,7 @@ impl WgpuRenderer {
             if !batch_reads_destination(batch) {
                 continue;
             }
-            let plan = if let DrawBatch::Backdrop { layer, .. } = batch {
+            let plan = if let DrawBatch::Backdrop { layer, group, .. } = batch {
                 let plan = plans[next_plan];
                 next_plan += 1;
                 if plan.is_idle() {
@@ -427,6 +427,9 @@ impl WgpuRenderer {
                     self.counters.backdrop_results_reused += 1;
                     if let Some(entry) = self.effect_cache.get_mut(layer) {
                         entry.last_used_frame = self.counters.frames;
+                    }
+                    if let Some(group) = group {
+                        self.render_source_backdrop_group(*layer, group, scale)?;
                     }
                     continue;
                 }
@@ -472,6 +475,7 @@ impl WgpuRenderer {
                     sample,
                     op,
                     region,
+                    group,
                 },
                 Some(plan),
             ) = (batch, plan)
@@ -491,6 +495,9 @@ impl WgpuRenderer {
                     height,
                     scale,
                 )?;
+                if let Some(group) = group {
+                    self.render_source_backdrop_group(*layer, group, scale)?;
+                }
                 segment_start = index + 1;
                 continue;
             }

@@ -98,7 +98,7 @@ fn clips_with_unmasked_destinations(commands: &[PaintCommand]) -> DestinationCli
                     || matches!(
                         command,
                         PaintCommand::PushBackdropFilter { blend_mode, enabled: true, .. }
-                            if *blend_mode != BlendMode::SrcOver
+                            if !matches!(blend_mode, BlendMode::SrcOver | BlendMode::Src)
                     ) =>
             {
                 if let Some((_, marked)) = clips.last_mut() {
@@ -1761,6 +1761,7 @@ impl WgpuRenderer {
                 command @ PaintCommand::PushBackdropFilter {
                     layer,
                     blur,
+                    blend_mode,
                     enabled,
                     stage,
                     matrix,
@@ -1775,8 +1776,7 @@ impl WgpuRenderer {
                     if parent_clip == ClipState::Empty {
                         continue;
                     }
-                    // Blend modes other than srcOver blend the stage's whole
-                    // layer and still fail the frame.
+                    // Only SourceOver and isolated Source are supported.
                     if let Some(error) = crate::diagnostics::unsupported_effect(command) {
                         return Err(error);
                     }
@@ -1786,7 +1786,7 @@ impl WgpuRenderer {
                         matrix.as_deref().copied(),
                         image_filter.as_deref(),
                     ) {
-                        let stage = self.lower_backdrop(
+                        let mut stage = self.lower_backdrop(
                             *layer,
                             *blur,
                             matrix.as_deref().copied(),
@@ -1798,8 +1798,32 @@ impl WgpuRenderer {
                             scale,
                             parent_clip,
                         )?;
+                        if *blend_mode == BlendMode::Src {
+                            if stage.is_empty() {
+                                batches.extend(self.lower_transparent_source_backdrop(
+                                    *layer,
+                                    &commands[start..end],
+                                    transform,
+                                    scale,
+                                    parent_clip,
+                                )?);
+                            } else {
+                                self.lower_source_backdrop_group(
+                                    &mut stage,
+                                    &commands[start..end],
+                                    transform,
+                                    scale,
+                                    parent_clip,
+                                )?;
+                                batches.extend(stage);
+                            }
+                            continue;
+                        }
                         batches.extend(stage);
                     }
+                    // A live update to SourceOver or a disabled filter
+                    // no longer needs this layer's old Source backing.
+                    self.release_opacity_sources(&[*layer]);
                     self.lower_commands_into(
                         &commands[start..end],
                         scale,
@@ -2421,6 +2445,65 @@ impl WgpuRenderer {
             return Err(RendererError::UnbalancedClipStack);
         }
         Ok(())
+    }
+
+    /// A singular filter contributes no input. Its Source restore still
+    /// paints the child over transparency, and clears transparent pixels
+    /// within the receiving clip.
+    fn lower_transparent_source_backdrop(
+        &mut self,
+        layer: incular_painting::LayerId,
+        commands: &[PaintCommand],
+        transform: Transform,
+        scale: f32,
+        parent_clip: ClipState,
+    ) -> Result<Option<DrawBatch>, RendererError> {
+        let Some(receiving) =
+            clip_device_region(parent_clip, scale, self.target_width, self.target_height)
+        else {
+            return Ok(None);
+        };
+        let bounds = Rect::from_origin_size(
+            self.target_origin
+                + Offset::new(receiving.x as f32 / scale, receiving.y as f32 / scale),
+            Size::new(
+                receiving.width as f32 / scale,
+                receiving.height as f32 / scale,
+            ),
+        );
+        let (source, translation) = placed_clip_children(commands, transform);
+        // A previous non-singular filter may have left a backing with the
+        // same dimensions. Recycle its allocation, not its pixels.
+        self.release_opacity_sources(&[layer]);
+        let Some((source, _)) = self.render_offscreen_group(
+            LayerGroup {
+                commands: &source,
+                scale,
+                layer,
+                generation: 0,
+                bounds,
+                parent_clip,
+                translation,
+            },
+            "incular transparent Source backdrop group",
+            None,
+            true,
+        )?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(DrawBatch::Blend {
+            clip: parent_clip,
+            layer,
+            source: BlendSource::Group,
+            mode: BlendMode::Src,
+            instance: blend_instance(
+                Placed::new(source.origin, source.width, source.height),
+                Placed::new(self.target_origin, self.target_width, self.target_height),
+                scale,
+                BlendMode::Src,
+            ),
+        }))
     }
 
     fn oval_isolation_shape(

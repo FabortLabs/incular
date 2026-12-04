@@ -211,6 +211,7 @@ impl WgpuRenderer {
                 sample,
                 op,
                 region,
+                group: None,
             },
             DrawBatch::Filtered {
                 clip: parent_clip,
@@ -218,6 +219,159 @@ impl WgpuRenderer {
                 instance: composite_instance(placed, target, scale, self.content_opacity),
             },
         ])
+    }
+
+    /// A Source backdrop restores the filtered pixels and children as one
+    /// layer. The filter texture is filled in painter order, so only the
+    /// child display list can be prepared during lowering.
+    pub(super) fn lower_source_backdrop_group(
+        &mut self,
+        stage: &mut [DrawBatch],
+        children: &[PaintCommand],
+        transform: Transform,
+        scale: f32,
+        clip: ClipState,
+    ) -> Result<(), RendererError> {
+        let [
+            DrawBatch::Backdrop {
+                layer,
+                region,
+                group,
+                ..
+            },
+            composite,
+        ] = stage
+        else {
+            return Ok(());
+        };
+        let layer = *layer;
+        let output = region.output;
+        let Some(bounds) = clip_device_region(clip, scale, self.target_width, self.target_height)
+        else {
+            return Ok(());
+        };
+        // A matrix or color stage can carry a full-window texture, but
+        // restoring and painting children needs only the receiving area.
+        let uv = [
+            (bounds.x - output.x) as f32 / output.width as f32,
+            (bounds.y - output.y) as f32 / output.height as f32,
+            (bounds.right() - output.x) as f32 / output.width as f32,
+            (bounds.bottom() - output.y) as f32 / output.height as f32,
+        ];
+        let offset = Offset::new(bounds.x as f32 / scale, bounds.y as f32 / scale);
+        let parent_origin = self.target_origin;
+        let origin = parent_origin + offset;
+        let placed = Placed::new(origin, bounds.width, bounds.height);
+        let parent = Placed::new(parent_origin, self.target_width, self.target_height);
+
+        let saved_target = (self.target_width, self.target_height, self.target_origin);
+        let saved_opacity = std::mem::replace(&mut self.content_opacity, 1.);
+        self.target_width = bounds.width;
+        self.target_height = bounds.height;
+        self.target_origin = origin;
+        self.offscreen_nesting_depth += 1;
+        self.next_backdrop_scope += 1;
+        let scope = std::mem::replace(&mut self.backdrop_scope, self.next_backdrop_scope);
+        let rendered = self.lower_commands(
+            children,
+            scale,
+            Transform::translation(Offset::ZERO - offset).then(transform),
+            ClipState::Unbounded,
+        );
+        self.target_width = saved_target.0;
+        self.target_height = saved_target.1;
+        self.target_origin = saved_target.2;
+        self.backdrop_scope = scope;
+        self.content_opacity = saved_opacity;
+        self.offscreen_nesting_depth -= 1;
+
+        let mut children = rendered?;
+        let mut instance = blend_instance(placed, parent, scale, BlendMode::Src);
+        let source = if batches_have_content(&children) {
+            let mut seed = composite_instance(placed, placed, scale, 1.);
+            seed.uv = uv;
+            children.insert(
+                0,
+                DrawBatch::Filtered {
+                    clip: ClipState::Unbounded,
+                    layer,
+                    instance: seed,
+                },
+            );
+            *group = Some(Box::new(crate::render_plan::SourceBackdropGroup {
+                origin,
+                bounds,
+                batches: children,
+            }));
+            BlendSource::Group
+        } else {
+            self.release_opacity_sources(&[layer]);
+            instance.uv = uv;
+            BlendSource::Effect
+        };
+        *composite = DrawBatch::Blend {
+            clip,
+            layer,
+            source,
+            mode: BlendMode::Src,
+            instance,
+        };
+        Ok(())
+    }
+
+    pub(super) fn render_source_backdrop_group(
+        &mut self,
+        layer: incular_painting::LayerId,
+        group: &crate::render_plan::SourceBackdropGroup,
+        scale: f32,
+    ) -> Result<(), RendererError> {
+        let label = "incular Source backdrop group";
+        let (width, height) = (group.bounds.width, group.bounds.height);
+        let reusable = self.offscreen_cache.get(&layer).is_some_and(|entry| {
+            entry.width == width
+                && entry.height == height
+                && entry.target.format == self.window_gpu.config.format
+                && entry.device_generation == self.device_generation
+        });
+        if !reusable {
+            self.release_opacity_sources(&[layer]);
+            let target = self.take_effect_temp(width, height);
+            let bind_group = self.create_composite_bind_group(&target, label);
+            let bytes = target.bytes();
+            self.offscreen_cache.insert(
+                layer,
+                OffscreenCacheEntry {
+                    target,
+                    bind_group,
+                    width,
+                    height,
+                    scale_factor_bits: scale.to_bits(),
+                    generation: 0,
+                    mask_placement: None,
+                    device_generation: self.device_generation,
+                    last_used_frame: self.counters.frames,
+                    bytes,
+                    revision: next_texture_revision(),
+                },
+            );
+            self.counters.offscreen_cached_bytes += bytes;
+            self.counters.offscreen_peak_cached_bytes = self
+                .counters
+                .offscreen_peak_cached_bytes
+                .max(self.counters.offscreen_cached_bytes);
+        }
+        if let Some(entry) = self.offscreen_cache.get_mut(&layer) {
+            entry.last_used_frame = self.counters.frames;
+            entry.revision = next_texture_revision();
+        }
+        let saved = (self.target_origin, self.target_width, self.target_height);
+        self.target_origin = group.origin;
+        self.target_width = width;
+        self.target_height = height;
+        let rendered =
+            self.render_cached_batches(&group.batches, scale, width, height, layer, label);
+        (self.target_origin, self.target_width, self.target_height) = saved;
+        rendered
     }
 
     /// Runs a `Backdrop` batch against `current`, the target as painted so

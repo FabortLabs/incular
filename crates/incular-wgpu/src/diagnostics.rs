@@ -354,14 +354,11 @@ pub enum RendererError {
         "shader masks are not executed by this backend; remove the mask or await backend support"
     )]
     UnsupportedShaderMask,
-    /// A scene requested an active backdrop filter with a blend mode other
-    /// than `SrcOver`. Such a stage blends its whole layer (the filtered
-    /// backdrop and its child) into the parent, which the backend does not
-    /// isolate yet, so lowering fails the frame instead of drawing it
-    /// wrongly. `SrcOver` stages, and disabled or zero-sigma ones, execute.
-    /// Retained transport, hit testing, and semantics are unaffected.
+    /// The backend does not execute the requested backdrop blend mode.
+    /// SourceOver and disabled or zero-sigma stages are supported. The
+    /// native wgpu renderer also supports isolated Source replacement.
     #[error(
-        "backdrop filters with a blend mode other than srcOver are not executed by this backend; use srcOver or await backend support"
+        "this backdrop filter blend mode is not supported by the backend"
     )]
     UnsupportedBackdropFilter,
     #[error("opacity group target {width}x{height} exceeds GPU texture limit {limit}")]
@@ -399,9 +396,8 @@ pub enum RendererError {
 /// every brush shader executes as a mask.
 /// Lowering consults this single decision site for every command, so hosts
 /// and tools can also query the support boundary without rendering. Returns `None` for everything
-/// the backend handles, including backdrop filters that blend with
-/// `SrcOver` and stages that pass through (disabled and zero-sigma backdrop
-/// filters).
+/// the backend handles, including supported backdrop blend modes and
+/// pass-through stages (disabled and zero-sigma backdrop filters).
 ///
 /// Limits: this examines one command only, not whether a whole scene
 /// will execute. It ignores traversal context, so a stage under a fully
@@ -427,7 +423,8 @@ pub fn unsupported_effect(command: &PaintCommand) -> Option<RendererError> {
                 matrix.as_deref().copied(),
                 image_filter.as_deref(),
             );
-            (active && *blend_mode != BlendMode::SrcOver)
+            (active && *blend_mode != BlendMode::SrcOver
+                && (cfg!(incular_d3d11) || *blend_mode != BlendMode::Src))
                 .then_some(RendererError::UnsupportedBackdropFilter)
         }
         _ => None,

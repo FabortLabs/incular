@@ -119,6 +119,12 @@ fn src_over_backdrop_filters_execute() {
 }
 
 #[test]
+#[cfg(not(incular_d3d11))]
+fn source_backdrop_filters_execute() {
+    assert!(unsupported_effect(&backdrop_command(4., true, BlendMode::Src)).is_none());
+}
+
+#[test]
 fn active_backdrops_with_another_blend_mode_report_unsupported_effect() {
     let error = unsupported_effect(&backdrop_command(4., true, BlendMode::Multiply))
         .expect("a multiply blur must report");
@@ -126,7 +132,7 @@ fn active_backdrops_with_another_blend_mode_report_unsupported_effect() {
         matches!(error, RendererError::UnsupportedBackdropFilter),
         "unexpected outcome: {error:?}"
     );
-    assert!(error.to_string().contains("blend mode other than srcOver"));
+    assert!(error.to_string().contains("backdrop filter blend mode"));
     let matrix = backdrop_with(
         GaussianBlur::uniform(0.),
         Some(Transform::scale(2.)),

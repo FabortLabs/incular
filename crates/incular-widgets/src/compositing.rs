@@ -136,13 +136,12 @@ widget_from_kind!(ShaderMask => ShaderMask { shader, blend_mode, child });
 /// passes through identically. Hit testing and semantics pass through
 /// the filter untouched.
 ///
-/// Backend compatibility: the WGPU backend executes blur, matrix, colour
-/// and composed filters (see [`BackdropFilter::image_filter`]) with `BlendMode::SrcOver`, the default, over the whole render
-/// target within the enclosing clip, and samples transparent outside it.
-/// Presenting an enabled filter with another blend mode fails the frame
-/// with `RendererError::UnsupportedBackdropFilter` instead of drawing the
-/// child unfiltered. Retained transport, hit testing, and semantics are
-/// unaffected by backend support.
+/// The wgpu backend executes blur, matrix, colour and composed filters
+/// (see [`BackdropFilter::image_filter`]) with the default `BlendMode::SrcOver`.
+/// The Vulkan and GL paths also restore the filtered backdrop and its child
+/// as one isolated group with `BlendMode::Src`. The enclosing clip limits
+/// the output; samples outside the render target are transparent.
+/// Unsupported blend modes fail the frame instead of drawing unfiltered.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BackdropFilter {
     blur: GaussianBlur,

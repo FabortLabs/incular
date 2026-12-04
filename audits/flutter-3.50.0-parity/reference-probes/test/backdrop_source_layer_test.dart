@@ -1,9 +1,21 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class HalfPixelEdge extends CustomClipper<ui.Rect> {
+  const HalfPixelEdge();
+
+  @override
+  ui.Rect getClip(ui.Size size) =>
+      ui.Rect.fromLTRB(0.5, 0, size.width, size.height);
+
+  @override
+  bool shouldReclip(HalfPixelEdge oldClipper) => false;
+}
 
 void main() {
   testWidgets('A backdrop source mode replaces the whole filtered group', (
@@ -11,7 +23,14 @@ void main() {
   ) async {
     final key = GlobalKey();
     final frames = <int>[];
-    for (final mode in [ui.BlendMode.srcOver, ui.BlendMode.src]) {
+    for (final (mode, soft, childKind) in [
+      (ui.BlendMode.srcOver, false, 0),
+      (ui.BlendMode.src, false, 0),
+      (ui.BlendMode.src, true, 0),
+      (ui.BlendMode.src, false, 1),
+      (ui.BlendMode.src, false, 2),
+      (ui.BlendMode.src, false, 3),
+    ]) {
       await tester.pumpWidget(
         Directionality(
           textDirection: TextDirection.ltr,
@@ -30,23 +49,63 @@ void main() {
                       width: 10,
                       height: 10,
                       child: ClipRect(
+                        clipBehavior: soft
+                            ? ui.Clip.antiAlias
+                            : ui.Clip.hardEdge,
+                        clipper: soft ? const HalfPixelEdge() : null,
                         child: BackdropFilter(
-                          filter: const ui.ColorFilter.mode(
-                            ui.Color(0x80ff0000),
-                            ui.BlendMode.src,
-                          ),
+                          filter: childKind == 3
+                              ? ui.ImageFilter.matrix(
+                                  Float64List.fromList([
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    1,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    1,
+                                  ]),
+                                )
+                              : const ui.ColorFilter.mode(
+                                  ui.Color(0x80ff0000),
+                                  ui.BlendMode.src,
+                                ),
                           blendMode: mode,
-                          child: const Stack(
-                            children: [
-                              Positioned(
-                                left: 4,
-                                top: 3,
-                                width: 3,
-                                height: 4,
-                                child: ColoredBox(color: ui.Color(0xff00ff00)),
-                              ),
-                            ],
-                          ),
+                          child: childKind == 1
+                              ? const SizedBox.expand()
+                              : Stack(
+                                  children: [
+                                    Positioned(
+                                      left: soft ? 0 : 4,
+                                      top: 3,
+                                      width: 3,
+                                      height: 4,
+                                      child: childKind == 2
+                                          ? ClipRect(
+                                              child: BackdropFilter(
+                                                filter:
+                                                    const ui.ColorFilter.mode(
+                                                      ui.Color(0x8000ff00),
+                                                      ui.BlendMode.srcIn,
+                                                    ),
+                                                child: const SizedBox.expand(),
+                                              ),
+                                            )
+                                          : const ColoredBox(
+                                              color: ui.Color(0xff00ff00),
+                                            ),
+                                    ),
+                                  ],
+                                ),
                         ),
                       ),
                     ),
@@ -76,10 +135,21 @@ void main() {
       }
 
       expect(pixel(0, 0), [0, 0, 255, 255]);
-      expect(pixel(8, 7), [0, 255, 0, 255]);
+      expect(pixel(soft ? 4 : 8, 7), switch (childKind) {
+        1 => [255, 0, 0, 128],
+        2 => [153, 102, 0, 160],
+        _ => [0, 255, 0, 255],
+      });
+      if (soft) {
+        expect(pixel(3, 7), [0, 128, 127, 255]);
+      }
       expect(
         pixel(4, 4),
-        mode == ui.BlendMode.src ? [255, 0, 0, 128] : [128, 0, 127, 255],
+        childKind == 3
+            ? [0, 0, 0, 0]
+            : mode == ui.BlendMode.src
+            ? [255, 0, 0, 128]
+            : [128, 0, 127, 255],
         reason: '$mode',
       );
       frames.addAll(rgba);

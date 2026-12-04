@@ -69,6 +69,14 @@ pub(crate) struct ImagePaintFilter {
     pub(crate) params: GpuImageColorParams,
     pub(crate) binding: wgpu::BindGroup,
 }
+/// Prepared children for a backdrop layer restored with Source.
+#[derive(Clone, Debug)]
+pub(crate) struct SourceBackdropGroup {
+    pub(crate) origin: Offset,
+    pub(crate) bounds: PixelRect,
+    pub(crate) batches: Vec<DrawBatch>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum DrawBatch {
     Rectangles {
@@ -150,6 +158,7 @@ pub(crate) enum DrawBatch {
         sample: incular_painting::BackdropSample,
         op: BackdropOp,
         region: BackdropRegion,
+        group: Option<Box<SourceBackdropGroup>>,
     },
 }
 
@@ -670,6 +679,13 @@ impl PixelRect {
 
     pub(crate) const fn area(self) -> u64 {
         self.width as u64 * self.height as u64
+    }
+
+    pub(crate) const fn touches(self, other: Self) -> bool {
+        self.x < other.right()
+            && other.x < self.right()
+            && self.y < other.bottom()
+            && other.y < self.bottom()
     }
 
     /// The smallest rectangle containing both.

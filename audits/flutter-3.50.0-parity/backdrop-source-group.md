@@ -2,7 +2,7 @@
 
 The authored pinned Flutter 3.50.0 `backdrop_source_layer_test.dart`
 captures the complete 16 × 16 neutral widget scene under both Source
-and SourceOver. A hard ClipRect limits the layer. Its filter produces
+and SourceOver. A ClipRect limits the layer. Its filter produces
 half-alpha red from the already painted opaque blue backdrop, and its
 child paints an opaque green marker.
 
@@ -14,16 +14,22 @@ child paints an opaque green marker.
 
 Changing the blend mode changes how the combined filter and child
 replace the parent, not how the filter itself computes its source.
-SourceOver matches all 256 pinned pixels on Vulkan and GL.
-Explicitly running the ignored Source regression fails in the native
-backend with `UnsupportedBackdropFilter` before readback. The
-reference output and the full native assertion are checked in;
-no change to the upstream registration tally is implied.
+The native baseline reported `UnsupportedBackdropFilter` for Source.
+The wgpu implementation now seeds an isolated receiving area with
+the filtered backdrop, paints the child in it, and restores Source
+once through the parent clip. With no painted child it can restore
+the filtered texture directly instead of allocating a second group.
 
-The implementation must keep the captured destination, apply the
-filter to it, paint the child over that filtered source in isolation,
-then restore the complete group using Source and the active clip.
-Applying Source only to the blur quad, or first painting the child into
-the old destination, is not equivalent. Also check empty children,
-fractional clips, and a surrounding opacity group before extending
-the same path to other destination blend modes.
+All 1,536 pixels of the six reference frames match on Vulkan and GL:
+the SourceOver control, Source under a hard clip, Source with an
+edge crossing an opaque child, Source with no painted child,
+a nested backdrop that must sample the isolated filtered pixels,
+and a singular matrix that contributes no filtered pixels.
+The fractional green edge is (0, 128, 127, 255), so it does not retain
+any of the filtered red. The nested filter sample is
+(153, 102, 0, 160), not a sample of the original blue destination.
+A singular filter still restores its child, with clear pixels where
+it has no paint. Compared with the empty-child case, the 10 × 10
+marker scene uses exactly 400 additional cached bytes on both backends.
+Other backdrop blend modes and separate platform paths remain open.
+These authored tests do not change the original registration tally.

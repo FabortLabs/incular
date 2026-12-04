@@ -78,6 +78,7 @@ impl WgpuRenderer {
                 sample,
                 op,
                 region,
+                ..
             } = batch
             else {
                 continue;
@@ -115,7 +116,14 @@ impl WgpuRenderer {
                 self.hash_backdrop_source(&mut hasher, painted, &source);
             }
             let signature = hasher.finish();
-            let reuse = self.effect_cache.get(layer).is_some_and(|entry| {
+            // Source groups repaint their combined texture during execution.
+            // A later reader must not reuse a signature computed from its
+            // previous-frame texture revision.
+            let reads_source_group = batches[..end].iter().any(|earlier| {
+                matches!(earlier, DrawBatch::Backdrop { group: Some(group), .. }
+                    if group.bounds.touches(region.input))
+            });
+            let reuse = !reads_source_group && self.effect_cache.get(layer).is_some_and(|entry| {
                 entry.backdrop_signature == Some(signature)
                     && entry.device_generation == self.device_generation
             });
@@ -373,10 +381,13 @@ impl WgpuRenderer {
                         0_u8,
                         self.offscreen_cache.get(layer).map(|entry| entry.revision),
                     ),
-                    BlendSource::Effect => (
-                        1_u8,
-                        self.effect_cache.get(layer).map(|entry| entry.revision),
-                    ),
+                    BlendSource::Effect => match source.signatures.get(layer) {
+                        Some(signature) => (2_u8, Some(*signature)),
+                        None => (
+                            1_u8,
+                            self.effect_cache.get(layer).map(|entry| entry.revision),
+                        ),
+                    },
                 }
                 .hash(hasher);
                 hasher.write(bytemuck::bytes_of(instance));

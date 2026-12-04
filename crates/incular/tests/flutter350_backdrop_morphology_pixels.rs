@@ -152,7 +152,32 @@ fn rotated_backdrop_dilation_keeps_the_filter_axes() {
     }
 }
 
-fn source_backdrop_frame(mode: incular_rendering::BlendMode) -> Result<Vec<u8>, String> {
+#[derive(Clone, Copy, Debug)]
+enum SourceChild {
+    Marker,
+    Empty,
+    Filter,
+    Singular,
+}
+
+fn source_backdrop_frame(
+    mode: incular_rendering::BlendMode,
+    soft: bool,
+    child: SourceChild,
+) -> Result<(Vec<u8>, usize), String> {
+    use incular_core::{Offset, Rect};
+    use incular_widgets::{ClipShape, CustomClipper};
+
+    struct HalfPixelEdge;
+    impl CustomClipper for HalfPixelEdge {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            ClipShape::Rect(Rect::from_origin_size(
+                Offset::new(0.5, 0.),
+                Size::new(size.width - 0.5, size.height),
+            ))
+        }
+    }
+
     use incular_rendering::ColorFilter;
 
     let io = tokio::runtime::Builder::new_current_thread()
@@ -165,17 +190,50 @@ fn source_backdrop_frame(mode: incular_rendering::BlendMode) -> Result<Vec<u8>, 
         incular_rendering::BlendMode::Src,
     )
     .unwrap();
-    let filter_child = Stack::new([Positioned::new(colored(0xff00ff00))
-        .left(4.)
-        .top(3.)
-        .width(3.)
-        .height(4.)]);
-    let effect = BackdropFilter::image_filter(ImageFilter::color(filter), filter_child)
+    let filter_child: Widget = match child {
+        SourceChild::Empty => SizedBox::expand().into(),
+        SourceChild::Marker | SourceChild::Filter | SourceChild::Singular => {
+            let child: Widget = if matches!(child, SourceChild::Filter) {
+                let nested = ColorFilter::mode(
+                    Color::from_argb32(0x8000ff00),
+                    incular_rendering::BlendMode::SrcIn,
+                )
+                .unwrap();
+                ClipRect::new(
+                    BackdropFilter::image_filter(ImageFilter::color(nested), SizedBox::expand())
+                        .unwrap(),
+                )
+                .into()
+            } else {
+                colored(0xff00ff00).into()
+            };
+            Stack::new([Positioned::new(child)
+                .left(if soft { 0. } else { 4. })
+                .top(3.)
+                .width(3.)
+                .height(4.)])
+            .into()
+        }
+    };
+    let image_filter = if matches!(child, SourceChild::Singular) {
+        ImageFilter::matrix(incular_core::Transform::scale(0.))
+    } else {
+        ImageFilter::color(filter)
+    };
+    let effect = BackdropFilter::image_filter(image_filter, filter_child)
         .unwrap()
         .blend_mode(mode);
+    let panel = ClipRect::new(effect);
+    let panel = if soft {
+        panel
+            .clip_behavior(incular_config::Clip::AntiAlias)
+            .custom_clipper(HalfPixelEdge)
+    } else {
+        panel
+    };
     let root = Stack::new([
         Widget::from(colored(0xff0000ff)),
-        Positioned::new(ClipRect::new(effect))
+        Positioned::new(panel)
             .left(3.)
             .top(3.)
             .width(10.)
@@ -194,7 +252,8 @@ fn source_backdrop_frame(mode: incular_rendering::BlendMode) -> Result<Vec<u8>, 
     let view = tree
         .record_repaint_boundary_for_image(boundary, 1.)
         .unwrap();
-    renderer.capture_layer_image(&view).map(|frame| frame.rgba8)
+    let frame = renderer.capture_layer_image(&view)?;
+    Ok((frame.rgba8, renderer.counters().offscreen_peak_cached_bytes))
 }
 
 const SOURCE_BACKDROP_REFERENCE: &[u8] = include_bytes!(
@@ -203,13 +262,45 @@ const SOURCE_BACKDROP_REFERENCE: &[u8] = include_bytes!(
 
 #[test]
 fn backdrop_source_over_composites_parent_alpha_once() {
-    let image = source_backdrop_frame(incular_rendering::BlendMode::SrcOver).unwrap();
+    let (image, _) = source_backdrop_frame(
+        incular_rendering::BlendMode::SrcOver,
+        false,
+        SourceChild::Marker,
+    )
+    .unwrap();
     assert_eq!(image, SOURCE_BACKDROP_REFERENCE[..1024]);
 }
 
 #[test]
-#[ignore = "wgpu must isolate filtered backdrop and child for BlendMode::Src"]
 fn backdrop_source_replaces_the_whole_filtered_group() {
-    let image = source_backdrop_frame(incular_rendering::BlendMode::Src).unwrap();
-    assert_eq!(image, SOURCE_BACKDROP_REFERENCE[1024..]);
+    let mut peaks = [0; 5];
+    for (scene, (soft, child)) in [
+        (false, SourceChild::Marker),
+        (true, SourceChild::Marker),
+        (false, SourceChild::Empty),
+        (false, SourceChild::Filter),
+        (false, SourceChild::Singular),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (image, bytes) =
+            source_backdrop_frame(incular_rendering::BlendMode::Src, soft, child).unwrap();
+        peaks[scene] = bytes;
+        let start = 1024 * (scene + 1);
+        let pinned = &SOURCE_BACKDROP_REFERENCE[start..start + 1024];
+        let difference = image
+            .chunks_exact(4)
+            .zip(pinned.chunks_exact(4))
+            .position(|(a, b)| a != b);
+        assert_eq!(
+            difference, None,
+            "Source backdrop, soft clip: {soft}, child: {child:?}"
+        );
+    }
+    assert_eq!(
+        peaks[0].checked_sub(peaks[2]),
+        Some(10 * 10 * 4),
+        "the marked scene adds only one clip-sized group over the empty scene: {peaks:?}"
+    );
 }
