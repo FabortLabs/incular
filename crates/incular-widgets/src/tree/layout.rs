@@ -865,11 +865,15 @@ impl WidgetTree {
                     return None;
                 };
                 (revision.get() != element.layout_builder_revision()).then(|| {
+                    // A plain stateful builder ignores its constraints, so it
+                    // rebuilds against its last ones and the new child only
+                    // dirties the layout it changes. A hovered button would
+                    // otherwise relayout every sibling in its column.
                     let early = reconcile_before_layout
                         && !constraint_dependent
                         && retained
                             .as_ref()
-                            .is_some_and(|slot| slot.rebuild_before_layout());
+                            .is_none_or(|slot| slot.rebuild_before_layout());
                     (element.render, early)
                 })
             })

@@ -349,6 +349,12 @@ a version and date when publishing.
   (`GpuCounters::soft_clip_table_allocations`). A frame of 384 clipped cells
   in eight opacity groups renders 12% faster (`benches/clipped_frames.rs`).
 
+- A stateful builder that ignores its constraints (the presentation of
+  `Button` and other controls) rebuilds before layout, so its parent lays
+  out again only when the new child changes size. Hovering a button in a
+  column of 2,000 used to lay out the whole column; the frame's layout
+  drops from 234 µs to 39 µs.
+
 - **Breaking (`incular-rendering`):** flattened scenes share retained
   pictures instead of copying their commands. `LayerTree::flatten` emits
   `PaintCommand::Picture { picture: PictureRef }` between the picture's
