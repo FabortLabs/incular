@@ -292,7 +292,7 @@ fn generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels() {
     put(&selected, "web/index.html", WEB_INDEX);
     fs::copy(repository.join("Cargo.lock"), selected.join("Cargo.lock")).unwrap();
     let manifest = web_manifest(&repository, &framework);
-    let project = PreviewProject::locate(&cwd, &[selected.clone()]).unwrap();
+    let project = PreviewProject::locate(&cwd, std::slice::from_ref(&selected)).unwrap();
     let scaffold = project.scaffold_path();
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let bindgen = std::env::var_os("WASM_BINDGEN").unwrap_or_else(|| "wasm-bindgen".into());

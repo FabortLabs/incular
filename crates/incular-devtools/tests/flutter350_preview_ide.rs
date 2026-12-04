@@ -366,10 +366,11 @@ async fn startup_does_not_request_or_launch_before_analysis_finishes() {
             entered.expect("the initial analysis barrier was never entered");
         }
     }
-    let trace = connection.0.lock().unwrap();
-    assert_eq!(trace.barriers, 1);
-    assert!(trace.requested_documents.is_empty());
-    drop(trace);
+    {
+        let trace = connection.0.lock().unwrap();
+        assert_eq!(trace.barriers, 1);
+        assert!(trace.requested_documents.is_empty());
+    }
     assert_eq!(calls.load(Ordering::Relaxed), 0);
 
     release.notify_one();

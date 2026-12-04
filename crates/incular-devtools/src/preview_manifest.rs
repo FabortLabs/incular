@@ -82,7 +82,7 @@ pub enum PreviewManifestError {
         path: PathBuf,
         /// Underlying TOML parser error.
         #[source]
-        source: toml::de::Error,
+        source: Box<toml::de::Error>,
     },
 }
 
@@ -584,7 +584,7 @@ impl PreviewManifest {
                     .parse()
                     .map_err(|source| PreviewManifestError::Syntax {
                         path: path.clone(),
-                        source,
+                        source: Box::new(source),
                     })?;
             let path = std::path::absolute(path).map_err(|source| Self::io(path, source))?;
             let key = path.to_str().ok_or_else(|| {

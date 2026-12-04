@@ -291,6 +291,12 @@ a version and date when publishing.
 
 ### Changed
 
+- **Breaking (`devtools`):** The `source` of
+  `PreviewManifestError::Syntax` and `PreviewDependenciesError::Syntax` is now
+  a `Box<toml::de::Error>`, which keeps the preview scaffold's results small.
+  Code that reads the field keeps working through auto-deref; code that builds
+  the variant wraps the error in `Box::new`.
+
 - Long lists under a clip flatten only the rows the clip can reach. A
   container with 32 or more children keeps its children's bounds while they
   stand still, and when they ascend along one axis (a list) the visible run

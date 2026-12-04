@@ -108,9 +108,9 @@ impl PreviewConnectionInfo<'_> {
                 }
             }
         }
-        fs::create_dir_all(parent).map_err(&failed)?;
-        let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(&failed)?;
-        temporary.write_all(source.as_bytes()).map_err(&failed)?;
+        fs::create_dir_all(parent).map_err(failed)?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(failed)?;
+        temporary.write_all(source.as_bytes()).map_err(failed)?;
         temporary.persist(&path).map_err(|e| failed(e.error))?;
         Ok(path)
     }

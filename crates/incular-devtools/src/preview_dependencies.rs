@@ -22,7 +22,7 @@ pub enum PreviewDependenciesError {
         path: PathBuf,
         /// The underlying TOML error.
         #[source]
-        source: toml::de::Error,
+        source: Box<toml::de::Error>,
     },
     /// A scaffold section was not a table.
     #[error("preview Cargo section {0} must be a table")]
@@ -53,7 +53,7 @@ fn parse(text: &str, path: &Path) -> Result<Table, PreviewDependenciesError> {
     text.parse::<Table>()
         .map_err(|source| PreviewDependenciesError::Syntax {
             path: path.to_owned(),
-            source,
+            source: Box::new(source),
         })
 }
 

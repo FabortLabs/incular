@@ -89,15 +89,14 @@ fn select(candidates: impl IntoIterator<Item = (Family, PathBuf)>) -> Option<Pat
 
 fn find_path(executable_name: OsString) -> PathBuf {
     let candidate = PathBuf::from(executable_name);
-    if candidate.components().count() == 1 && candidate.is_relative() {
-        if let Some(path) = env::var_os("PATH") {
-            if let Some(found) = env::split_paths(&path)
-                .map(|root| root.join(&candidate))
-                .find(|candidate| executable(candidate))
-            {
-                return found;
-            }
-        }
+    if candidate.components().count() == 1
+        && candidate.is_relative()
+        && let Some(path) = env::var_os("PATH")
+        && let Some(found) = env::split_paths(&path)
+            .map(|root| root.join(&candidate))
+            .find(|candidate| executable(candidate))
+    {
+        return found;
     }
     candidate
 }

@@ -134,7 +134,7 @@ async fn direct_inspection_after_disposal_returns_an_empty_snapshot_without_publ
     {
         let mut trace = f.trace.lock().unwrap();
         assert_eq!(trace.analysis, 1);
-        assert_eq!(trace.lookup, [path.clone()]);
+        assert_eq!(trace.lookup, std::slice::from_ref(&path));
         assert!(trace.published.is_empty());
         trace.analysis_disposed = true;
     }
@@ -312,7 +312,7 @@ async fn cargo_manifest_refresh_does_not_run_preview_analysis_or_emit_timing() {
     let trace = f.trace.lock().unwrap();
     assert_eq!(trace.analysis, 0);
     assert!(trace.lookup.is_empty());
-    assert_eq!(trace.manifests, [path.clone()]);
+    assert_eq!(trace.manifests, std::slice::from_ref(&path));
     let regenerated =
         PreviewManifest::new(f.dir.path().join("src/generated-preview"), "pinned", path);
     assert_eq!(
@@ -445,7 +445,7 @@ async fn publishing_a_preview_is_part_of_a_successful_reload() {
     ));
     {
         let mut trace = f.trace.lock().unwrap();
-        assert_eq!(trace.lookup, [source.clone()]);
+        assert_eq!(trace.lookup, std::slice::from_ref(&source));
         assert!(trace.published.is_empty());
         trace.publish_error = false;
     }
