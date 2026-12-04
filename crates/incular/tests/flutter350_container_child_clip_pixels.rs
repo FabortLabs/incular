@@ -514,3 +514,92 @@ fn affine_hard_oval_clip_matches_pinned_scanline_coverage() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn affine_saved_oval_clip_matches_one_mask_application() {
+    use incular_config::Alignment;
+    use incular_core::Transform as Matrix;
+    use incular_widgets::{Align, ClipOval, ClipShape, CustomClipper, Transform};
+    struct Oval;
+    impl CustomClipper for Oval {
+        fn get_clip(&self, _: Size) -> ClipShape {
+            ClipShape::Rect(Rect::from_origin_size(
+                Offset::new(17., 19.),
+                Size::new(48., 29.),
+            ))
+        }
+    }
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let scene = |angle, clip, red_under_white| {
+        let inner = ColoredBox::empty(Color::WHITE);
+        let field = if red_under_white {
+            Widget::from(ColoredBox::new(Color::rgba(255, 0, 0, 255), inner))
+        } else {
+            inner.into()
+        };
+        let oval = ClipOval::new(field)
+            .custom_clipper(Oval)
+            .clip_behavior(clip);
+        let placement = Matrix::translation(Offset::new(64., 58.))
+            .then(Matrix::rotation(angle))
+            .then(Matrix::translation(Offset::new(-40., -32.)));
+        Align::new(
+            Alignment::TOP_LEFT,
+            Transform::new(
+                placement,
+                SizedBox::new().width(80.).height(64.).child(oval),
+            ),
+        )
+    };
+    for angle in [0.63, -0.63, 1.] {
+        let each = capture(
+            &mut renderer,
+            (128, 128),
+            scene(angle, Clip::AntiAlias, true),
+        );
+        let saved = capture(
+            &mut renderer,
+            (128, 128),
+            scene(angle, Clip::AntiAliasWithSaveLayer, true),
+        );
+        let white = capture(
+            &mut renderer,
+            (128, 128),
+            scene(angle, Clip::AntiAlias, false),
+        );
+        assert_eq!(pixel(&saved, 128, 64, 58), [255; 4]);
+        assert_eq!(pixel(&saved, 128, 0, 0), [0; 4]);
+        let mut partial = 0;
+        let mut red_fringe = 0;
+        let mut differences = Vec::new();
+        for (i, ((saved, white), each)) in saved
+            .chunks_exact(4)
+            .zip(white.chunks_exact(4))
+            .zip(each.chunks_exact(4))
+            .enumerate()
+        {
+            if saved != white {
+                differences.push((i % 128, i / 128, saved.to_vec(), white.to_vec()));
+            }
+            if saved[3] > 0 && saved[3] < 255 {
+                partial += 1;
+                if each[0] > each[1] {
+                    red_fringe += 1;
+                }
+            }
+        }
+        assert!(
+            differences.is_empty(),
+            "rotation {angle}: {} differences; first {:?}",
+            differences.len(),
+            differences.first()
+        );
+        assert!(partial > 50, "saved clip unexpectedly binary at {angle}");
+        assert!(
+            red_fringe > 25,
+            "per-draw clipping hid the red fringe at {angle}"
+        );
+    }
+}

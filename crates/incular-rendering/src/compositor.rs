@@ -12,7 +12,7 @@ use crate::effects::{
 use crate::geometry::{RRect, RSuperellipse};
 use crate::gradients::Brush;
 use crate::paint::FillRule;
-use crate::paths::{Path, ellipse_as_path, fallback_tolerance, rect_as_path, rrect_as_path};
+use crate::paths::{Path, fallback_tolerance, rect_as_path, rrect_as_path};
 use incular_config::Axis;
 use incular_core::finite_or_zero;
 use incular_core::{Arena, ArenaId, Matrix4, Offset, Rect, Size, Transform};
@@ -2942,30 +2942,15 @@ impl LayerTree {
                     isolation: self.clip_isolation(id, *coverage),
                     clip_transform: None,
                 },
-                // Keep the primitive for per-draw analytic edge coverage.
-                // A hard clip or save-layer clip still takes the established
-                // transformed path route.
-                ClipSpace::General if *coverage == ClipCoverage::AntiAlias => {
-                    PaintCommand::PushClipOval {
-                        rect: *rect,
-                        coverage: *coverage,
-                        isolation: None,
-                        clip_transform: Some(world),
-                    }
-                }
-                ClipSpace::General => {
-                    let rect = *rect;
-                    PaintCommand::PushClipPath {
-                        path: self.memoized_fallback_path(
-                            id,
-                            move || ellipse_as_path(rect, fallback_tolerance(world)),
-                            world,
-                        ),
-                        fill_rule: FillRule::NonZero,
-                        coverage: *coverage,
-                        isolation: self.clip_isolation(id, *coverage),
-                    }
-                }
+                // Keep the conic primitive through affine placement. The
+                // renderer chooses hard scan conversion or analytic coverage
+                // and can apply the mask at a save-layer boundary.
+                ClipSpace::General => PaintCommand::PushClipOval {
+                    rect: *rect,
+                    coverage: *coverage,
+                    isolation: self.clip_isolation(id, *coverage),
+                    clip_transform: Some(world),
+                },
             },
             LayerKind::ClipRSuperellipse { path, coverage, .. } => PaintCommand::PushClipPath {
                 path: self.memoized_clip_path(id, path, world),

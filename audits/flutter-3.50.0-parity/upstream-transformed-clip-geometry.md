@@ -787,3 +787,22 @@ The same `compound_clip_phase_test.dart` reference probe regenerates
 the original `phases.alpha` and the new `overlap.alpha` together.
 
 [pinned-line-advance]: https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkAnalyticEdge.h#L56-L73
+
+## Affine oval save-layer isolation
+
+A retained oval now keeps its geometry and placement in all coverage modes
+instead of degrading a rotated hard or saved clip to a generic path.
+For `antiAliasWithSaveLayer`, wgpu renders the children together before applying
+the oval mask once. With ordinary `antiAlias`, it applies the mask to each
+draw, so red behind white can remain visible at partially covered pixels.
+For an affine saved clip, the cached backing depends on the transform as well
+as the layer generation: equal-size rotations can contain different pixels.
+
+The authored `rotated_oval_saved_coverage_test.dart` probe checks both modes
+against Flutter 3.50.0 at 0.63, −0.63, and 1 radian. The mounted Incular readback
+compares the entire saved image to the same oval with one covered white draw
+and separately requires a red fringe in the ordinary two-draw case.
+The retained-widget test checks that the oval primitive reaches the renderer
+and that only the saved mode owns an isolation layer. This verifies how
+coverage is applied, not identical antialiased edge alpha across renderers.
+The original rotated `ClipOval` golden remains a paired mismatch.

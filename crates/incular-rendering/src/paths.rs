@@ -1,7 +1,7 @@
 use crate::geometry::CornerRadii;
 use crate::paint::FillRule;
 use incular_core::{IdGenerator, Offset, Rect, Size, Transform};
-use kurbo::{BezPath, Ellipse, Line, PathEl, PathSeg, Point, RoundedRect, RoundedRectRadii, Shape, Vec2};
+use kurbo::{BezPath, Line, PathEl, PathSeg, Point, RoundedRect, RoundedRectRadii, Shape};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
@@ -1488,24 +1488,6 @@ pub(crate) fn rrect_as_path(rect: Rect, radii: CornerRadii, tolerance: f64) -> P
             f64::from(radii.bottom_right),
             f64::from(radii.bottom_left),
         ),
-    );
-    Path::from_bez_path(shape.to_path(tolerance))
-}
-
-/// Local-space path of the ellipse inscribed in `rect`, arcs subdivided
-/// into cubics within `tolerance`. Used only where the world transform
-/// would rotate the oval.
-pub(crate) fn ellipse_as_path(rect: Rect, tolerance: f64) -> Path {
-    let shape = Ellipse::new(
-        Point::new(
-            f64::from(rect.origin.x) + f64::from(rect.size.width) * 0.5,
-            f64::from(rect.origin.y) + f64::from(rect.size.height) * 0.5,
-        ),
-        Vec2::new(
-            f64::from(rect.size.width) * 0.5,
-            f64::from(rect.size.height) * 0.5,
-        ),
-        0.0,
     );
     Path::from_bez_path(shape.to_path(tolerance))
 }

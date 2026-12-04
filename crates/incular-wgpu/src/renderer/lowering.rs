@@ -48,9 +48,9 @@ impl AnalyticClip {
         }
     }
 
-    #[cfg(not(incular_d3d11))]
     fn shader_rect(&self, rect: Rect, scale: f32) -> [f32; 4] {
         match self {
+            #[cfg(not(incular_d3d11))]
             Self::AffineOval(oval) => oval.shader_rect(scale),
             _ => [
                 rect.origin.x * scale,
@@ -1945,8 +1945,10 @@ impl WgpuRenderer {
                     clip_transform,
                 } => {
                     let parent = *clips.last().expect("clip stack");
+                    let child_transform = transform;
                     let transform = clip_transform.map_or(transform, |clip| transform.then(clip));
-                    let [a, b, c, d, _, _] = transform.to_kurbo().as_coeffs();
+                    #[cfg(not(incular_d3d11))]
+                    let [_, b, c, _, _, _] = transform.to_kurbo().as_coeffs();
                     #[cfg(not(incular_d3d11))]
                     if *coverage == incular_painting::ClipCoverage::HardEdge
                         && !*has_destination_effect.get_or_insert_with(|| commands.iter().any(
@@ -1962,26 +1964,57 @@ impl WgpuRenderer {
                     }
                     if *coverage == incular_painting::ClipCoverage::AntiAliasWithSaveLayer
                         && let Some(isolation) = isolation
-                        && (a, b, c, d) == (1., 0., 0., 1.)
+                        && let Some((bounds, shape)) =
+                            Self::oval_isolation_shape(*rect, transform, scale)
                     {
                         let end = crate::compositor::find_clip_end(commands, command_index)?;
                         let start = command_index + 1;
                         command_index = end + 1;
                         let bounds = Rect::from_origin_size(
-                            self.target_origin + transform.transform_point(rect.origin),
-                            rect.size,
+                            self.target_origin + bounds.origin,
+                            bounds.size,
                         );
+                        let positioned;
+                        let (source, translation) = if child_transform.is_translation() {
+                            (&commands[start..end], translation)
+                        } else {
+                            positioned = [
+                                &[PaintCommand::PushTransform {
+                                    transform: child_transform,
+                                }][..],
+                                &commands[start..end],
+                                &[PaintCommand::PopTransform][..],
+                            ].concat();
+                            (positioned.as_slice(), Offset::ZERO)
+                        };
+                        // Child pictures in this layer are rasterized in
+                        // device space. Equal-size rotations must not reuse
+                        // the previous backing's pixels after a transform.
+                        let generation = if transform.is_translation()
+                            && child_transform.is_translation()
+                        {
+                            isolation.generation
+                        } else {
+                            transform
+                                .coefficients()
+                                .into_iter()
+                                .chain(child_transform.coefficients())
+                                .fold(isolation.generation, |key, component| {
+                                    key.rotate_left(13).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                                        ^ component.to_bits()
+                                })
+                        };
                         batches.extend(self.lower_isolated_clip(
                             LayerGroup {
-                                commands: &commands[start..end],
+                                commands: source,
                                 scale,
                                 layer: isolation.layer,
-                                generation: isolation.generation,
+                                generation,
                                 bounds,
                                 parent_clip: parent,
                                 translation,
                             },
-                            AnalyticClip::Oval,
+                            shape,
                         )?);
                         continue;
                     }
@@ -2201,6 +2234,35 @@ impl WgpuRenderer {
         }
         Ok(())
     }
+
+    fn oval_isolation_shape(
+        rect: Rect,
+        transform: Transform,
+        scale: f32,
+    ) -> Option<(Rect, AnalyticClip)> {
+        if !(rect.size.width > 0. && rect.size.height > 0.) || !transform.has_drawable_area() {
+            return None;
+        }
+        #[cfg(incular_d3d11)]
+        {
+            let _ = scale;
+            return transform
+                .is_translation()
+                .then(|| (transform.transform_rect_bbox(rect), AnalyticClip::Oval));
+        }
+        #[cfg(not(incular_d3d11))]
+        {
+            let [_, b, c, _, _, _] = transform.coefficients();
+            if b == 0. && c == 0. {
+                return transform
+                    .try_transform_rect_bbox(rect)
+                    .map(|bounds| (bounds, AnalyticClip::Oval));
+            }
+            let oval = AffineOvalClip::new(rect, transform, scale)?;
+            Some((oval.bounds, AnalyticClip::AffineOval(oval)))
+        }
+    }
+
     fn lower_isolated_clip(
         &mut self,
         group: LayerGroup<'_>,
@@ -2228,14 +2290,9 @@ impl WgpuRenderer {
         };
         // Mask the composed source once in parent framebuffer pixels. Keep the
         // shape in its original coordinates even if the target was cropped.
-        let local = rect.origin - self.target_origin;
+        let local = Rect::from_origin_size(rect.origin - self.target_origin, rect.size);
+        instance.clip_rect = shape.shader_rect(local, scale);
         let (radii, shape) = shape.shader_parts();
-        instance.clip_rect = [
-            local.x * scale,
-            local.y * scale,
-            rect.size.width * scale,
-            rect.size.height * scale,
-        ];
         instance.clip_radii = radii;
         instance.options[1] = shape as f32;
         Ok(Some(DrawBatch::Offscreen {
