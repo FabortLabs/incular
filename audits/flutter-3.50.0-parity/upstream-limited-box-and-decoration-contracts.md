@@ -251,3 +251,32 @@ as the perceptible-error bound. The regression asserts exact equality
 outside the arcs and bounds the remaining corner difference. This is a
 paired raster mismatch, not an unperformed comparison and not an
 exact golden match. All three focused WGPU Container tests passed.
+
+### Hard oval clips at fractional positions
+
+A direct pinned [Canvas probe](reference-probes/test/hard_oval_clip_scanlines_test.dart)
+captures five ovals using both a hard Path clip and an equivalent hard
+RRect clip. Each pair is identical, all alpha values are binary, and
+each covered row is one span. The saved
+[scanlines](reference-probes/fixtures/hard-oval-clip/scanlines.json)
+store row, inclusive start, and exclusive end in physical pixels.
+
+Compared with the mathematical ellipse tested at pixel centers, Flutter
+excludes 8 samples for the original 60 px circle, 25 after shifting it
+right by a quarter pixel, and 14 after shifting it down by half a pixel.
+The fractional ellipse and small circle each exclude 5. No pinned
+scene covers a sample outside its mathematical oval. A fixed inward
+bias is not a general match: in the fractionally shifted and small
+circles, equally distant samples can have different coverage; in the
+half-pixel vertical shift, some included samples are closer to the
+curve than excluded ones. The difference is not a painted border.
+
+This adds reference evidence, not native parity: the existing Vulkan
+original already establishes the eight-sample mismatch, but native
+readbacks for the new offsets and sizes have not been run. Neither
+original registration disposition changes.
+
+```sh
+INCULAR_HARD_OVAL_SCAN_OUTPUT=/tmp/scanlines.json \
+  bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe hard_oval_clip_scanlines_test.dart
+```
