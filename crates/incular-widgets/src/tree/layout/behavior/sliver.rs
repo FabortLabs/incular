@@ -713,7 +713,7 @@ impl WidgetTree {
                         && let Some((anchor_id, anchor_offset)) = anchor_before
                         && !sliver_layout.children.iter().any(is_dry)
                         && !next_layout.children.iter().any(is_dry)
-                        && !crate::scrolling::sliver_anchors_its_own_measurements(
+                        && !crate::scrolling::sliver_uses_explicit_scroll_corrections(
                             &*config.delegate,
                             anchor_id,
                         )

@@ -576,7 +576,7 @@ fn million_item_sliver_list_deep_jump_builds_only_destination_rows() {
 }
 
 #[test]
-fn variable_measurements_above_visible_anchor_compensate_scroll_offset() {
+fn deep_variable_sliver_jump_keeps_the_requested_pixels_while_measuring_rows() {
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     tree.mount(
@@ -596,10 +596,86 @@ fn variable_measurements_above_visible_anchor_compensate_scroll_offset() {
     let target = 900_000. * 48.;
     assert!(controller.jump_to(target));
     tree.layout(constraints).expect("layout");
-    // Cached rows before the first visible row grow from their 48px
-    // estimates to their 80px laid-out height. The controller compensates
-    // so the logical anchor stays in place.
-    assert!(controller.offset() > target);
+    // A programmatic seek specifies physical pixels, not a provisional
+    // row index. Measuring previously skipped rows must not rewrite it.
+    assert_eq!(controller.offset(), target);
+    let diagnostics = tree.sliver_viewport_diagnostics().expect("viewport");
+    assert_eq!(diagnostics.scroll_offset, target);
+    assert!(diagnostics.materialized_item_count < 100);
+    tree.layout(constraints).expect("idle frame");
+    assert_eq!(controller.offset(), target, "no delayed anchor correction");
+}
+
+#[test]
+fn cached_predecessor_reflows_an_idle_list_without_stealing_scroll_pixels() {
+    use incular_core::ValueNotifier;
+    use incular_widgets::{ListView, ValueListenableBuilder};
+
+    for list_view in [false, true] {
+        let controller = ScrollController::new();
+        let height = ValueNotifier::new(48f32);
+        let anchor = Key::Value(22);
+        let cached = Key::Value(18);
+        let builder = {
+            let height = height.clone();
+            let anchor = anchor.clone();
+            let cached = cached.clone();
+            move |index| {
+                if index == 18 {
+                    return Widget::from(ValueListenableBuilder::new(
+                        height.clone(),
+                        |_, size, _| Widget::box_(Size::new(100., size), Color::WHITE),
+                    ))
+                    .with_key(cached.clone());
+                }
+                let row = Widget::box_(Size::new(100., 48.), Color::WHITE);
+                if index == 22 {
+                    row.with_key(anchor.clone())
+                } else {
+                    row
+                }
+            }
+        };
+        let view: Widget = if list_view {
+            ListView::builder(80, builder)
+                .controller(controller.clone())
+                .into()
+        } else {
+            CustomScrollView::new(vec![
+                Box::new(SliverList::builder(80, builder)) as Box<dyn Sliver>
+            ])
+            .controller(controller.clone())
+            .into()
+        };
+        let mut tree = WidgetTree::new();
+        tree.mount(view).expect("mount");
+        let constraints = Constraints::tight(Size::new(100., 200.));
+        tree.layout(constraints).expect("first layout");
+        assert!(controller.jump_to(1056.));
+        tree.layout(constraints).expect("jump");
+        assert_eq!(controller.offset(), 1056.);
+        let row = tree.element_with_key(&anchor).expect("anchor");
+        let cached_row = tree.element_with_key(&cached).expect("cached predecessor");
+        let y = |tree: &WidgetTree| tree.element_bounds(row).expect("anchor bounds").origin.y;
+        assert_eq!(y(&tree), 0.);
+        assert_eq!(tree.element_layout_size(cached_row).unwrap().height, 48.);
+
+        for new_height in [80., 40., 48.] {
+            assert!(height.set_value(new_height));
+            tree.layout(constraints).expect("idle reflow");
+            assert_eq!(tree.element_with_key(&anchor), Some(row));
+            assert_eq!(
+                tree.element_layout_size(cached_row).unwrap().height,
+                new_height
+            );
+            assert_eq!(controller.offset(), 1056., "ListView={list_view}");
+            assert_eq!(y(&tree), new_height - 48., "ListView={list_view}");
+        }
+
+        assert!(controller.jump_to(1104.));
+        tree.layout(constraints).expect("repeat jump");
+        assert_eq!(controller.offset(), 1104.);
+    }
 }
 
 #[test]

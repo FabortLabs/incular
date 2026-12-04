@@ -5991,7 +5991,7 @@ struct VariableSlot {
     index: MeasuredExtentIndex,
     local: usize,
     transferred: Rc<RefCell<HashSet<usize>>>,
-    reflowing: bool,
+    uses_explicit_scroll_corrections: bool,
 }
 
 /// Resolves a viewport-scoped child to the shared index, local row, and
@@ -6016,7 +6016,8 @@ fn variable_slot_for_child(
                 index: variable.index.clone(),
                 local: usize::try_from(child.0.checked_sub(1)?).ok()?,
                 transferred: variable.transferred.clone(),
-                reflowing: variable.reflow_prefix_first.is_some(),
+                uses_explicit_scroll_corrections: variable.sample_scroll_extent
+                    || variable.reflow_prefix_first.is_some(),
             });
         }
         if let Some(sequence) = sliver
@@ -6102,12 +6103,15 @@ pub(crate) fn adopt_reconciled_measurement(
     slot.index.set_measured_extent(slot.local, extent)
 }
 
-/// During a leading reflow the sliver owns the position correction.
-pub(crate) fn sliver_anchors_its_own_measurements(
+/// Natural-extent lists keep the sampled pixels when a real row reflows.
+/// They request a correction explicitly for cases such as prepending a
+/// leading row beyond the origin, rather than anchoring each measurement.
+/// Explicit leading reflow on another variable sliver also owns correction.
+pub(crate) fn sliver_uses_explicit_scroll_corrections(
     delegate: &dyn SliverViewportDelegate,
     child: SliverChildId,
 ) -> bool {
-    variable_slot_for_child(delegate, child).is_some_and(|slot| slot.reflowing)
+    variable_slot_for_child(delegate, child).is_some_and(|slot| slot.uses_explicit_scroll_corrections)
 }
 
 /// Demotes a transferred guess for a fresh-mounted child back to an

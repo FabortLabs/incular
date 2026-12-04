@@ -167,7 +167,10 @@ use layout::{
     single_sliver_viewport, single_sliver_viewport_with_options, sliver_child_constraints,
     snap_activity_subscription, widget_main_extent_hint,
 };
-pub(crate) use layout::{adopt_reconciled_measurement, invalidate_transferred_measurement, sliver_anchors_its_own_measurements};
+pub(crate) use layout::{
+    adopt_reconciled_measurement, invalidate_transferred_measurement,
+    sliver_uses_explicit_scroll_corrections,
+};
 
 use child_delegates::{lazy_delegate_builder, lazy_grid_key_lookup};
 pub use child_delegates::{
