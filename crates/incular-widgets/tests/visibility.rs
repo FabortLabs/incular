@@ -403,3 +403,85 @@ fn hidden_ancestors_suppress_nested_popup_surfaces_and_pointer_hits() {
     tree.layout(constraints).unwrap();
     assert_eq!(tree.transient_surfaces().len(), 2);
 }
+
+#[test]
+fn offstage_dry_size_and_intrinsics_ignore_hidden_dynamic_child() {
+    use incular_widgets::{LayoutBuilder, Offstage, SizedBox};
+    use std::{cell::Cell, rc::Rc};
+
+    let builds = Rc::new(Cell::new(0));
+    let leaf = LayoutBuilder::new({
+        let builds = builds.clone();
+        move |_, _| {
+            builds.set(builds.get() + 1);
+            SizedBox::new().width(42.).height(18.).into()
+        }
+    });
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(Offstage::new(leaf).into()).unwrap();
+    let id = tree.render_id(root).unwrap();
+    let bounds = Constraints::new(5., 100., 8., 60.);
+
+    assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(5., 8.)));
+    assert_eq!(tree.max_intrinsic_width(id, 60.), Some(0.));
+    assert_eq!(tree.min_intrinsic_height(id, 100.), Some(0.));
+    assert_eq!(
+        tree.try_dry_baseline(id, bounds, incular_text::TextBaseline::Alphabetic)
+            .unwrap(),
+        None
+    );
+    assert_eq!(tree.element_layout_size(root), None);
+    assert_eq!(builds.get(), 0);
+
+    tree.layout(bounds).unwrap();
+    assert_eq!(tree.element_layout_size(root), Some(Size::new(5., 8.)));
+    assert_eq!(builds.get(), 1);
+}
+
+#[test]
+fn offstage_toggles_the_retained_child_baseline_without_changing_its_identity() {
+    use incular_config::TextDirection;
+    use incular_text::{TextEngine, TextStyle};
+    use incular_widgets::internal::Key;
+    use incular_widgets::{Offstage, Text};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let family = "Pinned Flutter Offstage";
+    let mut engine = TextEngine::with_system_fonts(false);
+    assert!(engine.register_font_bytes_as(family, std::fs::read(font).unwrap()));
+    let scene = |hidden| {
+        Offstage::new(
+            Widget::from(
+                Text::new("a")
+                    .text_direction(TextDirection::Ltr)
+                    .style(TextStyle::new().font_family(family).font_size(16.)),
+            )
+            .with_key("offstage text"),
+        )
+        .offstage(hidden)
+    };
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let root = tree.mount(scene(true).into()).unwrap();
+    let id = tree.render_id(root).unwrap();
+    let leaf = tree.element_with_key(&Key::from("offstage text")).unwrap();
+    let bounds = Constraints::new(5., 100., 8., 60.);
+    for (hidden, expected_size, expected_baseline) in [
+        (true, Size::new(5., 8.), None),
+        (false, Size::new(16., 16.), Some(12.)),
+        (true, Size::new(5., 8.), None),
+    ] {
+        tree.update(root, scene(hidden).into()).unwrap();
+        assert_eq!(tree.render_id(root), Some(id));
+        assert_eq!(
+            tree.element_with_key(&Key::from("offstage text")),
+            Some(leaf)
+        );
+        assert_eq!(tree.dry_layout_size(id, bounds), Some(expected_size));
+        assert_eq!(tree.dry_alphabetic_baseline(id, bounds), expected_baseline);
+        tree.layout(bounds).unwrap();
+        assert_eq!(tree.element_layout_size(root), Some(expected_size));
+        assert_eq!(tree.baseline(id), expected_baseline);
+    }
+}

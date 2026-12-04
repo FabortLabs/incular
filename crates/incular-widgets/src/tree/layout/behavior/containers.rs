@@ -795,21 +795,25 @@ impl WidgetTree {
                 if let Some(&child) = children.first() {
                     if !visible && skip_hidden_measure {
                         self.prepare_retained_hidden_subtree(child)?;
+                        self.render_live_mut(id, "visibility render remains live")
+                            .set_baseline_metrics(None, None);
                         return Ok((constraints.smallest(), ChildOffsets::One(Offset::ZERO)));
                     }
                     // A proxy, like Flutter's `RenderOffstage` and `Visibility`.
                     self.layout_render(child, constraints)?;
-                    let measured = self
-                        .render_live(child, "retained render must remain live")
-                        .size;
-                    let size = constraints.constrain(if visible || maintain_size {
-                        measured
+                    let child = self.render_live(child, "retained render must remain live");
+                    let (size, (alphabetic, ideographic)) = if visible || maintain_size {
+                        (constraints.constrain(child.size), child.shifted_baseline_metrics(0.0))
                     } else {
-                        Size::ZERO
-                    });
+                        (constraints.smallest(), (None, None))
+                    };
+                    self.render_live_mut(id, "visibility render remains live")
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (size, ChildOffsets::One(Offset::ZERO))
                 } else {
-                    (constraints.constrain(Size::ZERO), ChildOffsets::default())
+                    self.render_live_mut(id, "visibility render remains live")
+                        .set_baseline_metrics(None, None);
+                    (constraints.smallest(), ChildOffsets::default())
                 }
             }
             RenderKind::AspectRatio { ratio } => {

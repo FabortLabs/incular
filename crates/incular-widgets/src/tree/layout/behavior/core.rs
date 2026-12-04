@@ -47,6 +47,17 @@ impl WidgetTree {
         }
         let node = self.render_live(child, "intrinsic child remains live");
         let (sum, gap, child_probe) = match node.object.kind() {
+            RenderKind::Visibility { visible, maintain_size, .. } => {
+                if !*visible && !*maintain_size {
+                    return Ok(0.0);
+                }
+                let Some(&grandchild) = node.children.first() else {
+                    return Ok(0.0);
+                };
+                return with_recursive_tree_stack(|| {
+                    self.probe_intrinsic_extent(grandchild, dimension, probe)
+                });
+            }
             RenderKind::CustomLayout {
                 delegate: delegate @ (crate::custom_layout::CustomLayoutDelegate::Single(_)
                     | crate::custom_layout::CustomLayoutDelegate::Multi(_)

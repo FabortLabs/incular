@@ -257,6 +257,13 @@ impl WidgetTree {
                 Some((size, baseline))
             }
             RenderKind::Positioned { .. } => child(constraints),
+            RenderKind::Visibility { visible, maintain_size, .. } => {
+                if *visible || *maintain_size {
+                    child(constraints).map(|(size, baseline)| (constraints.constrain(size), baseline))
+                } else {
+                    Some((constraints.smallest(), None))
+                }
+            }
             RenderKind::AspectRatio { ratio } => {
                 let size = incular_layout::aspect_ratio_size(
                     constraints,

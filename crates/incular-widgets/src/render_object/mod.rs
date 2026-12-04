@@ -564,6 +564,7 @@ impl RenderFeatureState {
             | RenderKind::Flex { .. }
             | RenderKind::Align { .. }
             | RenderKind::Padding { .. }
+            | RenderKind::Visibility { .. }
             | RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Single(_),
             } => FeatureClass::BaselineMetrics,

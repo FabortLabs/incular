@@ -313,3 +313,20 @@ element, old client ID on the clear, a distinct ID on the next
 connection, and real host-supplied editing state afterward. Both
 pinned cases and 15 focused native checks passed. These are authored
 text-input cases, separate from the original keyboard-listener cases.
+
+## Offstage dry measurement and baseline on reveal
+
+The authored pinned `offstage_dry_layout_test.dart` shows that hidden
+Offstage returns the incoming minimum size (5 × 8 here), reports zero
+intrinsic dimensions, and exposes no baseline without measuring its
+child. A normal real layout still measures the retained hidden child
+once. Revealing the same FlutterTest text gives a 16 × 16 size and a
+12 px baseline, both absent from the hidden parent; re-hiding clears
+the parent's baseline without remounting the text.
+
+The native dry queries now follow that boundary, and a visible
+retained wrapper forwards the child's real baseline, including
+its baseline policy. Hidden wrappers that explicitly preserve space
+continue to measure like a visible box. This is a geometry change;
+focus retention, pointer routing and rendering policy are unchanged.
+This authored comparison adds no original registration credit.

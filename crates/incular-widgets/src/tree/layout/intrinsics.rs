@@ -395,6 +395,9 @@ impl WidgetTree {
             }
             // An all-null Positioned is an ordinary Stack child.
             RenderKind::Positioned { .. } => child_extent(cross),
+            RenderKind::Visibility { visible, maintain_size, .. } => {
+                if *visible || *maintain_size { child_extent(cross) } else { Some(0.0) }
+            }
             RenderKind::Flex {
                 flex,
                 text_baseline,
@@ -797,6 +800,13 @@ impl WidgetTree {
             ),
             // An all-unset Positioned participates like an ordinary child.
             RenderKind::Positioned { .. } => child(constraints),
+            RenderKind::Visibility { visible, maintain_size, .. } => {
+                if *visible || *maintain_size {
+                    child(constraints).map(|size| constraints.constrain(size))
+                } else {
+                    Some(constraints.smallest())
+                }
+            }
             RenderKind::Text { .. } => self
                 .dry_paragraph_metrics(id, constraints)
                 .map(|(size, _)| size),
