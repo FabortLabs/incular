@@ -336,3 +336,14 @@ empty close still establishes its origin for a following line.
 Both pinned cases and 22 focused native path checks passed. This
 does not alter the intentionally optional bounds of a native path
 with no verbs at all.
+
+## A pending move keeps its position without expanding bounds
+
+After drawing a line from (1,2) to (4,6), Flutter lets a move to
+(22,24) become the current point while keeping the bounds at the
+original line. Closing the pending contour includes the move;
+drawing from it does too. A path with only its first move still
+reports that point. The native public bounds use the same rule,
+including paths that carry rational-conic controls. Drawing
+geometry and tight culling bounds are unchanged. The pinned
+probe and 23 focused native checks passed.

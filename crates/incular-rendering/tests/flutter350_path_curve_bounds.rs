@@ -101,3 +101,31 @@ fn rational_conic_bounds_retain_the_source_control_through_append_and_transform(
         assert_eq!(path.build().bounds(), Some(rect(4., -70., 84., 110.)));
     }
 }
+
+#[test]
+fn pending_move_is_not_a_reported_control_until_drawn_or_closed() {
+    let mut path = Path::builder();
+    path.move_to(Offset::new(1., 2.))
+        .line_to(Offset::new(4., 6.))
+        .move_to(Offset::new(22., 24.));
+    assert_eq!(path.build().bounds(), Some(rect(1., 2., 3., 4.)));
+
+    let mut path = Path::builder();
+    path.move_to(Offset::new(1., 2.))
+        .line_to(Offset::new(4., 6.))
+        .move_to(Offset::new(22., 24.))
+        .close();
+    assert_eq!(path.build().bounds(), Some(rect(1., 2., 21., 22.)));
+
+    let mut path = Path::builder();
+    path.move_to(Offset::new(1., 2.))
+        .close()
+        .move_to(Offset::new(22., 24.));
+    assert_eq!(path.build().bounds(), Some(rect(1., 2., 0., 0.)));
+
+    let mut path = Path::builder();
+    path.move_to(Offset::new(4., 6.))
+        .conic_to(Offset::new(50., -70.), Offset::new(80., 25.), 0.4)
+        .move_to(Offset::new(800., 750.));
+    assert_eq!(path.build().bounds(), Some(rect(4., -70., 76., 95.)));
+}

@@ -229,7 +229,12 @@ impl Path {
         }
         *self.geometry.control_bounds.get_or_init(|| {
             let path = self.bez_path();
-            (!path.elements().is_empty() && path.is_finite()).then(|| as_rect(path.control_box()))
+            let elements = path.elements();
+            if reported_control_count(elements) < elements.len() {
+                self.source_control_bounds(&[])
+            } else {
+                (!elements.is_empty() && path.is_finite()).then(|| as_rect(path.control_box()))
+            }
         })
     }
 
@@ -262,7 +267,8 @@ impl Path {
         // Replace each expanded run by the original rational control and
         // endpoint. The cubics are a mesh representation, not input verbs.
         let mut spans = conics.iter().peekable();
-        for (index, element) in path.elements().iter().enumerate() {
+        let elements = path.elements();
+        for (index, element) in elements[..reported_control_count(elements)].iter().enumerate() {
             if let Some(span) = spans.peek() && index >= span.first {
                 if index == span.first {
                     add(span.control);
@@ -742,6 +748,12 @@ impl PathBuilder {
 
 fn point(offset: Offset) -> Point {
     Point::new(f64::from(offset.x), f64::from(offset.y))
+}
+
+fn reported_control_count(elements: &[PathEl]) -> usize {
+    // Flutter keeps a trailing move as the current point, but does not add
+    // it to already-recorded bounds until a drawable verb or close uses it.
+    elements.len() - usize::from(elements.len() > 1 && matches!(elements.last(), Some(PathEl::MoveTo(_))))
 }
 
 fn relative_point(origin: Point, delta: Offset) -> Offset {
