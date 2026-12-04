@@ -368,3 +368,21 @@ The ordinary one-card control and the tall gallery now both render all
 case exposes them only after the wheel input and never navigates or
 loads a replacement tab. No design-system UI or additional original
 Flutter registration is credited by this replay.
+
+## Keep preview URL settings through generation changes
+
+The reloadable listener previously dropped the entry query when it
+redirected to an immutable bundle. Its browser update hook also
+replaced the path without retaining the current query or bookmark.
+The listener now forwards a valid query on its own generation redirect.
+The browser hook carries the same tab's query and fragment only after
+confirming a new generation on the same origin.
+
+The five focused loopback tests pass; the new case checks the query
+on both GET and HEAD redirects and follows it to the expected document.
+The real CLI-launched Chromium restart regression seeds the theme
+parameters and fragment once, then verifies the same browser target
+and full address after both a failed build and a successful rebuild.
+It also checks the old and new WebGPU card pixels. This is URL state
+preservation, not a claim that the themed content has been applied
+or an additional original Flutter registration.

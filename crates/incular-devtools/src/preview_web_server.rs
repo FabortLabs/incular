@@ -56,6 +56,8 @@ const LIVE_UPDATE_MODULE: &[u8] = br#"
                 if (next.origin === current.origin &&
                     next.pathname.startsWith("/.incular-preview/") &&
                     next.pathname !== current.pathname) {
+                    next.search = window.location.search;
+                    next.hash = window.location.hash;
                     window.location.replace(next);
                     return;
                 }
@@ -481,13 +483,26 @@ fn parse_request(input: &[u8], host: &str, publication: &RwLock<Publication>) ->
         Some("HEAD") => true,
         _ => return Some(Reply::MethodNotAllowed),
     };
-    let path = request.path?.split('?').next()?;
-    Some(
-        publication
-            .read()
-            .expect("preview publication")
-            .reply(path, head),
-    )
+    let target = request.path?;
+    let (path, query) = target
+        .split_once('?')
+        .map_or((target, None), |(path, query)| (path, Some(query)));
+    let reply = publication
+        .read()
+        .expect("preview publication")
+        .reply(path, head);
+    match (reply, query) {
+        (Reply::Redirect(mut route), Some(query)) => {
+            // Forward only a URL query, never raw header text or a fragment.
+            if !query.bytes().all(|byte| byte.is_ascii_graphic() && byte != b'#') {
+                return Some(Reply::BadRequest);
+            }
+            route.push('?');
+            route.push_str(query);
+            Some(Reply::Redirect(route))
+        }
+        (reply, _) => Some(reply),
+    }
 }
 
 fn mime(path: &Path) -> &'static str {

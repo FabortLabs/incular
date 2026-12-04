@@ -784,37 +784,41 @@ edition='2024'
     let old_wasm = get(&format!("{entry}app_bg.wasm"));
     assert!(old_wasm.starts_with(b"\0asm"));
 
-    let browser_pixels = |route: &str, color: &str, expected_target: Option<&str>| {
-        let mut command = Command::new("python3");
-        command
-            .env("PYTHONDONTWRITEBYTECODE", "1")
-            .arg(repo.join("audits/flutter-3.50.0-parity/check-cli-launched-preview-web.py"))
-            .arg(&profile_path)
-            .arg(url.join(route).unwrap().as_str())
-            .arg(color);
-        if let Some(expected) = expected_target {
-            command.arg(expected);
-        }
-        let output = command.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-            fs::read_to_string(&diagnostics).unwrap(),
-        );
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        eprintln!("{}", stdout.trim());
-        stdout
-            .lines()
-            .find_map(|line| line.strip_prefix("target="))
-            .unwrap()
-            .to_owned()
+    let browser_pixels =
+        |route: &str, color: &str, expected_target: Option<&str>, seed_location: Option<&str>| {
+            let mut command = Command::new("python3");
+            command
+                .env("PYTHONDONTWRITEBYTECODE", "1")
+                .arg(repo.join("audits/flutter-3.50.0-parity/check-cli-launched-preview-web.py"))
+                .arg(&profile_path)
+                .arg(url.join(route).unwrap().as_str())
+                .arg(color);
+            if let Some(expected) = expected_target {
+                command.arg(expected);
+            }
+            if let Some(suffix) = seed_location {
+                command.env("INCULAR_PREVIEW_TEST_LOCATION_SUFFIX", suffix);
+            }
+            let output = command.output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+                fs::read_to_string(&diagnostics).unwrap(),
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            eprintln!("{}", stdout.trim());
+            stdout
+                .lines()
+                .find_map(|line| line.strip_prefix("target="))
+                .unwrap()
+                .to_owned()
     };
 
     if let Some(card) = card {
         assert_eq!(started["params"]["previewCount"], 0);
-        let target = browser_pixels(&entry, "empty", None);
+        let target = browser_pixels(&entry, "empty", None, None);
 
         put(&selected, "parts/selected_card.rs", &card);
         fs::write(
@@ -835,7 +839,7 @@ edition='2024'
         assert_ne!(first, entry);
         let first_wasm = get(&format!("{first}app_bg.wasm"));
         assert_ne!(first_wasm, old_wasm);
-        browser_pixels(&first, "113", Some(&target));
+        browser_pixels(&first, "113", Some(&target), None);
 
         let path = selected.join("parts/selected_card.rs");
         fs::write(&path, "incular::widget_preview! { invalid").unwrap();
@@ -846,7 +850,7 @@ edition='2024'
         );
         assert_eq!(generation(), first);
         assert_eq!(get(&format!("{first}app_bg.wasm")), first_wasm);
-        browser_pixels(&first, "113", Some(&target));
+        browser_pixels(&first, "113", Some(&target), None);
 
         let changed = card
             .replace("CLI selected", "Edited preview")
@@ -861,7 +865,7 @@ edition='2024'
         assert!(!generated.contains("CLI selected"));
         let second = generation();
         assert_ne!(second, first);
-        browser_pixels(&second, "129", Some(&target));
+        browser_pixels(&second, "129", Some(&target), None);
 
         fs::write(&declaration, "pub fn ordinary() {}").unwrap();
         let removed = next();
@@ -874,11 +878,12 @@ edition='2024'
         );
         let third = generation();
         assert_ne!(third, second);
-        browser_pixels(&third, "empty", Some(&target));
+        browser_pixels(&third, "empty", Some(&target), None);
     }
 
     if restart_on_stdin {
-        let target = launch_browser.then(|| browser_pixels(&entry, "113", None));
+        const SETTINGS: &str = "?theme=light&backgroundColor=%23fafafa#active-preview";
+        let target = launch_browser.then(|| browser_pixels(&entry, "113", None, Some(SETTINGS)));
         let scaffold = selected.join(".widget_preview");
         let generated_files = ["Cargo.toml", "src/lib.rs", "src/generated_previews.rs"]
             .map(|file| {
@@ -920,7 +925,7 @@ edition='2024'
         );
 
         if let Some(target) = target.as_deref() {
-            browser_pixels(&entry, "113", Some(target));
+            browser_pixels(&format!("{entry}{SETTINGS}"), "113", Some(target), None);
         }
 
         let new_source = old_source.replace("113, 9, 15", "129, 9, 15");
@@ -961,7 +966,7 @@ edition='2024'
             "publishing a replacement changed the previous generation"
         );
         if let Some(target) = target.as_deref() {
-            browser_pixels(&current, "129", Some(target));
+            browser_pixels(&format!("{current}{SETTINGS}"), "129", Some(target), None);
         }
     }
     assert!(child.0.try_wait().unwrap().is_none());

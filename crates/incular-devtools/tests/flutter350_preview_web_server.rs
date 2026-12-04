@@ -187,3 +187,39 @@ async fn reloadable_preview_keeps_a_stable_entry_url_and_isolates_bundle_generat
     );
     server.close().await;
 }
+
+#[tokio::test]
+async fn reloadable_entry_keeps_preview_query_on_each_generation_redirect() {
+    let bundle = tempfile::tempdir().unwrap();
+    fs::write(bundle.path().join("index.html"), b"<main>first</main>").unwrap();
+    let mut server = PreviewWebServer::start_reloadable(bundle.path())
+        .await
+        .unwrap();
+    let port = server.url().port().unwrap();
+    let settings = "?theme=light&backgroundColor=%23fafafa&foregroundColor=%23123456";
+    let location = |header: &str| {
+        assert!(header.starts_with("HTTP/1.1 307 "), "{header}");
+        header
+            .lines()
+            .find_map(|line| line.strip_prefix("Location: "))
+            .unwrap()
+            .to_owned()
+    };
+    for (html, method) in [
+        (b"<main>first</main>".as_slice(), "GET"),
+        (b"<main>second</main>".as_slice(), "HEAD"),
+    ] {
+        fs::write(bundle.path().join("index.html"), html).unwrap();
+        if method == "HEAD" {
+            server.replace_bundle(bundle.path()).await.unwrap();
+        }
+        let plain = location(&request(port, method, "/", None).await.0);
+        let route = format!("/{settings}");
+        let themed = location(&request(port, method, &route, None).await.0);
+        assert_eq!(themed, format!("{plain}{settings}"));
+        let (header, body) = request(port, "GET", &themed, None).await;
+        assert!(header.starts_with("HTTP/1.1 200 "), "{header}");
+        assert_eq!(body, html);
+    }
+    server.close().await;
+}

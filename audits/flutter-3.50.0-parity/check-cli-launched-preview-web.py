@@ -2,6 +2,8 @@
 
 import base64
 import importlib.util
+import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -181,6 +183,15 @@ def main(profile_path, url, red=113, expected_target=None, reveal=False, search=
         else:
             assert rendered == 34 * 20, f"expected 680 exact preview pixels, got {rendered}"
             print("CLI-launched Chromium rendered all 680 preview pixels without external navigation.")
+        suffix = os.environ.get("INCULAR_PREVIEW_TEST_LOCATION_SUFFIX")
+        if suffix:
+            # Set the address once, without navigating. Later checks compare
+            # the observed location after reload and never reapply settings.
+            actual = evaluate(
+                f"history.replaceState(null, '', location.pathname + {json.dumps(suffix)});"
+                "location.search + location.hash"
+            )
+            assert actual == suffix
         print(f"target={target}")
     finally:
         browser.socket.close()
