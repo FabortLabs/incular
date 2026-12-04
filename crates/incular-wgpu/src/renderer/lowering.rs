@@ -92,7 +92,12 @@ pub(super) fn shader_mask_fill_instance(
     target: Size,
 ) -> GpuRRectInstance {
     let mut instance = rrect_instance(
-        square, shader, placement, scale, target.width, target.height,
+        square,
+        shader,
+        placement,
+        scale,
+        target.width,
+        target.height,
     );
     // Mask rectangles use hard coverage. Gradient colors additionally
     // dither into the isolated mask texture, without moving the edge.
@@ -156,7 +161,10 @@ impl WgpuRenderer {
         let guard = 1. / scale;
         let bounds = Rect::from_origin_size(
             shape.bounds.origin - Offset::new(guard, guard),
-            Size::new(shape.bounds.size.width + 2. * guard, shape.bounds.size.height + 2. * guard),
+            Size::new(
+                shape.bounds.size.width + 2. * guard,
+                shape.bounds.size.height + 2. * guard,
+            ),
         );
         if intersect_clip_with_rect(parent, ClipRect::hard(bounds)) == ClipState::Empty {
             return ClipState::Empty;
@@ -164,20 +172,24 @@ impl WgpuRenderer {
         // Index zero in the GPU table is reserved for the empty stack.
         let first = self.soft_clips.len() as u32 + 1;
         let planes = shape.planes();
-        self.soft_clips.extend(planes.iter().map(|plane| GpuSoftClip {
-            rect: [plane.anchor[0], plane.anchor[1], 0., 0.],
-            radii: [plane.normal[0], plane.normal[1], 0., 0.],
-            link: [0; 4],
-        }));
+        self.soft_clips
+            .extend(planes.iter().map(|plane| GpuSoftClip {
+                rect: [plane.anchor[0], plane.anchor[1], 0., 0.],
+                radii: [plane.normal[0], plane.normal[1], 0., 0.],
+                link: [0; 4],
+            }));
         self.soft_clips.push(GpuSoftClip {
             rect: shape.inner,
             radii: [0.; 4],
             link: [parent.soft_index(), 4, first, planes.len() as u32],
         });
-        intersect_clip_with_rect(parent, ClipRect {
-            rect: bounds,
-            soft: self.soft_clips.len() as u32,
-        })
+        intersect_clip_with_rect(
+            parent,
+            ClipRect {
+                rect: bounds,
+                soft: self.soft_clips.len() as u32,
+            },
+        )
     }
 
     /// Two entries in the shared analytic clip buffer: one for four radii
@@ -221,14 +233,22 @@ impl WgpuRenderer {
             link: [0; 4],
         });
         self.soft_clips.push(GpuSoftClip {
-            rect: [origin.x, origin.y, shape.rect.size.width, shape.rect.size.height],
+            rect: [
+                origin.x,
+                origin.y,
+                shape.rect.size.width,
+                shape.rect.size.height,
+            ],
             radii: inverse,
             link: [parent.soft_index(), 5, corner_index, 0],
         });
-        Some(intersect_clip_with_rect(parent, ClipRect {
-            rect: bounds,
-            soft: self.soft_clips.len() as u32,
-        }))
+        Some(intersect_clip_with_rect(
+            parent,
+            ClipRect {
+                rect: bounds,
+                soft: self.soft_clips.len() as u32,
+            },
+        ))
     }
 
     #[cfg(not(incular_d3d11))]
@@ -841,7 +861,9 @@ impl WgpuRenderer {
                         shadow.sigma_x,
                         shadow.sigma_y,
                         shadow.color,
-                    ).glyph_clear_mask(shadow.glyph_clear_mask).shadow_only(shadow.shadow_only);
+                    )
+                    .glyph_clear_mask(shadow.glyph_clear_mask)
+                    .shadow_only(shadow.shadow_only);
                     let child = self.lower_drop_shadow_group(
                         LayerGroup {
                             commands: &commands[start..end],
@@ -863,7 +885,11 @@ impl WgpuRenderer {
                     let previous = self.image_paint_opacity;
                     self.image_paint_opacity *= normalize_opacity(*alpha);
                     let result = self.lower_commands_into(
-                        &commands[command_index + 1..end], scale, transform, clip, batches,
+                        &commands[command_index + 1..end],
+                        scale,
+                        transform,
+                        clip,
+                        batches,
                     );
                     self.image_paint_opacity = previous;
                     result?;
@@ -872,10 +898,16 @@ impl WgpuRenderer {
                 }
                 PaintCommand::PushImageColorFilter { filter } => {
                     let end = find_effect_end(commands, command_index)?;
-                    let filter = self.image_paint_filter.map_or(*filter, |outer| filter.then(outer));
+                    let filter = self
+                        .image_paint_filter
+                        .map_or(*filter, |outer| filter.then(outer));
                     let previous = self.image_paint_filter.replace(filter);
                     let result = self.lower_commands_into(
-                        &commands[command_index + 1..end], scale, transform, clip, batches,
+                        &commands[command_index + 1..end],
+                        scale,
+                        transform,
+                        clip,
+                        batches,
                     );
                     self.image_paint_filter = previous;
                     result?;
@@ -1163,7 +1195,14 @@ impl WgpuRenderer {
                     }
                     #[cfg(not(incular_d3d11))]
                     if matrix.affine_xy_plane().is_none()
-                        && self.lower_projective_stroke(source_commands, **matrix, scale, translation, clip, batches)
+                        && self.lower_projective_stroke(
+                            source_commands,
+                            **matrix,
+                            scale,
+                            translation,
+                            clip,
+                            batches,
+                        )
                     {
                         self.counters.projective_stroke_direct_passes += 1;
                         continue;
@@ -1262,7 +1301,12 @@ impl WgpuRenderer {
                                 self.counters.pixel_aligned_clip_elisions += 1;
                                 intersect_clip_with_rect(parent, ClipRect::hard(rect))
                             } else {
-                                self.push_analytic_clip(parent, rect, scale, AnalyticClip::Rounded(radii))
+                                self.push_analytic_clip(
+                                    parent,
+                                    rect,
+                                    scale,
+                                    AnalyticClip::Rounded(radii),
+                                )
                             }
                         };
                         clips.push(state);
@@ -1354,7 +1398,8 @@ impl WgpuRenderer {
                             let geometry = if rect.size.width <= 0. || rect.size.height <= 0. {
                                 None
                             } else if b == 0. && c == 0. {
-                                transform.try_transform_rect_bbox(*rect)
+                                transform
+                                    .try_transform_rect_bbox(*rect)
                                     .map(|bounds| (bounds, AnalyticClip::Oval))
                             } else {
                                 AffineOvalClip::new(*rect, transform, scale)
@@ -1402,7 +1447,10 @@ impl WgpuRenderer {
                     }
                 }
                 PaintCommand::PushClipPath {
-                    path, fill_rule, coverage, isolation,
+                    path,
+                    fill_rule,
+                    coverage,
+                    isolation,
                 } => {
                     let parent = *clips.last().expect("clip stack");
                     #[cfg(not(incular_d3d11))]
@@ -1413,7 +1461,10 @@ impl WgpuRenderer {
                         let end = crate::compositor::find_clip_end(commands, command_index)?;
                         let visible = Rect::from_origin_size(
                             self.target_origin,
-                            Size::new(self.target_width as f32 / scale, self.target_height as f32 / scale),
+                            Size::new(
+                                self.target_width as f32 / scale,
+                                self.target_height as f32 / scale,
+                            ),
                         );
                         let world_bounds = Rect::from_origin_size(
                             self.target_origin + convex.bounds.origin,
@@ -1446,10 +1497,15 @@ impl WgpuRenderer {
                     #[cfg(not(incular_d3d11))]
                     if *coverage == incular_painting::ClipCoverage::AntiAlias
                         && !*has_destination_effect.get_or_insert_with(|| reads_destination(scene))
-                        && let Some(state) = path.elliptical_rrect_clip()
-                            .and_then(|shape| self.push_elliptical_rrect_clip(parent, shape, transform, scale))
-                            .or_else(|| ConvexClip::new(path, transform, scale)
-                                .map(|convex| self.push_convex_clip(parent, convex, scale)))
+                        && let Some(state) = path
+                            .elliptical_rrect_clip()
+                            .and_then(|shape| {
+                                self.push_elliptical_rrect_clip(parent, shape, transform, scale)
+                            })
+                            .or_else(|| {
+                                ConvexClip::new(path, transform, scale)
+                                    .map(|convex| self.push_convex_clip(parent, convex, scale))
+                            })
                     {
                         clips.push(state);
                         clip_masks.push(None);
@@ -1733,13 +1789,7 @@ impl WgpuRenderer {
         self.counters.shader_mask_passes += 1;
         let placed = Placed::new(self.target_origin, width, height);
         let (clip, stencil) = if shader_mask_needs_stencil(mask_rect, placement, scale) {
-            self.push_hard_round_rect_mask(
-                ClipState::Unbounded,
-                square,
-                placement,
-                scale,
-                batches,
-            )?
+            self.push_hard_round_rect_mask(ClipState::Unbounded, square, placement, scale, batches)?
         } else {
             (ClipState::Rect(ClipRect::hard(mask_rect)), None)
         };
@@ -1751,7 +1801,11 @@ impl WgpuRenderer {
             instance: blend_instance(placed, placed, scale, mask.blend_mode),
         });
         if let Some(ClipMask::RRect(instance)) = stencil {
-            batches.push(DrawBatch::StencilRRect { clip, instance, increment: false });
+            batches.push(DrawBatch::StencilRRect {
+                clip,
+                instance,
+                increment: false,
+            });
         }
         Ok(())
     }
@@ -1781,11 +1835,16 @@ impl WgpuRenderer {
                     transform = transform.then(*local);
                 }
                 PaintCommand::PopTransform => {
-                    let Some(previous) = transforms.pop() else { return false };
+                    let Some(previous) = transforms.pop() else {
+                        return false;
+                    };
                     transform = previous;
                 }
-                PaintCommand::StrokePath { path: shape, brush: Brush::Solid(color), stroke }
-                    if path.is_none() => {
+                PaintCommand::StrokePath {
+                    path: shape,
+                    brush: Brush::Solid(color),
+                    stroke,
+                } if path.is_none() => {
                     path = Some((shape, *color, *stroke, transform));
                 }
                 PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition => {}
@@ -1795,22 +1854,38 @@ impl WgpuRenderer {
         if !transforms.is_empty() {
             return false;
         }
-        let Some((path, color, stroke, transform)) = path else { return false };
+        let Some((path, color, stroke, transform)) = path else {
+            return false;
+        };
         let matrix = Matrix4::translation(-f64::from(origin.x), -f64::from(origin.y), 0.)
             .multiply(projection)
             .multiply(Matrix4::from_affine(transform));
         let Some(instance) = projective_solid_stroke_instance(
-            path, stroke, color, matrix, scale,
+            path,
+            stroke,
+            color,
+            matrix,
+            scale,
             [self.target_width as f32, self.target_height as f32],
-        ) else { return false };
+        ) else {
+            return false;
+        };
         let Some(kind) = stroke_mesh_kind(stroke, PathPlacement { transform, scale }) else {
             return false;
         };
-        let key = PathMeshKey { path: path.id(), kind };
+        let key = PathMeshKey {
+            path: path.id(),
+            kind,
+        };
         if !self.ensure_path_mesh(key, path) {
             return false;
         }
-        batches.push(DrawBatch::Path { clip, key, gradient: None, instance });
+        batches.push(DrawBatch::Path {
+            clip,
+            key,
+            gradient: None,
+            instance,
+        });
         true
     }
 

@@ -261,7 +261,11 @@ pub(crate) fn stroke_mesh_kind(stroke: Stroke, placement: PathPlacement) -> Opti
         None
     };
     Some(PathMeshKind::Stroke {
-        width: if stroke.width == 0. { 0 } else { stroke.width.to_bits() },
+        width: if stroke.width == 0. {
+            0
+        } else {
+            stroke.width.to_bits()
+        },
         cap: stroke.cap,
         join: stroke.join,
         miter_limit: stroke.miter_limit.max(1.01).to_bits(),
@@ -383,7 +387,13 @@ pub(crate) fn path_visible(
         expanded,
     );
     let mut world = placement.transform.transform_rect_bbox(bounds);
-    let fringe = if matches!(kind, PathMeshKind::Stroke { device_linear: Some(_), .. }) {
+    let fringe = if matches!(
+        kind,
+        PathMeshKind::Stroke {
+            device_linear: Some(_),
+            ..
+        }
+    ) {
         // Under a fractional device scale a hairline's fringe can extend
         // past one logical pixel, including inside a clipped offscreen group.
         1. / placement.scale
@@ -1008,7 +1018,13 @@ pub(crate) fn path_instance(
     surface: [f32; 2],
 ) -> GpuPathInstance {
     let (color, gradient, mut options, gradient_ext) = path_paint(brush);
-    if matches!(kind, PathMeshKind::Stroke { device_linear: Some(_), .. }) {
+    if matches!(
+        kind,
+        PathMeshKind::Stroke {
+            device_linear: Some(_),
+            ..
+        }
+    ) {
         // The cached hairline extrusion already maps to physical pixels.
         options[1] = 1.;
     }
@@ -1069,14 +1085,23 @@ pub(crate) fn projective_solid_stroke_instance(
     let (ux, uy) = (delta.x / length, delta.y / length);
     let [a, b, _, wx, c, d, _, wy, _, _, _, _, tx, ty, _, w0] = *matrix.columns();
     let coeffs = [a, b, c, d, tx, ty, wx, wy, w0];
-    if !coeffs.into_iter().all(|n| n.is_finite() && (n as f32).is_finite()) {
+    if !coeffs
+        .into_iter()
+        .all(|n| n.is_finite() && (n as f32).is_finite())
+    {
         return None;
     }
     let w_at = |x: f64, y: f64| wx * x + wy * y + w0;
     let bounds = path.bounds()?;
     let outset = f64::from(stroke.width) / 2.;
-    for x in [f64::from(bounds.origin.x) - outset, f64::from(bounds.origin.x + bounds.size.width) + outset] {
-        for y in [f64::from(bounds.origin.y) - outset, f64::from(bounds.origin.y + bounds.size.height) + outset] {
+    for x in [
+        f64::from(bounds.origin.x) - outset,
+        f64::from(bounds.origin.x + bounds.size.width) + outset,
+    ] {
+        for y in [
+            f64::from(bounds.origin.y) - outset,
+            f64::from(bounds.origin.y + bounds.size.height) + outset,
+        ] {
             let w = w_at(x, y);
             if !w.is_finite() || w <= 0.125 {
                 return None;
@@ -1094,8 +1119,12 @@ pub(crate) fn projective_solid_stroke_instance(
         let px = (a * point.x + c * point.y + tx) / w;
         let py = (b * point.x + d * point.y + ty) / w;
         ends[index] = [px, py];
-        let (ja, jb, jc, jd) = ((a - wx * px) / w, (b - wx * py) / w,
-                                (c - wy * px) / w, (d - wy * py) / w);
+        let (ja, jb, jc, jd) = (
+            (a - wx * px) / w,
+            (b - wx * py) / w,
+            (c - wy * px) / w,
+            (d - wy * py) / w,
+        );
         let tangent = (ja * ux + jc * uy).hypot(jb * ux + jd * uy);
         let normal = (-ja * uy + jc * ux).hypot(-jb * uy + jd * ux);
         let determinant = (ja * jd - jb * jc).abs();
@@ -1105,7 +1134,8 @@ pub(crate) fn projective_solid_stroke_instance(
             return None;
         }
     }
-    let projected_length = (ends[1][0] - ends[0][0]).hypot(ends[1][1] - ends[0][1]) * f64::from(scale);
+    let projected_length =
+        (ends[1][0] - ends[0][0]).hypot(ends[1][1] - ends[0][1]) * f64::from(scale);
     if !projected_length.is_finite() || projected_length < 1. {
         return None;
     }
@@ -1431,8 +1461,13 @@ impl GpuImageInstance {
             let determinant = a * d - b * c;
             let x = determinant * self.rect[2];
             let y = determinant * self.rect[3];
-            if x.is_finite() && y.is_finite() && x != 0. && y != 0.
-                && [d / x, -c / x, -b / y, a / y].into_iter().all(f32::is_finite)
+            if x.is_finite()
+                && y.is_finite()
+                && x != 0.
+                && y != 0.
+                && [d / x, -c / x, -b / y, a / y]
+                    .into_iter()
+                    .all(f32::is_finite)
             {
                 self.surface[3] = ((self.surface[3] as u32) | 2) as f32;
             }
@@ -1678,15 +1713,24 @@ mod hairline_tests {
     fn hairline_cache_keys_include_device_scaling_but_not_translation() {
         let kind = |width, transform, scale| {
             stroke_mesh_kind(
-                Stroke { width, ..Stroke::default() },
+                Stroke {
+                    width,
+                    ..Stroke::default()
+                },
                 PathPlacement { transform, scale },
             )
         };
         let translated = Transform::translation(Offset::new(213., -17.));
         let stretched = Transform::scale_non_uniform(2., 3.);
         assert_eq!(kind(0., Transform::IDENTITY, 1.), kind(0., translated, 1.));
-        assert_eq!(kind(-0., Transform::IDENTITY, 1.), kind(0., Transform::IDENTITY, 1.));
-        assert_ne!(kind(0., Transform::IDENTITY, 1.), kind(0., Transform::IDENTITY, 2.));
+        assert_eq!(
+            kind(-0., Transform::IDENTITY, 1.),
+            kind(0., Transform::IDENTITY, 1.)
+        );
+        assert_ne!(
+            kind(0., Transform::IDENTITY, 1.),
+            kind(0., Transform::IDENTITY, 2.)
+        );
         assert_ne!(kind(0., Transform::IDENTITY, 1.), kind(0., stretched, 1.));
         assert_eq!(kind(2., Transform::IDENTITY, 1.), kind(2., stretched, 2.));
         assert!(kind(0., Transform::scale(0.), 1.).is_none());
@@ -1702,14 +1746,24 @@ mod hairline_readback_test;
 fn glyph_bounds(instance: &GpuGlyphInstance) -> [f32; 4] {
     let bounds = quad_bounds(instance.rect, instance.affine, instance.translation);
     if bounds.iter().any(|edge| edge.is_nan()) {
-        [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY]
+        [
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+            f32::INFINITY,
+            f32::INFINITY,
+        ]
     } else {
         bounds
     }
 }
 
 fn union_bounds(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
 }
 
 /// Whether logical `rect`, in device pixels, comes within two pixels of
