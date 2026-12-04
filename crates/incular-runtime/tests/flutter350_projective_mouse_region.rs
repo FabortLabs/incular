@@ -79,3 +79,66 @@ fn projective_enter_hover_and_exit_use_the_retained_inverse_coordinates() {
     assert_eq!(exit.position, points[3]);
     near(exit.local_position, Offset::new(200., 150.));
 }
+
+#[test]
+fn semantic_bounds_follow_perspective_even_with_pointer_transform_disabled() {
+    use incular_core::{Color, Rect};
+    use incular_semantics::SemanticAction;
+    use incular_widgets::{Semantics, Widget};
+
+    for transform_hit_tests in [false, true] {
+        let child = Widget::from(
+            Semantics::new(Widget::box_(Size::new(100., 100.), Color::WHITE))
+                .container(true)
+                .label("projected control")
+                .on_tap(|| {}),
+        )
+        .with_key("projected control");
+        let scene = |perspective| {
+            let mut columns = *Matrix4::IDENTITY.columns();
+            columns[7] = perspective;
+            let transform = Transform::from_matrix4(Matrix4::from_columns(columns), child.clone())
+                .unwrap()
+                .transform_hit_tests(transform_hit_tests);
+            Widget::from(Align::new(Alignment::TOP_LEFT, transform))
+        };
+        let mut runtime = Runtime::new(scene(0.01)).unwrap();
+        let bounds = Constraints::tight(Size::new(800., 600.));
+        runtime.run_frame(bounds).unwrap();
+        let tree = runtime.tree();
+        let cell = tree.element_with_key(&"projected control".into()).unwrap();
+        let visual = Rect::from_origin_size(Offset::ZERO, Size::new(100., 50.));
+        assert_eq!(tree.element_layout_size(cell), Some(Size::new(100., 100.)));
+        assert_eq!(tree.element_bounds(cell), Some(visual));
+        let (id, node) = tree
+            .semantics()
+            .iter()
+            .find(|(_, node)| node.label.as_deref() == Some("projected control"))
+            .unwrap();
+        assert_eq!(node.bounds, visual);
+        assert_eq!(
+            tree.semantic_action_target_at(Offset::new(45., 30.), &SemanticAction::Activate),
+            Some(id),
+        );
+        assert_eq!(
+            tree.semantic_action_target_at(Offset::new(80., 40.), &SemanticAction::Activate),
+            None,
+        );
+
+        let root = tree.root().unwrap();
+        runtime.schedule_update(root, scene(0.02)).unwrap();
+        runtime.run_frame(bounds).unwrap();
+        let tree = runtime.tree();
+        let geometry = tree.semantics().node(id).unwrap().bounds;
+        assert_eq!(
+            tree.element_with_key(&"projected control".into()),
+            Some(cell)
+        );
+        assert_eq!(tree.element_bounds(cell), Some(geometry));
+        assert!((geometry.size.height - 100. / 3.).abs() < 0.001);
+        assert_eq!(
+            tree.semantic_action_target_at(Offset::new(45., 30.), &SemanticAction::Activate),
+            None,
+        );
+    }
+}

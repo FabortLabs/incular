@@ -348,8 +348,9 @@ pub(super) struct SemanticVisit {
     /// The parent's world transform followed by its child content
     /// transform; this element's own offset is not applied yet.
     parent_world: CoreTransform,
-    /// Only wheel descendants need a separate projective bounds pass.
-    inside_wheel: bool,
+    /// Inherited perspective requires the retained paint matrix instead
+    /// of the ordinary affine bounds path.
+    needs_projection: bool,
     /// Visibility clip inherited from ancestor slivers. Measured bounds
     /// and actions remain intact for cached, hidden semantic nodes.
     viewport_clip: Option<Rect>,
@@ -787,7 +788,7 @@ impl WidgetTree {
                     parent_text_merge: SemanticTextMerge::None,
                     merges_focus_labels: false,
                     parent_world: entry.parent_world,
-                    inside_wheel: false,
+                    needs_projection: false,
                     viewport_clip: None,
                     semantic_bounds_clip: None,
                     sliver_window: None,
@@ -806,7 +807,7 @@ impl WidgetTree {
             parent_text_merge: SemanticTextMerge::None,
             merges_focus_labels: false,
             parent_world: CoreTransform::IDENTITY,
-            inside_wheel: false,
+            needs_projection: false,
             viewport_clip: None,
             semantic_bounds_clip: None,
             sliver_window: None,
@@ -1466,7 +1467,7 @@ impl WidgetTree {
             locale_scope,
             inherited_tags,
             parent_world,
-            inside_wheel,
+            needs_projection,
             subtree_focus_blocked,
             parent_text_merge,
             merges_focus_labels,
@@ -1501,8 +1502,10 @@ impl WidgetTree {
             return;
         }
         let child_world = world.then(self.child_content_transform(render_id));
-        let inside_wheel = inside_wheel && !self.view_space_overlay_roots.contains(&render_id);
-        let wheel_children = inside_wheel || render.wheel_state().is_some();
+        let needs_projection = needs_projection && !self.view_space_overlay_roots.contains(&render_id);
+        let projected_children = needs_projection
+            || render.wheel_state().is_some()
+            || matches!(render.object.kind(), RenderKind::Transform { projection: Some(_), .. });
         if let Some(clips) = &render.parent_sliver_layers {
             for placement in clips.iter() {
                 if placement.hides_semantics() {
@@ -1529,7 +1532,7 @@ impl WidgetTree {
                     .map(|slot| (parent, slot))
             });
         let cached_bounds = (sliver_window.is_some() || semantic_bounds_clip.is_some())
-            .then(|| self.semantic_bounds(render_id, world, child_world, inside_wheel));
+            .then(|| self.semantic_bounds(render_id, world, child_world, needs_projection));
         let mut outside_semantic_scope = false;
         if let Some(mut window) = sliver_window {
             let layout_box =
@@ -1570,7 +1573,7 @@ impl WidgetTree {
         });
         let semantic_bounds = || {
             let bounds = cached_bounds
-                .unwrap_or_else(|| self.semantic_bounds(render_id, world, child_world, inside_wheel));
+                .unwrap_or_else(|| self.semantic_bounds(render_id, world, child_world, needs_projection));
             let bounds = semantic_bounds_clip.map_or(bounds, |clip| {
                 clip.intersection(bounds).unwrap_or_default()
             });
@@ -1760,7 +1763,7 @@ impl WidgetTree {
                             subtree_focus_blocked: child_focus_blocked,
                             parent_text_merge: child_text_merge,
                             merges_focus_labels: child_merges_focus_labels,
-                            inside_wheel: wheel_children,
+                            needs_projection: projected_children,
                             viewport_clip: child_viewport_clip,
                             semantic_bounds_clip: child_bounds_clip,
                             sliver_window: if index < entry.children.len() {
@@ -1810,7 +1813,7 @@ impl WidgetTree {
                         subtree_focus_blocked: child_focus_blocked,
                         parent_text_merge: child_text_merge,
                         merges_focus_labels: child_merges_focus_labels,
-                        inside_wheel: wheel_children,
+                        needs_projection: projected_children,
                         viewport_clip: child_viewport_clip,
                         semantic_bounds_clip: child_bounds_clip,
                         sliver_window: if index < entry.children.len() {
@@ -2587,7 +2590,7 @@ impl WidgetTree {
                     subtree_focus_blocked: child_focus_blocked,
                     parent_text_merge: child_text_merge,
                     merges_focus_labels: child_merges_focus_labels,
-                    inside_wheel: wheel_children,
+                    needs_projection: projected_children,
                     viewport_clip: child_viewport_clip,
                     semantic_bounds_clip: child_bounds_clip,
                     sliver_window: if index < entry.children.len() {
@@ -4457,9 +4460,9 @@ impl WidgetTree {
         };
         let render_id = self.render_id(element)?;
         let render = self.renders.get(render_id.0)?;
-        let local = if self.has_semantic_wheel_ancestor(render_id) {
+        let local = if self.has_projective_paint_ancestor(render_id, true) {
             let point = self
-                .wheel_semantic_matrix(render_id)
+                .projected_semantic_matrix(render_id)
                 .unproject_xy_plane(incular_core::Point64::new(
                     f64::from(position.x),
                     f64::from(position.y),
@@ -4556,16 +4559,27 @@ impl WidgetTree {
         render_id: RenderObjectId,
         world: CoreTransform,
         child_world: CoreTransform,
-        inside_wheel: bool,
+        needs_projection: bool,
     ) -> Rect {
         let render = self.render_live(render_id, "semantic render must remain live");
         let local = self.semantic_local_bounds(render_id, render.size);
-        if inside_wheel {
-            let matrix = self.wheel_semantic_matrix(render_id);
+        if needs_projection {
+            let matrix = self.projected_semantic_matrix(render_id);
             let x = f64::from(local.origin.x);
             let y = f64::from(local.origin.y);
             let right = x + f64::from(local.size.width);
             let bottom = y + f64::from(local.size.height);
+            let values = matrix.columns();
+            let camera_weight = |x, y| values[3] * x + values[7] * y + values[15];
+            if [(x, y), (right, y), (x, bottom), (right, bottom)]
+                .into_iter()
+                .any(|(x, y)| {
+                    let weight = camera_weight(x, y);
+                    !weight.is_finite() || weight <= 0.
+                })
+            {
+                return Rect::default();
+            }
             let bounds = matrix.transform_rect(incular_core::Rect64::new(x, y, right, bottom));
             let origin = Offset::new(bounds.x0 as f32, bounds.y0 as f32);
             if let Some(size) = Size::maybe_new(bounds.width() as f32, bounds.height() as f32)
@@ -4578,23 +4592,7 @@ impl WidgetTree {
         project_semantic_rect(self.semantic_bounds_transform(render_id, world, child_world), local)
     }
 
-    fn has_semantic_wheel_ancestor(&self, mut render: RenderObjectId) -> bool {
-        while !self.view_space_overlay_roots.contains(&render) {
-            let Some(parent) = self.renders.get(render.0).and_then(|node| node.parent) else {
-                break;
-            };
-            let Some(node) = self.renders.get(parent.0) else {
-                break;
-            };
-            if node.wheel_state().is_some() {
-                return true;
-            }
-            render = parent;
-        }
-        false
-    }
-
-    fn wheel_semantic_matrix(&self, render: RenderObjectId) -> incular_core::Matrix4 {
+    fn projected_semantic_matrix(&self, render: RenderObjectId) -> incular_core::Matrix4 {
         let matrix = self.render_world_paint_matrix_with_wheel_projection(render, true);
         if self.semantic_bounds_use_child_basis(render) {
             matrix.multiply(self.child_content_paint_matrix(render))
