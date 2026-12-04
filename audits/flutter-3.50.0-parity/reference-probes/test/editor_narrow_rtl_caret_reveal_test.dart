@@ -109,4 +109,63 @@ void main() {
       variant: const TargetPlatformVariant({TargetPlatform.iOS}),
     );
   }
+
+  testWidgets('A host edit reveals a hidden caret using its full width', (
+    tester,
+  ) async {
+    for (final bool showCursor in [false, true]) {
+      const String original = 'אבגדהואבגדהו';
+      final controller = TextEditingController(text: original)
+        ..selection = const TextSelection.collapsed(offset: original.length);
+      final scroll = ScrollController();
+      final focus = FocusNode();
+      final key = GlobalKey<EditableTextState>();
+      addTearDown(controller.dispose);
+      addTearDown(scroll.dispose);
+      addTearDown(focus.dispose);
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.rtl,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 60,
+              child: EditableText(
+                key: key,
+                focusNode: focus,
+                controller: controller,
+                scrollController: scroll,
+                showCursor: showCursor,
+                backgroundCursorColor: const Color(0xff666666),
+                cursorColor: const Color(0xffff0000),
+                style: const TextStyle(fontSize: 14),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.showKeyboard(find.byType(EditableText));
+      final EditableTextState editor = key.currentState!;
+      editor.bringIntoView(const TextPosition(offset: original.length));
+      await tester.pumpAndSettle();
+      expect(scroll.offset, 0);
+
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '${original}א',
+          selection: TextSelection.collapsed(offset: 0),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(controller.text, '${original}א');
+      expect(scroll.offset, 122);
+      expect(
+        editor.renderEditable
+            .getLocalRectForCaret(const TextPosition(offset: 0))
+            .left,
+        58,
+      );
+      expect(focus.hasPrimaryFocus, isTrue);
+    }
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 }

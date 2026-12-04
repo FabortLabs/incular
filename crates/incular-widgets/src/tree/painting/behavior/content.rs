@@ -250,7 +250,11 @@ impl WidgetTree {
                         controller.caret_affinity(),
                         value_empty,
                         field,
-                        if focused && show_cursor && value_selection.base == value_selection.extent {
+                        // The horizontal reveal uses the full caret even
+                        // when its paint is intentionally disabled.
+                        if (reveal && !multiline)
+                            || (focused && show_cursor && value_selection.base == value_selection.extent)
+                        {
                             CaretOrigin::Painted
                         } else {
                             CaretOrigin::Logical

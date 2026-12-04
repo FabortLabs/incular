@@ -371,3 +371,87 @@ fn verify_narrow_rtl_reveal(use_controller: bool) {
         );
     }
 }
+
+#[test]
+fn a_host_edit_reveals_a_hidden_rtl_caret_without_painting_it() {
+    use incular_config::{Alignment, TargetPlatform};
+    use incular_text::register_application_font_as;
+    use incular_widgets::Align;
+    use serde_json::json;
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
+        return;
+    };
+    const FONT: &str = "FlutterTest hidden RTL caret";
+    const INITIAL: &str = "אבגדהואבגדהו";
+    const EDITED: &str = "אבגדהואבגדהוא";
+    register_application_font_as(FONT, std::fs::read(font).unwrap());
+    for show in [false, true] {
+        let controller = TextEditingController::with_text(INITIAL);
+        controller.set_selection(TextSelection::collapsed(INITIAL.len()));
+        let scroll = incular_scroll::ScrollController::new();
+        let field = EditableText::new(controller.clone())
+            .autofocus(true)
+            .text_direction(TextDirection::Rtl)
+            .style(TextStyle::new().font_family(FONT).font_size(14.))
+            .cursor_color(CURSOR)
+            .show_cursor(show)
+            .scroll_controller(scroll.clone());
+        let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, field).into()).unwrap();
+        runtime.set_text_target_platform(TargetPlatform::Ios);
+        runtime.set_debug_deterministic_cursor(true);
+        let view = Constraints::tight(Size::new(60., 120.));
+        runtime.run_frame(view).unwrap();
+        let id = runtime.focused_element().unwrap();
+        let client = runtime.flutter_text_input_configuration().unwrap().0;
+        runtime.tree_mut().text_field_bring_position_into_view(
+            id,
+            INITIAL.len(),
+            TextAffinity::Downstream,
+        );
+        runtime.run_frame(view).unwrap();
+        assert_eq!(scroll.offset(), 0.);
+        let packet = serde_json::to_vec(&json!({
+            "method": "TextInputClient.updateEditingState",
+            "args": [client.get(), {"text": EDITED, "selectionBase": 0, "selectionExtent": 0}],
+        }))
+        .unwrap();
+        assert_eq!(
+            runtime
+                .handle_flutter_text_input_editing_call(&packet)
+                .unwrap(),
+            Some(true)
+        );
+        let (frame, _) = runtime.run_frame(view).unwrap();
+        assert_eq!(controller.text(), EDITED);
+        assert_eq!(controller.selection(), TextSelection::collapsed(0));
+        assert_eq!(runtime.focused_element(), Some(id));
+        assert_eq!(
+            runtime.flutter_text_input_configuration().unwrap().0,
+            client
+        );
+        assert_eq!(
+            scroll.offset(),
+            122.,
+            "a cursor's visibility must not change its reveal"
+        );
+        let caret = runtime
+            .tree()
+            .editable_local_caret_rect(id, 0, TextAffinity::Downstream)
+            .unwrap();
+        assert_eq!(
+            caret,
+            Rect::from_origin_size(Offset::new(58., -1.), Size::new(2., 16.))
+        );
+        if show {
+            assert_eq!(painted_caret(&frame), caret);
+        } else {
+            assert!(
+                !frame
+                    .commands()
+                    .iter()
+                    .any(|command| matches!(command, PaintCommand::Rect { color: CURSOR, .. }))
+            );
+        }
+    }
+}

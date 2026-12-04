@@ -173,3 +173,18 @@ rather than reapplied from the new configuration. No retired
 controller remains attached, and the same editor and text client
 survive. Both pinned variants and 11 focused native caret and
 controller checks passed without another production change.
+
+### Automatic reveal when the cursor is hidden
+
+A real host text edit in the pinned narrow editor moves its selection
+to the start without calling the explicit reveal method. Flutter
+scrolls to 122 px whether the caret is shown or hidden. Incular used
+to scroll to 124 px when it hid the caret, treating the right-hand
+insertion edge as though it were the left side of the caret.
+
+Horizontal reveal now uses the physical cursor bounds independently
+of whether it paints them. The retained editor scrolls to 122 px and
+reports caret x=58 in both modes. The hidden mode emits no cursor
+paint; the visible mode paints the exact reported rectangle. Focus
+and the existing keyboard client survive. Three pinned authored
+cases and 37 focused native checks passed.
