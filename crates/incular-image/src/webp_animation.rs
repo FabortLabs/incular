@@ -164,14 +164,24 @@ impl AnimatedWebpDecoder {
             let target = &mut self.canvas[start..start + frame_width * 4];
             match channels {
                 3 => {
-                    for (dst, src) in target.chunks_exact_mut(4).zip(source.chunks_exact(3)) {
+                    for (dst, src) in target
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(source.as_chunks::<3>().0)
+                    {
                         dst[..3].copy_from_slice(src);
                         dst[3] = 255;
                     }
                 }
                 _ if !frame.blend => target.copy_from_slice(source),
                 _ => {
-                    for (dst, src) in target.chunks_exact_mut(4).zip(source.chunks_exact(4)) {
+                    for (dst, src) in target
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(source.as_chunks::<4>().0)
+                    {
                         compose_over(dst, src);
                     }
                 }

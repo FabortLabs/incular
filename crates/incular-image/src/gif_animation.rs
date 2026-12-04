@@ -158,7 +158,12 @@ impl AnimatedGifDecoder {
             if frame.dispose == DisposalMethod::Previous {
                 self.saved.extend_from_slice(target);
             }
-            for (dst, src) in target.chunks_exact_mut(4).zip(source.chunks_exact(4)) {
+            for (dst, src) in target
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(source.as_chunks::<4>().0)
+            {
                 if src[3] != 0 {
                     dst.copy_from_slice(src);
                 }

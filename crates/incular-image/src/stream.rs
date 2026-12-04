@@ -59,6 +59,8 @@ pub enum ImageLoadState {
 
 type FrameMap = Box<dyn FnOnce(ImageHandle) -> Result<ImageHandle, ImageError>>;
 type UnhandledErrorReporter = Rc<dyn Fn(ImageError)>;
+type LoadReceiver = oneshot::Receiver<Result<ImageHandle, ImageError>>;
+type FailureHook = Box<dyn FnOnce(&ImageError)>;
 
 #[derive(Default)]
 struct UnhandledImageErrors {
@@ -382,8 +384,8 @@ impl ImageStream {
     }
 
     pub(crate) fn from_load_receiver_with_failure(
-        mut receive: oneshot::Receiver<Result<ImageHandle, ImageError>>,
-        on_failure: Option<Box<dyn FnOnce(&ImageError)>>,
+        mut receive: LoadReceiver,
+        on_failure: Option<FailureHook>,
     ) -> Self {
         match receive.try_recv() {
             Ok(Some(result)) => {
@@ -688,7 +690,7 @@ impl ImageStream {
     fn unhandled_error_report(
         &self,
         state: &ImageLoadState,
-    ) -> Option<(Rc<dyn Fn(ImageError)>, ImageError)> {
+    ) -> Option<(UnhandledErrorReporter, ImageError)> {
         match state {
             ImageLoadState::Failed(error) => self
                 .cell

@@ -378,7 +378,7 @@ fn resample(input: &[u8], source: (u32, u32), output: &mut [u8], target: (u32, u
     for (row, output) in output.chunks_exact_mut(target.0 as usize * 4).enumerate() {
         let y = sample(row as u32, source.1, target.1);
         let (y0, y1) = (y.low * stride, y.high * stride);
-        for (pixel, x) in output.chunks_exact_mut(4).zip(&x) {
+        for (pixel, x) in output.as_chunks_mut::<4>().0.iter_mut().zip(&x) {
             let x0 = x.low * 4;
             let x1 = x.high * 4;
             let inputs = [
