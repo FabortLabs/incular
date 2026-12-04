@@ -154,3 +154,19 @@ Flutter paints the old horizontal thumb placement for one frame after
 the direction change. Incular updates its paint and hit geometry in the
 first new frame; the difference is retained rather than adding a delay.
 These are authored probes and add no original registration credit.
+
+### Moving the track during a held drag
+
+Pinned Flutter's neutral desktop scrollbar starts at offset 96. A
+14.5 px horizontal drag reaches offset 192. Changing the leading padding
+then moves the track by eight pixels but leaves 58 px of thumb travel.
+One more pixel in the drag direction moves to 198.62069 in both LTR and
+RTL, without restarting the drag.
+
+Incular previously interpreted the moved track as pointer motion:
+the same extra pixel in LTR drove the content backward to 145.65517.
+Automatic and explicit thumbs now share the press-relative calculation.
+Track placement can change the painted and hit geometry without shifting
+the origin of an already captured drag. Two pinned authored variants, 53 focused
+native scrollbar tests, and two required Vulkan pixel checks passed.
+This is not an additional original registration.

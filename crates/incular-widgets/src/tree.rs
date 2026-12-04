@@ -1535,6 +1535,7 @@ struct ScrollbarDrag {
     /// Pointer position relative to the rendered thumb's top, fixed for this
     /// captured gesture. Keeping this anchor avoids snapping on a thumb press.
     grab_offset: f32,
+    motion: crate::advanced_scrolling::raw_scrollbar::ThumbDragMotion,
 }
 
 /// Snapshot of the active thumb drag for deterministic diagnostics.

@@ -6189,6 +6189,12 @@ impl WidgetTree {
                         render,
                         activity: controller.start_owned_activity(ActivityOrigin::Scrollbar),
                         grab_offset: grab.clamp(0., thumb_extent),
+                        motion: crate::advanced_scrolling::raw_scrollbar::ThumbDragMotion::new(
+                            along,
+                            controller.offset().clamp(geometry.min_scroll_extent, geometry.max_scroll_extent),
+                            f64::from(geometry.max_scroll_extent) - f64::from(geometry.min_scroll_extent),
+                            geometry.thumb_travel,
+                        ),
                     });
                     let scroll = self.scroll_state_live_mut(render);
                     scroll.dragging = true;
@@ -6209,7 +6215,7 @@ impl WidgetTree {
             incular_core::PointerPhase::Move => {
                 if let Some(drag) = &self.input.scrollbar_drag {
                     let render = drag.render;
-                    let grab_offset = drag.grab_offset;
+                    let motion = drag.motion;
                     // Policy can change between hover/press and a later
                     // packet, before the next fade tick retires the thumb.
                     let geometry = self
@@ -6223,9 +6229,18 @@ impl WidgetTree {
                         return false;
                     };
                     let (_, _, along) = geometry.main_axis(point);
-                    let offset = geometry.offset_for_thumb_start(along - grab_offset);
-                    let changed = controller.jump_to(offset);
-                    if changed {
+                    let Some(offset) = motion.target(
+                        along,
+                        geometry.reverse,
+                        f64::from(geometry.max_scroll_extent) - f64::from(geometry.min_scroll_extent),
+                        geometry.thumb_travel,
+                        controller.offset(),
+                    ) else { return true };
+                    let offset = offset.clamp(geometry.min_scroll_extent, geometry.max_scroll_extent);
+                    if controller.jump_to(offset) {
+                        if let Some(drag) = self.input.scrollbar_drag.as_mut() {
+                            drag.motion.last_pointer = along;
+                        }
                         self.diagnostics.scroll_events += 1;
                     }
                     self.mark_render_paint(render);
