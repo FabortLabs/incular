@@ -58,3 +58,72 @@ fn a_jump_counts_as_velocity_until_the_frame_ends() {
     assert!(!controller.recommend_deferred_loading(2000.));
     incular_animation::scheduler::end_frame(Instant::now());
 }
+
+#[test]
+fn custom_composition_preserves_the_nearest_override_and_the_root_threshold() {
+    use std::cell::Cell;
+
+    use incular_scroll::ScrollMetrics;
+
+    thread_local! {
+        static CALLED: Cell<Option<(char, f32)>> = const { Cell::new(None) };
+    }
+
+    fn record(rule: char, velocity: f32, metrics: ScrollMetrics, side: f32) {
+        assert_eq!(metrics.pixels, 40.);
+        assert_eq!(metrics.min_scroll_extent, 0.);
+        assert_eq!(metrics.max_scroll_extent, 200.);
+        assert_eq!(metrics.viewport_dimension, 100.);
+        assert_eq!(metrics.device_pixel_ratio, 2.);
+        assert_eq!(side, 900.);
+        CALLED.with(|called| assert_eq!(called.replace(Some((rule, velocity))), None));
+    }
+
+    let base = ScrollPhysics::CLAMPING;
+    let a = base;
+    let b = base.with_deferred_loading_heuristic(|velocity, metrics, side| {
+        record('b', velocity, metrics, side);
+        true
+    });
+    let c = base;
+    let d = base.with_deferred_loading_heuristic(|velocity, metrics, side| {
+        record('d', velocity, metrics, side);
+        false
+    });
+    let e = base.with_deferred_loading_heuristic(|velocity, metrics, side| {
+        record('e', velocity, metrics, side);
+        true
+    });
+    let local = base.with_deferred_loading_heuristic(|velocity, metrics, side| {
+        record('a', velocity, metrics, side);
+        false
+    });
+    let ab = a.apply_to(b);
+    let abc = ab.apply_to(c);
+    let de = d.apply_to(e);
+    let abcde = abc.apply_to(de);
+    // Unlike Dart's visible ancestry, layers which do not change an
+    // effective policy collapse into the same value.
+    assert_eq!(ab, abc);
+    assert_eq!(abc, abcde);
+
+    let controller = ScrollController::new().with_initial_scroll_offset(40.);
+    for (physics, velocity, expected, called) in [
+        (ab, 75., true, Some('b')),
+        (abcde, 75., true, Some('b')),
+        (a.apply_to(c).apply_to(de), 1100., false, Some('d')),
+        (local.apply_to(abcde), 1100., false, Some('a')),
+        (a.apply_to(c), 900., false, None),
+        (a.apply_to(c), -901., true, None),
+        (ab, 75., true, Some('b')),
+    ] {
+        controller
+            .update_extents_with_physics(300., 100., physics.with_device_pixel_ratio(2.))
+            .unwrap();
+        let activity = controller.start_owned_activity(ActivityOrigin::Animation);
+        assert!(activity.set_velocity(velocity));
+        assert_eq!(controller.recommend_deferred_loading(900.), expected);
+        CALLED.with(|entry| assert_eq!(entry.take(), called.map(|rule| (rule, velocity))));
+        assert!(activity.finish());
+    }
+}

@@ -7857,7 +7857,7 @@ packages/flutter/test/widgets/semantics_debugger_test.dart	392	SemanticsDebugger
 packages/flutter/test/widgets/semantics_debugger_test.dart	466	SemanticsDebugger ignores duplicated label and tooltip for Android	paired-match	upstream-semantics-debugger-basics.md#checkbox-behavior-and-label-formatting
 packages/flutter/test/widgets/semantics_debugger_test.dart	488	SemanticsDebugger textfield	paired-match	upstream-semantics-debugger-basics.md#checkbox-behavior-and-label-formatting
 packages/flutter/test/widgets/semantics_debugger_test.dart	534	SemanticsDebugger label for rtl.	paired-match	upstream-semantics-debugger-basics.md#checkbox-behavior-and-label-formatting
-packages/flutter/test/widgets/scroll_physics_test.dart	43	ScrollPhysics applyTo()	reference-ran-incular-open	upstream-scroll-physics.md#composed-policies-and-shorthand-behavior
+packages/flutter/test/widgets/scroll_physics_test.dart	43	ScrollPhysics applyTo()	paired-mismatch	upstream-scroll-physics.md#custom-policy-order-and-flattened-ancestry
 packages/flutter/test/widgets/scroll_physics_test.dart	67	ScrollPhysics subclasses applyTo()	paired-mismatch	upstream-scroll-physics.md#stock-order-precedence
 packages/flutter/test/widgets/scroll_physics_test.dart	576	ScrollPhysics.shouldUpdate evaluates non-identical instances correctly	paired-mismatch	upstream-scroll-physics.md#composed-policies-and-shorthand-behavior
 packages/flutter/test/widgets/scroll_physics_test.dart	593	ScrollPhysics supports shorthands for AlwaysScrollableScrollPhysics	paired-match	upstream-scroll-physics.md#composed-policies-and-shorthand-behavior

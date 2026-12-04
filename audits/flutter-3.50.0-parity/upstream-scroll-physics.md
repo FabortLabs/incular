@@ -70,9 +70,10 @@ detects adding an otherwise redundant clamping parent beneath a
 bouncing child; Incular optimizes out that replacement because the
 effective policy does not change.
 
-The native policies are flattened configuration values, so :43's
-custom subtype chain remains reference-only. The [five stock orders at
-:67](#stock-order-precedence) are paired as a typed interface difference.
+The native policies are flattened configuration values. The [custom
+composition follow-up](#custom-policy-order-and-flattened-ancestry)
+pairs :43 as an interface difference. The [five stock orders at
+:67](#stock-order-precedence) also pair as a typed interface difference.
 The old value composer treated bare clamping as a fallback; the
 [mixed precedence follow-up](#mixed-clamping-and-bouncing-precedence)
 compares and repairs that behavior.
@@ -319,3 +320,24 @@ cargo test --locked --offline -j1 -p incular-scroll \
   --test flutter350_scroll_physics_composition --test flutter350_scroll_physics_page_precedence \
   --test flutter350_scroll_physics_boundaries -- --test-threads=1
 ```
+
+## Custom policy order and flattened ancestry
+
+The unchanged pinned Flutter :43 preserves the named chain after
+attaching a third rule and appending a second two-rule chain:
+`a b`, `a b c`, `d e`, and `a b c d e`. A mounted reference probe
+then uses the active scroller and checks which override actually runs.
+Adding the distant rules keeps the nearer rule b active. If b is
+absent, d wins even above the root velocity threshold. A local a
+override wins over both; with no override, speed 900 does not defer
+and speed −901 does, for a physical view side of 900 px.
+
+The native controller checks the same six answers and the winning
+callback, using the actual 40 px offset, 100 px viewport, 200 px
+scroll range and DPR 2. It also restores the earlier policy on the
+same controller and verifies that b runs again. The native values
+for its effective ab, abc and abcde policies compare equal: redundant
+ancestry is discarded, not exposed as a named runtime subtype chain.
+The original is paired as an interface mismatch, not a behavioral
+failure of nearest-override precedence. The two pinned tests and all
+25 focused Rust checks passed.
