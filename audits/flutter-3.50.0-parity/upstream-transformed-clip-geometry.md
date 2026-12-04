@@ -848,3 +848,24 @@ after isolation was enabled. Both native backends now match the complete
 one-draw control at both placements. These checks do not imply identical
 cross-renderer AA alpha or cover curves that still use the stencil
 fallback. No upstream registration is added.
+
+## Hard affine ovals that cross a viewport or parent clip
+
+Five more pinned fixtures rotate, shear, or reflect an oval across a
+viewport edge or integer parent rectangle. Flutter's Path and RRect
+references have the same binary spans. Before the fix, Vulkan's
+stencil fallback differed by up to 11 pixels per frame. The two
+reflected-parent captures matched but still tessellated the clip.
+
+The bounded scan now splits transformed quadratic spans at vertical
+then horizontal extrema before trimming, following the
+[pinned edge clipper](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkEdgeClipper.cpp#L208-L225).
+The winding still decides which side owns a span after reflection.
+This only changes clipping at a known integer rectangle; the contained
+path does not perform the extra horizontal subdivision. Soft parents
+and crops within isolated targets retain the existing fallback.
+
+The 12 added native frames match Flutter pixel for pixel on both
+Vulkan and GL and do not tessellate the oval. The 11 contained affine
+frames continue to match. These are authored cases, so the original
+registration tally is unchanged.

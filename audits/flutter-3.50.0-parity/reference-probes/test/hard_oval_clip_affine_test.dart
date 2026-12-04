@@ -12,34 +12,73 @@ void main() {
     const edge = 128;
     final frames = <Object>[];
     await tester.runAsync(() async {
-      for (final (name, w, h, affine)
-          in <(String, double, double, List<double>)>[
+      for (final (name, w, h, affine, parent)
+          in <(String, double, double, List<double>, ui.Rect?)>[
             (
               'rotated_circle',
               60,
               60,
               [0.5403023, 0.841471, -0.841471, 0.5403023, 71.25, 18.5],
+              null,
             ),
             (
               'rotated_ellipse',
               56,
               32,
               [0.9238795, -0.38268343, 0.38268343, 0.9238795, 23.75, 60.25],
+              null,
             ),
-            ('shear', 58, 43, [1, 0.28, 0.36, 0.9, 18.25, 12.75]),
+            ('shear', 58, 43, [1, 0.28, 0.36, 0.9, 18.25, 12.75], null),
             (
               'reflected_shear',
               46,
               55,
               [0.72, -0.41, -0.33, -0.81, 48.5, 92.25],
+              null,
             ),
-            ('short', 15, 19, [0.8, 0.6, -0.6, 0.8, 72.5, 20.25]),
+            ('short', 15, 19, [0.8, 0.6, -0.6, 0.8, 72.5, 20.25], null),
+            (
+              'left_cut',
+              60,
+              60,
+              [0.5403023, 0.841471, -0.841471, 0.5403023, 27.5, 18.5],
+              null,
+            ),
+            (
+              'bottom_cut',
+              60,
+              60,
+              [0.5403023, 0.841471, -0.841471, 0.5403023, 60.25, 82.5],
+              null,
+            ),
+            (
+              'top_and_right_cut',
+              56,
+              32,
+              [0.9238795, -0.38268343, 0.38268343, 0.9238795, 100.75, 4.25],
+              null,
+            ),
+            (
+              'reflected_parent_cut',
+              46,
+              55,
+              [0.72, -0.41, -0.33, -0.81, 48.5, 92.25],
+              const ui.Rect.fromLTRB(38, 52, 72, 73),
+            ),
+            (
+              'sheared_parent_cut',
+              58,
+              43,
+              [1, 0.28, 0.36, 0.9, 18.25, 12.75],
+              const ui.Rect.fromLTRB(30, 22, 64, 62),
+            ),
           ]) {
         final [a, b, c, d, tx, ty] = affine;
         final rect = ui.Rect.fromLTWH(0, 0, w, h);
         for (final rounded in [false, true]) {
           final recorder = ui.PictureRecorder();
           final canvas = ui.Canvas(recorder);
+          if (parent != null) canvas.clipRect(parent, doAntiAlias: false);
           canvas.transform(
             Float64List.fromList([
               a,
@@ -101,6 +140,8 @@ void main() {
             'consumer': rounded ? 'rrect' : 'path',
             'size': [w, h],
             'affine': affine,
+            if (parent != null)
+              'parent': [parent.left, parent.top, parent.right, parent.bottom],
             'rows': rows,
           });
         }

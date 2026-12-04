@@ -658,9 +658,7 @@ impl WgpuRenderer {
         // A rectangular integer receiving clip is available directly.
         // An analytic or stencil parent may have a different exact
         // clip region, so do not trim curves to its conservative bounds.
-        let can_trim = a > 0.
-            && d > 0.
-            && self.offscreen_nesting_depth == 0
+        let integer_crop = self.offscreen_nesting_depth == 0
             && self.target_origin == Offset::ZERO
             && match parent {
                 ClipState::Unbounded => true,
@@ -672,9 +670,9 @@ impl WgpuRenderer {
             (visible.x + visible.width) as f32, (visible.y + visible.height) as f32,
         ];
         let oval = if b == 0. && c == 0. {
-            crate::hard_oval::HardOval::new(rect, scale, device_clip, can_trim)
+            crate::hard_oval::HardOval::new(rect, scale, device_clip, integer_crop && a > 0. && d > 0.)
         } else {
-            crate::hard_oval::HardOval::from_affine(local, transform, scale, device_clip)
+            crate::hard_oval::HardOval::from_affine(local, transform, scale, device_clip, integer_crop)
         }?;
         if oval.left.is_empty() || oval.right.is_empty() {
             return Some(ClipState::Empty);

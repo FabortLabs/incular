@@ -459,6 +459,13 @@ fn affine_hard_oval_clip_matches_pinned_scanline_coverage() {
         }
         for &kind in representations {
             let mut canvas = Canvas::default();
+            let parent = case["parent"].as_array().map(|bounds| {
+                let [l, t, r, b] = std::array::from_fn(|i| bounds[i].as_f64().unwrap() as f32);
+                Rect::from_origin_size(Offset::new(l, t), Size::new(r - l, b - t))
+            });
+            if let Some(parent) = parent {
+                canvas.save_clip(parent);
+            }
             canvas.save_transform(transform);
             match kind {
                 "path" => {
@@ -482,6 +489,9 @@ fn affine_hard_oval_clip_matches_pinned_scanline_coverage() {
             canvas.restore();
             canvas.restore();
             canvas.restore();
+            if parent.is_some() {
+                canvas.restore();
+            }
             let meshes = renderer.counters().path_tessellation_cache_misses;
             let actual = capture(
                 &mut renderer,

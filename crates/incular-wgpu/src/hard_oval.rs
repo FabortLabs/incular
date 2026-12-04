@@ -64,6 +64,7 @@ impl HardOval {
         transform: Transform,
         scale: f32,
         clip: [f32; 4],
+        can_trim: bool,
     ) -> Option<Self> {
         if !(local.size.width > 0. && local.size.height > 0.) {
             return None;
@@ -103,23 +104,28 @@ impl HardOval {
                 bounds[3].max(y),
             ];
         }
-        // Keep viewport-trimmed affine clips on the generic path for
-        // now. Those also need splitting at X extrema before trimming.
-        if clip_cuts_bounds(clip, bounds) {
+        let needs_trim = clip_cuts_bounds(clip, bounds);
+        if needs_trim && !can_trim {
             return None;
         }
         let mut left = Vec::new();
         let mut right = Vec::new();
         for curve in affine_quarters {
             conic_quadratics(curve, |points| {
-                monotone_y(points, |points| {
+                monotone(points, 1, |points| {
                     let increasing = points[0][1] < points[2][1];
                     let edges = if increasing == clockwise {
                         &mut right
                     } else {
                         &mut left
                     };
-                    quadratic(points, edges)
+                    if needs_trim {
+                        // Clipping needs monotone coordinates in both
+                        // axes, but the contained scan only needs Y.
+                        monotone(points, 0, |points| trim_quad(points, clip, edges))
+                    } else {
+                        quadratic(points, edges)
+                    }
                 })
             })?;
         }
@@ -223,23 +229,24 @@ fn split(
     split([mid, right, c], w, depth - 1, emit)
 }
 
-fn monotone_y(
+fn monotone(
     mut points: [Point; 3],
+    axis: usize,
     mut emit: impl FnMut([Point; 3]) -> Option<()>,
 ) -> Option<()> {
-    let [a, b, c] = points.map(|p| p[1]);
+    let [a, b, c] = points.map(|p| p[axis]);
     if a.min(c) <= b && b <= a.max(c) {
         return emit(points);
     }
     let t = (a - b) / ((a - b) - b + c);
     if !(t > 0. && t < 1.) {
-        points[1][1] = if (a - b).abs() < (b - c).abs() { a } else { c };
+        points[1][axis] = if (a - b).abs() < (b - c).abs() { a } else { c };
         return emit(points);
     }
     let (mut head, mut tail) = divide_at(points, t);
-    let extremum = head[2][1];
-    head[1][1] = extremum;
-    tail[1][1] = extremum;
+    let extremum = head[2][axis];
+    head[1][axis] = extremum;
+    tail[1][axis] = extremum;
     emit(head)?;
     emit(tail)
 }
