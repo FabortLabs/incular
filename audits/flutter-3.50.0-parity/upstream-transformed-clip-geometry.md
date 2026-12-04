@@ -970,3 +970,11 @@ The quantization is limited to one standalone analytic rectangle in
 the destination-blend shader. Other clip chains keep their existing
 weights, and this probe does not verify the other blend modes.
 No original registration is added.
+
+The independent-panel check now also uses an oval and triangular path.
+Pinned Flutter keeps both masks when the right-hand blur is added.
+The native oval formerly lost its fractional top row. The wgpu
+oval and analytic path now use the same scope test as rectangles.
+Vulkan and GL preserve every native pixel of the unrelated clipped
+panel for all three shapes while the blur stays active. This does not
+claim identical antialiased curve alpha between renderers.

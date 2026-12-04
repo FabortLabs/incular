@@ -65,11 +65,14 @@ fn clip_raster_generation<const N: usize>(generation: u64, transforms: [Transfor
 
 const AXIS_AA_RECT_SHADER_KIND: u32 = 2;
 
+#[cfg(not(incular_d3d11))]
+type DestinationClipScopes = std::collections::HashSet<usize>;
+
 /// Mark clips enclosing a destination replacement that cannot use a soft
 /// mask. Propagate once at each clip close rather than rescanning ranges.
 #[cfg(not(incular_d3d11))]
-fn clips_with_unmasked_destinations(commands: &[PaintCommand]) -> std::collections::HashSet<usize> {
-    let mut affected = std::collections::HashSet::new();
+fn clips_with_unmasked_destinations(commands: &[PaintCommand]) -> DestinationClipScopes {
+    let mut affected = DestinationClipScopes::new();
     let mut clips = Vec::<(usize, bool)>::new();
     for (index, command) in commands.iter().enumerate() {
         match command {
@@ -106,6 +109,24 @@ fn clips_with_unmasked_destinations(commands: &[PaintCommand]) -> std::collectio
         }
     }
     affected
+}
+
+#[cfg(not(incular_d3d11))]
+fn clip_scope_requires_binary_coverage(
+    commands: &[PaintCommand],
+    index: usize,
+    has_destination_effect: &mut Option<bool>,
+    scopes: &mut Option<DestinationClipScopes>,
+) -> bool {
+    let has_effect = *has_destination_effect.get_or_insert_with(|| {
+        commands.iter().any(|command| {
+            matches!(command, PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. })
+        })
+    });
+    has_effect
+        && scopes
+            .get_or_insert_with(|| clips_with_unmasked_destinations(commands))
+            .contains(&index)
 }
 
 enum AnalyticClip {
@@ -2023,11 +2044,12 @@ impl WgpuRenderer {
                         // Keep hard containment around such a pass. The
                         // supported source-over backdrop uses a composite
                         // pass that applies soft coverage, as do siblings.
-                        && (!*has_destination_effect.get_or_insert_with(|| commands.iter().any(
-                            |command| matches!(command, PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. })
-                        )) || !destination_clip_scopes
-                            .get_or_insert_with(|| clips_with_unmasked_destinations(commands))
-                            .contains(&command_index))
+                        && !clip_scope_requires_binary_coverage(
+                            commands,
+                            command_index,
+                            &mut has_destination_effect,
+                            &mut destination_clip_scopes,
+                        )
                     {
                         let parent = *clips.last().expect("clip stack");
                         let state = if rrect.rect.size.width <= 0. || rrect.rect.size.height <= 0. {
@@ -2172,15 +2194,12 @@ impl WgpuRenderer {
                     #[cfg(not(incular_d3d11))]
                     {
                         if *coverage == incular_painting::ClipCoverage::AntiAlias
-                            && !*has_destination_effect.get_or_insert_with(|| {
-                                commands.iter().any(|command| {
-                                    matches!(
-                                        command,
-                                        PaintCommand::PushBlend { .. }
-                                            | PaintCommand::PushBackdropFilter { .. }
-                                    )
-                                })
-                            })
+                            && !clip_scope_requires_binary_coverage(
+                                commands,
+                                command_index,
+                                &mut has_destination_effect,
+                                &mut destination_clip_scopes,
+                            )
                         {
                             let geometry = if rect.size.width <= 0. || rect.size.height <= 0. {
                                 None
@@ -2297,9 +2316,12 @@ impl WgpuRenderer {
                     }
                     #[cfg(not(incular_d3d11))]
                     if *coverage == incular_painting::ClipCoverage::AntiAlias
-                        && !*has_destination_effect.get_or_insert_with(|| commands.iter().any(
-                            |command| matches!(command, PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. })
-                        ))
+                        && !clip_scope_requires_binary_coverage(
+                            commands,
+                            command_index,
+                            &mut has_destination_effect,
+                            &mut destination_clip_scopes,
+                        )
                         && let Some(state) = path.elliptical_rrect_clip()
                             .and_then(|shape| self.push_elliptical_rrect_clip(parent, shape, transform, scale))
                             .or_else(|| self.plan_analytic_path_clip(path, *fill_rule, transform, parent, scale)

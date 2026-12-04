@@ -994,12 +994,14 @@ fn mounted_near_integral_clip_matches_through_retained_edge_updates() {
 }
 
 #[test]
-fn unrelated_backdrop_sibling_does_not_harden_a_rectangular_clip() {
+fn unrelated_backdrop_sibling_does_not_harden_soft_clips() {
     use incular_config::{StackFit, TextDirection};
-    use incular_rendering::ImageFilter;
+    use incular_rendering::{ImageFilter, Path};
     use incular_widgets::{
-        BackdropFilter, ClipRect, ClipShape, CustomClipper, Directionality, Positioned, Stack,
+        BackdropFilter, ClipOval, ClipPath, ClipRect, ClipShape, CustomClipper, Directionality,
+        Positioned, Stack,
     };
+    use std::sync::Arc;
 
     struct FractionalPanel;
     impl CustomClipper for FractionalPanel {
@@ -1014,18 +1016,38 @@ fn unrelated_backdrop_sibling_does_not_harden_a_rectangular_clip() {
     let Some(mut renderer) = renderer() else {
         return;
     };
-    let scene = |with_filter| {
+    let mut path = Path::builder();
+    path.add_polygon(
+        &[
+            Offset::new(2.25, 2.5),
+            Offset::new(10.25, 6.5),
+            Offset::new(2.25, 10.5),
+        ],
+        true,
+    );
+    let path = Arc::new(path.build());
+    let scene = |with_filter, shape| {
+        let child = ColoredBox::empty(Color::WHITE);
+        let clip: Widget = match shape {
+            0 => ClipRect::new(child)
+                .clip_behavior(Clip::AntiAlias)
+                .custom_clipper(FractionalPanel)
+                .into(),
+            1 => ClipOval::new(child)
+                .clip_behavior(Clip::AntiAlias)
+                .custom_clipper(FractionalPanel)
+                .into(),
+            _ => ClipPath::new(path.clone(), child)
+                .clip_behavior(Clip::AntiAlias)
+                .into(),
+        };
         let mut children: Vec<Widget> = vec![
-            Positioned::new(
-                ClipRect::new(ColoredBox::empty(Color::WHITE))
-                    .clip_behavior(Clip::AntiAlias)
-                    .custom_clipper(FractionalPanel),
-            )
-            .left(0.)
-            .top(0.)
-            .width(16.)
-            .height(16.)
-            .into(),
+            Positioned::new(clip)
+                .left(0.)
+                .top(0.)
+                .width(16.)
+                .height(16.)
+                .into(),
             Positioned::new(ColoredBox::empty(Color::rgba(255, 0, 0, 255)))
                 .left(30.)
                 .top(4.)
@@ -1050,20 +1072,22 @@ fn unrelated_backdrop_sibling_does_not_harden_a_rectangular_clip() {
             Stack::new(children).fit(StackFit::Expand),
         )
     };
-    let baseline = capture(&mut renderer, (48, 24), scene(false));
-    assert!((1..255).contains(&pixel(&baseline, 48, 2, 6)[3]));
-    let filtered = capture(&mut renderer, (48, 24), scene(true));
-    assert_ne!(
-        pixel(&filtered, 48, 29, 6),
-        pixel(&baseline, 48, 29, 6),
-        "the isolated right panel must actually filter the backdrop"
-    );
-    for y in 0..16 {
-        assert_eq!(
-            &filtered[(y * 48 * 4)..(y * 48 * 4 + 16 * 4)],
-            &baseline[(y * 48 * 4)..(y * 48 * 4 + 16 * 4)],
-            "left panel row {y}"
+    for shape in [0, 1, 2] {
+        let baseline = capture(&mut renderer, (48, 24), scene(false, shape));
+        assert!((1..255).contains(&pixel(&baseline, 48, 2, 6)[3]));
+        let filtered = capture(&mut renderer, (48, 24), scene(true, shape));
+        assert_ne!(
+            pixel(&filtered, 48, 29, 6),
+            pixel(&baseline, 48, 29, 6),
+            "the isolated right panel must actually filter the backdrop"
         );
+        for y in 0..16 {
+            assert_eq!(
+                &filtered[(y * 48 * 4)..(y * 48 * 4 + 16 * 4)],
+                &baseline[(y * 48 * 4)..(y * 48 * 4 + 16 * 4)],
+                "shape {shape}, left panel row {y}"
+            );
+        }
     }
 }
 
