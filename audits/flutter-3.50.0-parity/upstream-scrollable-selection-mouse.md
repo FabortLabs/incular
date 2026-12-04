@@ -144,3 +144,29 @@ opposite end. An interior parked row still contributes to copied text
 when selected and is evicted when the range no longer includes it.
 All 47 focused scroll selection and keep-alive tests passed. Elapsed
 time is logged only as a diagnostic, not a machine-dependent gate.
+
+## Canceling an active mouse selection
+
+The neutral pinned probe starts a real read-only selection at offset
+2 in a lazy list, then scrolls by holding the mouse beyond the bottom
+edge. Cancel is different from release: Flutter stops the scroll and
+reports absent selection exactly once. Later frame ticks neither scroll
+nor report selection; a fresh click at offset 2 on row 4 emits a new
+collapsed selection. Incular previously stopped scrolling but retained
+the canceled range (2–88 in the native run).
+
+The active mouse selection now clears on pointer cancellation before
+raw handlers can consume the event. This does not clear a touch long
+press: the pinned Android control keeps the word and sends no content
+update after cancel, as does the native control. The original Flutter
+touch-spy registration (:891 in `selectable_region_test.dart`) passed
+again, but remains partial for the custom selectable event payload.
+The two authored probes do not add original registration credit.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe selection_edge_scroll_cancel_test.dart
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_scrollable_selection_mouse \
+  --test flutter350_selectable_region_handles --test text_long_press \
+  --test flutter350_editor_pointer_selection -- --test-threads=1
+```

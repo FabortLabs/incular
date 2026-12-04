@@ -1758,6 +1758,23 @@ impl Runtime {
         }
     }
 
+    pub(super) fn cancel_captured_mouse_selection(&mut self) {
+        // The mouse TapAndPan recognizer clears on cancellation. A touch
+        // long-press or a handle drag has a different cancellation contract.
+        let Some(run) = self.selectable_taps.filter(|run| {
+            run.kind == PointerDeviceKind::Mouse && run.last_up.is_none()
+        }) else {
+            return;
+        };
+        if self.selectable_region_handle_drag.is_none()
+            && self.captured_selectable_text.is_some_and(|label| {
+                self.tree.selectable_text_region(label) == Some(run.area)
+            })
+        {
+            self.clear_selectable_region_selection(run.area);
+        }
+    }
+
     pub(super) fn finalize_selectable_gesture(&mut self) {
         if let Some(status) = self.selection_gesture_status.take() {
             status.finalize();

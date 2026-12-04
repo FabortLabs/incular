@@ -124,12 +124,13 @@ impl ListSelection {
                 pointer: 1,
                 device: 1,
                 kind: PointerDeviceKind::Mouse,
-                buttons: if phase == PointerPhase::Up {
+                buttons: if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
                     0
                 } else {
                     PRIMARY_POINTER_BUTTON
                 },
-                button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+                button: matches!(phase, PointerPhase::Down | PointerPhase::Up)
+                    .then_some(PRIMARY_POINTER_BUTTON),
                 phase,
                 position,
                 sample: Default::default(),
@@ -551,6 +552,54 @@ fn releasing_a_selection_drag_stops_mid_extent_edge_scrolling() {
     assert_eq!(scene.scroll.offset(), stopped);
 }
 
+#[test]
+fn canceling_a_mouse_selection_drag_stops_edge_scrolling_and_clears_the_range() {
+    use std::{cell::RefCell, rc::Rc};
+
+    let scroll = ScrollController::new();
+    let selection = SelectionAreaController::new();
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    selection.set_selection_changed_listener({
+        let changes = changes.clone();
+        move |content| changes.borrow_mut().push(content.map(|value| value.plain_text))
+    });
+    let region = SelectableRegion::new(list(Axis::Vertical, 100, 48., scroll.clone(), false))
+        .controller(selection.clone());
+    let mut scene = ListSelection::mount_region(region, scroll, selection);
+    scene.press(1);
+    let outside = Offset::new(400., 620.);
+    scene.pointer_at(PointerPhase::Move, outside);
+    scene.frame();
+    scene.advance(100);
+    let before = scene.scroll.offset();
+    let selected = scene.selection.selected_text();
+    assert!(before > 0. && before < scene.scroll.max_offset());
+    assert!(selected.starts_with("em 0"), "{selected:?}");
+    changes.borrow_mut().clear();
+
+    scene.pointer_at(PointerPhase::Cancel, outside);
+    scene.advance(33);
+    scene.advance(33);
+    let stopped = scene.scroll.offset();
+    assert!((0. ..=20.).contains(&(stopped - before)));
+    assert_eq!(scene.selection.selection().range, None);
+    assert_eq!(&*changes.borrow(), &[None]);
+    changes.borrow_mut().clear();
+    scene.advance(100);
+    scene.advance(300);
+    assert_eq!(scene.scroll.offset(), stopped);
+    assert!(changes.borrow().is_empty());
+
+    let next = scene.caret(4, 2, 0.);
+    scene.pointer_at(PointerPhase::Down, next);
+    scene.pointer_at(PointerPhase::Up, next);
+    scene.frame();
+    assert!(scene.selection.selected_text().is_empty());
+    scene.expect(4, Some((2, 2)));
+    assert_eq!(&*changes.borrow(), &[Some(String::new())]);
+    assert_eq!(scene.scroll.offset(), stopped);
+}
+
 fn check_keyboard_selection(axis: Axis, reverse: bool, platform: TargetPlatform) {
     let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
         return;
@@ -820,18 +869,50 @@ fn touch_pointer(scene: &mut ListSelection, phase: PointerPhase, position: Offse
             pointer: 1,
             device: 1,
             kind: PointerDeviceKind::Touch,
-            buttons: if phase == PointerPhase::Up {
+            buttons: if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
                 0
             } else {
                 PRIMARY_POINTER_BUTTON
             },
-            button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+            button: matches!(phase, PointerPhase::Down | PointerPhase::Up)
+                .then_some(PRIMARY_POINTER_BUTTON),
             phase,
             position,
             sample: Default::default(),
         },
         scene.now,
     );
+}
+
+#[test]
+fn canceling_a_touch_long_press_keeps_the_selected_word() {
+    use std::{cell::RefCell, rc::Rc};
+
+    let text = Widget::from(Text::new("Item zero").style(TextStyle::new().font_size(20.)))
+        .with_key(0_u64);
+    let mut scene = ListSelection::mount_scene(
+        Align::new(Alignment::TOP_LEFT, text),
+        ScrollController::new(),
+    );
+    scene.runtime.set_text_target_platform(TargetPlatform::Android);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    scene.selection.set_selection_changed_listener({
+        let changes = changes.clone();
+        move |content| changes.borrow_mut().push(content.map(|value| value.plain_text))
+    });
+    let at = scene.caret(0, 2, 10.);
+    touch_pointer(&mut scene, PointerPhase::Down, at);
+    scene.advance(500);
+    assert_eq!(scene.selection.selected_text(), "Item");
+    let range = scene.selection.selection().range;
+    assert!(range.is_some());
+    changes.borrow_mut().clear();
+
+    touch_pointer(&mut scene, PointerPhase::Cancel, at);
+    scene.advance(400);
+    assert_eq!(scene.selection.selection().range, range);
+    assert_eq!(scene.selection.selected_text(), "Item");
+    assert!(changes.borrow().is_empty());
 }
 
 #[test]

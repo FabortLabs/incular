@@ -3988,6 +3988,9 @@ impl Runtime {
 
         if legacy_pointer && matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
             self.stop_selection_edge_scroll();
+            if phase == PointerPhase::Cancel {
+                self.cancel_captured_mouse_selection();
+            }
             if self.text_long_press.is_some_and(|press| press.word_probe.is_some() && !press.started) {
                 // The scroll arena may consume this release before ordinary
                 // text routing. A closed contact cannot later long-press.
