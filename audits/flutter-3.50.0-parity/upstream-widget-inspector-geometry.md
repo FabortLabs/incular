@@ -688,3 +688,11 @@ selected widget or refetching its active tree. Closing the active
 window clears its rows and details and requests the surviving window's
 tree once. This is native transport coverage and adds no upstream
 registration credit.
+
+The client test also injects a dropped-telemetry report in place of
+the close notification. It refreshes window membership as well as
+the tree. A stale response for the closed window can arrive first;
+it does not surface an obsolete error or duplicate the pending
+membership request. The eventual target information selects the
+surviving window and loads its tree. A direct membership refresh also
+purges retired target-side tree caches if their notification was lost.

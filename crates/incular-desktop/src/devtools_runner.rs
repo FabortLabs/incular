@@ -345,7 +345,7 @@ impl DevToolsState {
                 }
                 RequestMethod::GetTargetInfo => {
                     let membership = application.devtools_window_membership_revision();
-                    self.reported_window_membership = Some(membership);
+                    self.remember_window_membership(application, membership);
                     Ok(ResponsePayload::TargetInfo(Box::new(
                         incular_devtools::target_info(env!("CARGO_PKG_VERSION"), application.devtools_windows()),
                     )))
@@ -1102,20 +1102,7 @@ impl DevToolsState {
         if let Some(reported) = self.reported_window_membership {
             let current = application.devtools_window_membership_revision();
             if reported != current && self.push_frame(TargetEvent::WindowsChanged) {
-                self.reported_window_membership = Some(current);
-                // A retired window may never redraw again. Discard its
-                // retained tree cache on this idle-safe membership path.
-                let live: std::collections::HashSet<_> = application
-                    .active_window_ids()
-                    .into_iter()
-                    .map(|id| DevWindowId::new(u64::from(id.index()) + 1, u64::from(id.generation())))
-                    .collect();
-                self.window_map.retain(|id, _| live.contains(id));
-                self.tree_subscriptions.retain(|id| live.contains(id));
-                self.tree_cache.retain(|id, _| live.contains(id));
-                if self.inspected_layout.as_ref().is_some_and(|watch| !live.contains(&watch.window)) {
-                    self.inspected_layout = None;
-                }
+                self.remember_window_membership(application, current);
             }
         }
         let pending = self.deferred_tree_sample?;
@@ -1124,6 +1111,30 @@ impl DevToolsState {
         }
         self.sample_trees(application, now);
         None
+    }
+
+    fn remember_window_membership(
+        &mut self,
+        application: &incular_runtime::Application,
+        revision: u64,
+    ) {
+        if self.reported_window_membership == Some(revision) {
+            return;
+        }
+        self.reported_window_membership = Some(revision);
+        // A retired window may never redraw again. Discard its
+        // retained tree cache on this idle-safe membership path.
+        let live: std::collections::HashSet<_> = application
+            .active_window_ids()
+            .into_iter()
+            .map(|id| DevWindowId::new(u64::from(id.index()) + 1, u64::from(id.generation())))
+            .collect();
+        self.window_map.retain(|id, _| live.contains(id));
+        self.tree_subscriptions.retain(|id| live.contains(id));
+        self.tree_cache.retain(|id, _| live.contains(id));
+        if self.inspected_layout.as_ref().is_some_and(|watch| !live.contains(&watch.window)) {
+            self.inspected_layout = None;
+        }
     }
 
     fn sample_trees(&mut self, application: &incular_runtime::Application, now: Instant) {

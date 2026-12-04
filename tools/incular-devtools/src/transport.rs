@@ -1248,6 +1248,10 @@ async fn apply_message<S>(
             } else {
                 None
             };
+            // A dropped frame and a dropped window-close notification are
+            // indistinguishable here. Refresh membership as well as the tree.
+            let _ = send_internal_request(model, sink, next, pending, RequestMethod::GetTargetInfo)
+                .await;
             if let Some(window) = refresh
                 && send_internal_request(
                     model,
@@ -1274,6 +1278,29 @@ async fn apply_message<S>(
             request_id,
             payload: Err(code),
         } => {
+            if code == ErrorCode::StaleId
+                && let Some(RequestMethod::GetWidgetTree { window }) = request.as_ref()
+            {
+                let active = model.lock().is_ok_and(|mut state| {
+                    if state.active_window != Some(*window) {
+                        return false;
+                    }
+                    state.tree_resync_pending = false;
+                    true
+                });
+                if active
+                    && !pending
+                        .values()
+                        .any(|request| matches!(request.body, RequestMethod::GetTargetInfo))
+                {
+                    let _ = send_internal_request(
+                        model, sink, next, pending, RequestMethod::GetTargetInfo,
+                    )
+                    .await;
+                }
+                notify(model, updates, Change::Content);
+                return;
+            }
             if code == ErrorCode::StaleId
                 && let Some(RequestMethod::GetNodeDetails { id }) = request.as_ref()
             {
@@ -1650,6 +1677,15 @@ mod tests {
 
     #[test]
     fn opening_another_window_keeps_the_selection_and_closing_it_switches_cleanly() {
+        check_window_membership_refresh(false);
+    }
+
+    #[test]
+    fn dropped_window_close_recovers_with_live_membership() {
+        check_window_membership_refresh(true);
+    }
+
+    fn check_window_membership_refresh(dropped: bool) {
         use incular::prelude::{SizedBox, Widget};
         use incular_devtools_protocol::TargetInfo;
 
@@ -1718,11 +1754,29 @@ mod tests {
             let mut pending = HashMap::new();
             for (info, change) in [(opened, false), (closed, true)] {
                 let request_id = next;
+                let lost = change && dropped;
+                let event = if lost {
+                    TargetEvent::DroppedTelemetry { count: 1 }
+                } else {
+                    TargetEvent::WindowsChanged
+                };
                 apply_message(
-                    &model, &updates, Message::Event(TargetEvent::WindowsChanged),
+                    &model, &updates, Message::Event(event),
                     0, &mut sink, &mut next, &mut pending,
                 ).await;
                 assert!(matches!(pending[&request_id].body, RequestMethod::GetTargetInfo));
+                if lost {
+                    let stale_request = next - 1;
+                    assert_ne!(stale_request, request_id);
+                    assert!(matches!(pending[&stale_request].body, RequestMethod::GetWidgetTree { window } if window == first));
+                    apply_message(
+                        &model, &updates,
+                        Message::Response { request_id: stale_request, payload: Err(ErrorCode::StaleId) },
+                        0, &mut sink, &mut next, &mut pending,
+                    ).await;
+                    assert!(model.lock().unwrap().error.is_none());
+                    assert_eq!(pending.len(), 1, "stale tree must not duplicate in-flight membership refresh");
+                }
                 apply_message(
                     &model, &updates,
                     Message::Response { request_id, payload: Ok(ResponsePayload::TargetInfo(info)) },
