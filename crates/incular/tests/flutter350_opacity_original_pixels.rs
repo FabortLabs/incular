@@ -8,8 +8,8 @@ use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_rendering::LayerTree;
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
-    ColoredBox, Column, Directionality, Opacity, Padding, RepaintBoundary, SingleChildScrollView,
-    SizedBox, Widget, internal::WidgetTree,
+    ColoredBox, Column, Directionality, Opacity, Padding, Positioned, RepaintBoundary,
+    SingleChildScrollView, SizedBox, Stack, StackFit, Widget, internal::WidgetTree,
 };
 
 fn renderer() -> Option<WgpuRenderer> {
@@ -108,4 +108,92 @@ fn empty_mounted_fractional_opacity_captures_a_transparent_one_pixel_region() {
         .unwrap();
     assert_eq!((image.width, image.height), (1, 1));
     assert_eq!(image.rgba8, [0; 4]);
+}
+
+// Supplemental pinned control; this is not an original registration.
+#[test]
+#[ignore = "wgpu fixed-function blending rounds isolated opacity differently from Flutter's 8-bit restore"]
+fn overlapping_opacity_group_matches_flutter_premultiplied_bytes() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let colored = |argb| ColoredBox::empty(Color::from_argb32(argb));
+    let background = [0xff1f81ff, 0x80ff41c0, 0x00000000];
+    let foreground = [0xffe5aa00, 0x80e5aa00, 0x11ff801f];
+    let alphas = [0.1, 0.25, 0.5, 0.75, 0.9];
+    let mut cells = Vec::new();
+    for (i, dst) in background.into_iter().enumerate() {
+        for (j, src) in foreground.into_iter().enumerate() {
+            for (col, alpha) in alphas.into_iter().enumerate() {
+                let row = i * foreground.len() + j;
+                let group = Stack::new([
+                    Widget::from(
+                        Positioned::new(colored(0xff00ff00))
+                            .left(2.)
+                            .top(2.)
+                            .width(6.)
+                            .height(8.),
+                    ),
+                    Positioned::new(colored(src))
+                        .left(7.)
+                        .top(3.)
+                        .width(6.)
+                        .height(8.)
+                        .into(),
+                ])
+                .fit(StackFit::Expand);
+                let cell = Stack::new([
+                    Widget::from(colored(dst)),
+                    Opacity::new(alpha, group).into(),
+                ])
+                .fit(StackFit::Expand);
+                cells.push(Widget::from(
+                    Positioned::new(cell)
+                        .left((col * 16) as f32)
+                        .top((row * 16) as f32)
+                        .width(16.)
+                        .height(16.),
+                ));
+            }
+        }
+    }
+    let extent = Size::new(80., 144.);
+    let mut tree = WidgetTree::new();
+    let root = Stack::new(cells).fit(StackFit::Expand);
+    let boundary = tree
+        .mount(RepaintBoundary::new(Directionality::new(TextDirection::Ltr, root)).into())
+        .unwrap();
+    tree.layout(Constraints::tight(extent)).unwrap();
+    let _ = tree.paint();
+    let scene = tree
+        .record_repaint_boundary_for_image(boundary, 1.)
+        .unwrap();
+    let image = renderer.capture_layer_image(&scene).unwrap();
+    assert_eq!((image.width, image.height), (80, 144));
+    assert_eq!(renderer.counters().offscreen_group_rerenders, 45);
+
+    let expected = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/backdrop-source-layer/opacity_restore_rounding.rgba"
+    );
+    let mut differences = Vec::new();
+    for (case, expected) in expected.chunks_exact(4).enumerate() {
+        let (x, y) = ((case % 5) * 16 + 9, (case / 5) * 16 + 6);
+        let pos = (y * image.width as usize + x) * 4;
+        let actual = &image.rgba8[pos..pos + 4];
+        let a = u16::from(actual[3]);
+        let associated = |c| ((u16::from(c) * a + 127) / 255) as u8;
+        let premul = [
+            associated(actual[0]),
+            associated(actual[1]),
+            associated(actual[2]),
+            actual[3],
+        ];
+        if premul != expected {
+            differences.push((case, premul, expected));
+        }
+    }
+    assert!(
+        differences.is_empty(),
+        "isolated opacity mismatches: {differences:?}"
+    );
 }
