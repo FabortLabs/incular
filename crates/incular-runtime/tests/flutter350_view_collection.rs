@@ -10,7 +10,9 @@ use incular_core::{Color, FlutterError, Size, time::Instant};
 use incular_platform::{WindowId, WindowOperation};
 use incular_rendering::{DisplayList, PaintCommand};
 use incular_runtime::{Application, NativeWindowCommand, Signal};
-use incular_widgets::{View, ViewCollection, ViewController, ViewId, ViewMetrics, Widget};
+use incular_widgets::{
+    Focus, FocusNode, View, ViewAnchor, ViewCollection, ViewController, ViewId, ViewMetrics, Widget,
+};
 
 const ROOT: Size = Size {
     width: 800.,
@@ -238,4 +240,99 @@ fn duplicate_view_ids_are_rejected_before_requesting_an_auxiliary_window() {
         .into(),
         "ViewCollection contains view 21 more than once",
     );
+}
+
+#[test]
+fn anchored_collection_removes_its_side_windows_without_replacing_the_focused_body() {
+    let show = Signal::new(true);
+    let retained_focus = FocusNode::new();
+    let body_mounts = Rc::new(Mounts::default());
+    let body = Widget::from(
+        Focus::new(Widget::with_mounted_value(
+            {
+                let body_mounts = body_mounts.clone();
+                move || {
+                    body_mounts.mounted.set(body_mounts.mounted.get() + 1);
+                    Mount(body_mounts.clone())
+                }
+            },
+            |_, context| {
+                assert_eq!(View::of(context).id, ViewId::PRIMARY);
+                Widget::box_(ROOT, PARENT_COLOR)
+            },
+        ))
+        .node(retained_focus.clone()),
+    );
+    let main = ViewController::new(
+        ViewId::PRIMARY,
+        ViewMetrics::new(800, 600, 1.),
+        RuntimeEnvironment::default(),
+    );
+    let left = colored_view(ViewId::new(31), LEFT, LEFT_COLOR, Rc::default());
+    let right = colored_view(ViewId::new(32), RIGHT, RIGHT_COLOR, Rc::default());
+    let mut app = Application::new({
+        let show = show.clone();
+        move |_| {
+            let side = if show.get() {
+                ViewCollection::new([left.clone(), right.clone()])
+            } else {
+                ViewCollection::default()
+            };
+            View::with_controller(
+                main.clone(),
+                ViewAnchor::with_view_collection(side, body.clone()),
+            )
+            .into()
+        }
+    })
+    .unwrap();
+    let primary = app.primary_window();
+    let _ = app.take_native_window_commands();
+    assert_eq!(colors(&frame(&mut app, primary, ROOT)), [PARENT_COLOR]);
+    let creates: Vec<_> = app
+        .take_native_window_commands()
+        .into_iter()
+        .filter_map(|command| match command {
+            NativeWindowCommand::Create { window_id, options } => {
+                Some((window_id, options.initial_logical_size))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(creates.len(), 2);
+    for (id, size) in &creates {
+        let expected = if *size == LEFT {
+            LEFT_COLOR
+        } else {
+            assert_eq!(*size, RIGHT);
+            RIGHT_COLOR
+        };
+        assert_eq!(colors(&frame(&mut app, *id, *size)), [expected]);
+    }
+
+    retained_focus.request_focus();
+    assert_eq!(colors(&frame(&mut app, primary, ROOT)), [PARENT_COLOR]);
+    assert!(retained_focus.has_primary_focus());
+    let _ = app.take_native_window_commands();
+
+    show.set(false);
+    assert_eq!(colors(&frame(&mut app, primary, ROOT)), [PARENT_COLOR]);
+    assert!(retained_focus.has_primary_focus());
+    let commands = app.take_native_window_commands();
+    let closed: Vec<_> = commands
+        .iter()
+        .filter_map(|command| match command {
+            NativeWindowCommand::Operate(command)
+                if command.operation == WindowOperation::Close =>
+            {
+                Some(command.window_id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(closed.len(), creates.len());
+    assert!(creates.iter().all(|(id, _)| closed.contains(id)));
+    assert_eq!(app.active_window_ids(), [primary]);
+    assert_eq!(body_mounts.mounted.get(), 1);
+    assert_eq!(body_mounts.retired.get(), 0);
 }

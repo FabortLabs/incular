@@ -662,13 +662,27 @@ impl ViewCollection {
         &self.views
     }
 
+    fn duplicate_id(&self) -> Option<ViewId> {
+        let mut ids = std::collections::HashSet::new();
+        self.views.iter().map(View::id).find(|id| !ids.insert(*id))
+    }
+
+    fn member(view: View, inline: bool) -> Widget {
+        let key = GlobalObjectKey::for_class::<CollectionMemberKey>(view.controller.state.clone());
+        let child = if inline {
+            view.into_widget()
+        } else {
+            ViewAnchor::with_view(view, crate::SizedBox::shrink()).into_widget()
+        };
+        child.with_key(key)
+    }
+
     /// Mounts the collection. An explicit [`View`] ancestor or a repeated
     /// ID reports a framework build error before a new member is attached.
-    /// Use [`ViewAnchor`] to open a side view from inside an explicit View.
+    /// Use [`ViewAnchor::with_view_collection`] for side views.
     #[must_use]
     pub fn into_widget(self) -> Widget {
-        let mut ids = std::collections::HashSet::new();
-        let duplicate = self.views.iter().map(View::id).find(|id| !ids.insert(*id));
+        let duplicate = self.duplicate_id();
         crate::Builder::new(move |context| {
             assert!(
                 context.find::<ViewController>().is_none(),
@@ -678,14 +692,8 @@ impl ViewCollection {
                 panic!("ViewCollection contains view {} more than once", id.get());
             }
             let children = self.views.iter().cloned().map(|view| {
-                let key =
-                    GlobalObjectKey::for_class::<CollectionMemberKey>(view.controller.state.clone());
-                let child = if view.id() == ViewId::PRIMARY {
-                    view.into_widget()
-                } else {
-                    ViewAnchor::with_view(view, crate::SizedBox::shrink()).into_widget()
-                };
-                child.with_key(key)
+                let inline = view.id() == ViewId::PRIMARY;
+                Self::member(view, inline)
             });
             crate::Stack::new(children)
                 .fit(incular_config::StackFit::Expand)
@@ -1210,6 +1218,33 @@ impl ViewAnchor {
             positioner: None,
             title: None,
         }
+    }
+
+    /// Keeps one ordinary child in the surrounding view while presenting all
+    /// members of a collection as independent auxiliary views.
+    ///
+    /// Each side view retains its own anchor and window lifetime. The
+    /// result is a widget rather than a single-window anchor controller.
+    #[must_use]
+    pub fn with_view_collection(collection: ViewCollection, child: impl Into<Widget>) -> Widget {
+        let child = child.into();
+        let duplicate = collection.duplicate_id();
+        let contains_primary = collection.views.iter().any(|view| view.id() == ViewId::PRIMARY);
+        crate::Builder::new(move |_| {
+            if let Some(id) = duplicate {
+                panic!("ViewCollection contains view {} more than once", id.get());
+            }
+            assert!(
+                !contains_primary,
+                "ViewCollection cannot attach the primary view as an auxiliary view",
+            );
+            let sides = collection.views.iter().cloned().map(|view| ViewCollection::member(view, false));
+            crate::Stack::new(std::iter::once(child.clone()).chain(sides))
+                .fit(incular_config::StackFit::Passthrough)
+                .clip_behavior(incular_config::Clip::None)
+                .into()
+        })
+        .into()
     }
 
     /// Reuses an existing retained anchor owner.

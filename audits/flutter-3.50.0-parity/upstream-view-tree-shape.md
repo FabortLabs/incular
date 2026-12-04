@@ -229,8 +229,8 @@ At this pass the native ViewAnchor took one typed View and
 independent native windows were not one non-rendering collection
 subtree. The initial root and nesting registrations are superseded
 by the mounted checks below. The ordinary render-child rejection is also compared below.
-Collection-valued anchor slots and reparenting across nested
-collections remain reference-only.
+The collection-valued anchor case is checked below. Reparenting
+across nested collections remains reference-only.
 
 ## Independent view branches and anchor removal
 
@@ -357,6 +357,23 @@ compiler rejects it as a non-View member. A valid View member compiles
 against the same crate artifact. This is a paired rejection difference,
 not a native runtime error or identical diagnostic.
 
-The first collection does not claim arbitrary non-rendering child
-widgets, nested collection moves, or a collection in ViewAnchor's
-side slot.
+The first root collection does not claim arbitrary non-rendering
+child widgets or nested collection moves.
+
+## An anchored collection preserves the surrounding view
+
+The exact `tree_shape_test.dart:278` original passed. It puts a
+collection in ViewAnchor's side slot. Incular's typed
+`ViewAnchor::with_view_collection` mounts the surrounding child once
+and creates one independent auxiliary owner for each member.
+A mounted test verifies two side windows paint their own colors and
+the surrounding window paints neither side's content. Removing both
+side views closes only those windows. The same surrounding child is
+still mounted and has the same primary focus.
+
+This is a paired ownership difference: Flutter connects the
+collection through its non-rendering element slot, while Incular
+uses existing native auxiliary window commands and separate mounted
+trees. No physical native windows were required for this test.
+Eleven focused native view and anchor tests passed, including the
+ordinary single-anchor tests unchanged.
