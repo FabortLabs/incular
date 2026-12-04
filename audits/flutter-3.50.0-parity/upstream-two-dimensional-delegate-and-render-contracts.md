@@ -239,3 +239,11 @@ range changes rearm that same gesture type, while ending an accepted
 hold or drag. Explicit policy and gesture-type changes still retire
 incompatible routes. These mounted checks do not add upstream
 registration credit.
+
+Moving while both ranges are zero distinguishes pending motion from a
+recognized drag. A 4 px move stays below touch slop. After regrowth, the
+next 32 px horizontal and 8 px vertical move produces (36, 8), including
+the original 4 px, then (74, 20). A 40 px move instead resolves the
+gesture while both ranges are empty; after regrowth, the old touch
+neither scrolls, flings, nor taps. A new drag and a new tap still work
+in both cases. All 13 pinned probes and 11 focused native tests passed.

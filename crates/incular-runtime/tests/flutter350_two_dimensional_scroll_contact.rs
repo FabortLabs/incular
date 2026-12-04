@@ -656,14 +656,19 @@ fn grid_contacts_follow_arena_ownership_when_both_ranges_disappear() {
     use incular_core::DragStartBehavior;
     use incular_widgets::{ScrollController, ScrollPhysics};
 
-    for (start_x, start_y, active, tappable, stationary) in [
-        (0., 0., false, false, false),
-        (160., 120., false, false, false),
-        (160., 120., true, true, false),
-        (160., 120., false, true, false),
-        (160., 120., false, true, true),
+    for (start_x, start_y, active, tappable, stationary, closed_move) in [
+        (0., 0., false, false, false, 0.),
+        (160., 120., false, false, false, 0.),
+        (160., 120., true, true, false, 0.),
+        (160., 120., false, true, false, 0.),
+        (160., 120., false, true, true, 0.),
+        (160., 120., false, true, false, 4.),
+        (160., 120., false, true, false, 40.),
     ] {
         for mode in [DiagonalDragBehavior::None, DiagonalDragBehavior::Free] {
+            if closed_move != 0. && mode != DiagonalDragBehavior::Free {
+                continue;
+            }
             let taps = Rc::new(std::cell::Cell::new(0));
             let x = ScrollController::new();
             let y = ScrollController::new();
@@ -756,6 +761,13 @@ fn grid_contacts_follow_arena_ownership_when_both_ranges_disappear() {
                     contact.runtime.tree().element_bounds(cell).unwrap().origin,
                     Offset::new(200., 200.),
                 );
+                if !large && closed_move != 0. {
+                    current = current - Offset::new(closed_move, 0.);
+                    contact.touch(PointerPhase::Move, current, 24);
+                    contact.frame(0);
+                    assert_eq!(offsets(), (0., 0.));
+                    assert_eq!(taps.get(), 0);
+                }
             }
             if stationary {
                 contact.touch(PointerPhase::Up, point, 200);
@@ -764,19 +776,21 @@ fn grid_contacts_follow_arena_ownership_when_both_ranges_disappear() {
                 assert_eq!(taps.get(), 1, "{mode:?}: stationary child tap");
                 continue;
             }
-            let resumes = !active && tappable && mode == DiagonalDragBehavior::Free;
+            // Four pixels is below the default touch slop; forty is above.
+            let resumes = !active && tappable && closed_move < 18.
+                && mode == DiagonalDragBehavior::Free;
             current = current - Offset::new(32., 8.);
             contact.touch(PointerPhase::Move, current, 20);
             contact.frame(1);
             assert_eq!(
                 offsets(),
-                if resumes { (32., 8.) } else { (0., 0.) },
-                "{mode:?}, active={active}, tappable={tappable}: first move"
+                if resumes { (32. + closed_move, 8.) } else { (0., 0.) },
+                "{mode:?}, active={active}, tappable={tappable}, closed_move={closed_move}: first move"
             );
             current = current - Offset::new(38., 12.);
             contact.touch(PointerPhase::Move, current, 10);
             contact.frame(0);
-            let settled = if resumes { (70., 20.) } else { (0., 0.) };
+            let settled = if resumes { (70. + closed_move, 20.) } else { (0., 0.) };
             assert_eq!(offsets(), settled, "{mode:?}: second move");
             contact.touch(PointerPhase::Up, current, if resumes { 320 } else { 4 });
             for _ in 0..15 {

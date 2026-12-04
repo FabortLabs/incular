@@ -96,17 +96,22 @@ void main() {
       },
     );
   }
-  for (final (mode, active, tappable, stationary) in [
+  for (final (mode, active, tappable, stationary, closedMove) in [
     for (final mode in modes) ...[
-      (mode, false, false, false),
-      (mode, true, true, false),
-      (mode, false, true, false),
-      (mode, false, true, true),
+      (mode, false, false, false, 0.0),
+      (mode, true, true, false, 0.0),
+      (mode, false, true, false, 0.0),
+      (mode, false, true, true, 0.0),
+      if (mode == DiagonalDragBehavior.free) ...[
+        (mode, false, true, false, 4.0),
+        (mode, false, true, false, 40.0),
+      ],
     ],
   ]) {
     testWidgets(
       'A ${active ? 'dragging' : 'pending'} ${mode.name} grid contact loses both extents from nonzero offsets'
-      '${tappable ? ' over a tappable cell' : ''}${stationary ? ' without movement' : ''}',
+      '${tappable ? ' over a tappable cell' : ''}${stationary ? ' without movement' : ''}'
+      '${closedMove != 0 ? ' with ${closedMove.toInt()} px movement at zero extent' : ''}',
       (tester) async {
         var taps = 0;
         final horizontal = ScrollController();
@@ -183,6 +188,15 @@ void main() {
           expect(verticalPosition.maxScrollExtent, large ? 600.0 : 0.0);
           expect(tester.element(cell), same(element));
           expect(tester.getTopLeft(cell), const Offset(200, 200));
+          if (!large && closedMove != 0) {
+            await hold.moveBy(
+              Offset(-closedMove, 0),
+              timeStamp: const Duration(milliseconds: 40),
+            );
+            await tester.pump();
+            expect(offsets(), (0.0, 0.0));
+            expect(taps, 0);
+          }
         }
         if (stationary) {
           await hold.up(timeStamp: const Duration(milliseconds: 200));
@@ -192,20 +206,28 @@ void main() {
           return;
         }
         final resumes =
-            !active && tappable && mode == DiagonalDragBehavior.free;
+            !active &&
+            tappable &&
+            closedMove < kTouchSlop &&
+            mode == DiagonalDragBehavior.free;
         await hold.moveBy(
           const Offset(-32, -8),
           timeStamp: const Duration(milliseconds: 70),
         );
         await tester.pump();
-        expect(offsets(), resumes ? (32.0, 8.0) : (0.0, 0.0));
+        expect(offsets(), resumes ? (32.0 + closedMove, 8.0) : (0.0, 0.0));
         await hold.moveBy(
           const Offset(-38, -12),
           timeStamp: const Duration(milliseconds: 80),
         );
         await tester.pump();
-        final settled = resumes ? (70.0, 20.0) : (0.0, 0.0);
+        final settled = resumes ? (70.0 + closedMove, 20.0) : (0.0, 0.0);
         expect(offsets(), settled);
+        if (resumes) {
+          // Flutter's velocity tracker measures elapsed tester clock time,
+          // not just the release event's timestamp, to detect a pause.
+          await tester.pump(const Duration(milliseconds: 320));
+        }
         await hold.up(timeStamp: Duration(milliseconds: resumes ? 400 : 84));
         await tester.pumpAndSettle();
         expect(offsets(), settled);
