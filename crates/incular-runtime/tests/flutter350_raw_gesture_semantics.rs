@@ -1047,26 +1047,60 @@ fn filtering_a_mounted_raw_detector_updates_actions_but_preserves_pending_touch(
         ));
         assert_eq!(taps.get(), 1);
 
+        // A normal descriptor rebuild can change a pointer setting along
+        // with the filter and should still reserve the same semantic ID.
         runtime
-            .schedule_update(root, build(raw.clone().semantics_actions([])))
+            .schedule_update(
+                root,
+                build(
+                    raw.clone()
+                        .behavior(HitTestBehavior::DeferToChild)
+                        .semantics_actions([]),
+                ),
+            )
             .unwrap();
         frame(&mut runtime);
-        assert!(!has(
-            &runtime,
-            find_label(&runtime),
-            SemanticActionKind::ScrollRight
-        ));
+        let passive = find_label(&runtime);
+        assert_ne!(passive, initial);
+        assert!(!has(&runtime, passive, SemanticActionKind::ScrollRight));
+        assert!(!runtime.dispatch_semantic_action(initial, SemanticAction::ScrollRight));
+        assert_eq!(deltas.borrow().as_slice(), [80.]);
 
         runtime
             .schedule_update(
                 root,
-                build(raw.semantics_actions([SemanticActionKind::Activate])),
+                build(
+                    raw.clone()
+                        .semantics_actions([SemanticActionKind::Activate]),
+                ),
             )
             .unwrap();
         frame(&mut runtime);
         let restored = find_label(&runtime);
+        assert_eq!(restored, initial);
         assert!(has(&runtime, restored, SemanticActionKind::Activate));
+        assert!(!runtime.dispatch_semantic_action(passive, SemanticAction::Activate));
         assert!(runtime.dispatch_semantic_action(restored, SemanticAction::Activate));
         assert_eq!(taps.get(), 2);
+
+        // A parked ID lives with this mount, not with the descriptor.
+        runtime
+            .schedule_update(root, build(raw.clone().semantics_actions([])))
+            .unwrap();
+        frame(&mut runtime);
+        runtime
+            .schedule_update(
+                root,
+                Directionality::new(TextDirection::Ltr, Center::new(SizedBox::square(1.))).into(),
+            )
+            .unwrap();
+        frame(&mut runtime);
+        runtime.schedule_update(root, build(raw)).unwrap();
+        frame(&mut runtime);
+        let remounted = find_label(&runtime);
+        assert_ne!(remounted, initial);
+        assert!(!runtime.dispatch_semantic_action(initial, SemanticAction::Activate));
+        assert!(runtime.dispatch_semantic_action(remounted, SemanticAction::Activate));
+        assert_eq!(taps.get(), 3);
     }
 }

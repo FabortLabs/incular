@@ -2104,17 +2104,35 @@ impl WidgetTree {
             // the same mounted children.
             self.sync_render_children(id);
         }
-        let only_semantic_filter_changed = matches!(
-            (old.kind(), widget.kind()),
+        match (old.kind(), widget.kind()) {
             (WidgetKind::RawInput { kind: before, .. }, WidgetKind::RawInput { kind: after, .. })
                 if old.semantic_properties().callbacks.gesture_policy
                     != widget.semantic_properties().callbacks.gesture_policy
-                    && before == after
-        );
-        // Updating an accessibility allow-list must not re-initialize a
-        // factory that may be handling an active pointer.
-        if !only_semantic_filter_changed {
-            self.sync_raw_input_state(id);
+                    && matches!(before.as_ref(), crate::raw_input::RawInputKind::RawGestureDetector { .. })
+                    && matches!(after.as_ref(), crate::raw_input::RawInputKind::RawGestureDetector { .. }) =>
+            {
+                // If the filter temporarily removes the detector's semantic
+                // node, reserve its ID. Re-exposing a gesture restores it
+                // even if the descriptor also supplied new handlers.
+                if widget.semantic_properties().callbacks.gesture_policy.is_some()
+                    && matches!(
+                        after.as_ref(),
+                        crate::raw_input::RawInputKind::RawGestureDetector {
+                            exclude_from_semantics: false,
+                            ..
+                        }
+                    )
+                    && let Some(&semantic) = self.semantic_ids.get(&id)
+                {
+                    self.semantic_parking_candidates.insert(semantic, id);
+                }
+                // Filter-only changes must not reinitialize a factory that
+                // may still be handling a pointer.
+                if before != after {
+                    self.sync_raw_input_state(id);
+                }
+            }
+            _ => self.sync_raw_input_state(id),
         }
         #[cfg(feature = "devtools")]
         self.devtools_trace_end(trace);
@@ -4363,11 +4381,11 @@ impl WidgetTree {
                     }
                     let indexed_element = self.render_elements.remove(&render);
                     debug_assert_eq!(indexed_element, Some(id));
-                    if let Some(semantic) = self.parked_inline_semantic_ids.remove(&id) {
+                    if let Some(semantic) = self.parked_mounted_semantic_ids.remove(&id) {
                         let _ = self.semantics.remove(semantic);
                     }
                     if let Some(semantic) = self.semantic_ids.remove(&id) {
-                        self.inline_semantic_parking_candidates.remove(&semantic);
+                        self.semantic_parking_candidates.remove(&semantic);
                         self.semantic_reveal_bounds.remove(&id);
                         let _ = self.semantics.remove(semantic);
                         self.semantic_point_order.remove(&Some(semantic));

@@ -479,8 +479,8 @@ impl WidgetTree {
             // Removing nodes one by one keeps the revision monotonic, so a
             // re-enabled projection never mistakes a rebuilt graph for an
             // unchanged one.
-            self.inline_semantic_parking_candidates.clear();
-            for (_, node) in self.parked_inline_semantic_ids.drain() {
+            self.semantic_parking_candidates.clear();
+            for (_, node) in self.parked_mounted_semantic_ids.drain() {
                 let _ = self.semantics.remove(node);
             }
             for (_, node) in self.semantic_ids.drain() {
@@ -1171,7 +1171,7 @@ impl WidgetTree {
                 actions: build.actions.clone(),
                 children: Vec::new(),
             };
-            let id = if let Some(id) = self.parked_inline_semantic_ids.remove(&build.element) {
+            let id = if let Some(id) = self.parked_mounted_semantic_ids.remove(&build.element) {
                 assert!(self.semantics.restore_parked(id, node));
                 id
             } else {
@@ -1369,17 +1369,17 @@ impl WidgetTree {
         }
         self.remember_semantic_point_order(None, top_level);
         // A detached node takes its semantic subtree with it, except for any
-        // node this pass attached somewhere else. Unplaced inline widgets
-        // keep only the identities of their own live semantic elements.
+        // node this pass attached somewhere else. A still-mounted candidate
+        // can reserve its identity without retaining any exported actions.
         let mut removed_any = false;
         while let Some(id) = detached.pop() {
             if is_attached(attached, id) {
                 continue;
             }
-            let node = if let Some(&element) = self.inline_semantic_parking_candidates.get(&id) {
+            let node = if let Some(&element) = self.semantic_parking_candidates.get(&id) {
                 let parked = self.semantics.park(id);
                 if parked.is_some() {
-                    self.parked_inline_semantic_ids.insert(element, id);
+                    self.parked_mounted_semantic_ids.insert(element, id);
                 }
                 parked
             } else {
@@ -1392,7 +1392,7 @@ impl WidgetTree {
                 detached.extend(node.children);
             }
         }
-        self.inline_semantic_parking_candidates.clear();
+        self.semantic_parking_candidates.clear();
         if removed_any {
             let semantics = &self.semantics;
             self.semantic_ids

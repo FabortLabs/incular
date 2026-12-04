@@ -270,7 +270,7 @@ impl WidgetTree {
                 .collect();
             while let Some(element) = omitted.pop() {
                 if let Some(&id) = self.semantic_ids.get(&element) {
-                    self.inline_semantic_parking_candidates.insert(id, element);
+                    self.semantic_parking_candidates.insert(id, element);
                 }
                 if let Some(entry) = self.elements.get(element.0) {
                     omitted.extend_from_slice(&entry.children);

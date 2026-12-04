@@ -76,10 +76,14 @@ void main() {
       'Retained control',
     );
     expect(has(SemanticsAction.scrollRight), isFalse);
+    expect(tester.getSemantics(finder).id, isNot(initial.id));
+    owner.performAction(initial.id, SemanticsAction.scrollRight);
+    expect(dragDeltas, [80]);
 
     key.currentState!.replaceSemanticsActions({SemanticsAction.tap});
     await tester.pump();
     expect(has(SemanticsAction.tap), isTrue);
+    expect(tester.getSemantics(finder).id, initial.id);
     owner.performAction(tester.getSemantics(finder).id, SemanticsAction.tap);
     expect(taps, 2);
     handle.dispose();

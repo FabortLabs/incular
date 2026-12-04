@@ -140,8 +140,8 @@ impl WidgetTree {
             #[cfg(debug_assertions)]
             semantic_role_issues: Vec::new(),
             semantic_ids: FastHashMap::default(),
-            parked_inline_semantic_ids: FastHashMap::default(),
-            inline_semantic_parking_candidates: FastHashMap::default(),
+            parked_mounted_semantic_ids: FastHashMap::default(),
+            semantic_parking_candidates: FastHashMap::default(),
             semantic_reveal_bounds: FastHashMap::default(),
             semantic_point_order: FastHashMap::default(),
             semantic_bounds_insets: FastHashMap::default(),

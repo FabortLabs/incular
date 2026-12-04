@@ -54,3 +54,18 @@ factories. This is a descriptor-based action filter, not Flutter's
 imperative layout-only recognizer replacement API. The pinned probe and
 23 focused native cases passed; there is no new original registration
 credit.
+
+### Restoring a temporarily unpublished action node
+
+In the pinned authored probe, filtering every gesture action publishes
+the passive text label under a different node ID. The old action ID
+cannot invoke a scroll callback while hidden. When tap becomes available
+again, the labeled action node returns with its original ID.
+
+Incular used to recreate the action node with a new generation. It now
+reserves that identity only while the same detector remains mounted.
+The passive label cannot use the reserved ID, and unmounting discards
+the reservation. The native test also covers an ordinary descriptor
+update and rejects stale actions after a real remount. This verifies
+framework node identity and dispatch, not physical screen-reader focus
+or additional original registrations.
