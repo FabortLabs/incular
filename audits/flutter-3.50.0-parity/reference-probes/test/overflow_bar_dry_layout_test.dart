@@ -66,4 +66,53 @@ void main() {
       );
     },
   );
+  testWidgets('dry OverflowBar baseline follows Flutter measurement order', (
+    tester,
+  ) async {
+    const wide = BoxConstraints(maxWidth: 100, maxHeight: 100);
+    const narrow = BoxConstraints(maxWidth: 50, maxHeight: 100);
+    const shortKey = ValueKey('short glyph');
+    for (final (direction, wideBaseline, narrowBaseline) in [
+      (VerticalDirection.down, 24.0, 24.0),
+      (VerticalDirection.up, 20.0, 12.0),
+    ]) {
+      await tester.pumpWidget(
+        Center(
+          child: ConstrainedBox(
+            constraints: wide,
+            child: OverflowBar(
+              spacing: 8,
+              overflowSpacing: 3,
+              overflowDirection: direction,
+              textDirection: TextDirection.ltr,
+              children: const [
+                Text(
+                  'a',
+                  textDirection: TextDirection.ltr,
+                  style: TextStyle(fontFamily: 'FlutterTest', fontSize: 32),
+                ),
+                Text(
+                  'a',
+                  key: shortKey,
+                  textDirection: TextDirection.ltr,
+                  style: TextStyle(fontFamily: 'FlutterTest', fontSize: 16),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final finder = find.byType(OverflowBar);
+      final bar = tester.renderObject<RenderBox>(finder);
+      final before = tester.getTopLeft(find.byKey(shortKey));
+      expect(before.dy - tester.getTopLeft(finder).dy, 8);
+      expect(bar.getDryBaseline(wide, TextBaseline.alphabetic), wideBaseline);
+      expect(
+        bar.getDryBaseline(narrow, TextBaseline.alphabetic),
+        narrowBaseline,
+      );
+      expect(bar.size, const Size(56, 32));
+      expect(tester.getTopLeft(find.byKey(shortKey)), before);
+    }
+  });
 }

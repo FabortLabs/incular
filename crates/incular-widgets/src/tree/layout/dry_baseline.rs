@@ -190,6 +190,51 @@ impl WidgetTree {
                     .reduce(f32::min);
                 Some((size, baseline))
             }
+            RenderKind::OverflowBar {
+                spacing, overflow_spacing, overflow_direction, ..
+            } if measure_baseline => {
+                let child_bounds = constraints.loosen();
+                let mut width = 0.0_f64;
+                let mut column_y = 0.0_f64;
+                let mut tallest = 0.0_f64;
+                let mut row_baseline: Option<f64> = None;
+                let mut column_baseline: Option<f64> = None;
+
+                for index in 0..node.children.len() {
+                    let index = if *overflow_direction == VerticalDirection::Up {
+                        node.children.len() - index - 1
+                    } else {
+                        index
+                    };
+                    let (size, local) = with_recursive_tree_stack(|| {
+                        self.dry_size_and_selected_baseline(
+                            node.children[index], child_bounds, requested_baseline,
+                        )
+                    })?;
+                    let height = f64::from(size.height);
+                    let increase = height - tallest;
+                    if increase > 0.0 {
+                        row_baseline = row_baseline.map(|baseline| baseline + increase * 0.5);
+                        tallest = height;
+                    }
+                    if let Some(local) = local.map(f64::from) {
+                        column_baseline.get_or_insert(local + column_y);
+                        // Flutter's dry baseline uses the running tallest
+                        // child, unlike the final centered paint placement.
+                        let candidate = local + (tallest - height);
+                        row_baseline = Some(row_baseline.map_or(candidate, |baseline| baseline.min(candidate)));
+                    }
+                    column_y += height + f64::from(*overflow_spacing);
+                    width += f64::from(size.width);
+                }
+                width += f64::from(*spacing) * node.children.len().saturating_sub(1) as f64;
+                let baseline = if width > f64::from(constraints.max_width()) {
+                    column_baseline
+                } else {
+                    row_baseline
+                };
+                Some((self.dry_layout_size(id, constraints)?, baseline.map(|value| value as f32)))
+            }
             RenderKind::Stack { stack } if measure_baseline => {
                 let size = self.dry_layout_size(id, constraints)?;
                 let baseline =

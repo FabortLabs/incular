@@ -364,3 +364,53 @@ fn dry_overflow_bar_switches_at_the_exact_fitting_width_without_moving_children(
         Some(Size::new(5., 8.))
     );
 }
+
+#[test]
+fn dry_overflow_bar_baseline_follows_flutter_measurement_order() {
+    use incular_text::{TextEngine, TextStyle};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let data = std::fs::read(font).unwrap();
+    let family = "Pinned Flutter OverflowBar";
+    for (direction, wide_baseline, narrow_baseline) in [
+        (VerticalDirection::Down, 24., 24.),
+        (VerticalDirection::Up, 20., 12.),
+    ] {
+        let mut engine = TextEngine::with_system_fonts(false);
+        assert!(engine.register_font_bytes_as(family, data.clone()));
+        let glyph = |size| {
+            Text::new("a")
+                .text_direction(LTR)
+                .style(TextStyle::new().font_family(family).font_size(size))
+        };
+        let mut tree = WidgetTree::with_text_engine(engine);
+        let root = tree
+            .mount(
+                OverflowBar::new([glyph(32.), glyph(16.)])
+                    .spacing(8.)
+                    .overflow_spacing(3.)
+                    .overflow_direction(direction)
+                    .text_direction(LTR)
+                    .into(),
+            )
+            .unwrap();
+        let id = tree.render_id(root).unwrap();
+        let wide = Constraints::at_most(100., 100.);
+        let narrow = Constraints::at_most(50., 100.);
+        assert_eq!(tree.dry_alphabetic_baseline(id, wide), Some(wide_baseline));
+        assert_eq!(
+            tree.dry_alphabetic_baseline(id, narrow),
+            Some(narrow_baseline)
+        );
+        assert_eq!(tree.element_layout_size(root), None);
+        tree.layout(wide).unwrap();
+        assert_eq!(tree.baseline(id), Some(20.));
+        assert_eq!(
+            tree.dry_alphabetic_baseline(id, narrow),
+            Some(narrow_baseline)
+        );
+        assert_eq!(tree.element_layout_size(root), Some(Size::new(56., 32.)));
+    }
+}

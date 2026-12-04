@@ -53,3 +53,18 @@ Native dry sizing previously returned no size. It now measures loose
 child bounds without moving the live children. The authored pinned
 case and 28 focused native checks passed. This adds no original
 registration credit.
+
+## Dry baseline follows the reference measurement order
+
+The authored pinned probe places 32 px and 16 px FlutterTest glyphs
+in a row before measuring both the wide and overflowed constraints.
+With downward overflow order the dry baseline is 24 px in both
+cases. With upward order it is 20 px for the row and 12 px for the
+column. The already laid-out wide row keeps its 20 px actual baseline
+regardless of overflow order; the dry calculation uses a running
+tallest child rather than the final centered paint position.
+
+The native dry baseline now applies those same rules without moving
+the mounted glyphs or modifying actual baseline reporting. This adds
+no original registration credit.
+Both pinned authored checks and 36 focused native tests passed.
