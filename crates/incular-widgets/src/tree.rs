@@ -2319,6 +2319,8 @@ pub struct WidgetTree {
     updated_autofocus: Vec<focus::UpdatedAutofocus>,
     named_route_focus: focus::NamedRouteFocus,
     hosted_focus_chain: HostedFocusChain,
+    raw_observer_elements: BTreeSet<ElementId>,
+    raw_listener_order: std::cell::Cell<u64>,
     focus_debug: focus::FocusDebug,
     #[cfg(feature = "devtools")]
     deep_trace: Option<DeepTraceCapture>,
@@ -2374,6 +2376,7 @@ struct HostedFocusChain {
     target: Option<ElementId>,
     entries: Vec<(incular_gestures::FocusNode, bool)>,
     editor_keep_alive_aliases: Vec<ElementId>,
+    raw_observers: Vec<(u64, ElementId)>,
     dirty: bool,
 }
 

@@ -174,3 +174,19 @@ The modern hardware path intentionally keeps its current event
 snapshot: a removed modern handler sees the current down but not
 the next up. This comparison adds no original registration.
 Three pinned variants and all 22 focused native tests passed.
+
+## Mounted and window listeners share chronological registration
+
+The authored pinned `nested_raw_keyboard_order_test.dart` registers
+one window callback before focus and one after two nested listeners
+gain focus. The exact down and up traces are early, outer, inner,
+late. When focus moves to outer, inner leaves the list; when inner
+regains focus, it joins after late without moving outer.
+
+The native baseline dispatched the innermost widget first, then
+the outer widget and both window callbacks. The hosted focus
+chain now preserves each existing registration and merges new ones
+in the same sequence as window callbacks. Raw observers still run
+before consuming focus handlers; typed-only events do not trigger
+these listeners. The authored pinned test and 23 focused native
+checks passed. This does not add an original registration.

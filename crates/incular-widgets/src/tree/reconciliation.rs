@@ -4551,6 +4551,9 @@ impl WidgetTree {
                     self.tracked.untrack(id, element.tracked);
                     self.notify_painter_semantics_demand_change(previous_semantics_demand);
                     self.focus_change_bindings.remove(&id);
+                    if !self.raw_observer_elements.is_empty() {
+                        self.raw_observer_elements.remove(&id);
+                    }
                     self.requested_focus_parents.remove(&id);
                     if let Some(nodes) = &mut self.standalone_focus_geometry {
                         nodes.remove(&id);

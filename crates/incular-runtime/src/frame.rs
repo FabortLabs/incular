@@ -5670,13 +5670,13 @@ impl Runtime {
         self.hardware_key_error_handler = None;
     }
 
-    /// Adds a passive raw keyboard listener after the mounted raw route.
+    /// Adds a passive raw keyboard listener in registration order.
     /// Its return cannot consume the event or stop other raw listeners.
     pub fn add_raw_keyboard_listener(
         &mut self,
         listener: impl Fn(&incular_widgets::RawKeyEvent) + 'static,
     ) -> crate::RawKeyboardSubscription {
-        self.raw_keyboard_listeners.add(listener)
+        self.raw_keyboard_listeners.add(self.tree.next_raw_listener_order(), listener)
     }
 
     /// Receives caught raw listener failures with the original event and
@@ -5949,10 +5949,7 @@ impl Runtime {
         event: &KeyboardEvent,
         raw_delivery: incular_widgets::RawKeyDelivery<'_>,
     ) {
-        self.tree.notify_raw_keyboard_observers_with_report(
-            self.focused, event, raw_delivery, |error| self.report_raw_keyboard_error(error),
-        );
-        self.raw_keyboard_listeners.dispatch(event, raw_delivery, |error| {
+        self.raw_keyboard_listeners.dispatch(&self.tree, event, raw_delivery, |error| {
             self.report_raw_keyboard_error(error);
         });
     }

@@ -201,6 +201,8 @@ impl WidgetTree {
             updated_autofocus: Vec::new(),
             named_route_focus: focus::NamedRouteFocus::default(),
             hosted_focus_chain: HostedFocusChain::default(),
+            raw_observer_elements: BTreeSet::new(),
+            raw_listener_order: std::cell::Cell::new(0),
             focus_debug: focus::FocusDebug::default(),
             #[cfg(feature = "devtools")]
             deep_trace: None,

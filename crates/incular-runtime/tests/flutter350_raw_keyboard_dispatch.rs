@@ -212,3 +212,54 @@ fn removing_a_later_hardware_handler_takes_effect_after_the_current_event() {
     assert!(!runtime.dispatch_key_message(KeyMessage::Typed(key(Code::KeyA, "a", false))));
     assert_eq!(trace.take(), [("first", KeyState::Up)]);
 }
+
+#[test]
+fn nested_mounted_raw_listeners_join_the_window_list_in_focus_registration_order() {
+    let outer = FocusNode::new();
+    let inner = FocusNode::new();
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let observer = |name| {
+        let trace = trace.clone();
+        move |_: RawKeyEvent| trace.borrow_mut().push(name)
+    };
+    let widget = RawKeyboardListener::new(
+        RawKeyboardListener::new(SizedBox::shrink())
+            .focus_node(inner.clone())
+            .on_raw_key(observer("inner")),
+    )
+    .focus_node(outer.clone())
+    .on_raw_key(observer("outer"));
+    let mut runtime = Runtime::new(widget.into()).unwrap();
+    let _early = runtime.add_raw_keyboard_listener({
+        let trace = trace.clone();
+        move |_| trace.borrow_mut().push("early")
+    });
+    let frame = |runtime: &mut Runtime| {
+        runtime
+            .run_frame(Constraints::tight(Size::new(160., 100.)))
+            .unwrap();
+    };
+    frame(&mut runtime);
+    inner.request_focus();
+    frame(&mut runtime);
+    assert!(inner.has_primary_focus());
+    let _late = runtime.add_raw_keyboard_listener({
+        let trace = trace.clone();
+        move |_| trace.borrow_mut().push("late")
+    });
+    let expect_order = |runtime: &mut Runtime, expected: &[&str]| {
+        for down in [true, false] {
+            assert!(!dispatch(runtime, Code::KeyA, "a", down, false));
+            assert_eq!(trace.take(), expected);
+        }
+    };
+    expect_order(&mut runtime, &["early", "outer", "inner", "late"]);
+    outer.request_focus();
+    frame(&mut runtime);
+    assert!(outer.has_primary_focus());
+    expect_order(&mut runtime, &["early", "outer", "late"]);
+    inner.request_focus();
+    frame(&mut runtime);
+    assert!(inner.has_primary_focus());
+    expect_order(&mut runtime, &["early", "outer", "late", "inner"]);
+}
