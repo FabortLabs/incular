@@ -195,7 +195,8 @@ impl BackdropFilter {
     }
 
     /// Flutter's `backdropKey`: filters with the same key sample one
-    /// backdrop, captured where the first of them paints.
+    /// backdrop, captured where the first of them paints. Use distinct
+    /// keys if overlapping filters must apply their effects in sequence.
     #[must_use]
     pub fn backdrop_key(mut self, key: BackdropKey) -> Self {
         self.backdrop_key = Some(key);

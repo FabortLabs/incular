@@ -31,3 +31,20 @@ red/blue boundary only within the 20 × 14 clip and disappears when
 disabled. Both pinned tests, eight focused native checks, and the
 required Vulkan wgpu capture passed. These authored checks do not
 add upstream registration credit.
+
+## Shared captures and overlapping clips
+
+The [pinned probe](reference-probes/test/shared_backdrop_overlap_test.dart)
+halves the red channel of two clipped areas and switches their keys
+between shared and distinct. For disjoint clips, every pixel matches
+in the Flutter and Vulkan wgpu frames. The native shared-key case
+copies 900 source texels instead of 1,800, without changing any
+output pixels.
+
+Flutter warns against sharing keys between overlapping filters.
+In this unsupported arrangement the pinned Linux test engine
+produces red 60 in the overlap with either key configuration.
+Vulkan wgpu produces red 120 with one shared key, but 60 when the
+keys are distinct. Use distinct keys when the overlap is meant to
+receive both effects. The fixture records the difference without
+changing the renderer or adding an upstream registration.
