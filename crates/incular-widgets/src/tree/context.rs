@@ -983,6 +983,13 @@ impl<'a> BuildContext<'a> {
             .map_or_else(incular_config::TargetPlatform::current, |value| value.0)
     }
 
+    /// Size-dependent painter regions are only materialized for a live
+    /// semantics owner. The epoch invalidates an old owner's cached regions
+    /// even when demand was dropped and renewed without an intervening layout.
+    pub(crate) fn painter_semantics_epoch(&self) -> Option<u64> {
+        self.location?.tree.observe_painter_semantics_demand()
+    }
+
     pub(crate) fn feedback_target(&self) -> Option<Rc<crate::feedback::FeedbackTarget>> {
         let ContextLocation { tree, element, .. } = self.location?;
         Some(tree.feedback_targets.bind(element, || tree.feedback_semantic_nodes(element)))

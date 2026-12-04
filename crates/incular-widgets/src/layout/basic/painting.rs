@@ -245,8 +245,13 @@ impl From<CustomPaint> for Widget {
                         let state = state.clone();
                         let painters = painters.clone();
                         Some(
-                            Positioned::fill(crate::LayoutBuilder::new(move |_, constraints| {
-                                state.regions(&painters, constraints.biggest(), slot)
+                            Positioned::fill(crate::LayoutBuilder::new(move |context, constraints| {
+                                state.regions(
+                                    &painters,
+                                    constraints.biggest(),
+                                    slot,
+                                    context.painter_semantics_epoch(),
+                                )
                             }))
                             .into(),
                         )
@@ -504,7 +509,7 @@ impl From<Placeholder> for Widget {
 /// Saved separately from the painter's display list. Repainting does
 /// not rebuild semantic regions; a change in size always does.
 #[derive(Default)]
-struct PainterRegionsState(RefCell<Option<(Size, bool, PainterDelegate, Widget)>>);
+struct PainterRegionsState(RefCell<Option<(u64, Size, bool, PainterDelegate, Widget)>>);
 
 impl crate::tree::RetainedState for PainterRegionsState {
     fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
@@ -515,14 +520,18 @@ fn semantics_layer(painter: PainterDelegate, foreground: bool) -> Widget {
     // IgnorePointer would also strip their real semantic callbacks.
     Positioned::fill(Widget::mount_scoped_layout_builder(
         |_| PainterRegionsState::default(),
-        move |state, _, constraints| {
-            let size = constraints.biggest();
+        move |state, context, constraints| {
             let mut cached = state.0.borrow_mut();
-            if let Some((old_size, old_foreground, old, regions)) = cached.as_mut() {
+            let Some(epoch) = context.painter_semantics_epoch() else {
+                cached.take();
+                return SizedBox::shrink().into();
+            };
+            let size = constraints.biggest();
+            if let Some((old_epoch, old_size, old_foreground, old, regions)) = cached.as_mut() {
                 let same_role = *old_foreground == foreground;
                 let refresh =
                     !same_role || *old != painter && painter.should_rebuild_semantics_over(old);
-                if !refresh && *old_size == size {
+                if !refresh && *old_epoch == epoch && *old_size == size {
                     // Flutter compares against the actual replacement next
                     // time, even when it elects to keep the old regions.
                     *old = painter.clone();
@@ -530,7 +539,7 @@ fn semantics_layer(painter: PainterDelegate, foreground: bool) -> Widget {
                 }
             }
             let regions = build_painter_regions(&painter, size);
-            *cached = Some((size, foreground, painter.clone(), regions.clone()));
+            *cached = Some((epoch, size, foreground, painter.clone(), regions.clone()));
             regions
         },
         true,
@@ -545,6 +554,7 @@ fn semantics_layer(painter: PainterDelegate, foreground: bool) -> Widget {
 struct SharedPainterRegions(RefCell<Option<SharedPainterRegionsCache>>);
 
 struct SharedPainterRegionsCache {
+    epoch: u64,
     size: Size,
     painters: [PainterDelegate; 2],
     regions: [Widget; 2],
@@ -555,10 +565,20 @@ impl crate::tree::RetainedState for SharedPainterRegions {
 }
 
 impl SharedPainterRegions {
-    fn regions(&self, painters: &[PainterDelegate; 2], size: Size, slot: usize) -> Widget {
+    fn regions(
+        &self,
+        painters: &[PainterDelegate; 2],
+        size: Size,
+        slot: usize,
+        epoch: Option<u64>,
+    ) -> Widget {
         let mut cache = self.0.borrow_mut();
+        let Some(epoch) = epoch else {
+            cache.take();
+            return SizedBox::shrink().into();
+        };
         if let Some(cached) = cache.as_mut() {
-            let mut refresh = cached.size != size;
+            let mut refresh = cached.epoch != epoch || cached.size != size;
             for (next, previous) in painters.iter().zip(&cached.painters) {
                 if next != previous {
                     // Ask every changed delegate, even if the other one
@@ -576,6 +596,7 @@ impl SharedPainterRegions {
             .map(|painter| build_painter_regions(painter, size));
         let result = regions[slot].clone();
         *cache = Some(SharedPainterRegionsCache {
+            epoch,
             size,
             painters: painters.clone(),
             regions,

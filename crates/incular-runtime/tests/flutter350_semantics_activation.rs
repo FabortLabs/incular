@@ -633,3 +633,143 @@ fn extracting_a_runtime_detaches_only_the_old_app_semantics_demand() {
         assert!(native.tree().semantics().node(before.id).is_none());
     }
 }
+
+#[test]
+fn custom_painter_regions_follow_window_semantics_demand_without_speculative_work() {
+    use incular_core::{Offset, Rect};
+    use incular_rendering::DisplayList;
+    use incular_widgets::{CustomPaint, CustomPainter, CustomPainterSemantics, SemanticsBuilder};
+
+    struct DemandPainter {
+        name: &'static str,
+        calls: Rc<RefCell<Vec<(&'static str, Size)>>>,
+    }
+    impl CustomPainter for DemandPainter {
+        fn paint(&self, _: Size) -> DisplayList {
+            DisplayList::new()
+        }
+        fn should_repaint(&self, _: &Self) -> bool {
+            false
+        }
+        fn semantics_builder(&self) -> Option<SemanticsBuilder> {
+            let name = self.name;
+            let calls = self.calls.clone();
+            Some(Rc::new(move |size| {
+                calls.borrow_mut().push((name, size));
+                vec![
+                    CustomPainterSemantics::new(
+                        Rect::from_origin_size(Offset::ZERO, size),
+                        Semantics::builder().label(name).build(),
+                    )
+                    .key(name),
+                ]
+            }))
+        }
+    }
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let mut app = Application::new({
+        let calls = calls.clone();
+        move |_| {
+            let painter = |name| DemandPainter {
+                name,
+                calls: calls.clone(),
+            };
+            CustomPaint::from_painter(Size::new(40., 20.), painter("background"))
+                .foreground_painter(painter("foreground"))
+                .into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let run = |app: &mut Application, width| {
+        app.run_window_frame_at(
+            window,
+            Constraints::tight(Size::new(width, 20.)),
+            Instant::now(),
+        )
+        .unwrap()
+        .unwrap();
+    };
+    app.set_semantics_enabled(window, false);
+    run(&mut app, 40.);
+    assert!(
+        calls.borrow().is_empty(),
+        "disabled collection ran a painter"
+    );
+    run(&mut app, 60.);
+    assert!(calls.borrow().is_empty());
+
+    let mut projection = MobileAccessibilityProjection::new();
+    let handle = app.ensure_semantics(window).unwrap();
+    run(&mut app, 60.);
+    assert_eq!(
+        *calls.borrow(),
+        [
+            ("background", Size::new(60., 20.)),
+            ("foreground", Size::new(60., 20.)),
+        ]
+    );
+    let first = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    let labels = first
+        .nodes
+        .iter()
+        .filter_map(|node| node.semantic.label.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, ["background", "foreground"]);
+
+    drop(handle);
+    run(&mut app, 80.);
+    assert_eq!(calls.borrow().len(), 2);
+    let retired = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    assert!(retired.nodes.is_empty());
+
+    let handle = app.ensure_semantics(window).unwrap();
+    run(&mut app, 80.);
+    assert_eq!(
+        *calls.borrow(),
+        [
+            ("background", Size::new(60., 20.)),
+            ("foreground", Size::new(60., 20.)),
+            ("background", Size::new(80., 20.)),
+            ("foreground", Size::new(80., 20.)),
+        ]
+    );
+    let activated = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    assert!(
+        activated
+            .nodes
+            .iter()
+            .any(|node| node.semantic.label.as_deref() == Some("background"))
+    );
+    let previous_id = activated
+        .nodes
+        .iter()
+        .find(|node| node.semantic.label.as_deref() == Some("background"))
+        .unwrap()
+        .native_id;
+
+    drop(handle);
+    let _renewed = app.ensure_semantics(window).unwrap();
+    run(&mut app, 80.);
+    assert_eq!(
+        calls.borrow()[4..],
+        [
+            ("background", Size::new(80., 20.)),
+            ("foreground", Size::new(80., 20.)),
+        ]
+    );
+    let renewed = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    assert!(renewed.removed.contains(&previous_id));
+    assert!(renewed.nodes.iter().any(|node| {
+        node.semantic.label.as_deref() == Some("background") && node.native_id != previous_id
+    }));
+}

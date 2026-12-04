@@ -470,12 +470,50 @@ pub(super) struct SemanticsScratch {
 }
 
 impl WidgetTree {
+    fn effective_semantics_demand(&self) -> bool {
+        self.semantics_enabled || self.has_semantics_debugger()
+    }
+
+    pub(super) fn painter_semantics_demand_before_change(&self) -> Option<bool> {
+        self.painter_semantics_demand
+            .get()
+            .map(|_| self.effective_semantics_demand())
+    }
+
+    pub(super) fn notify_painter_semantics_demand_change(&self, previous: Option<bool>) {
+        let Some(previous) = previous else {
+            return;
+        };
+        let needed = self.effective_semantics_demand();
+        if needed == previous {
+            return;
+        }
+        let demand = self
+            .painter_semantics_demand
+            .get()
+            .expect("demand was already observed");
+        if !needed {
+            demand.owner_epoch.set(demand.owner_epoch.get().wrapping_add(1));
+        }
+        demand.changed.notify();
+    }
+
+    pub(super) fn observe_painter_semantics_demand(&self) -> Option<u64> {
+        let demand = self.painter_semantics_demand.get_or_init(Default::default);
+        demand.changed.track();
+        self.effective_semantics_demand()
+            .then(|| demand.owner_epoch.get())
+    }
+
     /// Enables or disables the semantics pass. Trees start enabled; a native
     /// host disables it while no assistive technology is listening, so
     /// ordinary frames skip collection and the retained semantic graph is
     /// released. A mounted `SemanticsDebugger` keeps collection running.
+    /// After enabling, lay out before collecting size-dependent painter regions.
     pub fn set_semantics_enabled(&mut self, enabled: bool) {
+        let previous_demand = self.painter_semantics_demand_before_change();
         self.semantics_enabled = enabled;
+        self.notify_painter_semantics_demand_change(previous_demand);
         if !enabled {
             #[cfg(debug_assertions)]
             self.semantic_role_issues.clear();

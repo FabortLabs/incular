@@ -4415,7 +4415,9 @@ impl WidgetTree {
                     });
                     let nested = ancestor_group_removed || group.is_some();
                     self.unregister_autofill_element(id, &element.widget);
+                    let previous_semantics_demand = self.painter_semantics_demand_before_change();
                     self.tracked.untrack(id, element.tracked);
+                    self.notify_painter_semantics_demand_change(previous_semantics_demand);
                     self.focus_change_bindings.remove(&id);
                     self.requested_focus_parents.remove(&id);
                     if let Some(nodes) = &mut self.standalone_focus_geometry {

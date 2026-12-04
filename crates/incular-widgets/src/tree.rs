@@ -2239,6 +2239,8 @@ pub struct WidgetTree {
     child_configuration_routes: semantics::child_configurations::ChildConfigurationRoutes,
     /// Whether the semantics pass runs; see [`WidgetTree::set_semantics_enabled`].
     semantics_enabled: bool,
+    // Only size-dependent CustomPainter regions observe this demand.
+    painter_semantics_demand: OnceCell<PainterSemanticsDemand>,
     /// The focused editor whose host clipboard permits semantic Paste.
     semantic_pasteable_editor: Option<ElementId>,
     /// Recording buffer reused by every picture repaint. A layer copies it
@@ -2321,10 +2323,17 @@ pub struct WidgetTree {
     _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
 }
 
+#[derive(Default)]
+struct PainterSemanticsDemand {
+    changed: incular_core::reactivity::DependencySource,
+    owner_epoch: Cell<u64>,
+}
+
 impl WidgetTree {
     /// Re-files `id` in the per-frame refresh indexes after its widget or
     /// environment changed.
     fn retrack(&mut self, id: ElementId) {
+        let previous_semantics_demand = self.painter_semantics_demand_before_change();
         if let Some(element) = self.elements.get(id.0)
             && let Some(render) = self.renders.get(element.render.0)
         {
@@ -2340,6 +2349,7 @@ impl WidgetTree {
                 element.tracked = tracked;
             }
         }
+        self.notify_painter_semantics_demand_change(previous_semantics_demand);
         self.sync_focus_node_binding(id);
     }
 

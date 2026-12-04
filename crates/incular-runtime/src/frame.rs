@@ -7528,6 +7528,9 @@ impl Runtime {
         {
             self.retire_focused_password_echo();
         }
+        // A handle released since the last frame must stop size-dependent
+        // painter semantics before layout can rerun those callbacks.
+        self.sync_semantics_activation();
         self.tree.layout(constraints)?;
         if let Some((sample, actual)) = selection_scroll_move {
             self.refresh_scrolled_selection(sample, actual);

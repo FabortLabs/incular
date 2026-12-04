@@ -242,3 +242,27 @@ owner stays mounted and discards inactive region data so the old label
 cannot return when the boundary is enabled again. Both pinned probes and
 all 53 focused native checks passed. This regression does
 not change the upstream registration count.
+
+## Do not build painter regions without an accessibility owner
+
+The authored [pinned demand probe](reference-probes/test/custom_painter_semantics_demand_test.dart)
+counts the callbacks returned by the background and foreground
+painters, not calls to their getters. They do not run at 40 × 20
+or after a disabled resize to 60 × 20. Activating semantics publishes
+both real labels and rectangles at 60 × 20. Resizing to 80 × 20
+while disabled is again silent. Reactivation builds at the latest
+size; a last-handle release and reacquisition between frames also
+build a fresh graph.
+
+Incular previously built these regions in layout even when no
+accessibility owner existed. The region builders now observe the
+window's collection demand, so ordinary painters and unrelated
+subtrees are not invalidated. An owner epoch invalidates stale
+regions on a rapid release and reacquisition. The native callback
+still materializes regions during layout; it has not moved into
+Flutter's semantics assembly phase. The focused native probes
+check one and two painters and the actual mobile projection.
+The authored demand probe adds no registration credit.
+The pinned authored probe, both unchanged upstream cases at :381 and
+:765, and 75 focused native checks passed. The getter-call difference
+at :765 is unchanged.

@@ -526,6 +526,25 @@ fn painter_region_preserves_role_and_validation_properties() {
 
 #[test]
 fn semantic_painter_regions_can_enable_disable_and_reenable() {
+    struct CountedRegion(SuppliedRegion, Rc<Cell<usize>>);
+    impl CustomPainter for CountedRegion {
+        fn paint(&self, size: Size) -> DisplayList {
+            self.0.paint(size)
+        }
+        fn should_repaint(&self, _: &Self) -> bool {
+            false
+        }
+        fn semantics_builder(&self) -> Option<SemanticsBuilder> {
+            let builder = self.0.semantics_builder()?;
+            let builds = self.1.clone();
+            Some(Rc::new(move |size| {
+                builds.set(builds.get() + 1);
+                builder(size)
+            }))
+        }
+    }
+
+    let builds = Rc::new(Cell::new(0));
     let painter = SuppliedRegion(
         Semantics::builder()
             .label("label-before")
@@ -536,13 +555,20 @@ fn semantic_painter_regions_can_enable_disable_and_reenable() {
     );
     let mut tree = WidgetTree::new();
     tree.set_semantics_enabled(false);
-    let painted = CustomPaint::from_painter(Size::new(100., 100.), painter);
+    let painted = CustomPaint::from_painter(
+        Size::new(100., 100.),
+        CountedRegion(painter, builds.clone()),
+    );
     tree.mount(painted.into()).unwrap();
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .unwrap();
     assert_eq!(tree.semantics().iter().count(), 0);
-    for enabled in [true, false, true] {
+    assert_eq!(builds.get(), 0);
+    for (enabled, count) in [(true, 1), (false, 1), (true, 2)] {
         tree.set_semantics_enabled(enabled);
+        tree.layout(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+        assert_eq!(builds.get(), count);
         tree.update_semantics();
         assert_eq!(labelled(&tree, "label-before").is_some(), enabled);
         if enabled {
