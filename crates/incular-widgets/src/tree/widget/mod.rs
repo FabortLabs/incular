@@ -44,6 +44,8 @@ struct WidgetAllocation {
     is_container: bool,
     #[cfg(feature = "devtools")]
     inspector_source: Option<&'static std::panic::Location<'static>>,
+    #[cfg(feature = "devtools")]
+    inspector_source_is_framework: bool,
 }
 
 /// A cheap immutable declarative widget handle.

@@ -1583,7 +1583,10 @@ impl WidgetTree {
             // descendants and independently scheduled layout work remain live.
             let element = self.element_live_mut(id, "skipped element must remain live");
             #[cfg(feature = "devtools")]
-            element.widget.set_inspector_source(widget.inspector_source());
+            element.widget.set_inspector_source(
+                widget.inspector_source(),
+                widget.inspector_source_is_framework(),
+            );
             element.dirty.remove(DirtyFlags::BUILD);
             self.diagnostics.identical_child_bailouts += 1;
             return Ok(false);

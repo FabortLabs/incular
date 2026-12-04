@@ -17,6 +17,8 @@ impl Widget {
                 is_container: false,
                 #[cfg(feature = "devtools")]
                 inspector_source: None,
+                #[cfg(feature = "devtools")]
+                inspector_source_is_framework: false,
             })),
         }
     }
@@ -26,14 +28,31 @@ impl Widget {
     #[must_use]
     #[track_caller]
     pub fn track_inspector_source(self) -> Self {
+        self.track_creation_site(false)
+    }
+
+    /// Marks the actual source of a framework-created implementation node;
+    /// this is not the call site of the public composition or its child.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn track_framework_inspector_source(self) -> Self {
+        self.track_creation_site(true)
+    }
+
+    #[inline]
+    #[track_caller]
+    fn track_creation_site(self, framework: bool) -> Self {
         #[cfg(feature = "devtools")]
         {
             let mut widget = self;
-            widget.set_inspector_source(Some(std::panic::Location::caller()));
+            widget.set_inspector_source(Some(std::panic::Location::caller()), framework);
             widget
         }
         #[cfg(not(feature = "devtools"))]
-        self
+        {
+            let _ = framework;
+            self
+        }
     }
 
     #[cfg(feature = "devtools")]
@@ -42,13 +61,22 @@ impl Widget {
     }
 
     #[cfg(feature = "devtools")]
+    pub(crate) fn inspector_source_is_framework(&self) -> bool {
+        self.node
+            .as_ref()
+            .is_some_and(|node| node.inspector_source_is_framework)
+    }
+
+    #[cfg(feature = "devtools")]
     pub(in crate::tree) fn set_inspector_source(
         &mut self,
         location: Option<&'static std::panic::Location<'static>>,
+        framework: bool,
     ) {
-        if self.inspector_source() != location {
-            Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle"))
-                .inspector_source = location;
+        if self.inspector_source() != location || self.inspector_source_is_framework() != framework {
+            let node = Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle"));
+            node.inspector_source = location;
+            node.inspector_source_is_framework = framework;
         }
     }
 

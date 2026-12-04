@@ -63,6 +63,9 @@ impl FlutterInspectorProjectRoots {
     pub fn is_widget_local(&self, widget: &crate::Widget) -> bool {
         #[cfg(feature = "devtools")]
         {
+            if self.roots.is_none() && widget.inspector_source_is_framework() {
+                return false;
+            }
             widget
                 .inspector_source()
                 .is_some_and(|source| self.is_local(source.file()))

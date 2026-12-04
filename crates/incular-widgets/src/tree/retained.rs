@@ -2232,9 +2232,9 @@ impl WidgetTree {
         Some(&source.0)
     }
 
-    /// The explicitly tracked Rust creation site for this mounted element.
-    /// Does not infer a source for framework-generated widgets or reuse its
-    /// visual ancestor's preview location.
+    /// The tracked Rust creation site of the mounted descriptor, including
+    /// framework code that explicitly tracks a generated widget. This does
+    /// not borrow a location from an ancestor, descendant or preview.
     #[must_use]
     pub fn element_creation_site(
         &self,
