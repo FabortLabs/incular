@@ -140,7 +140,12 @@ impl WgpuRenderer {
     /// the already bound clip buffer; unrelated analytic shapes keep the
     /// same per-node stride and do not allocate a mask texture.
     #[cfg(not(incular_d3d11))]
-    fn push_convex_clip(&mut self, parent: ClipState, shape: ConvexClip, scale: f32) -> ClipState {
+    pub(super) fn push_convex_clip(
+        &mut self,
+        parent: ClipState,
+        shape: ConvexClip,
+        scale: f32,
+    ) -> ClipState {
         let guard = 1. / scale;
         let bounds = Rect::from_origin_size(
             shape.bounds.origin - Offset::new(guard, guard),

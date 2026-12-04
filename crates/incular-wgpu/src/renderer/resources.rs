@@ -48,6 +48,42 @@ impl WgpuRenderer {
         {
             return;
         }
+        #[cfg(not(incular_d3d11))]
+        if let (PathMeshKind::Fill(_), Brush::Solid(color)) = (kind, brush)
+            && color.alpha == 255
+            && (5..=9).contains(&path.bez_path().elements().len())
+            && let Some(outline) =
+                crate::convex_clip::ConvexClip::new(path, placement.transform, placement.scale)
+            && outline.scan.is_some()
+        {
+            // Draw one device-aligned cover quad with the same analytic
+            // scan we use for the clip. This adds no mask pass, stores no
+            // tessellation, and leaves curved or complex paths untouched.
+            let bounds = outline.bounds;
+            let scale = placement.scale;
+            let outer = [
+                (bounds.origin.x * scale).floor() - 1.,
+                (bounds.origin.y * scale).floor() - 1.,
+                ((bounds.origin.x + bounds.size.width) * scale).ceil() + 1.,
+                ((bounds.origin.y + bounds.size.height) * scale).ceil() + 1.,
+            ];
+            let [left, top, right, bottom] = outer.map(|edge| edge / scale);
+            let clip = self.push_convex_clip(clip, outline, scale);
+            if clip != ClipState::Empty {
+                append_rectangle(
+                    batches,
+                    clip,
+                    RectangleInstance {
+                        rect: Rect::from_origin_size(
+                            Offset::new(left, top),
+                            Size::new(right - left, bottom - top),
+                        ),
+                        color: *color,
+                    },
+                );
+            }
+            return;
+        }
         let kind = match kind {
             PathMeshKind::Fill(rule) => crate::render_plan::fill_mesh_kind(rule, placement),
             _ => crate::render_plan::stroke_fringe_for_placement(path, kind, placement),

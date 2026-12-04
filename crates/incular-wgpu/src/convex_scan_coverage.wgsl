@@ -110,6 +110,28 @@ fn strip_side_byte(crossings: vec2<f32>, slope: f32, edge: u32, shape: u32, heig
   return -1;
 }
 
+// A long straight join with a small slope step may continue the
+// preceding edge through the rest of this pixel row. Reject simultaneous
+// edge changes and extremal vertices. Do not change the established
+// triangle, quad, or matrix-filter scans.
+fn can_continue_edge_in_row(corners: ConvexScanVertices, slopes: ConvexScanSlopes,
+    count: u32, vertex: u32) -> bool {
+  let y = corners[vertex].y;
+  let prev = (vertex + count - 1u) % count;
+  let next = (vertex + 1u) % count;
+  let before = corners[prev].y;
+  let after = corners[next].y;
+  if ((before < y && after >= y + 1.) || (after < y && before >= y + 1.)) &&
+      abs(slopes[prev] - slopes[vertex]) <= 1. {
+    for (var j = 0u; j < count; j += 1u) {
+      let other = corners[j].y;
+      if (j != vertex && other >= y && other <= y + 1.) { return false; }
+    }
+    return true;
+  }
+  return false;
+}
+
 fn convex_pixel_coverage(center: vec2<f32>, corners: ConvexScanVertices, shape: u32,
     slopes: ConvexScanSlopes, phase_margin: f32) -> f32 {
   let count = convex_count(shape);
@@ -145,11 +167,18 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: ConvexScanVertices, shape: 
   var top = 0.;
   for (var slice = 0u; slice <= count && top < 1.; slice += 1u) {
     var bottom = 1.;
+    var vertex = count;
     for (var i = 0u; i < count; i += 1u) {
       let y = corners[i].y - origin.y;
-      if (y > top && y < bottom) { bottom = y; }
+      if (y > top && y < bottom) {
+        bottom = y;
+        vertex = i;
+      }
     }
     let middle = (top + bottom) * 0.5;
+    if ((shape & (1u << 20u)) != 0u && vertex < count && can_continue_edge_in_row(corners, slopes, count, vertex)) {
+      bottom = 1.;
+    }
     var left = vec2(1e10);
     var right = vec2(-1e10);
     var left_edge = 0u;
@@ -210,4 +239,3 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: ConvexScanVertices, shape: 
   }
   return f32(bytes) / 255.;
 }
-

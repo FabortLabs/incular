@@ -148,7 +148,12 @@ impl ConvexClip {
             }) {
             let mut polygon = [Point::ZERO; 8];
             polygon[..count].copy_from_slice(vertices);
-            prepare_convex_scan(polygon, count)
+            prepare_convex_scan(polygon, count).map(|mut scan| {
+                // The lower bits hold the count, row mode and eight
+                // reciprocal corrections. Reserve bit 20 for straight joins.
+                scan.shape |= 1 << 20;
+                scan
+            })
         } else {
             None
         };

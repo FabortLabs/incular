@@ -525,3 +525,28 @@ previous values and still exceed their budgets; all four rounded
 modes and the elevated physical control retain their previous result.
 No original-case disposition was promoted and no original budget was
 changed.
+
+#### Continuing one straight edge through the current row
+
+The pinned [convex strip walker][pinned-bevel-strip] can continue the
+preceding straight edge to the next integer row at a sufficiently
+gentle join. The implementation applies that rule to an isolated join
+on the wide bevel route; simultaneous changes, extrema, and the
+existing compact and matrix-filter routes retain their prior scan.
+The isolated backing is now drawn with the same scan as the saved
+clip, using an aligned cover quad and no path mesh or additional
+mask pass.
+
+Both wgpu Vulkan and GL match all 36,864 pixels of the pinned red
+backing alone and the saved bevel mask, with no per-pixel exceptions.
+In the original complete physical widget captures, default, hard-edge,
+and ordinary anti-alias bevels now meet their unchanged budgets:
+301/23/3,241, 188/120/2,985, and 217/23/1,863 respectively (changed
+pixels / peak channel difference / total absolute channel error).
+The saved-layer composite still fails at 336/64/10,157, so the complete
+physical test is not green. All four rounded measurements and the
+elevated-shadow control are unchanged. The standalone ClipPath capture
+has 239 changed pixels, down from 240; the four other original clip
+captures are byte-for-byte unchanged. No paired-mismatch was promoted.
+
+[pinned-bevel-strip]: https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L923-L1022
