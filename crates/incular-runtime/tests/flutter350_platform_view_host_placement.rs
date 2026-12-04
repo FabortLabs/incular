@@ -433,3 +433,104 @@ fn cancelling_the_second_touch_leaves_the_first_views_stream_alive() {
         "{events:?}"
     );
 }
+
+#[test]
+fn mounted_android_view_resizes_through_host_placement_without_recreating() {
+    check_mounted_android_resize(
+        rect(300., 250., 200., 200.),
+        &[
+            rect(350., 300., 100., 100.),
+            rect(375., 300., 50., 100.),
+            rect(375., 325., 50., 50.),
+        ],
+    );
+}
+
+#[test]
+fn android_view_sends_a_shrink_to_the_host_without_a_texture_acknowledgment() {
+    check_mounted_android_resize(
+        rect(300., 300., 200., 100.),
+        &[rect(350., 325., 100., 50.)],
+    );
+}
+
+fn check_mounted_android_resize(initial_bounds: Rect, resized_bounds: &[Rect]) {
+    use std::{cell::RefCell, rc::Rc};
+
+    use incular_rendering::PaintCommand;
+    use incular_widgets::{Align, AndroidView, SizedBox};
+
+    let created = Rc::new(RefCell::new(Vec::new()));
+    let view = |size: Size| {
+        let created = created.clone();
+        Widget::from(Align::new(
+            incular_config::Alignment::CENTER,
+            SizedBox::from_size(size).child(
+                AndroidView::new("webview")
+                    .layout_direction(TextDirection::Ltr)
+                    .on_platform_view_created(move |id| created.borrow_mut().push(id)),
+            ),
+        ))
+    };
+    let mut runtime = Runtime::new(view(initial_bounds.size)).unwrap();
+    let snapshot = |runtime: &mut Runtime| {
+        let (paint, _) = runtime
+            .run_frame(Constraints::tight(Size::new(800., 700.)))
+            .unwrap();
+        assert!(
+            !paint.commands().iter().any(|command| matches!(
+                command,
+                PaintCommand::PushClip { .. }
+                    | PaintCommand::PushClipRectDifference { .. }
+                    | PaintCommand::PushClipRRect { .. }
+            )),
+            "the host-owned view must not introduce an unrelated wgpu clip"
+        );
+        runtime.take_platform_view_commands()
+    };
+    let initial = snapshot(&mut runtime);
+    let [
+        PlatformViewCommand::Create {
+            id,
+            initial_layout,
+            ..
+        },
+        PlatformViewCommand::Place {
+            id: placed,
+            bounds,
+            visible_bounds,
+            visible: true,
+        },
+    ] = initial.as_slice()
+    else {
+        panic!("expected one host create and first placement, got {initial:?}");
+    };
+    let id = *id;
+    assert_eq!(*placed, id);
+    assert_eq!(*initial_layout, Some(initial_bounds));
+    assert_eq!(Some(*bounds), *initial_layout);
+    assert_eq!(*visible_bounds, *bounds);
+    assert!(created.borrow().is_empty());
+    let _ = runtime.handle_platform_event(PlatformEvent::PlatformView(
+        PlatformViewHostEvent::Created(id),
+    ));
+    assert_eq!(created.borrow().as_slice(), [id]);
+    assert!(snapshot(&mut runtime).is_empty());
+
+    let root = runtime.tree().root().unwrap();
+    for &bounds in resized_bounds {
+        runtime.schedule_update(root, view(bounds.size)).unwrap();
+        assert_eq!(
+            snapshot(&mut runtime),
+            [PlatformViewCommand::Place {
+                id,
+                bounds,
+                visible_bounds: bounds,
+                visible: true,
+            }],
+            "resize sends one immediate placement to the existing host view"
+        );
+        assert!(snapshot(&mut runtime).is_empty());
+        assert_eq!(created.borrow().as_slice(), [id]);
+    }
+}

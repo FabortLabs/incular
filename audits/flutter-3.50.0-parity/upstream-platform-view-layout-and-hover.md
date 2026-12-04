@@ -281,3 +281,27 @@ commands for the embedded pixels. These are two paired API/ownership
 differences, not native texture-composition claims.
 
 All 74 focused native platform-view and mouse-region tests passed.
+
+## Resizing the same mounted Android view
+
+The unchanged `widgets/platform_view_test.dart:166` original holds the
+native resize acknowledgement after shrinking the mounted view from
+200 × 100 to 100 × 50. Flutter keeps its old native texture size while
+waiting and paints a 100 × 50 local clip around it. The same view ID
+reports 100 × 50 after the acknowledgement.
+
+The mounted Incular comparison uses those same sizes and the same view
+factory. It sends one initial Create and Place, and one immediate Place
+on the same ID for the shrink, with the centered 100 × 50 placement and
+visible box equal. No wgpu clip is emitted; neither a duplicate placement
+nor a second creation callback occurs in quiet frames. This is a paired
+mismatch: Incular's host protocol has no old-texture resize
+acknowledgement or interim texture layer.
+
+A separate control drives the size sequence from :1274 (200 × 200 →
+100 × 100 → 50 × 100 → 50 × 50). Those dimensions and one Create are
+observed through the native placement interface, but the configurable
+mode and pending-texture clip assertions from :1231 and :1274 remain
+reference-only. Neither comparison establishes Android device
+composition. The focused test target is
+`flutter350_platform_view_host_placement` in `incular-runtime`.
