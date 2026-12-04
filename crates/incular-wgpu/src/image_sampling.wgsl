@@ -6,8 +6,8 @@ struct Out {
     @location(3) @interpolate(flat) options: u32,
     @location(4) @interpolate(flat) sampling: vec2<f32>,
     @location(5) destination_uv: vec2<f32>,
-    // Rows of the physical-pixel to destination-UV Jacobian.
-    @location(6) @interpolate(flat) device_to_destination: vec4<f32>,
+    // Affine inverse rows, or device bounds for axis-aligned AA.
+    @location(6) @interpolate(flat) coverage_geometry: vec4<f32>,
 };
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var image_sampler: sampler;
@@ -44,14 +44,23 @@ struct Out {
     );
     var coverage_point = p;
     var sample_quad = quad;
-    if (options & 2u) == 0u && affine.y == 0. && affine.z == 0. {
-        let physical_size = vec2<f32>(affine.x, affine.w) * rect.zw;
+    var coverage_geometry = inverse;
+    if affine.y == 0. && affine.z == 0. {
+        let physical_scale = vec2<f32>(affine.x, affine.w);
+        let physical_size = physical_scale * rect.zw;
         if all(abs(physical_size) > vec2<f32>(0.)) {
-            // Round covered pixels without moving the texture mapping.
-            // In particular, an edge at x+.5 starts coverage at x+1.
-            coverage_point = floor(p + vec2<f32>(0.5));
-            sample_quad += (coverage_point - p) / physical_size;
-            options |= 4u;
+            if (options & 2u) == 0u {
+                // Round covered pixels without moving the texture mapping.
+                // In particular, an edge at x+.5 starts coverage at x+1.
+                coverage_point = floor(p + vec2<f32>(0.5));
+                sample_quad += (coverage_point - p) / physical_size;
+                options |= 4u;
+            } else {
+                let first = physical_scale * rect.xy + translation.xy;
+                let last = physical_scale * (rect.xy + rect.zw) + translation.xy;
+                coverage_geometry = vec4<f32>(min(first, last), max(first, last));
+                options |= 8u;
+            }
         }
     }
     out.position = vec4<f32>(coverage_point.x / surface.x * 2. - 1., 1. - coverage_point.y / surface.y * 2., 0., 1.);
@@ -61,7 +70,7 @@ struct Out {
     out.options = options;
     out.sampling = translation.zw;
     out.destination_uv = destination_uv;
-    out.device_to_destination = inverse;
+    out.coverage_geometry = coverage_geometry;
     return out;
 }
 
@@ -155,7 +164,12 @@ fn cubic_image(uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(clamp(sum.rgb, vec3<f32>(0.), vec3<f32>(alpha)) / alpha, alpha);
 }
 
-fn bilinear_mip(uv: vec2<f32>, level: i32) -> vec4<f32> {
+fn linear_tap(coord: vec2<i32>, level: i32, straight_source: bool) -> vec4<f32> {
+    let rgba = textureLoad(image, coord, level);
+    return select(rgba, vec4<f32>(rgba.rgb * rgba.a, rgba.a), straight_source);
+}
+
+fn bilinear_mip(uv: vec2<f32>, level: i32, straight_source: bool) -> vec4<f32> {
     let size = textureDimensions(image, level);
     let centered = uv * vec2<f32>(size) - vec2<f32>(0.5);
     let origin = vec2<i32>(floor(centered));
@@ -164,8 +178,8 @@ fn bilinear_mip(uv: vec2<f32>, level: i32) -> vec4<f32> {
     let b = clamp(origin + vec2<i32>(1), vec2<i32>(0), last);
     let t = fract(centered);
     return mix(
-        mix(textureLoad(image, a, level), textureLoad(image, vec2<i32>(b.x, a.y), level), t.x),
-        mix(textureLoad(image, vec2<i32>(a.x, b.y), level), textureLoad(image, b, level), t.x),
+        mix(linear_tap(a, level, straight_source), linear_tap(vec2<i32>(b.x, a.y), level, straight_source), t.x),
+        mix(linear_tap(vec2<i32>(a.x, b.y), level, straight_source), linear_tap(b, level, straight_source), t.x),
         t.y,
     );
 }
@@ -174,10 +188,10 @@ fn mipmapped_image(uv: vec2<f32>, lod: f32) -> vec4<f32> {
     let last = i32(textureNumLevels(image)) - 1;
     let lower = min(i32(floor(lod)), last);
     let upper = min(lower + 1, last);
-    var sum = bilinear_mip(uv, lower);
+    var sum = bilinear_mip(uv, lower, false);
     let fraction = fract(lod);
     if lower != upper && fraction != 0. {
-        sum = mix(sum, bilinear_mip(uv, upper), fraction);
+        sum = mix(sum, bilinear_mip(uv, upper, false), fraction);
     }
     if sum.a > 0. {
         return vec4<f32>(sum.rgb / sum.a, sum.a);
@@ -190,7 +204,17 @@ fn draw_color(input: Out) -> vec4<f32> {
     var uv = input.uv;
     var coverage = 1.;
     if (input.options & 2u) != 0u {
-        coverage = image_edge_coverage(input.destination_uv, input.device_to_destination);
+        if (input.options & 8u) != 0u {
+            // A directly covered rectangle uses byte coverage on the
+            // physical pixel grid. In particular, 3/4 is 192, not 191.
+            let origin = input.position.xy - vec2<f32>(0.5);
+            let bound = input.coverage_geometry;
+            let extent = max(vec2<f32>(0.), min(origin + 1., bound.zw) - max(origin, bound.xy));
+            let axis = floor(extent * 256. + 0.5);
+            coverage = min(floor(axis.x * axis.y / 256.), 255.) / 255.;
+        } else {
+            coverage = image_edge_coverage(input.destination_uv, input.coverage_geometry);
+        }
         let sample_uv = clamp(input.destination_uv, vec2<f32>(0.), vec2<f32>(1.));
         uv = mix(input.source_uv.xy, input.source_uv.zw, sample_uv);
     }
@@ -200,7 +224,13 @@ fn draw_color(input: Out) -> vec4<f32> {
         uv = clamp(uv, input.source_uv.xy + inset, input.source_uv.zw - inset);
     }
     var color: vec4<f32>;
-    if input.sampling.x > 1.5 {
+    if input.sampling.x == 3. {
+        let sample = bilinear_mip(uv, 0, true);
+        color = vec4<f32>(0.);
+        if sample.a > 0. {
+            color = vec4<f32>(sample.rgb / sample.a, sample.a);
+        }
+    } else if input.sampling.x > 1.5 {
         // Interpolate in float across the two UNorm levels. Native
         // trilinear samplers can round each bilinear result first.
         color = mipmapped_image(uv, input.sampling.y);

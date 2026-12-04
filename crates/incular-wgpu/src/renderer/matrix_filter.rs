@@ -398,7 +398,7 @@ fn aligned_byte_half_scale(
 fn matrix_mode(quality: incular_painting::ImageSampling) -> u32 {
     use incular_painting::ImageSampling;
     match quality {
-        ImageSampling::Linear | ImageSampling::LinearClamped => 2,
+        ImageSampling::Linear | ImageSampling::LinearClamped | ImageSampling::LinearPrecise => 2,
         ImageSampling::Nearest => 4,
         ImageSampling::MatrixCubic => 8,
         ImageSampling::LinearMipmap if cfg!(incular_d3d11) => 2,

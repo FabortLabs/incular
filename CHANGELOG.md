@@ -7,6 +7,12 @@ a version and date when publishing.
 
 ### Added
 
+- Canvas draws decoded images, cropped image regions, and nine-slices
+  with independent sampling, source opacity, and color filtering.
+
+- **Breaking (`rendering`):** Exhaustive matches on `ImageSampling` must
+  now handle `LinearPrecise`, the explicit bilinear Canvas sampling mode.
+
 - `Application::with_explicit_views` accepts only a `View` or
   `ViewCollection` at the application root without changing ordinary
   single-window builders.

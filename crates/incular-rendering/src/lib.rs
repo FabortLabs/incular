@@ -37,7 +37,7 @@ pub use compositor::{
 };
 pub use debug_paint::debug_paint_padding;
 pub use display_list::{
-    BackdropKey, BlurSampleBounds, Canvas, ClipCoverage, ClipIsolation, DisplayList, ImageSampling,
+    BackdropKey, BlurSampleBounds, Canvas, CanvasImagePaint, ClipCoverage, ClipIsolation, DisplayList, ImageSampling,
     PaintCommand, PathCoverageBlend, PictureCacheHints, PointMode, SurfacePartitionId, UnbalancedCanvas,
 };
 pub use effects::{

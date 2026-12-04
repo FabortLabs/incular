@@ -40,7 +40,12 @@ lowering rectangle and glyph operations.
 
 `PaintCommand::Image` carries an `ImageHandle`, a pixel-space source rectangle,
 and a local logical destination rectangle. It follows normal painter order,
-transforms, and clipping without exposing GPU resources.
+transforms, and clipping without exposing GPU resources. Use
+`Canvas::draw_image`, `draw_image_rect`, or `draw_image_nine` with
+`CanvasImagePaint` for source-over drawing with optional filtering.
+The rectangle API crops an out-of-image source proportionally;
+nine-slices keep a shared edge when the destination is smaller
+than their borders.
 
 `LayerTree` stores stable generational `Picture`, `Transform`, and
 `ClipRect` layers. Pictures retain `Arc<DisplayList>` payloads, transforms and

@@ -868,7 +868,8 @@ impl WgpuRenderer {
                     };
                     #[cfg(incular_d3d11)]
                     let mip_lod = 0.;
-                    let sampler = if clamp_to_source
+                    let precise = *sampling == ImageSampling::LinearPrecise;
+                    let sampler = if clamp_to_source || precise
                         || (*sampling == ImageSampling::LinearMipmap && mip_lod == 0.)
                     {
                         ImageSampling::Linear
@@ -888,7 +889,7 @@ impl WgpuRenderer {
                         clip,
                         image.id(),
                         sampler,
-                        instance.with_image_sampling(sampler, mip_lod),
+                        instance.with_image_sampling(if precise { *sampling } else { sampler }, mip_lod),
                         filter_params,
                         |params| self.filtered_image_bind_group(image.id(), sampler, params),
                     );

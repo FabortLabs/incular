@@ -1876,6 +1876,7 @@ impl GpuImageInstance {
             ImageSampling::Nearest => -1.,
             ImageSampling::MatrixCubic => 1.,
             ImageSampling::LinearMipmap => 2.,
+            ImageSampling::LinearPrecise => 3.,
             _ => 0.,
         };
         self.translation[3] = mip_lod;

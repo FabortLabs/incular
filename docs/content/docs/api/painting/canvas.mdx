@@ -11,7 +11,7 @@ Immediate recorder producing a [`DisplayList`](/docs/api/painting/canvas). `rest
 | --- | --- |
 | Shapes | `rect`, `rrect`, `border` |
 | Paths | `fill_path`, `stroke_path`, `draw_path` |
-| Images | `image`, `image_with_sampling` |
+| Images | `draw_image`, `draw_image_rect`, `draw_image_nine`, `image`, `image_with_sampling` |
 | Text | `glyph_run` |
 | Clips | `save_clip`, `save_clip_rrect`, `save_clip_oval`, `save_clip_path` |
 | Transforms | `save_transform` |
@@ -58,8 +58,22 @@ fn main() {
 }
 ```
 
-[`FillRule`](/docs/api/painting/paint): `NonZero` / `EvenOdd`. [`ImageSampling`](/docs/api/painting/canvas): `Linear` (default) /
-`Nearest`.
+[`FillRule`](/docs/api/painting/paint): `NonZero` / `EvenOdd`.
+
+## Images
+
+Use `draw_image` to draw at the decoded image size, `draw_image_rect` to draw
+a source region into a destination, or `draw_image_nine` to stretch an image
+while keeping its borders. Source and center rectangles use decoded image
+pixels; destination geometry uses local logical units. When the requested
+source crosses the image edge, `draw_image_rect` leaves the corresponding
+destination area untouched.
+
+`CanvasImagePaint::default()` uses nearest sampling, an antialiased edge,
+and opaque paint. Set `sampling`, `opacity`, or `color_filter` to change the
+draw. The nine-slice patches use shared hard edges so that the borders meet
+without an antialiased seam. The low-level `image` command still defaults
+to linear sampling and a hard edge.
 
 ## Save and restore
 

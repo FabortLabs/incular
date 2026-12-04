@@ -375,12 +375,42 @@ pub enum ImageSampling {
     /// Linear interpolation confined to the source rectangle's texels.
     /// Adjacent nine-slice patches must not bleed across their shared edges.
     LinearClamped,
+    /// Explicit premultiplied bilinear interpolation for direct Canvas draws.
+    /// Does not inherit the backend sampler's fractional weight precision.
+    LinearPrecise,
     Nearest,
     /// Linear filtering within and between mip levels when minifying.
     LinearMipmap,
     /// Mitchell-Netravali sampling of an image or isolated matrix source.
     MatrixCubic,
 }
+/// Source-over image paint for the high-level Canvas image draws.
+/// Defaults match a new Flutter Paint: nearest sampling, opaque paint
+/// alpha, no color filter, and an antialiased destination edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasImagePaint {
+    /// Texture resampling, separate from enclosing shape coverage.
+    pub sampling: ImageSampling,
+    /// Smooth coverage at the destination edge of a single image draw.
+    /// Nine-slices use hard shared edges between their patched regions.
+    pub is_anti_alias: bool,
+    /// Source opacity before the optional color filter.
+    pub opacity: f32,
+    /// Filter evaluated on each sampled image color, not on surrounding pixels.
+    pub color_filter: Option<ColorFilter>,
+}
+
+impl Default for CanvasImagePaint {
+    fn default() -> Self {
+        Self {
+            sampling: ImageSampling::Nearest,
+            is_anti_alias: true,
+            opacity: 1.,
+            color_filter: None,
+        }
+    }
+}
+
 /// Advisory raster-cache policy for one retained picture, independent
 /// of the operations it draws. A picture expected to change should not
 /// become a persistent raster just because it is complex.
@@ -983,6 +1013,23 @@ enum SaveKind {
     Transform,
     Clip,
 }
+fn decoded_image_rect(image: &ImageHandle) -> Rect {
+    let decoded = image.decoded();
+    Rect::from_origin_size(
+        Offset::ZERO,
+        Size::new(decoded.width() as f32, decoded.height() as f32),
+    )
+}
+
+fn drawable_image_rect(rect: Rect) -> bool {
+    rect.size.width > 0.
+        && rect.size.height > 0.
+        && rect.origin.x.is_finite()
+        && rect.origin.y.is_finite()
+        && (rect.origin.x + rect.size.width).is_finite()
+        && (rect.origin.y + rect.size.height).is_finite()
+}
+
 fn canvas_paint_brush(paint: &Paint) -> Cow<'_, Brush> {
     if paint.blend_mode_value() == BlendMode::Clear {
         return Cow::Owned(Brush::Solid(Color::WHITE));
@@ -1424,6 +1471,204 @@ impl Canvas {
             self.draw_path(Arc::new(path), &paint.clone().fill(), FillRule::NonZero);
         } else {
             self.draw_path(Arc::new(path), paint, FillRule::NonZero);
+        }
+    }
+
+    /// Draws the decoded image at one logical unit per source pixel.
+    /// The handle's asset scale is not part of direct Canvas coordinates.
+    pub fn draw_image(&mut self, image: ImageHandle, offset: Offset, paint: CanvasImagePaint) {
+        let source = decoded_image_rect(&image);
+        let destination = Rect::from_origin_size(offset, source.size);
+        self.draw_image_rect(image, source, destination, paint);
+    }
+
+    /// Draws a source rectangle in decoded pixels. Out-of-image portions
+    /// leave the corresponding destination area untouched rather than
+    /// stretching the nearest edge texel to fill it.
+    pub fn draw_image_rect(
+        &mut self,
+        image: ImageHandle,
+        source: Rect,
+        destination: Rect,
+        paint: CanvasImagePaint,
+    ) {
+        if !drawable_image_rect(source) || !drawable_image_rect(destination) {
+            return;
+        }
+        let Some(inside) = source.intersection(decoded_image_rect(&image)) else {
+            return;
+        };
+        let destination = if source == inside {
+            destination
+        } else {
+            let map_axis = |from: f32, span: f32, start: f32, length: f32, lo: f32, width: f32| {
+                let map = |coordinate: f64| {
+                    f64::from(start)
+                        + (coordinate - f64::from(from)) / f64::from(span) * f64::from(length)
+                };
+                let lower = map(f64::from(lo));
+                let upper = map(f64::from(lo) + f64::from(width));
+                (lower as f32, (upper - lower) as f32)
+            };
+            let (x, width) = map_axis(
+                source.origin.x,
+                source.size.width,
+                destination.origin.x,
+                destination.size.width,
+                inside.origin.x,
+                inside.size.width,
+            );
+            let (y, height) = map_axis(
+                source.origin.y,
+                source.size.height,
+                destination.origin.y,
+                destination.size.height,
+                inside.origin.y,
+                inside.size.height,
+            );
+            Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
+        };
+        if drawable_image_rect(destination) {
+            self.with_image_filter(paint.color_filter, |canvas| {
+                canvas.image_with_paint(
+                    image,
+                    inside,
+                    destination,
+                    if paint.sampling == ImageSampling::Linear {
+                        ImageSampling::LinearPrecise
+                    } else {
+                        paint.sampling
+                    },
+                    paint.is_anti_alias,
+                    paint.opacity,
+                );
+            });
+        }
+    }
+
+    /// Draws nine slices around a center rectangle in decoded pixels.
+    /// If the destination is too small, opposing borders shrink together
+    /// and the stretchable area on that axis disappears.
+    pub fn draw_image_nine(
+        &mut self,
+        image: ImageHandle,
+        center: Rect,
+        destination: Rect,
+        paint: CanvasImagePaint,
+    ) {
+        self.draw_image_nine_scaled(image, center, destination, 1., paint);
+    }
+
+    /// Density-aware variant used by widget image painters. The center is
+    /// expressed in logical image coordinates; `scale` is pixels per unit.
+    pub fn draw_image_nine_scaled(
+        &mut self,
+        image: ImageHandle,
+        center: Rect,
+        destination: Rect,
+        scale: f32,
+        paint: CanvasImagePaint,
+    ) {
+        if !drawable_image_rect(destination) || !scale.is_finite() || scale <= 0. {
+            return;
+        }
+        let image_rect = decoded_image_rect(&image);
+        let left = (center.origin.x * scale).round();
+        let top = (center.origin.y * scale).round();
+        let right = ((center.origin.x + center.size.width) * scale).round();
+        let bottom = ((center.origin.y + center.size.height) * scale).round();
+        let valid = 0. <= left
+            && left < right
+            && right <= image_rect.size.width
+            && 0. <= top
+            && top < bottom
+            && bottom <= image_rect.size.height;
+        if !valid {
+            // The software reference uses one full-image draw when
+            // the rounded center is empty or outside the decoded image.
+            self.draw_image_rect(
+                image,
+                image_rect,
+                destination,
+                CanvasImagePaint {
+                    is_anti_alias: false,
+                    ..paint
+                },
+            );
+            return;
+        }
+        let split = |start: f32, end: f32, total: f32, origin: f32, extent: f32| {
+            let (low, high) = (start / scale, (total - end) / scale);
+            let edge = origin + extent;
+            let (first, second) = if low + high >= extent && low + high > 0. {
+                let ratio = if (low + high).is_finite() {
+                    low / (low + high)
+                } else {
+                    start / (start + total - end)
+                };
+                let meeting = origin + extent * ratio;
+                (meeting, meeting)
+            } else {
+                let first = origin + low;
+                (first, (edge - high).max(first))
+            };
+            ([0., start, end, total], [origin, first, second, edge])
+        };
+        let (sx, dx) = split(
+            left,
+            right,
+            image_rect.size.width,
+            destination.origin.x,
+            destination.size.width,
+        );
+        let (sy, dy) = split(
+            top,
+            bottom,
+            image_rect.size.height,
+            destination.origin.y,
+            destination.size.height,
+        );
+        let sampling = if paint.sampling == ImageSampling::Nearest {
+            ImageSampling::Nearest
+        } else {
+            ImageSampling::LinearClamped
+        };
+        // The patches must meet on one hard edge. Independent geometric
+        // AA would make seams/translucent overlaps inside the same image.
+        self.with_image_filter(paint.color_filter, |canvas| {
+            for row in 0..3 {
+                for column in 0..3 {
+                    let source = Rect::from_origin_size(
+                        Offset::new(sx[column], sy[row]),
+                        Size::new(sx[column + 1] - sx[column], sy[row + 1] - sy[row]),
+                    );
+                    let target = Rect::from_origin_size(
+                        Offset::new(dx[column], dy[row]),
+                        Size::new(dx[column + 1] - dx[column], dy[row + 1] - dy[row]),
+                    );
+                    if drawable_image_rect(source) && drawable_image_rect(target) {
+                        canvas.image_with_paint(
+                            image.clone(),
+                            source,
+                            target,
+                            sampling,
+                            false,
+                            paint.opacity,
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    fn with_image_filter(&mut self, filter: Option<ColorFilter>, draw: impl FnOnce(&mut Self)) {
+        if let Some(filter) = filter.filter(|filter| !filter.is_identity()) {
+            self.list
+                .push(PaintCommand::PushImageColorFilter { filter });
+            draw(self);
+            self.list.push(PaintCommand::PopEffect);
+        } else {
+            draw(self);
         }
     }
 
