@@ -1847,34 +1847,50 @@ fn fixed_width_realignment_matches_fresh_geometry_without_changing_the_source_la
         ("loose end  \nnext word", TextDirection::Ltr),
         ("אבג \u{200c}דה   \nXYZ", TextDirection::Rtl),
     ] {
-        let options = TextLayoutOptions::new(Some(80.), TextAlign::Left)
-            .text_direction(direction);
+        let options = TextLayoutOptions::new(Some(80.), TextAlign::Left).text_direction(direction);
         let original = engine.layout_with_options(source, &style, options);
         let original_offsets: Vec<_> = original.lines.iter().map(|line| line.offset).collect();
         let _ = original.line_caret_positions(0);
         let mut edited = original.clone();
-        for align in [TextAlign::Right, TextAlign::Center, TextAlign::Start, TextAlign::Left] {
-            let fresh = engine.layout_with_options(
-                source,
-                &style,
-                TextLayoutOptions { align, ..options },
-            );
+        for align in [
+            TextAlign::Right,
+            TextAlign::Center,
+            TextAlign::Start,
+            TextAlign::Left,
+        ] {
+            let fresh =
+                engine.layout_with_options(source, &style, TextLayoutOptions { align, ..options });
             TextLayout::realign_fixed_width(&mut edited, 80., align, direction);
             assert_eq!(edited.metrics, fresh.metrics);
             assert_eq!(edited.glyph_count(), fresh.glyph_count());
             assert_eq!(edited.lines.len(), fresh.lines.len());
             let near = |actual: f32, expected: f32| {
-                assert!((actual - expected).abs() < 0.0001,
-                    "{direction:?} {align:?} {source:?}: {actual} != {expected}");
+                assert!(
+                    (actual - expected).abs() < 0.0001,
+                    "{direction:?} {align:?} {source:?}: {actual} != {expected}"
+                );
             };
-            for (index, (actual, expected)) in edited.lines.iter().zip(fresh.lines.iter()).enumerate() {
+            for (index, (actual, expected)) in
+                edited.lines.iter().zip(fresh.lines.iter()).enumerate()
+            {
                 near(actual.offset, expected.offset);
                 assert_eq!(actual.width, expected.width);
                 assert_eq!(actual.glyphs.len(), expected.glyphs.len());
                 let original_glyphs = &original.lines[index].glyphs;
-                for ((a, b), source_glyph) in actual.glyphs.iter().zip(expected.glyphs.iter()).zip(original_glyphs.iter()) {
-                    assert_eq!(a.id, b.id, "{direction:?} {align:?} {source:?}, line {index}");
-                    assert_eq!(a.cluster, source_glyph.cluster, "alignment changes only positions");
+                for ((a, b), source_glyph) in actual
+                    .glyphs
+                    .iter()
+                    .zip(expected.glyphs.iter())
+                    .zip(original_glyphs.iter())
+                {
+                    assert_eq!(
+                        a.id, b.id,
+                        "{direction:?} {align:?} {source:?}, line {index}"
+                    );
+                    assert_eq!(
+                        a.cluster, source_glyph.cluster,
+                        "alignment changes only positions"
+                    );
                     near(a.offset.x, b.offset.x);
                     near(a.offset.y, b.offset.y);
                 }
@@ -1896,7 +1912,13 @@ fn fixed_width_realignment_matches_fresh_geometry_without_changing_the_source_la
                 near(a.rect.size.width, b.rect.size.width);
             }
         }
-        assert!(original.lines.iter().map(|line| line.offset).eq(original_offsets));
+        assert!(
+            original
+                .lines
+                .iter()
+                .map(|line| line.offset)
+                .eq(original_offsets)
+        );
     }
 }
 
@@ -1915,12 +1937,20 @@ fn selection_height_policies_keep_line_leading_distinct_from_strut_ink() {
         (Some(true), 34., 7.5, [2., 32.]),
         (Some(false), 34., 9.5, [2., 32.]),
     ] {
-        let style = if force.is_none() { style.clone().height(Some(2.)) } else { style.clone() };
+        let style = if force.is_none() {
+            style.clone().height(Some(2.))
+        } else {
+            style.clone()
+        };
         let mut p = painter(TextSpan::new("ab\ncd\nef").style(style), TextDirection::Ltr);
         if let Some(force) = force {
             p.set_strut_style(Some(
-                StrutStyle::new().font_family("FlutterTest").font_size(20.)
-                    .height(1.5).leading(0.2).force_strut_height(force),
+                StrutStyle::new()
+                    .font_family("FlutterTest")
+                    .font_size(20.)
+                    .height(1.5)
+                    .leading(0.2)
+                    .force_strut_height(force),
             ));
         }
         p.layout_with_engine(&mut engine, 0., 40.).unwrap();
@@ -1928,23 +1958,45 @@ fn selection_height_policies_keep_line_leading_distinct_from_strut_ink() {
             let origin = line as f32 * line_height;
             for (height, [top, bottom]) in [
                 (H::Max, [0., line_height]),
-                (H::IncludeLineSpacingTop, [if line == 0 { spacing } else { 0. }, line_height]),
-                (H::IncludeLineSpacingMiddle, [
-                    if line == 0 { spacing } else { spacing * 0.5 },
-                    if line == 2 { line_height } else { line_height + spacing * 0.5 },
-                ]),
-                (H::IncludeLineSpacingBottom, [
-                    spacing,
-                    if line == 2 { line_height } else { line_height + spacing },
-                ]),
+                (
+                    H::IncludeLineSpacingTop,
+                    [if line == 0 { spacing } else { 0. }, line_height],
+                ),
+                (
+                    H::IncludeLineSpacingMiddle,
+                    [
+                        if line == 0 { spacing } else { spacing * 0.5 },
+                        if line == 2 {
+                            line_height
+                        } else {
+                            line_height + spacing * 0.5
+                        },
+                    ],
+                ),
+                (
+                    H::IncludeLineSpacingBottom,
+                    [
+                        spacing,
+                        if line == 2 {
+                            line_height
+                        } else {
+                            line_height + spacing
+                        },
+                    ],
+                ),
                 (H::Strut, strut_box),
             ] {
-                let boxes = p.boxes_for_selection(TextRange::new(start, start + 2), height, W::Tight)
+                let boxes = p
+                    .boxes_for_selection(TextRange::new(start, start + 2), height, W::Tight)
                     .unwrap();
                 assert_eq!(boxes.len(), 1);
                 let box_ = boxes[0].rect;
                 assert_eq!(box_.origin.y, origin + top, "{force:?}, {line}, {height:?}");
-                assert_eq!(box_.origin.y + box_.size.height, origin + bottom, "{force:?}, {line}, {height:?}");
+                assert_eq!(
+                    box_.origin.y + box_.size.height,
+                    origin + bottom,
+                    "{force:?}, {line}, {height:?}"
+                );
             }
         }
     }
@@ -1960,17 +2012,27 @@ fn strut_height_style_without_a_strut_uses_each_runs_line_height() {
     let mut engine = TextEngine::with_system_fonts(false);
     assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
     let span = TextSpan::new("a")
-        .style(TextStyle::new().font_family("FlutterTest").font_size(10.).height(Some(2.)))
+        .style(
+            TextStyle::new()
+                .font_family("FlutterTest")
+                .font_size(10.)
+                .height(Some(2.)),
+        )
         .child(TextSpan::new("b").style(TextStyle::new().font_size(20.).height(Some(1.5))))
         .child(TextSpan::new("c").style(TextStyle::new().font_size(8.).height(Some(0.5))));
     let mut p = painter(span, TextDirection::Ltr);
     p.layout_with_engine(&mut engine, 0., 80.).unwrap();
-    let boxes = p.boxes_for_selection(
-        TextRange::new(0, 3), BoxHeightStyle::Strut, BoxWidthStyle::Tight,
-    ).unwrap();
-    let heights: Vec<_> = boxes.iter().map(|b| {
-        (b.rect.origin.y, b.rect.origin.y + b.rect.size.height)
-    }).collect();
+    let boxes = p
+        .boxes_for_selection(
+            TextRange::new(0, 3),
+            BoxHeightStyle::Strut,
+            BoxWidthStyle::Tight,
+        )
+        .unwrap();
+    let heights: Vec<_> = boxes
+        .iter()
+        .map(|b| (b.rect.origin.y, b.rect.origin.y + b.rect.size.height))
+        .collect();
     assert_eq!(heights, [(7.5, 27.5), (0., 30.), (19.5, 23.5)]);
 }
 
@@ -1985,10 +2047,17 @@ fn breakable_unicode_separators_keep_real_hard_and_soft_line_boundaries() {
             (format!("A{space}\nB"), vec![(14., true), (14., true)]),
             (format!("A{space}B"), vec![(14., false), (14., true)]),
         ] {
-            let mut p = painter(TextSpan::new(text.clone()).style(style.clone()), TextDirection::Ltr);
+            let mut p = painter(
+                TextSpan::new(text.clone()).style(style.clone()),
+                TextDirection::Ltr,
+            );
             p.layout_with_engine(&mut engine, 0., 14.).unwrap();
-            let actual: Vec<_> = p.line_metrics().unwrap()
-                .iter().map(|line| (line.width, line.hard_break)).collect();
+            let actual: Vec<_> = p
+                .line_metrics()
+                .unwrap()
+                .iter()
+                .map(|line| (line.width, line.hard_break))
+                .collect();
             assert_eq!(actual, expected, "{text:?}");
         }
     }
@@ -2368,7 +2437,11 @@ fn public_strut_line_metrics_separate_run_height_from_layout_boxes() {
     let mut engine = TextEngine::new();
     assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
     let span = TextSpan::new("Hello\n")
-        .style(TextStyle::default().font_family("FlutterTest").font_size(30.))
+        .style(
+            TextStyle::default()
+                .font_family("FlutterTest")
+                .font_size(30.),
+        )
         .child(TextSpan::new("Second line!\n").style(TextStyle::default().font_size(5.)))
         .child(TextSpan::new("Third line!\n").style(TextStyle::default().font_size(25.)));
     let mut p = painter(span, TextDirection::Ltr);
@@ -2376,8 +2449,14 @@ fn public_strut_line_metrics_separate_run_height_from_layout_boxes() {
         (false, [22.5, 42.45, 65.75, 90.75, 115.75]),
         (true, [13.15, 30.15, 47.15, 64.15, 81.15]),
     ] {
-        p.set_strut_style(Some(StrutStyle::new().font_family("FlutterTest")
-            .font_size(14.).height(1.1).leading(0.1).force_strut_height(force)));
+        p.set_strut_style(Some(
+            StrutStyle::new()
+                .font_family("FlutterTest")
+                .font_size(14.)
+                .height(1.1)
+                .leading(0.1)
+                .force_strut_height(force),
+        ));
         p.layout_with_engine(&mut engine, 0., 200.).unwrap();
         let lines = p.line_metrics().unwrap();
         assert_eq!(lines.len(), 5);
@@ -2386,8 +2465,11 @@ fn public_strut_line_metrics_separate_run_height_from_layout_boxes() {
             assert_eq!(line.height, height);
             assert!((line.ascent - height * 0.75).abs() < 0.001);
             assert!((line.descent - height * 0.25).abs() < 0.001);
-            assert!((line.baseline - baseline).abs() < 0.001,
-                "force={force} line={i}: {:?} expected {baseline}", line);
+            assert!(
+                (line.baseline - baseline).abs() < 0.001,
+                "force={force} line={i}: {:?} expected {baseline}",
+                line
+            );
         }
     }
 }
