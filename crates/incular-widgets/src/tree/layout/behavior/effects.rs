@@ -71,13 +71,16 @@ impl WidgetTree {
             RenderKind::Opacity { .. } => {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, constraints)?;
-                    let size = constraints.constrain(
-                        self.render_live(child, "retained render must remain live")
-                            .size,
-                    );
+                    let child = self.render_live(child, "opacity child remains live");
+                    let size = constraints.constrain(child.size);
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(0.0);
+                    self.render_live_mut(id, "opacity render remains live")
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (size, ChildOffsets::One(Offset::ZERO))
                 } else {
-                    (constraints.constrain(Size::ZERO), ChildOffsets::default())
+                    self.render_live_mut(id, "opacity render remains live")
+                        .set_baseline_metrics(None, None);
+                    (constraints.smallest(), ChildOffsets::default())
                 }
             }
             RenderKind::ViewportStretch { axis, strength } => {

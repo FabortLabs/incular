@@ -198,4 +198,66 @@ void main() {
       );
     }
   });
+
+  testWidgets(
+    'opacity does not move a baseline-aligned row as its child fades',
+    (tester) async {
+      const bounds = BoxConstraints(maxWidth: 100, maxHeight: 80);
+      const shortKey = ValueKey('short');
+      const fadeKey = ValueKey('fade');
+      const tall = Text(
+        'a',
+        textDirection: TextDirection.ltr,
+        style: TextStyle(fontFamily: 'FlutterTest', fontSize: 32),
+      );
+      const short = Text(
+        'a',
+        key: shortKey,
+        textDirection: TextDirection.ltr,
+        style: TextStyle(fontFamily: 'FlutterTest', fontSize: 16),
+      );
+      RenderBox? retained;
+      for (final alpha in [1.0, 0.5, 0.0, 1.0]) {
+        await tester.pumpWidget(
+          Center(
+            child: ConstrainedBox(
+              constraints: bounds,
+              child: _MeasureBaseline(
+                child: Row(
+                  textDirection: TextDirection.ltr,
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  mainAxisSize: MainAxisSize.min,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Opacity(key: fadeKey, opacity: alpha, child: tall),
+                    short,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        final rowFinder = find.byType(Row);
+        final row = tester.renderObject<RenderBox>(rowFinder);
+        retained ??= row;
+        expect(row, same(retained));
+        expect(row.size, const Size(48, 32));
+        expect(row.getDryBaseline(bounds, TextBaseline.alphabetic), 24);
+        expect(
+          tester
+              .renderObject<_RenderMeasureBaseline>(
+                find.byType(_MeasureBaseline),
+              )
+              .actual,
+          24,
+        );
+        expect(tester.getSize(find.byKey(fadeKey)), const Size(32, 32));
+        expect(
+          tester.getTopLeft(find.byKey(shortKey)).dy -
+              tester.getTopLeft(rowFinder).dy,
+          12,
+        );
+      }
+    },
+  );
 }

@@ -572,6 +572,7 @@ impl RenderFeatureState {
             | RenderKind::Gesture
             | RenderKind::RepaintBoundary
             | RenderKind::ConditionalRepaintBoundary { .. }
+            | RenderKind::Opacity { .. }
             | RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Single(_),
             } => FeatureClass::BaselineMetrics,

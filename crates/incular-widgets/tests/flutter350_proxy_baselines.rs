@@ -158,3 +158,51 @@ fn pointer_and_repaint_proxies_do_not_drop_text_baselines() {
         assert_eq!(tree.baseline(id), Some(12.));
     }
 }
+
+#[test]
+fn opacity_does_not_move_a_baseline_aligned_row_as_its_child_fades() {
+    use incular_config::{CrossAxisAlignment, MainAxisSize};
+    use incular_text::{TextBaseline, TextEngine, TextStyle};
+    use incular_widgets::{Opacity, Row, internal::Key};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let family = "Pinned Flutter opacity baseline";
+    let mut engine = TextEngine::with_system_fonts(false);
+    assert!(engine.register_font_bytes_as(family, std::fs::read(font).unwrap()));
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let letter = |font_size| {
+        Text::new("a")
+            .text_direction(TextDirection::Ltr)
+            .style(TextStyle::new().font_family(family).font_size(font_size))
+    };
+    let scene = |alpha| {
+        Row::new([
+            Widget::from(Opacity::new(alpha, letter(32.))).with_key("fade"),
+            Widget::from(letter(16.)).with_key("short"),
+        ])
+        .text_direction(TextDirection::Ltr)
+        .main_axis_size(MainAxisSize::Min)
+        .cross_axis_alignment(CrossAxisAlignment::Baseline)
+        .text_baseline(TextBaseline::Alphabetic)
+        .into()
+    };
+    let root = tree.mount(scene(1.)).unwrap();
+    let id = tree.render_id(root).unwrap();
+    let faded = tree.element_with_key(&Key::from("fade")).unwrap();
+    let short = tree.element_with_key(&Key::from("short")).unwrap();
+    let bounds = Constraints::at_most(100., 80.);
+    for alpha in [1., 0.5, 0., 1.] {
+        tree.update(root, scene(alpha)).unwrap();
+        tree.layout(bounds).unwrap();
+        assert_eq!(tree.dry_alphabetic_baseline(id, bounds), Some(24.));
+        assert_eq!(tree.baseline(id), Some(24.));
+        assert_eq!(
+            tree.element_bounds(faded).unwrap().size,
+            Size::new(32., 32.)
+        );
+        assert_eq!(tree.element_bounds(short).unwrap().origin.y, 12.);
+        assert_eq!(tree.root_layout_size(), Some(Size::new(48., 32.)));
+    }
+}

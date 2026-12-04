@@ -361,3 +361,15 @@ policy. The childed input and repaint wrappers preserve both
 baseline metrics. Hit routing, semantics and retained layer ownership
 are unchanged. Four authored Flutter checks and 53 focused native
 checks passed. No original registration credit was added.
+
+## Opacity does not shift a baseline-aligned row
+
+The authored pinned proxy fixture fades 32 px text beside 16 px
+text across alpha 1, 0.5, 0, then 1. The retained row stays
+48 × 32 with baseline 24, placing the shorter text 12 px down.
+Incular's dry row already agreed, but its live Opacity proxy had
+discarded the taller child's baseline and left the sibling at y=0.
+The live proxy now preserves the child's baseline across the fade
+without changing compositor, hit, or semantics behavior. Five
+authored Flutter checks and 54 focused native tests passed. No
+original registration credit was added.
