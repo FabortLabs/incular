@@ -113,3 +113,89 @@ fn exceptional_conic_weights_emit_the_expected_lines_or_quadratic() {
         );
     }
 }
+
+#[test]
+fn relative_verbs_match_absolute_path_and_explicit_control_geometry() {
+    type Draw = fn(&mut PathBuilder, Offset);
+    let pairs: [(Draw, Draw); 4] = [
+        (
+            |path, start| {
+                path.line_to(start + Offset::new(18., 7.));
+            },
+            |path, _| {
+                path.relative_line_to(Offset::new(18., 7.));
+            },
+        ),
+        (
+            |path, start| {
+                path.quadratic_to(start + Offset::new(10., 18.), start + Offset::new(18., 7.));
+            },
+            |path, _| {
+                path.relative_quadratic_to(Offset::new(10., 18.), Offset::new(18., 7.));
+            },
+        ),
+        (
+            |path, start| {
+                path.cubic_to(
+                    start + Offset::new(2., 14.),
+                    start + Offset::new(11., 16.),
+                    start + Offset::new(18., 7.),
+                );
+            },
+            |path, _| {
+                path.relative_cubic_to(
+                    Offset::new(2., 14.),
+                    Offset::new(11., 16.),
+                    Offset::new(18., 7.),
+                );
+            },
+        ),
+        (
+            |path, start| {
+                path.conic_to(
+                    start + Offset::new(10., 18.),
+                    start + Offset::new(18., 7.),
+                    0.4,
+                );
+            },
+            |path, _| {
+                path.relative_conic_to(Offset::new(10., 18.), Offset::new(18., 7.), 0.4);
+            },
+        ),
+    ];
+    let begin = Offset::new(22., 31.);
+    let last = Offset::new(28., 43.);
+    for (absolute, relative) in pairs {
+        for (phase, origin) in [(0, Offset::ZERO), (1, last), (2, begin)] {
+            let base = || {
+                let mut path = Path::builder();
+                if phase >= 1 {
+                    path.move_to(begin).line_to(last);
+                }
+                if phase == 2 {
+                    path.line_to(Offset::new(41., 38.)).close();
+                }
+                path
+            };
+            let mut expected = base();
+            absolute(&mut expected, origin);
+            let mut actual = base();
+            relative(&mut actual, Offset::ZERO);
+            assert_eq!(actual.build(), expected.build());
+        }
+    }
+
+    let mut path = Path::builder();
+    path.move_to(begin)
+        .line_to(last)
+        .close()
+        .relative_move_to(Offset::new(4., 6.))
+        .relative_line_to(Offset::new(18., 7.));
+    assert_eq!(
+        &path.build().bez_path().elements()[3..],
+        &[
+            PathEl::MoveTo(Point::new(26., 37.)),
+            PathEl::LineTo(Point::new(44., 44.))
+        ]
+    );
+}

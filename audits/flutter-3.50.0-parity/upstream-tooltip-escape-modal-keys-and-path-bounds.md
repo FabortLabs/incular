@@ -307,3 +307,18 @@ bounds and the interned mesh identity are still based on drawn geometry.
 
 The pinned probe and 27 focused native curve, stencil and clip tests
 passed. This authored comparison adds no original registration.
+
+## Relative path verbs
+
+The pinned probe uses relative line, quadratic, cubic, and conic commands
+on a new path, on an open path, and immediately after a close. The same
+endpoint delta reaches (18,7), (46,50), and (40,38) respectively. All
+control offsets use the point at entry to the verb. A relative move
+after the close starts at (26,37), and the next relative line ends at
+(44,44).
+
+The native builder now exposes all five relative commands and shares the
+absolute command path, including the original conic controls for bounds.
+The test compares the actual path representation against explicit
+absolute commands. The pinned probe and 20 focused native path checks
+passed; no original registration count changes.

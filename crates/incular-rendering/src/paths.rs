@@ -537,44 +537,73 @@ pub struct PathBuilder {
     conics: Vec<ConicSpan>,
 }
 impl PathBuilder {
+    fn current_point(&self) -> Point {
+        let elements = self.path.elements();
+        match elements.last() {
+            None => Point::ORIGIN,
+            Some(PathEl::ClosePath) => elements.iter().rev().find_map(|element| {
+                match element {
+                    PathEl::MoveTo(start) => Some(*start),
+                    _ => None,
+                }
+            }).unwrap_or(Point::ORIGIN),
+            Some(element) => element.end_point().unwrap_or(Point::ORIGIN),
+        }
+    }
+
     /// Flutter begins an implicit contour at zero, or at the starting point
     /// of the contour just closed. A drawable Kurbo contour needs that move.
     fn ensure_open_contour(&mut self) {
-        let elements = self.path.elements();
-        let start = match elements.last() {
-            None => Point::ORIGIN,
-            Some(PathEl::ClosePath) => elements
-                .iter()
-                .rev()
-                .find_map(|element| match element {
-                    PathEl::MoveTo(start) => Some(*start),
-                    _ => None,
-                })
-                .unwrap_or(Point::ORIGIN),
-            _ => return,
-        };
-        self.path.move_to(start);
+        if matches!(self.path.elements().last(), None | Some(PathEl::ClosePath)) {
+            self.path.move_to(self.current_point());
+        }
     }
 
     pub fn move_to(&mut self, p: Offset) -> &mut Self {
         self.path.move_to(point(p));
         self
     }
+    /// Starts a contour at an offset from the current point.
+    pub fn relative_move_to(&mut self, delta: Offset) -> &mut Self {
+        self.move_to(relative_point(self.current_point(), delta))
+    }
+
     pub fn line_to(&mut self, p: Offset) -> &mut Self {
         self.ensure_open_contour();
         self.path.line_to(point(p));
         self
     }
+    /// Adds a line to an offset from the current point.
+    pub fn relative_line_to(&mut self, delta: Offset) -> &mut Self {
+        self.line_to(relative_point(self.current_point(), delta))
+    }
+
     pub fn quadratic_to(&mut self, c: Offset, p: Offset) -> &mut Self {
         self.ensure_open_contour();
         self.path.quad_to(point(c), point(p));
         self
     }
+    /// Adds a quadratic with both offsets relative to the original point.
+    pub fn relative_quadratic_to(&mut self, control: Offset, end: Offset) -> &mut Self {
+        let origin = self.current_point();
+        self.quadratic_to(relative_point(origin, control), relative_point(origin, end))
+    }
+
     pub fn cubic_to(&mut self, a: Offset, b: Offset, p: Offset) -> &mut Self {
         self.ensure_open_contour();
         self.path.curve_to(point(a), point(b), point(p));
         self
     }
+    /// Adds a cubic with all three offsets relative to the original point.
+    pub fn relative_cubic_to(&mut self, a: Offset, b: Offset, end: Offset) -> &mut Self {
+        let origin = self.current_point();
+        self.cubic_to(
+            relative_point(origin, a),
+            relative_point(origin, b),
+            relative_point(origin, end),
+        )
+    }
+
     /// Flutter `Path.conicTo`: a rational quadratic Bézier with weight
     /// `weight`, drawn as cubics. The conic is halved twice (Skia's
     /// `SkConic::chop`) and each quarter becomes the cubic whose handles
@@ -623,6 +652,12 @@ impl PathBuilder {
         append_conic(&mut self.path, start, control, point(end), weight, 2);
         self.conics.push(ConicSpan { first, end: self.path.elements().len(), control });
         self
+    }
+
+    /// Adds a conic with its control and endpoint relative to the current point.
+    pub fn relative_conic_to(&mut self, control: Offset, end: Offset, weight: f32) -> &mut Self {
+        let origin = self.current_point();
+        self.conic_to(relative_point(origin, control), relative_point(origin, end), weight)
     }
 
     /// Adds a closed rounded rectangle, its arcs as cubics within 0.01
@@ -701,6 +736,13 @@ impl PathBuilder {
 
 fn point(offset: Offset) -> Point {
     Point::new(f64::from(offset.x), f64::from(offset.y))
+}
+
+fn relative_point(origin: Point, delta: Offset) -> Offset {
+    Offset::new(
+        (origin.x + f64::from(delta.x)) as f32,
+        (origin.y + f64::from(delta.y)) as f32,
+    )
 }
 
 /// Target world-space curve deviation for analytic clip fallbacks: a
