@@ -64,3 +64,18 @@ INCULAR_CANVAS_VERTICES_OUTPUT=/existing/output/directory \
 INCULAR_CANVAS_VERTICES_OUTPUT=/existing/output/directory \
   bash "$r" probe canvas_vertices_tile_test.dart
 ```
+
+## Radial and sweep reference
+
+Four further 16 × 16 Flutter reference frames record a clamped radial
+gradient, mirrored radial gradient with remapped texture coordinates,
+full sweep, and a decaled 270° sweep with remapped coordinates. All
+share the same 55-pixel triangle geometry. The decaled sweep admits
+47 colored pixels; the other three fill all 55. None of these four
+frames is a native parity claim.
+
+```sh
+r=audits/flutter-3.50.0-parity/run-reference-linux.sh
+INCULAR_CANVAS_VERTICES_OUTPUT=/existing/output/directory \
+  bash "$r" probe canvas_vertices_radial_sweep_test.dart
+```
