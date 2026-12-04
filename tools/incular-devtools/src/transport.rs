@@ -772,24 +772,11 @@ async fn apply_message<S>(
                     .frame_arrivals
                     .retain(|window, _| live.contains(window));
                 state.roots.retain(|window, _| live.contains(window));
-                let previous_window = state.active_window;
-                if state
+                let window = state
                     .active_window
-                    .is_none_or(|active| !state.windows.iter().any(|window| window.id == active))
-                {
-                    state.active_window = state.windows.first().map(|window| window.id);
-                }
-                if state.active_window != previous_window {
-                    state.nodes.clear();
-                    state.tree_payload_bytes = 0;
-                    state.rows.clear();
-                    state.expanded.clear();
-                    state.selected = None;
-                    state.hovered = None;
-                    state.details = None;
-                    state.tree_revision = 0;
-                    state.tree_truncated = false;
-                }
+                    .filter(|active| live.contains(active))
+                    .or_else(|| state.windows.first().map(|window| window.id));
+                state.switch_window(window);
                 state.tree_retry_sent = false;
                 state.push_console(
                     "info",
@@ -852,7 +839,11 @@ async fn apply_message<S>(
                 if tree_revision < state.tree_revision {
                     None
                 } else {
+                    let deferred_pick = state.selected.filter(|id| !state.nodes.contains_key(id));
                     state.apply_tree(tree_revision, deltas);
+                    if let Some(id) = deferred_pick.filter(|id| state.selected == Some(*id)) {
+                        state.select_node(id);
+                    }
                     state.selected
                 }
             } else {
@@ -1167,24 +1158,26 @@ async fn apply_message<S>(
             }
         }
         Message::Event(TargetEvent::WidgetSelectedByUser { window, id }) => {
-            if let Ok(mut state) = model.lock() {
-                state.active_window = Some(window);
+            let inspection = if let Ok(mut state) = model.lock() {
+                state.switch_window(Some(window));
                 state.hovered = None;
                 state.select_mode = false;
-                if !state.select_node(id) {
+                state.picked_revision = state.picked_revision.saturating_add(1);
+                if state.select_node(id) {
+                    RequestMethod::GetNodeDetails { id }
+                } else {
+                    // The picker can report a live target before the UI has
+                    // that window's tree or before its next streamed delta.
                     state.selected = Some(id);
                     state.selection_revision = state.selection_revision.saturating_add(1);
+                    state.details_request = None;
+                    state.details = None;
+                    RequestMethod::GetWidgetTree { window }
                 }
-                state.picked_revision = state.picked_revision.saturating_add(1);
-            }
-            let _ = send_internal_request(
-                model,
-                sink,
-                next,
-                pending,
-                RequestMethod::GetNodeDetails { id },
-            )
-            .await;
+            } else {
+                return;
+            };
+            let _ = send_internal_request(model, sink, next, pending, inspection).await;
             let _ = send_internal_request(
                 model,
                 sink,
@@ -1790,6 +1783,123 @@ mod tests {
             let state = model.lock().unwrap();
             assert_eq!(state.selected_node(), None);
             assert!(state.details.is_none());
+        });
+    }
+
+    #[test]
+    fn choosing_another_window_stops_the_previous_picker_first() {
+        let first = DevWindowId::new(1, 0);
+        let second = DevWindowId::new(2, 0);
+        let mut state = InspectorModel::default();
+        state.activate_window(first);
+        assert!(matches!(state.begin_pick().as_slice(),
+            [RequestMethod::StartInspectMode { window }] if *window == first));
+        assert!(state.select_mode_active());
+        assert!(matches!(state.choose_window(second).as_slice(),
+            [RequestMethod::StopInspectMode { window: old }, RequestMethod::GetWidgetTree { window: new }]
+                if *old == first && *new == second));
+        assert_eq!(state.active_window, Some(second));
+        assert!(!state.select_mode_active());
+        assert!(state.choose_window(second).is_empty());
+    }
+
+    #[test]
+    fn a_pick_in_an_unloaded_window_replaces_the_tree_before_loading_details() {
+        use incular::prelude::{Center, Widget, WindowOptions};
+        let scene = |name| {
+            Widget::from(Center::new(
+                Text::new(name).text_direction(TextDirection::Ltr),
+            ))
+        };
+        let mut app = Application::new(move |_| scene("First window")).unwrap();
+        let first = app.primary_window();
+        let second = app
+            .open_window(WindowOptions::default(), scene("Second window"))
+            .unwrap()
+            .id();
+        let mut capture = |window, name| {
+            app.run_window_frame_at(
+                window,
+                Constraints::tight(Size::new(200., 100.)),
+                Instant::now(),
+            )
+            .unwrap();
+            let window = DevWindowId::new(
+                u64::from(window.index()) + 1,
+                u64::from(window.generation()),
+            );
+            let snapshot = app.devtools_widget_tree(window).unwrap().pop().unwrap();
+            let TreeDelta::Snapshot { root, nodes, .. } = &snapshot else {
+                panic!("expected the live window snapshot");
+            };
+            let leaf = std::iter::once(root.as_ref())
+                .chain(nodes)
+                .find(|node| node.label.as_deref() == Some(name))
+                .unwrap();
+            let details = app.devtools_node_details(leaf.id).unwrap();
+            (window, snapshot, details)
+        };
+        let (first_window, first_snapshot, first_details) = capture(first, "First window");
+        let (second_window, second_snapshot, second_details) = capture(second, "Second window");
+        assert_ne!(first_details.id, second_details.id);
+        let mut state = InspectorModel::default();
+        state.apply_tree(9, [first_snapshot]);
+        assert!(state.select_node(first_details.id));
+        state.details = Some(first_details.clone());
+        let model = Arc::new(crate::inspector::ModelCell::new(state));
+        let updates = Arc::new(tokio::sync::Notify::new());
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let mut sink = futures_util::sink::drain();
+            let mut next = 1;
+            let mut pending = HashMap::new();
+            let first_request = next;
+            send_internal_request(
+                &model, &mut sink, &mut next, &mut pending,
+                RequestMethod::GetNodeDetails { id: first_details.id },
+            ).await.unwrap();
+            let old_tree_request = next;
+            send_internal_request(
+                &model, &mut sink, &mut next, &mut pending, RequestMethod::GetWidgetTree { window: first_window },
+            ).await.unwrap();
+            let new_tree_request = next;
+            apply_message(
+                &model, &updates,
+                Message::Event(TargetEvent::WidgetSelectedByUser { window: second_window, id: second_details.id }),
+                0, &mut sink, &mut next, &mut pending,
+            ).await;
+            {
+                let state = model.lock().unwrap();
+                assert_eq!(state.active_window, Some(second_window));
+                assert_eq!(state.selected_node(), Some(second_details.id));
+                assert!(state.details.is_none(), "the old window's attributes must disappear immediately");
+                assert!(state.nodes.is_empty() && state.rows.is_empty());
+            }
+            assert!(matches!(pending[&new_tree_request].body, RequestMethod::GetWidgetTree { window } if window == second_window));
+            let first_snapshot = app.devtools_widget_tree(first_window).unwrap();
+            for (request_id, payload) in [
+                (first_request, ResponsePayload::NodeDetails(Box::new(first_details))),
+                (old_tree_request, ResponsePayload::WidgetTree { tree_revision: 10, deltas: first_snapshot }),
+                (new_tree_request, ResponsePayload::WidgetTree { tree_revision: 1, deltas: vec![second_snapshot] }),
+            ] {
+                apply_message(
+                    &model, &updates,
+                    Message::Response { request_id, payload: Ok(payload) },
+                    0, &mut sink, &mut next, &mut pending,
+                ).await;
+            }
+            let details_request = next - 1;
+            assert!(matches!(pending[&details_request].body, RequestMethod::GetNodeDetails { id } if id == second_details.id));
+            {
+                let state = model.lock().unwrap();
+                assert!(state.rows.iter().any(|row| row.id == second_details.id));
+                assert!(state.details.is_none());
+            }
+            apply_message(
+                &model, &updates,
+                Message::Response { request_id: details_request, payload: Ok(ResponsePayload::NodeDetails(Box::new(second_details.clone()))) },
+                0, &mut sink, &mut next, &mut pending,
+            ).await;
+            assert_eq!(model.lock().unwrap().details, Some(second_details));
         });
     }
 

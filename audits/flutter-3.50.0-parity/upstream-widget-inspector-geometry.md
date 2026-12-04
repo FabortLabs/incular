@@ -611,3 +611,19 @@ cannot overwrite its new position. A later, actual removal still clears
 the selection and details. Separate model coverage exercises the protocol's
 explicit Move delta as well as the mounted target's Update delta. This
 is an authored behavioral comparison, not an extra original registration.
+
+## A pick before the new window's tree arrives
+
+A native regression built two live application windows and picked a real
+node from a window whose tree the inspector had not loaded yet. Before
+the fix, the selected ID changed but the previous window's properties
+remained visible. The client now retires the old tree, properties and
+revision together, loads the receiving window's actual tree, reveals
+the selected row, and then requests its properties. Delayed replies
+from the previous window cannot replace either panel.
+
+Explicitly switching inspector windows also ends the old picker before
+requesting the new tree, so the previous application window is not left
+intercepting gestures. The transport and neighboring model, tree,
+hover, and UI tests passed (37 focused checks). This is native
+window-transport evidence and adds no original Flutter case.

@@ -108,26 +108,16 @@ pub(crate) fn build_inspector(
             active_window == Some(window.id),
             true,
             move || {
-                if let Ok(mut state) = window_shared.lock() {
-                    if state.active_window == Some(window.id) {
-                        return;
-                    }
-                    state.active_window = Some(window.id);
-                    state.nodes.clear();
-                    state.rows.clear();
-                    state.selected = None;
-                    state.focused_root = None;
-                    state.selection_history.clear();
-                    state.history_cursor = None;
-                    state.hovered = None;
-                    state.details = None;
-                    state.selected_frame = None;
-                    state.selected_range = None;
-                    state.range_anchor = None;
-                    state.timeline_offset = 0;
-                    state.tree_retry_sent = false;
+                let requests = window_shared
+                    .lock()
+                    .map(|mut state| state.choose_window(window.id))
+                    .unwrap_or_default();
+                if requests.is_empty() {
+                    return;
                 }
-                window_bridge.send_or_report(RequestMethod::GetWidgetTree { window: window.id });
+                for request in requests {
+                    window_bridge.send_or_report(request);
+                }
                 window_tick.update(|value| {
                     *value = value
                         .checked_add(1)

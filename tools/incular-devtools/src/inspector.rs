@@ -570,7 +570,56 @@ impl InspectorModel {
 
     /// Makes `window` the window whose tree, overlays and picker are shown.
     pub fn activate_window(&mut self, window: DevWindowId) {
-        self.active_window = Some(window);
+        self.switch_window(Some(window));
+    }
+
+    /// Retires tree and selection state at a window boundary, independently
+    /// of whether the next window was chosen in the UI or by the picker.
+    pub(crate) fn switch_window(&mut self, window: Option<DevWindowId>) -> bool {
+        if self.active_window == window {
+            return false;
+        }
+        self.active_window = window;
+        self.nodes.clear();
+        self.tree_payload_bytes = 0;
+        self.rows.clear();
+        self.expanded.clear();
+        self.selected = None;
+        self.selection_revision = self.selection_revision.saturating_add(1);
+        self.details_request = None;
+        self.details = None;
+        self.selection_history.clear();
+        self.history_cursor = None;
+        self.focused_root = None;
+        self.hovered = None;
+        self.hovered_row = None;
+        self.highlight = None;
+        self.select_mode = false;
+        self.property_error = None;
+        self.tree_revision = 0;
+        self.tree_truncated = false;
+        self.tree_retry_sent = false;
+        self.tree_resync_pending = false;
+        self.selected_frame = None;
+        self.selected_range = None;
+        self.range_anchor = None;
+        self.timeline_offset = 0;
+        true
+    }
+
+    /// Orders the old window's picker teardown before fetching the new
+    /// window, so switching tabs cannot leave application input intercepted.
+    pub(crate) fn choose_window(&mut self, window: DevWindowId) -> Vec<RequestMethod> {
+        if self.active_window == Some(window) {
+            return Vec::new();
+        }
+        let stop = self.end_pick();
+        let clear = self.clear_highlight();
+        self.switch_window(Some(window));
+        stop.into_iter()
+            .chain(clear)
+            .chain([RequestMethod::GetWidgetTree { window }])
+            .collect()
     }
 
     /// The overlay the target is currently asked to draw.
