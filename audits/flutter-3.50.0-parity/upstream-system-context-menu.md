@@ -143,8 +143,7 @@ that UIKit or the camera was exercised on the Linux host.
 
 The remaining native-Linux compatible originals passed, including the
 unsupported-device variants and all six positive-capability platform
-variants. The web-only :65 original was selected but skipped by the
-reference runner because the Linux host is not a browser.
+variants. The browser-only :65 case is compared separately below.
 
 - **:148:** The runtime now accepts the supplied list for a real focused
   editor. Copy, titled Share, and Live Text go out in exactly that order
@@ -216,3 +215,33 @@ returns a typed error instead of building a Flutter widget that
 asserts. The lower-level channel builder remains usable for protocol
 replay. These are 28 Linux protocol and mounted runtime tests, not
 actual UIKit or browser integration.
+
+
+## Browser-hosted iOS does not open a native menu
+
+The unchanged web-only :65 case passed in Chromium with the pinned
+Flutter SDK. Even after its browser context menu is disabled, an
+attempt to use the native iOS menu widget raises an assertion.
+
+An Incular runtime configured for browser text input previously
+accepted the native menu if the mounted editor advertised iOS and a
+capable MediaQuery. The checked request now rejects the browser
+contract before it claims a menu or issues a platform command. The
+native control verifies that the same editor becomes eligible when
+returned to a native iOS policy. Focus, selection and the active
+text client stay intact on rejection. The paired case is a diagnostic
+difference: Flutter asserts during widget construction, while
+Incular returns typed `Unsupported`.
+
+```sh
+CHROME_EXECUTABLE=/path/to/chrome-headless-shell \
+  bash audits/flutter-3.50.0-parity/run-reference-linux.sh web-system-context-menu \
+  widgets/system_context_menu_test.dart 'asserts when built on web (variant: TargetPlatform.iOS)'
+```
+
+The Wasm fixture in Chromium also rejects a capability advertised by
+the mounted iOS-policy editor, retaining focus, selection and keyboard
+client with no system-menu command. Its neighboring real textarea,
+context-menu clipboard, and retired-client cases passed unchanged.
+All 24 focused Linux runtime checks passed; no UIKit presentation
+is claimed.

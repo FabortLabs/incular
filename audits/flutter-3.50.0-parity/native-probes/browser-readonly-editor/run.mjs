@@ -117,6 +117,8 @@ try {
     return state;
   }
   await waitFor(observe, state => state.app !== "not ready", "mounted Wasm application");
+  if (!await evaluate("window.nativeMenuGuardPassed === true")) throw Error("native menu guard did not run");
+  console.log("PASS: browser-hosted iOS editor rejected a native system menu without changing focus, selection or input.");
   const point = await evaluate(`(() => {
     const rect = document.getElementById("surface").getBoundingClientRect();
     return {x: rect.left + 4, y: rect.top + 8};

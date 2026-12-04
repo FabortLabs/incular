@@ -7900,7 +7900,7 @@ packages/flutter/test/widgets/system_context_menu_test.dart	658	IOSSystemContext
 packages/flutter/test/widgets/system_context_menu_test.dart	667	when supportsShowingSystemContextMenu is false, isSupported is false	paired-match	upstream-system-context-menu.md#ios-item-data-and-capability-query
 packages/flutter/test/widgets/system_context_menu_test.dart	695	when supportsShowingSystemContextMenu is true and the platform is iOS, isSupported is true	paired-match	upstream-system-context-menu.md#ios-item-data-and-capability-query
 packages/flutter/test/widgets/system_context_menu_test.dart	35	asserts when built on an unsupported device	paired-mismatch	upstream-system-context-menu.md#native-editor-capability-guard
-packages/flutter/test/widgets/system_context_menu_test.dart	65	asserts when built on web	reference-skipped	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
+packages/flutter/test/widgets/system_context_menu_test.dart	65	asserts when built on web	paired-mismatch	upstream-system-context-menu.md#browser-hosted-ios-does-not-open-a-native-menu
 packages/flutter/test/widgets/system_context_menu_test.dart	113	can be shown and hidden like a normal context menu	partial-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
 packages/flutter/test/widgets/system_context_menu_test.dart	148	can customize the menu items	paired-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
 packages/flutter/test/widgets/system_context_menu_test.dart	227	passing empty items builds the widget but doesn't show the system context menu	partial-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle

@@ -919,6 +919,7 @@ impl Runtime {
     #[must_use]
     pub fn supports_system_context_menu_for_field(&self, field: ElementId) -> bool {
         !cfg!(target_arch = "wasm32")
+            && !self.browser_text_input
             && self.text_target_platform == incular_config::TargetPlatform::Ios
             && self.tree.system_context_menu_field_eligible(field)
     }

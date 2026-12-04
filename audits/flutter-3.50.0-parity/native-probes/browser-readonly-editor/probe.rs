@@ -267,3 +267,65 @@ pub fn other_snapshot() -> String {
         )
     })
 }
+
+/// The browser host must not send a UIKit menu request, even if a mounted
+/// widget advertises iOS and a system-menu capability in its media data.
+#[wasm_bindgen]
+pub fn rejects_ios_system_menu() -> Result<(), JsValue> {
+    use incular_config::{RuntimeEnvironment, TargetPlatform};
+    use incular_platform::CheckedSystemContextMenuError;
+    use incular_widgets::MediaQuery;
+
+    let text = TextEditingController::with_text("one two three");
+    let editor = EditableText::new(text.clone()).text_direction(TextDirection::Ltr);
+    let mut runtime = Runtime::new(
+        MediaQuery::new(
+            RuntimeEnvironment {
+                supports_showing_system_context_menu: true,
+                ..Default::default()
+            },
+            editor,
+        )
+        .into(),
+    )
+    .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    runtime.set_text_target_platform(TargetPlatform::Ios);
+    let constraints = Constraints::tight(Size::new(320., 40.));
+    runtime
+        .run_frame(constraints)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let _ = runtime.handle_input(InputEvent::Pointer {
+            phase,
+            position: Offset::new(8., 8.),
+        });
+    }
+    runtime
+        .run_frame(constraints)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let focus = runtime
+        .focused_element()
+        .ok_or_else(|| JsValue::from_str("the browser probe must focus its mounted editor"))?;
+    let client = runtime
+        .flutter_text_input_configuration()
+        .ok_or_else(|| JsValue::from_str("the focused browser editor must have an input client"))?
+        .0;
+    let selection = TextSelection::new(0, 3);
+    text.set_selection(selection);
+    if !matches!(
+        runtime.show_mounted_system_context_menu(),
+        Err(CheckedSystemContextMenuError::Unsupported)
+    ) || !runtime.take_system_context_menu_commands().is_empty()
+        || runtime.focused_element() != Some(focus)
+        || runtime
+            .flutter_text_input_configuration()
+            .map(|value| value.0)
+            != Some(client)
+        || text.selection() != selection
+    {
+        return Err(JsValue::from_str(
+            "the browser menu guard must leave selection, focus and input intact and send no command",
+        ));
+    }
+    Ok(())
+}

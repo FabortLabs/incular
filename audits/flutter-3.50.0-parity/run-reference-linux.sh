@@ -17,6 +17,7 @@ usage() {
     '       bash run-reference-linux.sh web-image widgets/image_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-html-view widgets/html_element_view_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-selectable widgets/selectable_region_test.dart "Exact full test name" [...]' \
+    '       bash run-reference-linux.sh web-system-context-menu widgets/system_context_menu_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-selectable-menu widgets/selectable_region_context_menu_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-focus widgets/focus_traversal_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-paragraph rendering/paragraph_test.dart "Exact full test name" [...]' \
@@ -49,7 +50,7 @@ case "$mode" in
     [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
     fixture="$audit/reference-probes/test/$test_file"
     ;;
-  upstream|web-probe|web-services-binding|web-raw-keyboard|web-text-input|web-autocomplete|web-editable|web-editable-shortcuts|web-semantics|web-app|web-basic|web-image|web-html-view|web-selectable|web-selectable-menu|web-focus|web-paragraph|web-render-first-frame|web-scaffold|tooling|tooling-integration|scaffold|scaffold-cli|scaffold-probe)
+  upstream|web-probe|web-services-binding|web-raw-keyboard|web-text-input|web-autocomplete|web-editable|web-editable-shortcuts|web-semantics|web-app|web-basic|web-image|web-html-view|web-selectable|web-selectable-menu|web-system-context-menu|web-focus|web-paragraph|web-render-first-frame|web-scaffold|tooling|tooling-integration|scaffold|scaffold-cli|scaffold-probe)
     (( $# >= 1 && $# <= 5 )) || usage
     if [[ "$mode" == web-probe ]]; then
       [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
@@ -110,6 +111,7 @@ case "$mode" in
          [[ "$mode" == web-image && "$test_file" != widgets/image_test.dart ]] ||
          [[ "$mode" == web-html-view && "$test_file" != widgets/html_element_view_test.dart ]] ||
          [[ "$mode" == web-selectable && "$test_file" != widgets/selectable_region_test.dart ]] ||
+         [[ "$mode" == web-system-context-menu && "$test_file" != widgets/system_context_menu_test.dart ]] || \
          [[ "$mode" == web-selectable-menu && "$test_file" != widgets/selectable_region_context_menu_test.dart ]] ||
          [[ "$mode" == web-paragraph && "$test_file" != rendering/paragraph_test.dart ]] ||
          [[ "$mode" == web-render-first-frame && "$test_file" != rendering/first_frame_test.dart ]] ||
@@ -253,6 +255,9 @@ PY
       cp "$fixture" "$source_root/widgets/"{clipboard_utils,editable_text_tester,editable_text_utils,live_text_utils,semantics_tester}.dart "$destination/"
     elif [[ "$mode" == web-selectable ]]; then
       cp "$fixture" "$source_root/widgets/"{button_tester,clipboard_utils,editable_text_tester,keyboard_utils,process_text_utils,semantics_tester,test_page_tester}.dart "$destination/"
+    elif [[ "$mode" == web-system-context-menu ]]; then
+      cp "$fixture" "$source_root/widgets/editable_text_tester.dart" "$destination/"
+      cp "$source_root/system_context_menu_utils.dart" "$scratch/test/"
     elif [[ "$mode" == web-selectable-menu ]]; then
       cp "$fixture" "$source_root/widgets/"{editable_text_tester,web_platform_view_registry_utils}.dart "$destination/"
     elif [[ "$mode" == web-image ]]; then
