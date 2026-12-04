@@ -280,6 +280,7 @@ impl WgpuRenderer {
                 filter.is_some().hash(hasher);
                 if let Some(filter) = filter {
                     filter.coverage_blend.hash(hasher);
+                    filter.alpha_only.hash(hasher);
                     hasher.write(bytemuck::bytes_of(&filter.params));
                 }
                 hasher.write(bytemuck::bytes_of(instance));

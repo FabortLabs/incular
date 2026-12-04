@@ -168,6 +168,13 @@ impl WgpuRenderer {
             Blend::Clear | Blend::DestinationIn | Blend::DestinationOut => return &self.erase_path_pipeline,
             Blend::DestinationOver => BlendMode::DstOver,
             Blend::Source => BlendMode::Plus,
+            Blend::SourceIn => {
+                return if filter.alpha_only {
+                    &self.src_in_alpha_path_pipeline
+                } else {
+                    &self.src_in_rgb_path_pipeline
+                };
+            }
             Blend::SourceAtop => BlendMode::SrcAtop,
             Blend::Xor => BlendMode::Xor,
         };

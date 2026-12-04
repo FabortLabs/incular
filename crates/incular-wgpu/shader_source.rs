@@ -15,7 +15,7 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
             let common = include_str!("src/shaders/path_shader.wgsl");
             let identity = "fn filter_path_source(color: vec4<f32>) -> vec4<f32> { return color; }";
             let (before, after) = common.split_once(identity).expect("path filter hook");
-            let output = "fn filter_path_output(color: vec4<f32>) -> vec4<f32> { return color; }";
+            let output = "fn filter_path_output(color: vec4<f32>, coverage: f32) -> vec4<f32> { return vec4(color.rgb, color.a * coverage); }";
             let (before_output, after_output) = after.split_once(output).expect("path output hook");
             let raw = "fn filter_path_coverage_is_raw() -> bool { return false; }";
             let (before_raw, end) = after_output.split_once(raw).expect("path coverage hook");
@@ -85,15 +85,18 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
         return base;
     }
 
+    if name == "filtered_path_shader" {
+        return format!(
+            "{base}\n{}\n{}\n@fragment fn fs_clipped(input: Out) -> @location(0) vec4<f32> {{ let sample = draw_path_sample(input); return filter_path_output(sample.color, sample.coverage * clip_weight(input.position.xy)); }}",
+            include_str!("src/clip_math.wgsl"),
+            include_str!("src/soft_clip.wgsl"),
+        );
+    }
+
     // Composite already shares clip math and outputs premultiplied color.
     // The other source shaders output straight color and only weight alpha.
     let (math, coverage) = if name == "composite_shader" {
         ("", "color * weight")
-    } else if name == "filtered_path_shader" {
-        (
-            include_str!("src/clip_math.wgsl"),
-            "filter_path_output(vec4<f32>(color.rgb, color.a * weight))",
-        )
     } else {
         (
             include_str!("src/clip_math.wgsl"),

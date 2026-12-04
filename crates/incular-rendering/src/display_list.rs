@@ -112,6 +112,7 @@ pub enum PathCoverageBlend {
     Clear,
     DestinationOver,
     Source,
+    SourceIn,
     SourceAtop,
     Xor,
 }
@@ -1008,6 +1009,7 @@ fn canvas_coverage_blend(paint: &Paint) -> PathCoverageBlend {
         BlendMode::Clear => PathCoverageBlend::Clear,
         BlendMode::DstOver => PathCoverageBlend::DestinationOver,
         BlendMode::Src => PathCoverageBlend::Source,
+        BlendMode::SrcIn => PathCoverageBlend::SourceIn,
         BlendMode::SrcAtop => PathCoverageBlend::SourceAtop,
         BlendMode::Xor => PathCoverageBlend::Xor,
         _ => PathCoverageBlend::SourceOver,

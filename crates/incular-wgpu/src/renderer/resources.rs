@@ -99,6 +99,19 @@ impl WgpuRenderer {
             return;
         }
         let gradient = self.ensure_gradient(brush);
+        let make_binding = |params| {
+            let texture = if let Some(gradient) = gradient {
+                let key = GradientResourceKey {
+                    gradient,
+                    format: self.window_gpu.config.format,
+                };
+                &self.gradient_cache.get(&key)?.resource.resource._texture
+            } else {
+                &self.solid_gradient._texture
+            };
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            Some(self.source_filter_bind_group(&view, &self.gradient_sampler, params))
+        };
         let ([stage, mode], color) = filter.stage().encoded();
         let mask = match coverage_blend {
             incular_painting::PathCoverageBlend::DestinationIn => 1,
@@ -107,6 +120,7 @@ impl WgpuRenderer {
             | incular_painting::PathCoverageBlend::SourceAtop
             | incular_painting::PathCoverageBlend::Xor => 3,
             incular_painting::PathCoverageBlend::Source => 5,
+            incular_painting::PathCoverageBlend::SourceIn => 6,
             _ => 0,
         };
         let params = GpuColorMatrixParams {
@@ -120,23 +134,21 @@ impl WgpuRenderer {
             ..
         }) = batches.last()
             && *previous_gradient == gradient
+            && !previous_filter.alpha_only
             && previous_filter.params == params
             && previous_filter.coverage_blend == coverage_blend
         {
             previous_filter.clone()
         } else {
-            let texture = if let Some(gradient) = gradient {
-                let key = GradientResourceKey { gradient, format: self.window_gpu.config.format };
-                let Some(entry) = self.gradient_cache.get(&key) else {
-                    return;
-                };
-                &entry.resource.resource._texture
-            } else {
-                &self.solid_gradient._texture
+            let Some(binding) = make_binding(params) else {
+                return;
             };
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            let binding = self.source_filter_bind_group(&view, &self.gradient_sampler, params);
-            std::sync::Arc::new(SourcePaintFilter { params, binding, coverage_blend })
+            std::sync::Arc::new(SourcePaintFilter {
+                params,
+                binding,
+                coverage_blend,
+                alpha_only: false,
+            })
         };
         let surface = [self.target_width as f32, self.target_height as f32];
         let instance = path_instance(brush, kind, placement, surface);
@@ -145,31 +157,45 @@ impl WgpuRenderer {
             // premultiplied source using coverage, not source alpha.
             // Encode D' = D(1 - coverage), then add S * coverage. Both
             // draws share one cached mesh, placement, and clip.
-            let texture = if let Some(gradient) = gradient {
-                let key = GradientResourceKey { gradient, format: self.window_gpu.config.format };
-                let Some(entry) = self.gradient_cache.get(&key) else { return; };
-                &entry.resource.resource._texture
-            } else {
-                &self.solid_gradient._texture
-            };
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let mask = GpuColorMatrixParams {
                 matrix: ColorFilter::identity().to_matrix(),
                 stage: [0, 0, 0, 4],
                 color: [0.; 4],
             };
-            let binding = self.source_filter_bind_group(&view, &self.gradient_sampler, mask);
+            let Some(binding) = make_binding(mask) else {
+                return;
+            };
             batches.push(DrawBatch::Path {
                 clip,
                 key,
                 gradient,
                 filter: Some(std::sync::Arc::new(SourcePaintFilter {
-                    params: mask, binding,
+                    params: mask,
+                    binding,
                     coverage_blend: incular_painting::PathCoverageBlend::Clear,
+                    alpha_only: false,
                 })),
                 instance,
             });
         }
+        let alpha_pass = if coverage_blend == incular_painting::PathCoverageBlend::SourceIn {
+            // Write RGB while the original destination alpha is still
+            // available. Then retain its covered alpha contribution
+            // separately, without touching the RGB written by the first pass.
+            let mut alpha = params;
+            alpha.stage[3] = 7;
+            let Some(binding) = make_binding(alpha) else {
+                return;
+            };
+            Some(std::sync::Arc::new(SourcePaintFilter {
+                params: alpha,
+                binding,
+                coverage_blend,
+                alpha_only: true,
+            }))
+        } else {
+            None
+        };
         batches.push(DrawBatch::Path {
             clip,
             key,
@@ -177,6 +203,15 @@ impl WgpuRenderer {
             filter: Some(source_filter),
             instance,
         });
+        if let Some(filter) = alpha_pass {
+            batches.push(DrawBatch::Path {
+                clip,
+                key,
+                gradient,
+                filter: Some(filter),
+                instance,
+            });
+        }
     }
 
     pub(super) fn append_convex_path(

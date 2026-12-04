@@ -269,6 +269,8 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) path_pipeline: DeferredPipeline,
     pub(crate) filtered_path_pipeline: DeferredPipeline,
     pub(crate) erase_path_pipeline: DeferredPipeline,
+    pub(crate) src_in_rgb_path_pipeline: DeferredPipeline,
+    pub(crate) src_in_alpha_path_pipeline: DeferredPipeline,
     pub(crate) covered_path_blend_pipelines: [DeferredPipeline; 4],
     pub(crate) convex_path_pipeline: DeferredPipeline,
     pub(crate) composite_pipeline: DeferredPipeline,
@@ -318,6 +320,8 @@ impl SharedPipelineResources {
             &self.path_pipeline,
             &self.filtered_path_pipeline,
             &self.erase_path_pipeline,
+            &self.src_in_rgb_path_pipeline,
+            &self.src_in_alpha_path_pipeline,
             &self.convex_path_pipeline,
             &self.composite_pipeline,
             &self.straight_alpha_present_pipeline,
@@ -375,6 +379,8 @@ pub(crate) enum PipelineClass {
     Path,
     FilteredPath,
     ErasePath,
+    SrcInRgbPath,
+    SrcInAlphaPath,
     CoveredPathBlend(BlendMode),
     /// Analytic device-pixel coverage of a small solid convex polygon.
     ConvexPath,
@@ -618,6 +624,30 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             blend: ColorBlend::FixedPorterDuff(BlendMode::DstOut),
             stencil: StencilRequirement::ContentEqualKeep,
             color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::SrcInRgbPath,
+            label: "incular source-in RGB path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            // SrcAtop's RGB factors are DstAlpha, OneMinusSrcAlpha.
+            // Shader alpha here represents coverage, not source opacity.
+            blend: ColorBlend::FixedPorterDuff(BlendMode::SrcAtop),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::RED | wgpu::ColorWrites::GREEN | wgpu::ColorWrites::BLUE,
+        },
+        PipelineContract {
+            class: PipelineClass::SrcInAlphaPath,
+            label: "incular source-in alpha path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::FixedPorterDuff(BlendMode::DstOut),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALPHA,
         },
         PipelineContract {
             class: PipelineClass::ConvexPath,
@@ -1041,6 +1071,8 @@ pub(crate) fn create_contract_pipeline(
                 | PipelineClass::Path
                 | PipelineClass::FilteredPath
                 | PipelineClass::ErasePath
+                | PipelineClass::SrcInRgbPath
+                | PipelineClass::SrcInAlphaPath
                 | PipelineClass::CoveredPathBlend(_)
                 | PipelineClass::ConvexPath
                 | PipelineClass::Composite
@@ -1264,6 +1296,8 @@ pub(crate) async fn create_shared_pipeline_resources(
     let path_pipeline = take_pipeline(PipelineClass::Path);
     let filtered_path_pipeline = take_pipeline(PipelineClass::FilteredPath);
     let erase_path_pipeline = take_pipeline(PipelineClass::ErasePath);
+    let src_in_rgb_path_pipeline = take_pipeline(PipelineClass::SrcInRgbPath);
+    let src_in_alpha_path_pipeline = take_pipeline(PipelineClass::SrcInAlphaPath);
     let covered_path_blend_pipelines = COVERED_PATH_BLEND_MODES.map(|mode| take_pipeline(PipelineClass::CoveredPathBlend(mode)));
     let convex_path_pipeline = take_pipeline(PipelineClass::ConvexPath);
     let composite_pipeline = take_pipeline(PipelineClass::Composite);
@@ -1297,6 +1331,8 @@ pub(crate) async fn create_shared_pipeline_resources(
         path_pipeline,
         filtered_path_pipeline,
         erase_path_pipeline,
+        src_in_rgb_path_pipeline,
+        src_in_alpha_path_pipeline,
         covered_path_blend_pipelines,
         convex_path_pipeline,
         composite_pipeline,
