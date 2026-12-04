@@ -897,6 +897,16 @@ impl PathBuilder {
             return self.arc_to(oval, start_angle, sweep_angle, true);
         }
 
+        self.add_oval_contour(oval, nearest.rem_euclid(4.) as usize, sweep > 0.)
+    }
+
+    /// Adds a separate closed oval. It starts at the right midpoint and
+    /// proceeds toward the bottom midpoint for a regular rectangle.
+    pub fn add_oval(&mut self, oval: Rect) -> &mut Self {
+        self.add_oval_contour(oval, 0, true)
+    }
+
+    fn add_oval_contour(&mut self, oval: Rect, mut index: usize, clockwise: bool) -> &mut Self {
         let left = oval.origin.x;
         let right = left + oval.size.width;
         let top = oval.origin.y;
@@ -914,10 +924,9 @@ impl PathBuilder {
             Offset::new(left, top),
             Offset::new(right, top),
         ];
-        let mut index = nearest.rem_euclid(4.) as usize;
         self.move_to(ends[index]);
         for _ in 0..4 {
-            let (control, next) = if sweep > 0. {
+            let (control, next) = if clockwise {
                 (index, (index + 1) % 4)
             } else {
                 let next = (index + 3) % 4;
@@ -1073,6 +1082,40 @@ impl PathBuilder {
         options: ArcToPointOptions,
     ) -> &mut Self {
         self.arc_to_point(relative_point(self.last_stored_point(), delta), options)
+    }
+
+    /// Adds a separate closed rectangle, starting at its supplied origin
+    /// and tracing its width first. The original winding is preserved.
+    pub fn add_rect(&mut self, rect: Rect) -> &mut Self {
+        let left = rect.origin.x;
+        let top = rect.origin.y;
+        let right = left + rect.size.width;
+        let bottom = top + rect.size.height;
+        self.add_polygon(
+            &[
+                rect.origin,
+                Offset::new(right, top),
+                Offset::new(right, bottom),
+                Offset::new(left, bottom),
+            ],
+            true,
+        )
+    }
+
+    /// Adds the vertices as a separate contour. An empty slice does nothing.
+    /// An open polygon leaves its closing edge unstroked.
+    pub fn add_polygon(&mut self, vertices: &[Offset], close: bool) -> &mut Self {
+        let Some((&start, rest)) = vertices.split_first() else {
+            return self;
+        };
+        self.move_to(start);
+        for &vertex in rest {
+            self.line_to(vertex);
+        }
+        if close {
+            self.close();
+        }
+        self
     }
 
     /// Adds a closed rounded rectangle, its arcs as cubics within 0.01
