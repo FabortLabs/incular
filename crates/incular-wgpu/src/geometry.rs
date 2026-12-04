@@ -533,7 +533,10 @@ mod hairline_tests {
         let end = Offset::new(52., 19.);
         builder.move_to(start).line_to(end);
         let path = builder.build();
-        let stroke = Stroke { width: 0., ..Stroke::default() };
+        let stroke = Stroke {
+            width: 0.,
+            ..Stroke::default()
+        };
         for device in [
             Transform::IDENTITY,
             Transform::scale(2.),
