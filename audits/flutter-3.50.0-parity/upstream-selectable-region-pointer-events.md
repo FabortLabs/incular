@@ -206,3 +206,24 @@ cases add no upstream registration credit.
 
 The required wgpu editable-transition pixel check also passed after
 the shared presentation pass changed.
+
+## Character-granularity pointer commands
+
+The pinned RenderParagraph fixture sends start and end edge commands to
+a registered selectable. An isolated first edge does not publish a
+selection. After the other edge arrives, the range can collapse or
+extend; clearing cancels any unfinished pair. For left-to-right
+`how are you`, moving an edge inside the line, to its right, above it,
+or below it keeps the opposite edge fixed and returns the appropriate
+End, Next, or Previous result. The RTL fixture distinguishes a point
+far to screen-left (snap to the start) from one just inside the same
+left edge (select the complete word).
+
+`SelectionEvent::CharacterEdgeUpdate` now exposes that direct command
+for mounted Incular paragraphs and fragments. It resolves in the
+paint plane and computes the caret using only the addressed fragment's
+bounds. This does not implement separate word/paragraph pointer
+commands, general custom-selectable dispatch, or additional registrations
+from the upstream spy suite.
+
+Both pinned cases and all 35 focused native selection tests passed.

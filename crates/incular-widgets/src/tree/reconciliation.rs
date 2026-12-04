@@ -1683,6 +1683,7 @@ impl WidgetTree {
             && old.controller() != new.controller()
         {
             self.static_selections.remove(&id);
+            self.pending_character_edges.remove(&id);
             self.selection_keep_alives.remove(&id);
             self.selection_paint_order.remove(&id);
             let old = old.controller();
@@ -4617,6 +4618,9 @@ impl WidgetTree {
                             .remove(&effect.context.consumer_id());
                     }
                     self.selection_keep_alives.remove(&id);
+                    if !self.pending_character_edges.is_empty() {
+                        self.pending_character_edges.remove(&id);
+                    }
                     match element.widget.kind() {
                         WidgetKind::SelectionListener {
                             notifier, delegate, ..

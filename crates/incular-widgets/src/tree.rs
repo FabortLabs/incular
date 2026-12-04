@@ -2272,6 +2272,9 @@ pub struct WidgetTree {
         Option<retained::TransientPaintOrder>,
     )>,
     static_selections: FastHashMap<ElementId, StaticSelection>,
+    /// The first pointer edge of a direct selection command is not visible
+    /// until the other edge is provided.
+    pending_character_edges: FastHashMap<ElementId, (StaticSelectionPoint, bool)>,
     selection_keep_alives: FastHashMap<ElementId, FastHashMap<ElementId, SelectionKeepAlive>>,
     keyboard_selection_carets: FastHashMap<ElementId, KeyboardSelectionCarets>,
     /// Last command order for paint; it avoids sorting every selected leaf.

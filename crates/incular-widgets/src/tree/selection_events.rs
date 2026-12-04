@@ -1,7 +1,8 @@
 //! Selection commands addressed to an individual retained paragraph.
 use super::*;
 use crate::{SelectionEvent, SelectionExtendDirection, SelectionResult, TextGranularity};
-use incular_text::{TextAffinity, TextBoundaryKind, TextSelection};
+use incular_rendering::SelectionUtils;
+use incular_text::{BoxHeightStyle, BoxWidthStyle, TextAffinity, TextBoundaryKind, TextSelection};
 
 impl WidgetTree {
     /// Selectable text fragments, in source order. A WidgetSpan is
@@ -158,6 +159,41 @@ impl WidgetTree {
                 );
                 return Some(SelectionResult::None);
             }
+            SelectionEvent::CharacterEdgeUpdate { position, is_end } => {
+                let (edge, result) = self.paragraph_character_edge(paragraph, bounds, position)?;
+                let mut selection = if let Some(selection) =
+                    self.static_selections.get(&area).copied()
+                {
+                    selection
+                } else {
+                    let previous =
+                        self.pending_character_edges
+                            .remove(&area)
+                            .filter(|(point, was_end)| {
+                                *was_end != is_end
+                                    && self.selection_area_ancestor(point.element) == Some(area)
+                                    && self.selectable_text_value(point.element)
+                                        .is_some_and(|value| value.is_char_boundary(point.byte))
+                            });
+                    let Some((previous, _)) = previous else {
+                        self.pending_character_edges.insert(area, (edge, is_end));
+                        return Some(result);
+                    };
+                    StaticSelection {
+                        area,
+                        anchor: previous,
+                        extent: previous,
+                    }
+                };
+                if is_end {
+                    selection.extent = edge;
+                } else {
+                    selection.anchor = edge;
+                }
+                self.static_selections.insert(area, selection);
+                self.sync_static_selection(area);
+                return Some(result);
+            }
             SelectionEvent::SelectWord { position } => {
                 let (byte, affinity) =
                     self.selectable_text_affinity_position_at(paragraph, position)?;
@@ -273,6 +309,73 @@ impl WidgetTree {
         self.static_selections.insert(area, selection);
         self.sync_static_selection(area);
         Some(result)
+    }
+
+    fn paragraph_character_edge(
+        &mut self,
+        paragraph: ElementId,
+        bounds: TextRange,
+        position: Offset,
+    ) -> Option<(StaticSelectionPoint, SelectionResult)> {
+        let render = self.render_id(paragraph)?;
+        let local = self.text_local_pointer_position(render, position, None)?;
+        if !local.x.is_finite() || !local.y.is_finite() {
+            return None;
+        }
+        let rect = self
+            .paragraph_selection_boxes_with_style(
+                paragraph,
+                bounds,
+                BoxHeightStyle::Max,
+                BoxWidthStyle::Tight,
+            )?
+            .into_iter()
+            .map(|text_box| text_box.rect)
+            .reduce(|a, b| {
+                let origin = Offset::new(a.origin.x.min(b.origin.x), a.origin.y.min(b.origin.y));
+                let right = (a.origin.x + a.size.width).max(b.origin.x + b.size.width);
+                let bottom = (a.origin.y + a.size.height).max(b.origin.y + b.size.height);
+                Rect::from_origin_size(origin, Size::new(right - origin.x, bottom - origin.y))
+            });
+        let rect = match rect {
+            Some(rect) => rect,
+            None => {
+                let (origin, height) = self.paragraph_caret_metrics(
+                    paragraph, bounds.start, TextAffinity::Downstream, 0.,
+                )?;
+                Rect::from_origin_size(origin, Size::new(0., height))
+            }
+        };
+        let relative = SelectionUtils::get_result_based_on_rect(rect, local);
+        let node = self.renders.get(render.0)?;
+        let RenderKind::Text { text_direction, .. } = node.object.kind() else {
+            return None;
+        };
+        let empty = rect.size.width == 0. || rect.size.height == 0.;
+        let (byte, affinity) = if empty {
+            if relative == SelectionResult::Next {
+                (bounds.end, TextAffinity::Downstream)
+            } else {
+                (bounds.start, TextAffinity::Upstream)
+            }
+        } else {
+            let adjusted = SelectionUtils::adjust_drag_offset(rect, local, *text_direction);
+            let caret = node.text_layout()?.closest_text_position(adjusted);
+            (caret.offset.clamp(bounds.start, bounds.end), caret.affinity)
+        };
+        let result = if empty {
+            relative
+        } else if byte == bounds.end {
+            SelectionResult::Next
+        } else if byte == bounds.start {
+            SelectionResult::Previous
+        } else {
+            relative
+        };
+        Some((
+            StaticSelectionPoint { element: paragraph, byte, affinity },
+            result,
+        ))
     }
 
     pub(super) fn extend_paragraph_granularly(

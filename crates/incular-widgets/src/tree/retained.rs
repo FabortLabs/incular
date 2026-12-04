@@ -165,6 +165,7 @@ impl WidgetTree {
             compositor_scratch: Vec::new(),
             lifted_scene: None,
             static_selections: FastHashMap::default(),
+            pending_character_edges: FastHashMap::default(),
             selection_keep_alives: FastHashMap::default(),
             keyboard_selection_carets: FastHashMap::default(),
             selection_paint_order: FastHashMap::default(),

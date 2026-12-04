@@ -61,6 +61,9 @@ pub enum SelectionEvent {
     Clear,
     SelectAll,
     SelectWord { position: Offset },
+    /// Moves one selection edge to the character caret nearest a point in
+    /// view coordinates. The other edge of an existing range stays fixed.
+    CharacterEdgeUpdate { position: Offset, is_end: bool },
     /// Selects the logical paragraph under a point in view coordinates.
     /// With `absorb`, selects the entire addressed fragment and returns
     /// `SelectionResult::Next`, irrespective of the point.

@@ -1573,7 +1573,7 @@ impl WidgetTree {
     // Once hit routing finds the text, character positions follow its
     // paint plane. Do not fall back to an unprojected point if that
     // projection itself has no inverse.
-    fn text_local_pointer_position(
+    pub(super) fn text_local_pointer_position(
         &self,
         render: RenderObjectId,
         point: Offset,
@@ -3328,8 +3328,9 @@ impl WidgetTree {
             return false;
         };
         self.keyboard_selection_carets.remove(&area);
+        let pending = self.pending_character_edges.remove(&area).is_some();
         if self.static_selections.remove(&area).is_none() {
-            return false;
+            return pending;
         }
         self.sync_static_selection(area);
         true
@@ -3746,6 +3747,9 @@ impl WidgetTree {
 
     pub(super) fn sync_static_selection(&mut self, area: ElementId) {
         let selection = self.static_selections.get(&area).copied();
+        if selection.is_some() && !self.pending_character_edges.is_empty() {
+            self.pending_character_edges.remove(&area);
+        }
         if self.keyboard_selection_carets.get(&area)
             .is_some_and(|state| Some(state.selection) != selection)
         {
@@ -4158,6 +4162,9 @@ impl WidgetTree {
                 self.sync_static_selection(area);
             } else {
                 self.static_selections.remove(&area);
+                if !self.pending_character_edges.is_empty() {
+                    self.pending_character_edges.remove(&area);
+                }
                 self.selection_keep_alives.remove(&area);
                 self.selection_paint_order.remove(&area);
             }

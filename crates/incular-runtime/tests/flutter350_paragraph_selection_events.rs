@@ -210,3 +210,91 @@ fn a_new_directional_range_uses_the_first_or_last_line() {
     scene.move_edge(SelectionExtendDirection::Backward, dx);
     scene.range(31, 28);
 }
+
+#[test]
+fn character_pointer_updates_move_only_the_addressed_edge() {
+    use incular_core::Offset;
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    const FACE: &str = "FlutterTest character pointer updates";
+    incular_text::register_application_font_as(FACE, std::fs::read(font).unwrap());
+    for (text, direction) in [
+        ("how are you", TextDirection::Ltr),
+        ("שלום", TextDirection::Rtl),
+    ] {
+        let controller = SelectionAreaController::new();
+        let label = Widget::from(
+            Text::new(text)
+                .text_direction(direction)
+                .style(TextStyle::new().font_family(FACE).font_size(14.)),
+        )
+        .with_key(Key::from("character edge paragraph"));
+        let mut runtime = Runtime::new(Widget::selection_area(
+            controller.clone(),
+            Align::new(Alignment::TOP_LEFT, label).into(),
+        ))
+        .unwrap();
+        runtime
+            .run_frame(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        let paragraph = runtime
+            .tree()
+            .element_with_key(&Key::from("character edge paragraph"))
+            .unwrap();
+        assert_eq!(controller.registered_child_count(), 1);
+        let rect = runtime.tree().element_bounds(paragraph).unwrap();
+        let mut send = |event| {
+            runtime
+                .tree_mut()
+                .dispatch_paragraph_fragment_selection_event(paragraph, 0, event)
+                .unwrap()
+        };
+        let edge = |x, y, is_end| SelectionEvent::CharacterEdgeUpdate {
+            position: Offset::new(x, y),
+            is_end,
+        };
+        if direction == TextDirection::Ltr {
+            assert_eq!(
+                send(SelectionEvent::SelectWord {
+                    position: Offset::new(70., 7.)
+                }),
+                SelectionResult::End
+            );
+            assert_eq!(controller.selected_text(), "are");
+            for (event, result, range, selected) in [
+                (edge(140., 7., true), SelectionResult::End, (4, 10), "are yo"),
+                (edge(15., 7., false), SelectionResult::End, (1, 10), "ow are yo"),
+                (edge(200., 7., true), SelectionResult::Next, (1, 11), "ow are you"),
+                (edge(200., -5., true), SelectionResult::Previous, (1, 0), "h"),
+                (edge(15., 100., false), SelectionResult::Next, (11, 0), "how are you"),
+            ] {
+                assert_eq!(send(event), result, "{event:?}");
+                assert_eq!(controller.selected_text(), selected, "{event:?}");
+                assert_eq!(
+                    controller.selection().range,
+                    Some(SelectedContentRange::new(range.0, range.1))
+                );
+            }
+        } else {
+            let y = rect.origin.y + rect.size.height / 2.;
+            let left = rect.origin.x;
+            let right = left + rect.size.width;
+            send(edge(right - 0.5, y, false));
+            assert_eq!(controller.selection().status, SelectionStatus::None);
+            assert_eq!(controller.selection().range, None);
+            send(SelectionEvent::Clear);
+            send(edge(left + 0.5, y, true));
+            assert_eq!(controller.selection().status, SelectionStatus::None);
+            send(SelectionEvent::Clear);
+            send(edge(right - 0.5, y, false));
+            send(edge(left - 50., y, true));
+            assert_eq!(controller.selection().status, SelectionStatus::Collapsed);
+            assert_eq!(controller.selected_text(), "");
+            send(edge(left + 0.5, y, true));
+            assert_eq!(controller.selection().status, SelectionStatus::Uncollapsed);
+            assert_eq!(controller.selected_text(), text);
+        }
+    }
+}
