@@ -25,7 +25,8 @@ use std::{
 };
 
 use incular_accessibility::{
-    MobileAccessibilityNode, MobileAccessibilityUpdate, Role, SemanticAction, SemanticActionKind,
+    CheckedState, MobileAccessibilityNode, MobileAccessibilityUpdate, Role, SemanticAction,
+    SemanticActionKind,
     SemanticsHitTestBehavior,
 };
 use incular_core::Rect;
@@ -484,11 +485,18 @@ fn apply_node(
         TEXT_INPUT_ATTRIBUTE,
         role.filter(|_| is_text_input(semantic.role)),
     );
-    set_or_remove(
-        &element,
-        "aria-checked",
-        state.checked.map(|checked| checked.to_string()).as_deref(),
-    );
+    let checked = match state.checked {
+        Some(CheckedState::Unchecked) => Some("false"),
+        Some(CheckedState::Checked) => Some("true"),
+        Some(CheckedState::Indeterminate) => Some("mixed"),
+        // A switch can declare its on/off state without a checked field.
+        // Other roles retain their own state and existing checked mapping.
+        None if semantic.role == Role::Switch => {
+            state.toggled.map(|on| if on { "true" } else { "false" })
+        }
+        None => None,
+    };
+    set_or_remove(&element, "aria-checked", checked);
     set_or_remove(
         &element,
         "aria-expanded",
