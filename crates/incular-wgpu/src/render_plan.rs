@@ -263,6 +263,20 @@ pub(crate) fn stroke_mesh_kind(stroke: Stroke, placement: PathPlacement) -> Opti
     })
 }
 
+pub(crate) fn fill_mesh_kind(rule: FillRule, placement: PathPlacement) -> PathMeshKind {
+    let physical_scale = if placement.transform.is_translation() {
+        f64::from(placement.scale)
+    } else {
+        let [a, b, c, d, ..] = placement.transform.to_kurbo().as_coeffs();
+        f64::from(placement.scale) * a.hypot(b).max(c.hypot(d))
+    };
+    if physical_scale > 2. {
+        PathMeshKind::DetailedFill(rule)
+    } else {
+        PathMeshKind::Fill(rule)
+    }
+}
+
 pub(crate) fn stroke_fringe_for_placement(
     path: &Path,
     mut kind: PathMeshKind,
@@ -361,7 +375,7 @@ pub(crate) fn stroke_reach_factor(cap: LineCap, join: LineJoin, miter_limit: f32
 /// line, whose bounds have zero area, although its stroke has area.
 pub(crate) fn mesh_bounds_outset(kind: PathMeshKind) -> f32 {
     match kind {
-        PathMeshKind::Fill(_) | PathMeshKind::HardEdgeRect => 0.,
+        PathMeshKind::Fill(_) | PathMeshKind::DetailedFill(_) | PathMeshKind::HardEdgeRect => 0.,
         PathMeshKind::Stroke {
             width,
             cap,
@@ -2075,6 +2089,24 @@ mod sweep_sector_test;
 #[cfg(test)]
 mod hairline_tests {
     use super::*;
+
+    #[test]
+    fn fill_mesh_detail_is_bounded_and_independent_of_translation() {
+        let kind = |transform, scale| fill_mesh_kind(
+            FillRule::NonZero,
+            PathPlacement { transform, scale },
+        );
+        let standard = PathMeshKind::Fill(FillRule::NonZero);
+        let detailed = PathMeshKind::DetailedFill(FillRule::NonZero);
+        let translated = Transform::translation(Offset::new(152., -41.));
+        assert_eq!(kind(Transform::IDENTITY, 1.), standard);
+        assert_eq!(kind(translated, 2.), standard);
+        assert_eq!(kind(Transform::IDENTITY, 3.), detailed);
+        assert_eq!(kind(translated, 3.), detailed);
+        assert_eq!(kind(Transform::IDENTITY, 4.), detailed);
+        assert_eq!(kind(Transform::IDENTITY, 16.), detailed);
+        assert_eq!(kind(Transform::scale_non_uniform(1., 3.), 1.), detailed);
+    }
 
     #[test]
     fn hairline_cache_keys_include_device_scaling_but_not_translation() {

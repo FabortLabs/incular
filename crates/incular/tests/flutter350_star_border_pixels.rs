@@ -95,7 +95,6 @@ fn star_and_polygon_parameters_follow_the_pinned_raster() {
         include_bytes!(
             "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/star-border-parameter-coverage.zlib"
         ),
-        &[],
     );
 }
 
@@ -109,11 +108,6 @@ fn star_and_polygon_parameters_follow_the_original_3x_goldens() {
         include_bytes!(
             "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/star-border-original-parameters.zlib"
         ),
-        &[EdgeCoverageDifference {
-            scene: "point_rounding_100",
-            locations: &[(1198, 0), (1201, 0)],
-            minimum_alpha: 246,
-        }],
     );
 }
 
@@ -190,23 +184,13 @@ fn star_morphs_follow_the_pinned_raster_in_both_directions() {
         include_bytes!(
             "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/star-border-morph-coverage.zlib"
         ),
-        &[],
     );
-}
-
-// Explicitly documented physical-clip differences for a single reference
-// frame. A closer match passes; any new location or larger delta is a failure.
-struct EdgeCoverageDifference {
-    scene: &'static str,
-    locations: &'static [(u32, u32)],
-    minimum_alpha: u8,
 }
 
 fn check_raster<N: AsRef<str>>(
     pixel_ratio: f32,
     fixtures: impl IntoIterator<Item = (N, Rc<dyn ShapeBorder>)>,
     mut frames: &[u8],
-    known_edge_differences: &[EdgeCoverageDifference],
 ) {
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -293,12 +277,7 @@ fn check_raster<N: AsRef<str>>(
                     let tiny_clip_delta = surface_edge
                         && wanted[3] == 255
                         && wanted[..3] == got[..3]
-                        && (got[3] >= minimum_edge_alpha
-                            || known_edge_differences.iter().any(|difference| {
-                                name == difference.scene
-                                    && got[3] >= difference.minimum_alpha
-                                    && difference.locations.contains(&(x, y))
-                            }));
+                        && got[3] >= minimum_edge_alpha;
                     if wanted != got && !tiny_clip_delta {
                         first_bad.get_or_insert((x, y, wanted, got));
                         mismatched += 1;
@@ -358,5 +337,86 @@ fn every_visible_star_and_polygon_stroke_has_a_mesh() {
         let mesh = incular_wgpu::tessellate_path(path, FillRule::NonZero, Some(stroke))
             .unwrap_or_else(|| panic!("outline dropped before rendering: {name}"));
         assert!(!mesh.indices.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn rounded_star_tip_coverage_near_the_physical_viewport_edge() {
+    use incular_core::{Offset, Transform as Affine};
+    use incular_widgets::Transform;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for rounded star readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    for (offset, edge, column, tolerance) in [
+        (0., [238, 241, 245, 255, 255, 255], [255, 255, 255, 255], 7),
+        (
+            1. / 12.,
+            [173, 176, 180, 183, 187, 191],
+            [191, 255, 255, 255],
+            2,
+        ),
+        (
+            1. / 6.,
+            [109, 112, 116, 119, 123, 127],
+            [127, 255, 255, 255],
+            2,
+        ),
+        (2. / 3., [0; 6], [0, 0, 255, 255], 2),
+    ] {
+        let root = RepaintBoundary::new(Transform::new(
+            Affine::translation(Offset::new(0., offset)),
+            DecoratedShapeBox::new(
+                ShapeDecoration {
+                    color: Some(Color::BLACK),
+                    shape: Rc::new(StarBorder::new().point_rounding(1.)),
+                    gradient: None,
+                    aligned_gradient: None,
+                    shadows: Vec::new(),
+                    image: None,
+                },
+                SizedBox::expand(),
+            ),
+        ));
+        let mut tree = WidgetTree::new();
+        let node = tree.mount(root.into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let scene = tree.record_repaint_boundary_for_image(node, 3.).unwrap();
+        let frame = renderer.capture_layer_image(&scene).unwrap();
+        let alpha = |x: usize, y: usize| frame.rgba8[4 * (y * 2400 + x) + 3];
+        assert_eq!((frame.width, frame.height), (2400, 1800));
+        for (index, expected) in edge.into_iter().enumerate() {
+            let (left, right) = (1194 + index, 1205 - index);
+            let coverage = alpha(left, 0);
+            assert_eq!(
+                coverage,
+                alpha(right, 0),
+                "asymmetric tip at {offset}, {left}"
+            );
+            assert!(
+                coverage.abs_diff(expected) <= tolerance,
+                "row at {offset}, {left}: {coverage} vs {expected}"
+            );
+        }
+        for (y, expected) in column.into_iter().enumerate() {
+            assert!(
+                alpha(1200, y).abs_diff(expected) <= 2,
+                "center at {offset}, row {y}"
+            );
+        }
+        if offset == 0. {
+            assert!(alpha(1198, 0) >= 250 && alpha(1201, 0) >= 250);
+        }
     }
 }

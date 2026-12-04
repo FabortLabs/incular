@@ -48,7 +48,10 @@ impl WgpuRenderer {
         {
             return;
         }
-        let kind = crate::render_plan::stroke_fringe_for_placement(path, kind, placement);
+        let kind = match kind {
+            PathMeshKind::Fill(rule) => crate::render_plan::fill_mesh_kind(rule, placement),
+            _ => crate::render_plan::stroke_fringe_for_placement(path, kind, placement),
+        };
         let key = PathMeshKey {
             path: path.id(),
             kind,
@@ -129,6 +132,10 @@ impl WgpuRenderer {
                     PathMeshKind::Fill(rule) => {
                         self.counters.path_fill_tessellations += 1;
                         tessellate_path(path, rule, None)
+                    }
+                    PathMeshKind::DetailedFill(rule) => {
+                        self.counters.path_fill_tessellations += 1;
+                        crate::geometry::tessellate_detailed_fill(path, rule)
                     }
                     PathMeshKind::HardEdgeRect => path.tight_bounds().map(PathMesh::hard_edge_rect),
                     PathMeshKind::Stroke {

@@ -138,3 +138,31 @@ Flutter's signed path positions for the built-in star; it is not
 an assertion that every compound shape handles inverted paint
 bounds the same. The authored Flutter case and 14 focused native
 tests passed. No upstream registration was added.
+
+## Curve detail at the rounded tip
+
+An authored 3× pinned replay captures the first physical row with the
+rounded tip at y=0, y=0.25, y=0.5, and y=2 physical pixels. The two
+problem samples at x1198 and x1201 previously had alpha 246 in wgpu,
+versus 255 in the unshifted Flutter frame. Shifting by a quarter pixel
+exposes the coverage ramp without the clipped tip: at x1198 Flutter
+gives 187 and the old wgpu mesh 182. The old mesh's alpha changed by
+six levels per column across the central row rather than resolving
+the curvature.
+
+The renderer now selects a second approximation tier for painted
+path fills when their longest transformed axis exceeds two physical
+pixels per path unit. The 3× fill uses a 0.0125-unit tessellation
+tolerance rather than 0.05. The cache has two tiers, not one entry
+per scale or translation. Ordinary-scale fills, hard-edge stencil
+clips, strokes, and the analytic convex path are unchanged.
+
+In the real Vulkan readback both formerly exceptional pixels rise to
+251, and the centered tip rises from 252 to 254. At the quarter- and
+half-pixel offsets all twelve sampled columns are within two channel
+levels of pinned Flutter. The case-specific exemption is no longer
+needed in the forty-scene 3× regression. This improves the edge but
+does not make the original goldens byte-identical.
+
+The pinned four-offset probe and 21 focused native raster, clip and
+mesh checks passed.

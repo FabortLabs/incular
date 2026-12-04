@@ -198,6 +198,8 @@ pub(crate) struct BlurKernel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PathMeshKind {
     Fill(FillRule),
+    /// A finer outline for fills drawn above two device pixels per path unit.
+    DetailedFill(FillRule),
     HardEdgeRect,
     Stroke {
         width: u32,

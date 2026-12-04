@@ -4,6 +4,9 @@ use std::{borrow::Cow, cell::Cell, collections::HashMap};
 
 /// Flattening tolerance for path outlines, in path units.
 const FLATTEN_TOLERANCE: f64 = 0.05;
+/// Keep one additional mesh tier rather than minting a mesh for every scale.
+/// At 3× and 4× this keeps subdivision within 0.05 physical pixels.
+const DETAILED_FILL_TOLERANCE: f64 = FLATTEN_TOLERANCE / 4.;
 /// Accuracy of the stroke-to-outline expansion, in path units.
 const STROKE_TOLERANCE: f64 = 0.01;
 /// Longest antialiasing miter, in half-pixels, at a sharp outline corner.
@@ -101,7 +104,20 @@ pub(crate) fn tessellate_path_with_fringe(
         ),
         None => (Cow::Borrowed(path.bez_path()), fill_rule),
     };
-    tessellate_outline(&outline, fill_rule, boundary, extend_concave_fringe)
+    tessellate_outline(&outline, fill_rule, boundary, extend_concave_fringe, FLATTEN_TOLERANCE)
+}
+
+pub(crate) fn tessellate_detailed_fill(
+    path: &incular_painting::Path,
+    fill_rule: incular_painting::FillRule,
+) -> Option<PathMesh> {
+    tessellate_outline(
+        path.bez_path(),
+        fill_rule,
+        AABoundary::OutsetFill,
+        false,
+        DETAILED_FILL_TOLERANCE,
+    )
 }
 
 pub(crate) fn tessellate_hairline(
@@ -119,7 +135,13 @@ pub(crate) fn tessellate_hairline(
             ..stroke
         },
     )?;
-    let mut mesh = tessellate_outline(&outline, FillRule::NonZero, AABoundary::DirectHairline, false)?;
+    let mut mesh = tessellate_outline(
+        &outline,
+        FillRule::NonZero,
+        AABoundary::DirectHairline,
+        false,
+        FLATTEN_TOLERANCE,
+    )?;
     // Compute the antialias fringe in device space too: an average
     // affine scale is not enough for one-pixel coverage under shear.
     // Cache back in path space so gradients and scrolling keep working.
@@ -146,9 +168,10 @@ fn tessellate_outline(
     fill_rule: FillRule,
     boundary: AABoundary,
     extend_concave_fringe: bool,
+    tolerance: f64,
 ) -> Option<PathMesh> {
     let even_odd = fill_rule == FillRule::EvenOdd;
-    let contours = flatten_contours(outline);
+    let contours = flatten_contours(outline, tolerance);
     if contours.is_empty() {
         return None;
     }
@@ -437,7 +460,7 @@ fn stroke_outline(path: &BezPath, stroke: incular_painting::Stroke) -> Option<Be
 
 /// Closed polylines of the outline. Fill semantics close open subpaths;
 /// repeated points and contours without area are dropped.
-fn flatten_contours(outline: &BezPath) -> Vec<Vec<Point>> {
+fn flatten_contours(outline: &BezPath, tolerance: f64) -> Vec<Vec<Point>> {
     fn finish(current: &mut Vec<Point>, contours: &mut Vec<Vec<Point>>) {
         let mut contour = std::mem::take(current);
         contour.dedup_by(|a, b| a.distance(*b) < 1e-6);
@@ -459,7 +482,7 @@ fn flatten_contours(outline: &BezPath) -> Vec<Vec<Point>> {
     }
     let mut contours = Vec::new();
     let mut current = Vec::new();
-    kurbo::flatten(outline.iter(), FLATTEN_TOLERANCE, |element| match element {
+    kurbo::flatten(outline.iter(), tolerance, |element| match element {
         PathEl::MoveTo(point) => {
             finish(&mut current, &mut contours);
             current.push(point);
