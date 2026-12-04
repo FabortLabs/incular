@@ -738,6 +738,14 @@ endpoints are checked at both device scales. The two full native wheel
 captures were also replayed and are byte-identical to the prior native
 checkpoint; they still differ from their pinned originals.
 
+Reflecting the slope (not just reversing the same endpoints) supplies
+another 30,720 pixels. All flat and 1× projected pixels match. The 2×
+projected capture differs at exactly one pixel, (25, 60): Flutter
+alpha 91 versus wgpu 88. Both engines still agree exactly about which
+pixels receive ink in every isolated capture. The known three-level
+difference is not rounded away or treated as an exact match. The
+separate 12 structural runtime performance checks all passed.
+
 ### A compound stroke cannot use the same outline shortcut
 
 On pinned Flutter, the compound path was drawn as the original stroke
