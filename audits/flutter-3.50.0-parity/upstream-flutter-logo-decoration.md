@@ -384,3 +384,23 @@ pixels, down from 22, with no disagreements on transparent versus visible
 pixels. White and dark opaque mattes each differ at 13 pixels, with a
 maximum channel delta of four. These authored comparisons do not add
 original-registration credit or relax the full-logo golden.
+
+## Shade edges crossing several columns
+
+The shade probe now also draws the triangle as a solid mask. With the
+vertex-row change above, 108 mask alpha values still differed; the
+long, shallow edge can cross three or more columns in one physical row.
+The pinned [wide-strip calculation](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp)
+rounds the first and last triangles separately from the intervening
+coverage ramp. Vulkan now uses the fixed-precision inverse for those
+wider cases. Two-column edges and the bounded quad retain their prior
+paths.
+
+Only three pixels in the shade's last vertex row differ in each
+isolated capture (solid mask, shade over clear, shade over opaque).
+Every other row and the eight existing color controls match, alongside
+four added exact mask samples. The full logo differs in two pixels
+instead of 13; the white and dark matte comparisons each do as well.
+No transparent-versus-visible pixels differ. The complete 480,000-pixel
+golden still has its strict zero-difference assertion; no original
+registration-site credit was added.

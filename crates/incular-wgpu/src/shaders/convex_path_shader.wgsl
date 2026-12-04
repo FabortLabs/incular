@@ -66,8 +66,44 @@ fn weight_byte(coverage: i32, height: i32) -> i32 {
   return select((coverage * height) >> 8u, coverage, height == 255);
 }
 
+fn wide_side_byte(low: f32, high: f32, first: f32, last: f32, height: i32,
+    is_left: bool, a: vec2<f32>, b: vec2<f32>) -> i32 {
+  let delta = select(a - b, b - a, a.y < b.y);
+  let dx = u32(abs(floor(delta.x * 64.)));
+  let dy = u32(delta.y * 64.);
+  if (dx == 0u || dy == 0u || dy >= dx || dy > 65535u) { return -1; }
+
+  // A slope spanning three or more columns needs full 16.16 precision
+  // for the interior ramp. Only its outermost small triangle uses the
+  // short-edge reciprocal buckets.
+  var inverse = (dy << 16u) / dx;
+  if (dx >= 8u && dx < 1024u) {
+    inverse = (dy * ((1u << 22u) / dx)) >> 6u;
+  }
+  let span = i32(last - first);
+  let column = i32(-first);
+  let first_width = u32((first + 1. - low) * 65536.);
+  let last_width = u32((high - last + 1.) * 65536.);
+  let opposite_outer = select(column == span - 1, column == 0, is_left);
+  if (opposite_outer) {
+    let width = select(last_width, first_width, is_left) >> 11u;
+    return min(height, i32((width * width * (inverse >> 11u)) >> 8u));
+  }
+
+  let width = select(first_width, last_width, is_left);
+  let endpoint = (width * inverse) >> 16u;
+  let distance = select(column, span - 1 - column, is_left);
+  var outside = 0;
+  if (distance == 0) {
+    outside = i32((width * endpoint) >> 25u);
+  } else {
+    outside = i32((endpoint + (inverse >> 1u) + u32(distance - 1) * inverse) >> 8u);
+  }
+  return max(0, height - outside);
+}
+
 fn strip_side_byte(crossings: vec2<f32>, slope: f32, edge: u32, shape: u32, height: i32,
-    is_left: bool, separated: bool) -> i32 {
+    is_left: bool, separated: bool, corners: array<vec2<f32>, 4>) -> i32 {
   let low = min(crossings.x, crossings.y);
   let high = max(crossings.x, crossings.y);
   if (low >= 1.) { return select(height, 0, is_left); }
@@ -91,6 +127,10 @@ fn strip_side_byte(crossings: vec2<f32>, slope: f32, edge: u32, shape: u32, heig
     let width = select(middle - low, high - middle, second);
     let triangle = min(i32(width * width * inverse * 128.), height);
     return select(triangle, height - triangle, second == is_left);
+  }
+  if (last >= first + 3.) {
+    return wide_side_byte(low, high, first, last, height, is_left,
+        corners[edge], corners[(edge + 1u) % (shape & 7u)]);
   }
   return -1;
 }
@@ -157,8 +197,8 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: array<vec2<f32>, 4>, shape:
         byte_coverage += weight_byte(unit_byte((right.x + right.y - left.x - left.y) * 0.5), full);
       } else {
         let separated = ceil(max(left.x, left.y)) <= floor(min(right.x, right.y));
-        let l = strip_side_byte(left, slopes[left_edge], left_edge, shape, full, true, separated);
-        let r = strip_side_byte(right, slopes[right_edge], right_edge, shape, full, false, separated);
+        let l = strip_side_byte(left, slopes[left_edge], left_edge, shape, full, true, separated, corners);
+        let r = strip_side_byte(right, slopes[right_edge], right_edge, shape, full, false, separated, corners);
         if (l >= 0 && r >= 0) {
           byte_coverage += max(0, l + r - full);
         } else {

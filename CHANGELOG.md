@@ -862,6 +862,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Long, shallow convex edges now preserve coverage across several
+  pixel columns in wgpu.
+
 - Fractional vertices on small and large convex paths now preserve
   their distinct Flutter edge coverage in wgpu.
 

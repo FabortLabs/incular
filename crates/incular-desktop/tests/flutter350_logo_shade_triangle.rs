@@ -31,13 +31,21 @@ fn logo_shade_triangle_on_clear_and_opaque_surfaces() {
         .line_to(Offset::new(107.4, 142.8))
         .close();
     let path = Arc::new(path.build());
-    for (name, opaque) in [("clear", false), ("opaque", true)] {
+    for (name, opaque, mask) in [
+        ("clear", false, false),
+        ("opaque", true, false),
+        ("mask", false, true),
+    ] {
         let mut canvas = Canvas::default();
         if opaque {
             canvas.rect(bounds, Color::rgba(1, 87, 155, 255));
         }
         canvas.save_transform(transform);
-        canvas.fill_path(path.clone(), gradient.clone(), FillRule::NonZero);
+        if mask {
+            canvas.fill_path(path.clone(), Color::WHITE, FillRule::NonZero);
+        } else {
+            canvas.fill_path(path.clone(), gradient.clone(), FillRule::NonZero);
+        }
         canvas.restore();
         let mut layers = LayerTree::new();
         let root = layers.create_transform(Transform::IDENTITY);
@@ -65,13 +73,28 @@ fn logo_shade_triangle_on_clear_and_opaque_surfaces() {
                 (392, 504, [25, 34, 126, 83]),
             ]
         };
-        for (x, y, expected) in samples {
-            let offset = (y * 800 + x) * 4;
-            assert_eq!(
-                image.rgba8[offset..offset + 4],
-                expected,
-                "{name} at {x},{y}"
-            );
+        if mask {
+            for (x, y, expected) in [
+                (508, 465, 231),
+                (487, 473, 44),
+                (455, 484, 56),
+                (424, 494, 235),
+            ] {
+                assert_eq!(
+                    image.rgba8[(y * 800 + x) * 4 + 3],
+                    expected,
+                    "pinned wide shade edge at {x},{y}"
+                );
+            }
+        } else {
+            for (x, y, expected) in samples {
+                let offset = (y * 800 + x) * 4;
+                assert_eq!(
+                    image.rgba8[offset..offset + 4],
+                    expected,
+                    "{name} at {x},{y}"
+                );
+            }
         }
         let filename = format!("logo-shade-{name}.rgba");
         if let Some(dir) = &output {
@@ -83,7 +106,13 @@ fn logo_shade_triangle_on_clear_and_opaque_surfaces() {
             let mut rgba_count = 0;
             let mut alpha_count = 0;
             let mut max_delta = 0;
-            for (a, b) in expected.chunks_exact(4).zip(image.rgba8.chunks_exact(4)) {
+            let mut off_tip = 0;
+            for (index, (a, b)) in expected
+                .chunks_exact(4)
+                .zip(image.rgba8.chunks_exact(4))
+                .enumerate()
+            {
+                off_tip += usize::from(a != b && index / 800 != 506);
                 rgba_count += usize::from(a != b);
                 alpha_count += usize::from(a[3] != b[3]);
                 max_delta =
@@ -92,12 +121,8 @@ fn logo_shade_triangle_on_clear_and_opaque_surfaces() {
             println!(
                 "{name}: rgba mismatch={rgba_count}, alpha mismatch={alpha_count}, max={max_delta}"
             );
-            if opaque {
-                assert_eq!(alpha_count, 0);
-                assert!(rgba_count <= 13 && max_delta <= 4);
-            } else {
-                assert!(rgba_count <= 246 && alpha_count <= 41);
-            }
+            assert_eq!(off_tip, 0, "{name} differences outside the last vertex row");
+            assert!(rgba_count <= 3, "{name} has {rgba_count} tip differences");
         }
     }
     assert_eq!(renderer.counters().path_fill_tessellations, 0);

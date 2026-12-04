@@ -8,7 +8,11 @@ void main() {
     WidgetTester tester,
   ) async {
     await tester.runAsync(() async {
-      for (final opaque in [false, true]) {
+      for (final (name, opaque, mask) in [
+        ('clear', false, false),
+        ('opaque', true, false),
+        ('mask', false, true),
+      ]) {
         final recorder = ui.PictureRecorder();
         final canvas = ui.Canvas(recorder);
         if (opaque) {
@@ -23,15 +27,15 @@ void main() {
           ..lineTo(120.9, 156.4)
           ..lineTo(107.4, 142.8)
           ..close();
-        canvas.drawPath(
-          shade,
-          ui.Paint()
-            ..shader = ui.Gradient.linear(
-              const ui.Offset(125.1715, 152.2773),
-              const ui.Offset(80.8297, 158.5341),
-              [const ui.Color(0x001A237E), const ui.Color(0x661A237E)],
-            ),
-        );
+        final paint = ui.Paint()..color = const ui.Color(0xFFFFFFFF);
+        if (!mask) {
+          paint.shader = ui.Gradient.linear(
+            const ui.Offset(125.1715, 152.2773),
+            const ui.Offset(80.8297, 158.5341),
+            [const ui.Color(0x001A237E), const ui.Color(0x661A237E)],
+          );
+        }
+        canvas.drawPath(shade, paint);
         final picture = recorder.endRecording();
         try {
           final image = await picture.toImage(800, 600);
@@ -48,8 +52,7 @@ void main() {
               raw.getUint8((800 * 466 + 460) * 4 + 3),
               opaque ? 255 : greaterThan(10),
             );
-            File('logo-shade-${opaque ? "opaque" : "clear"}.rgba')
-                .writeAsBytesSync(data);
+            File('logo-shade-$name.rgba').writeAsBytesSync(data);
           } finally {
             image.dispose();
           }
