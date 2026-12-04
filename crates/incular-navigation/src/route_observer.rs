@@ -3,7 +3,7 @@
 //! are pushed on top of it or popped off it.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::HashMap,
     fmt,
     rc::{Rc, Weak},
@@ -468,12 +468,6 @@ impl ObserverInner {
     }
 }
 
-#[derive(Clone, Copy)]
-enum PendingTransition {
-    Push(RouteId),
-    Pop(RouteId),
-}
-
 /// Flutter's `RouteObserver`: tells subscribed [`RouteAware`]s about
 /// navigation relative to their routes, for every navigator it is attached
 /// to.
@@ -565,51 +559,31 @@ impl RouteObserver {
             *attachment = Some((navigator.downgrade(), token));
             return;
         }
-        let pending = Cell::new(None::<PendingTransition>);
         let token = navigator.observe(move |event| {
             let Some(inner) = inner.upgrade() else {
                 return;
             };
             match event {
-                NavigationEvent::Pushed { route, .. } => {
-                    pending.set(Some(PendingTransition::Push(route.id)));
+                NavigationEvent::Pushed { previous: Some(previous), .. } => {
+                    for aware in inner.subscribers_of(previous.id) {
+                        aware.did_push_next();
+                    }
                 }
-                NavigationEvent::Popped { route, .. } => {
-                    pending.set(Some(PendingTransition::Pop(route.id)));
+                NavigationEvent::Popped { route, previous } => {
+                    // Use the predecessor captured at commit, not a later
+                    // active-route event that a nested commit can overtake.
+                    if let Some(previous) = previous {
+                        for aware in inner.subscribers_of(previous.id) {
+                            aware.did_pop_next();
+                        }
+                    }
+                    // The all-route native observer also reports a pop of
+                    // its last route, where there is no uncovered listener.
                     for aware in inner.subscribers_of(route.id) {
                         aware.did_pop();
                     }
                 }
-                NavigationEvent::Removed { .. } => {
-                    // didRemove does not produce route-aware pop callbacks.
-                    // During pushAndRemoveUntil, an earlier push is pending.
-                }
-                NavigationEvent::Replaced { .. } => pending.set(None),
-                NavigationEvent::ActiveRouteChanged { previous, current } => {
-                    match pending.take() {
-                        // `didPush(route, previousRoute)`.
-                        Some(PendingTransition::Push(pushed))
-                            if current.as_ref().is_some_and(|route| route.id == pushed) =>
-                        {
-                            if let Some(previous) = previous {
-                                for aware in inner.subscribers_of(previous.id) {
-                                    aware.did_push_next();
-                                }
-                            }
-                        }
-                        // `didPop(route, previousRoute)`.
-                        Some(PendingTransition::Pop(popped))
-                            if previous.as_ref().is_some_and(|route| route.id == popped) =>
-                        {
-                            if let Some(current) = current {
-                                for aware in inner.subscribers_of(current.id) {
-                                    aware.did_pop_next();
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+                _ => {}
             }
         });
         self.inner.navigators.borrow_mut().push(token);

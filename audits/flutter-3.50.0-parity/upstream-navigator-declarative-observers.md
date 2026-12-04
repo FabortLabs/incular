@@ -93,3 +93,21 @@ including nested commits and first-start/final-stop gestures. This is a
 native lifetime correction; it adds no original registration credit.
 
 Both unchanged pinned observer cases and 27 focused native tests passed.
+
+## All-route observers uncover before notifying a pop
+
+The pinned authored `RouteObserver<ModalRoute<void>>` sees a popup
+cover a page. On close, the page's `didPopNext` precedes the popup's
+`didPop`. The native all-route observer previously reversed those
+callbacks because it waited for a separate active-route event to
+notify the uncovered route. A nested native push from the popup's
+callback could suppress the uncover notification entirely.
+
+The native observer now delivers both notifications from the committed
+pop and its captured predecessor. The ordinary popup comparison matches
+Flutter, and the native reentry control records uncover, pop, then
+covering push in order. A native pop of the last route still notifies
+that route without inventing a predecessor. The typed page-only
+observer and the original registration count are unchanged.
+
+The pinned popup probe and 19 focused native checks passed.

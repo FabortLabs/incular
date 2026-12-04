@@ -143,3 +143,55 @@ fn a_page_observer_does_not_confuse_identical_route_ids_from_different_navigator
     replacement.push(page("next"));
     assert_eq!(log.borrow().len(), 2);
 }
+
+#[test]
+fn all_route_observer_uncover_precedes_pop_notification_for_a_popup() {
+    let navigator = Navigator::new();
+    let observer = RouteObserver::new();
+    observer.attach(&navigator);
+    let log = Log::default();
+    let home = listener("home", &log);
+    let popup = listener("popup", &log);
+
+    observer.subscribe(&home, navigator.push(page("home")));
+    observer.subscribe(&popup, navigator.push(page("popup").popup(None)));
+    navigator.pop().unwrap();
+
+    assert_eq!(
+        log.take(),
+        [
+            ("home", "push"),
+            ("home", "push next"),
+            ("popup", "push"),
+            ("home", "pop next"),
+            ("popup", "pop"),
+        ]
+    );
+}
+
+#[test]
+fn all_route_observer_uncover_survives_a_nested_navigation_commit() {
+    let navigator = Navigator::new();
+    let observer = RouteObserver::new();
+    observer.attach(&navigator);
+    let log = Log::default();
+    let home = listener("home", &log);
+    let popup: Rc<dyn RouteAware> = Rc::new(RouteAwareCallbacks::new().on_pop({
+        let navigator = navigator.clone();
+        let log = log.clone();
+        move || {
+            log.borrow_mut().push(("popup", "pop"));
+            navigator.push(page("nested"));
+        }
+    }));
+    observer.subscribe(&home, navigator.push(page("home")));
+    observer.subscribe(&popup, navigator.push(page("popup").popup(None)));
+    log.take();
+
+    navigator.pop().unwrap();
+    assert_eq!(navigator.current().unwrap().name, "nested");
+    assert_eq!(
+        log.take(),
+        [("home", "pop next"), ("popup", "pop"), ("home", "push next")]
+    );
+}
