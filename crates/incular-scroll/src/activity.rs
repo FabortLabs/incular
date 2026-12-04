@@ -193,7 +193,6 @@ impl ScrollController {
     /// bubbled ScrollNotifications, another listener cannot consume these.
     /// An instantaneous in-range jump from idle leaves the state unchanged.
     /// Silent driver teardown does not deliver a notification from Drop.
-    #[must_use]
     pub fn add_scrolling_listener(
         &self,
         listener: impl Fn() + 'static,

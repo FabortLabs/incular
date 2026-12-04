@@ -851,7 +851,7 @@ impl ScrollController {
         {
             let mut state = position.state.borrow_mut();
             state.keep_scroll_offset = source.keep_scroll_offset;
-            state.scrollbar_style = source.scrollbar_style.clone();
+            state.scrollbar_style = source.scrollbar_style;
             state.scrollbar_thumb_visibility = source.scrollbar_thumb_visibility;
         }
         position

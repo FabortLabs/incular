@@ -201,7 +201,9 @@ impl MeasuredExtentState {
             Fenwick::from_values(self.chunks.iter().map(|chunk| chunk.values.len() as f64));
         if self.alternating_estimate.is_some() {
             let unmeasured_odd = self.build_unmeasured_odd();
-            self.alternating_estimate.as_mut().unwrap().unmeasured_odd = unmeasured_odd;
+            if let Some(estimate) = &mut self.alternating_estimate {
+                estimate.unmeasured_odd = unmeasured_odd;
+            }
         }
     }
 

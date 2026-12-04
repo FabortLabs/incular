@@ -152,7 +152,6 @@ impl ScrollController {
     /// Observes a published position change once. Unlike a scroll
     /// notification listener, this does not receive activity boundaries,
     /// direction, metrics, or a repeated jump to the current offset.
-    #[must_use]
     pub fn add_position_listener(
         &self,
         listener: impl Fn() + 'static,
