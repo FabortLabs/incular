@@ -733,6 +733,7 @@ impl std::fmt::Debug for WidgetKind {
                 matrix,
                 filter_config,
                 backdrop_key,
+                grouped,
                 ..
             } => f
                 .debug_struct("BackdropFilter")
@@ -742,6 +743,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("matrix", matrix)
                 .field("filter_config", filter_config)
                 .field("backdrop_key", backdrop_key)
+                .field("grouped", grouped)
                 .finish(),
             Self::AnnotatedRegion { sized, .. } => f
                 .debug_struct("AnnotatedRegion")
@@ -1909,6 +1911,7 @@ impl PartialEq for WidgetKind {
                     matrix: m,
                     filter_config: p,
                     backdrop_key: k,
+                    grouped: grouped_a,
                     child: d,
                 },
                 Self::BackdropFilter {
@@ -1918,9 +1921,10 @@ impl PartialEq for WidgetKind {
                     matrix: n,
                     filter_config: q,
                     backdrop_key: l,
+                    grouped: grouped_b,
                     child: h,
                 },
-            ) => a == e && b == f && c == g && m == n && p == q && k == l && d == h,
+            ) => a == e && b == f && c == g && m == n && p == q && k == l && grouped_a == grouped_b && d == h,
             (
                 Self::AnnotatedRegion {
                     annotation: a,

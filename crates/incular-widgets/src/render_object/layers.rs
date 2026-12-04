@@ -1692,9 +1692,15 @@ impl RenderLayers {
                 RenderKind::BackdropFilter {
                     enabled,
                     filter_config,
+                    backdrop_key,
                     ..
                 },
-            ) => sync_backdrop_config(compositor, *layer, *enabled, filter_config.as_deref(), size),
+            ) => {
+                // The first layout may paint directly without a separate
+                // compositor tick. Use the key resolved in the mounted scope.
+                compositor.update_backdrop_key(*layer, *backdrop_key);
+                sync_backdrop_config(compositor, *layer, *enabled, filter_config.as_deref(), size);
+            }
             (
                 LayerAttachment::Annotation { layer },
                 RenderKind::AnnotatedRegion { annotation, sized },

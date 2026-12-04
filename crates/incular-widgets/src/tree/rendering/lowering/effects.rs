@@ -150,6 +150,7 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             matrix,
             filter_config,
             backdrop_key,
+            grouped,
             ..
         } => RenderKind::BackdropFilter {
             blur: *blur,
@@ -157,7 +158,11 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             enabled: *enabled,
             matrix: *matrix,
             filter_config: filter_config.clone(),
-            backdrop_key: *backdrop_key,
+            backdrop_key: if *grouped {
+                context.depend::<crate::compositing::GroupKey>().map(|key| key.0)
+            } else {
+                *backdrop_key
+            },
         },
         WidgetKind::AnnotatedRegion {
             annotation, sized, ..

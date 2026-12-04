@@ -1398,6 +1398,7 @@ pub(crate) enum WidgetKind {
         matrix: Option<incular_core::Transform>,
         filter_config: Option<Arc<incular_rendering::ImageFilterConfig>>,
         backdrop_key: Option<incular_rendering::BackdropKey>,
+        grouped: bool,
         child: Option<Widget>,
     },
     AnnotatedRegion {

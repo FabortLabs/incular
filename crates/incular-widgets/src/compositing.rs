@@ -217,10 +217,8 @@ impl BackdropFilter {
     /// Flutter `BackdropFilter(filter: filter)` for a general
     /// [`ImageFilter`](incular_rendering::ImageFilter): a blur, a matrix, a
     /// colour filter, or a composition of them (`ImageFilter.compose`), whose
-    /// stages filter the backdrop in order. Dilation and erosion have no
-    /// backdrop stage and are refused with
-    /// [`UnsupportedImageFilter`](incular_rendering::UnsupportedImageFilter)
-    /// rather than drawn as a different filter.
+    /// stages filter the backdrop in order. Dilation and erosion use the
+    /// same channel-extrema filter stages as a filtered subtree.
     pub fn image_filter(
         filter: ImageFilter,
         child: impl Into<Widget>,
@@ -354,26 +352,16 @@ fn validate_backdrop_config(
 
 impl From<BackdropFilter> for Widget {
     fn from(value: BackdropFilter) -> Self {
-        let kind = |value: BackdropFilter, backdrop_key| {
-            Widget::from_kind(WidgetKind::BackdropFilter {
-                blur: value.blur,
-                blend_mode: value.blend_mode,
-                enabled: value.enabled,
-                matrix: value.matrix,
-                filter_config: value.filter_config.map(std::sync::Arc::new),
-                backdrop_key,
-                child: value.child,
-            })
-        };
-        if !value.grouped {
-            let key = value.backdrop_key;
-            return kind(value, key);
-        }
-        crate::Builder::new(move |context| {
-            let key = BackdropGroup::of(context);
-            kind(value.clone(), key)
+        Widget::from_kind(WidgetKind::BackdropFilter {
+            blur: value.blur,
+            blend_mode: value.blend_mode,
+            enabled: value.enabled,
+            matrix: value.matrix,
+            filter_config: value.filter_config.map(std::sync::Arc::new),
+            backdrop_key: value.backdrop_key,
+            grouped: value.grouped,
+            child: value.child,
         })
-        .into()
     }
 }
 
@@ -410,7 +398,7 @@ impl BackdropGroup {
 }
 
 #[derive(Clone, Copy)]
-struct GroupKey(BackdropKey);
+pub(crate) struct GroupKey(pub(crate) BackdropKey);
 
 struct GroupState(BackdropKey);
 
