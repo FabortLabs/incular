@@ -33,6 +33,17 @@ fn capture_with_rule(
     coverage: ClipCoverage,
     colors: &[Color],
 ) -> CapturedFrame {
+    capture_under_scissor(renderer, path, rule, coverage, colors, None)
+}
+
+fn capture_under_scissor(
+    renderer: &mut WgpuRenderer,
+    path: Arc<Path>,
+    rule: FillRule,
+    coverage: ClipCoverage,
+    colors: &[Color],
+    hard: Option<Rect>,
+) -> CapturedFrame {
     let mut tree = LayerTree::new();
     let area = Rect::from_origin_size(Offset::ZERO, Size::new(18., 18.));
     let root = tree.create_transform(Transform::IDENTITY);
@@ -43,7 +54,13 @@ fn capture_with_rule(
     }
     let paint = tree.create_picture(list, area);
     tree.set_children(clip, vec![paint]);
-    tree.set_children(root, vec![clip]);
+    if let Some(hard) = hard {
+        let ancestor = tree.create_clip_rect_with_coverage(hard, ClipCoverage::HardEdge);
+        tree.set_children(ancestor, vec![clip]);
+        tree.set_children(root, vec![ancestor]);
+    } else {
+        tree.set_children(root, vec![clip]);
+    }
     tree.set_root(root);
     renderer
         .capture_layer_image(&tree.record_offset_layer_for_image(root, area, 1.).unwrap())
@@ -142,8 +159,8 @@ fn a_simple_concave_polygon_keeps_fractional_coverage_and_its_notch() {
                 ClipCoverage::HardEdge => {
                     assert!(matches!(edge, [0, 0, 0, 0] | [255, 255, 255, 255]))
                 }
-                ClipCoverage::AntiAlias => assert_eq!(edge, [255, 170, 170, 192]),
-                ClipCoverage::AntiAliasWithSaveLayer => assert_eq!(edge, [255, 255, 255, 128]),
+                ClipCoverage::AntiAlias => assert_eq!(edge, [255, 175, 175, 202]),
+                ClipCoverage::AntiAliasWithSaveLayer => assert_eq!(edge, [255, 255, 255, 139]),
             }
         }
         points.reverse();
@@ -255,7 +272,7 @@ fn an_open_path_hit_test_matches_its_fill_without_closing_its_stroke() {
 }
 
 #[test]
-fn a_rotated_concave_clip_matches_square_area_under_both_fill_rules() {
+fn a_rotated_concave_compound_clip_matches_square_area_under_both_fill_rules() {
     fn clipped_area(points: &[(f64, f64)], x: u32, y: u32) -> f64 {
         let mut polygon = points.to_vec();
         for (axis, edge, sign) in [
@@ -307,10 +324,23 @@ fn a_rotated_concave_clip_matches_square_area_under_both_fill_rules() {
     let world = points.map(|(x, y)| (f64::from(x), f64::from(y)));
     let outer = [world[0], world[1], world[2], world[4]];
     let notch = [world[2], world[3], world[4]];
+    // Keep the geometric comparison independent of fixed raster
+    // rounding; the extra disjoint triangle takes the compound path.
+    let extra = [(0.125_f32, 0.125_f32), (1.75, 0.125), (0.125, 1.75)];
+    let extra_area = extra.map(|(x, y)| (f64::from(x), f64::from(y)));
+    let mut builder = Path::builder();
+    for part in [&points[..], &extra[..]] {
+        builder.move_to(Offset::new(part[0].0, part[0].1));
+        for &(x, y) in &part[1..] {
+            builder.line_to(Offset::new(x, y));
+        }
+        builder.close();
+    }
+    let path = Arc::new(builder.build());
     for rule in [FillRule::NonZero, FillRule::EvenOdd] {
         let image = capture_with_rule(
             &mut renderer,
-            polygon(&points),
+            path.clone(),
             rule,
             ClipCoverage::AntiAlias,
             &[Color::WHITE],
@@ -318,7 +348,8 @@ fn a_rotated_concave_clip_matches_square_area_under_both_fill_rules() {
         let mut partial = 0;
         for y in 0..18 {
             for x in 0..18 {
-                let area = clipped_area(&outer, x, y) - clipped_area(&notch, x, y);
+                let area = clipped_area(&outer, x, y) - clipped_area(&notch, x, y)
+                    + clipped_area(&extra_area, x, y);
                 let expected = (area * 255.).round() as u8;
                 assert_eq!(alpha(&image, x, y), expected, "{rule:?} at ({x}, {y})");
                 partial += usize::from((1..255).contains(&expected));
@@ -575,6 +606,86 @@ fn device_rectangle_pairs_match_the_pinned_axis_phase_rasters() {
                     );
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn simple_concave_clip_rows_match_pinned_flutter() {
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    let pinned = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/concave-clip/phases.alpha"
+    );
+    let points: [&[(f32, f32)]; 5] = [
+        &[(2., 2.), (14., 2.), (14., 14.), (8., 8.), (2., 14.)],
+        &[(2., 2.), (14., 2.), (14., 14.), (9., 8.), (2., 14.)],
+        &[
+            (2.125, 2.25),
+            (14.375, 2.75),
+            (13.5, 14.25),
+            (7.625, 8.125),
+            (1.625, 13.875),
+        ],
+        &[
+            (2., 2.),
+            (14., 2.),
+            (14., 6.),
+            (6., 6.),
+            (6., 14.),
+            (2., 14.),
+        ],
+        &[
+            (6.082298279, 2.021497488),
+            (15.778502464, 5.782298088),
+            (12.017702103, 15.478502274),
+            (9.050000191, 8.750000000),
+            (2.321497440, 11.717701912),
+        ],
+    ];
+    for (case, points) in points.into_iter().enumerate() {
+        let shape = polygon(points);
+        for coverage in [
+            ClipCoverage::AntiAlias,
+            ClipCoverage::AntiAliasWithSaveLayer,
+        ] {
+            let frame = capture(&mut renderer, shape.clone(), coverage, &[Color::WHITE]);
+            for (i, rgba) in frame.rgba8.chunks_exact(4).enumerate() {
+                assert_eq!(
+                    rgba[3],
+                    pinned[case * 324 + i],
+                    "case {case} {coverage:?} at ({}, {})",
+                    i % 18,
+                    i / 18
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scissor_that_trims_concave_endpoints_keeps_the_geometric_fallback() {
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    let shape = polygon(&[(2., 2.), (14., 2.), (14., 14.), (8., 8.), (2., 14.)]);
+    for coverage in [
+        ClipCoverage::AntiAlias,
+        ClipCoverage::AntiAliasWithSaveLayer,
+    ] {
+        for (width, expected_alpha) in [(16., 139), (10., 128)] {
+            let clip = Rect::from_origin_size(Offset::ZERO, Size::new(width, 18.));
+            let result = capture_under_scissor(
+                &mut renderer,
+                shape.clone(),
+                FillRule::NonZero,
+                coverage,
+                &[Color::WHITE],
+                Some(clip),
+            );
+            assert_eq!(alpha(&result, 5, 10), expected_alpha);
+            assert_eq!(alpha(&result, width as u32, 9), 0);
         }
     }
 }

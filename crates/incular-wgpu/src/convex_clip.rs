@@ -243,6 +243,7 @@ pub(crate) struct LinearClip {
     edges: [[f32; 4]; 8],
     pub(crate) rectangles: Option<RectPair>,
     len: usize,
+    pub(crate) quantized: Option<QuantizedContour>,
 }
 
 /// A pair of device-aligned rectangles. The intersection
@@ -251,6 +252,72 @@ pub(crate) struct RectPair {
     pub(crate) first: [f32; 4],
     pub(crate) second: [f32; 4],
     pub(crate) overlap_cancels: bool,
+}
+
+/// A small scan-ready contour. Keeping slopes and their reciprocals
+/// in signed/fixed units avoids shifting short, almost exact diagonals.
+pub(crate) struct QuantizedContour {
+    pub(crate) edges: [QuantizedLine; 8],
+    pub(crate) len: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct QuantizedLine {
+    pub(crate) points: [f32; 4],
+    pub(crate) slope: i32,
+    pub(crate) reciprocal: u32,
+}
+
+impl QuantizedContour {
+    fn new(input: &[Point]) -> Option<Self> {
+        use crate::render_plan::convex_edge_ratio;
+        let mut points = [Point::ZERO; 8];
+        for (point, source) in points.iter_mut().zip(input.iter()) {
+            if source.x.abs().max(source.y.abs()) > 8192. {
+                return None;
+            }
+            *point = Point::new(
+                (source.x * 256.).trunc() / 256.,
+                ((source.y * 256.).trunc() / 64. + 0.5).floor() / 4.,
+            );
+        }
+        let points = &points[..input.len()];
+        simple_contour_area(points)?;
+        let mut scan = Self {
+            edges: [QuantizedLine::default(); 8],
+            len: 0,
+        };
+        for (mut a, mut b) in linear_edges(points) {
+            if a.y == b.y {
+                continue;
+            }
+            if a.y > b.y {
+                std::mem::swap(&mut a, &mut b);
+            }
+            let delta = b - a;
+            let dx = (delta.x * 64.).floor() as i64;
+            let dy = (delta.y * 64.) as i64;
+            let slope = convex_edge_ratio(dx, dy);
+            let inv = if dx == 0 {
+                0
+            } else {
+                convex_edge_ratio(dy, dx).abs()
+            };
+            if slope.abs() > 64 * 65536
+                || inv > 64 * 65536
+                || (delta.x - slope as f64 / 65536. * delta.y).abs() > 1. / 16.
+            {
+                return None;
+            }
+            scan.edges[scan.len] = QuantizedLine {
+                points: [a.x as f32, a.y as f32, b.x as f32, b.y as f32],
+                slope: slope as i32,
+                reciprocal: inv as u32,
+            };
+            scan.len += 1;
+        }
+        (scan.len >= 2).then_some(scan)
+    }
 }
 
 impl LinearClip {
@@ -311,6 +378,7 @@ impl LinearClip {
                     bounds: transform.try_transform_rect_bbox(path.tight_bounds()?)?,
                     edges: [[0.; 4]; 8],
                     len: 0,
+                    quantized: None,
                     rectangles: Some(RectPair {
                         first,
                         second,
@@ -339,6 +407,11 @@ impl LinearClip {
             bounds: transform.try_transform_rect_bbox(path.tight_bounds()?)?,
             edges: [[0.; 4]; 8],
             rectangles: None,
+            quantized: if split.is_none() {
+                QuantizedContour::new(first)
+            } else {
+                None
+            },
             len: 0,
         };
         for (vertices, direction) in [(first, first_direction), (second, second_direction)] {

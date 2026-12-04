@@ -238,11 +238,47 @@ impl WgpuRenderer {
         if intersect_clip_with_rect(parent, ClipRect::hard(bounds)) == ClipState::Empty {
             return ClipState::Empty;
         }
+        // The fixed scan establishes edge slopes from the original
+        // endpoints. Do not use it when an ancestor or target might
+        // crop those endpoints before quantization.
+        let contains = |rect: Rect| {
+            bounds.origin.x >= rect.origin.x
+                && bounds.origin.y >= rect.origin.y
+                && bounds.origin.x + bounds.size.width <= rect.origin.x + rect.size.width
+                && bounds.origin.y + bounds.size.height <= rect.origin.y + rect.size.height
+        };
+        let target = Rect::from_origin_size(
+            Offset::ZERO,
+            Size::new(
+                self.target_width as f32 / scale,
+                self.target_height as f32 / scale,
+            ),
+        );
+        let fixed_scan = self.target_width <= 16_384
+            && self.target_height <= 16_384
+            && contains(target)
+            && match parent {
+                ClipState::Unbounded => true,
+                ClipState::Rect(ClipRect { rect, soft: 0 }) => contains(rect),
+                _ => false,
+            };
         if let Some(pair) = shape.rectangles {
             self.soft_clips.push(GpuSoftClip {
                 rect: pair.first,
                 radii: pair.second,
                 link: [parent.soft_index(), 8, u32::from(pair.overlap_cancels), 0],
+            });
+        } else if fixed_scan && let Some(scan) = shape.quantized {
+            let first = self.soft_clips.len() as u32 + 1;
+            self.soft_clips.extend(scan.edges[..scan.len].iter().map(|edge| GpuSoftClip {
+                rect: edge.points,
+                radii: [0.; 4],
+                link: [edge.slope as u32, edge.reciprocal, 0, 0],
+            }));
+            self.soft_clips.push(GpuSoftClip {
+                rect: [0.; 4],
+                radii: [0.; 4],
+                link: [parent.soft_index(), 9, first, scan.len as u32],
             });
         } else {
             let first = self.soft_clips.len() as u32 + 1;

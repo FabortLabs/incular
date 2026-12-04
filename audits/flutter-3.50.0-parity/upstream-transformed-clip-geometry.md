@@ -697,3 +697,31 @@ saved antialiasing. Nonrectangular and rotated compound contours do
 not use this rectangle-only branch.
 
 [pinned-rect-snap]: https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L309-L317
+
+#### Fixed-point scan for a single simple concave contour
+
+For bounded straight concave contours inside their ancestor clip
+and viewport, the reference's fixed-point slopes and reciprocal
+rounding now determine coverage. A nearly diagonal edge can straddle
+two columns even when its analytic area is exactly half the cell.
+Handling those columns separately reproduces the measured alpha 139
+that the plain area integral rendered as 128. An impending change in
+crossing order also splits a row, avoiding a different result at a
+fractional notch or tip. The solid and empty interior fast path does
+not sort partial-edge intervals.
+
+The pinned five-phase fixture includes horizontal-only, diagonal,
+asymmetric, subpixel and rotated concavities. Ordinary and saved
+clip readbacks match all pinned alpha values. The two-draw reference
+sample now matches [255,175,175,202] without isolation and
+[255,255,255,139] after it. The compound-polygon area regression
+continues to check the geometric fallback; endpoint cropping,
+complex/unstable geometry and unsupported compound scans do not
+silently use the fixed single-contour branch.
+
+To regenerate the fixture, run the pinned
+`concave_clip_phase_test.dart` probe with
+`INCULAR_CONCAVE_PHASE_OUTPUT` set and concatenate the five
+`flutter.N.clip.alpha` files in ascending N. For those cases,
+the reference ordinary and saved masks are identical. No original
+registration is promoted for this authored probe.

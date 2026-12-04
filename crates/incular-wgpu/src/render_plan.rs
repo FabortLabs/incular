@@ -977,9 +977,11 @@ pub(crate) fn clip_path_instance(
 
 // Slopes use 16.16 precision; short edges use a quantized reciprocal
 // before multiplication. Both directions are prepared on the CPU.
-fn convex_edge_ratio(numerator: i64, denominator: i64) -> i64 {
-    if (8..1024).contains(&denominator) && numerator.abs() < 131072 {
-        (numerator * ((1 << 22) / denominator)) >> 6
+pub(crate) fn convex_edge_ratio(numerator: i64, denominator: i64) -> i64 {
+    let magnitude = denominator.abs();
+    if (8..1024).contains(&magnitude) && numerator.abs() < 131072 {
+        let reciprocal = ((1 << 22) / magnitude) * denominator.signum();
+        (numerator * reciprocal) >> 6
     } else {
         (numerator << 16) / denominator
     }

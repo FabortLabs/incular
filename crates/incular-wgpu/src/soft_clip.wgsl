@@ -238,6 +238,197 @@ fn paired_rect_clip_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
   return f32(alpha) / 255.;
 }
 
+// For a straight nonconvex contour the run mask evaluates line crossings
+// in fixed precision, without the compact convex scan's horizontal snap.
+fn scan_ceil(value: i32) -> i32 {
+  return (value + 65535) >> 16u;
+}
+
+fn scan_triangle(width: i32, inverse: i32) -> i32 {
+  let w = u32(max(width, 0)) >> 11u;
+  return i32((w * w * (u32(inverse) >> 11u) >> 8u) & 255u);
+}
+
+fn scan_one_span(low: i32, high: i32, height: i32) -> i32 {
+  let alpha = ((low + high) >> 9u);
+  return (alpha * height) >> 8u;
+}
+
+// Only the pixel at local x = 0 is needed. Return the alpha to
+// subtract along the given boundary, including the two-cell shortcut.
+fn scan_outside(low: i32, high: i32, inverse: i32, height: i32, left: bool) -> i32 {
+  let first = low >> 16u;
+  let last = scan_ceil(high);
+  if (first > 0 || last <= 0) { return 0; }
+  let count = last - first;
+  let l = low - (first << 16u);
+  let r = high - (first << 16u);
+  if (count == 1) {
+    if (left) { return scan_one_span(l, r, height); }
+    return scan_one_span(65536 - l, 65536 - r, height);
+  }
+  let w0 = 65536 - l;
+  let w1 = r - ((count - 1) << 16u);
+  let col = -first;
+  if (count == 2) {
+    if (left) {
+      return select(scan_triangle(w1, inverse), height - scan_triangle(w0, inverse), col == 0);
+    }
+    return select(height - scan_triangle(w1, inverse), scan_triangle(w0, inverse), col == 0);
+  }
+  let width = u32(select(w0, w1, left));
+  let projected = (width * u32(inverse)) >> 16u;
+  let from_outer = select(col, count - 1 - col, left);
+  if (from_outer == 0) { return i32((width * projected) >> 25u); }
+  if (from_outer == count - 1) {
+    return height - scan_triangle(select(w1, w0, left), inverse);
+  }
+  return i32((projected + (u32(inverse) >> 1u) + u32(from_outer - 1) * u32(inverse)) >> 8u);
+}
+
+fn quantized_span_in_pixel(left: vec3<i32>, right: vec3<i32>, height: i32) -> i32 {
+  if (left.x > right.x) { return 0; }
+  var lower_left = left.y;
+  var lower_right = right.y;
+  if (lower_left > lower_right) {
+    let overlap_lo = max(min(left.x, left.y), min(right.x, right.y));
+    let overlap_hi = min(max(left.x, left.y), max(right.x, right.y));
+    lower_left = (overlap_lo + overlap_hi) >> 1u;
+    lower_right = lower_left;
+  }
+  let l0 = min(left.x, lower_left);
+  let l1 = max(left.x, lower_left);
+  let r0 = min(right.x, lower_right);
+  let r1 = max(right.x, lower_right);
+  let start = scan_ceil(l1);
+  let end = r0 >> 16u;
+  if ((l0 >> 16u) > 0 || scan_ceil(r1) <= 0) { return 0; }
+  if (start <= end && start <= 0 && end > 0) { return height; }
+  if (start <= end && start > 0) {
+    let count = start - (l0 >> 16u);
+    if (count == 1) { return scan_one_span((start << 16u) - l0, (start << 16u) - l1, height); }
+    if (count == 2) {
+      let first = ((start - 1) << 16u) - l0;
+      let second = l1 - l0 - first;
+      return select(height - scan_triangle(second, left.z), scan_triangle(first, left.z), start == 2);
+    }
+    return max(0, height - scan_outside(l0, l1, left.z, height, true));
+  }
+  if (start <= end) {
+    let count = scan_ceil(r1) - end;
+    if (count == 1) { return scan_one_span(r0 - (end << 16u), r1 - (end << 16u), height); }
+    if (count == 2) {
+      let first = ((end + 1) << 16u) - r0;
+      let second = r1 - r0 - first;
+      return select(scan_triangle(second, right.z), height - scan_triangle(first, right.z), end == 0);
+    }
+    return max(0, height - scan_outside(r0, r1, right.z, height, false));
+  }
+  if (scan_ceil(r1) - (l0 >> 16u) == 1) {
+    return scan_one_span(r0 - l0, r1 - l1, height);
+  }
+  return max(0, height - scan_outside(l0, l1, left.z, height, true)
+      - scan_outside(r0, r1, right.z, height, false));
+}
+
+fn advance_scan(slope: i32, quarter_rows: i32) -> i32 {
+  return slope * (quarter_rows >> 2u) + ((slope * (quarter_rows & 3)) >> 2u);
+}
+
+fn linear_crossings(data: SoftClip, origin: vec2<f32>, top: f32, rows: i32) -> vec4<i32> {
+  let slope = bitcast<i32>(data.link.x);
+  let delta_y = i32((top - data.rect.y) * 4.);
+  let u = i32((data.rect.x - origin.x) * 65536.) + advance_scan(slope, delta_y);
+  let v = u + advance_scan(slope, rows);
+  return vec4(u, v, i32(data.link.y), slope);
+}
+
+fn local_crossings(edge: vec4<i32>) -> vec3<i32> {
+  // Far-away crossings determine winding, but contribute no partial area.
+  return vec3(clamp(edge.xy, vec2(-8388608), vec2(8388608)), edge.z);
+}
+
+fn linear_quantized_weight(point: vec2<f32>, first: u32, count: u32) -> f32 {
+  let origin = point - vec2(0.5);
+  let finish = origin.y + 1.;
+  // Interior and empty pixels are the common cases. If the row crosses
+  // neither a vertex nor an edge at this cell, a winding test is enough.
+  var simple_pixel = true;
+  var right_crossings = 0u;
+  for (var i = 0u; i < count; i += 1u) {
+    let data = soft_clips[first + i];
+    if ((data.rect.y > origin.y && data.rect.y < finish) ||
+        (data.rect.w > origin.y && data.rect.w < finish)) {
+      simple_pixel = false;
+      break;
+    }
+    if (data.rect.y > origin.y || data.rect.w < finish) { continue; }
+    let e = linear_crossings(data, origin, origin.y, 4);
+    if (max(e.x, e.y) <= 0) { continue; }
+    if (min(e.x, e.y) >= 65536) {
+      right_crossings += 1u;
+    } else {
+      simple_pixel = false;
+      break;
+    }
+  }
+  if (simple_pixel) { return f32(right_crossings & 1u); }
+
+  var top = origin.y;
+  var alpha = 0;
+  for (var band = 0u; band < 4u && top < finish; band += 1u) {
+    var bottom = finish;
+    for (var i = 0u; i < count; i += 1u) {
+      let data = soft_clips[first + i].rect;
+      if (data.y > top && data.y < bottom) { bottom = data.y; }
+      if (data.w > top && data.w < bottom) { bottom = data.w; }
+    }
+    if (bottom - top == 0.75) { bottom = top + 0.25; }
+    var sorted: array<vec4<i32>, 8>;
+    var n = 0u;
+    var quarters = i32((bottom - top) * 4.);
+    for (var i = 0u; i < count; i += 1u) {
+      let data = soft_clips[first + i];
+      if (top < data.rect.y || top >= data.rect.w) { continue; }
+      let entry = linear_crossings(data, origin, top, quarters);
+      var j = n;
+      while (j > 0u) {
+        let prev = sorted[j - 1u];
+        if (prev.x < entry.x || (prev.x == entry.x && prev.w <= entry.w)) { break; }
+        sorted[j] = prev;
+        j -= 1u;
+      }
+      sorted[j] = entry;
+      n += 1u;
+    }
+    // A one-row lookahead can reorder close edges even if their
+    // actual meeting lies outside this strip. The pinned scan takes
+    // a quarter-row step when that reordering is possible.
+    if (quarters > 1) {
+      for (var i = 1u; i < n; i += 1u) {
+        let left = sorted[i - 1u];
+        let right = sorted[i];
+        if (left.x + left.w > right.x + right.w) {
+          bottom = top + 0.25;
+          quarters = 1;
+          for (var j = 0u; j < n; j += 1u) {
+            sorted[j].y = sorted[j].x + advance_scan(sorted[j].w, 1);
+          }
+          break;
+        }
+      }
+    }
+    let height = min(quarters * 64, 255);
+    for (var i = 0u; i + 1u < n; i += 2u) {
+      alpha += quantized_span_in_pixel(local_crossings(sorted[i]), local_crossings(sorted[i + 1u]), height);
+    }
+    top = bottom;
+  }
+  if (alpha < 8) { return 0.; }
+  if (alpha > 247) { return 1.; }
+  return f32(alpha) / 255.;
+}
+
 fn clip_weight(point: vec2<f32>) -> f32 {
   var index = soft_clip_index.x;
   var weight = 1.0;
@@ -253,6 +444,8 @@ fn clip_weight(point: vec2<f32>) -> f32 {
       weight *= linear_clip_weight(point, mask.link.z, mask.link.w);
     } else if (mask.link.y == 8u) {
       weight *= paired_rect_clip_weight(point, mask);
+    } else if (mask.link.y == 9u) {
+      weight *= linear_quantized_weight(point, mask.link.z, mask.link.w);
     } else {
       weight *= analytic_coverage(point, mask.rect, mask.radii, mask.link.y);
     }
