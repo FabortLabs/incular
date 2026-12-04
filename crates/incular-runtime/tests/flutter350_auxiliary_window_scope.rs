@@ -8,7 +8,7 @@ use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::{Color, Size, time::Instant};
 use incular_platform::{
     PhysicalSize, PlatformEvent, WindowEvent, WindowId, WindowLifecycle, WindowMetrics,
-    WindowOperation, WindowOptions,
+    WindowObservedState, WindowOperation, WindowOptions,
 };
 use incular_runtime::{Application, NativeWindowCommand};
 use incular_widgets::{
@@ -178,6 +178,42 @@ fn separate_auxiliary_windows_read_their_own_host_acknowledgments_and_destructio
         assert_eq!(updated[0].0, 0);
         assert_eq!(updated[0].1.id, renamed);
         assert_eq!(updated[0].1.title.as_ref(), title);
+    }
+
+    for (slot, id) in ids.into_iter().enumerate() {
+        for mode in 0..3 {
+            // The pinned satellite fixture has no minimized getter case.
+            if slot == 3 && mode == 0 {
+                continue;
+            }
+            for active in [true, false] {
+                let flags = std::array::from_fn::<_, 3, _>(|index| active && index == mode);
+                let state = WindowObservedState {
+                    minimized: Some(flags[0]),
+                    maximized: Some(flags[1]),
+                    fullscreen: Some(flags[2]),
+                    ..WindowObservedState::default()
+                };
+                app.handle_window_event(WindowEvent::state_changed(id, state));
+                for window in ids {
+                    frame(&mut app, window, Size::new(72., 50.));
+                }
+                let changed = snapshots.take();
+                assert_eq!(changed.len(), 1, "mode {mode} changed other windows");
+                assert_eq!(changed[0].0, slot);
+                let data = &changed[0].1;
+                assert_eq!(data.id, id);
+                assert_eq!(
+                    [data.is_minimized, data.is_maximized, data.is_fullscreen],
+                    flags
+                );
+                // Repeating the same acknowledged state should not rebuild
+                // any of the optional or required scope readers.
+                app.handle_window_event(WindowEvent::state_changed(id, state));
+                frame(&mut app, id, Size::new(72., 50.));
+                assert!(snapshots.take().is_empty());
+            }
+        }
     }
 
     let only = ids[2];

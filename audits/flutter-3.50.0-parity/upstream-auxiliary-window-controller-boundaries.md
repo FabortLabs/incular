@@ -153,3 +153,21 @@ command per change for that window ID. Only the intended view
 rebuilds, and both readers still agree after clearing the title.
 All 18 focused native checks passed. This pairs title value behavior,
 not the separately documented specialized controller type contract.
+
+## Auxiliary window mode reads
+
+All 22 unchanged pinned auxiliary-window mode registrations passed.
+The required getters return false at mount; the optional getters
+return a present false. This covers six minimized cases for dialog,
+tooltip and popup windows and eight each for maximized and fullscreen,
+including the satellite window. There is no satellite minimized
+registration in this group.
+
+The same mounted native readers return those values in four actual
+application-owned auxiliary views. Host-state events then set and
+clear each covered mode independently. Only the intended window's
+scope rebuilds, all three flags are checked after each update, and
+repeating the same acknowledged state produces no rebuild. Eighteen
+focused native checks passed. These pair the getter behavior, not
+Flutter's specialized controller types or physical window-manager
+capabilities.
