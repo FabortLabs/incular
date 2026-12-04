@@ -6440,6 +6440,11 @@ impl SequenceViewportDelegate {
 }
 
 impl SliverViewportDelegate for SequenceViewportDelegate {
+    fn diagnostic_center(&self) -> (Option<usize>, f32) {
+        let nonempty = !self.sequence.borrow().children.is_empty();
+        (nonempty.then_some(self.center.index), self.center.anchor)
+    }
+
     #[cfg(debug_assertions)]
     fn has_debug_padding_sources(&self) -> bool {
         self.center.is_leading() && self.sequence.borrow().debug_padding_sources.get()

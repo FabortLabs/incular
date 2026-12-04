@@ -2449,6 +2449,42 @@ impl WidgetTree {
                         }
                         Some("RenderDecoratedBox")
                     }
+                    RenderKind::SliverViewport { config } => {
+                        let (center, anchor) = config.delegate.diagnostic_center();
+                        properties.extend([
+                            describe(
+                                "axisDirection",
+                                format!("{:?}", config.effective_axis_direction()).to_ascii_lowercase(),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "crossAxisDirection",
+                                format!("{:?}", config.effective_cross_axis_direction()).to_ascii_lowercase(),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "scrollOffset",
+                                config.controller.diagnostic_pixels().to_string(),
+                                DiagnosticLevel::Info,
+                            ),
+                            flag(
+                                "fixedOffset",
+                                config.controller.is_fixed_viewport_offset(),
+                                DiagnosticLevel::Info,
+                            ),
+                        ]);
+                        if !config.shrink_wrap {
+                            properties.push(describe("anchor", anchor.to_string(), DiagnosticLevel::Info));
+                            if let Some(center) = center {
+                                properties.push(describe("centerSliver", center.to_string(), DiagnosticLevel::Info));
+                            }
+                        }
+                        Some(if config.shrink_wrap {
+                            "RenderShrinkWrappingViewport"
+                        } else {
+                            "RenderViewport"
+                        })
+                    }
                     RenderKind::CustomLayout {
                         delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(_),
                     } => Some("SlottedRenderBox"),

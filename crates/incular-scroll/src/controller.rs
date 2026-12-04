@@ -759,6 +759,13 @@ impl ScrollController {
         self.state.borrow().offset
     }
 
+    /// Reads retained pixels for inspection without subscribing the caller.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn diagnostic_pixels(&self) -> f32 {
+        self.state.borrow().offset
+    }
+
     /// Whether this is a fixed position supplied to a raw viewport.
     #[doc(hidden)]
     #[must_use]

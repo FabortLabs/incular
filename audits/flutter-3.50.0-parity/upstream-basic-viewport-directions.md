@@ -12,7 +12,7 @@ targets the third child.
 The expanding up and left cases (213 and 358) and all four
 shrink-wrapping direction cases (427, 486, 540 and 594) are paired.
 The expanding down case (56) additionally asserts a large Dart
-render diagnostics string; it is partial. The expanding right case
+render diagnostics string; see the typed diagnostic follow-up below. The expanding right case
 (274) also inspects the adapter-level paint transform, distinct from
 the mounted box's position; it is partial until that view is compared.
 
@@ -51,7 +51,7 @@ box origin using the recorded local layout coordinate and local scroll.
 
 - :274 is paired. Both sets of horizontal origins match at pixels 0,
   200, 600 and 900, and the exact hit at (150, 450) reaches box C.
-- :56 stays partial. The native layout inputs, geometry, overflow,
+- At this stage :56 was partial. The native layout inputs, geometry, overflow,
   nonzero and empty remaining cache, exact child sizes and positions,
   and hit target match the values printed by the original Dart test.
   Dart class names, dirty and compositing flags, depth text and ordinary
@@ -108,3 +108,21 @@ center and a 0.5 anchor, the before/center/after children retain the
 matching y-origins 225, 325 and 475. All five pinned authored cases
 and 30 focused native viewport checks passed. No registration count
 changes for these extra cases.
+
+## Retained viewport configuration diagnostics
+
+The unchanged :56 and :274 render viewport cases passed again. The
+native downward fixture checks the five real adapters' constraints,
+paint and cache extents, overflow, projected box origins and exact
+hit target. Its mounted viewport now also reports the actual physical
+axis, cross-axis, live scroll pixels, center index and fractional
+anchor in the diagnostic tree. The same root reports 0 then 900
+after a real offset change. A separate RTL fixed-position control
+reports leftward cross-axis, anchor 0.5 and pixels -25; reading the
+diagnostics does not create a reactive subscription.
+
+Flutter prints its nested Dart render objects and the offset object.
+Incular exposes the mounted diagnostic properties and the adapters'
+typed geometry. The original :56 is now a paired diagnostic
+difference, not a byte-for-byte dump match. Forty-three focused
+native checks passed.

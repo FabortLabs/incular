@@ -507,6 +507,11 @@ impl SliverRevealGeometry {
 
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
+    /// The active center slot and anchor for retained diagnostics.
+    fn diagnostic_center(&self) -> (Option<usize>, f32) {
+        (None, 0.)
+    }
+
     fn has_open_leading_extent(&self) -> bool { false }
 
     fn has_open_trailing_extent(&self) -> bool { false }
@@ -781,6 +786,29 @@ pub(crate) enum SliverKeyboardDismissal {
 }
 
 impl SliverViewportConfig {
+    pub(crate) const fn effective_axis_direction(&self) -> AxisDirection {
+        match (self.axis, self.reverse) {
+            (Axis::Vertical, false) => AxisDirection::Down,
+            (Axis::Vertical, true) => AxisDirection::Up,
+            (Axis::Horizontal, false) => AxisDirection::Right,
+            (Axis::Horizontal, true) => AxisDirection::Left,
+        }
+    }
+
+    pub(crate) fn effective_cross_axis_direction(&self) -> AxisDirection {
+        self.cross_axis_direction.unwrap_or_else(|| {
+            if self.axis.is_vertical() {
+                if self.text_direction == Some(TextDirection::Rtl) {
+                    AxisDirection::Left
+                } else {
+                    AxisDirection::Right
+                }
+            } else {
+                AxisDirection::Down
+            }
+        })
+    }
+
     /// The viewport's configured prefetch extent (not the resolved length).
     #[must_use]
     pub const fn scroll_cache_extent(&self) -> ScrollCacheExtent {
