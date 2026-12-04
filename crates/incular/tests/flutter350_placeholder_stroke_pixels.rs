@@ -112,3 +112,95 @@ fn capture_the_full_unfiltered_placeholder_images() {
         std::fs::write(directory.join(format!("incular_{name}.rgba")), image.rgba8).unwrap();
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DiagonalSpec {
+    phase: f32,
+    reversed: bool,
+    outline: bool,
+}
+
+impl CustomPainter for DiagonalSpec {
+    fn paint(&self, _: Size) -> DisplayList {
+        use incular_rendering::FillRule;
+
+        let start = Offset::new(16. + self.phase, 16. + self.phase);
+        let end = Offset::new(112. + self.phase, 88. + self.phase);
+        let mut path = Path::builder();
+        let mut canvas = Canvas::default();
+        let color = Color::from_argb32(0xff455a64);
+        if self.outline {
+            // The 96×72 segment has length 120, so this is its unit normal.
+            let normal = Offset::new(-0.6, 0.8);
+            path.move_to(start + normal)
+                .line_to(end + normal)
+                .line_to(end - normal)
+                .line_to(start - normal)
+                .close();
+            canvas.fill_path(Arc::new(path.build()), color, FillRule::NonZero);
+        } else {
+            let (from, to) = if self.reversed {
+                (end, start)
+            } else {
+                (start, end)
+            };
+            path.move_to(from).line_to(to);
+            canvas.stroke_path(
+                Arc::new(path.build()),
+                color,
+                Stroke {
+                    width: 2.,
+                    ..Stroke::default()
+                },
+            );
+        }
+        canvas.finish()
+    }
+
+    fn should_repaint(&self, old: &Self) -> bool {
+        self != old
+    }
+}
+
+#[test]
+fn capture_isolated_diagonal_stroke_at_four_subpixel_phases() {
+    let Some(directory) = std::env::var_os("INCULAR_DIAGONAL_STROKE_DIR") else {
+        return;
+    };
+    let directory = std::path::PathBuf::from(directory);
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    for (phase, prefix) in [(0., "0.0"), (0.25, "0.25"), (0.5, "0.5"), (0.75, "0.75")] {
+        for (kind, reversed, outline) in [
+            ("stroke", false, false),
+            ("reversed", true, false),
+            ("outline", false, true),
+        ] {
+            let mut tree = WidgetTree::new();
+            let widget = CustomPaint::from_painter_filling(DiagonalSpec {
+                phase,
+                reversed,
+                outline,
+            });
+            let boundary = tree.mount(RepaintBoundary::new(widget).into()).unwrap();
+            tree.layout(Constraints::tight(Size::new(128., 104.)))
+                .unwrap();
+            tree.update_compositor(Instant::now()).unwrap();
+            let _ = tree.paint();
+            let scene = tree
+                .record_repaint_boundary_for_image(boundary, 1.)
+                .unwrap();
+            let image = renderer.capture_layer_image(&scene).unwrap();
+            assert_eq!((image.width, image.height), (128, 104));
+            assert_eq!(image.rgba8[3], 0);
+            assert_eq!(image.rgba8[(52 * 128 + 64) * 4 + 3], 255);
+            std::fs::write(
+                directory.join(format!("incular_{prefix}_{kind}.rgba")),
+                image.rgba8,
+            )
+            .unwrap();
+        }
+    }
+}

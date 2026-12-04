@@ -371,3 +371,36 @@ to 4,344 and erosion improved from 4,770 to 3,394. Ideal area
 integration does not reproduce the pinned path edge raster and
 does not improve all the mounted originals. The trial was not
 adopted or counted as a parity fix.
+
+### Isolating one diagonal without the stroker
+
+A fresh replay reproduced all four original filter captures, with
+exact-pixel counts of 378,171, 465,493, 475,652 and 475,229 out of
+480,000 respectively. The unfiltered Placeholder's axis-aligned
+borders still match exactly.
+
+The authored isolation captures the same 3:4 diagonal segment as a
+stroked path, reversed stroked path, direct line, and filled
+quadrilateral in pinned Flutter, separately from any filter or path
+intersection. All four Flutter forms are byte-identical between the
+caps at every quarter-pixel phase. Reversing the WGPU stroke also
+changes no pixels there. However, even sending the equivalent filled
+quadrilateral to WGPU leaves 20–40 pixels with different coverage
+support and a maximum alpha difference of 18–23 levels, depending on
+phase. The WGPU stroke and fill agree on support and differ by at most
+four alpha levels. This isolates the main difference to how the
+diagonal outline covers pixels, not to stroke direction, joins,
+filter sampling, or the Placeholder's border settings.
+
+For a repeatable Vulkan capture, set `INCULAR_DIAGONAL_STROKE_DIR`
+to an existing absolute output directory and run:
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe diagonal_stroke_isolation_test.dart
+cargo test --locked --offline -j1 -p incular --no-default-features --features vulkan \
+  --test flutter350_placeholder_stroke_pixels -- capture_isolated_diagonal_stroke_at_four_subpixel_phases --exact --test-threads=1
+python3 audits/flutter-3.50.0-parity/compare-isolated-diagonal.py "$INCULAR_DIAGONAL_STROKE_DIR"
+```
+
+This is isolation evidence, not a pixel-parity fix or additional
+registration credit.
