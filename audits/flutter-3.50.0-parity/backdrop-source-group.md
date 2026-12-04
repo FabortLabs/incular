@@ -90,3 +90,23 @@ the separate rounding difference confined to the opaque yellow marker
 test now checks the two complete overlap frames without exclusions.
 These are supplemental probes. No extra original registration receives
 credit.
+
+## Unclipped backdrop under isolated opacity
+
+With no explicit finite clip, the receiving bounds are the viewport,
+not the filter child's or sibling's picture bounds. Flutter's two
+16 × 16 controls produce (64, 0, 191, 255) at (0, 0); the previous
+directly flattened Vulkan scene left that pixel opaque blue. A layer
+snapshot already supplied a cull rect and could hide this regression.
+
+The wgpu opacity group now expands to include its active receiving
+extent. The transparent-window composition path also preserves the
+full target for an unclipped backdrop instead of shrinking the frame
+to unrelated paint bounds. A difference clip subtracts pixels but
+does not make the remaining area finite. Bounded and disabled stages
+do not trigger this full-target rule. These are supplemental probes.
+
+Both full frames match the pinned captures on Vulkan and GL. Growing
+the target from 16 × 16 to 24 × 20 with the same retained scene also
+paints the newly reachable area, replacing the now-too-small opacity
+backing without remounting its layers.

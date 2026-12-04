@@ -1401,7 +1401,7 @@ impl WgpuRenderer {
                     generation,
                     bounds,
                 } => {
-                    let end = find_opacity_end(commands, command_index)?;
+                    let (end, needs_target_bounds) = find_opacity_end(commands, command_index)?;
                     let start = command_index + 1;
                     let parent_clip = clip;
                     let normalized = normalize_opacity(*alpha);
@@ -1437,13 +1437,34 @@ impl WgpuRenderer {
                         result?;
                         continue;
                     }
+                    let bounds = if needs_target_bounds {
+                        // Opacity isolates the destination, not the backdrop's
+                        // receiving extent. A child need not paint every pixel
+                        // the filter can write.
+                        let Some(region) = clip_device_region(
+                            parent_clip, scale, self.target_width, self.target_height,
+                        ) else {
+                            continue;
+                        };
+                        let receiving = Rect::from_origin_size(
+                            self.target_origin
+                                + Offset::new(region.x as f32 / scale, region.y as f32 / scale),
+                            Size::new(region.width as f32 / scale, region.height as f32 / scale),
+                        );
+                        let mut expanded = None;
+                        add_composition_bounds(&mut expanded, *bounds);
+                        add_composition_bounds(&mut expanded, receiving);
+                        expanded.unwrap_or(receiving)
+                    } else {
+                        *bounds
+                    };
                     if let Some(batch) = self.lower_opacity_group(
                         LayerGroup {
                             commands: &commands[start..end],
                             scale,
                             layer: *layer,
                             generation: *generation,
-                            bounds: *bounds,
+                            bounds,
                             parent_clip,
                             translation,
                         },

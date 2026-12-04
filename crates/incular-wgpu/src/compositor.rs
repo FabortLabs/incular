@@ -1,19 +1,70 @@
 use super::prelude::*;
 use super::*;
 
+/// Tracks whether an active backdrop has a finite receiving clip in this
+/// command scope. A difference clip can remove pixels, not bound them.
+#[derive(Default)]
+struct BackdropClipScope {
+    depth: usize,
+    first_finite: Option<usize>,
+}
+
+impl BackdropClipScope {
+    fn has_open_backdrop(&mut self, command: &PaintCommand) -> bool {
+        match command {
+            PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRRect { .. }
+            | PaintCommand::PushClipOval { .. }
+            | PaintCommand::PushClipPath { .. } => {
+                self.depth += 1;
+                self.first_finite.get_or_insert(self.depth);
+            }
+            PaintCommand::PushClipRectDifference { .. } => self.depth += 1,
+            PaintCommand::PopClip => {
+                if self.first_finite == Some(self.depth) {
+                    self.first_finite = None;
+                }
+                self.depth = self.depth.saturating_sub(1);
+            }
+            PaintCommand::PushBackdropFilter {
+                blur,
+                enabled,
+                matrix,
+                image_filter,
+                ..
+            } => {
+                return self.first_finite.is_none()
+                    && incular_painting::backdrop_stage_is_active(
+                        *blur,
+                        *enabled,
+                        matrix.as_deref().copied(),
+                        image_filter.as_deref(),
+                    );
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
 pub(crate) fn find_opacity_end(
     commands: &[PaintCommand],
     start: usize,
-) -> Result<usize, RendererError> {
+) -> Result<(usize, bool), RendererError> {
     let mut depth = 0_usize;
+    let mut backdrop_scope = BackdropClipScope::default();
+    let mut needs_target_bounds = false;
     for (index, command) in commands.iter().enumerate().skip(start) {
         match command {
             PaintCommand::PushOpacity { .. } => depth += 1,
             PaintCommand::PopOpacity => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
-                    return Ok(index);
+                    return Ok((index, needs_target_bounds));
                 }
+            }
+            _ if !needs_target_bounds => {
+                needs_target_bounds = backdrop_scope.has_open_backdrop(command);
             }
             _ => {}
         }
@@ -486,6 +537,12 @@ pub(crate) fn destination_composition_scope(
     surface_width: u32,
     surface_height: u32,
 ) -> (Offset, u32, u32) {
+    let mut backdrop_scope = BackdropClipScope::default();
+    if list.commands().iter().any(|op| backdrop_scope.has_open_backdrop(op)) {
+        // An open backdrop can write outside every child picture. A
+        // transparent surface still needs its full receiving extent.
+        return (Offset::ZERO, surface_width.max(1), surface_height.max(1));
+    }
     let full = Rect::from_origin_size(
         Offset::ZERO,
         Size::new(surface_width as f32 / scale, surface_height as f32 / scale),
@@ -628,6 +685,84 @@ pub(crate) fn destination_hairline_fixture(path: Arc<Path>, transform: Transform
 #[cfg(test)]
 mod destination_scope_tests {
     use super::*;
+
+    #[test]
+    fn active_backdrop_uses_the_full_target_only_without_a_finite_clip() {
+        let marker = Rect::from_origin_size(Offset::new(8., 12.), Size::new(4., 5.));
+        let small = (marker.origin, 4, 5);
+        let full = (Offset::ZERO, 40, 32);
+        let layer = incular_painting::LayerId::canvas_group(0);
+        let new_backdrop = |enabled| PaintCommand::PushBackdropFilter {
+            layer,
+            blur: GaussianBlur::uniform(1.),
+            blend_mode: BlendMode::Src,
+            enabled,
+            stage: None,
+            matrix: None,
+            image_filter: None,
+            backdrop_key: None,
+            generation: 0,
+            bounds: marker,
+        };
+        for (before, after, enabled, expected) in [
+            (vec![], vec![], true, full),
+            (vec![], vec![], false, small),
+            (
+                vec![PaintCommand::PushClip { rect: marker }],
+                vec![PaintCommand::PopClip],
+                false,
+                small,
+            ),
+            (
+                vec![PaintCommand::PushClipRectDifference {
+                    rect: marker,
+                    is_anti_alias: false,
+                }],
+                vec![PaintCommand::PopClip],
+                true,
+                full,
+            ),
+            (
+                vec![
+                    PaintCommand::PushClip { rect: marker },
+                    PaintCommand::PopClip,
+                ],
+                vec![],
+                true,
+                full,
+            ),
+        ] {
+            let mut list = DisplayList::new();
+            list.push(PaintCommand::PushOpacity {
+                layer,
+                alpha: 0.5,
+                generation: 0,
+                bounds: marker,
+            });
+            for op in before {
+                list.push(op);
+            }
+            list.push(new_backdrop(enabled));
+            list.push(PaintCommand::PopEffect);
+            for op in after {
+                list.push(op);
+            }
+            list.push(PaintCommand::PopOpacity);
+            assert_eq!(
+                find_opacity_end(list.commands(), 0).unwrap().1,
+                expected == full
+            );
+            assert_eq!(destination_composition_scope(&list, 1., 40, 32), expected);
+        }
+        let mut clipped = DisplayList::new();
+        clipped.push(PaintCommand::PushClip { rect: marker });
+        clipped.push(new_backdrop(true));
+        clipped.push(PaintCommand::PopEffect);
+        clipped.push(PaintCommand::PopClip);
+        let (origin, width, height) = destination_composition_scope(&clipped, 1., 40, 32);
+        assert_ne!((origin, width, height), full);
+        assert!(width >= 4 && height >= 5);
+    }
 
     #[test]
     fn transparent_destination_scope_keeps_a_scaled_hairline_outside_a_blend_group() {

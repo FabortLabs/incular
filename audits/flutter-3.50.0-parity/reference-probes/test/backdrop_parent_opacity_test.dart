@@ -9,32 +9,33 @@ void main() {
   testWidgets('Backdrop restore inside an opacity group', (tester) async {
     final key = GlobalKey();
     final frames = <int>[];
-    for (final (mode, overlap) in [
-      (ui.BlendMode.src, false),
-      (ui.BlendMode.multiply, false),
-      (ui.BlendMode.src, true),
-      (ui.BlendMode.multiply, true),
+    for (final (mode, overlap, clipped) in [
+      (ui.BlendMode.src, false, true),
+      (ui.BlendMode.multiply, false, true),
+      (ui.BlendMode.src, true, true),
+      (ui.BlendMode.multiply, true, true),
+      (ui.BlendMode.src, true, false),
+      (ui.BlendMode.multiply, true, false),
     ]) {
-      final panel = ClipRect(
-        child: BackdropFilter(
-          filter: const ui.ColorFilter.mode(
-            ui.Color(0x80ff0000),
-            ui.BlendMode.src,
-          ),
-          blendMode: mode,
-          child: const Stack(
-            children: [
-              Positioned(
-                left: 4,
-                top: 3,
-                width: 3,
-                height: 4,
-                child: ColoredBox(color: ui.Color(0xff00ff00)),
-              ),
-            ],
-          ),
+      final backdrop = BackdropFilter(
+        filter: const ui.ColorFilter.mode(
+          ui.Color(0x80ff0000),
+          ui.BlendMode.src,
+        ),
+        blendMode: mode,
+        child: const Stack(
+          children: [
+            Positioned(
+              left: 4,
+              top: 3,
+              width: 3,
+              height: 4,
+              child: ColoredBox(color: ui.Color(0xff00ff00)),
+            ),
+          ],
         ),
       );
+      final panel = clipped ? ClipRect(child: backdrop) : backdrop;
       await tester.pumpWidget(
         Directionality(
           textDirection: TextDirection.ltr,
@@ -57,6 +58,7 @@ void main() {
                         child: overlap
                             ? Stack(
                                 fit: StackFit.expand,
+                                clipBehavior: Clip.none,
                                 children: [
                                   panel,
                                   const Positioned(
@@ -98,7 +100,7 @@ void main() {
         return rgba.sublist(i, i + 4);
       }
 
-      expect(pixel(0, 0), [0, 0, 255, 255]);
+      expect(pixel(0, 0), clipped ? [0, 0, 255, 255] : [64, 0, 191, 255]);
       expect(
         pixel(8, 7),
         overlap
