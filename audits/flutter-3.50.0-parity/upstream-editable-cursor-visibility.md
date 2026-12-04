@@ -165,3 +165,11 @@ when it puts the caret outside the viewport; explicitly bringing the
 caret into view then restores 127 px and x=39 without changing focus
 or reopening text input. Both pinned variants and 68 focused native
 checks passed. Explicit fixed offsets retain their separate behavior.
+
+At the manual 100 px scroll position, both fixtures replace the
+controller with one whose initial offset is 17 px, remove it, and
+reattach the first. The live 100 px position and caret x=66 are kept
+rather than reapplied from the new configuration. No retired
+controller remains attached, and the same editor and text client
+survive. Both pinned variants and 11 focused native caret and
+controller checks passed without another production change.

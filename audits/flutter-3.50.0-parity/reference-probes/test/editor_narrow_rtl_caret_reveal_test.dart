@@ -12,6 +12,7 @@ void main() {
         final controller = TextEditingController(text: text)
           ..selection = const TextSelection.collapsed(offset: 0);
         final scroll = ScrollController();
+        ScrollController? attachment = useController ? scroll : null;
         final focus = FocusNode();
         final key = GlobalKey<EditableTextState>();
         addTearDown(controller.dispose);
@@ -28,7 +29,7 @@ void main() {
                   key: key,
                   focusNode: focus,
                   controller: controller,
-                  scrollController: useController ? scroll : null,
+                  scrollController: attachment,
                   backgroundCursorColor: const Color(0xff666666),
                   cursorColor: const Color(0xffff0000),
                   style: const TextStyle(fontSize: 14),
@@ -77,6 +78,24 @@ void main() {
             render.getLocalRectForCaret(const TextPosition(offset: 0)).left,
             66,
           );
+          final replacement = ScrollController(initialScrollOffset: 17);
+          addTearDown(replacement.dispose);
+          for (final ScrollController? next in [replacement, null, scroll]) {
+            attachment = next;
+            await mount(41);
+            await tester.pumpAndSettle();
+            expect(key.currentState!.renderEditable, same(render));
+            expect(focus.hasPrimaryFocus, isTrue);
+            expect(scroll.hasClients, identical(next, scroll));
+            expect(replacement.hasClients, identical(next, replacement));
+            if (next != null) {
+              expect(next.offset, 100);
+            }
+            expect(
+              render.getLocalRectForCaret(const TextPosition(offset: 0)).left,
+              66,
+            );
+          }
           editor.bringIntoView(const TextPosition(offset: 0));
           await tester.pumpAndSettle();
           expect(scroll.offset, 127);

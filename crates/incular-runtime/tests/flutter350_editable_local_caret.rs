@@ -241,7 +241,7 @@ fn narrow_rtl_editor_without_an_explicit_controller_reveals_at_both_ends() {
 fn verify_narrow_rtl_reveal(use_controller: bool) {
     use incular_config::{Alignment, TargetPlatform};
     use incular_text::register_application_font_as;
-    use incular_widgets::Align;
+    use incular_widgets::{Align, Widget};
     use serde_json::json;
 
     let Some(font) = std::env::var_os("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
@@ -253,17 +253,20 @@ fn verify_narrow_rtl_reveal(use_controller: bool) {
     let controller = TextEditingController::with_text(TEXT);
     controller.set_selection(TextSelection::collapsed(0));
     let scroll = incular_scroll::ScrollController::new();
-    let field = EditableText::new(controller.clone())
-        .autofocus(true)
-        .text_direction(TextDirection::Rtl)
-        .style(TextStyle::new().font_family(FONT).font_size(14.))
-        .cursor_color(CURSOR);
-    let field = if use_controller {
-        field.scroll_controller(scroll.clone())
-    } else {
-        field
+    let editor = |attachment: Option<incular_scroll::ScrollController>| {
+        let field = EditableText::new(controller.clone())
+            .autofocus(true)
+            .text_direction(TextDirection::Rtl)
+            .style(TextStyle::new().font_family(FONT).font_size(14.))
+            .cursor_color(CURSOR);
+        let field = if let Some(attachment) = attachment {
+            field.scroll_controller(attachment)
+        } else {
+            field
+        };
+        Widget::from(Align::new(Alignment::TOP_LEFT, field))
     };
-    let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, field).into()).unwrap();
+    let mut runtime = Runtime::new(editor(use_controller.then(|| scroll.clone()))).unwrap();
     runtime.set_text_target_platform(TargetPlatform::Ios);
     runtime.set_debug_deterministic_cursor(true);
     let view = |width| Constraints::tight(Size::new(width, 120.));
@@ -327,6 +330,32 @@ fn verify_narrow_rtl_reveal(use_controller: bool) {
         runtime.run_frame(view(41.)).unwrap();
         assert_eq!(scroll.offset(), 100.);
         assert_eq!(position(&runtime), 66.);
+        let replacement = incular_scroll::ScrollController::new().with_initial_scroll_offset(17.);
+        let root = runtime.tree().root().unwrap();
+        for attachment in [Some(replacement.clone()), None, Some(scroll.clone())] {
+            runtime
+                .schedule_update(root, editor(attachment.clone()))
+                .unwrap();
+            runtime.run_frame(view(41.)).unwrap();
+            assert_eq!(position(&runtime), 66.);
+            assert_eq!(runtime.focused_element(), Some(id));
+            assert_eq!(
+                runtime.flutter_text_input_configuration().unwrap().0,
+                client
+            );
+            assert_eq!(scroll.has_clients(), attachment.as_ref() == Some(&scroll));
+            assert_eq!(
+                replacement.has_clients(),
+                attachment.as_ref() == Some(&replacement)
+            );
+            if let Some(attached) = attachment {
+                assert_eq!(
+                    attached.offset(),
+                    100.,
+                    "handoff must retain the live pixels"
+                );
+            }
+        }
         assert!(runtime.tree_mut().text_field_bring_position_into_view(
             id,
             0,
