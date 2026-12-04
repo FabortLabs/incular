@@ -1643,6 +1643,81 @@ mod tests {
     use incular_devtools_protocol::{DevWindowId, TreeDelta};
 
     #[test]
+    fn repeated_selected_descriptor_refetches_details_without_changing_selection() {
+        use incular::prelude::{Center, SizedBox, Widget};
+        let mut app = Application::new(|_| {
+            Center::new(Widget::from(SizedBox::square(20.)).with_key("layout-only")).into()
+        })
+        .unwrap();
+        let primary = app.primary_window();
+        let window = DevWindowId::new(
+            u64::from(primary.index()) + 1,
+            u64::from(primary.generation()),
+        );
+        let snapshot = |app: &mut Application, size| {
+            app.run_window_frame_at(primary, Constraints::tight(size), Instant::now())
+                .unwrap();
+            app.devtools_widget_tree(window).unwrap().pop().unwrap()
+        };
+        let initial = snapshot(&mut app, Size::new(200., 120.));
+        let TreeDelta::Snapshot { root, nodes, .. } = &initial else {
+            panic!("snapshot");
+        };
+        let root = root.as_ref().clone();
+        let node = nodes
+            .iter()
+            .find(|node| {
+                node.key
+                    .as_deref()
+                    .is_some_and(|key| key.contains("layout-only"))
+            })
+            .unwrap()
+            .clone();
+        let id = node.id;
+        let before = app.devtools_node_details(id).unwrap();
+        assert_eq!(snapshot(&mut app, Size::new(280., 140.)), initial);
+        let after = app.devtools_node_details(id).unwrap();
+        assert_eq!(before.state.world_bounds, Some([90., 50., 20., 20.]));
+        assert_eq!(after.state.world_bounds, Some([130., 60., 20., 20.]));
+
+        let mut state = InspectorModel::default();
+        state.apply_tree(1, [initial]);
+        assert!(state.select_node(id));
+        let revision = state.selection_revision;
+        state.details = Some(before);
+        let model = Arc::new(crate::inspector::ModelCell::new(state));
+        let updates = Arc::new(tokio::sync::Notify::new());
+        tokio::runtime::Builder::new_current_thread()
+            .build().unwrap().block_on(async {
+                let mut sink = futures_util::sink::drain();
+                let mut next = 1;
+                let mut pending = HashMap::new();
+                for (node, tree_revision) in [(root, 2), (node, 3)] {
+                    apply_message(
+                        &model, &updates,
+                        Message::Event(TargetEvent::WidgetTreeDeltas {
+                            window, deltas: vec![TreeDelta::Update { node: Box::new(node) }], tree_revision,
+                        }),
+                        0, &mut sink, &mut next, &mut pending,
+                    ).await;
+                    assert_eq!(pending.len(), usize::from(tree_revision == 3));
+                }
+                assert!(matches!(pending[&1].body, RequestMethod::GetNodeDetails { id: requested } if requested == id));
+                apply_message(
+                    &model, &updates,
+                    Message::Response { request_id: 1, payload: Ok(ResponsePayload::NodeDetails(Box::new(after.clone()))) },
+                    0, &mut sink, &mut next, &mut pending,
+                ).await;
+                let state = model.lock().unwrap();
+                assert_eq!(state.selected_node(), Some(id));
+                assert_eq!(state.selection_revision, revision);
+                assert_eq!(state.details, Some(after));
+                assert_eq!(state.tree_revision, 3);
+                assert!(state.rows.iter().any(|row| row.id == id));
+            });
+    }
+
+    #[test]
     fn streamed_ancestor_replacement_keeps_the_reparented_inspector_selection() {
         use incular::prelude::{
             Align, Alignment, KeyedSubtree, Padding, ValueListenableBuilder, ValueNotifier, Widget,

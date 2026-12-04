@@ -2470,6 +2470,11 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 (current, next) => current.or(next),
             };
         };
+        #[cfg(feature = "devtools")]
+        take_wake(
+            self.devtools_state
+                .flush_deferred_tree_updates(&self.application, now),
+        );
         for state in self.windows.values_mut() {
             let runnable = !state.environment.is_occluded()
                 && state

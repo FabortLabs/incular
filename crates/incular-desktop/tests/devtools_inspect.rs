@@ -2083,3 +2083,196 @@ fn host_picker_mode_never_injects_a_widget_or_rebuilds_a_live_widgets_app() {
     assert_eq!(snapshot(&app), before);
     assert_eq!(builds.get(), build_count);
 }
+
+#[test]
+fn a_layout_only_resize_invalidates_the_selected_nodes_details_once() {
+    use incular_desktop::devtools_runner::RendererMemory;
+    use incular_devtools::{discovery::list_sessions, session::SessionConfig};
+    use incular_devtools_protocol::{
+        DEVTOOLS_VERSION, Hello, Message, PROTOCOL_VERSION, PeerKind, RequestMethod,
+        ResponsePayload, TargetEvent,
+    };
+    use std::{
+        net::TcpStream,
+        sync::{Arc, mpsc},
+    };
+    use tungstenite::Message as Frame;
+
+    let mut app = Application::new(|_| {
+        incular_widgets::Center::new(
+            Widget::box_(Size::new(20., 20.), Color::WHITE).with_key("watched-cell"),
+        )
+        .into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let wire_window = protocol_window(window);
+    frame(&mut app, window);
+    let initial = app.devtools_widget_tree(wire_window).unwrap();
+    let TreeDelta::Snapshot { nodes, .. } = &initial[0] else {
+        panic!("snapshot");
+    };
+    let expected = nodes
+        .iter()
+        .find(|node| {
+            node.key
+                .as_deref()
+                .is_some_and(|key| key.contains("watched-cell"))
+        })
+        .expect("mounted box")
+        .clone();
+    let id = expected.id;
+    let name = format!(
+        "inspector-layout-only-{}",
+        incular_devtools::session::generate_token().unwrap()
+    );
+    let (wake, wakes) = mpsc::channel();
+    let agent = incular_devtools::spawn(
+        SessionConfig {
+            app_name: name.clone(),
+        },
+        app.tokio_handle(),
+        Arc::new(move || {
+            let _ = wake.send(());
+        }),
+    )
+    .unwrap();
+    let (record, _) = list_sessions()
+        .into_iter()
+        .find(|(record, _)| record.app_name == name)
+        .unwrap();
+    let mut state = DevToolsState::new(Some(agent));
+
+    std::thread::scope(|scope| {
+        let (resize, wait_for_resize) = mpsc::channel();
+        let (steady, wait_for_steady) = mpsc::channel();
+        let (sampled, wait_for_sample) = mpsc::channel();
+        let client = scope.spawn(move || {
+            let timeout = Duration::from_secs(2);
+            let tcp =
+                TcpStream::connect_timeout(&([127, 0, 0, 1], record.port).into(), timeout).unwrap();
+            tcp.set_read_timeout(Some(timeout)).unwrap();
+            let (mut socket, _) =
+                tungstenite::client(format!("ws://127.0.0.1:{}/", record.port), tcp).unwrap();
+            let mut exchange = |outgoing: Option<String>| {
+                if let Some(outgoing) = outgoing {
+                    socket.send(Frame::Text(outgoing.into())).unwrap();
+                }
+                serde_json::from_str::<Message>(
+                    socket
+                        .read()
+                        .expect("expected DevTools message")
+                        .to_text()
+                        .unwrap(),
+                )
+                .unwrap()
+            };
+            let hello = Hello {
+                protocol_version: PROTOCOL_VERSION,
+                devtools_version: DEVTOOLS_VERSION.into(),
+                kind: PeerKind::Devtools,
+                auth_token: record.auth_token,
+                take_over: false,
+            };
+            let request = |request_id, body| {
+                Some(serde_json::to_string(&Message::Request { request_id, body }).unwrap())
+            };
+            assert!(matches!(
+                exchange(Some(serde_json::to_string(&hello).unwrap())),
+                Message::Response {
+                    request_id: 0,
+                    payload: Ok(ResponsePayload::TargetInfo(_))
+                }
+            ));
+            assert!(matches!(
+                exchange(request(
+                    1,
+                    RequestMethod::GetWidgetTree {
+                        window: wire_window
+                    }
+                )),
+                Message::Response {
+                    request_id: 1,
+                    payload: Ok(ResponsePayload::WidgetTree { .. })
+                }
+            ));
+            let Message::Response {
+                request_id: 2,
+                payload: Ok(ResponsePayload::NodeDetails(before)),
+            } = exchange(request(2, RequestMethod::GetNodeDetails { id }))
+            else {
+                panic!("expected selected details");
+            };
+            assert_eq!(before.state.world_bounds, Some([90., 50., 20., 20.]));
+            resize.send(()).unwrap();
+
+            let Message::Event(TargetEvent::WidgetTreeDeltas { window, deltas, .. }) =
+                exchange(None)
+            else {
+                panic!("layout-only movement must invalidate selected details");
+            };
+            assert_eq!(window, wire_window);
+            assert_eq!(
+                deltas,
+                [TreeDelta::Update {
+                    node: Box::new(expected)
+                }]
+            );
+            steady.send(()).unwrap();
+            wait_for_sample.recv_timeout(timeout).unwrap();
+            // An unchanged frame must not send another invalidation ahead of
+            // the response, even if the first notification is still unhandled.
+            let Message::Response {
+                request_id: 3,
+                payload: Ok(ResponsePayload::NodeDetails(after)),
+            } = exchange(request(3, RequestMethod::GetNodeDetails { id }))
+            else {
+                panic!("an unchanged sample must not invalidate the details again");
+            };
+            assert_eq!(after.state.world_bounds, Some([130., 60., 20., 20.]));
+            assert_eq!(after.render, before.render);
+            assert_eq!(after.state.builds, before.state.builds);
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !client.is_finished() {
+            assert!(
+                Instant::now() < deadline,
+                "Inspector resize test did not finish"
+            );
+            if wakes.recv_timeout(Duration::from_millis(10)).is_ok() {
+                let _ = state.drain(&mut app, &RendererMemory::default);
+            }
+            if wait_for_resize.try_recv().is_ok() {
+                state.stream_tree_updates(&app);
+                app.run_window_frame_at(
+                    window,
+                    Constraints::tight(Size::new(280., 140.)),
+                    Instant::now(),
+                )
+                .unwrap();
+                assert_eq!(app.devtools_widget_tree(wire_window).unwrap(), initial);
+                assert_eq!(
+                    app.devtools_node_details(id).unwrap().state.world_bounds,
+                    Some([130., 60., 20., 20.]),
+                );
+                let _ = state.next_frame();
+                state.stream_tree_updates(&app);
+                let next = state
+                    .flush_deferred_tree_updates(&app, Instant::now())
+                    .expect("the early final frame defers a single scan");
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                assert!(state.flush_deferred_tree_updates(&app, next).is_none());
+                // There have been no additional app frames or redraw requests.
+                assert!(state.flush_deferred_tree_updates(&app, next).is_none());
+            }
+            if wait_for_steady.try_recv().is_ok() {
+                std::thread::sleep(Duration::from_millis(270));
+                let _ = state.next_frame();
+                state.stream_tree_updates(&app);
+                sampled.send(()).unwrap();
+            }
+        }
+        client.join().unwrap();
+    });
+}

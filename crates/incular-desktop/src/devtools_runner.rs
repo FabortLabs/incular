@@ -35,6 +35,7 @@ const PHASE_COLORS: [incular_core::Color; 5] = [
     incular_core::Color::rgba(170, 108, 244, 255),
 ];
 const MAX_FLASHES: usize = 4_000;
+const TREE_SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 
 /// One element whose phase counters recently advanced. Each phase fades on
 /// its own clock so a later layout flash does not restart an older build one.
@@ -49,6 +50,15 @@ struct NodeHighlight {
     geometry: DevOverlayGeometry,
     type_name: String,
     label: String,
+}
+
+/// World bounds last delivered for the most recent details request in an
+/// open tree. There is only one watch per inspector session.
+#[derive(Clone, Copy)]
+struct InspectedBounds {
+    window: DevWindowId,
+    id: DevWidgetId,
+    bounds: Option<[f32; 4]>,
 }
 
 struct RainbowEntry {
@@ -117,6 +127,8 @@ pub struct DevToolsState {
     tree_cache:
         std::collections::HashMap<DevWindowId, std::collections::HashMap<DevWidgetId, WidgetNode>>,
     last_tree_sample: Option<Instant>,
+    deferred_tree_sample: Option<Instant>,
+    inspected_bounds: Option<InspectedBounds>,
     property_overrides:
         std::collections::HashMap<DevWidgetId, std::collections::HashMap<String, PropertyOverride>>,
     /// `INCULAR_MEMORY_LOG=<seconds>`: how often a memory report goes to
@@ -347,6 +359,13 @@ impl DevToolsState {
                 RequestMethod::GetNodeDetails { id } => match application.devtools_node_details(id)
                 {
                     Ok(mut details) => {
+                        if self.tree_subscriptions.contains(&details.window) {
+                            self.inspected_bounds = Some(InspectedBounds {
+                                window: details.window,
+                                id,
+                                bounds: details.state.world_bounds,
+                            });
+                        }
                         for property in &mut details.properties {
                             property.overridden =
                                 self.property_overrides.get(&id).is_some_and(|overrides| {
@@ -516,6 +535,8 @@ impl DevToolsState {
         self.tree_subscriptions.clear();
         self.tree_cache.clear();
         self.last_tree_sample = None;
+        self.deferred_tree_sample = None;
+        self.inspected_bounds = None;
         self.window_map.clear();
         self.layout_bounds.clear();
         self.hit_regions.clear();
@@ -1037,26 +1058,69 @@ impl DevToolsState {
         }
     }
 
-    /// Samples subscribed trees at most four times per second and sends only
-    /// structural/configuration deltas. This bounded cadence prevents a
-    /// static 100k-node target from being repeatedly serialized at frame rate.
+    /// Samples subscribed trees at most four times per second. Alongside
+    /// structural/configuration deltas, the single inspected node can report
+    /// new world bounds without adding geometry to every tree row.
     pub fn stream_tree_updates(&mut self, application: &incular_runtime::Application) {
-        if self.tree_subscriptions.is_empty()
-            || self
-                .last_tree_sample
-                .is_some_and(|last| last.elapsed() < Duration::from_millis(250))
-        {
+        if self.tree_subscriptions.is_empty() {
             return;
         }
-        self.last_tree_sample = Some(Instant::now());
+        let now = Instant::now();
+        if let Some(next) = self.last_tree_sample.map(|last| last + TREE_SAMPLE_INTERVAL)
+            && now < next
+        {
+            self.deferred_tree_sample = Some(next);
+        } else {
+            self.sample_trees(application, now);
+        }
+    }
+
+    /// Flushes one scan skipped by the redraw throttle. The runtime can
+    /// go idle immediately after a resize, so do not wait for another frame
+    /// to publish the final bounds. This never schedules a redraw or polls
+    /// again until a new frame defers another scan.
+    pub fn flush_deferred_tree_updates(
+        &mut self,
+        application: &incular_runtime::Application,
+        now: Instant,
+    ) -> Option<Instant> {
+        let pending = self.deferred_tree_sample?;
+        if now < pending {
+            return Some(pending);
+        }
+        self.sample_trees(application, now);
+        None
+    }
+
+    fn sample_trees(&mut self, application: &incular_runtime::Application, now: Instant) {
+        self.deferred_tree_sample = None;
+        self.last_tree_sample = Some(now);
         let windows: Vec<_> = self.tree_subscriptions.iter().copied().collect();
         for window in windows {
             let Ok(snapshot) = application.devtools_widget_tree(window) else {
                 self.tree_subscriptions.remove(&window);
                 self.tree_cache.remove(&window);
+                if self.inspected_bounds.is_some_and(|watch| watch.window == window) {
+                    self.inspected_bounds = None;
+                }
                 continue;
             };
             let next = tree_nodes_owned(snapshot);
+            let moved = self.inspected_bounds.and_then(|mut watch| {
+                if watch.window != window {
+                    return None;
+                }
+                if !next.contains_key(&watch.id) {
+                    self.inspected_bounds = None;
+                    return None;
+                }
+                let current = application.devtools_node_bounds(watch.id);
+                if watch.bounds == current {
+                    return None;
+                }
+                watch.bounds = current;
+                Some(watch)
+            });
             let deltas = {
                 let previous = self.tree_cache.entry(window).or_default();
                 let mut deltas = Vec::new();
@@ -1074,18 +1138,29 @@ impl DevToolsState {
                         Some(_) => {}
                     }
                 }
+                // A descriptor insert/update already invalidates details.
+                // Repeat it only if the selected geometry alone changed.
+                if let Some(watch) = moved
+                    && let Some(node) = next.get(&watch.id)
+                    && previous.get(&watch.id) == Some(node)
+                {
+                    deltas.push(TreeDelta::Update {
+                        node: Box::new(node.clone()),
+                    });
+                }
                 deltas
             };
-            if !deltas.is_empty() {
-                if self.push_frame(TargetEvent::WidgetTreeDeltas {
+            if deltas.is_empty()
+                || self.push_frame(TargetEvent::WidgetTreeDeltas {
                     window,
                     deltas,
                     tree_revision: self.frame_counter,
-                }) {
-                    self.tree_cache.insert(window, next);
-                }
-            } else {
+                })
+            {
                 self.tree_cache.insert(window, next);
+                if moved.is_some() {
+                    self.inspected_bounds = moved;
+                }
             }
         }
     }

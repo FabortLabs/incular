@@ -997,6 +997,19 @@ impl InspectorModel {
         if revision < self.tree_revision {
             return None;
         }
+        // The target repeats the selected descriptor when only its world
+        // bounds changed. Invalidate the detail pane without rebuilding rows.
+        if deltas.iter().all(|delta| {
+            matches!(delta, TreeDelta::Update { node }
+                if self.nodes.get(&node.id) == Some(node.as_ref()))
+        }) {
+            self.tree_revision = revision;
+            return self.selected.filter(|id| {
+                deltas.iter().any(|delta| {
+                    matches!(delta, TreeDelta::Update { node } if node.id == *id)
+                })
+            });
+        }
         let previous = self.selected;
         let old_path = previous.map(|id| self.ancestor_path(id));
         let selected_updated = deltas.iter().any(|delta| match delta {

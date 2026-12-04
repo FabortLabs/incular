@@ -645,3 +645,22 @@ request while that snapshot is outstanding.
 On arrival the new root and its rows become visible, and selection
 no longer points at a widget from the retired tree. This is native
 transport regression coverage, not an original Flutter registration.
+
+## A selected widget moves on the final resize frame
+
+In the authored pinned Flutter probe, a 20 × 20 box retains its selected
+element, render object, and inspector ID while its window grows from
+200 × 120 to 280 × 140. The actual Layout Explorer extension reports
+the new offset (130, 60), rather than the previous (90, 50).
+
+The native runtime already computed the same new bounds with an
+unchanged tree snapshot. The desktop target sent nothing, leaving the
+open Inspector details stale. It now samples the most recently inspected
+node's bounds on the existing tree cadence. A geometry-only change
+invalidates only that node's details; the client keeps its tree rows and
+selection. An unchanged sample generates no repeat update. If the final
+resize frame arrives before the cadence allows another scan, one deferred
+scan runs without requesting an extra frame or polling while idle.
+
+Coverage is supplemental: this verifies the pinned extension payload
+and the native target/client transport, and adds no upstream registration.
