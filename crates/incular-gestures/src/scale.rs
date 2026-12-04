@@ -60,7 +60,10 @@ pub struct ScaleEndDetails {
 
 impl Default for ScaleUpdateDetails {
     fn default() -> Self {
-        Self { pointer_count: 0, ..Self::new(Offset::ZERO, 1.0) }
+        Self {
+            pointer_count: 0,
+            ..Self::new(Offset::ZERO, 1.0)
+        }
     }
 }
 
