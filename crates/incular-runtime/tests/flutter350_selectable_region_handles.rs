@@ -1310,3 +1310,62 @@ fn a_fully_selected_line_keeps_both_handles_on_the_viewport_edges() {
     assert!(scene.visible("start") && scene.visible("end"));
     assert_eq!(state.individual_handle_opacities(), Some((1., Some(1.))));
 }
+
+#[test]
+fn selectable_handles_attach_to_the_projected_word_edges() {
+    use incular_core::Matrix4;
+    use incular_widgets::Transform;
+
+    const FAMILY: &str = "Pinned projective handle Ahem";
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    incular_text::register_application_font_as(FAMILY, std::fs::read(path).unwrap());
+    let label = Widget::from(
+        Text::new("abcdefghij").style(TextStyle::new().font_family(FAMILY).font_size(14.)),
+    )
+    .with_key("projective word");
+    let mut matrix = *Matrix4::IDENTITY.columns();
+    matrix[7] = 0.01;
+    let transformed = Transform::from_matrix4(Matrix4::from_columns(matrix), label).unwrap();
+    let mut scene = Scene::mount_configured(
+        TargetPlatform::Android,
+        Align::new(Alignment::TOP_LEFT, transformed).into(),
+        "projective word",
+        |region| region,
+        |region| {
+            region.selection_handle_builder(|_, handle| {
+                let key = match handle.handle_type {
+                    SelectionHandleType::Left => "start",
+                    SelectionHandleType::Right => "end",
+                    SelectionHandleType::Collapsed => "collapsed",
+                };
+                Widget::from(
+                    Positioned::new(SizedBox::square(20.))
+                        .left(handle.anchor.x)
+                        .top(handle.anchor.y),
+                )
+                .with_key(key)
+            })
+        },
+    );
+    let point = Offset::new(70. / 1.07, 7. / 1.07);
+    scene.pointer_at(PointerPhase::Down, point);
+    scene.frame(500);
+    scene.pointer_at(PointerPhase::Up, point);
+    scene.settle();
+    assert_eq!(scene.selection(), TextSelection::new(0, 10));
+    let handles = scene.handles().handles().expect("mounted handles");
+    for (key, handle, wanted) in [
+        ("start", handles.start, Offset::new(0., 14. / 1.14)),
+        ("end", handles.end.unwrap(), Offset::new(140. / 1.14, 14. / 1.14)),
+    ] {
+        assert!((handle.anchor.x - wanted.x).abs() < 0.001, "{handle:?}");
+        assert!((handle.anchor.y - wanted.y).abs() < 0.001, "{handle:?}");
+        let tree = scene.runtime.tree();
+        let element = tree.element_with_key(&key.into()).unwrap();
+        let painted = tree.element_bounds(element).unwrap().origin;
+        assert!((painted.x - wanted.x).abs() < 0.001, "{key}: {painted:?}");
+        assert!((painted.y - wanted.y).abs() < 0.001, "{key}: {painted:?}");
+    }
+}

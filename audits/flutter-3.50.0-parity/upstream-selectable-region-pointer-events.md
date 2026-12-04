@@ -165,3 +165,18 @@ pinned variants and 119 focused native selection, handles, and
 scrolling tests passed. The new fixture verifies the delegate's
 published geometry, not the rendered artwork of a platform handle,
 and adds no upstream registration credit.
+
+## Mounted read-only handles follow the projected word edges
+
+The pinned Android-policy long press selects a full 10-glyph Ahem
+word. Its two custom handles attach at (0, 12.2807) and
+(122.8070, 12.2807), projected from the local bottom edge.
+Incular selected the same word but still mounted its handle row at
+the flat y=14. The geometry now uses the same paint projection as
+the paragraph, and the native test checks both handle anchors and
+both actually mounted custom handle positions. This is a position
+comparison, not a comparison of handle artwork.
+
+The pinned probe and all 66 focused native selection, wheel-like
+projection and scroll-pointer cases passed. No original
+registration count changes.

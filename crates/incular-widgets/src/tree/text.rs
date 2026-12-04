@@ -1727,15 +1727,33 @@ impl WidgetTree {
             let layout = self.renders.get(render.0)?.text_layout()?;
             let (x, y, height, direction) =
                 editor_selection_edge(layout.as_ref(), range.start, range.end, first)?;
-            let transform = self.render_world_transform(render);
             let line = Rect::from_origin_size(Offset::new(x, y - height), Size::new(0., height));
+            let (anchor, line_height) = if self.has_projective_paint_ancestor(render, true) {
+                let matrix = self.render_world_paint_matrix_with_wheel_projection(render, true);
+                let point = matrix.transform_point(incular_core::Point64::new(
+                    f64::from(x),
+                    f64::from(y),
+                ));
+                let anchor = Offset::new(point.x as f32, point.y as f32);
+                if !(anchor.x.is_finite() && anchor.y.is_finite()) {
+                    return None;
+                }
+                let line = super::layout::project_paint_matrix_rect(matrix, line);
+                (anchor, line.size.height)
+            } else {
+                let transform = self.render_world_transform(render);
+                (
+                    transform.transform_point(Offset::new(x, y)),
+                    transform.transform_rect_bbox(line).size.height,
+                )
+            };
             Some(crate::TextSelectionHandle {
                 handle_type: match (first, direction) {
                     (true, TextDirection::Ltr) | (false, TextDirection::Rtl) => SelectionHandleType::Left,
                     _ => SelectionHandleType::Right,
                 },
-                anchor: transform.transform_point(Offset::new(x, y)),
-                line_height: transform.transform_rect_bbox(line).size.height,
+                anchor,
+                line_height,
                 direction,
             })
         };
