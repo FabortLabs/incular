@@ -100,3 +100,11 @@ label's action moves the real outer position 40 px and leaves the
 inner position unchanged. All three authored Flutter cases and 69
 focused native checks passed. This adds no original registration
 credit and does not claim a physical screen reader was exercised.
+
+The fixed position also preserves a negative 25 px leading gap in all
+four physical directions. Actual pointer taps half a pixel outside the
+content do not reach it; taps half a pixel inside do. With a named
+center and a 0.5 anchor, the before/center/after children retain the
+matching y-origins 225, 325 and 475. All five pinned authored cases
+and 30 focused native viewport checks passed. No registration count
+changes for these extra cases.

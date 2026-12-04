@@ -611,3 +611,102 @@ fn a_fixed_raw_viewport_leaves_reveal_available_to_its_scrollable_ancestor() {
     assert_eq!(fixed.pixels(), 0.);
     assert_eq!(outer.offset(), 40.);
 }
+
+#[test]
+fn a_negative_fixed_offset_leaves_the_leading_gap_on_each_physical_axis() {
+    use incular_core::InputEvent;
+    use incular_widgets::ViewportOffset;
+
+    for axis in [Axis::Vertical, Axis::Horizontal] {
+        for reversed in [false, true] {
+            let fixed = ViewportOffset::fixed(-25.);
+            let hits = Rc::new(Cell::new(0));
+            let child = Widget::from(
+                GestureDetector::new(SizedBox::from_size(axis.size(400., 100.)))
+                    .behavior(HitTestBehavior::Opaque)
+                    .on_tap({
+                        let hits = hits.clone();
+                        move || hits.set(hits.get() + 1_i32)
+                    }),
+            )
+            .with_key("fixed first");
+            let slivers: [Box<dyn Sliver>; 1] = [Box::new(SliverToBoxAdapter::new(child))];
+            let mut runtime = Runtime::new(
+                Directionality::new(
+                    TextDirection::Ltr,
+                    Viewport::new(slivers)
+                        .axis_direction(axis)
+                        .reverse(reversed)
+                        .offset(fixed.clone()),
+                )
+                .into(),
+            )
+            .unwrap();
+            frame(&mut runtime);
+            let first = runtime
+                .tree()
+                .element_with_key(&"fixed first".into())
+                .unwrap();
+            let extent = axis.main_extent(VIEW);
+            let start = if reversed { extent - 425. } else { 25. };
+            assert_eq!(
+                runtime.tree().element_bounds(first).unwrap().origin,
+                axis.offset(start, 0.)
+            );
+            assert_eq!(fixed.pixels(), -25.);
+            let target = runtime.tree().render_id(first);
+            let outside = if reversed { extent - 24.5 } else { 24.5 };
+            let inside = if reversed { extent - 25.5 } else { 25.5 };
+            assert_ne!(runtime.tree().hit_test(axis.offset(outside, 100.)), target);
+            assert_eq!(runtime.tree().hit_test(axis.offset(inside, 100.)), target);
+            for (coordinate, expected) in [(outside, 0), (inside, 1)] {
+                for phase in [PointerPhase::Down, PointerPhase::Up] {
+                    let _ = runtime.handle_input(InputEvent::Pointer {
+                        phase,
+                        position: axis.offset(coordinate, 100.),
+                    });
+                }
+                assert_eq!(
+                    hits.get(),
+                    expected,
+                    "{axis:?}, reverse={reversed}, pixel={coordinate}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_fixed_viewport_combines_a_named_center_with_a_fractional_anchor() {
+    use incular_widgets::ViewportOffset;
+
+    let fixed = ViewportOffset::fixed(-25.);
+    let slivers = [("before", 100.), ("center", 150.), ("after", 200.)]
+        .into_iter()
+        .map(|(key, height)| {
+            Box::new(
+                SliverToBoxAdapter::new(Widget::from(SizedBox::new().height(height)).with_key(key))
+                    .with_key(key),
+            ) as Box<dyn Sliver>
+        });
+    let mut runtime = Runtime::new(
+        Directionality::new(
+            TextDirection::Ltr,
+            Viewport::new(slivers)
+                .center_key("center")
+                .anchor(0.5)
+                .offset(fixed.clone()),
+        )
+        .into(),
+    )
+    .unwrap();
+    frame(&mut runtime);
+    assert_eq!(fixed.pixels(), -25.);
+    for (key, y) in [("before", 225.), ("center", 325.), ("after", 475.)] {
+        let child = runtime.tree().element_with_key(&key.into()).unwrap();
+        assert_eq!(
+            runtime.tree().element_bounds(child).unwrap().origin,
+            Offset::new(0., y)
+        );
+    }
+}
