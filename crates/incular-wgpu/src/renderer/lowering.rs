@@ -531,7 +531,14 @@ impl WgpuRenderer {
                     // Long scrolled documents paint every line; without this
                     // each off-screen glyph still took an atlas lookup and an
                     // instance the scissor then discarded.
-                    if glyph_run_outside_clip(run, transform, clip) {
+                    let target = Rect::from_origin_size(
+                        Offset::ZERO,
+                        Size::new(
+                            self.target_width as f32 / scale,
+                            self.target_height as f32 / scale,
+                        ),
+                    );
+                    if glyph_run_outside_clip(run, transform, clip, target) {
                         self.counters.glyph_runs_culled += 1;
                         command_index += 1;
                         continue;

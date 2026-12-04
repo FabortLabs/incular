@@ -297,6 +297,11 @@ a version and date when publishing.
   Code that reads the field keeps working through auto-deref; code that builds
   the variant wraps the error in `Box::new`.
 
+- The WGPU renderer skips text that lies outside the window even when no
+  clip encloses it. A 1,000-row column of text in a 320×120 window now
+  uploads fewer than 256 glyph instances instead of 9,890, and the pixels
+  are unchanged.
+
 - Long lists under a clip flatten only the rows the clip can reach. A
   container with 32 or more children keeps its children's bounds while they
   stand still, and when they ascend along one axis (a list) the visible run

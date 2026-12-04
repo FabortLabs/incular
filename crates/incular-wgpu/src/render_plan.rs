@@ -1297,24 +1297,25 @@ pub(crate) fn glyph_device_origin(
 
 pub(crate) use crate::glyph_position::phase as glyph_phase;
 
-/// Whether `run` lies wholly outside the scissor rectangle of `clip`, so
-/// drawing it could not change a pixel. Pen positions are padded by twice the
-/// font size plus a logical pixel, covering tall ascenders, deep descenders,
-/// overhang and scissor rounding. Unbounded clips and non-finite geometry never
-/// cull.
+/// Whether `run` lies wholly outside the render target or the scissor
+/// rectangle of `clip`, so drawing it could not change a pixel. `target` is
+/// the target in logical units, so an unclipped scene still skips the text
+/// below the fold. Pen positions are padded by twice the font size plus a
+/// logical pixel, covering tall ascenders, deep descenders, overhang and
+/// scissor rounding. Non-finite geometry never culls.
 pub(crate) fn glyph_run_outside_clip(
     run: &GlyphRun,
     transform: Transform,
     clip: ClipState,
+    target: Rect,
 ) -> bool {
     let clip = match clip {
         ClipState::Rect(clip)
         | ClipState::Stencil {
             rect: Some(clip), ..
-        } => clip.rect,
-        ClipState::Unbounded | ClipState::Stencil { rect: None, .. } | ClipState::Empty => {
-            return false;
-        }
+        } => Some(clip.rect),
+        ClipState::Unbounded | ClipState::Stencil { rect: None, .. } => None,
+        ClipState::Empty => return false,
     };
     let (mut left, mut top) = (f32::INFINITY, f32::INFINITY);
     let (mut right, mut bottom) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
@@ -1340,7 +1341,7 @@ pub(crate) fn glyph_run_outside_clip(
     ]
     .iter()
     .all(|value| value.is_finite());
-    finite && !world.intersects(clip)
+    finite && (!world.intersects(target) || clip.is_some_and(|clip| !world.intersects(clip)))
 }
 
 /// What every glyph of a run shares: its color and, for text that is not
