@@ -4,11 +4,11 @@ Flutter's pinned widget preview integration fixture watches a running
 previewer over its Dart Tooling Daemon connection. It creates, removes,
 and edits marked functions and checks the new set or metadata. The
 first bounded attempt at the exact added-preview LSP case reached web
-compilation and Chrome startup without a result. A longer focused run
-of the unchanged case passed: the reference started Chrome, detected a
-new file, and reported the generated script update. Removal is
-source-reviewed. The unchanged library-part and modified-preview
-cases were run later; see the live gallery comparisons below.
+compilation and Chrome startup without a result. Subsequent focused runs
+of both unchanged LSP cases passed: the reference started Chrome, found
+a newly written file, and, in the removal case, published the empty set
+after the file was deleted. The library-part and modified-preview
+comparisons are also documented below.
 
 The native discovery backend follows the public module tree beginning at
 a Cargo library entry. `incular::widget_preview!` expands to a public
@@ -19,14 +19,13 @@ physical source URI and one-based line and column. A malformed,
 ambiguous, or missing declared source does not return a successful
 snapshot, and source outside the package is not read.
 
-The native end of these cases exercises editor-style atomic saves with
-the filesystem watcher and passes the current discovery result into the
+The initial native comparison exercised editor-style atomic saves with
+the filesystem watcher and passed the current discovery result into the
 real registry generator. Add, rename/title change, and removal cannot
 leave the old factory in the generated source. Nested public modules
-exercise multi-file discovery, not Dart's `part` semantics. These are
-partial counterparts: the tests stop at generated source, rather than
-compiling and reloading a live previewer through LSP and verifying the
-remote preview service. The scanner intentionally does not resolve
+exercise multi-file discovery, not Dart's `part` semantics. This first batch stopped at generated source rather than compiling and
+reloading a live previewer. The later browser comparison closes that
+verification gap for Incular's native watch path. The scanner intentionally does not resolve
 macro aliases, reexports, or conditional compilation. Literal Rust module
 paths have separate authored coverage below.
 
@@ -177,3 +176,30 @@ remains, the generated registry exposes the new `Edited preview`
 name, and the old name is absent. The same tab also paints the
 updated 680-color-pixel card without stale pixels. This pairs the
 observable metadata update, not Flutter's Dart-specific transport.
+
+
+## Adding and removing a preview while the browser stays open
+
+Both unchanged Flutter 3.50.0 registrations in
+`widget_preview_detection_test.dart` passed in headless Chromium. The
+addition at :42 writes `lib/new_preview.dart`, observes a reload listing
+that script, and waits for a nonempty Dart preview service. The removal
+at :87 first adds `lib/remove_preview.dart`, waits for it to appear,
+deletes the file, observes a reload with no scripts, then queries and
+gets an empty set.
+
+The Incular CLI starts with an empty gallery, then receives a real
+filesystem watch event when a Rust file and its public module declaration
+are added. The live CLI reports one entry, its generated registry records
+the correct source and factory, and the original Chromium tab paints all
+680 expected pixels without test navigation. Replacing the declaration with ordinary Rust
+code publishes zero registry entries and the same tab paints the empty
+gallery without the previous pixels. These checks run through the
+generated host, not a registry or event-name-only test.
+
+Both registrations are paired differences. Flutter discovers a standalone
+Dart source file under `lib` and reports through LSP and the Dart Tooling
+Daemon. Incular only discovers public modules reachable from the Cargo
+library and watches files directly. Removing a Rust file while keeping
+its now-invalid module declaration is not equivalent to a successful
+preview removal; a failed build retains the last good browser bundle.
