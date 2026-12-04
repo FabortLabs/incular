@@ -369,10 +369,10 @@ fn search_fields_menu(
                         .label(label)
                         .on_changed(move |_| {
                             open.set_value(false);
-                            if !search.toggle_field(field) {
-                                if let Some(notify) = &on_last_field {
-                                    notify("At least one search field must remain enabled.");
-                                }
+                            if !search.toggle_field(field)
+                                && let Some(notify) = &on_last_field
+                            {
+                                notify("At least one search field must remain enabled.");
                             }
                         }),
                 )
