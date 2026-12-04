@@ -3190,8 +3190,8 @@ impl WidgetTree {
     pub fn element_bounds(&self, id: ElementId) -> Option<Rect> {
         let render = self.render_id(id)?;
         let size = self.renders.get(render.0)?.size;
-        if self.has_projective_paint_ancestor(render) {
-            let matrix = self.render_world_paint_matrix(render);
+        if self.has_projective_paint_ancestor(render, true) {
+            let matrix = self.render_world_paint_matrix_with_wheel_projection(render, true);
             let values = matrix.columns();
             let (width, height) = (f64::from(size.width), f64::from(size.height));
             let weights = [values[15], values[3] * width + values[15],
@@ -3301,20 +3301,22 @@ impl WidgetTree {
         }
         placements
     }
-    /// The affine world transform and laid-out size of a mounted element's
-    /// render object, including scroll offsets and paint-only transforms
-    /// (Flutter `RenderBox.getTransformTo(null)` and `size`). Parity tooling
-    /// reads it; it never exposes a render ID.
-    /// Use [Self::element_paint_geometry] when perspective is possible.
+    /// The affine source geometry of a mounted render object, including
+    /// its size and scroll offset. A wheel row uses its unprojected slot
+    /// here so layout clients can reveal it before the wheel centers it.
+    /// Use [Self::element_paint_geometry] for projected paint geometry.
     #[doc(hidden)]
     #[must_use]
     pub fn element_geometry(&self, id: ElementId) -> Option<(CoreTransform, Size)> {
         let render = self.render_id(id)?;
-        if self.has_projective_paint_ancestor(render) {
+        if self.has_projective_paint_ancestor(render, false) {
             return None;
         }
         let size = self.renders.get(render.0)?.size;
-        Some((self.element_transform_to(id, None).ok()?, size))
+        let world = self.resolve_element_transform(id, None)
+            .ok()?
+            .unwrap_or_else(|| CoreTransform::scale(0.));
+        Some((world, size))
     }
 
     /// The full paint matrix and last measured size, including perspective
@@ -3323,7 +3325,10 @@ impl WidgetTree {
     pub fn element_paint_geometry(&self, id: ElementId) -> Option<(incular_core::Matrix4, Size)> {
         let render = self.render_id(id)?;
         let node = self.renders.get(render.0)?;
-        node.constraints.map(|_| (self.render_world_paint_matrix(render), node.size))
+        node.constraints.map(|_| (
+            self.render_world_paint_matrix_with_wheel_projection(render, true),
+            node.size,
+        ))
     }
     #[must_use]
     #[cfg(feature = "devtools")]

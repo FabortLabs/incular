@@ -287,7 +287,7 @@ The previous :552 partial is also closed: the mounted signed builder
 follows the exact -10,000 → +10,000 → -10,000 px sequence, building
 21 distinct rows once each and retaining only the destination window.
 Twenty-three focused native wheel and scroll activity checks passed.
-The separate retained perspective-hit regression remains open.
+Mounted projected hit testing is tracked separately above.
 
 ### Looping signed delegates
 
@@ -540,3 +540,22 @@ pinned reference's numeric edges and both action points. The authored
 Flutter probe and all 43 focused native wheel, reveal, and semantic
 update tests passed. This does not add upstream registration credit
 or assert operation with a physical screen reader.
+
+## Public geometry reads the projected row placements
+
+The pinned seven-row probe projects each mounted row's leading corner,
+center, and trailing corner. At an off-axis fraction of 0.15, row 7's
+leading corner is (333.18525, 39.16335), not the native layout slot at
+(350, −50). Incular's paint-matrix and local-coordinate queries now
+use that same retained row projection in both viewport and world
+coordinates. Direct child paint transforms and the full matrix agree
+at all 21 samples. The inverse projects back onto the row plane; an
+affine-only query does not report an inaccurate flat transform.
+
+Back-facing rows still preserve their layout coordinates and cannot
+paint or intercept taps. Internal offscreen recording continues to use
+the unprojected source plane, avoiding a second projection. Reveal
+still centers the logical row independently of its current projection.
+Thirty-six focused native wheel and scroll-accessibility tests passed.
+This is an authored comparison and does not add original registration
+credit.

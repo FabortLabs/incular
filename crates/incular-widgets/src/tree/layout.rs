@@ -1821,13 +1821,7 @@ impl WidgetTree {
             if self.sliver_child_has_zero_paint_transform(node, parent) {
                 return Matrix4::ZERO;
             }
-            if project_wheels
-                && let Some(row) = self
-                    .render_live(parent, "wheel projection parent must remain live")
-                    .wheel_state()
-                    .and_then(|wheel| wheel.projected_rows.iter().find(|row| row.render == current))
-            {
-                let projection = Matrix4::from_columns(row.flat_to_paint.values.map(f64::from));
+            if project_wheels && let Some(projection) = self.wheel_row_projection(parent, current) {
                 matrix = projection.multiply(matrix);
             }
             matrix = self.child_content_paint_matrix(parent).multiply(matrix);
@@ -1863,10 +1857,34 @@ impl WidgetTree {
         self.child_content_paint_matrix(id)
     }
 
+    fn wheel_row_projection(
+        &self,
+        parent: RenderObjectId,
+        child: RenderObjectId,
+    ) -> Option<incular_core::Matrix4> {
+        let wheel = self.renders.get(parent.0)?.wheel_state()?;
+        // Back-facing rows are laid out but lack a painted placement.
+        // Leave their existing layout geometry alone.
+        if !wheel.front_facing_children.contains(&child) {
+            return None;
+        }
+        let row = wheel.projected_rows.iter().find(|row| row.render == child)?;
+        Some(incular_core::Matrix4::from_columns(row.flat_to_paint.values.map(f64::from)))
+    }
+
     pub(super) fn render_paint_matrix_relative_to_ancestor(
+        &self,
+        id: RenderObjectId,
+        target: RenderObjectId,
+    ) -> Option<incular_core::Matrix4> {
+        self.render_paint_matrix_relative_to_ancestor_with_wheel_projection(id, target, false)
+    }
+
+    fn render_paint_matrix_relative_to_ancestor_with_wheel_projection(
         &self,
         mut id: RenderObjectId,
         target: RenderObjectId,
+        project_wheels: bool,
     ) -> Option<incular_core::Matrix4> {
         use incular_core::Matrix4;
         let mut matrix = Matrix4::IDENTITY;
@@ -1879,7 +1897,10 @@ impl WidgetTree {
             if self.sliver_child_has_zero_paint_transform(node, parent) {
                 return Some(Matrix4::ZERO);
             }
-            let offset = Matrix4::from_affine(self.render_placement(id, node));
+            let mut offset = Matrix4::from_affine(self.render_placement(id, node));
+            if project_wheels && let Some(projection) = self.wheel_row_projection(parent, id) {
+                offset = projection.multiply(offset);
+            }
             matrix = self.child_content_paint_matrix(parent).multiply(offset).multiply(matrix);
             id = parent;
         }
@@ -1948,9 +1969,12 @@ impl WidgetTree {
         {
             *matrix = incular_core::Matrix4::ZERO;
         } else {
-            let placement = incular_core::Matrix4::from_affine(
+            let mut placement = incular_core::Matrix4::from_affine(
                 self.render_placement(child, child_node),
             );
+            if let Some(projection) = self.wheel_row_projection(parent, child) {
+                placement = projection.multiply(placement);
+            }
             *matrix = matrix.multiply(self.child_content_paint_matrix(parent).multiply(placement));
         }
         true
@@ -1980,7 +2004,7 @@ impl WidgetTree {
         use incular_core::Matrix4;
         let from = self.render_id(source).ok_or(TreeError::MissingElement(source))?;
         let Some(destination) = destination else {
-            return Ok(self.render_world_paint_matrix(from));
+            return Ok(self.render_world_paint_matrix_with_wheel_projection(from, true));
         };
         if destination.tree != self.tree_id() {
             return Err(TreeError::UnrelatedRenderTrees);
@@ -1999,9 +2023,9 @@ impl WidgetTree {
                 id = parent(id)?;
             };
             if overlay_root(from) != overlay_root(to) {
-                let target = self.render_world_paint_matrix(to);
+                let target = self.render_world_paint_matrix_with_wheel_projection(to, true);
                 return Ok(target.inverse().map_or(Matrix4::ZERO, |inverse| {
-                    inverse.multiply(self.render_world_paint_matrix(from))
+                    inverse.multiply(self.render_world_paint_matrix_with_wheel_projection(from, true))
                 }));
             }
         }
@@ -2026,9 +2050,9 @@ impl WidgetTree {
                 b_depth -= 1;
             }
         }
-        let from_transform = self.render_paint_matrix_relative_to_ancestor(from, a)
+        let from_transform = self.render_paint_matrix_relative_to_ancestor_with_wheel_projection(from, a, true)
             .ok_or(TreeError::UnrelatedRenderTrees)?;
-        let to_transform = self.render_paint_matrix_relative_to_ancestor(to, a)
+        let to_transform = self.render_paint_matrix_relative_to_ancestor_with_wheel_projection(to, a, true)
             .ok_or(TreeError::UnrelatedRenderTrees)?;
         // Flutter multiplies the inverse destination path on the right.
         Ok(to_transform.inverse().map_or(Matrix4::ZERO, |inverse| {
@@ -2056,13 +2080,21 @@ impl WidgetTree {
             .unwrap_or_else(|| CoreTransform::scale(0.)))
     }
 
-    pub(super) fn has_projective_paint_ancestor(&self, mut render: RenderObjectId) -> bool {
+    pub(super) fn has_projective_paint_ancestor(
+        &self,
+        mut render: RenderObjectId,
+        include_wheels: bool,
+    ) -> bool {
         while !self.view_space_overlay_roots.contains(&render) {
             let Some(parent) = self.renders.get(render.0).and_then(|node| node.parent) else {
                 break;
             };
             let Some(node) = self.renders.get(parent.0) else { break };
-            if matches!(node.object.kind(), RenderKind::Transform { projection: Some(_), .. }) {
+            if matches!(node.object.kind(), RenderKind::Transform { projection: Some(_), .. })
+                || (include_wheels
+                    && node.wheel_state()
+                        .is_some_and(|wheel| wheel.front_facing_children.contains(&render)))
+            {
                 return true;
             }
             render = parent;
@@ -2083,25 +2115,25 @@ impl WidgetTree {
             }
             self.render_id(destination.element).ok_or(TreeError::MissingElement(destination.element))
         }).transpose()?;
-        if !self.has_projective_paint_ancestor(from)
-            && !to.is_some_and(|to| self.has_projective_paint_ancestor(to))
+        if !self.has_projective_paint_ancestor(from, true)
+            && !to.is_some_and(|to| self.has_projective_paint_ancestor(to, true))
         {
             return Ok(None);
         }
         let Some(to) = to else {
-            return Ok(Some(self.render_world_paint_matrix(from)));
+            return Ok(Some(self.render_world_paint_matrix_with_wheel_projection(from, true)));
         };
-        if let Some(relative) = self.render_paint_matrix_relative_to_ancestor(from, to) {
+        if let Some(relative) = self.render_paint_matrix_relative_to_ancestor_with_wheel_projection(from, to, true) {
             return Ok(Some(relative));
         }
         let planar = incular_gestures::RawPointerEvent::remove_perspective_transform;
-        Ok(Some(planar(self.render_world_paint_matrix(to)).inverse_xy_plane().map_or(
+        Ok(Some(planar(self.render_world_paint_matrix_with_wheel_projection(to, true)).inverse_xy_plane().map_or(
             Matrix4::ZERO,
-            |inverse| inverse.multiply(planar(self.render_world_paint_matrix(from))),
+            |inverse| inverse.multiply(planar(self.render_world_paint_matrix_with_wheel_projection(from, true))),
         )))
     }
 
-    fn resolve_element_transform(
+    pub(super) fn resolve_element_transform(
         &self,
         source: ElementId,
         destination: Option<ElementAddress>,

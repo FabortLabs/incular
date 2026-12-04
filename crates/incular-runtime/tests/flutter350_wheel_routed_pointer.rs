@@ -264,3 +264,89 @@ fn accessibility_bounds_follow_the_painted_wheel_row() {
         }
     }
 }
+
+#[test]
+fn mounted_wheel_exposes_projected_coordinates_to_public_geometry_queries() {
+    use incular_core::{Matrix4, Point64};
+    use incular_widgets::{FixedExtentScrollController, WheelProjection, internal::TreeError};
+
+    let fixed = FixedExtentScrollController::with_item_extent(10, 100.);
+    let rows = (0..20_u64)
+        .map(|index| {
+            Widget::from(ColoredBox::new(Color::WHITE, SizedBox::square(100.))).with_key(index)
+        })
+        .collect();
+    let mut wheel =
+        ListWheelScrollView::new(fixed.controller(), 100., WheelChildDelegate::children(rows));
+    wheel
+        .viewport_mut()
+        .set_projection(WheelProjection::new(2., 0.003, 0.15, 1.));
+    let scene = Directionality::new(
+        TextDirection::Ltr,
+        Widget::from(wheel).with_key("wheel viewport"),
+    );
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let tree = runtime.tree();
+    let viewport = tree.element_with_key(&"wheel viewport".into()).unwrap();
+    let viewport_render = tree.render_id(viewport).unwrap();
+    let viewport_address = tree.element_address(viewport);
+    let samples: [[f32; 6]; 7] = [
+        [
+            333.185_24, 39.163_35, 376.684_2, 58.289_52, 425.778_32, 79.875_84,
+        ],
+        [
+            340.352_3, 82.562_1, 388.249_18, 114.882_97, 440.794_46, 150.340_59,
+        ],
+        [
+            346.451_9, 154.347_56, 396.805_82, 198.584_41, 449.779_48, 245.122_76,
+        ],
+        [350., 250., 400., 300., 450., 350.],
+        [
+            349.909_2, 354.877_23, 396.805_82, 401.415_6, 441.383_2, 445.652_44,
+        ],
+        [
+            346.209_5, 449.659_42, 388.249_18, 485.117_03, 426.569_9, 517.437_9,
+        ],
+        [
+            340.026_37, 520.124_15, 376.684_2, 541.710_5, 409.164_18, 560.836_7,
+        ],
+    ];
+    for (index, [x1, y1, cx, cy, x2, y2]) in samples.into_iter().enumerate() {
+        let row = tree.element_with_key(&((7 + index) as u64).into()).unwrap();
+        let render = tree.render_id(row).unwrap();
+        let viewport_matrix = tree.element_paint_matrix_to(row, viewport_address).unwrap();
+        let (view_matrix, size) = tree.element_paint_geometry(row).unwrap();
+        assert_eq!(size, Size::new(100., 100.));
+        let mut hop = Matrix4::IDENTITY;
+        assert!(tree.apply_child_paint_transform(viewport_render, render, &mut hop));
+        for (local, expected) in [
+            (Offset::ZERO, Offset::new(x1, y1)),
+            (Offset::new(50., 50.), Offset::new(cx, cy)),
+            (Offset::new(100., 100.), Offset::new(x2, y2)),
+        ] {
+            for matrix in [hop, viewport_matrix, view_matrix] {
+                let point =
+                    matrix.transform_point(Point64::new(f64::from(local.x), f64::from(local.y)));
+                close(Offset::new(point.x as f32, point.y as f32), expected);
+            }
+            close(
+                tree.element_local_to_global(row, local, None).unwrap(),
+                expected,
+            );
+            close(
+                tree.element_global_to_local(row, expected, viewport_address)
+                    .unwrap(),
+                local,
+            );
+        }
+        if index != 3 {
+            assert!(matches!(
+                tree.element_transform_to(row, viewport_address),
+                Err(TreeError::NonAffineElementTransform)
+            ));
+        }
+    }
+}
