@@ -94,3 +94,17 @@ fn texture_coordinates_are_validated_and_do_not_move_the_mesh() {
     assert_eq!(textured.positions(), mesh.positions());
     assert_eq!(textured.colors(), mesh.colors());
 }
+
+#[test]
+fn gradient_canvas_call_rejects_a_solid_brush_without_recording() {
+    use incular_rendering::{BlendMode, Brush};
+
+    let positions = [Offset::ZERO, Offset::new(8., 0.), Offset::new(0., 8.)];
+    let mesh = Vertices::new(VertexMode::Triangles, &positions, None).unwrap();
+    let mut canvas = Canvas::default();
+    assert_eq!(
+        canvas.draw_gradient_vertices(&mesh, Brush::Solid(Color::WHITE), BlendMode::Src, 1.),
+        Err(VerticesError::GradientRequired)
+    );
+    assert!(canvas.finish().is_empty());
+}

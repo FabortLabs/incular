@@ -68,7 +68,8 @@ with `draw_solid_vertices` uses hard triangle edges and one source-over
 color. Shared edges are covered once, while overlapping triangle interiors
 still blend in order. Use `Vertices::with_colors` and
 `draw_colored_vertices` to interpolate the vertex colors and their alpha.
-To apply a linear shader, call `draw_linear_gradient_vertices`.
+To apply a gradient shader, call `draw_gradient_vertices` with a gradient
+brush. For a linear shader, `draw_linear_gradient_vertices` is a shortcut.
 Its `color_blend` combines the gradient as source with the interpolated
 vertex color as destination. The result is faded and drawn source-over.
 Use `with_texture_coordinates` to sample the shader separately from the

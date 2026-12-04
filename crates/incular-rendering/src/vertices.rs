@@ -24,6 +24,7 @@ pub enum VerticesError {
     MissingColors,
     TextureCoordinateCountMismatch,
     NonFiniteTextureCoordinate,
+    GradientRequired,
     TooLarge,
 }
 
@@ -36,6 +37,7 @@ impl fmt::Display for VerticesError {
             Self::MissingColors => "the mesh has no vertex colors",
             Self::TextureCoordinateCountMismatch => "one texture coordinate is required per vertex",
             Self::NonFiniteTextureCoordinate => "texture coordinates must be finite",
+            Self::GradientRequired => "the mesh shader must be a gradient",
             Self::TooLarge => "mesh exceeds the 32-bit vertex or index limit",
         })
     }

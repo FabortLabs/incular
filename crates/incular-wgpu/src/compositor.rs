@@ -302,7 +302,7 @@ pub(crate) fn display_list_composition_bounds(
             }
             PaintCommand::SolidVertices { vertices, .. }
             | PaintCommand::ColoredVertices { vertices, .. }
-            | PaintCommand::LinearGradientVertices { vertices, .. } => {
+            | PaintCommand::GradientVertices { vertices, .. } => {
                 add_composition_bounds(&mut bounds, transform.transform_rect_bbox(vertices.bounds()));
             }
             PaintCommand::FillPath { path, .. } => {

@@ -242,7 +242,7 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             | PaintCommand::Border { .. }
             | PaintCommand::SolidVertices { .. }
             | PaintCommand::ColoredVertices { .. }
-            | PaintCommand::LinearGradientVertices { .. }
+            | PaintCommand::GradientVertices { .. }
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
             | PaintCommand::FilteredPath { .. }

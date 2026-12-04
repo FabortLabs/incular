@@ -294,7 +294,7 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
             | PaintCommand::Border { .. }
             | PaintCommand::SolidVertices { .. }
             | PaintCommand::ColoredVertices { .. }
-            | PaintCommand::LinearGradientVertices { .. }
+            | PaintCommand::GradientVertices { .. }
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
             | PaintCommand::FilteredPath { .. }

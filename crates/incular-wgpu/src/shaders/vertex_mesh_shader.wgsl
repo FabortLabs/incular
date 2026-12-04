@@ -11,6 +11,7 @@ struct Out {
   @location(8) @interpolate(flat) has_colors: u32,
   @location(9) @interpolate(flat) stop_pairs: vec4<f32>,
   @location(10) @interpolate(flat) inline_stops: u32,
+  @location(11) @interpolate(flat) gradient_params: vec4<f32>,
 };
 
 @group(0) @binding(0) var gradient_lut: texture_2d<f32>;
@@ -88,7 +89,8 @@ fn scan_edge(a: vec2<f32>, b: vec2<f32>) -> vec4<i32> {
   out.gradient = gradient;
   out.shading = vec4<f32>(options.x, options.w, gradient_ext.x, color.a);
   out.has_colors = u32(surface.z > 0.);
-  out.stop_pairs = vec4<f32>(gradient_ext.yzw, options.y);
+  out.stop_pairs = vec4<f32>(translation.zw, color.xy);
+  out.gradient_params = gradient_ext;
   out.inline_stops = u32(surface.w > 0.);
   let det = ab.x * ac.y - ab.y * ac.x;
   if ((surface.z > 0. || options.x > 0.) && abs(det) > 1e-16) {
@@ -128,17 +130,12 @@ fn draw_color(input: Out) -> vec4<f32> {
   }
   let vertex = clamp(input.color, vec4<f32>(0.), vec4<f32>(1.));
   if (input.shading.x == 0.) { return vertex; }
-  let direction = input.gradient.zw - input.gradient.xy;
-  let length_squared = dot(direction, direction);
-  var t = 1.;
-  if (length_squared > 1.1920929e-7) {
-    t = dot(input.texture - input.gradient.xy, direction) / length_squared;
-  }
-  let tile = input.shading.z;
+  let sample = gradient_parameter(
+    input.texture, input.shading.x, input.gradient, input.gradient_params, true,
+  );
+  let t = sample.x;
   var rgba = vec4<f32>(0.);
-  if (tile != 3. || (t >= 0. && t <= 1.)) {
-    if (tile == 1.) { t = fract(t); }
-    if (tile == 2.) { t = 1. - abs(fract(t * 0.5) * 2. - 1.); }
+  if (sample.y > 0.) {
     if (input.inline_stops != 0u) {
       let a = vec4<f32>(unpack_pair(input.stop_pairs.x), unpack_pair(input.stop_pairs.y));
       let b = vec4<f32>(unpack_pair(input.stop_pairs.z), unpack_pair(input.stop_pairs.w));

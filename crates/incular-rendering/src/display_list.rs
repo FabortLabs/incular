@@ -252,10 +252,10 @@ pub enum PaintCommand {
     SolidVertices { vertices: crate::Vertices, color: Color },
     /// A hard-edged mesh with interpolated premultiplied vertex colors.
     ColoredVertices { vertices: crate::Vertices, opacity: u8 },
-    /// A linear shader mixed with vertex colors within the mesh source.
-    LinearGradientVertices {
+    /// A gradient shader mixed with vertex colors within the mesh source.
+    GradientVertices {
         vertices: crate::Vertices,
-        shader: crate::LinearGradient,
+        shader: Brush,
         color_blend: BlendMode,
         opacity: u8,
     },
@@ -1918,9 +1918,40 @@ impl Canvas {
         color_blend: BlendMode,
         opacity: f32,
     ) {
+        self.record_gradient_vertices(vertices, shader.into(), color_blend, opacity);
+    }
+
+    /// Shades a mesh with a linear, radial, or sweep gradient. The shader
+    /// is the source of `color_blend`; vertex color is its destination.
+    /// The resulting source is drawn source-over with the supplied opacity.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a solid brush is supplied instead of a gradient.
+    pub fn draw_gradient_vertices(
+        &mut self,
+        vertices: &crate::Vertices,
+        shader: Brush,
+        color_blend: BlendMode,
+        opacity: f32,
+    ) -> Result<(), crate::VerticesError> {
+        if matches!(shader, Brush::Solid(_)) {
+            return Err(crate::VerticesError::GradientRequired);
+        }
+        self.record_gradient_vertices(vertices, shader, color_blend, opacity);
+        Ok(())
+    }
+
+    fn record_gradient_vertices(
+        &mut self,
+        vertices: &crate::Vertices,
+        shader: Brush,
+        color_blend: BlendMode,
+        opacity: f32,
+    ) {
         let opacity = (crate::normalize_opacity(opacity) * 255.).round() as u8;
         if opacity != 0 && !vertices.triangle_indices().is_empty() {
-            self.list.push(PaintCommand::LinearGradientVertices {
+            self.list.push(PaintCommand::GradientVertices {
                 vertices: vertices.clone(),
                 shader,
                 color_blend,

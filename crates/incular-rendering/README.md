@@ -62,8 +62,8 @@ would change the output, compositing uses the full prior clip.
 and a single source-over color. For a colored mesh, add one color per
 position with `Vertices::with_colors`, then call `draw_colored_vertices`
 with the source opacity. Interpolation is premultiplied per vertex.
-`draw_linear_gradient_vertices` can mix a linear shader with those
-colors. Add per-vertex shader coordinates with `with_texture_coordinates`;
+`draw_gradient_vertices` can mix linear, radial, and sweep shaders with
+those colors. `draw_linear_gradient_vertices` is the linear shortcut. Add per-vertex shader coordinates with `with_texture_coordinates`;
 otherwise the vertex positions are used.
 
 `LayerTree` stores stable generational `Picture`, `Transform`, and

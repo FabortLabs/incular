@@ -21,6 +21,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/image_mitchell.wgsl");
     println!("cargo:rerun-if-changed=src/image_sampling.wgsl");
     println!("cargo:rerun-if-changed=src/gradient_sample.wgsl");
+    println!("cargo:rerun-if-changed=src/gradient_geometry.wgsl");
     println!("cargo:rerun-if-changed=src/gradient_dither.wgsl");
     println!("cargo:rerun-if-changed=src/convex_scan_coverage.wgsl");
     println!("cargo:rerun-if-changed=src/color_filter_math.wgsl");

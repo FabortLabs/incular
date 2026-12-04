@@ -237,7 +237,7 @@ fn a_linear_triangle_mesh_is_retained_by_mounted_custom_paint() {
         commands,
         [
             PaintCommand::PushClip { .. },
-            PaintCommand::LinearGradientVertices {
+            PaintCommand::GradientVertices {
                 vertices, color_blend: BlendMode::Src, opacity: 128, ..
             },
             PaintCommand::PopClip,

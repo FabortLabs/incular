@@ -325,3 +325,118 @@ fn linear_mesh_tiles_sample_the_explicit_texture_space_outside_the_ramp() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+#[test]
+fn radial_and_sweep_mesh_shaders_match_in_texture_space() {
+    use incular_rendering::{
+        BlendMode, Brush, GradientStops, RadialGradient, SweepGradient, TileMode,
+    };
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let p = [
+        Offset::new(2., 2.),
+        Offset::new(13., 2.),
+        Offset::new(13., 13.),
+    ];
+    let uv = [
+        Offset::new(-2., 4.),
+        Offset::new(13., 4.),
+        Offset::new(13., 15.),
+    ];
+    let local = Vertices::new(VertexMode::Triangles, &p, None).unwrap();
+    let texture = local.with_texture_coordinates(&uv).unwrap();
+    let stops =
+        GradientStops::even(&[Color::rgba(255, 255, 255, 128), Color::rgba(0, 0, 255, 255)]);
+    let center = Offset::new(8., 6.);
+    let radial = RadialGradient::new(center, 7., stops.clone());
+    let mirrored = RadialGradient {
+        tile_mode: TileMode::Mirror,
+        ..radial.clone()
+    };
+    let sweep = SweepGradient::new(center, 0., stops);
+    let sector = SweepGradient {
+        tile_mode: TileMode::Decal,
+        ..sweep.clone().with_end_angle(1.5 * std::f32::consts::PI)
+    };
+    let pinned = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/canvas-vertices-radial-sweep/vertices-radial-sweep.rgba"
+    );
+    const STRIDE: usize = 16 * 16 * 4;
+    let mut differences = Vec::new();
+    for (i, (mesh, shader)) in [
+        (&local, Brush::RadialGradient(radial)),
+        (&texture, Brush::RadialGradient(mirrored)),
+        (&local, Brush::SweepGradient(sweep)),
+        (&texture, Brush::SweepGradient(sector)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut canvas = Canvas::default();
+        canvas
+            .draw_gradient_vertices(mesh, shader, BlendMode::Src, 0.6)
+            .unwrap();
+        let actual = capture_canvas(&mut renderer, canvas);
+        let expected = &pinned[i * STRIDE..(i + 1) * STRIDE];
+        if let Some((pixel, (actual, expected))) = actual
+            .chunks_exact(4)
+            .zip(expected.chunks_exact(4))
+            .enumerate()
+            .find(|(_, (actual, expected))| actual != expected)
+        {
+            differences.push(format!(
+                "case {i} pixel {pixel}: {actual:?} vs {expected:?}"
+            ));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn short_linear_mesh_ramp_keeps_its_interpolation_and_tiling() {
+    use incular_rendering::{BlendMode, GradientStops, LinearGradient, TileMode};
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let positions = [
+        Offset::new(2., 2.),
+        Offset::new(13., 2.),
+        Offset::new(13., 13.),
+    ];
+    let mesh = Vertices::new(VertexMode::Triangles, &positions, None).unwrap();
+    let stops = GradientStops::even(&[Color::rgba(255, 0, 0, 255), Color::rgba(0, 0, 255, 255)]);
+    // Binary scaling avoids changing UV rounding while shortening the ramp.
+    let mut frame = |span: f32, coordinates: [f32; 3], tile: TileMode| {
+        let uv = coordinates.map(|x| Offset::new(x, 0.));
+        let geometry = mesh.with_texture_coordinates(&uv).unwrap();
+        let mut shader = LinearGradient::new(Offset::ZERO, Offset::new(span, 0.), stops.clone());
+        shader.tile_mode = tile;
+        let mut canvas = Canvas::default();
+        canvas.draw_linear_gradient_vertices(&geometry, shader, BlendMode::Src, 1.);
+        capture_canvas(&mut renderer, canvas)
+    };
+    for tile in [
+        TileMode::Clamp,
+        TileMode::Repeated,
+        TileMode::Mirror,
+        TileMode::Decal,
+    ] {
+        let uv = [-0.25, 1.25, 1.25];
+        assert_eq!(
+            frame(1. / 128., uv.map(|x| x / 128.), tile),
+            frame(1., uv, tile),
+            "{tile:?}"
+        );
+    }
+    assert_eq!(
+        frame(0., [0.; 3], TileMode::Clamp),
+        frame(1., [1.; 3], TileMode::Clamp)
+    );
+    assert_eq!(
+        frame(0., [0.; 3], TileMode::Repeated),
+        frame(1., [0.; 3], TileMode::Repeated)
+    );
+}

@@ -52,8 +52,7 @@ extra quantization of an intermediate texture ramp. Those cases allocate
 no dedicated gradient texture. Four additional full frames exercise
 clamp, repeated, mirror, and decal in explicit texture space that extends
 before and after the gradient. Both backends match exactly even without
-vertex colors. General radial or sweep mesh shaders and large transformed
-fallback edges are outside this comparison.
+vertex colors. Large transformed fallback edges are outside this comparison.
 
 These authored probes add no original registration credit.
 
@@ -65,14 +64,16 @@ INCULAR_CANVAS_VERTICES_OUTPUT=/existing/output/directory \
   bash "$r" probe canvas_vertices_tile_test.dart
 ```
 
-## Radial and sweep reference
+## Radial and sweep shading
 
 Four further 16 × 16 Flutter reference frames record a clamped radial
 gradient, mirrored radial gradient with remapped texture coordinates,
 full sweep, and a decaled 270° sweep with remapped coordinates. All
 share the same 55-pixel triangle geometry. The decaled sweep admits
-47 colored pixels; the other three fill all 55. None of these four
-frames is a native parity claim.
+47 colored pixels; the other three fill all 55. All four match pixel for pixel on native Vulkan and GL. Mesh and path
+shaders share gradient geometry, with the previous short linear mesh
+interpolation preserved. Focal/conical radial gradients do not yet have
+independent Flutter mesh fixtures.
 
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh

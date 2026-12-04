@@ -5,11 +5,12 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
         "blend_shader" => include_str!("src/artistic_blend.wgsl"),
         "vertex_mesh_shader" => {
             return format!(
-                "{base}\n{}\n{}\n{}\n{}",
+                "{base}\n{}\n{}\n{}\n{}\n{}",
                 include_str!("src/artistic_blend.wgsl"),
                 include_str!("src/color_filter_math.wgsl"),
                 include_str!("src/gradient_sample.wgsl"),
                 include_str!("src/gradient_dither.wgsl"),
+                include_str!("src/gradient_geometry.wgsl"),
             );
         }
         "color_matrix_shader" => {
@@ -29,14 +30,23 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
             let raw = "fn filter_path_coverage_is_raw() -> bool { return false; }";
             let (before_raw, end) = after_output.split_once(raw).expect("path coverage hook");
             return format!(
-                "{before}\n{base}\n{before_output}\n{before_raw}\n{end}\n{}\n{}\n{}\n{}",
+                "{before}\n{base}\n{before_output}\n{before_raw}\n{end}\n{}\n{}\n{}\n{}\n{}",
                 include_str!("src/gradient_sample.wgsl"),
                 include_str!("src/gradient_dither.wgsl"),
                 include_str!("src/artistic_blend.wgsl"),
                 include_str!("src/color_filter_math.wgsl"),
+                include_str!("src/gradient_geometry.wgsl"),
             );
         }
-        "path_shader" | "rrect_shader" | "square_rect_shader" => {
+        "path_shader" => {
+            return format!(
+                "{base}\n{}\n{}\n{}",
+                include_str!("src/gradient_sample.wgsl"),
+                include_str!("src/gradient_dither.wgsl"),
+                include_str!("src/gradient_geometry.wgsl"),
+            );
+        }
+        "rrect_shader" | "square_rect_shader" => {
             return format!(
                 "{base}\n{}\n{}",
                 include_str!("src/gradient_sample.wgsl"),
