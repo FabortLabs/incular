@@ -1255,6 +1255,7 @@ impl WidgetTree {
             subtree_needs_paint: true,
             semantics_dirty: SemanticsDirty::Subtree,
             subtree_needs_semantics: true,
+            element: None,
             object: RenderObjectPayload::new(kind, layers),
         });
         if let Some(insets) = insets {
@@ -1310,8 +1311,13 @@ impl WidgetTree {
         self.sync_detector_navigation(id);
         self.note_mounted_autofocus(id, &widget);
         self.register_autofill_element(id, &widget);
-        let previous = self.render_elements.insert(RenderObjectId(render), id);
-        debug_assert!(previous.is_none(), "a render belongs to only one element");
+        let owner = &mut self
+            .renders
+            .get_mut(render)
+            .expect("render created for this element")
+            .element;
+        debug_assert!(owner.is_none(), "a render belongs to only one element");
+        *owner = Some(id);
         self.register_global_key(id, &widget);
         self.retrack(id);
         self.sync_custom_painter_repaint(RenderObjectId(render));
@@ -4593,8 +4599,6 @@ impl WidgetTree {
                     if !self.semantic_bounds_insets.is_empty() {
                         self.semantic_bounds_insets.remove(&render);
                     }
-                    let indexed_element = self.render_elements.remove(&render);
-                    debug_assert_eq!(indexed_element, Some(id));
                     if let Some(semantic) = self.parked_inline_semantic_ids.remove(&id) {
                         let _ = self.semantics.remove(semantic);
                     }

@@ -77,7 +77,6 @@ impl WidgetTree {
             elements: Arena::new(),
             renders: Arena::new(),
             precise_sliver_placements: FastHashMap::default(),
-            render_elements: FastHashMap::default(),
             root: None,
             diagnostics: Diagnostics::default(),
             #[cfg(debug_assertions)]
@@ -3734,14 +3733,11 @@ impl WidgetTree {
         id.0.index()
     }
     pub fn element_for_render(&self, render: RenderObjectId) -> Option<ElementId> {
-        self.render_elements
-            .get(&render)
-            .copied()
-            .filter(|element| {
-                self.elements
-                    .get(element.0)
-                    .is_some_and(|element| element.render == render)
-            })
+        self.renders.get(render.0)?.element.filter(|element| {
+            self.elements
+                .get(element.0)
+                .is_some_and(|element| element.render == render)
+        })
     }
     pub fn release_edit_subscriptions(&mut self) {
         for (_, element) in self.elements.iter_mut() {

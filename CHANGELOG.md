@@ -355,6 +355,11 @@ a version and date when publishing.
   column of 2,000 used to lay out the whole column; the frame's layout
   drops from 234 µs to 39 µs.
 
+- Each render object records the element that owns it, so hit testing,
+  parent data and painting find a node's element without a hash lookup.
+  Hovering that column of buttons takes 17% less time per frame, and
+  scrolling it 20% less.
+
 - **Breaking (`incular-rendering`):** flattened scenes share retained
   pictures instead of copying their commands. `LayerTree::flatten` emits
   `PaintCommand::Picture { picture: PictureRef }` between the picture's

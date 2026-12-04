@@ -2080,10 +2080,6 @@ pub struct WidgetTree {
     // Their subpixel paint placement must survive a large content-space
     // translation before arriving at the viewport edge.
     precise_sliver_placements: FastHashMap<RenderObjectId, (RenderObjectId, CoreTransform)>,
-    /// Constant-time reverse lookup for render-phase diagnostics and input
-    /// routing. Render traversal visits every node, so a linear arena scan
-    /// here turns broad retained trees into quadratic work.
-    render_elements: FastHashMap<RenderObjectId, ElementId>,
     root: Option<ElementId>,
     diagnostics: Diagnostics,
     #[cfg(debug_assertions)]

@@ -757,6 +757,10 @@ pub(crate) struct RenderNode {
     /// sets it on the node and its ancestors, and the semantics pass enters
     /// only marked subtrees, keeping every other subtree's retained nodes.
     pub(crate) subtree_needs_semantics: bool,
+    /// The element that owns this node. Set once the element is created;
+    /// read through `WidgetTree::element_for_render`, which also checks
+    /// that the element still renders here.
+    pub(crate) element: Option<ElementId>,
     pub(crate) object: RenderObjectPayload,
 }
 

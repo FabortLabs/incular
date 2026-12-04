@@ -266,7 +266,7 @@ impl WidgetTree {
             let mut omitted: Vec<_> = previously_visible
                 .iter()
                 .filter(|child| !current.contains(child))
-                .filter_map(|child| self.render_elements.get(child).copied())
+                .filter_map(|child| self.element_for_render(*child))
                 .collect();
             while let Some(element) = omitted.pop() {
                 if let Some(&id) = self.semantic_ids.get(&element) {
