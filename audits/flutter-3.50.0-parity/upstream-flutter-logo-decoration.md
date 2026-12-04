@@ -228,3 +228,31 @@ extra coverage ramp. The stencil is compared against the exact center
 test at 1× and 2× DPR. The logo's direct rectangle control now checks
 the unquantized 119/157 edge values; the widget still uses the separate
 pinned-compatible polygon and the observed 112/143 edge values above.
+
+## Ordered gradient rounding inside the overlap
+
+The pinned [opaque-gradient probe](reference-probes/test/gradient_opaque_row_phase_test.dart)
+samples one horizontal linear ramp over the bottom beam's opaque color.
+Although every column samples the same gradient coordinate on every row,
+56 columns alternate RGB values by physical pixel position. The solid
+control is uniform. An 8 × 8 phase with a sub-byte adjustment to
+premultiplied RGB before blending matches all 1,024 pinned gradient
+pixels and, independently, all 694 sampled pixels well inside the
+full logo's opaque shade triangle. Alpha is unchanged.
+
+The native Vulkan test originally differed at 482 of the gradient
+samples. Smooth constant-hue linear path ramps now use the ordered
+RGB operation already used for shader masks. The test matches all
+2,048 pixels, including the unchanged solid comparison. The existing
+alpha and gradient cache tests still pass. Solid fills, other path
+gradients, and the rectangle mask behavior were not changed.
+
+The exact full-logo comparison still fails, but differing RGBA pixels
+fell from 3,854 to 2,153 of 480,000. Fully opaque differences dropped
+from 1,800 to 99; four transparency-coverage differences remain.
+Against the same pinned white and dark captures, differing pixels fell
+from 3,581 to 1,880 and from 3,594 to 1,885, respectively. Maximum
+channel deltas remained 12 on white and 15 on dark. The full golden
+keeps its exact assertion. The focused Vulkan shader, mask and gradient
+cache checks passed; no Windows GPU run is claimed. The authored
+probe adds no upstream registration credit.

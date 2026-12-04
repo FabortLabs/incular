@@ -155,20 +155,6 @@ fn affine_rectangle_coverage(local: vec2<f32>, size: vec2<f32>, dx: vec2<f32>, d
     return clamp(.5 * abs(twice_area) / max(pixel_area, 1e-9), 0., 1.);
 }
 
-// Apply the 8×8 ordered dither in this mask target, not in window
-// coordinates. The perturbation is less than half a destination byte.
-fn dither_mask_gradient(color: vec4<f32>, point: vec2<f32>) -> vec4<f32> {
-    if (color.a == 0.) { return color; }
-    let x = u32(point.x);
-    let y = u32(point.y) ^ x;
-    let rank = ((y & 1u) << 5u) | ((x & 1u) << 4u) |
-        ((y & 2u) << 2u) | ((x & 2u) << 1u) |
-        ((y & 4u) >> 1u) | ((x & 4u) >> 2u);
-    let adjustment = (f32(rank) - 31.5) / (64. * 255.);
-    let premul = clamp(color.rgb * color.a + adjustment, vec3(0.), vec3(color.a));
-    return vec4(premul / color.a, color.a);
-}
-
 fn draw_color(i: Out) -> vec4<f32> { let size=i.options.zw; let width=i.options.y; let dx=dpdx(i.local); let dy=dpdy(i.local); let unit=max(length(abs(dx)+abs(dy))*.70710678,1e-4); let box_cov=axis_coverage(i.local.x,size.x,unit)*axis_coverage(i.local.y,size.y,unit); var edge=box_cov; if(width>0.) { let inner_size=max(size-vec2(2.*width),vec2(0.)); let inner_box=axis_coverage(i.local.x-width,inner_size.x,unit)*axis_coverage(i.local.y-width,inner_size.y,unit); edge=max(box_cov-inner_box,0.); }
   if (i.device_rect.z == 1.) {
     // Only used by translated fill rectangles. Fixed-function rasterizer
@@ -198,7 +184,7 @@ fn draw_color(i: Out) -> vec4<f32> { let size=i.options.zw; let width=i.options.
     let sample = select(i.local, i.position.xy - i.device_rect.xy, i.device_rect.z == 2.);
     color = gradient_sample(sample, i.options.x, i.gradient, i.gradient_ext, i.hard > 1.);
     if (i.hard > 1.) {
-        color = dither_mask_gradient(color, i.position.xy);
+        color = dither_gradient_rgb(color, i.position.xy);
     }
   }
   return vec4(color.rgb,color.a*select(edge,1.,i.hard>0.)); }

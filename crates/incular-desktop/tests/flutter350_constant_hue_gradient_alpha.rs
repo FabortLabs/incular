@@ -88,3 +88,77 @@ fn path_gradient_samples_physical_pixels_without_shrinking_with_the_aa_mesh() {
     assert_eq!(cache.shared_gradient_resources, 1);
     assert_eq!(cache.shared_gradient_texel_bytes, 8);
 }
+
+#[test]
+fn constant_hue_path_gradients_match_pinned_opaque_color_phase() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(_) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => return,
+        Err(error) => panic!("Required WGPU renderer unavailable: {error}"),
+    };
+    let band = |y, height| Rect::from_origin_size(Offset::new(0., y), Size::new(64., height));
+    let bounds = band(0., 32.);
+    let backdrop = Color::rgba(1, 87, 155, 255);
+    let gradient = LinearGradient::new(
+        Offset::new(4.5, 0.),
+        Offset::new(54.5, 0.),
+        GradientStops::even(&[Color::rgba(26, 35, 126, 0), Color::rgba(26, 35, 126, 102)]),
+    );
+    let mut canvas = Canvas::default();
+    canvas.rect(bounds, backdrop);
+    let mut rect = PathBuilder::default();
+    rect.move_to(Offset::ZERO)
+        .line_to(Offset::new(64., 0.))
+        .line_to(Offset::new(64., 16.))
+        .line_to(Offset::new(0., 16.))
+        .close();
+    canvas.fill_path(
+        std::sync::Arc::new(rect.build()),
+        gradient,
+        FillRule::NonZero,
+    );
+    canvas.rect(band(16., 16.), Color::rgba(26, 35, 126, 51));
+
+    let mut layers = LayerTree::new();
+    let root = layers.create_transform(Transform::IDENTITY);
+    let picture = layers.create_picture(canvas.finish(), bounds);
+    layers.set_root(root);
+    layers.set_children(root, vec![picture]);
+    let scene = layers
+        .record_offset_layer_for_image(root, bounds, 1.)
+        .unwrap();
+    let image = renderer.capture_layer_image(&scene).unwrap();
+    let mut wrong = 0;
+    let mut first_diff = None;
+    for (index, observed) in image.rgba8.chunks_exact(4).enumerate() {
+        let (x, y) = (index % 64, index / 64);
+        let expected = if y >= 16 {
+            [6, 77, 149, 255]
+        } else {
+            let phase = y ^ x;
+            let rank = ((phase & 1) << 5)
+                | ((x & 1) << 4)
+                | ((phase & 2) << 2)
+                | ((x & 2) << 1)
+                | ((phase & 4) >> 1)
+                | ((x & 4) >> 2);
+            let bias = (rank as f64 - 31.5) / 64.;
+            let alpha = ((x as f64 - 4.) / 50.).clamp(0., 1.) * 102. / 255.;
+            let channel = |source: f64, destination: f64| {
+                ((source * alpha + bias).clamp(0., alpha * 255.) + destination * (1. - alpha))
+                    .round() as u8
+            };
+            [
+                channel(26., 1.),
+                channel(35., 87.),
+                channel(126., 155.),
+                255,
+            ]
+        };
+        if observed != expected {
+            first_diff.get_or_insert((x, y, observed, expected));
+            wrong += 1;
+        }
+    }
+    assert_eq!(wrong, 0, "first pixel difference: {first_diff:?}");
+}

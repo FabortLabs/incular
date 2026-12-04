@@ -862,6 +862,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Smooth, constant-hue linear gradients on paths now preserve Flutter’s
+  ordered RGB rounding without changing alpha or solid fills.
+
 - Embedded browser views now follow the rectangular window set by a
   parent custom `ClipRect` without changing the view’s layout size.
 
