@@ -61,9 +61,7 @@ impl TextStyle {
     #[must_use]
     pub fn get_scaled_text_style(&self, scaler: TextScaler) -> TextRunStyle<'_> {
         TextRunStyle {
-            color: (self.foreground.is_none()
-                && (self.has_explicit_color || self.color != Color::WHITE))
-                .then_some(self.color),
+            color: self.specified_color(),
             decoration: self.decoration,
             decoration_color: self.decoration_color,
             decoration_style: self.decoration_style,

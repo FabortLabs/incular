@@ -535,6 +535,17 @@ impl TextStyle {
         self.foreground.unwrap_or(self.color)
     }
 
+    /// The declared plain color, equivalent to Flutter's nullable
+    /// `TextStyle.color`. Returns `None` for an unspecified color or a
+    /// foreground paint override, regardless of the stored fallback.
+    #[must_use]
+    pub fn specified_color(&self) -> Option<Color> {
+        (self.foreground.is_none()
+            && self.foreground_paint.is_none()
+            && (self.has_explicit_color || self.color != Color::WHITE))
+            .then_some(self.color)
+    }
+
     #[must_use]
     pub fn background(mut self, color: Color) -> Self {
         self.background = Some(color);
