@@ -904,6 +904,10 @@ a version and date when publishing.
   `image_instances` again add up each presented frame. All five had
   stayed at zero since the transparent-presentation rework.
 
+- The effect resample shader now compiles on Direct3D 12 adapters that use
+  the FXC shader compiler. Previously every morphology (dilate, erode) and
+  viewport stretch effect failed with error X3500 on those adapters.
+
 - A LinearBorder now reserves a Container's logical start or end space
   on the same side it paints, including during a live RTL change.
 
