@@ -496,3 +496,32 @@ The conservative bounds of stencil and soft clips do not qualify, and
 the compact solid-fill path retains its previous fallback whenever the
 clipped polygon needs more than four vertices. The original physical
 bevels remain open.
+
+#### Small straight bevel clips use the quantized edge scan
+
+For a validated convex contour with five through eight straight
+segments, Vulkan and GL now evaluate the analytic clip with the
+existing fixed-phase edge scan instead of multiplying independent
+half-plane areas. The renderer stores one record per edge in the
+existing soft-clip buffer, uses a conservative interior fast path,
+and allocates no extra offscreen mask. Curved, larger, collapsed,
+and otherwise ineligible shapes retain their established paths.
+A saved layer still applies its clip once to the composed contents.
+
+The isolated saved backing now matches 36,860 of 36,864 reference
+pixels. The four remaining alpha differences are individually
+guarded in the regression; exact improvement at any of the four
+locations is allowed. For the original full standalone ClipPath
+capture, differences dropped from 387 to 240 pixels and total
+channel error from 3,305 to 1,727. The other four original clip
+captures were byte-for-byte unchanged. The original ClipPath remains
+paired-mismatch, not an exact match.
+
+In the physical widget suite, original beveled anti-alias now passes
+its existing edge budget (416 changed pixels, peak 35, sum 6,025).
+Saved bevel is closer in total error (10,157 vs. 10,343), but still
+exceeds its 10,100 limit. Default and hard-edge remain exactly at the
+previous values and still exceed their budgets; all four rounded
+modes and the elevated physical control retain their previous result.
+No original-case disposition was promoted and no original budget was
+changed.

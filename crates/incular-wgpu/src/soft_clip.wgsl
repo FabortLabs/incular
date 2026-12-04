@@ -116,6 +116,21 @@ fn elliptical_rrect_clip_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
   return min(axis_weight.x * axis_weight.y, min(min(tl, tr), min(br, bl)));
 }
 
+fn convex_scan_clip_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
+  if (all(abs(point - mask.rect.xy) <= mask.rect.zw)) {
+    return 1.;
+  }
+  var vertices: ConvexScanVertices;
+  var slopes: ConvexScanSlopes;
+  let count = convex_count(mask.link.w);
+  for (var i = 0u; i < count; i += 1u) {
+    let edge = soft_clips[mask.link.z + i];
+    vertices[i] = edge.rect.xy;
+    slopes[i] = edge.rect.z;
+  }
+  return convex_pixel_coverage(point, vertices, mask.link.w, slopes, mask.radii.x);
+}
+
 fn clip_weight(point: vec2<f32>) -> f32 {
   var index = soft_clip_index.x;
   var weight = 1.0;
@@ -125,6 +140,8 @@ fn clip_weight(point: vec2<f32>) -> f32 {
       weight *= convex_clip_weight(point, mask.rect, mask.link.z, mask.link.w);
     } else if (mask.link.y == 5u) {
       weight *= elliptical_rrect_clip_weight(point, mask);
+    } else if (mask.link.y == 6u) {
+      weight *= convex_scan_clip_weight(point, mask);
     } else {
       weight *= analytic_coverage(point, mask.rect, mask.radii, mask.link.y);
     }

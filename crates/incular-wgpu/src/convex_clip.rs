@@ -1,6 +1,7 @@
 //! Bounded analytic coverage geometry for a single convex contour.
 //! Small curves flatten to subpixel line segments; complex paths keep stencil.
 
+use crate::render_plan::{ConvexScan, prepare_convex_scan};
 use incular_core::{Rect, Transform};
 use incular_rendering::Path;
 use kurbo::{PathEl, Point, Vec2};
@@ -22,6 +23,7 @@ pub(crate) struct ConvexClip {
     pub(crate) bounds: Rect,
     /// Center and half-size of a rectangle whose pixels are entirely covered.
     pub(crate) inner: [f32; 4],
+    pub(crate) scan: Option<ConvexScan<8>>,
     planes: [ClipPlane; MAX_EDGES],
     len: usize,
 }
@@ -137,9 +139,23 @@ impl ConvexClip {
         } else {
             [0., 0., -1., -1.]
         };
+        let scan = if (5..=8).contains(&count)
+            && elements.iter().all(|element| {
+                matches!(
+                    element,
+                    PathEl::MoveTo(_) | PathEl::LineTo(_) | PathEl::ClosePath
+                )
+            }) {
+            let mut polygon = [Point::ZERO; 8];
+            polygon[..count].copy_from_slice(vertices);
+            prepare_convex_scan(polygon, count)
+        } else {
+            None
+        };
         Some(Self {
             bounds,
             inner,
+            scan,
             planes,
             len: count,
         })

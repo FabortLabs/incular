@@ -38,7 +38,7 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
             let (points, sampling_or_color) = if name == "resample_shader" {
                 (8, include_str!("src/image_mitchell.wgsl"))
             } else {
-                (4, include_str!("src/gradient_dither.wgsl"))
+                (8, include_str!("src/gradient_dither.wgsl"))
             };
             return format!(
                 "const CONVEX_SCAN_POINTS = {points}u;\n{base}\n{sampling_or_color}\n{}",
@@ -84,6 +84,15 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
     {
         return base;
     }
+
+    let base = if name == "convex_path_shader" {
+        base
+    } else {
+        format!(
+            "const CONVEX_SCAN_POINTS = 8u;\n{base}\n{}",
+            include_str!("src/convex_scan_coverage.wgsl")
+        )
+    };
 
     if name == "filtered_path_shader" {
         return format!(

@@ -136,7 +136,7 @@ impl WgpuRenderer {
         ))
     }
 
-    /// A convex path writes a descriptor plus its edge equations into
+    /// A convex path writes a descriptor plus its scan edges or planes into
     /// the already bound clip buffer; unrelated analytic shapes keep the
     /// same per-node stride and do not allocate a mask texture.
     #[cfg(not(incular_d3d11))]
@@ -151,17 +151,44 @@ impl WgpuRenderer {
         }
         // Index zero in the GPU table is reserved for the empty stack.
         let first = self.soft_clips.len() as u32 + 1;
-        let planes = shape.planes();
-        self.soft_clips.extend(planes.iter().map(|plane| GpuSoftClip {
-            rect: [plane.anchor[0], plane.anchor[1], 0., 0.],
-            radii: [plane.normal[0], plane.normal[1], 0., 0.],
-            link: [0; 4],
-        }));
-        self.soft_clips.push(GpuSoftClip {
-            rect: shape.inner,
-            radii: [0.; 4],
-            link: [parent.soft_index(), 4, first, planes.len() as u32],
-        });
+        if let Some(scan) = shape.scan {
+            let count = match scan.shape & 7 {
+                0 => 8,
+                count => count as usize,
+            };
+            for i in 0..count {
+                let vertex = scan.vertices[i];
+                self.soft_clips.push(GpuSoftClip {
+                    rect: [vertex.x as f32, vertex.y as f32, scan.slopes[i], 0.],
+                    radii: [0.; 4],
+                    link: [0; 4],
+                });
+            }
+            // Keep the cheaply accepted interior strictly away from the
+            // quantized edges, not just from the true geometric planes.
+            self.soft_clips.push(GpuSoftClip {
+                rect: [
+                    shape.inner[0],
+                    shape.inner[1],
+                    shape.inner[2] - 1.,
+                    shape.inner[3] - 1.,
+                ],
+                radii: [scan.edge_drift as f32 + 1. / 32., 0., 0., 0.],
+                link: [parent.soft_index(), 6, first, scan.shape],
+            });
+        } else {
+            let planes = shape.planes();
+            self.soft_clips.extend(planes.iter().map(|plane| GpuSoftClip {
+                rect: [plane.anchor[0], plane.anchor[1], 0., 0.],
+                radii: [plane.normal[0], plane.normal[1], 0., 0.],
+                link: [0; 4],
+            }));
+            self.soft_clips.push(GpuSoftClip {
+                rect: shape.inner,
+                radii: [0.; 4],
+                link: [parent.soft_index(), 4, first, planes.len() as u32],
+            });
+        }
         intersect_clip_with_rect(parent, ClipRect {
             rect: bounds,
             soft: self.soft_clips.len() as u32,

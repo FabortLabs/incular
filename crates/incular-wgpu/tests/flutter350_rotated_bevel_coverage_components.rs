@@ -167,6 +167,9 @@ fn rotated_bevel_exposes_surface_child_and_composited_edges_separately() {
                     }),
                     "the {mode} {name} {route} edge must not be blank"
                 );
+                if mode == "saved" && component == Component::Surface {
+                    assert_saved_mask_pixels(&frame);
+                }
                 if let Some(output) = &output {
                     std::fs::write(
                         output.join(format!("wgpu.{mode}.{name}.{route}.rgba")),
@@ -176,6 +179,39 @@ fn rotated_bevel_exposes_surface_child_and_composited_edges_separately() {
                 }
             }
         }
+    }
+}
+
+fn assert_saved_mask_pixels(frame: &CapturedFrame) {
+    let reference = incular_image::ImageHandle::embedded(include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/rotated-fill/bevel-saved-surface.png"
+    ))
+    .unwrap();
+    let reference = reference.decoded();
+    assert_eq!(frame.rgba8.len(), reference.pixels().len());
+    for (i, (actual, expected)) in frame
+        .rgba8
+        .chunks_exact(4)
+        .zip(reference.pixels().chunks_exact(4))
+        .enumerate()
+    {
+        let position = (i % 192, i / 192);
+        // Only these known peak/shoulder cells still differ from the pinned
+        // eight-edge scan. Allow improvements, not new mismatching pixels.
+        let known_alpha_error = match position {
+            (38, 94) => 7,
+            (154, 94) => 59,
+            (37, 97) => 9,
+            (153, 97) => 1,
+            _ => 0,
+        };
+        assert_eq!(actual[..3], expected[..3], "clip RGB at {position:?}");
+        assert!(
+            actual[3].abs_diff(expected[3]) <= known_alpha_error,
+            "clip alpha at {position:?}: {} != {}",
+            actual[3],
+            expected[3],
+        );
     }
 }
 

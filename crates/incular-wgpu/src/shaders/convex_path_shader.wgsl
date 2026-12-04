@@ -32,8 +32,8 @@ struct Out {
 }
 
 fn draw_color(i: Out) -> vec4<f32> {
-  let corners = ConvexScanVertices(i.first.xy, i.first.zw, i.last.xy, i.last.zw);
-  let slopes = ConvexScanSlopes(i.slopes.x, i.slopes.y, i.slopes.z, i.slopes.w);
+  let corners = ConvexScanVertices(i.first.xy, i.first.zw, i.last.xy, i.last.zw, vec2(0.), vec2(0.), vec2(0.), vec2(0.));
+  let slopes = ConvexScanSlopes(i.slopes.x, i.slopes.y, i.slopes.z, i.slopes.w, 0., 0., 0., 0.);
   let area = convex_pixel_coverage(i.position.xy, corners, i.shape, slopes, i.phase_margin);
   var color = i.color;
   if ((i.shape & 7u) == 3u && i.last.w == 1.) {
