@@ -68,7 +68,20 @@ semantics request on the same window, observing the same labeled content
 and direction on both starts. The projection removes the retired native
 node. Flutter does not schedule a frame merely to release the request;
 Incular intentionally wakes its native host to release the held
-projection. This remains a partial match for scheduling.
+projection. This is a paired scheduling difference, not a change to
+the restored semantic tree.
+
+The [authored restart probe](reference-probes/test/semantics_restart_discards_old_actions_test.dart)
+also releases the last handle and reacquires it without drawing a
+frame between the two operations. The previous native action is
+ignored both before and after the new tree publishes. A new ID exposes
+the same label and a real tap action executes the callback once. The
+Flutter element and render stay mounted throughout. Incular separately
+verifies the old ID is explicitly removed from its host projection,
+never translates to the new node, and cannot dispatch directly.
+The original, authored probe, and focused native checks passed.
+These are framework and host-projection comparisons, not physical
+screen-reader testing.
 
 ## Labeled containers and explicit child nodes
 

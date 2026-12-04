@@ -773,3 +773,93 @@ fn custom_painter_regions_follow_window_semantics_demand_without_speculative_wor
         node.semantic.label.as_deref() == Some("background") && node.native_id != previous_id
     }));
 }
+
+#[test]
+fn immediate_semantics_restart_rejects_the_retired_host_action_before_and_after_publication() {
+    use incular_accessibility::SemanticActionRequest;
+    use incular_config::TextDirection;
+    use incular_semantics::SemanticAction;
+    use std::cell::Cell;
+
+    let taps = Rc::new(Cell::new(0));
+    let mut app = Application::new({
+        let taps = taps.clone();
+        move |_| {
+            let taps = taps.clone();
+            Semantics::new(SizedBox::new().width(48.).height(48.))
+                .container(true)
+                .label("test1")
+                .text_direction(TextDirection::Ltr)
+                .on_tap(move || taps.set(taps.get() + 1))
+                .into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    app.set_semantics_enabled(window, false);
+    let bounds = Constraints::tight(Size::new(800., 600.));
+    let mut projection = MobileAccessibilityProjection::new();
+
+    let first = app.ensure_semantics(window).unwrap();
+    app.run_window_frame_at(window, bounds, Instant::now())
+        .unwrap();
+    let snapshot = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    let [old] = snapshot.nodes.as_slice() else {
+        panic!("one semantics label")
+    };
+    let old = old.clone();
+    let dispatch = |app: &mut Application, node| {
+        app.dispatch_accessibility_action(
+            window,
+            SemanticActionRequest {
+                node,
+                action: SemanticAction::Activate,
+            },
+        )
+    };
+    assert!(dispatch(&mut app, old.semantic.id));
+    assert_eq!(taps.get(), 1);
+    app.run_window_frame_at(window, bounds, Instant::now())
+        .unwrap();
+    assert!(!app.frame_requested(window));
+
+    drop(first);
+    assert_eq!(app.semantics_enabled(window), Some(false));
+    assert!(
+        app.frame_requested(window),
+        "native projection needs a retirement frame"
+    );
+    assert!(!dispatch(&mut app, old.semantic.id));
+    let _second = app.ensure_semantics(window).unwrap();
+    assert!(app.frame_requested(window));
+    assert!(!dispatch(&mut app, old.semantic.id));
+    assert_eq!(taps.get(), 1);
+
+    app.run_window_frame_at(window, bounds, Instant::now())
+        .unwrap();
+    let restarted = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    let [new] = restarted.nodes.as_slice() else {
+        panic!("one restarted semantics label")
+    };
+    assert!(restarted.removed.contains(&old.native_id));
+    assert_ne!(old.native_id, new.native_id);
+    assert_ne!(old.semantic.id, new.semantic.id);
+    assert_eq!(new.semantic.label.as_deref(), Some("test1"));
+    assert_eq!(new.semantic.state.text_direction, Some(TextDirection::Ltr));
+    assert!(
+        projection
+            .translate_action(old.native_id, SemanticAction::Activate)
+            .is_none()
+    );
+    assert!(!dispatch(&mut app, old.semantic.id));
+    assert_eq!(taps.get(), 1);
+    let action = projection
+        .translate_action(new.native_id, SemanticAction::Activate)
+        .unwrap();
+    assert!(app.dispatch_accessibility_action(window, action));
+    assert_eq!(taps.get(), 2);
+}
