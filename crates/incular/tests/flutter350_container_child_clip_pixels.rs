@@ -932,3 +932,63 @@ fn near_integral_rect_clip_matches_flutter_without_softening_the_edge() {
         }
     }
 }
+
+#[test]
+fn mounted_near_integral_clip_matches_through_retained_edge_updates() {
+    use incular_widgets::{ClipRect, ClipShape, CustomClipper};
+
+    struct EdgeClipper(f32);
+    impl CustomClipper for EdgeClipper {
+        fn get_clip(&self, _: Size) -> ClipShape {
+            ClipShape::Rect(Rect::from_origin_size(
+                Offset::new(self.0, 4.),
+                Size::new(8., 8.),
+            ))
+        }
+
+        fn should_reclip(&self, old: &Self) -> bool {
+            self.0 != old.0
+        }
+    }
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let size = Size::new(16., 16.);
+    let scene = |edge| {
+        RepaintBoundary::new(
+            ClipRect::new(Widget::box_(size, Color::WHITE).with_key("clip child"))
+                .clip_behavior(Clip::AntiAlias)
+                .custom_clipper(EdgeClipper(edge)),
+        )
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(scene(4.0625)).unwrap();
+    let child = tree.element_with_key(&"clip child".into()).unwrap();
+    let mut first = None;
+    for (index, edge) in [4.0625, 4.125, 4.0625].into_iter().enumerate() {
+        if index != 0 {
+            tree.update(boundary, scene(edge)).unwrap();
+        }
+        tree.layout(Constraints::tight(size)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        assert_eq!(tree.element_with_key(&"clip child".into()), Some(child));
+        let replay = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let captured = renderer.capture_layer_image(&replay).unwrap().rgba8;
+        let alpha = pixel(&captured, 16, 4, 8)[3];
+        if index == 1 {
+            assert!((1..255).contains(&alpha));
+        } else {
+            assert_eq!(alpha, 255);
+            if index == 0 {
+                first = Some(captured);
+            } else {
+                assert!(first.as_ref() == Some(&captured));
+            }
+        }
+    }
+}

@@ -1,6 +1,19 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class EdgeClipper extends CustomClipper<ui.Rect> {
+  const EdgeClipper(this.edge);
+  final double edge;
+
+  @override
+  ui.Rect getClip(ui.Size size) => ui.Rect.fromLTWH(edge, 4, 8, 8);
+
+  @override
+  bool shouldReclip(EdgeClipper oldClipper) => edge != oldClipper.edge;
+}
 
 Future<List<int>> mask(
   double edgeDelta,
@@ -32,6 +45,50 @@ Future<List<int>> mask(
 }
 
 void main() {
+  testWidgets('A mounted ClipRect switches coverage at one eighth of a pixel', (
+    tester,
+  ) async {
+    final boundaryKey = GlobalKey();
+    const childKey = ValueKey('clip child');
+    Element? childElement;
+    for (final edge in [4.0625, 4.125, 4.0625]) {
+      await tester.pumpWidget(
+        Center(
+          child: SizedBox.square(
+            dimension: 16,
+            child: RepaintBoundary(
+              key: boundaryKey,
+              child: ClipRect(
+                clipBehavior: Clip.antiAlias,
+                clipper: EdgeClipper(edge),
+                child: const ColoredBox(
+                  key: childKey,
+                  color: ui.Color(0xffffffff),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final live = tester.element(find.byKey(childKey));
+      childElement ??= live;
+      expect(live, same(childElement));
+      final boundary =
+          boundaryKey.currentContext!.findRenderObject()!
+              as RenderRepaintBoundary;
+      final alpha = (await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          final bytes = (await image.toByteData())!;
+          return bytes.getUint8((8 * 16 + 4) * 4 + 3);
+        } finally {
+          image.dispose();
+        }
+      }))!;
+      expect(alpha, edge == 4.125 ? inExclusiveRange(0, 255) : 255);
+    }
+  });
+
   testWidgets('Near-integral clip fast path requires a hard parent', (
     tester,
   ) async {

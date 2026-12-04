@@ -915,3 +915,8 @@ fractional column at the −0.125 case. The full binary masks, empty clip,
 and soft-edge controls pass on Vulkan and GL at both 1× and 2× canvas
 scales. Other rounded corners and unknown parent coverage keep their
 existing behavior. No original registration is added.
+
+The mounted `ClipRect` control then moves a custom clip edge from
+4.0625 to 4.125 and back. Both engines keep the same child while the
+sample switches opaque, fractional, opaque. On Vulkan and GL the
+whole final frame also returns exactly to the first native frame.
