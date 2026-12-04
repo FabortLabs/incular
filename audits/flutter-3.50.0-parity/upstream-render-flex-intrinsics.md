@@ -50,3 +50,17 @@ Native checks include the same min/max values, dry/actual
 viewport size, and zero child allocation. A vertical flex with
 an unbounded-main-axis aspect-ratio child uses that child's
 intrinsic height, not the outer 200px limit, in its width query.
+
+## IgnoreBaseline still contributes dry size
+
+The authored pinned `ignore_baseline_dry_layout_test.dart` mounts a
+baseline-aligned row of 48 px and 16 px FlutterTest glyphs. In both
+engines the row is 64 × 48. Ignoring the tall child's baseline gives
+a row baseline of 12 and short-child offset 0; the normal control
+uses baseline 36 and moves the short child down 24 px.
+
+The native dry path had reported no size for the whole row when it
+encountered IgnoreBaseline. The proxy now forwards the child's dry
+size and intrinsic queries without contributing a baseline. The
+mounted case and its dry counterpart use the same geometry. This
+authored case is not a new original registration.

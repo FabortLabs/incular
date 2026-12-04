@@ -54,7 +54,9 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
             | RenderKind::SizeObserver { .. }
             | RenderKind::AnimationTicker { .. }
             | RenderKind::ProxyLayout {
-                mode: ChildLayoutMode::SemanticAnnotation | ChildLayoutMode::TableCell(_),
+                mode: ChildLayoutMode::SemanticAnnotation
+                    | ChildLayoutMode::TableCell(_)
+                    | ChildLayoutMode::IgnoreBaseline,
             }
             | RenderKind::ClipRect { .. }
             | RenderKind::Gesture

@@ -379,6 +379,9 @@ impl WidgetTree {
             } => child(self.dry_intrinsic_proxy_child_constraints(
                 node.children.first().copied(), mode, constraints,
             )?),
+            RenderKind::ProxyLayout {
+                mode: ChildLayoutMode::IgnoreBaseline,
+            } => Some((self.dry_layout_size(id, constraints)?, None)),
             kind if super::intrinsics::forwards_intrinsic_child(kind) => child(constraints),
             _ => Some((self.dry_layout_size(id, constraints)?, None)),
         }
