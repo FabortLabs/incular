@@ -119,3 +119,21 @@ fn fitted_box_dry_size_uses_unconstrained_child_and_scale_down_policy() {
         assert_eq!(tree.element_layout_size(root), Some(expected));
     }
 }
+
+#[test]
+fn fitted_box_intrinsics_forward_cross_axis_without_measuring_the_paint_fit() {
+    use incular_widgets::AspectRatio;
+
+    for fit in [BoxFit::ScaleDown, BoxFit::Cover] {
+        let child = AspectRatio::new(2., SizedBox::new().width(25.).height(10.));
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(FittedBox::new(child).fit(fit).into()).unwrap();
+        let id = tree.render_id(root).unwrap();
+        assert_eq!(tree.min_intrinsic_width(id, 30.), Some(60.));
+        assert_eq!(tree.max_intrinsic_width(id, 30.), Some(60.));
+        assert_eq!(tree.min_intrinsic_height(id, 80.), Some(40.));
+        assert_eq!(tree.max_intrinsic_height(id, 80.), Some(40.));
+        assert_eq!(tree.max_intrinsic_width(id, f32::INFINITY), Some(25.));
+        assert_eq!(tree.element_layout_size(root), None);
+    }
+}

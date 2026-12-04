@@ -175,3 +175,20 @@ fn intrinsic_overflow_bar_height_never_executes_a_layout_builder_to_find_the_wra
     );
     assert!(calls.borrow().is_empty());
 }
+
+#[test]
+#[cfg(debug_assertions)]
+fn fitted_box_must_not_execute_a_layout_builder_during_an_intrinsic_probe() {
+    use incular_widgets::FittedBox;
+
+    let calls = Rc::default();
+    let mut tree = WidgetTree::new();
+    tree.mount(Center::new(IntrinsicWidth::new(FittedBox::new(builder(&calls)))).into())
+        .unwrap();
+    let error = tree.layout(bounds()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("{INTRINSIC}\n{INTRINSIC_REASON}")
+    );
+    assert!(calls.borrow().is_empty());
+}

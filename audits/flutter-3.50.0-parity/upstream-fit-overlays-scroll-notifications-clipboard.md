@@ -332,3 +332,11 @@ normal layout now use the same fit sizing calculation, and dry baseline
 uses the child's untransformed metric. Requests leave the child and
 parent geometry unchanged until actual layout. This authored comparison
 adds no original registration credit.
+
+The intrinsic queries are separate from the fitted dry layout.
+Both ScaleDown and Cover forward the cross extent to their child:
+an aspect-ratio child gives intrinsic width 60 at height 30,
+height 40 at width 80, and width 25 with an unbounded height.
+This also makes an intrinsic FittedBox reject a LayoutBuilder before
+running its callback, instead of laying it out to guess a size.
+All four authored Flutter checks and 23 focused native cases passed.

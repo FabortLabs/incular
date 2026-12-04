@@ -1,4 +1,5 @@
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -53,5 +54,66 @@ void main() {
     box.child = null;
     text.dispose();
     box.dispose();
+  });
+  test('FittedBox forwards intrinsic cross-axis queries without applying its paint fit', () {
+    for (final fit in [BoxFit.scaleDown, BoxFit.cover]) {
+      final leaf = RenderConstrainedBox(
+        additionalConstraints: const BoxConstraints.tightFor(
+          width: 25,
+          height: 10,
+        ),
+      );
+      final child = RenderAspectRatio(aspectRatio: 2, child: leaf);
+      final box = RenderFittedBox(fit: fit, child: child);
+      expect(box.getMinIntrinsicWidth(30), 60);
+      expect(box.getMaxIntrinsicWidth(30), 60);
+      expect(box.getMinIntrinsicHeight(80), 40);
+      expect(box.getMaxIntrinsicHeight(80), 40);
+      expect(box.getMaxIntrinsicWidth(double.infinity), 25);
+      expect(box.hasSize, false);
+      expect(child.hasSize, false);
+      box.child = null;
+      child.child = null;
+      leaf.dispose();
+      child.dispose();
+      box.dispose();
+    }
+  });
+
+  testWidgets('an intrinsic FittedBox cannot execute a LayoutBuilder', (
+    tester,
+  ) async {
+    var calls = 0;
+    final errors = <String>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = (details) => errors.add(details.exceptionAsString());
+    try {
+      await tester.pumpWidget(
+        Center(
+          child: IntrinsicWidth(
+            child: FittedBox(
+              child: LayoutBuilder(
+                builder: (_, _) {
+                  calls++;
+                  return const SizedBox.shrink();
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      FlutterError.onError = previous;
+    }
+    expect(
+      errors.any(
+        (error) => error.startsWith(
+          'LayoutBuilder does not support returning intrinsic dimensions.',
+        ),
+      ),
+      true,
+    );
+    expect(calls, 0);
   });
 }
