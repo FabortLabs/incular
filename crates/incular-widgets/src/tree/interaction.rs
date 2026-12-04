@@ -6010,7 +6010,7 @@ impl WidgetTree {
             Axis::Horizontal => x,
             Axis::Vertical => y,
         };
-        controller.jump_to(offset as f32)
+        Self::move_accessibility_position(controller, physics, offset as f32)
     }
 
     /// Flutter's accessibility swipe scrolls 80 percent of a viewport in
@@ -6059,15 +6059,11 @@ impl WidgetTree {
         } else {
             return false;
         };
-        let changed = if matches!(
-            physics.snap,
-            incular_scroll::SnapPhysics::PageViewport | incular_scroll::SnapPhysics::FixedExtent { .. }
-        ) {
-            // The accessibility action requests the usual 80% increment.
+        let changed = if Self::accessibility_position_snaps(physics) {
+            // A directional action requests the usual 80% increment.
             // A page or wheel then settles at its configured snap point.
             let target = (offset + delta).clamp(min, max);
-            controller.reveal_at(target);
-            controller.offset() != offset
+            Self::move_accessibility_position(controller, physics, target)
         } else {
             controller.apply_physics(physics, delta).consumed != 0.
         };
@@ -6075,6 +6071,23 @@ impl WidgetTree {
             self.diagnostics.scroll_events += 1;
         }
         changed
+    }
+
+    fn accessibility_position_snaps(physics: ScrollPhysics) -> bool {
+        matches!(
+            physics.snap,
+            incular_scroll::SnapPhysics::PageViewport | incular_scroll::SnapPhysics::FixedExtent { .. }
+        )
+    }
+
+    fn move_accessibility_position(controller: &ScrollController, physics: ScrollPhysics, target: f32) -> bool {
+        if Self::accessibility_position_snaps(physics) {
+            let previous = controller.offset();
+            controller.reveal_at(target);
+            controller.offset() != previous
+        } else {
+            controller.jump_to(target)
+        }
     }
 
     /// Routes a grid accessibility action to the position represented by the

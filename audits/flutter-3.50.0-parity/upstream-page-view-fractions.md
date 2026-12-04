@@ -141,3 +141,14 @@ control and just `[3]` for the other cases. The callback uses the
 notification metrics even when the controller ultimately reports
 the prior logical page. All six pinned variants and 18 focused
 native checks passed without another production change.
+
+### Absolute accessibility offsets also respect snapping
+
+Both a vertical PageView and a wheel ignore the x coordinate of
+an absolute accessibility request. At y=96 the unsnapped controls
+stay at 96 px. Pinned Flutter settles a page to 120 px and the
+40 px fixed-item wheel to within one physical pixel of 80 px.
+Incular previously stopped both at 96 px. The absolute action
+now shares the existing semantic snap path, without changing
+the ordinary controller jump. The pinned fixtures (seven PageView
+and five wheel authored cases) and 18 focused native cases passed.

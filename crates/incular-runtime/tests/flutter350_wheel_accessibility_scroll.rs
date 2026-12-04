@@ -108,12 +108,15 @@ fn mounted_wheels_expose_live_accessible_scroll_actions() {
         assert_eq!(scroll.offset(), 280.);
         assert!(
             runtime
-                .dispatch_semantic_action(id, SemanticAction::ScrollToOffset { x: 199., y: 80. })
+                .dispatch_semantic_action(id, SemanticAction::ScrollToOffset { x: 199., y: 96. })
         );
-        runtime
-            .run_frame_at(viewport, t + Duration::from_millis(1096))
-            .unwrap();
-        assert_eq!(scroll.offset(), 80.);
+        for frame in 1..=64 {
+            runtime
+                .run_frame_at(viewport, t + Duration::from_millis(1080 + frame * 16))
+                .unwrap();
+        }
+        let expected = if snap { 80. } else { 96. };
+        assert!((scroll.offset() - expected).abs() < if snap { 1. / 3. } else { 0.001 });
     }
 }
 

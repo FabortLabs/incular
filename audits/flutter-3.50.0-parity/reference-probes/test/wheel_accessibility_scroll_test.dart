@@ -88,10 +88,13 @@ void main() {
           owner.performAction(
             wheel.id,
             SemanticsAction.scrollToOffset,
-            Float64List.fromList([199, 80]),
+            Float64List.fromList([199, 96]),
           );
           await tester.pumpAndSettle();
-          expect(controller.offset, 80);
+          expect(
+            controller.offset,
+            closeTo(snap ? 80 : 96, snap ? 1 / 3 : .00001),
+          );
         } finally {
           handle.dispose();
         }

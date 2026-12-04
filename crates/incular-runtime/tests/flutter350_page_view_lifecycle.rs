@@ -476,3 +476,45 @@ fn verify_page_semantics_direction_and_snap(
         "{fraction} {snap}"
     );
 }
+
+#[test]
+fn absolute_accessibility_page_offset_respects_the_snap_policy() {
+    use incular_config::Axis;
+    use incular_semantics::{SemanticAction, SemanticActionKind};
+
+    for snap in [true, false] {
+        let controller = PageController::new().with_initial_page(2);
+        let mut runtime = Runtime::new(
+            PageView::new((0..6).map(|_| Widget::box_(Size::new(1., 1.), Color::WHITE)))
+                .controller(controller.clone())
+                .scroll_direction(Axis::Vertical)
+                .page_snapping(snap)
+                .allow_implicit_scrolling(true)
+                .into(),
+        )
+        .unwrap();
+        let viewport = Constraints::tight(Size::new(120., 120.));
+        let t = Instant::now();
+        runtime.set_platform_semantics_enabled(true);
+        runtime.run_frame_at(viewport, t).unwrap();
+        let position = controller.try_page_position().unwrap();
+        let (id, _) = runtime
+            .tree()
+            .semantics()
+            .iter()
+            .find(|(_, n)| n.actions.contains(&SemanticActionKind::ScrollToOffset))
+            .unwrap();
+        assert_eq!(position.offset(), 240.);
+        assert!(
+            runtime
+                .dispatch_semantic_action(id, SemanticAction::ScrollToOffset { x: 199., y: 96. })
+        );
+        assert_eq!(position.offset(), 96.);
+        for frame in 1..=65 {
+            runtime
+                .run_frame_at(viewport, t + Duration::from_millis(frame * 16))
+                .unwrap();
+        }
+        assert_eq!(position.offset(), if snap { 120. } else { 96. });
+    }
+}

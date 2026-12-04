@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:ui' show SemanticsAction;
 
 import 'package:flutter/semantics.dart';
@@ -108,4 +109,62 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'An absolute accessibility page offset settles only when configured',
+    (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        for (final bool snap in [true, false]) {
+          final controller = PageController(initialPage: 2);
+          addTearDown(controller.dispose);
+          await tester.pumpWidget(
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox.square(
+                  dimension: 120,
+                  child: PageView(
+                    key: ValueKey(snap),
+                    controller: controller,
+                    scrollDirection: Axis.vertical,
+                    pageSnapping: snap,
+                    allowImplicitScrolling: true,
+                    children: List.generate(6, (_) => const SizedBox.expand()),
+                  ),
+                ),
+              ),
+            ),
+          );
+          final owner =
+              tester.binding.renderViews.single.owner!.semanticsOwner!;
+          SemanticsNode? scroll;
+          bool collect(SemanticsNode node) {
+            if (node.getSemanticsData().hasAction(
+              SemanticsAction.scrollToOffset,
+            )) {
+              expect(scroll, isNull);
+              scroll = node;
+            }
+            node.visitChildren(collect);
+            return true;
+          }
+
+          collect(owner.rootSemanticsNode!);
+          expect(controller.offset, 240);
+          owner.performAction(
+            scroll!.id,
+            SemanticsAction.scrollToOffset,
+            Float64List.fromList([199, 96]),
+          );
+          await tester.pumpAndSettle();
+          expect(controller.offset, snap ? 120 : 96);
+          expect(controller.page, closeTo(snap ? 1 : .8, .00001));
+        }
+      } finally {
+        handle.dispose();
+      }
+    },
+  );
 }
