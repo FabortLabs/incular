@@ -36,14 +36,31 @@ is straight RGBA (85, 0, 170, 192), which also checks painter order.
 The shader interpolates premultiplied vertex colors, then applies source
 opacity. A colored mesh still accepts a separate uniform-color draw.
 
-Paint-shader frames 4–6 remain open. The Destination control (frame 5)
-has the same intended vertex colors as the no-shader triangle, but the
-pinned software result differs by one premultiplied channel byte at 34
-pixels. The native no-shader method does not claim that rounding path.
+## Linear shader, texture coordinates, and blend order
+
+All three original authored shader frames now match on Vulkan and GL.
+The gradient is the source and the premultiplied vertex color is the other
+input; Modulate applies both at the interpolated texture coordinate. The
+opacity follows that blend. The rotated texture coordinates change color
+without moving the triangle.
+
+Presence of a shader also enables Flutter's ordered RGB dither even when
+Destination chooses only the vertex color. Applying the dither after
+source opacity fixes the initial 34 one-byte discrepancies in that case.
+Two full-range stops are interpolated directly on the GPU, eliminating the
+extra quantization of an intermediate texture ramp. Those cases allocate
+no dedicated gradient texture. Four additional full frames exercise
+clamp, repeated, mirror, and decal in explicit texture space that extends
+before and after the gradient. Both backends match exactly even without
+vertex colors. General radial or sweep mesh shaders and large transformed
+fallback edges are outside this comparison.
+
 These authored probes add no original registration credit.
 
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh
 INCULAR_CANVAS_VERTICES_OUTPUT=/existing/output/directory \
   bash "$r" probe canvas_vertices_test.dart
+INCULAR_CANVAS_VERTICES_OUTPUT=/existing/output/directory \
+  bash "$r" probe canvas_vertices_tile_test.dart
 ```

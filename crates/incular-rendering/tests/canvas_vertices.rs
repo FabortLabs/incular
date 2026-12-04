@@ -69,3 +69,28 @@ fn vertex_colors_require_one_value_per_position_and_an_explicit_draw() {
     assert_eq!(colored.triangle_indices(), geometry.triangle_indices());
     assert_eq!(colored.colors(), Some(colors.as_slice()));
 }
+
+#[test]
+fn texture_coordinates_are_validated_and_do_not_move_the_mesh() {
+    let positions = [Offset::ZERO, Offset::new(8., 0.), Offset::new(0., 8.)];
+    let mesh = Vertices::new(VertexMode::Triangles, &positions, None)
+        .unwrap()
+        .with_colors(&[Color::WHITE, Color::BLACK, Color::TRANSPARENT])
+        .unwrap();
+    assert_eq!(mesh.texture_coordinates(), None);
+    assert_eq!(
+        mesh.with_texture_coordinates(&positions[..2]).unwrap_err(),
+        VerticesError::TextureCoordinateCountMismatch
+    );
+    let bad = [Offset::ZERO, Offset::new(f32::INFINITY, 0.), Offset::ZERO];
+    assert_eq!(
+        mesh.with_texture_coordinates(&bad).unwrap_err(),
+        VerticesError::NonFiniteTextureCoordinate
+    );
+    let texture = [positions[2], positions[0], positions[1]];
+    let textured = mesh.with_texture_coordinates(&texture).unwrap();
+    assert_eq!(textured.texture_coordinates(), Some(texture.as_slice()));
+    assert_eq!(textured.bounds(), mesh.bounds());
+    assert_eq!(textured.positions(), mesh.positions());
+    assert_eq!(textured.colors(), mesh.colors());
+}

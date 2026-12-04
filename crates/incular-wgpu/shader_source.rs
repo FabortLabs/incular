@@ -3,6 +3,15 @@
 pub fn with_shared_functions(name: &str, base: String) -> String {
     let shared = match name {
         "blend_shader" => include_str!("src/artistic_blend.wgsl"),
+        "vertex_mesh_shader" => {
+            return format!(
+                "{base}\n{}\n{}\n{}\n{}",
+                include_str!("src/artistic_blend.wgsl"),
+                include_str!("src/color_filter_math.wgsl"),
+                include_str!("src/gradient_sample.wgsl"),
+                include_str!("src/gradient_dither.wgsl"),
+            );
+        }
         "color_matrix_shader" => {
             return format!(
                 "{base}\n{}\n{}",

@@ -63,6 +63,7 @@ impl BatchPlan {
                 | PaintCommand::Border { .. }
                 | PaintCommand::SolidVertices { .. }
                 | PaintCommand::ColoredVertices { .. }
+                | PaintCommand::LinearGradientVertices { .. }
                 | PaintCommand::FillPath { .. }
                 | PaintCommand::FilteredPath { .. }
                 | PaintCommand::StrokePath { .. }

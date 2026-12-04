@@ -252,6 +252,13 @@ pub enum PaintCommand {
     SolidVertices { vertices: crate::Vertices, color: Color },
     /// A hard-edged mesh with interpolated premultiplied vertex colors.
     ColoredVertices { vertices: crate::Vertices, opacity: u8 },
+    /// A linear shader mixed with vertex colors within the mesh source.
+    LinearGradientVertices {
+        vertices: crate::Vertices,
+        shader: crate::LinearGradient,
+        color_blend: BlendMode,
+        opacity: u8,
+    },
     PushTransform {
         transform: Transform,
     },
@@ -1900,6 +1907,26 @@ impl Canvas {
             });
         }
         Ok(())
+    }
+    /// Shades a triangle mesh with a linear gradient. With vertex colors,
+    /// `color_blend` combines the shader (source) and vertex color
+    /// (destination). The result is faded and drawn source-over.
+    pub fn draw_linear_gradient_vertices(
+        &mut self,
+        vertices: &crate::Vertices,
+        shader: crate::LinearGradient,
+        color_blend: BlendMode,
+        opacity: f32,
+    ) {
+        let opacity = (crate::normalize_opacity(opacity) * 255.).round() as u8;
+        if opacity != 0 && !vertices.triangle_indices().is_empty() {
+            self.list.push(PaintCommand::LinearGradientVertices {
+                vertices: vertices.clone(),
+                shader,
+                color_blend,
+                opacity,
+            });
+        }
     }
     pub fn save_transform(&mut self, transform: Transform) {
         self.saves.push(SaveKind::Transform);

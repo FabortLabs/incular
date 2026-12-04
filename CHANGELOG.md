@@ -8,8 +8,10 @@ a version and date when publishing.
 ### Added
 
 - Canvas draws indexed or unindexed triangle meshes without double-blending
-  shared edges, with uniform paint or interpolated vertex colors. Exhaustive
-  `PaintCommand` matches must handle `SolidVertices` and `ColoredVertices`.
+  shared edges, with uniform paint, interpolated colors, or a linear
+  gradient with optional texture coordinates. Exhaustive `PaintCommand`
+  matches must handle `SolidVertices`, `ColoredVertices`, and
+  `LinearGradientVertices`.
 
 - Canvas layers isolate their children and apply opacity, optional color
   filtering, and blending on restore. Exhaustive

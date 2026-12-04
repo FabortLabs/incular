@@ -831,12 +831,22 @@ impl WgpuRenderer {
                 // is represented by StrokePath instead.
                 PaintCommand::Border { .. } => {}
                 command @ (PaintCommand::SolidVertices { vertices, .. }
-                    | PaintCommand::ColoredVertices { vertices, .. }) => {
-                    let (color, colored) = match command {
-                        PaintCommand::SolidVertices { color, .. } => (*color, false),
-                        PaintCommand::ColoredVertices { opacity, .. } => (
+                | PaintCommand::ColoredVertices { vertices, .. }
+                | PaintCommand::LinearGradientVertices { vertices, .. }) => {
+                    let (color, colored, shader) = match command {
+                        PaintCommand::SolidVertices { color, .. } => (*color, false, None),
+                        PaintCommand::ColoredVertices { opacity, .. } => {
+                            (Color::rgba(255, 255, 255, *opacity), true, None)
+                        }
+                        PaintCommand::LinearGradientVertices {
+                            shader,
+                            color_blend,
+                            opacity,
+                            ..
+                        } => (
                             Color::rgba(255, 255, 255, *opacity),
-                            true,
+                            vertices.colors().is_some(),
+                            Some((shader, *color_blend)),
                         ),
                         _ => unreachable!(),
                     };
@@ -850,17 +860,44 @@ impl WgpuRenderer {
                             kind: PathMeshKind::VertexList,
                         };
                         if self.ensure_vertex_mesh(key, vertices) {
+                            let brush = shader.map_or(Brush::Solid(color), |(shader, _)| {
+                                Brush::LinearGradient(shader.clone())
+                            });
                             let mut instance = path_instance(
-                                &Brush::Solid(color),
+                                &brush,
                                 key.kind,
                                 PathPlacement { transform, scale },
                                 [self.target_width as f32, self.target_height as f32],
                             );
                             instance.surface[2] = f32::from(u8::from(colored));
+                            let mut inline_stops = false;
+                            if let Some((shader, mode)) = shader {
+                                instance.options[3] = mode.code() as f32;
+                                instance.color[3] = f32::from(color.alpha) / 255.;
+                                if let [a, b] = shader.stops.as_slice()
+                                    && a.offset == 0.
+                                    && b.offset == 1.
+                                {
+                                    // Four packed byte pairs are exactly representable
+                                    // as f32. Evaluate two-stop ramps directly instead
+                                    // of quantizing an intermediate texture ramp.
+                                    let pair = |x: u8, y: u8| f32::from(u16::from_le_bytes([x, y]));
+                                    instance.gradient_ext[1] = pair(a.color.red, a.color.green);
+                                    instance.gradient_ext[2] = pair(a.color.blue, a.color.alpha);
+                                    instance.gradient_ext[3] = pair(b.color.red, b.color.green);
+                                    instance.options[1] = pair(b.color.blue, b.color.alpha);
+                                    instance.surface[3] = 1.;
+                                    inline_stops = true;
+                                }
+                            }
                             batches.push(DrawBatch::Path {
                                 clip,
                                 key,
-                                gradient: None,
+                                gradient: if inline_stops {
+                                    None
+                                } else {
+                                    self.ensure_gradient(&brush)
+                                },
                                 filter: None,
                                 instance,
                             });

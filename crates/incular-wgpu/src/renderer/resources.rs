@@ -431,11 +431,17 @@ impl WgpuRenderer {
                     u32::from_le_bytes([c.red, c.green, c.blue, c.alpha])
                 })
             });
+            let texture = geometry.texture_coordinates().unwrap_or(geometry.positions());
+            let texture = [triangle[0], triangle[1], triangle[2]].map(|i| {
+                let p = texture[i as usize];
+                [p.x, p.y]
+            });
             for corner in [[0., 0.], [1., 0.], [1., 1.], [0., 1.]] {
                 packed.push(crate::pipelines::GpuVertexMesh {
                     corner,
                     points: [[a.x, a.y], [b.x, b.y], [c.x, c.y]],
                     colors,
+                    texture,
                 });
             }
             raster_indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);

@@ -240,6 +240,9 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             | PaintCommand::ClipBacking { .. }
             | PaintCommand::RRect { .. }
             | PaintCommand::Border { .. }
+            | PaintCommand::SolidVertices { .. }
+            | PaintCommand::ColoredVertices { .. }
+            | PaintCommand::LinearGradientVertices { .. }
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
             | PaintCommand::FilteredPath { .. }

@@ -207,3 +207,40 @@ fn a_balanced_opacity_layer_survives_mounted_custom_paint() {
         ] if paint.opacity == 128. / 255. && *color == RECOVERED_COLOR
     )));
 }
+
+#[test]
+fn a_linear_triangle_mesh_is_retained_by_mounted_custom_paint() {
+    use incular_rendering::{BlendMode, GradientStops, LinearGradient, VertexMode, Vertices};
+
+    let positions = [Offset::ZERO, Offset::new(30., 0.), Offset::new(0., 20.)];
+    let geometry = Vertices::new(VertexMode::Triangles, &positions, None).unwrap();
+    let shader = LinearGradient::new(
+        Offset::ZERO,
+        Offset::new(30., 0.),
+        GradientStops::even(&[Color::BLACK, Color::WHITE]),
+    );
+    let mut canvas = Canvas::default();
+    canvas.save_clip(Rect::from_origin_size(Offset::ZERO, VIEW));
+    canvas.draw_linear_gradient_vertices(&geometry, shader, BlendMode::Src, 0.5);
+    canvas.restore();
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        CustomPaint::new(VIEW, canvas.finish())
+            .child(Widget::box_(VIEW, CHILD_COLOR))
+            .into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::tight(VIEW)).unwrap();
+    let frame = tree.paint();
+    assert!(has_color(&frame, CHILD_COLOR));
+    assert!(frame.commands().windows(3).any(|commands| matches!(
+        commands,
+        [
+            PaintCommand::PushClip { .. },
+            PaintCommand::LinearGradientVertices {
+                vertices, color_blend: BlendMode::Src, opacity: 128, ..
+            },
+            PaintCommand::PopClip,
+        ] if *vertices == geometry
+    )));
+}

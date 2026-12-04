@@ -21,9 +21,13 @@ fn renderer() -> Option<WgpuRenderer> {
 }
 
 fn capture(renderer: &mut WgpuRenderer, vertices: &Vertices, color: Color) -> Vec<u8> {
-    let region = Rect::from_origin_size(Offset::ZERO, SIZE);
     let mut canvas = Canvas::default();
     canvas.draw_solid_vertices(vertices, color);
+    capture_canvas(renderer, canvas)
+}
+
+fn capture_canvas(renderer: &mut WgpuRenderer, canvas: Canvas) -> Vec<u8> {
+    let region = Rect::from_origin_size(Offset::ZERO, SIZE);
     let mut tree = LayerTree::new();
     let root = tree.create_transform(Transform::IDENTITY);
     let child = tree.create_picture(canvas.finish(), region);
@@ -169,22 +173,9 @@ fn premultiplied_vertex_colors_match_flutter_before_layer_opacity() {
         ])
         .unwrap();
     for (case, mesh) in [(1, grid), (9, tri), (10, overlap)] {
-        let region = Rect::from_origin_size(Offset::ZERO, SIZE);
         let mut canvas = Canvas::default();
         canvas.draw_colored_vertices(&mesh, 0.5).unwrap();
-        let mut tree = LayerTree::new();
-        let root = tree.create_transform(Transform::IDENTITY);
-        let child = tree.create_picture(canvas.finish(), region);
-        tree.set_children(root, vec![child]);
-        tree.set_root(root);
-        let actual = renderer
-            .capture_layer_image(
-                &tree
-                    .record_offset_layer_for_image(root, region, 1.)
-                    .unwrap(),
-            )
-            .unwrap()
-            .rgba8;
+        let actual = capture_canvas(&mut renderer, canvas);
         if let Ok(output) = std::env::var("INCULAR_VERTEX_CAPTURE_DIR") {
             std::fs::write(
                 std::path::Path::new(&output).join(format!("native-{case}.rgba")),
@@ -207,4 +198,130 @@ fn premultiplied_vertex_colors_match_flutter_before_layer_opacity() {
             differences.first()
         );
     }
+}
+
+#[test]
+fn linear_shader_samples_vertex_texture_coordinates_instead_of_positions() {
+    use incular_rendering::{BlendMode, GradientStops, LinearGradient};
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let a = Offset::new(2., 2.);
+    let b = Offset::new(13., 2.);
+    let c = Offset::new(13., 13.);
+    let d = Offset::new(2., 13.);
+    let red = Color::rgba(255, 0, 0, 255);
+    let mesh = Vertices::new(VertexMode::Triangles, &[a, b, c], None)
+        .unwrap()
+        .with_colors(&[
+            red,
+            Color::rgba(0, 255, 0, 255),
+            Color::rgba(0, 0, 255, 255),
+        ])
+        .unwrap();
+    let stops = GradientStops::even(&[Color::rgba(255, 255, 255, 128), red]);
+    let brush = LinearGradient::new(a, c, stops);
+    let pinned = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/canvas-vertices/vertices.rgba"
+    );
+    let mut problems = Vec::new();
+    let gradient_uploads = renderer.counters().gradient_resource_uploads;
+    const FRAME: usize = 16 * 16 * 4;
+    for (case, mode) in [
+        (4, BlendMode::Src),
+        (5, BlendMode::Dst),
+        (6, BlendMode::Modulate),
+    ] {
+        let mesh = if case == 6 {
+            mesh.with_texture_coordinates(&[d, c, b]).unwrap()
+        } else {
+            mesh.clone()
+        };
+        let mut canvas = Canvas::default();
+        canvas.draw_linear_gradient_vertices(&mesh, brush.clone(), mode, 0.5);
+        let actual = capture_canvas(&mut renderer, canvas);
+        if let Ok(output) = std::env::var("INCULAR_VERTEX_CAPTURE_DIR") {
+            std::fs::write(
+                std::path::Path::new(&output).join(format!("native-shader-{case}.rgba")),
+                &actual,
+            )
+            .unwrap();
+        }
+        let expected = &pinned[case * FRAME..(case + 1) * FRAME];
+        let differences: Vec<_> = actual
+            .chunks_exact(4)
+            .zip(expected.chunks_exact(4))
+            .enumerate()
+            .filter(|(_, (actual, expected))| actual != expected)
+            .collect();
+        if !differences.is_empty() {
+            problems.push((
+                case,
+                differences.len(),
+                differences[0].0,
+                *differences[0].1.0.first().unwrap(),
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(
+        renderer.counters().gradient_resource_uploads,
+        gradient_uploads
+    );
+}
+
+#[test]
+fn linear_mesh_tiles_sample_the_explicit_texture_space_outside_the_ramp() {
+    use incular_rendering::{BlendMode, GradientStops, LinearGradient, TileMode};
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let positions = [
+        Offset::new(2., 2.),
+        Offset::new(13., 2.),
+        Offset::new(13., 13.),
+    ];
+    let uv = [
+        Offset::new(-4., 0.),
+        Offset::new(14., 0.),
+        Offset::new(14., 11.),
+    ];
+    let geometry = Vertices::new(VertexMode::Triangles, &positions, None)
+        .unwrap()
+        .with_texture_coordinates(&uv)
+        .unwrap();
+    let stops = GradientStops::even(&[Color::rgba(255, 0, 0, 255), Color::rgba(0, 0, 255, 255)]);
+    let pinned = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/canvas-vertices-tiles/vertices-tiles.rgba"
+    );
+    const FRAME: usize = 16 * 16 * 4;
+    assert_eq!(pinned.len(), 4 * FRAME);
+    let mut problems = Vec::new();
+    for (tile, expected) in [
+        TileMode::Clamp,
+        TileMode::Repeated,
+        TileMode::Mirror,
+        TileMode::Decal,
+    ]
+    .into_iter()
+    .zip(pinned.chunks_exact(FRAME))
+    {
+        let mut shader = LinearGradient::new(Offset::ZERO, Offset::new(8., 0.), stops.clone());
+        shader.tile_mode = tile;
+        let mut canvas = Canvas::default();
+        canvas.draw_linear_gradient_vertices(&geometry, shader, BlendMode::Modulate, 1.);
+        let actual = capture_canvas(&mut renderer, canvas);
+        assert_eq!(actual.len(), expected.len());
+        if let Some((pixel, (a, e))) = actual
+            .chunks_exact(4)
+            .zip(expected.chunks_exact(4))
+            .enumerate()
+            .find(|(_, (a, e))| a != e)
+        {
+            problems.push(format!("{tile:?} at {pixel}: wgpu {a:?}, Flutter {e:?}"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

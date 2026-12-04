@@ -5,7 +5,16 @@ struct Out {
   @location(2) @interpolate(flat) edge_bc: vec4<i32>,
   @location(3) @interpolate(flat) edge_ca: vec4<i32>,
   @location(4) @interpolate(flat) scan: u32,
+  @location(5) @interpolate(linear) texture: vec2<f32>,
+  @location(6) @interpolate(flat) gradient: vec4<f32>,
+  @location(7) @interpolate(flat) shading: vec4<f32>,
+  @location(8) @interpolate(flat) has_colors: u32,
+  @location(9) @interpolate(flat) stop_pairs: vec4<f32>,
+  @location(10) @interpolate(flat) inline_stops: u32,
 };
+
+@group(0) @binding(0) var gradient_lut: texture_2d<f32>;
+@group(0) @binding(1) var gradient_sampler: sampler;
 
 fn place(local: vec2<f32>, affine: vec4<f32>, translation: vec2<f32>) -> vec2<f32> {
   return affine.xy * local.x + affine.zw * local.y + translation;
@@ -33,10 +42,15 @@ fn scan_edge(a: vec2<f32>, b: vec2<f32>) -> vec4<i32> {
   @location(2) translation: vec4<f32>,
   @location(3) surface: vec4<f32>,
   @location(4) color: vec4<f32>,
+  @location(5) gradient: vec4<f32>,
+  @location(6) options: vec4<f32>,
+  @location(7) gradient_ext: vec4<f32>,
   @location(8) local_a: vec2<f32>,
   @location(9) local_b: vec2<f32>,
   @location(10) local_c: vec2<f32>,
   @location(11) packed_color: vec3<u32>,
+  @location(12) texture_ab: vec4<f32>,
+  @location(13) texture_c: vec2<f32>,
 ) -> Out {
   let a = place(local_a, affine, translation.xy);
   let b = place(local_b, affine, translation.xy);
@@ -70,8 +84,14 @@ fn scan_edge(a: vec2<f32>, b: vec2<f32>) -> vec4<i32> {
     physical.x / surface.x * 2. - 1., 1. - physical.y / surface.y * 2., 0., 1.,
   );
   out.color = vec4<f32>(color.rgb * color.a, color.a);
+  out.texture = texture_ab.xy;
+  out.gradient = gradient;
+  out.shading = vec4<f32>(options.x, options.w, gradient_ext.x, color.a);
+  out.has_colors = u32(surface.z > 0.);
+  out.stop_pairs = vec4<f32>(gradient_ext.yzw, options.y);
+  out.inline_stops = u32(surface.w > 0.);
   let det = ab.x * ac.y - ab.y * ac.x;
-  if (surface.z > 0. && abs(det) > 1e-16) {
+  if ((surface.z > 0. || options.x > 0.) && abs(det) > 1e-16) {
     let delta = physical - a;
     let wb = (delta.x * ac.y - delta.y * ac.x) / det;
     let wc = (ab.x * delta.y - ab.y * delta.x) / det;
@@ -81,7 +101,8 @@ fn scan_edge(a: vec2<f32>, b: vec2<f32>) -> vec4<i32> {
     let mixed = vec4<f32>(ca.rgb * ca.a, ca.a) * (1. - wb - wc)
               + vec4<f32>(cb.rgb * cb.a, cb.a) * wb
               + vec4<f32>(cc.rgb * cc.a, cc.a) * wc;
-    out.color = mixed * color.a;
+    out.color = mixed * select(color.a, 1., options.x > 0.);
+    out.texture = texture_ab.xy * (1. - wb - wc) + texture_ab.zw * wb + texture_c * wc;
   }
   return out;
 }
@@ -92,6 +113,11 @@ fn crossed(edge: vec4<i32>, row: i32, column: i32) -> bool {
   return column >= ((x + 32768) >> 16u);
 }
 
+fn unpack_pair(value: f32) -> vec2<f32> {
+  let packed = u32(value);
+  return vec2<f32>(f32(packed & 255u), f32(packed >> 8u)) / 255.;
+}
+
 fn draw_color(input: Out) -> vec4<f32> {
   if (input.scan != 0u) {
     let pixel = vec2<i32>(floor(input.position.xy));
@@ -100,7 +126,37 @@ fn draw_color(input: Out) -> vec4<f32> {
     let ca = crossed(input.edge_ca, pixel.y, pixel.x);
     if ((ab != bc) == ca) { discard; }
   }
-  return clamp(input.color, vec4<f32>(0.), vec4<f32>(1.));
+  let vertex = clamp(input.color, vec4<f32>(0.), vec4<f32>(1.));
+  if (input.shading.x == 0.) { return vertex; }
+  let direction = input.gradient.zw - input.gradient.xy;
+  let length_squared = dot(direction, direction);
+  var t = 1.;
+  if (length_squared > 1.1920929e-7) {
+    t = dot(input.texture - input.gradient.xy, direction) / length_squared;
+  }
+  let tile = input.shading.z;
+  var rgba = vec4<f32>(0.);
+  if (tile != 3. || (t >= 0. && t <= 1.)) {
+    if (tile == 1.) { t = fract(t); }
+    if (tile == 2.) { t = 1. - abs(fract(t * 0.5) * 2. - 1.); }
+    if (input.inline_stops != 0u) {
+      let a = vec4<f32>(unpack_pair(input.stop_pairs.x), unpack_pair(input.stop_pairs.y));
+      let b = vec4<f32>(unpack_pair(input.stop_pairs.z), unpack_pair(input.stop_pairs.w));
+      rgba = mix(a, b, clamp(t, 0., 1.));
+    } else {
+      rgba = lookup(t);
+    }
+  }
+  let src = vec4<f32>(rgba.rgb * rgba.a, rgba.a);
+  var result = src;
+  if (input.has_colors != 0u) {
+    result = blend(u32(input.shading.y), src, vertex);
+  }
+  result *= input.shading.w;
+  // Flutter enables ordered RGB dither when a shader is present, even
+  // when the requested mode chooses the vertex color as the result.
+  let dithered = dither_gradient_rgb(vec4<f32>(straight_rgb(result), result.a), input.position.xy);
+  return vec4<f32>(dithered.rgb * dithered.a, dithered.a);
 }
 
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {

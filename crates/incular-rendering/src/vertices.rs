@@ -22,6 +22,8 @@ pub enum VerticesError {
     IndexOutOfRange,
     ColorCountMismatch,
     MissingColors,
+    TextureCoordinateCountMismatch,
+    NonFiniteTextureCoordinate,
     TooLarge,
 }
 
@@ -32,6 +34,8 @@ impl fmt::Display for VerticesError {
             Self::IndexOutOfRange => "vertex index is not in the position array",
             Self::ColorCountMismatch => "one color is required per vertex position",
             Self::MissingColors => "the mesh has no vertex colors",
+            Self::TextureCoordinateCountMismatch => "one texture coordinate is required per vertex",
+            Self::NonFiniteTextureCoordinate => "texture coordinates must be finite",
             Self::TooLarge => "mesh exceeds the 32-bit vertex or index limit",
         })
     }
@@ -50,6 +54,7 @@ struct Geometry {
     positions: Arc<[Offset]>,
     triangles: Arc<[u32]>,
     colors: Option<Arc<[Color]>>,
+    texture: Option<Arc<[Offset]>>,
     bounds: Rect,
 }
 
@@ -130,6 +135,7 @@ impl Vertices {
             positions: positions.into(),
             triangles: triangles.into(),
             colors: None,
+            texture: None,
             bounds,
         })))
     }
@@ -148,8 +154,38 @@ impl Vertices {
             positions: self.0.positions.clone(),
             triangles: self.0.triangles.clone(),
             colors: Some(colors.into()),
+            texture: self.0.texture.clone(),
             bounds: self.0.bounds,
         })))
+    }
+
+    /// Adds one explicit shader coordinate per vertex. Without them, the
+    /// mesh position also serves as the shader coordinate.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a coordinate count mismatch or a nonfinite coordinate.
+    pub fn with_texture_coordinates(&self, texture: &[Offset]) -> Result<Self, VerticesError> {
+        if texture.len() != self.positions().len() {
+            return Err(VerticesError::TextureCoordinateCountMismatch);
+        }
+        if texture.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+            return Err(VerticesError::NonFiniteTextureCoordinate);
+        }
+        Ok(Self(Arc::new(Geometry {
+            id: crate::paths::next_path_id(),
+            positions: self.0.positions.clone(),
+            triangles: self.0.triangles.clone(),
+            colors: self.0.colors.clone(),
+            texture: Some(texture.into()),
+            bounds: self.0.bounds,
+        })))
+    }
+
+    /// Explicit local shader coordinates, when supplied.
+    #[must_use]
+    pub fn texture_coordinates(&self) -> Option<&[Offset]> {
+        self.0.texture.as_deref()
     }
 
     /// Per-vertex colors, when supplied by the caller.

@@ -1518,11 +1518,12 @@ pub(crate) struct GpuVertexMesh {
     pub(crate) corner: [f32; 2],
     pub(crate) points: [[f32; 2]; 3],
     pub(crate) colors: [u32; 3],
+    pub(crate) texture: [[f32; 2]; 3],
 }
 
 pub(crate) fn vertex_mesh_layout() -> wgpu::VertexBufferLayout<'static> {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 5] =
-        wgpu::vertex_attr_array![0 => Float32x2, 8 => Float32x2, 9 => Float32x2, 10 => Float32x2, 11 => Uint32x3];
+    const ATTRIBUTES: [wgpu::VertexAttribute; 7] =
+        wgpu::vertex_attr_array![0 => Float32x2, 8 => Float32x2, 9 => Float32x2, 10 => Float32x2, 11 => Uint32x3, 12 => Float32x4, 13 => Float32x2];
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<GpuVertexMesh>() as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
