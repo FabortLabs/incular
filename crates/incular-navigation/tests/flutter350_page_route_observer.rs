@@ -195,3 +195,22 @@ fn all_route_observer_uncover_survives_a_nested_navigation_commit() {
         [("home", "pop next"), ("popup", "pop"), ("home", "push next")]
     );
 }
+
+#[test]
+fn reattaching_an_all_route_observer_to_its_live_owner_is_idempotent() {
+    let navigator = Navigator::new();
+    let observer = RouteObserver::new();
+    observer.attach(&navigator);
+    let log = Log::default();
+    let home = listener("home", &log);
+    observer.subscribe(&home, navigator.push(page("home")));
+    observer.attach(&navigator);
+    observer.clone().attach(&navigator);
+
+    navigator.push(page("popup").popup(None));
+    navigator.pop().unwrap();
+    assert_eq!(
+        log.take(),
+        [("home", "push"), ("home", "push next"), ("home", "pop next")]
+    );
+}

@@ -111,3 +111,11 @@ that route without inventing a predecessor. The typed page-only
 observer and the original registration count are unchanged.
 
 The pinned popup probe and 19 focused native checks passed.
+
+For the native all-route attachment, calling `attach` again with the
+same live navigator is idempotent, including through a cloned observer.
+Previously three attachments delivered three cover and three uncover
+callbacks. The retained attachment now delivers one of each, without
+replaying the home route or clearing its listener.
+
+All 20 focused native observer checks passed.

@@ -515,7 +515,7 @@ impl RouteObserver {
     }
 
     /// Observes `navigator` (Flutter's `Navigator.observers`) for as long as
-    /// this observer lives.
+    /// this observer lives. Reattaching to the same live navigator is a no-op.
     pub fn attach(&self, navigator: &Navigator) {
         let inner = Rc::downgrade(&self.inner);
         if self.inner.page_routes_only {
@@ -559,6 +559,13 @@ impl RouteObserver {
             *attachment = Some((navigator.downgrade(), token));
             return;
         }
+        let mut attachments = self.inner.navigators.borrow_mut();
+        attachments.retain(NavigatorObserver::is_active);
+        if attachments.iter().any(|attachment| {
+            attachment.navigator().is_some_and(|owner| owner.downgrade().points_to(navigator))
+        }) {
+            return;
+        }
         let token = navigator.observe(move |event| {
             let Some(inner) = inner.upgrade() else {
                 return;
@@ -586,7 +593,7 @@ impl RouteObserver {
                 _ => {}
             }
         });
-        self.inner.navigators.borrow_mut().push(token);
+        attachments.push(token);
     }
 
     /// Flutter's `RouteObserver.subscribe`: `aware` hears about navigation
