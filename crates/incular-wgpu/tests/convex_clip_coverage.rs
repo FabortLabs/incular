@@ -44,8 +44,28 @@ fn capture_under_scissor(
     colors: &[Color],
     hard: Option<Rect>,
 ) -> CapturedFrame {
+    capture_clip_frame(
+        renderer,
+        path,
+        rule,
+        coverage,
+        colors,
+        hard,
+        Size::new(18., 18.),
+    )
+}
+
+fn capture_clip_frame(
+    renderer: &mut WgpuRenderer,
+    path: Arc<Path>,
+    rule: FillRule,
+    coverage: ClipCoverage,
+    colors: &[Color],
+    hard: Option<Rect>,
+    size: Size,
+) -> CapturedFrame {
     let mut tree = LayerTree::new();
-    let area = Rect::from_origin_size(Offset::ZERO, Size::new(18., 18.));
+    let area = Rect::from_origin_size(Offset::ZERO, size);
     let root = tree.create_transform(Transform::IDENTITY);
     let clip = tree.create_clip_path_with_coverage(path, rule, coverage);
     let mut list = DisplayList::new();
@@ -809,6 +829,88 @@ fn check_compound_phase_masks<const N: usize>(cases: [(Contour, Contour); N], pi
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+fn compound_path(parts: &[&[(f32, f32)]]) -> Arc<Path> {
+    let mut builder = Path::builder();
+    for part in parts {
+        let [(x, y), tail @ ..] = part else {
+            unreachable!("a polygon is nonempty")
+        };
+        builder.move_to(Offset::new(*x, *y));
+        for &(x, y) in tail {
+            builder.line_to(Offset::new(x, y));
+        }
+        builder.close();
+    }
+    Arc::new(builder.build())
+}
+
+#[test]
+fn two_contours_that_touch_only_after_snapping_keep_geometric_coverage() {
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    let upper_y = 5.01_f32;
+    let lower_y = 5.09_f32;
+    let path = compound_path(&[
+        &[(2., upper_y), (6., 2.), (10., upper_y)],
+        &[(6., lower_y), (9., 9.), (3., 9.)],
+    ]);
+    // In each center pixel of row five, coverage is the upper rectangle
+    // strip plus one half of the lower triangle's tip. Quarter-row
+    // snapping would join the shapes on y=5 and change that coverage.
+    let lower_y = f64::from(lower_y);
+    let area = f64::from(upper_y) - 5. + 3. * (6. - lower_y).powi(2) / (2. * (9. - lower_y));
+    let wanted = (area * 255.).round() as u8;
+    for coverage in [
+        ClipCoverage::AntiAlias,
+        ClipCoverage::AntiAliasWithSaveLayer,
+    ] {
+        let frame = capture(&mut renderer, path.clone(), coverage, &[Color::WHITE]);
+        assert_eq!(alpha(&frame, 5, 5), wanted);
+        assert_eq!(alpha(&frame, 6, 5), wanted);
+    }
+}
+
+#[test]
+fn crossing_polygon_scan_work_stays_bounded_at_64_device_rows() {
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    for (bottom, uses_scan) in [(64.75, true), (65.25, false)] {
+        let path = compound_path(&[
+            &[(3., 1.25), (24., 14.25), (8., 64.75)],
+            &[(23., 6.25), (26., bottom), (4., 51.25)],
+        ]);
+        let mut capture = |mode| {
+            capture_clip_frame(
+                &mut renderer,
+                path.clone(),
+                FillRule::EvenOdd,
+                mode,
+                &[Color::WHITE],
+                None,
+                Size::new(32., 72.),
+            )
+        };
+        let hard = capture(ClipCoverage::HardEdge);
+        assert!(hard.rgba8.chunks_exact(4).any(|p| p[3] == 255));
+        for coverage in [
+            ClipCoverage::AntiAlias,
+            ClipCoverage::AntiAliasWithSaveLayer,
+        ] {
+            let frame = capture(coverage);
+            let has_partial = frame
+                .rgba8
+                .chunks_exact(4)
+                .any(|p| (1..255).contains(&p[3]));
+            assert_eq!(has_partial, uses_scan, "{bottom} {coverage:?}");
+            if !uses_scan {
+                assert_eq!(frame.rgba8, hard.rgba8);
             }
         }
     }

@@ -236,8 +236,9 @@ fn near_chord(a: Point, b: Point, control: Point) -> bool {
 }
 
 /// Up to two straight contours sharing a budget of eight edges.
-/// Rectangles have a dedicated overlap scan; other contours must not
-/// intersect. A redundant same-winding interior never contributes twice.
+/// Rectangles have a dedicated overlap scan. Small transverse crossings
+/// use a scheduled winding scan; contacts and invalid topology fall back.
+/// A redundant same-winding interior never contributes twice.
 pub(crate) struct LinearClip {
     pub(crate) bounds: Rect,
     edges: [[f32; 4]; 8],
@@ -641,46 +642,4 @@ fn axis_rectangle(points: &[Point]) -> Option<[f32; 4]> {
         ((subpixel * 4. + 0.5).floor() * 0.25) as f32
     };
     Some([x(lo.x), y(lo.y), x(hi.x), y(hi.y)])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn quantization_rejects_contours_that_touch_after_snapping() {
-        let upper = [
-            Point::new(2., 5.01),
-            Point::new(6., 2.),
-            Point::new(10., 5.01),
-        ];
-        let lower = |top| [Point::new(6., top), Point::new(9., 9.), Point::new(3., 9.)];
-        let touching = lower(5.09);
-        assert_eq!(contours_cross(&upper, &touching), Some(false));
-        assert!(QuantizedContour::new(&upper, &touching, false, false).is_none());
-        assert!(QuantizedContour::new(&upper, &lower(5.3), false, false).is_some());
-    }
-
-    #[test]
-    fn crossing_row_work_is_bounded() {
-        let edges = [
-            QuantizedLine {
-                points: [4., 0., 9., 64.],
-                slope: 5_120,
-                ..QuantizedLine::default()
-            },
-            QuantizedLine {
-                points: [9., 0., 4., 64.],
-                slope: -5_120,
-                ..QuantizedLine::default()
-            },
-        ];
-        assert_eq!(
-            CrossingRows::new(&mut edges.clone()).unwrap().phases.len(),
-            64
-        );
-        let mut edges = edges;
-        edges[1].points[3] = 64.25;
-        assert!(CrossingRows::new(&mut edges).is_none());
-    }
 }
