@@ -1988,15 +1988,25 @@ impl WgpuRenderer {
                     rect,
                     is_anti_alias,
                 } => {
-                    let reads_destination = *has_destination_effect.get_or_insert_with(|| {
-                        commands.iter().any(|command| {
-                            matches!(
-                                command,
-                                PaintCommand::PushBlend { .. }
-                                    | PaintCommand::PushBackdropFilter { .. }
-                            )
+                    let reads_destination = if *is_anti_alias {
+                        clip_scope_requires_binary_coverage(
+                            commands,
+                            command_index,
+                            &mut has_destination_effect,
+                            &mut destination_clip_scopes,
+                        )
+                    } else {
+                        // Keep the established binary path for hard cutouts.
+                        *has_destination_effect.get_or_insert_with(|| {
+                            commands.iter().any(|command| {
+                                matches!(
+                                    command,
+                                    PaintCommand::PushBlend { .. }
+                                        | PaintCommand::PushBackdropFilter { .. }
+                                )
+                            })
                         })
-                    });
+                    };
                     let (combined, mask) = self.subtract_rect_clip(
                         clip,
                         *rect,

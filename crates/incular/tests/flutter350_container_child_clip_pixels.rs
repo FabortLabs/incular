@@ -996,9 +996,9 @@ fn mounted_near_integral_clip_matches_through_retained_edge_updates() {
 #[test]
 fn unrelated_backdrop_sibling_does_not_harden_soft_clips() {
     use incular_config::{StackFit, TextDirection};
-    use incular_rendering::{ImageFilter, Path};
+    use incular_rendering::{Canvas, ClipOp, ImageFilter, Path};
     use incular_widgets::{
-        BackdropFilter, ClipOval, ClipPath, ClipRect, ClipShape, CustomClipper, Directionality,
+        BackdropFilter, ClipOval, ClipPath, ClipRect, ClipShape, CustomClipper, CustomPaint, Directionality,
         Positioned, Stack,
     };
     use std::sync::Arc;
@@ -1037,9 +1037,21 @@ fn unrelated_backdrop_sibling_does_not_harden_soft_clips() {
                 .clip_behavior(Clip::AntiAlias)
                 .custom_clipper(FractionalPanel)
                 .into(),
-            _ => ClipPath::new(path.clone(), child)
+            2 => ClipPath::new(path.clone(), child)
                 .clip_behavior(Clip::AntiAlias)
                 .into(),
+            _ => {
+                let size = Size::new(16., 16.);
+                let mut canvas = Canvas::default();
+                canvas.save_clip_rect(
+                    Rect::from_origin_size(Offset::new(2.25, 2.5), Size::new(8., 8.)),
+                    ClipOp::Difference,
+                    true,
+                );
+                canvas.rect(Rect::from_origin_size(Offset::ZERO, size), Color::WHITE);
+                canvas.restore();
+                CustomPaint::new(size, canvas.finish()).into()
+            }
         };
         let mut children: Vec<Widget> = vec![
             Positioned::new(clip)
@@ -1072,7 +1084,7 @@ fn unrelated_backdrop_sibling_does_not_harden_soft_clips() {
             Stack::new(children).fit(StackFit::Expand),
         )
     };
-    for shape in [0, 1, 2] {
+    for shape in [0, 1, 2, 3] {
         let baseline = capture(&mut renderer, (48, 24), scene(false, shape));
         assert!((1..255).contains(&pixel(&baseline, 48, 2, 6)[3]));
         let filtered = capture(&mut renderer, (48, 24), scene(true, shape));

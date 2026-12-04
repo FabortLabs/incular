@@ -978,3 +978,10 @@ oval and analytic path now use the same scope test as rectangles.
 Vulkan and GL preserve every native pixel of the unrelated clipped
 panel for all three shapes while the blur stays active. This does not
 claim identical antialiased curve alpha between renderers.
+
+A Canvas rectangular cutout now follows the same scope rule for
+antialiased difference clipping. Adding the right-hand backdrop
+formerly changed the top cutout edge from fractional alpha to a
+binary gap. Pinned Flutter and both wgpu backends retain the left
+panel when the blur is added. Hard cutouts keep their prior lowering
+path. None of these authored controls adds an upstream registration.

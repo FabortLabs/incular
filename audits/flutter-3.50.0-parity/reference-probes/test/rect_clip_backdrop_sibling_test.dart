@@ -24,6 +24,27 @@ class PanelTriangle extends CustomClipper<ui.Path> {
   bool shouldReclip(PanelTriangle oldClipper) => false;
 }
 
+class CutoutPainter extends CustomPainter {
+  const CutoutPainter();
+
+  @override
+  void paint(ui.Canvas canvas, ui.Size size) {
+    canvas.save();
+    canvas.clipRect(
+      const ui.Rect.fromLTWH(2.25, 2.5, 8, 8),
+      clipOp: ui.ClipOp.difference,
+    );
+    canvas.drawRect(
+      ui.Offset.zero & size,
+      ui.Paint()..color = const ui.Color(0xffffffff),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(CutoutPainter oldDelegate) => false;
+}
+
 Widget panel(String shape) {
   const child = ColoredBox(color: ui.Color(0xffffffff));
   return switch (shape) {
@@ -37,16 +58,17 @@ Widget panel(String shape) {
       clipper: FractionalPanel(),
       child: child,
     ),
-    _ => const ClipPath(
+    'triangle' => const ClipPath(
       clipBehavior: Clip.antiAlias,
       clipper: PanelTriangle(),
       child: child,
     ),
+    _ => const CustomPaint(painter: CutoutPainter()),
   };
 }
 
 void main() {
-  for (final shape in ['rectangle', 'oval', 'triangle']) {
+  for (final shape in ['rectangle', 'oval', 'triangle', 'cutout']) {
     testWidgets('A separate backdrop filter does not harden a $shape edge', (
       tester,
     ) async {
