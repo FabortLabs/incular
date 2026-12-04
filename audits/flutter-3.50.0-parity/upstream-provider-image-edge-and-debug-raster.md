@@ -329,3 +329,11 @@ and shear each match across the whole native frame on Vulkan and GL.
 Six adjacent rotated fill, clip, compositing, and batching checks
 passed, including one draw for three adjacent fills. This is
 authored comparison coverage, not an extra original registration.
+
+The same rectangle, four-edge path, and solid image also match at
+2× device scale on Vulkan and GL, comparing the entire 320 × 320
+native capture with the pinned Flutter masks. To regenerate the 2×
+fixture, set `INCULAR_IMAGE_QUAD_CROP_DIR` when running
+`rotated_image_vs_quad_coverage_test.dart`. Extract columns and rows
+[96, 224) from each 320 × 320 alpha mask and concatenate in order:
+`diagonal-2x.alpha8`, `shifted-2x.alpha8`, `sheared-2x.alpha8`.

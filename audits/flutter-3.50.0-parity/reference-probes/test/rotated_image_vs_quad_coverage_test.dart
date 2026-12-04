@@ -25,12 +25,13 @@ void main() {
         bool asImage, {
         required bool antialias,
         bool asPath = false,
+        double scale = 1,
         double shiftX = 0,
         double shiftY = 0,
         double shear = 0,
       }) async {
         final recording = ui.PictureRecorder();
-        final canvas = ui.Canvas(recording);
+        final canvas = ui.Canvas(recording)..scale(scale);
         final rect = ui.Rect.fromCenter(
           center: ui.Offset.zero,
           width: side,
@@ -63,12 +64,13 @@ void main() {
           canvas.drawRect(rect, paint);
         }
         final picture = recording.endRecording();
-        final raster = await picture.toImage(160, 160);
+        final physical = (160 * scale).round();
+        final raster = await picture.toImage(physical, physical);
         try {
           final raw = (await raster.toByteData(
             format: ui.ImageByteFormat.rawStraightRgba,
           ))!;
-          final alpha = Uint8List(160 * 160);
+          final alpha = Uint8List(physical * physical);
           for (var i = 0; i < alpha.length; i++) {
             final rgba = raw.getUint32(i * 4);
             alpha[i] = rgba & 0xff;
@@ -90,12 +92,17 @@ void main() {
           ('shifted', 42.0, 17.0, 0.25, 0.375, 0.0),
           ('sheared', 28.0, 0.0, 0.125, 0.625, -0.375),
         ]) {
-          for (final aa in [true, false]) {
+          for (final (aa, scale) in [
+            (true, 1.0),
+            (false, 1.0),
+            if (side < 100) (true, 2.0),
+          ]) {
             final image = await capture(
               side,
               angle,
               true,
               antialias: aa,
+              scale: scale,
               shiftX: x,
               shiftY: y,
               shear: shear,
@@ -105,6 +112,7 @@ void main() {
               angle,
               false,
               antialias: aa,
+              scale: scale,
               shiftX: x,
               shiftY: y,
               shear: shear,
@@ -114,12 +122,13 @@ void main() {
               angle,
               false,
               antialias: aa,
+              scale: scale,
               asPath: true,
               shiftX: x,
               shiftY: y,
               shear: shear,
             );
-            final key = aa ? label : '$label-hard';
+            final key = scale == 2 ? '$label-2x' : (aa ? label : '$label-hard');
             if (dir != null) {
               File('$dir/$key.alpha8').writeAsBytesSync(image);
             }

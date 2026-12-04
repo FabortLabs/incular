@@ -40,14 +40,29 @@ fn rotated_widget(image: impl Into<Widget>) -> Widget {
 }
 
 fn capture(renderer: &mut WgpuRenderer, tree: &mut WidgetTree, boundary: ElementId) -> Vec<u8> {
-    tree.layout(Constraints::tight(Size::new(800., 600.)))
-        .unwrap();
+    capture_at_scale(renderer, tree, boundary, Size::new(800., 600.), 1.)
+}
+
+fn capture_at_scale(
+    renderer: &mut WgpuRenderer,
+    tree: &mut WidgetTree,
+    boundary: ElementId,
+    logical: Size,
+    scale: f32,
+) -> Vec<u8> {
+    tree.layout(Constraints::tight(logical)).unwrap();
     let _ = tree.paint();
     let record = tree
-        .record_repaint_boundary_for_image(boundary, 1.)
+        .record_repaint_boundary_for_image(boundary, f64::from(scale))
         .unwrap();
     let image = renderer.capture_layer_image(&record).unwrap();
-    assert_eq!((image.width, image.height), (800, 600));
+    assert_eq!(
+        (image.width, image.height),
+        (
+            (logical.width * scale) as u32,
+            (logical.height * scale) as u32
+        )
+    );
     image.rgba8
 }
 
@@ -880,18 +895,38 @@ fn rotated_image_selects_the_lower_source_texel_at_an_exact_midpoint() {
 
 #[test]
 fn canvas_rect_matches_the_same_pinned_affine_coverage_as_a_solid_image() {
-    use incular_core::{Color, Offset, Rect, Transform as Affine};
-    use incular_rendering::{Canvas, FillRule, Paint, Path};
-    use incular_widgets::CustomPaint;
-    use std::sync::Arc;
-
     const CROPS: &[u8; 6 * 64 * 64] = include_bytes!(
         "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_affine_image_quads_64x64.alpha8"
     );
+    check_canvas_quads(Size::new(800., 600.), 1., 64, CROPS);
+}
+
+#[test]
+fn canvas_rect_paths_and_images_share_the_2x_device_scan() {
+    const CROPS: &[u8; 3 * 128 * 128] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_affine_canvas_quads_2x_128x128.alpha8"
+    );
+    check_canvas_quads(Size::new(160., 160.), 2., 128, CROPS);
+}
+
+fn check_canvas_quads(logical: Size, scale: f32, crop_width: usize, crops: &[u8]) {
+    use incular_core::{Color, Offset, Rect, Transform as Affine};
+    use incular_image::ImageHandle;
+    use incular_rendering::{Canvas, CanvasImagePaint, FillRule, Paint, Path};
+    use incular_widgets::CustomPaint;
+    use std::sync::Arc;
+
     let Some(mut renderer) = renderer() else {
         return;
     };
     let paint = Paint::new().color(Color::rgba(0, 0, 255, 255));
+    let blue = ImageHandle::from_rgba8(100, 100, [0, 0, 255, 255].repeat(10_000)).unwrap();
+    let src = Rect::from_origin_size(Offset::ZERO, Size::new(100., 100.));
+    let w = (logical.width * scale) as usize;
+    let h = (logical.height * scale) as usize;
+    let x0 = (w - crop_width) / 2;
+    let y0 = (h - crop_width) / 2;
+    let case_size = crop_width * crop_width;
     let mut differences = Vec::new();
     for (index, (side, degrees, shift, skew)) in [
         (19., 45_f32, Offset::ZERO, 0.),
@@ -903,13 +938,14 @@ fn canvas_rect_matches_the_same_pinned_affine_coverage_as_a_solid_image() {
     {
         let half = side / 2.;
         let rect = Rect::from_origin_size(Offset::new(-half, -half), Size::new(side, side));
-        let transform = Affine::translation(Offset::new(400., 300.) + shift)
+        let center = Offset::new(logical.width * 0.5, logical.height * 0.5);
+        let transform = Affine::translation(center + shift)
             .then(Affine::rotation(degrees.to_radians()))
             .then(Affine::from_coefficients([1., 0., skew, 1., 0., 0.]));
-        for path_shape in [false, true] {
+        for kind in ["rect", "path", "image"] {
             let mut canvas = Canvas::default();
             canvas.save_transform(transform);
-            if path_shape {
+            if kind == "path" {
                 let mut path = Path::builder();
                 path.move_to(rect.origin)
                     .line_to(Offset::new(half, -half))
@@ -917,27 +953,29 @@ fn canvas_rect_matches_the_same_pinned_affine_coverage_as_a_solid_image() {
                     .line_to(Offset::new(-half, half))
                     .close();
                 canvas.draw_path(Arc::new(path.build()), &paint, FillRule::NonZero);
-            } else {
+            } else if kind == "rect" {
                 canvas.draw_rect(rect, &paint);
+            } else {
+                canvas.draw_image_rect(blue.clone(), src, rect, CanvasImagePaint::default());
             }
             canvas.restore();
-            let scene =
-                RepaintBoundary::new(CustomPaint::new(Size::new(800., 600.), canvas.finish()));
+            let scene = RepaintBoundary::new(CustomPaint::new(logical, canvas.finish()));
             let mut tree = WidgetTree::new();
             let boundary = tree.mount(scene.into()).unwrap();
-            let image = capture(&mut renderer, &mut tree, boundary);
+            let image = capture_at_scale(&mut renderer, &mut tree, boundary, logical, scale);
             for (i, pixel) in image.chunks_exact(4).enumerate() {
-                let (x, y) = (i % 800, i / 800);
-                let alpha = if (368..432).contains(&x) && (268..332).contains(&y) {
-                    CROPS[index * 4096 + (y - 268) * 64 + (x - 368)]
-                } else {
-                    0
-                };
+                let (x, y) = (i % w, i / w);
+                let alpha =
+                    if (x0..x0 + crop_width).contains(&x) && (y0..y0 + crop_width).contains(&y) {
+                        crops[index * case_size + (y - y0) * crop_width + (x - x0)]
+                    } else {
+                        0
+                    };
                 let expected = [0, 0, if alpha == 0 { 0 } else { 255 }, alpha];
                 if pixel != expected {
                     differences.push((
                         index,
-                        path_shape,
+                        kind,
                         x,
                         y,
                         <[u8; 4]>::try_from(pixel).unwrap(),
