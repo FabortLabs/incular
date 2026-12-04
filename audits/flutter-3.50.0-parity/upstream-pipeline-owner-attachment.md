@@ -7,7 +7,7 @@ compile-fail doctest passed.
 | Original line | Native result |
 | --- | --- |
 | 97, 183 | Compared. Flutter rejects direct upstream render invalidation during a child owner phase. Native callbacks cannot mutate another owner, but may queue a typed application-state change for another view. The [two-view focused test](upstream-pipeline-owner-phase-order.md#verified-work-guard-and-owner-model-differences) confirms the second view does not synchronously rebuild the first. |
-| 257 | Reference only. Incular has no analogous imperative configuration callback that can dirty a parent owner during the child owner's semantics flush. |
+| 257 | Compared guard difference. Both reject a direct write from a child callback when the owning phase is guarded. Incular materializes custom-painter semantic regions before paint, and exposes no mutable rendering-owner hierarchy. |
 | 556, 590, 597 | Partial. Native adoption consumes the actual Runtime by value; the compile-fail case proves the same value cannot be attached to a second Application. Extraction permits a later intentional transfer, with the same mounted root. Flutter keeps explicit parent relationships and throws runtime assertions. |
 | 573 | Paired. A fully laid out native Runtime with no work and the same host metrics can be adopted without requesting a frame. Driving an idle tick and extracting the Runtime preserves root and render IDs, with no mounting or unmounting. |
 | 584, 635, 641 | Partial mismatch. Closing an unknown or retired local window ID returns false rather than asserting. The native controls prove that a retired generation cannot close a new live window occupying its slot and that an ID from an independent application cannot resize or close a window. There is no Dart-style nested-owner drop API. |
@@ -124,3 +124,25 @@ cargo test --locked --offline -j1 -p incular-runtime \
 cargo test --locked --offline -j1 -p incular-widgets \
   --test global_keys --test flutter350_render_pipeline_order -- --test-threads=1
 ```
+
+## Cross-owner semantics writes
+
+The unchanged :257 original passed. Its assertion is that the child
+description callback ran; the original can run that callback as part
+of marking semantics dirty, before publication. An
+[authored pinned control](reference-probes/test/child_semantics_owner_reference_test.dart)
+instead attempts the write inside the child's actual semantics
+publication callback. Flutter asserts before changing the parent;
+an ordinary update after the flush still reaches the parent.
+
+On Incular, two mounted windows use separate retained semantic graphs
+and mobile accessibility projections. The second window's real
+custom-painter region builder attempts to change the first window's
+label. The pure callback rejects the write before mutating the signal
+or waking the first window, while the child still publishes its own
+region. The normal between-frame write then updates the first
+window's existing native-facing node ID once, with no new child
+publication. The native callback runs before paint as a layout
+builder, not during a nested rendering-owner flush. This is a paired
+phase/interface difference, not a claim that both implement the same
+owner API. Both Flutter cases and 15 focused native checks passed.

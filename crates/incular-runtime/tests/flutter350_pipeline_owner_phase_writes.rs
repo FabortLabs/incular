@@ -175,3 +175,160 @@ fn a_layout_state_write_wakes_the_other_view_without_reentrant_layout() {
 fn a_paint_state_write_wakes_the_other_view_without_reentrant_paint() {
     observe(Phase::Paint);
 }
+
+#[test]
+fn a_semantics_builder_cannot_dirty_another_views_label_during_collection() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use incular_accessibility::MobileAccessibilityProjection;
+    use incular_widgets::{CustomPainterSemantics, Semantics, SemanticsBuilder};
+
+    struct PublishChild {
+        parent_label: Signal<&'static str>,
+        calls: Rc<Cell<usize>>,
+        rejected: Rc<Cell<bool>>,
+        painted: Rc<Cell<bool>>,
+    }
+
+    impl CustomPainter for PublishChild {
+        fn paint(&self, _: Size) -> DisplayList {
+            self.painted.set(true);
+            DisplayList::new()
+        }
+
+        fn should_repaint(&self, _: &Self) -> bool {
+            false
+        }
+
+        fn semantics_builder(&self) -> Option<SemanticsBuilder> {
+            let parent_label = self.parent_label.clone();
+            let calls = self.calls.clone();
+            let rejected = self.rejected.clone();
+            let painted = self.painted.clone();
+            Some(Rc::new(move |size| {
+                calls.set(calls.get() + 1);
+                // Incular materializes painter semantic regions in layout,
+                // before paint, rather than permitting a render mutation
+                // from a native semantics publication callback.
+                assert!(!painted.get());
+                let error = catch_unwind(AssertUnwindSafe(|| parent_label.set("parent after")))
+                    .expect_err("a signal write must be rejected before mutation");
+                let reason = error
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| error.downcast_ref::<&str>().copied());
+                assert_eq!(
+                    reason,
+                    Some("reactive mutation during a pure build or memo evaluation")
+                );
+                rejected.set(true);
+                vec![
+                    CustomPainterSemantics::new(
+                        Rect::from_origin_size(Offset::ZERO, size),
+                        Semantics::builder().label("child only").build(),
+                    )
+                    .key(1_u64),
+                ]
+            }))
+        }
+    }
+
+    let parent_label = Signal::new("parent before");
+    let builds = Rc::new(Cell::new(0));
+    let mut app = Application::new({
+        let parent_label = parent_label.clone();
+        let builds = builds.clone();
+        move |_| {
+            builds.set(builds.get() + 1);
+            Semantics::new(Widget::box_(Size::new(42., 26.), BEFORE))
+                .label(parent_label.get())
+                .container(true)
+                .into()
+        }
+    })
+    .unwrap();
+    let main = app.primary_window();
+    let bounds = Constraints::tight(Size::new(42., 26.));
+    let stamp = Instant::now();
+    let mut parent_projection = MobileAccessibilityProjection::new();
+    app.set_semantics_enabled(main, true);
+    app.run_window_frame_at(main, bounds, stamp).unwrap();
+    let published = app
+        .sync_semantics_projection(main, &mut parent_projection)
+        .unwrap();
+    let parent_id = published
+        .nodes
+        .iter()
+        .find(|node| node.semantic.label.as_deref() == Some("parent before"))
+        .expect("main view initial label")
+        .native_id;
+    assert_eq!(builds.get(), 1);
+
+    let calls = Rc::new(Cell::new(0));
+    let rejected = Rc::new(Cell::new(false));
+    let painted = Rc::new(Cell::new(false));
+    let child = app
+        .open_window(
+            WindowOptions::default(),
+            CustomPaint::from_painter(
+                Size::new(42., 26.),
+                PublishChild {
+                    parent_label: parent_label.clone(),
+                    calls: calls.clone(),
+                    rejected: rejected.clone(),
+                    painted: painted.clone(),
+                },
+            )
+            .into(),
+        )
+        .unwrap()
+        .id();
+    app.set_semantics_enabled(child, true);
+    let mut child_projection = MobileAccessibilityProjection::new();
+    assert_eq!(calls.get(), 0);
+    app.run_window_frame_at(child, bounds, stamp).unwrap();
+    assert_eq!(calls.get(), 1);
+    assert!(rejected.get());
+    assert!(painted.get());
+    assert_eq!(parent_label.get(), "parent before");
+    assert_eq!(builds.get(), 1);
+    let child_update = app
+        .sync_semantics_projection(child, &mut child_projection)
+        .unwrap();
+    assert!(
+        child_update
+            .nodes
+            .iter()
+            .any(|node| node.semantic.label.as_deref() == Some("child only"))
+    );
+    assert!(
+        child_update
+            .nodes
+            .iter()
+            .all(|node| node.semantic.label.as_deref() != Some("parent after"))
+    );
+    assert!(
+        app.sync_semantics_projection(main, &mut parent_projection)
+            .is_none()
+    );
+    assert!(!app.frame_requested(main));
+
+    assert!(parent_label.set("parent after"));
+    assert!(app.frame_requested(main));
+    app.run_window_frame_at(main, bounds, stamp).unwrap();
+    assert_eq!(builds.get(), 2);
+    assert_eq!(calls.get(), 1);
+    let update = app
+        .sync_semantics_projection(main, &mut parent_projection)
+        .unwrap();
+    assert_eq!(update.nodes.len(), 1);
+    assert_eq!(update.nodes[0].native_id, parent_id);
+    assert_eq!(
+        update.nodes[0].semantic.label.as_deref(),
+        Some("parent after")
+    );
+    assert!(
+        app.sync_semantics_projection(child, &mut child_projection)
+            .is_none()
+    );
+}

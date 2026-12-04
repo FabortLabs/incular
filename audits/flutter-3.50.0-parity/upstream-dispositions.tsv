@@ -6779,7 +6779,7 @@ packages/flutter/test/rendering/pipeline_owner_tree_test.dart	146	parent's rende
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	215	parent's render objects do semantics before child's render objects	paired-mismatch	upstream-pipeline-owner-attachment.md#mounted-layout-visits-and-diagnostic-output
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	97	child cannot dirty parent's render object during flushLayout	paired-mismatch	upstream-pipeline-owner-phase-order.md#verified-work-guard-and-owner-model-differences
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	183	child paint cannot dirty parent's render object	paired-mismatch	upstream-pipeline-owner-phase-order.md#verified-work-guard-and-owner-model-differences
-packages/flutter/test/rendering/pipeline_owner_tree_test.dart	257	child cannot mark parent's render object dirty during flushSemantics	reference-ran-incular-open	upstream-pipeline-owner-attachment.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	257	child cannot mark parent's render object dirty during flushSemantics	paired-mismatch	upstream-pipeline-owner-attachment.md#cross-owner-semantics-writes
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	556	cannot attach when already attached	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	573	attach does not request visual update if nothing is dirty	paired-match	upstream-pipeline-owner-attachment.md
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	584	cannot detach when not attached	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
