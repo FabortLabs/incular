@@ -6,9 +6,91 @@ struct Out {
     @location(3) @interpolate(flat) options: u32,
     @location(4) @interpolate(flat) sampling: vec2<f32>,
     @location(5) destination_uv: vec2<f32>,
-    // Affine inverse rows, or device bounds for axis-aligned AA.
+    // Affine inverse rows, axis-aligned bounds, or the first two scan vertices.
     @location(6) @interpolate(flat) coverage_geometry: vec4<f32>,
+    @location(7) @interpolate(flat) scan_tail: vec4<f32>,
+    @location(8) @interpolate(flat) scan_slopes: vec4<f32>,
+    @location(9) @interpolate(flat) scan_margin: f32,
 };
+struct ImageScan {
+    first: vec4<f32>,
+    last: vec4<f32>,
+    slopes: vec4<f32>,
+    shape: u32,
+    margin: f32,
+};
+
+// The same 16.16 slope ratios used by the CPU's prepared convex quads.
+// Break up the short-edge product before shifting to stay in WGSL i32.
+fn image_scan_ratio(n: i32, d: i32) -> i32 {
+    if d >= 8 && d < 1024 {
+        let reciprocal = (1 << 22) / d;
+        return n * (reciprocal >> 6) + ((n * (reciprocal & 63)) >> 6);
+    }
+    return (n * 65536) / d;
+}
+
+fn image_device_point(local: vec2<f32>, affine: vec4<f32>, translation: vec2<f32>) -> vec2<f32> {
+    return local.x * affine.xy + local.y * affine.zw + translation;
+}
+
+fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>) -> ImageScan {
+    var result: ImageScan;
+    let diagonal = rect.xy + rect.zw;
+    var corners = array<vec2<f32>, 4>(
+        image_device_point(rect.xy, affine, translation),
+        image_device_point(vec2(diagonal.x, rect.y), affine, translation),
+        image_device_point(diagonal, affine, translation),
+        image_device_point(vec2(rect.x, diagonal.y), affine, translation),
+    );
+    var lo = corners[0];
+    var hi = corners[0];
+    for (var i = 0u; i < 4u; i += 1u) {
+        let point = corners[i];
+        // Keep all fixed slope intermediates in range. The analytic
+        // polygon fallback still supports larger affine rectangles.
+        if any(abs(point) > vec2(16384.)) { return result; }
+        lo = min(lo, point);
+        hi = max(hi, point);
+        corners[i] = vec2(floor(point.x * 256.) / 256., floor(point.y * 4. + 0.5) * 0.25);
+    }
+    let size = ceil(hi) - floor(lo);
+    if any(size > vec2(480.)) { return result; }
+    let winding = cross2(corners[1] - corners[0], corners[2] - corners[1]);
+    if abs(winding) < 1. { return result; }
+    if winding < 0. {
+        corners = array<vec2<f32>, 4>(corners[3], corners[2], corners[1], corners[0]);
+    }
+    var has_diagonal = false;
+    let mask_stride = (u32(size.x) + 3u) & ~3u;
+    var shape = 4u | select(0u, 8u, size.x > 32. || mask_stride * u32(size.y) > 1024u);
+    var drift = 0.;
+    var slopes = vec4<f32>(0.);
+    for (var i = 0u; i < 4u; i += 1u) {
+        let edge = corners[(i + 1u) % 4u] - corners[i];
+        let next = corners[(i + 2u) % 4u] - corners[(i + 1u) % 4u];
+        if cross2(edge, next) < 1. { return result; }
+        has_diagonal = has_diagonal || all(abs(edge) >= vec2(0.25));
+        let delta = select(-edge, edge, edge.y > 0.);
+        let dy = i32(delta.y * 64.);
+        if dy == 0 { continue; }
+        let dx = i32(floor(delta.x * 64.));
+        let slope = f32(image_scan_ratio(dx, dy)) / 65536.;
+        slopes[i] = slope;
+        if abs(slope) >= 1. / 16. {
+            let expected = image_scan_ratio(dy, abs(dx)) >> 11;
+            let guessed = i32(floor(32. / abs(slope)));
+            let correction = expected - guessed;
+            if abs(correction) > 1 { return result; }
+            let code = select(0u, select(1u, 2u, correction > 0), correction != 0);
+            shape |= code << (4u + i * 2u);
+        }
+        drift = max(drift, abs(delta.x - slope * delta.y));
+    }
+    if !has_diagonal || drift > 1. / 16. { return result; }
+    return ImageScan(vec4(corners[0], corners[1]), vec4(corners[2], corners[3]),
+        slopes, shape, drift + 1. / 32.);
+}
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var image_sampler: sampler;
 @vertex fn vs_main(
@@ -23,15 +105,20 @@ struct Out {
     var options = u32(surface.w);
     var destination_uv = quad;
     var inverse = vec4<f32>(0.);
+    var scan: ImageScan;
     if (options & 2u) != 0u {
         let determinant = affine.x * affine.w - affine.y * affine.z;
         inverse = vec4<f32>(
             vec2<f32>(affine.w, -affine.z) / (determinant * rect.z),
             vec2<f32>(-affine.y, affine.x) / (determinant * rect.w),
         );
-        // Rasterize every center whose device pixel could touch the
-        // original rectangle. The fragment clips that pixel exactly.
-        let pad = 0.5 * vec2<f32>(
+        if affine.y != 0. || affine.z != 0. {
+            scan = prepare_image_scan(rect, affine, translation.xy);
+        }
+        // Include every pixel touched by the image, allowing subpixel
+        // vertex and crossing quantization on the fixed-edge path.
+        let cover = select(0.5, 0.75, scan.shape != 0u);
+        let pad = cover * vec2<f32>(
             abs(inverse.x) + abs(inverse.y),
             abs(inverse.z) + abs(inverse.w),
         );
@@ -67,10 +154,13 @@ struct Out {
     out.uv = uv.xy + sample_quad * (uv.zw - uv.xy);
     out.opacity = 1. - surface.z;
     out.source_uv = uv;
-    out.options = options;
+    out.options = options | (scan.shape << 4u);
     out.sampling = translation.zw;
     out.destination_uv = destination_uv;
-    out.coverage_geometry = coverage_geometry;
+    out.coverage_geometry = select(coverage_geometry, scan.first, scan.shape != 0u);
+    out.scan_tail = scan.last;
+    out.scan_slopes = scan.slopes;
+    out.scan_margin = scan.margin;
     return out;
 }
 
@@ -212,6 +302,15 @@ fn draw_color(input: Out) -> vec4<f32> {
             let extent = max(vec2<f32>(0.), min(origin + 1., bound.zw) - max(origin, bound.xy));
             let axis = floor(extent * 256. + 0.5);
             coverage = min(floor(axis.x * axis.y / 256.), 255.) / 255.;
+        } else if (input.options >> 4u) != 0u {
+            let head = input.coverage_geometry;
+            let tail = input.scan_tail;
+            let s = input.scan_slopes;
+            let corners = ConvexScanVertices(head.xy, head.zw, tail.xy, tail.zw,
+                vec2(0.), vec2(0.), vec2(0.), vec2(0.));
+            let slopes = ConvexScanSlopes(s.x, s.y, s.z, s.w, 0., 0., 0., 0.);
+            coverage = convex_pixel_coverage(input.position.xy, corners, input.options >> 4u,
+                slopes, input.scan_margin);
         } else {
             coverage = image_edge_coverage(input.destination_uv, input.coverage_geometry);
         }

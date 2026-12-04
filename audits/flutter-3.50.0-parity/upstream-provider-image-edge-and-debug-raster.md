@@ -235,3 +235,32 @@ not the rest of its 40×20 box or the surrounding red pixels. Pinned
 Flutter and Vulkan/wgpu match this footprint in both normal and
 mirrored directions. The comparison checks every pixel of each frame;
 it does not add an upstream registration.
+
+## Fixed-edge coverage for affine image antialiasing
+
+The pinned Canvas reference draws the same destination as a solid
+rectangular paint and as a solid image. All five reference masks
+agree, including opposite one-degree rotations, a 45° square,
+subpixel-translated rotation, and a shear. This confirms the image
+uses the same geometric coverage as the pinned convex scan, but
+does not imply equivalent texture sampling.
+
+For bounded affine images with antialiasing enabled, wgpu now
+prepares fixed edges in the vertex stage and uses the existing
+convex scan coverage in the fragment stage. It does not change
+instance size, source coordinates, filters, or axis-aligned
+coverage. Unsafe or poorly conditioned geometry retains the
+existing polygon-area path. The original provider-image crop now
+matches all 14,400 alpha values, where the previous coverage
+differed at 390. All visible pixels are straight blue. Three
+additional pinned crops (45°, fractional translation, and shear)
+match across the whole native frame with nearest and linear sampling.
+The 64 × 64 crops are centered extracts of the 160 × 160 images
+from `rotated_image_vs_quad_coverage_test.dart`, in that order.
+
+The original registration is not reclassified based on antialiasing
+alone. The original also has a hard-edge golden. The exact
+hard-edge control still found five covered-pixel differences at
+the boundary before changing its separate sampling rule.
+
+Thirteen focused native cases passed on each of Vulkan and GL.

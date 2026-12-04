@@ -103,56 +103,18 @@ fn opting_in_covers_only_pixels_touching_the_rotated_edge() {
     let hard_again = capture(&mut renderer, &mut tree, boundary);
     assert_eq!(default, hard_again);
     assert_ne!(default, image);
-    let (sin, cos) = f64::from(std::f32::consts::PI / 180.).sin_cos();
-    let radius = (sin + cos) * 0.5;
-    let mut partial = 0;
-    let mut opaque = 0;
-    let mut alpha_sum = 0;
-    for y in 0..600 {
-        for x in 0..800 {
-            let at = ((800 * y + x) * 4) as usize;
-            let got: [u8; 4] = image[at..at + 4].try_into().unwrap();
-            if got[3] != 0 {
-                assert_eq!(got[..3], [0, 0, 255], "straight color at ({x},{y})");
-            } else {
-                assert_eq!(got, [0, 0, 0, 0]);
-            }
-            alpha_sum += u64::from(got[3]);
-            partial += usize::from(got[3] != 0 && got[3] != 255);
-            opaque += usize::from(got[3] == 255);
-            let (x0, y0) = (f64::from(x) + 0.5 - 400., f64::from(y) + 0.5 - 300.);
-            let edge = (x0 * cos + y0 * sin).abs().max((y0 * cos - x0 * sin).abs());
-            if edge < 50. - radius - 0.001 {
-                assert_eq!(got[3], 255, "inside rotated footprint ({x},{y})");
-            } else if edge > 50. + radius + 0.001 {
-                assert_eq!(got[3], 0, "outside rotated footprint ({x},{y})");
-            }
-        }
-    }
-    // The rotated square still covers 10,000 square device pixels. These
-    // bounds allow quantization of the fringe, not a new shaded border.
-    assert!((alpha_sum as f64 / 255. - 10_000.).abs() < 1.0);
-    assert_eq!((opaque, partial), (9800, 400));
-    let mut differing = 0usize;
-    let mut max_error = 0u8;
-    let mut total_error = 0u32;
     for (index, &reference) in FLUTTER_AA.iter().enumerate() {
         let x = index % 120 + 340;
         let y = index / 120 + 240;
-        let alpha = image[(y * 800 + x) * 4 + 3];
-        let error = reference.abs_diff(alpha);
-        if error > 0 {
-            differing += 1;
-            assert!(
-                reference != 0 && reference != 255 || alpha != 0 && alpha != 255,
-                "fully covered and clear pixels must not flip at ({x},{y})",
-            );
-        }
-        max_error = max_error.max(error);
-        total_error += u32::from(error);
+        let at = (y * 800 + x) * 4;
+        let expected = [0, 0, if reference == 0 { 0 } else { 255 }, reference];
+        assert_eq!(&image[at..at + 4], &expected, "pixel ({x},{y})");
     }
-    eprintln!("Flutter vs WGPU fringe: different={differing}, max={max_error}, sum={total_error}");
-    assert!(differing <= 400 && max_error <= 36 && total_error <= 6_600);
+    assert!(image.chunks_exact(4).enumerate().all(|(i, px)| {
+        (340..460).contains(&(i % 800))
+            && (240..360).contains(&(i / 800))
+            || px == [0, 0, 0, 0]
+    }));
 }
 
 #[test]
@@ -797,6 +759,65 @@ fn zero_opacity_child_does_not_block_snapshot_or_lose_its_reveal_paint() {
                 );
             }
             previous_tint = tint;
+        }
+    }
+}
+
+#[test]
+fn affine_image_coverage_matches_pinned_diagonal_translated_and_sheared_rects() {
+    use incular_core::{Offset, Rect, Transform as Affine};
+    use incular_image::ImageHandle;
+    use incular_rendering::{Canvas, CanvasImagePaint, ImageSampling};
+    use incular_widgets::CustomPaint;
+
+    // Centered 64 × 64 crops of the three affine reference image draws.
+    const CROPS: &[u8; 3 * 64 * 64] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_affine_image_quads_64x64.alpha8"
+    );
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let blue = ImageHandle::from_rgba8(100, 100, [0, 0, 255, 255].repeat(10_000)).unwrap();
+    let source = Rect::from_origin_size(Offset::ZERO, Size::new(100., 100.));
+    for (index, (side, degrees, shift, skew)) in [
+        (19., 45_f32, Offset::ZERO, 0.),
+        (42., 17., Offset::new(0.25, 0.375), 0.),
+        (28., 0., Offset::new(0.125, 0.625), -0.375),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let half = side / 2.;
+        let rect = Rect::from_origin_size(Offset::new(-half, -half), Size::new(side, side));
+        let transform = Affine::translation(Offset::new(400., 300.) + shift)
+            .then(Affine::rotation(degrees.to_radians()))
+            .then(Affine::from_coefficients([1., 0., skew, 1., 0., 0.]));
+        for sampling in [ImageSampling::Nearest, ImageSampling::Linear] {
+            let mut canvas = Canvas::default();
+            canvas.save_transform(transform);
+            canvas.draw_image_rect(
+                blue.clone(), source, rect,
+                CanvasImagePaint { sampling, ..CanvasImagePaint::default() },
+            );
+            canvas.restore();
+            let scene =
+                RepaintBoundary::new(CustomPaint::new(Size::new(800., 600.), canvas.finish()));
+            let mut tree = WidgetTree::new();
+            let boundary = tree.mount(scene.into()).unwrap();
+            let image = capture(&mut renderer, &mut tree, boundary);
+            for (i, pixel) in image.chunks_exact(4).enumerate() {
+                let (x, y) = (i % 800, i / 800);
+                let a = if (368..432).contains(&x) && (268..332).contains(&y) {
+                    CROPS[index * 4096 + (y - 268) * 64 + (x - 368)]
+                } else {
+                    0
+                };
+                let expected = [0, 0, if a == 0 { 0 } else { 255 }, a];
+                assert_eq!(
+                    pixel, expected,
+                    "case {index}, {sampling:?}, pixel ({x},{y})"
+                );
+            }
         }
     }
 }

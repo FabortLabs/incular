@@ -66,18 +66,20 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
         }
         "image_shader" => {
             return format!(
-                "{base}\n{}\n{}",
+                "const CONVEX_SCAN_POINTS = 8u;\n{base}\n{}\n{}\n{}",
                 include_str!("src/image_sampling.wgsl"),
-                include_str!("src/image_mitchell.wgsl")
+                include_str!("src/image_mitchell.wgsl"),
+                include_str!("src/convex_scan_coverage.wgsl")
             );
         }
         "filtered_image_shader" => {
             return format!(
-                "{base}\n{}\n{}\n{}\n{}",
+                "const CONVEX_SCAN_POINTS = 8u;\n{base}\n{}\n{}\n{}\n{}\n{}",
                 include_str!("src/image_sampling.wgsl"),
                 include_str!("src/image_mitchell.wgsl"),
                 include_str!("src/artistic_blend.wgsl"),
                 include_str!("src/color_filter_math.wgsl"),
+                include_str!("src/convex_scan_coverage.wgsl"),
             );
         }
         _ => return base,
@@ -106,7 +108,7 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
         return base;
     }
 
-    let base = if name == "convex_path_shader" {
+    let base = if matches!(name, "convex_path_shader" | "image_shader" | "filtered_image_shader") {
         base
     } else {
         format!(
