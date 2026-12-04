@@ -50,6 +50,14 @@ pub struct LayerDebugCreator {
 }
 
 impl LayerId {
+    /// Backend-only scratch identity for isolated, submission-local Canvas
+    /// groups; never resolves to a retained LayerTree entry.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn canvas_group(index: u32) -> Self {
+        Self(ArenaId::from_parts(index, u32::MAX))
+    }
+
     /// Stable numeric form (`generation << 32 | index`) for diagnostics that
     /// must name a layer without exposing the arena type.
     #[must_use]
@@ -1661,6 +1669,7 @@ impl LayerTree {
                 "Layer",
             ),
         }));
+        assert_ne!(id.0.generation(), u32::MAX, "retained layer generation exhausted");
         self.diagnostics.layers += 1;
         id
     }

@@ -184,3 +184,26 @@ fn difference_clip_validates_balance_without_discarding_a_valid_painter() {
         "balanced hole, paint, and restore must survive mounted CustomPaint"
     );
 }
+
+#[test]
+fn a_balanced_opacity_layer_survives_mounted_custom_paint() {
+    let mut canvas = Canvas::default();
+    canvas.save_opacity_layer(None, 0.5);
+    canvas.rect(Rect::from_origin_size(Offset::ZERO, VIEW), RECOVERED_COLOR);
+    canvas.restore();
+    assert_eq!(canvas.save_depth(), 0);
+    let painter = CustomPaint::new(VIEW, canvas.finish()).child(Widget::box_(VIEW, CHILD_COLOR));
+    let mut tree = WidgetTree::new();
+    tree.mount(painter.into()).unwrap();
+    tree.layout(Constraints::tight(VIEW)).unwrap();
+    let frame = tree.paint();
+    assert!(has_color(&frame, CHILD_COLOR));
+    assert!(frame.commands().windows(3).any(|commands| matches!(
+        commands,
+        [
+            PaintCommand::PushCanvasLayer { bounds: None, opacity },
+            PaintCommand::Rect { color, .. },
+            PaintCommand::PopEffect,
+        ] if *opacity == 128. / 255. && *color == RECOVERED_COLOR
+    )));
+}

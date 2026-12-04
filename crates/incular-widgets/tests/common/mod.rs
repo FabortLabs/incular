@@ -103,6 +103,7 @@ pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::PushColorFilter { .. }
             | PaintCommand::PushImageColorFilter { .. }
             | PaintCommand::PushImageOpacity { .. }
+            | PaintCommand::PushCanvasLayer { .. }
             | PaintCommand::PushBlend { .. }
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }
@@ -154,6 +155,7 @@ pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::PushColorFilter { .. }
             | PaintCommand::PushImageColorFilter { .. }
             | PaintCommand::PushImageOpacity { .. }
+            | PaintCommand::PushCanvasLayer { .. }
             | PaintCommand::PushBlend { .. }
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }

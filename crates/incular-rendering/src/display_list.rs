@@ -252,6 +252,9 @@ pub enum PaintCommand {
         transform: Transform,
     },
     PopTransform,
+    /// Begins a Canvas source-over opacity group in the current local space.
+    /// Ends at PopEffect, independently of retained layer generation.
+    PushCanvasLayer { bounds: Option<Rect>, opacity: f32 },
     /// Begins an isolated retained opacity group. The compositor renders the
     /// enclosed commands into a transparent target and applies `alpha` once
     /// when that target is composited back into its parent.
@@ -1036,6 +1039,7 @@ pub struct Canvas {
 enum SaveKind {
     Transform,
     Clip,
+    Layer,
 }
 fn decoded_image_rect(image: &ImageHandle) -> Rect {
     let decoded = image.decoded();
@@ -1902,13 +1906,26 @@ impl Canvas {
             isolation: None,
         });
     }
-    /// Number of transform or clip saves that still need a matching restore.
+    /// Saves a source-over layer and applies opacity once when restored.
+    ///
+    /// Draws inside the group see a transparent destination rather than the
+    /// outer canvas. An optional local rectangle bounds the group's pixels;
+    /// it does not clip draws after the matching restore. Opacity is clamped
+    /// and rounded to Flutter's eight-bit paint alpha.
+    pub fn save_opacity_layer(&mut self, bounds: Option<Rect>, opacity: f32) {
+        self.saves.push(SaveKind::Layer);
+        self.list.push(PaintCommand::PushCanvasLayer {
+            bounds,
+            opacity: crate::flutter_layer_opacity(opacity),
+        });
+    }
+    /// Number of saves that still need a matching restore.
     #[must_use]
     pub const fn save_depth(&self) -> usize {
         self.saves.len()
     }
 
-    /// Pops the most recent save (transform or clip).
+    /// Pops the most recent transform, clip, or opacity-layer save.
     ///
     /// # Panics
     ///
@@ -1929,6 +1946,7 @@ impl Canvas {
         match kind {
             SaveKind::Transform => self.list.push(PaintCommand::PopTransform),
             SaveKind::Clip => self.list.push(PaintCommand::PopClip),
+            SaveKind::Layer => self.list.push(PaintCommand::PopEffect),
         }
         Ok(())
     }

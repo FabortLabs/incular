@@ -93,6 +93,12 @@ intersection, or `ClipOp::Difference` to cut the rectangle out of the current
 clip while keeping the surrounding area. Pass `false` for a hard edge and
 call `restore()` once to recover the previous clip.
 
+`save_opacity_layer(Some(bounds), opacity)` draws into an isolated group,
+then applies opacity once when restored. Overlapping children do not get
+faded individually. Pass `None` to omit the local bounds. The group uses
+source-over compositing; layer color filters and destination-changing
+blend modes are not part of this method.
+
 ## DisplayList and CustomPaint
 
 `DisplayList::new()` with `push` / `extend_from` / `translated` /

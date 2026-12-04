@@ -7,6 +7,10 @@ a version and date when publishing.
 
 ### Added
 
+- Canvas source-over opacity layers isolate their children and apply
+  opacity once on restore, with optional local bounds. Exhaustive
+  `PaintCommand` matches must handle `PushCanvasLayer`.
+
 - Canvas can intersect or subtract a rectangle from the current clip,
   with explicit edge antialiasing and balanced restore. Exhaustive
   `PaintCommand` matches must handle `PushClipRectDifference`.

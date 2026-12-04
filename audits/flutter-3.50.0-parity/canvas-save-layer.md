@@ -16,9 +16,17 @@ The probe independently asserts decisive pixels before writing the fixture.
 | 6 | Two nested alpha-128 layers apply once each. Red over blue becomes RGBA (64, 0, 191, 255). |
 | 7 | A half-alpha green SourceIn color filter applies to the isolated group, not to the outer blue paint. |
 
-Native Canvas does not yet expose a corresponding save-layer command.
-Existing retained opacity, filtering, and blend groups should be reused
-without adopting the wrong bounds behavior or applying alpha per child.
+## Native source-over opacity subset
+
+`Canvas::save_opacity_layer` implements the source-over, unfiltered
+subset. Native wgpu Vulkan and GL matched complete frames 0, 1, 2, and 6.
+The same recorded list was replayed twice in one capture, once reflected,
+with separate source textures. Plain rect-only groups with no bounds
+allocate only around their painted extent; other unbounded groups use the
+prior target clip. Allocations may be recycled after submission, but
+Canvas source pixels are not reused across occurrences or frames.
+
+Frames 3–5 (Source blend) and 7 (color-filtered layer) are still open.
 
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh

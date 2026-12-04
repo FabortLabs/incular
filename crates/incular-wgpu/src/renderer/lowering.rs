@@ -1278,6 +1278,21 @@ impl WgpuRenderer {
                     batches.extend(child);
                     continue;
                 }
+                PaintCommand::PushCanvasLayer { bounds, opacity } => {
+                    let end = find_effect_end(commands, command_index)?;
+                    if let Some(batch) = self.lower_canvas_opacity(
+                        &commands[command_index + 1..end],
+                        transform,
+                        clip,
+                        scale,
+                        *bounds,
+                        *opacity,
+                    )? {
+                        batches.push(batch);
+                    }
+                    command_index = end.saturating_add(1);
+                    continue;
+                }
                 PaintCommand::PushImageOpacity { alpha } => {
                     let end = find_effect_end(commands, command_index)?;
                     let previous = self.image_paint_opacity;
@@ -2037,6 +2052,100 @@ impl WgpuRenderer {
             layer,
             instance,
         }))
+    }
+
+    fn lower_canvas_opacity(
+        &mut self,
+        commands: &[PaintCommand],
+        transform: Transform,
+        parent_clip: ClipState,
+        scale: f32,
+        bounds: Option<Rect>,
+        opacity: f32,
+    ) -> Result<Option<DrawBatch>, RendererError> {
+        if opacity <= 0. || commands.is_empty() || !transform.has_drawable_area() {
+            return Ok(None);
+        }
+        let Some(visible) =
+            clip_device_region(parent_clip, scale, self.target_width, self.target_height)
+        else {
+            return Ok(None);
+        };
+        let crop = Rect::from_origin_size(
+            Offset::new(visible.x as f32 / scale, visible.y as f32 / scale),
+            Size::new(visible.width as f32 / scale, visible.height as f32 / scale),
+        );
+        let rect = if let Some(bounds) = bounds {
+            if bounds.size.width <= 0. || bounds.size.height <= 0. {
+                return Ok(None);
+            }
+            let Some(region) = transform
+                .try_transform_rect_bbox(bounds)
+                .and_then(|rect| rect.intersection(crop))
+            else {
+                return Ok(None);
+            };
+            region
+        } else if transform.is_translation()
+            && commands.iter().all(|command| {
+                matches!(
+                    command,
+                    PaintCommand::Rect { .. }
+                        | PaintCommand::CanvasRect { .. }
+                        | PaintCommand::HardEdgeRect { .. }
+                )
+            })
+        {
+            // Plain rectangles have known paint extents: avoid allocating
+            // a window-sized texture for a tiny source-over group.
+            let Some(region) = crate::compositor::display_list_composition_bounds(commands, scale)
+                .and_then(|source| transform.try_transform_rect_bbox(source))
+                .and_then(|source| {
+                    // A fractional placement can introduce a fringe even
+                    // when the original canvas coordinates were integral.
+                    let margin = if device_pixel_aligned(
+                        Rect::from_origin_size(transform.translation_offset(), Size::ZERO),
+                        scale,
+                    ) {
+                        0.
+                    } else {
+                        1. / scale
+                    };
+                    crate::compositor::uniform_outset(source, margin).intersection(crop)
+                })
+            else {
+                return Ok(None);
+            };
+            region
+        } else {
+            crop
+        };
+        let positioned;
+        let (commands, translation) = if transform.is_translation() {
+            (commands, transform.translation_offset())
+        } else {
+            positioned = [
+                &[PaintCommand::PushTransform { transform }][..],
+                commands,
+                &[PaintCommand::PopTransform][..],
+            ]
+            .concat();
+            (positioned.as_slice(), Offset::ZERO)
+        };
+        let index = self.canvas_group_count;
+        self.canvas_group_count = index.checked_add(1).expect("Canvas group count exhausted");
+        self.lower_opacity_group(
+            LayerGroup {
+                commands,
+                scale,
+                layer: incular_painting::LayerId::canvas_group(index),
+                generation: 0,
+                bounds: Rect::from_origin_size(rect.origin + self.target_origin, rect.size),
+                parent_clip,
+                translation,
+            },
+            opacity,
+        )
     }
 
     pub(super) fn lower_opacity_group(

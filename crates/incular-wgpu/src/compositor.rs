@@ -98,6 +98,7 @@ pub(crate) fn find_effect_end(
             | PaintCommand::PushColorFilter { .. }
             | PaintCommand::PushImageColorFilter { .. }
             | PaintCommand::PushImageOpacity { .. }
+            | PaintCommand::PushCanvasLayer { .. }
             | PaintCommand::PushBlend { .. }
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }
@@ -119,6 +120,7 @@ pub(crate) fn commands_have_effects(commands: &[PaintCommand]) -> bool {
         matches!(
             command,
             PaintCommand::PushOpacity { .. }
+                | PaintCommand::PushCanvasLayer { .. }
                 | PaintCommand::PushBlur { .. }
                 | PaintCommand::PushMorphology { .. }
                 | PaintCommand::PushViewportStretch { .. }
@@ -403,6 +405,10 @@ pub(crate) fn display_list_composition_bounds(
                 };
                 add_composition_bounds(&mut bounds, candidate);
             }
+            PaintCommand::PushCanvasLayer { bounds: Some(rect), .. } => {
+                add_composition_bounds(&mut bounds, transform.transform_rect_bbox(*rect));
+            }
+            PaintCommand::PushCanvasLayer { bounds: None, .. } => {}
             PaintCommand::PushTransform { transform: local } => {
                 transforms.push(transform.then(*local));
             }

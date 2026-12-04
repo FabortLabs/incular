@@ -669,6 +669,12 @@ impl WgpuRenderer {
         // Includes source retirement for this scene in the frame's counters.
         let before = self.counters;
         self.release_opacity_sources(list.retired_opacity_sources());
+        // These entries refer only to the previously submitted display list.
+        // Reuse the allocations, never their pixels or occurrence identity.
+        let canvas_group_count = std::mem::take(&mut self.canvas_group_count);
+        for index in 0..canvas_group_count {
+            self.release_opacity_sources(&[incular_painting::LayerId::canvas_group(index)]);
+        }
         if !self.retained_layer_images.is_empty() {
             self.retained_layer_images.retain(|_, image| image.is_live());
         }

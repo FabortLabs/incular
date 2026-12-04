@@ -185,6 +185,7 @@ impl WgpuRenderer {
         // LayerTree. A snapshot can come from another tree or crop, so
         // never read from or mutate the active window's layer caches.
         let saved_sources = std::mem::take(&mut self.offscreen_cache);
+        let saved_canvas_group_count = std::mem::take(&mut self.canvas_group_count);
         let saved_effects = std::mem::take(&mut self.effect_cache);
         let saved_backdrop_captures = std::mem::take(&mut self.backdrop_captures);
         let saved_backdrop_targets = std::mem::take(&mut self.backdrop_capture_targets);
@@ -195,6 +196,7 @@ impl WgpuRenderer {
             self.counters.effect_chain_cached_bytes,
         );
         let rasterized = self.raster_layer_image(scene);
+        self.canvas_group_count = saved_canvas_group_count;
         // Submitted GPU work owns the temporary textures until it is
         // finished. Recycle allocations for later submissions, not their
         // contents, and restore the foreground caches even on failure.

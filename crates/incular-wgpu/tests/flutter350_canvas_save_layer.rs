@@ -1,0 +1,126 @@
+#![cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
+
+use incular_core::{Color, Offset, Rect, Size, Transform};
+use incular_rendering::{Canvas, DisplayList, LayerTree, Paint};
+use incular_wgpu::WgpuRenderer;
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_origin_size(Offset::new(x, y), Size::new(w, h))
+}
+
+fn capture(renderer: &mut WgpuRenderer, list: DisplayList) -> Vec<u8> {
+    let region = rect(0., 0., 16., 16.);
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let picture = tree.create_picture(list, region);
+    tree.set_children(root, vec![picture]);
+    tree.set_root(root);
+    renderer
+        .capture_layer_image(
+            &tree
+                .record_offset_layer_for_image(root, region, 1.)
+                .unwrap(),
+        )
+        .unwrap()
+        .rgba8
+}
+
+fn draw(canvas: &mut Canvas, bounds: Rect, color: Color) {
+    canvas.draw_rect(bounds, &Paint::new().color(color));
+}
+
+fn renderer() -> Option<WgpuRenderer> {
+    match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => Some(renderer),
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("Unable to create headless renderer: {error}");
+            None
+        }
+        Err(error) => panic!("Required headless renderer: {error}"),
+    }
+}
+
+#[test]
+fn source_over_opacity_layers_match_flutter_on_restore() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let pinned = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/canvas-save-layer/save-layer.rgba"
+    );
+    const STRIDE: usize = 16 * 16 * 4;
+    assert_eq!(pinned.len(), 8 * STRIDE);
+    let red = Color::rgba(255, 0, 0, 255);
+    let green = Color::rgba(0, 255, 0, 255);
+    let blue = Color::rgba(0, 0, 255, 255);
+    for case in [0, 1, 2, 6] {
+        let mut canvas = Canvas::default();
+        if case == 6 {
+            draw(&mut canvas, rect(0., 0., 16., 16.), blue);
+        }
+        let hint = matches!(case, 1 | 2).then(|| rect(6., 6., 4., 4.));
+        canvas.save_opacity_layer(hint, if case == 2 { 1. } else { 0.5 });
+        if case == 6 {
+            canvas.save_opacity_layer(None, 0.5);
+        }
+        draw(&mut canvas, rect(2., 2., 8., 8.), red);
+        if case <= 2 {
+            draw(&mut canvas, rect(6., 5., 8., 8.), green);
+        } else {
+            canvas.restore();
+        }
+        canvas.restore();
+        if case == 1 {
+            draw(&mut canvas, rect(14., 0., 2., 2.), Color::WHITE);
+        }
+        let actual = capture(&mut renderer, canvas.finish());
+        let expected = &pinned[case * STRIDE..(case + 1) * STRIDE];
+        assert_eq!(actual.len(), expected.len());
+        let difference = actual
+            .chunks_exact(4)
+            .zip(expected.chunks_exact(4))
+            .enumerate()
+            .find(|(_, (actual, expected))| actual != expected);
+        assert_eq!(difference, None, "case {case}: first mismatched pixel");
+    }
+}
+
+#[test]
+fn reused_recording_gets_independent_isolation_under_reflection() {
+    use incular_rendering::PaintCommand;
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let mut canvas = Canvas::default();
+    canvas.save_opacity_layer(Some(rect(0., 0., 6., 6.)), 0.5);
+    draw(
+        &mut canvas,
+        rect(0., 0., 2., 6.),
+        Color::rgba(255, 0, 0, 255),
+    );
+    draw(
+        &mut canvas,
+        rect(2., 0., 4., 6.),
+        Color::rgba(0, 255, 0, 255),
+    );
+    canvas.restore();
+    let layer = canvas.finish();
+    let mut scene = DisplayList::default();
+    scene.extend_from(&layer);
+    scene.push(PaintCommand::PushTransform {
+        transform: Transform::from_coefficients([-1., 0., 0., 1., 15., 0.]),
+    });
+    scene.extend_from(&layer);
+    scene.push(PaintCommand::PopTransform);
+
+    let pixels = capture(&mut renderer, scene.clone());
+    let pixel = |x: usize, y: usize| &pixels[(y * 16 + x) * 4..(y * 16 + x) * 4 + 4];
+    assert_eq!(pixel(0, 2), [255, 0, 0, 128]);
+    assert_eq!(pixel(3, 2), [0, 255, 0, 128]);
+    assert_eq!(pixel(8, 2), [0, 0, 0, 0]);
+    assert_eq!(pixel(11, 2), [0, 255, 0, 128]);
+    assert_eq!(pixel(14, 2), [255, 0, 0, 128]);
+    assert_eq!(pixel(15, 2), [0, 0, 0, 0]);
+    assert_eq!(capture(&mut renderer, scene), pixels);
+}

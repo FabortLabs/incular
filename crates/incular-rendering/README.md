@@ -51,7 +51,9 @@ Flutter-style transform, source and ARGB arrays and validates the entire
 input before recording any draw. `Canvas::save_clip_rect` can keep a
 rectangle with `ClipOp::Intersect` or cut a hole with `ClipOp::Difference`.
 The explicit antialias flag selects hard or fractional edges, and
-`restore` recovers the previous clip.
+`restore` recovers the previous clip. `Canvas::save_opacity_layer` isolates
+source-over drawing and applies the requested opacity once on restore.
+An optional local bounds rectangle crops that group, not later draws.
 
 `LayerTree` stores stable generational `Picture`, `Transform`, and
 `ClipRect` layers. Pictures retain `Arc<DisplayList>` payloads, transforms and

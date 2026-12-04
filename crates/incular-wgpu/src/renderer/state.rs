@@ -140,6 +140,7 @@ pub struct WgpuRenderer {
     /// 0 for the frame, a fresh value for each isolated group.
     pub(super) backdrop_scope: u64,
     pub(super) next_backdrop_scope: u64,
+    pub(super) canvas_group_count: u32,
     /// Backdrops captured this frame, by the stage that captured them, with
     /// the target pixels each covers.
     pub(super) backdrop_capture_targets:
@@ -482,6 +483,7 @@ impl WgpuRenderer {
             backdrop_captures: incular_painting::BackdropCaptures::new(),
             backdrop_scope: 0,
             next_backdrop_scope: 0,
+            canvas_group_count: 0,
             backdrop_capture_targets: Default::default(),
             backdrop_capture_regions: Default::default(),
             atlas_pages: RendererGlyphPages::new(),
