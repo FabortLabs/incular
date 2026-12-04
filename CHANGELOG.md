@@ -862,6 +862,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Thin diagonal edges on convex paths now match Flutter’s coverage
+  across regular scanlines in the retained wgpu fill path.
+
 - Smooth, constant-hue linear gradients on paths now preserve Flutter’s
   ordered RGB rounding without changing alpha or solid fills.
 

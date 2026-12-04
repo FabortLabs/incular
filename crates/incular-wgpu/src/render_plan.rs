@@ -968,9 +968,10 @@ pub(crate) fn convex_path_instance(
     }
 
     let vertices = &mut polygon[..count];
-    // The horizontal phase belongs to a scanline crossing, not a
-    // vertex. The fragment stage applies it after intersecting the edges.
+    // Retain the edge anchors at fixed subpixel precision. The coarser
+    // horizontal phase still belongs to scanline crossings, not vertices.
     for point in &mut *vertices {
+        point.x = (point.x * 256.).floor() / 256.;
         point.y = (point.y * 4. + 0.5).floor() * 0.25;
     }
     let mut winding: f64 = 0.;
@@ -991,6 +992,28 @@ pub(crate) fn convex_path_instance(
     if winding < 0. {
         vertices.reverse();
     }
+    let mut slopes = [0.; 4];
+    let mut edge_drift: f64 = 0.;
+    for index in 0..count {
+        let (mut from, mut to) = (vertices[index], vertices[(index + 1) % count]);
+        if from.y > to.y {
+            std::mem::swap(&mut from, &mut to);
+        }
+        let delta = to - from;
+        if delta.y == 0. {
+            continue;
+        }
+        let dx = (delta.x * 64.).floor() as i64;
+        let dy = (delta.y * 64.) as i64;
+        let slope = (((dx << 16) / dy) as f64 / 65536.) as f32;
+        slopes[index] = slope;
+        edge_drift = edge_drift.max((delta.x - f64::from(slope) * delta.y).abs());
+    }
+    // Highly shifted fixed edges are not suitable for this bounded quad.
+    if edge_drift > 1. / 16. {
+        return None;
+    }
+    let phase_margin = edge_drift + 1. / 32.;
     let mut lo = vertices[0];
     let mut hi = vertices[0];
     for point in &vertices[1..] {
@@ -999,21 +1022,23 @@ pub(crate) fn convex_path_instance(
         hi.x = hi.x.max(point.x);
         hi.y = hi.y.max(point.y);
     }
-    let bounds = kurbo::Vec2::new(hi.x.ceil() - lo.x.floor(), hi.y.ceil() - lo.y.floor());
+    let left = (lo.x - edge_drift).floor();
+    let right = (hi.x + edge_drift).ceil();
+    let bounds = kurbo::Vec2::new(right - left, hi.y.ceil() - lo.y.floor());
     let origin = vertices[0];
     let twice_area: f64 = vertices[1..].windows(2)
         .map(|edge| (edge[0] - origin).cross(edge[1] - origin))
         .sum();
-    let (affine, translation) = if bounds.x * bounds.y <= 2. * twice_area {
+    let (affine, mut translation) = if bounds.x * bounds.y <= 2. * twice_area {
         (
             [bounds.x as f32, 0., 0., bounds.y as f32],
-            [lo.x.floor() as f32, lo.y.floor() as f32, 0., 0.],
+            [left as f32, lo.y.floor() as f32, 0., 0.],
         )
     } else {
         // A window-sized box around a thin diagonal would spend almost
         // all its shading work rejecting empty pixels. Use a conservative
         // oriented quad only when it satisfies the same overdraw limit.
-        oriented_convex_cover(vertices, twice_area)?
+        oriented_convex_cover(vertices, twice_area, phase_margin)?
     };
     let xy = |a: usize, b: usize| [
         polygon[a].x as f32,
@@ -1021,13 +1046,16 @@ pub(crate) fn convex_path_instance(
         polygon[b].x as f32,
         polygon[b].y as f32,
     ];
+    // Convex coverage uses only the first two position and surface words.
+    // Carry the four prepared slopes in the otherwise unused lanes.
+    translation[2..].copy_from_slice(&slopes[..2]);
     Some(GpuPathInstance {
         affine,
         translation,
-        surface: [surface[0], surface[1], 0., 0.],
+        surface: [surface[0], surface[1], slopes[2], slopes[3]],
         color: incular_painting::working_rgba(color),
         gradient: xy(0, 1),
-        options: [0., 0., count as f32, 0.],
+        options: [0., 0., count as f32, phase_margin as f32],
         gradient_ext: xy(2, 3),
     })
 }
@@ -1038,6 +1066,7 @@ pub(crate) fn convex_path_instance(
 fn oriented_convex_cover(
     vertices: &[kurbo::Point],
     twice_area: f64,
+    phase_margin: f64,
 ) -> Option<([f32; 4], [f32; 4])> {
     if vertices.len() != 4 {
         return None;
@@ -1056,7 +1085,7 @@ fn oriented_convex_cover(
             max = max.max(projection);
         }
         // Keep the box strictly conservative through f32 vertex conversion.
-        let margin = 0.5 * (axis.x.abs() + axis.y.abs()) + axis.x.abs() / 32. + 1. / 64.;
+        let margin = 0.5 * (axis.x.abs() + axis.y.abs()) + axis.x.abs() * phase_margin + 1. / 64.;
         (min - margin, max + margin)
     };
     let (left, right) = span(along);
@@ -1751,7 +1780,7 @@ mod convex_cover_tests {
         let normal = kurbo::Vec2::new(-0.6, 0.8);
         let outline = [start + normal, end + normal, end - normal, start - normal];
         let twice_area = 2. * 2. * (end - start).hypot();
-        let (a, t) = oriented_convex_cover(&outline, twice_area).unwrap();
+        let (a, t) = oriented_convex_cover(&outline, twice_area, 1. / 32.).unwrap();
         let transform = kurbo::Affine::new([
             f64::from(a[0]),
             f64::from(a[1]),
@@ -1781,7 +1810,7 @@ mod convex_cover_tests {
             end - almost_flat,
             start - almost_flat,
         ];
-        assert!(oriented_convex_cover(&outline, twice_area * 0.01).is_none());
+        assert!(oriented_convex_cover(&outline, twice_area * 0.01, 1. / 32.).is_none());
     }
 }
 

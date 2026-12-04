@@ -256,3 +256,40 @@ channel deltas remained 12 on white and 15 on dark. The full golden
 keeps its exact assertion. The focused Vulkan shader, mask and gradient
 cache checks passed; no Windows GPU run is claimed. The authored
 probe adds no upstream registration credit.
+
+## Isolating the three opaque beams
+
+The authored [beam fixture](reference-probes/test/logo_beam_coverage_test.dart)
+renders each opaque logo beam separately at the full 800 × 600 golden
+size, at its original placement and one fractional translation. The
+old Vulkan masks differed at 2,301 alpha samples across these six
+captures, including repeatable 17/18 and 207/205 disagreements on
+long diagonals. Separating the beams removes the shade and all overlaps
+from that comparison.
+
+The pinned [edge setup](https://raw.githubusercontent.com/google/skia/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkAnalyticEdge.cpp)
+and [short-edge scan conversion](https://raw.githubusercontent.com/google/skia/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp)
+helped isolate the difference. The wgpu convex pipeline now packs the
+fixed-precision slopes into the existing draw instance. It rounds the
+two small edge contributions independently when a full scanline crosses
+two adjacent pixels. Other strips still use area integration; curves,
+strokes, concave paths and polygons exceeding the overdraw guard are
+not sent through this path. The reused quad stays conservative for
+the measured edge displacement.
+
+Vulkan now differs at 16 of the six masks' 2,880,000 alpha samples,
+all in rows touching a vertex. Six embedded pinned samples and every
+other row match exactly. The strict capture option remains available to
+track those remaining 16 samples. The full-logo exact comparison
+still fails, but improved from 2,153 to 421 differing RGBA pixels,
+with one transparency-coverage disagreement instead of four and the
+same 99 opaque-color differences. The white matte improved from
+1,880 to 272 differences and the dark matte from 1,885 to 238; the
+largest byte delta dropped from 12 to 10 and from 15 to 6, respectively.
+No original registration-site credit was added.
+
+The focused Vulkan diagonal, horizontal, clip, rotated overlap,
+gradient, conservative-cover and placeholder stroke controls passed.
+The overdraw fallback test now uses a thin triangle: its old thin
+quadrilateral already selected the bounded oriented quad on the
+parent commit, so it no longer exercised the fallback.

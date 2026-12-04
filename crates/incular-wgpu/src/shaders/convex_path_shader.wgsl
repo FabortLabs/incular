@@ -7,6 +7,8 @@ struct Out {
   @location(1) @interpolate(flat) first: vec4<f32>,
   @location(2) @interpolate(flat) last: vec4<f32>,
   @location(3) @interpolate(flat) count: u32,
+  @location(4) @interpolate(flat) slopes: vec4<f32>,
+  @location(5) @interpolate(flat) phase_margin: f32,
 };
 
 @vertex fn vs_main(
@@ -24,7 +26,8 @@ struct Out {
     physical = unit.x * affine.xy + unit.y * affine.zw + translation.xy;
   }
   let ndc = physical / surface.xy * vec2(2., -2.) + vec2(-1., 1.);
-  return Out(vec4(ndc, 0., 1.), color, first, last, u32(options.z));
+  return Out(vec4(ndc, 0., 1.), color, first, last, u32(options.z),
+      vec4(translation.zw, surface.zw), options.w);
 }
 
 fn cross2(a: vec2<f32>, b: vec2<f32>) -> f32 {
@@ -47,14 +50,35 @@ fn average_unit_clamp(ends: vec2<f32>) -> f32 {
   return (integrated_unit_clamp(ends.y) - integrated_unit_clamp(ends.x)) / delta;
 }
 
-fn convex_pixel_coverage(center: vec2<f32>, corners: array<vec2<f32>, 4>, count: u32) -> f32 {
+// A long diagonal may cross exactly two neighboring pixels on a full
+// scanline. Round the small covered and uncovered triangles separately.
+// A negative sentinel keeps all other cases on ordinary strip integration.
+fn two_pixel_edge_alpha(crossings: vec2<f32>, slope: f32, is_left: bool) -> f32 {
+  let low = min(crossings.x, crossings.y);
+  let high = max(crossings.x, crossings.y);
+  let first = floor(low);
+  if ((first != 0. && first != -1.) || ceil(high) != first + 2. || slope == 0.) {
+    return -1.;
+  }
+  let middle = first + 1.;
+  let second = first < 0.;
+  let width = select(middle - low, high - middle, second);
+  // The slope arrived in 16.16 precision; quantize its reciprocal to
+  // 1/32 before resolving the small area. Crossings are already on 1/16.
+  let reciprocal = floor(32. / abs(slope)) / 32.;
+  let triangle = floor(width * width * reciprocal * 128.);
+  return select(triangle, 255. - triangle, second == is_left) / 255.;
+}
+
+fn convex_pixel_coverage(center: vec2<f32>, corners: array<vec2<f32>, 4>, count: u32,
+    slopes: vec4<f32>, phase_margin: f32) -> f32 {
   // Fast accept/reject against the original edges, allowing for the
-  // largest horizontal displacement when a scanline rounds to 1/16 px.
+  // fixed-slope drift plus a scanline rounding its crossing to 1/16 px.
   var inside = true;
   for (var i = 0u; i < count; i += 1u) {
     let edge = corners[(i + 1u) % count] - corners[i];
     let distance = cross2(edge, center - corners[i]);
-    let reach = 0.5 * (abs(edge.x) + abs(edge.y)) + abs(edge.y) / 32.;
+    let reach = 0.5 * (abs(edge.x) + abs(edge.y)) + abs(edge.y) * phase_margin;
     if (distance <= -reach) { return 0.; }
     inside = inside && distance >= reach;
   }
@@ -76,18 +100,33 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: array<vec2<f32>, 4>, count:
     let middle = (top + bottom) * 0.5;
     var left = vec2(1e10);
     var right = vec2(-1e10);
+    var left_slope = 0.;
+    var right_slope = 0.;
     for (var i = 0u; i < count; i += 1u) {
       let start = corners[i] - origin;
       let end = corners[(i + 1u) % count] - origin;
       if (middle > min(start.y, end.y) && middle < max(start.y, end.y)) {
-        let factor = (vec2(top, bottom) - start.y) / (end.y - start.y);
-        let x = start.x + factor * (end.x - start.x);
+        let anchor = select(end, start, start.y < end.y);
+        let x = anchor.x + (vec2(top, bottom) - anchor.y) * slopes[i];
         let snapped = floor(x * 16. + 0.5) / 16.;
-        if (snapped.x + snapped.y < left.x + left.y) { left = snapped; }
-        if (snapped.x + snapped.y > right.x + right.y) { right = snapped; }
+        if (snapped.x + snapped.y < left.x + left.y) {
+          left = snapped;
+          left_slope = slopes[i];
+        }
+        if (snapped.x + snapped.y > right.x + right.y) {
+          right = snapped;
+          right_slope = slopes[i];
+        }
       }
     }
     if (left.x + left.y < right.x + right.y) {
+      if (top == 0. && bottom == 1.
+          && ceil(max(left.x, left.y)) <= floor(min(right.x, right.y))) {
+        let l = two_pixel_edge_alpha(left, left_slope, true);
+        if (l >= 0.) { return l; }
+        let r = two_pixel_edge_alpha(right, right_slope, false);
+        if (r >= 0.) { return r; }
+      }
       area += (bottom - top) * (average_unit_clamp(right) - average_unit_clamp(left));
     }
     top = bottom;
@@ -97,7 +136,7 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: array<vec2<f32>, 4>, count:
 
 fn draw_color(i: Out) -> vec4<f32> {
   let corners = array<vec2<f32>, 4>(i.first.xy, i.first.zw, i.last.xy, i.last.zw);
-  let area = convex_pixel_coverage(i.position.xy, corners, i.count);
+  let area = convex_pixel_coverage(i.position.xy, corners, i.count, i.slopes, i.phase_margin);
   return vec4(i.color.rgb, round(area * 255.) / 255.);
 }
 

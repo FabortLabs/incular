@@ -162,13 +162,15 @@ fn concave_and_high_overdraw_paths_keep_the_ordinary_mesh() {
         Err(error) => panic!("Required WGPU renderer unavailable: {error}"),
     };
     let mut canvas = Canvas::default();
+    // A thin quadrilateral is now eligible for a bounded oriented cover.
+    // Use a thin triangle to exercise the still-active overdraw fallback.
     for points in [
-        [(2., 2.), (48., 22.), (49., 24.), (3., 4.)],
-        [(2., 22.), (27., 22.), (4., 30.), (2., 43.)],
+        &[(2., 2.), (48., 22.), (49., 24.)][..],
+        &[(2., 22.), (27., 22.), (4., 30.), (2., 43.)][..],
     ] {
         let mut polygon = PathBuilder::default();
         polygon.move_to(Offset::new(points[0].0, points[0].1));
-        for (x, y) in points.into_iter().skip(1) {
+        for (x, y) in points.iter().copied().skip(1) {
             polygon.line_to(Offset::new(x, y));
         }
         polygon.close();
