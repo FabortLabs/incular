@@ -110,3 +110,20 @@ Both full frames match the pinned captures on Vulkan and GL. Growing
 the target from 16 × 16 to 24 × 20 with the same retained scene also
 paints the newly reachable area, replacing the now-too-small opacity
 backing without remounting its layers.
+
+## A bounded backdrop on a transparent surface
+
+In the pinned `backdrop_transparent_surface_clip_test.dart` fixture,
+both SourceOver and Source paint the full 10 × 10 receiving clip on
+an otherwise transparent 16 × 16 surface. The 3 × 4 green child is
+not the output boundary. Previously the native composition chose just
+that child's rectangle; the first missing pixel, (3, 3), was clear
+instead of Flutter's (255, 0, 0, 128).
+
+Transparent-surface promotion now includes the active receiving clip
+in addition to the ordinary scene draw bounds. It tracks nested
+transformed clip intersections; a difference clip leaves the conservative
+extent unchanged. The production path still uses a tight 10 × 10
+target, not the whole 16 × 16 surface. Including its transparent
+exterior, all 512 pixels match on Vulkan and GL. The separate scope
+controls also verify restoring an open target after both clips pop.

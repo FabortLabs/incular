@@ -280,6 +280,7 @@ impl WgpuRenderer {
             width,
             height,
             scene.pixel_ratio() as f32,
+            Transform::IDENTITY,
         )
     }
 
@@ -289,11 +290,12 @@ impl WgpuRenderer {
         width: u32,
         height: u32,
         scale: f32,
+        world_to_target: Transform,
     ) -> Result<OffscreenTarget, RendererError> {
         let batches = self.lower_commands(
             list.commands(),
             scale,
-            Transform::IDENTITY,
+            world_to_target,
             ClipState::Unbounded,
         )?;
         let label = "incular retained boundary image";
@@ -669,7 +671,9 @@ mod flattened_scene_tests {
             };
             renderer.target_width = 16;
             renderer.target_height = 16;
-            let output = renderer.raster_display_list(&scene, 16, 16, 1.).unwrap();
+            let output = renderer
+                .raster_display_list(&scene, 16, 16, 1., Transform::IDENTITY)
+                .unwrap();
             let frame = renderer.owned_layer_image(output).read_rgba8().unwrap();
             let expected = &expected[variant * 1024..(variant + 1) * 1024];
             assert_eq!(frame.rgba8.len(), expected.len());
@@ -688,12 +692,73 @@ mod flattened_scene_tests {
             // the filter; the old backing cannot be reused as-is.
             renderer.target_width = 24;
             renderer.target_height = 20;
-            let grown = renderer.raster_display_list(&scene, 24, 20, 1.).unwrap();
+            let grown = renderer
+                .raster_display_list(&scene, 24, 20, 1., Transform::IDENTITY)
+                .unwrap();
             let grown = renderer.owned_layer_image(grown).read_rgba8().unwrap();
             let corner = (18 * 24 + 22) * 4;
             assert_eq!(grown.rgba8[corner..corner + 4], [255, 0, 0, 64]);
             let entry = renderer.offscreen_cache.get(&opacity).unwrap();
             assert_eq!((entry.width, entry.height), (24, 20));
+        }
+    }
+    #[test]
+    fn a_clipped_backdrop_preserves_its_receiving_rect_on_a_transparent_surface() {
+        let expected = include_bytes!(
+            "../../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/backdrop-source-layer/transparent-surface-clip.rgba"
+        );
+        for (variant, mode) in [BlendMode::SrcOver, BlendMode::Src].into_iter().enumerate() {
+            let mut layers = LayerTree::new();
+            let clip = layers.create_clip_rect(rect(3., 3., 10., 10.));
+            let backdrop = layers.create_backdrop_filter(GaussianBlur::uniform(0.), mode, true);
+            let red = ColorFilter::mode(Color::from_argb32(0x80ff0000), BlendMode::Src).unwrap();
+            layers.update_backdrop_image_filter(backdrop, Some(ImageFilter::color(red)));
+            let marker = picture(&mut layers, rect(7., 6., 3., 4.), 0xff00ff00);
+            layers.set_children(backdrop, vec![marker]);
+            layers.set_children(clip, vec![backdrop]);
+            layers.set_root(clip);
+            let scene = layers.flatten();
+            let (origin, width, height) =
+                crate::compositor::destination_composition_scope(&scene, 1., 16, 16);
+            let Ok(mut renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {
+                assert!(
+                    std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none(),
+                    "wgpu adapter required"
+                );
+                return;
+            };
+            renderer.target_width = width;
+            renderer.target_height = height;
+            renderer.target_origin = origin;
+            let output = renderer
+                .raster_display_list(
+                    &scene,
+                    width,
+                    height,
+                    1.,
+                    Transform::translation(Offset::ZERO - origin),
+                )
+                .unwrap();
+            let frame = renderer.owned_layer_image(output).read_rgba8().unwrap();
+            let mut actual = [0; 1024];
+            for y in 0..height as usize {
+                let w = width as usize * 4;
+                let start = ((y + origin.y as usize) * 16 + origin.x as usize) * 4;
+                actual[start..start + w].copy_from_slice(&frame.rgba8[y * w..(y + 1) * w]);
+            }
+            let expected = &expected[variant * 1024..(variant + 1) * 1024];
+            let first = actual
+                .chunks_exact(4)
+                .zip(expected.chunks_exact(4))
+                .enumerate()
+                .find(|(_, (native, flutter))| native != flutter);
+            assert_eq!(
+                first,
+                None,
+                "{mode:?} at composition scope {:?}",
+                (origin, width, height)
+            );
+            assert_eq!((origin, width, height), (Offset::new(3., 3.), 10, 10));
         }
     }
 }

@@ -329,6 +329,46 @@ fn path_composition_bounds(
     ))
 }
 
+/// Conservative clip bounds for deciding how much of a transparent
+/// destination to keep. Exact clip masks still run in wgpu lowering.
+#[derive(Clone, Copy)]
+enum SceneClip {
+    Open,
+    Empty,
+    Finite(Rect),
+}
+
+impl SceneClip {
+    fn push(self, command: &PaintCommand, transform: Transform) -> Option<Self> {
+        let bounds = match command {
+            PaintCommand::PushClip { rect } => transform.try_transform_rect_bbox(*rect),
+            PaintCommand::PushClipRRect { rrect, .. } => {
+                transform.try_transform_rect_bbox(rrect.rect)
+            }
+            PaintCommand::PushClipOval {
+                rect,
+                clip_transform,
+                ..
+            } => clip_transform
+                .map_or(transform, |clip| transform.then(clip))
+                .try_transform_rect_bbox(*rect),
+            PaintCommand::PushClipPath { path, .. } => path
+                .bounds()
+                .and_then(|rect| transform.try_transform_rect_bbox(rect)),
+            PaintCommand::PushClipRectDifference { .. } => return Some(self),
+            _ => return None,
+        };
+        let bounds = bounds.filter(|rect| rect.size.width > 0. && rect.size.height > 0.);
+        Some(match (self, bounds) {
+            (Self::Empty, _) | (_, None) => Self::Empty,
+            (Self::Open, Some(bounds)) => Self::Finite(bounds),
+            (Self::Finite(previous), Some(bounds)) => {
+                intersect_rect(previous, bounds).map_or(Self::Empty, Self::Finite)
+            }
+        })
+    }
+}
+
 /// Computes a conservative logical scene scope for destination promotion. It
 /// deliberately includes every visible command (and expanded blur/shadow
 /// bounds), so presenting a tight target cannot omit content outside a small
@@ -337,10 +377,31 @@ pub(crate) fn display_list_composition_bounds(
     commands: &[PaintCommand],
     scale: f32,
 ) -> Option<Rect> {
+    composition_bounds(commands, scale, false)
+}
+
+fn composition_bounds(
+    commands: &[PaintCommand],
+    scale: f32,
+    track_backdrop_clips: bool,
+) -> Option<Rect> {
     let mut transforms = vec![Transform::IDENTITY];
+    let mut clips = Vec::new();
     let mut bounds = None;
     for command in commands {
         let transform = *transforms.last().expect("root transform");
+        if track_backdrop_clips {
+            if matches!(command, PaintCommand::PopClip) {
+                clips.pop();
+            } else if let Some(clip) = clips
+                .last()
+                .copied()
+                .unwrap_or(SceneClip::Open)
+                .push(command, transform)
+            {
+                clips.push(clip);
+            }
+        }
         match command {
             PaintCommand::Rect { rect, .. } | PaintCommand::CanvasRect { rect, .. } => {
                 let world = transform.transform_rect_bbox(*rect);
@@ -354,7 +415,9 @@ pub(crate) fn display_list_composition_bounds(
                 add_composition_bounds(&mut bounds, candidate);
             }
             PaintCommand::Image {
-                destination, is_anti_alias, ..
+                destination,
+                is_anti_alias,
+                ..
             } => {
                 let world = transform.transform_rect_bbox(*destination);
                 let bounds_with_coverage = if *is_anti_alias {
@@ -369,7 +432,9 @@ pub(crate) fn display_list_composition_bounds(
                 add_composition_bounds(&mut bounds, uniform_outset(world, 1. / scale));
             }
             PaintCommand::HardEdgeRect { rect, .. }
-            | PaintCommand::TintedAtlasSprite { destination: rect, .. }
+            | PaintCommand::TintedAtlasSprite {
+                destination: rect, ..
+            }
             | PaintCommand::LayerImage {
                 destination: rect, ..
             } => add_composition_bounds(&mut bounds, transform.transform_rect_bbox(*rect)),
@@ -382,7 +447,10 @@ pub(crate) fn display_list_composition_bounds(
             PaintCommand::SolidVertices { vertices, .. }
             | PaintCommand::ColoredVertices { vertices, .. }
             | PaintCommand::GradientVertices { vertices, .. } => {
-                add_composition_bounds(&mut bounds, transform.transform_rect_bbox(vertices.bounds()));
+                add_composition_bounds(
+                    &mut bounds,
+                    transform.transform_rect_bbox(vertices.bounds()),
+                );
             }
             PaintCommand::FillPath { path, .. } => {
                 if let Some(candidate) = path_composition_bounds(path, None, transform, scale) {
@@ -481,27 +549,46 @@ pub(crate) fn display_list_composition_bounds(
                 bounds: rect,
                 blur,
                 enabled,
+                matrix,
                 image_filter,
                 ..
             } => {
+                let rect = if track_backdrop_clips
+                    && incular_painting::backdrop_stage_is_active(
+                        *blur,
+                        *enabled,
+                        matrix.as_deref().copied(),
+                        image_filter.as_deref(),
+                    ) {
+                    // A filter can write the whole receiving clip even where
+                    // it has no child picture or previous opaque paint.
+                    match clips.last().copied().unwrap_or(SceneClip::Open) {
+                        SceneClip::Open => return None,
+                        SceneClip::Empty => continue,
+                        SceneClip::Finite(receiving) => receiving,
+                    }
+                } else {
+                    *rect
+                };
                 let candidate = if *enabled {
                     let (sigma_x, sigma_y) = image_filter
                         .as_deref()
                         .map_or((blur.sigma_x, blur.sigma_y), backdrop_filter_blur_reach);
-                    blur_bounds(*rect, sigma_x, sigma_y)
+                    blur_bounds(rect, sigma_x, sigma_y)
                 } else {
-                    *rect
+                    rect
                 };
                 add_composition_bounds(&mut bounds, candidate);
             }
             PaintCommand::PushCanvasLayer { paint, .. }
-                if paint.color_filter.is_some_and(|filter| filter.apply([0.; 4])[3] > 0.) =>
+                if paint
+                    .color_filter
+                    .is_some_and(|filter| filter.apply([0.; 4])[3] > 0.) =>
             {
                 return None;
             }
             PaintCommand::PushCanvasLayer {
-                bounds: Some(rect),
-                ..
+                bounds: Some(rect), ..
             } => {
                 add_composition_bounds(&mut bounds, transform.transform_rect_bbox(*rect));
             }
@@ -537,17 +624,15 @@ pub(crate) fn destination_composition_scope(
     surface_width: u32,
     surface_height: u32,
 ) -> (Offset, u32, u32) {
-    let mut backdrop_scope = BackdropClipScope::default();
-    if list.commands().iter().any(|op| backdrop_scope.has_open_backdrop(op)) {
-        // An open backdrop can write outside every child picture. A
-        // transparent surface still needs its full receiving extent.
-        return (Offset::ZERO, surface_width.max(1), surface_height.max(1));
-    }
     let full = Rect::from_origin_size(
         Offset::ZERO,
         Size::new(surface_width as f32 / scale, surface_height as f32 / scale),
     );
-    let scope = display_list_composition_bounds(list.commands(), scale)
+    let commands = list.commands();
+    let track_backdrop_clips = commands
+        .iter()
+        .any(|op| matches!(op, PaintCommand::PushBackdropFilter { enabled: true, .. }));
+    let scope = composition_bounds(commands, scale, track_backdrop_clips)
         .and_then(|bounds| intersect_rect(bounds, full))
         .unwrap_or(full);
     let left = (scope.origin.x * scale).floor().max(0.) as u32;
@@ -762,6 +847,59 @@ mod destination_scope_tests {
         let (origin, width, height) = destination_composition_scope(&clipped, 1., 40, 32);
         assert_ne!((origin, width, height), full);
         assert!(width >= 4 && height >= 5);
+    }
+
+    #[test]
+    fn backdrop_receiving_bounds_intersect_transformed_clips_and_unwind() {
+        let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+        let stage = PaintCommand::PushBackdropFilter {
+            layer: incular_painting::LayerId::canvas_group(0),
+            blur: GaussianBlur::uniform(0.),
+            blend_mode: BlendMode::SrcOver,
+            enabled: true,
+            stage: None,
+            matrix: None,
+            image_filter: Some(Arc::new(incular_painting::ImageFilter::color(
+                incular_painting::ColorFilter::mode(Color::WHITE, BlendMode::Src).unwrap(),
+            ))),
+            backdrop_key: None,
+            generation: 0,
+            bounds: rect(0., 0., 0., 0.),
+        };
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::PushClip {
+            rect: rect(3., 3., 10., 10.),
+        });
+        list.push(PaintCommand::PushTransform {
+            transform: Transform::translation(Offset::new(5., 6.)),
+        });
+        list.push(PaintCommand::PushClipOval {
+            rect: rect(0., 0., 10., 7.),
+            coverage: incular_painting::ClipCoverage::AntiAlias,
+            isolation: None,
+            clip_transform: Some(Transform::translation(Offset::new(2., -2.))),
+        });
+        list.push(PaintCommand::PushClipRectDifference {
+            rect: rect(3., 1., 2., 2.),
+            is_anti_alias: false,
+        });
+        list.push(stage.clone());
+        list.push(PaintCommand::PopEffect);
+        list.push(PaintCommand::PopClip);
+        list.push(PaintCommand::PopClip);
+        list.push(PaintCommand::PopTransform);
+        list.push(PaintCommand::PopClip);
+        assert_eq!(
+            destination_composition_scope(&list, 1., 40, 32),
+            (Offset::new(7., 4.), 6, 7)
+        );
+
+        list.push(stage);
+        list.push(PaintCommand::PopEffect);
+        assert_eq!(
+            destination_composition_scope(&list, 1., 40, 32),
+            (Offset::ZERO, 40, 32)
+        );
     }
 
     #[test]
