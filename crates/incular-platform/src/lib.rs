@@ -1187,12 +1187,10 @@ pub enum PlatformEvent {
     /// physical Enter key, while mobile hosts can forward the IME action
     /// without manufacturing a keyboard event.
     TextInputAction(TextInputAction),
-    /// The whole editing state of the focused field as the platform's input
-    /// method left it (Flutter's `TextInputClient.updateEditingValue`), sent
-    /// by hosts whose IME edits a mirror of the field, such as Android's
-    /// `InputConnection`. Offsets are UTF-8 byte offsets into `text`. The
-    /// runtime applies the difference as a user edit, so input formatters
-    /// run, and sends the field's state back only when they changed it.
+    /// The whole editing state from an input method without a connection ID.
+    /// Offsets are UTF-8 byte offsets into `text`. The runtime applies the
+    /// proposed state as a user edit, so input formatters run. Hosts with
+    /// connection identity should use [Self::TextEditingStateForClient].
     TextEditingState(TextInputState),
     /// A whole editing state from a host that identifies the input connection.
     /// The runtime rejects it if that connection has since been retired.

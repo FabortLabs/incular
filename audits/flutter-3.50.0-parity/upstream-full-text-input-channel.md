@@ -165,3 +165,23 @@ a retired client before altering editing state or handling an IME
 action. The mounted native test exercises the same two-editor
 handoff and confirms the active client still works. This verifies the
 runtime boundary, not delivery from a real Android keyboard.
+
+### Android mirror ownership
+
+The Android embedding passes the configured client ID through JNI
+and captures it when creating the input connection. Replacing or
+restarting a connection retires its adapter and, before replacing
+the text, separates the new editable buffer from any old reference.
+Old adapters cannot mutate, submit, move selection, or use the
+clipboard on behalf of the replacement editor. A state or action
+that reaches Rust is still checked against the owning window's
+current client. The ownerless desktop path is unchanged.
+
+The pinned and native tests also keep B's live composing range when
+A's old batch arrives. Native coverage checks the routed application
+event and returning to A with a fresh ID. The pinned probe and
+22 focused Rust tests passed. Kotlin 2.1.0 compiled against Android
+API 35, the resulting JVM descriptors matched the JNI signatures,
+and the Rust Android crate passed its ARM64 target check with
+NDK r27c. This does not establish physical-device IME scheduling
+or behavior.

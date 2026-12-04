@@ -76,6 +76,13 @@ void main() {
         selection: TextSelection.collapsed(offset: text.length),
       );
 
+      const composing = TextRange(start: 0, end: 1);
+      await send('TextInputClient.updateEditingState', [
+        current,
+        edit('b').copyWith(composing: composing).toJSON(),
+      ]);
+      expect(b.value.composing, composing);
+
       await send('TextInputClient.updateEditingState', [
         retired,
         edit('late').toJSON(),
@@ -86,6 +93,7 @@ void main() {
       ]);
       expect(a.text, 'a');
       expect(b.text, 'b');
+      expect(b.value.composing, composing);
       expect(submissions, isEmpty);
       expect(bFocus.hasPrimaryFocus, isTrue);
 

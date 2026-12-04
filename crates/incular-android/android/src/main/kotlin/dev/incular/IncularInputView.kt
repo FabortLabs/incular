@@ -31,8 +31,9 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
     private var inputType = InputType.TYPE_NULL
     private var imeOptions = 0
     private var languageTags: String? = null
-    private var attached = false
-    private val editable: Editable = Editable.Factory.getInstance().newEditable("")
+    private var client: Long? = null
+    private var connection: IncularInputConnection? = null
+    private var editable: Editable = Editable.Factory.getInstance().newEditable("")
 
     /** The last mirror state Rust knows: pushed from Rust, or reported by the input connection. */
     internal var reported: MirrorState? = null
@@ -42,10 +43,10 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
         isFocusableInTouchMode = true
     }
 
-    override fun onCheckIsTextEditor(): Boolean = attached
+    override fun onCheckIsTextEditor(): Boolean = client != null
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-        if (!attached) {
+        val activeClient = client?.takeIf { IncularNative.isCurrentInput(this) } ?: run {
             outAttrs.inputType = InputType.TYPE_NULL
             return null
         }
@@ -57,7 +58,8 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
         outAttrs.initialSelStart = Selection.getSelectionStart(editable)
         outAttrs.initialSelEnd = Selection.getSelectionEnd(editable)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) outAttrs.setInitialSurroundingText(editable)
-        return IncularInputConnection(this, editable, inputType, imeOptions)
+        return IncularInputConnection(this, activeClient, editable, inputType, imeOptions)
+            .also { connection = it }
     }
 
     /**
@@ -65,11 +67,12 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
      * keyboard: a following [showKeyboard] does (`TextInput.show`), so a configuration change
      * the user did not ask for never reopens a keyboard they dismissed.
      */
-    fun attach(inputType: Int, imeOptions: Int, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int, languageTags: String?) {
+    fun attach(client: Long, inputType: Int, imeOptions: Int, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int, languageTags: String?) {
         this.inputType = inputType
         this.imeOptions = imeOptions
         this.languageTags = languageTags
-        attached = true
+        this.client = client
+        retireConnection()
         setMirror(text, selStart, selEnd, compStart, compEnd)
         requestFocus()
         imm.restartInput(this)
@@ -77,8 +80,9 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
 
     /** The app changed the field (`TextInput.setEditingState`). */
     fun update(text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int) {
-        if (!attached) return
+        if (client == null) return
         val textChanged = editable.toString() != text
+        if (textChanged) retireConnection()
         setMirror(text, selStart, selEnd, compStart, compEnd)
         if (textChanged) {
             // The input method's cached text and composition are stale.
@@ -89,7 +93,7 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
     }
 
     fun showKeyboard() {
-        if (!attached) return
+        if (client == null) return
         requestFocus()
         imm.showSoftInput(this, 0)
     }
@@ -97,12 +101,27 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
     /** Hides the keyboard; [detach] also ends the field's input session (`TextInput.clearClient`). */
     fun hide(detach: Boolean) {
         imm.hideSoftInputFromWindow(windowToken, 0)
-        if (detach && attached) {
-            attached = false
+        if (detach && client != null) {
+            client = null
             languageTags = null
-            setMirror("", 0, 0, -1, -1)
+            retireConnection()
+            reported = null
             imm.restartInput(this)
         }
+    }
+
+    internal fun owns(input: IncularInputConnection, client: Long): Boolean =
+        this.client == client && connection === input && IncularNative.isCurrentInput(this)
+
+    internal fun release(input: IncularInputConnection) {
+        if (connection === input) connection = null
+    }
+
+    // A retired adapter may still hold its Editable until queued IME calls
+    // finish. It must never share storage with the replacement connection.
+    private fun retireConnection() {
+        connection = null
+        editable = Editable.Factory.getInstance().newEditable("")
     }
 
     /** Tells the input method where the selection and composition are, as `EditText` does. */
@@ -161,45 +180,66 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
  */
 internal class IncularInputConnection(
     private val view: IncularInputView,
+    private val client: Long,
     private val mirror: Editable,
     private val inputType: Int,
     private val imeOptions: Int,
 ) : BaseInputConnection(view, true) {
     private var batchDepth = 0
 
-    override fun getEditable(): Editable = mirror
+    private fun active() = view.owns(this, client)
+
+    override fun getEditable(): Editable? = mirror.takeIf { active() }
+
+    override fun closeConnection() {
+        try {
+            super.closeConnection()
+        } finally {
+            view.release(this)
+        }
+    }
 
     override fun beginBatchEdit(): Boolean {
+        if (!active()) return false
         batchDepth++
         return true
     }
 
     override fun endBatchEdit(): Boolean {
+        if (!active()) return false
         batchDepth = (batchDepth - 1).coerceAtLeast(0)
         if (batchDepth == 0) report()
         return batchDepth > 0
     }
 
-    private fun changed(result: Boolean): Boolean {
+    private inline fun change(edit: () -> Boolean): Boolean {
+        if (!active()) return false
+        val result = edit()
         if (batchDepth == 0) report()
         return result
     }
 
-    override fun commitText(text: CharSequence?, newCursorPosition: Int) = changed(super.commitText(text, newCursorPosition))
-    override fun setComposingText(text: CharSequence?, newCursorPosition: Int) = changed(super.setComposingText(text, newCursorPosition))
-    override fun setComposingRegion(start: Int, end: Int) = changed(super.setComposingRegion(start, end))
-    override fun finishComposingText() = changed(super.finishComposingText())
-    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int) = changed(super.deleteSurroundingText(beforeLength, afterLength))
+    override fun commitText(text: CharSequence?, newCursorPosition: Int) =
+        change { super.commitText(text, newCursorPosition) }
+    override fun setComposingText(text: CharSequence?, newCursorPosition: Int) =
+        change { super.setComposingText(text, newCursorPosition) }
+    override fun setComposingRegion(start: Int, end: Int) =
+        change { super.setComposingRegion(start, end) }
+    override fun finishComposingText() = change { super.finishComposingText() }
+    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int) =
+        change { super.deleteSurroundingText(beforeLength, afterLength) }
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int) =
-        changed(super.deleteSurroundingTextInCodePoints(beforeLength, afterLength))
-    override fun setSelection(start: Int, end: Int) = changed(super.setSelection(start, end))
+        change { super.deleteSurroundingTextInCodePoints(beforeLength, afterLength) }
+    override fun setSelection(start: Int, end: Int) = change { super.setSelection(start, end) }
 
     override fun performEditorAction(actionCode: Int): Boolean {
-        IncularNative.nativeEditorAction(actionCode)
+        if (!active()) return false
+        IncularNative.nativeEditorAction(client, actionCode)
         return true
     }
 
     override fun performContextMenuAction(id: Int): Boolean {
+        if (!active()) return false
         val start = Selection.getSelectionStart(mirror).coerceAtLeast(0)
         val end = Selection.getSelectionEnd(mirror).coerceAtLeast(0)
         val (from, to) = minOf(start, end) to maxOf(start, end)
@@ -218,7 +258,7 @@ internal class IncularInputConnection(
             }
             else -> return false
         }
-        return changed(true)
+        return change { true }
     }
 
     /**
@@ -227,6 +267,7 @@ internal class IncularInputConnection(
      * hardware key.
      */
     override fun sendKeyEvent(event: KeyEvent): Boolean {
+        if (!active()) return false
         if (event.action != KeyEvent.ACTION_DOWN) {
             return if (handles(event)) true else super.sendKeyEvent(event)
         }
@@ -261,7 +302,7 @@ internal class IncularInputConnection(
                 mirror.replace(from, to, String(Character.toChars(character)))
             }
         }
-        return changed(true)
+        return change { true }
     }
 
     private fun handles(event: KeyEvent) = when (event.keyCode) {
@@ -280,6 +321,7 @@ internal class IncularInputConnection(
 
     /** Sends the mirror's state to Rust once per change and tells the input method. */
     private fun report() {
+        if (!active()) return
         val state = MirrorState(
             mirror.toString(),
             Selection.getSelectionStart(mirror),
@@ -290,7 +332,7 @@ internal class IncularInputConnection(
         if (state == view.reported) return
         view.reported = state
         view.reportSelection()
-        IncularNative.nativeEditingState(state.text, state.selStart, state.selEnd, state.compStart, state.compEnd)
+        IncularNative.nativeEditingState(client, state.text, state.selStart, state.selEnd, state.compStart, state.compEnd)
     }
 }
 

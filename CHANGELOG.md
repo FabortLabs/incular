@@ -858,6 +858,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Android ignores delayed keyboard edits and actions from a replaced text
+  connection instead of applying them to the next field.
+
 - Exact half-covered opaque path pixels now match Flutter’s byte rounding at
   mixed-color border joins without changing other path coverage.
 

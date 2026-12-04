@@ -14,17 +14,35 @@ use incular_core::{Code, InputEvent, KeyState, KeyboardEvent, KeyboardKey, Modif
 use incular_mobile::text_offsets::{utf8_offset, utf16_offset};
 use incular_platform::{
     CapabilitySupport, Clipboard, ClipboardCapabilities, ClipboardError, ClipboardWriteReport,
-    DataTransfer, KeyboardInputSource, PlatformEvent, TextInputAction, TextInputCommand,
-    TextInputConfiguration, TextInputState, TextInputType, TransferData, TransferFormat,
+    DataTransfer, KeyboardInputSource, PlatformEvent, TextInputAction, TextInputClientId,
+    TextInputCommand, TextInputConfiguration, TextInputState, TextInputType, TransferData, TransferFormat,
     TransferFormatCapabilities, TransferReadRequest,
 };
-use jni_sys::{JNIEnv, jboolean, jclass, jint, jstring};
+use jni_sys::{JNIEnv, jboolean, jclass, jint, jlong, jstring};
 use std::cell::Cell;
 
+#[derive(Clone, Copy)]
+struct EditableClient {
+    id: TextInputClientId,
+    input_type: TextInputType,
+}
+
 thread_local! {
-    /// Whether the attached field accepts typing, so `Show` may open the
-    /// keyboard for it.
-    static EDITABLE_CLIENT: Cell<Option<TextInputType>> = const { Cell::new(None) };
+    /// The native input session. Ignore messages from retired connections
+    /// before decoding their text or invoking Java.
+    static EDITABLE_CLIENT: Cell<Option<EditableClient>> = const { Cell::new(None) };
+}
+
+fn attached_client(id: TextInputClientId) -> Option<EditableClient> {
+    EDITABLE_CLIENT.get().filter(|active| active.id == id)
+}
+
+fn java_client_id(id: TextInputClientId) -> jlong {
+    jlong::from_ne_bytes(id.0.to_ne_bytes())
+}
+
+fn native_client_id(id: jlong) -> TextInputClientId {
+    TextInputClientId(u64::from_ne_bytes(id.to_ne_bytes()))
 }
 
 /// Applies the runtime's queued text input commands to the Kotlin side.
@@ -37,7 +55,10 @@ pub(super) fn apply(commands: Vec<TextInputCommand>) {
                 ..
             } => {
                 let editable = configuration.enabled && !configuration.read_only;
-                EDITABLE_CLIENT.set(editable.then_some(configuration.input_type));
+                EDITABLE_CLIENT.set(editable.then_some(EditableClient {
+                    id: configuration.client,
+                    input_type: configuration.input_type,
+                }));
                 if !editable {
                     // Flutter opens no input connection for a read-only field.
                     hide(true);
@@ -50,8 +71,9 @@ pub(super) fn apply(commands: Vec<TextInputCommand>) {
                 });
                 java::call_void(
                     c"showTextInput",
-                    c"(IILjava/lang/String;IIIILjava/lang/String;)V",
+                    c"(JIILjava/lang/String;IIIILjava/lang/String;)V",
                     &[
+                        Arg::Long(java_client_id(configuration.client)),
                         Arg::Int(incular_platform::flutter_android_input_type(&configuration)),
                         Arg::Int(ime_options(&configuration)),
                         Arg::Str(text),
@@ -63,7 +85,10 @@ pub(super) fn apply(commands: Vec<TextInputCommand>) {
                     ],
                 );
             }
-            TextInputCommand::Update { state, .. } => {
+            TextInputCommand::Update { client, state } => {
+                if attached_client(client).is_none() {
+                    continue;
+                }
                 let (text, selection_start, selection_end, composing_start, composing_end) =
                     utf16_state(&state);
                 java::call_void(
@@ -78,9 +103,9 @@ pub(super) fn apply(commands: Vec<TextInputCommand>) {
                     ],
                 );
             }
-            TextInputCommand::Show { .. } => {
-                match EDITABLE_CLIENT.get() {
-                    Some(input) if input.uses_system_keyboard() =>
+            TextInputCommand::Show { client } => {
+                match attached_client(client) {
+                    Some(active) if active.input_type.uses_system_keyboard() =>
                         java::call_void(c"showSoftInput", c"()V", &[]),
                     Some(_) => hide(false),
                     None => {}
@@ -90,10 +115,16 @@ pub(super) fn apply(commands: Vec<TextInputCommand>) {
             TextInputCommand::FinishAutofillContext { action } => {
                 java::call_void(c"finishAutofillContext", c"(Z)V", &[Arg::Bool(action.should_save())]);
             }
-            TextInputCommand::Hide { .. } => hide(false),
-            TextInputCommand::Clear { .. } => {
-                EDITABLE_CLIENT.set(None);
-                hide(true);
+            TextInputCommand::Hide { client } => {
+                if attached_client(client).is_some() {
+                    hide(false);
+                }
+            }
+            TextInputCommand::Clear { client } => {
+                if attached_client(client).is_some() {
+                    EDITABLE_CLIENT.set(None);
+                    hide(true);
+                }
             }
         }
     }
@@ -140,12 +171,17 @@ fn ime_options(configuration: &TextInputConfiguration) -> jint {
 pub(super) extern "system" fn native_editing_state(
     env: *mut JNIEnv,
     _class: jclass,
+    client: jlong,
     text: jstring,
     selection_start: jint,
     selection_end: jint,
     composing_start: jint,
     composing_end: jint,
 ) {
+    let client = native_client_id(client);
+    if attached_client(client).is_none() {
+        return;
+    }
     // SAFETY: JNI passes a valid env and a local `String` reference.
     let Some(text) = (unsafe { java::string_from_java(env, text) }) else {
         return;
@@ -163,7 +199,7 @@ pub(super) extern "system" fn native_editing_state(
     super::with_shell(|shell| {
         shell
             .engine
-            .platform_event(PlatformEvent::TextEditingState(state));
+            .platform_event(PlatformEvent::TextEditingStateForClient { client, state });
     });
 }
 
@@ -172,8 +208,13 @@ pub(super) extern "system" fn native_editing_state(
 pub(super) extern "system" fn native_editor_action(
     _env: *mut JNIEnv,
     _class: jclass,
+    client: jlong,
     action: jint,
 ) {
+    let client = native_client_id(client);
+    if attached_client(client).is_none() {
+        return;
+    }
     let action = match action {
         1 => TextInputAction::Newline,
         2 => TextInputAction::Go,
@@ -187,7 +228,7 @@ pub(super) extern "system" fn native_editor_action(
     super::with_shell(|shell| {
         shell
             .engine
-            .platform_event(PlatformEvent::TextInputAction(action));
+            .platform_event(PlatformEvent::TextInputActionForClient { client, action });
     });
 }
 

@@ -717,12 +717,12 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
         method(c"nativeLifecycle", c"(I)V", native_lifecycle as *mut c_void),
         method(
             c"nativeEditingState",
-            c"(Ljava/lang/String;IIII)V",
+            c"(JLjava/lang/String;IIII)V",
             text_input::native_editing_state as *mut c_void,
         ),
         method(
             c"nativeEditorAction",
-            c"(I)V",
+            c"(JI)V",
             text_input::native_editor_action as *mut c_void,
         ),
         method(

@@ -163,6 +163,9 @@ paths or continue from the preceding crate path.
   `crates/incular-android/src/shell/text_input.rs:194–221`,
   `crates/incular-runtime/src/frame.rs:2477–2557`,
   `crates/incular-runtime/tests/text_input_gating.rs:162–204`).
+  The [connection-ownership follow-up](upstream-full-text-input-channel.md#android-mirror-ownership)
+  adds an Android client ID and a runtime gate. Physical Android IME
+  behavior still needs device verification.
 
 ## Neutral paint, borders and pixel edges
 
