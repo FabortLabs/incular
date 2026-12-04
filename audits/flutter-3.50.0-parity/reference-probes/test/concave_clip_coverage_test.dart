@@ -58,4 +58,52 @@ void main() {
       }
     });
   });
+
+  testWidgets(
+    'Nested straight contours honor fill rules at a fractional hole',
+    (tester) async {
+      await tester.runAsync(() async {
+        const exterior = ui.Rect.fromLTRB(2, 2, 14, 14);
+        const interior = [
+          ui.Offset(5.25, 5.25),
+          ui.Offset(10.75, 5.25),
+          ui.Offset(10.75, 10.75),
+          ui.Offset(5.25, 10.75),
+        ];
+        for (final rule in ui.PathFillType.values) {
+          for (final reverse in [false, true]) {
+            for (final innerFirst in [false, true]) {
+              final path = ui.Path()..fillType = rule;
+              final inside = reverse ? interior.reversed.toList() : interior;
+              if (innerFirst) {
+                path.addPolygon(inside, true);
+                path.addRect(exterior);
+              } else {
+                path.addRect(exterior);
+                path.addPolygon(inside, true);
+              }
+              final recorder = ui.PictureRecorder();
+              ui.Canvas(recorder)
+                ..clipPath(path)
+                ..drawPaint(ui.Paint()..color = _white);
+              final picture = recorder.endRecording();
+              final image = await picture.toImage(_width, _width);
+              final data = (await image.toByteData(
+                format: ui.ImageByteFormat.rawStraightRgba,
+              ))!;
+              int alpha(int x, int y) =>
+                  data.getUint8(4 * (y * _width + x) + 3);
+              final hole = rule == ui.PathFillType.evenOdd || reverse;
+              expect(alpha(3, 3), 255);
+              expect(alpha(15, 15), 0);
+              expect(alpha(8, 8), hole ? 0 : 255);
+              expect(alpha(5, 8), hole ? 63 : 255);
+              image.dispose();
+              picture.dispose();
+            }
+          }
+        }
+      });
+    },
+  );
 }

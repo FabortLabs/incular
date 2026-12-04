@@ -235,36 +235,51 @@ fn near_chord(a: Point, b: Point, control: Point) -> bool {
     (control - (a + line * t)).hypot2() <= FLATNESS_PX * FLATNESS_PX
 }
 
-/// One small simple contour of straight edges, in positive device winding.
-/// Curves, multiple contours, repeated vertices, and crossing edges keep
-/// the general stencil path. A simple contour has the same interior under
-/// either supported fill rule.
+/// Up to two nonintersecting straight contours sharing a budget of
+/// eight edges. Only boundaries that change the fill state reach the
+/// GPU, so a redundant same-winding interior is not counted twice.
 pub(crate) struct LinearClip {
     pub(crate) bounds: Rect,
-    vertices: [Point; 8],
+    edges: [[f32; 4]; 8],
     len: usize,
 }
 
 impl LinearClip {
-    pub(crate) fn new(path: &Path, transform: Transform, scale: f32) -> Option<Self> {
+    pub(crate) fn new(
+        path: &Path,
+        rule: incular_rendering::FillRule,
+        transform: Transform,
+        scale: f32,
+    ) -> Option<Self> {
         if !scale.is_finite() || scale <= 0. || !transform.has_drawable_area() {
             return None;
         }
         let elements = path.bez_path().elements();
-        if !(3..=9).contains(&elements.len()) {
+        if !(3..=10).contains(&elements.len()) {
             return None;
         }
         let mut vertices = [Point::ZERO; 8];
-        let mut len = 0;
+        let (mut len, mut split, mut closed) = (0, None, false);
         let affine = transform.to_kurbo();
         for (index, el) in elements.iter().enumerate() {
             let p = match *el {
                 PathEl::MoveTo(p) if index == 0 => p,
-                PathEl::LineTo(p) if index > 0 => p,
-                PathEl::ClosePath if index + 1 == elements.len() => break,
+                PathEl::MoveTo(p) if split.is_none() && len >= 3 => {
+                    split = Some(len);
+                    closed = false;
+                    p
+                }
+                PathEl::LineTo(p) if len != 0 && !closed => p,
+                PathEl::ClosePath if !closed && len - split.unwrap_or(0) >= 3 => {
+                    closed = true;
+                    continue;
+                }
                 _ => return None,
             };
             let p = ((affine * p).to_vec2() * f64::from(scale)).to_point();
+            // Validate the contour the GPU actually sees, including tiny
+            // edges or gaps that collapse when packed into float lanes.
+            let p = Point::new(f64::from(p.x as f32), f64::from(p.y as f32));
             if !p.is_finite()
                 || p.x.abs().max(p.y.abs()) > 65_536.
                 || vertices[..len].iter().any(|q| (p - *q).hypot2() < 1e-12)
@@ -274,65 +289,102 @@ impl LinearClip {
             *vertices.get_mut(len)? = p;
             len += 1;
         }
-        if len < 3 {
-            return None;
-        }
-        let contour = &mut vertices[..len];
-        // Reject any self-intersection, including a nonadjacent vertex
-        // touching an edge. At adjacent edges, reject backtracking as well
-        // as degenerate turns, which keeps the fragment winding unambiguous.
-        let side = |a: Point, b: Point, c: Point| (b - a).cross(c - a);
-        for i in 0..len {
-            let a = contour[i];
-            let b = contour[(i + 1) % len];
-            if side(a, b, contour[(i + 2) % len]).abs() <= 1e-8 {
+        let (first, second) = vertices[..len].split_at(split.unwrap_or(len));
+        let first_area = simple_contour_area(first)?;
+        let mut first_direction = first_area.signum();
+        let mut second_direction = 0.;
+        if split.is_some() {
+            let second_area = simple_contour_area(second)?;
+            if linear_edges(first)
+                .any(|(a, b)| linear_edges(second).any(|(c, d)| segments_meet(a, b, c, d)))
+            {
                 return None;
             }
-            for j in (i + 2)..len {
-                if i == 0 && j + 1 == len {
-                    continue;
+            let makes_hole = rule == incular_rendering::FillRule::EvenOdd
+                || first_area.signum() != second_area.signum();
+            if contour_contains(first, second[0]) {
+                if makes_hole {
+                    second_direction = -second_area.signum();
                 }
-                let c = contour[j];
-                let d = contour[(j + 1) % len];
-                let overlap =
-                    |a: f64, b: f64, c: f64, d: f64| a.min(b) <= c.max(d) && c.min(d) <= a.max(b);
-                if overlap(a.x, b.x, c.x, d.x)
-                    && overlap(a.y, b.y, c.y, d.y)
-                    && side(a, b, c) * side(a, b, d) <= 0.
-                    && side(c, d, a) * side(c, d, b) <= 0.
-                {
-                    return None;
-                }
+            } else if contour_contains(second, first[0]) {
+                first_direction = if makes_hole { -first_direction } else { 0. };
+                second_direction = second_area.signum();
+            } else {
+                second_direction = second_area.signum();
             }
         }
-        // Reject silhouettes whose signed area collapses after placement.
-        let origin = contour[0];
-        let area: f64 = contour[1..]
-            .windows(2)
-            .map(|pair| side(origin, pair[0], pair[1]))
-            .sum();
-        if area.abs() <= 1e-8 {
+
+        let mut result = Self {
+            bounds: transform.try_transform_rect_bbox(path.tight_bounds()?)?,
+            edges: [[0.; 4]; 8],
+            len: 0,
+        };
+        for (vertices, direction) in [(first, first_direction), (second, second_direction)] {
+            if direction == 0. {
+                continue;
+            }
+            for (mut a, mut b) in linear_edges(vertices) {
+                if direction < 0. {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                result.edges[result.len] = [a.x as f32, a.y as f32, b.x as f32, b.y as f32];
+                result.len += 1;
+            }
+        }
+        Some(result)
+    }
+
+    pub(crate) fn edges(&self) -> &[[f32; 4]] {
+        &self.edges[..self.len]
+    }
+}
+
+fn linear_edges(points: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
+    points
+        .iter()
+        .copied()
+        .zip(points.iter().copied().cycle().skip(1))
+}
+
+fn side(a: Point, b: Point, c: Point) -> f64 {
+    (b - a).cross(c - a)
+}
+
+fn segments_meet(a: Point, b: Point, c: Point, d: Point) -> bool {
+    let overlap = |a: f64, b: f64, c: f64, d: f64| a.min(b) <= c.max(d) && c.min(d) <= a.max(b);
+    overlap(a.x, b.x, c.x, d.x)
+        && overlap(a.y, b.y, c.y, d.y)
+        && side(a, b, c) * side(a, b, d) <= 0.
+        && side(c, d, a) * side(c, d, b) <= 0.
+}
+
+fn simple_contour_area(points: &[Point]) -> Option<f64> {
+    let len = points.len();
+    if len < 3 {
+        return None;
+    }
+    // Reject crossings or self-contact. A degenerate turn can backtrack
+    // through an adjacent edge and is not part of the bounded fast path.
+    for (i, (a, b)) in linear_edges(points).enumerate() {
+        if side(a, b, points[(i + 2) % len]).abs() <= 1e-8 {
             return None;
         }
-        if area < 0. {
-            contour.reverse();
+        for (j, (c, d)) in linear_edges(points).enumerate().skip(i + 2) {
+            if (i != 0 || j + 1 != len) && segments_meet(a, b, c, d) {
+                return None;
+            }
         }
-        Some(Self {
-            bounds: transform.try_transform_rect_bbox(path.tight_bounds()?)?,
-            vertices,
-            len,
-        })
     }
+    let area: f64 = linear_edges(points)
+        .map(|(a, b)| side(points[0], a, b))
+        .sum();
+    (area.abs() > 1e-8).then_some(area)
+}
 
-    pub(crate) fn edges(&self) -> impl Iterator<Item = [f32; 4]> + '_ {
-        (0..self.len).map(|i| {
-            let a = self.vertices[i];
-            let b = self.vertices[(i + 1) % self.len];
-            [a.x as f32, a.y as f32, b.x as f32, b.y as f32]
-        })
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.len
-    }
+fn contour_contains(points: &[Point], p: Point) -> bool {
+    linear_edges(points).fold(false, |inside, (a, b)| {
+        let crossed =
+            (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y);
+        inside ^ crossed
+    })
 }

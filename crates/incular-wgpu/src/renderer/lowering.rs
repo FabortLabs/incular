@@ -16,10 +16,10 @@ enum AnalyticPathClip {
 
 #[cfg(not(incular_d3d11))]
 impl AnalyticPathClip {
-    fn new(path: &Path, transform: Transform, scale: f32) -> Option<Self> {
+    fn new(path: &Path, rule: FillRule, transform: Transform, scale: f32) -> Option<Self> {
         ConvexClip::new(path, transform, scale)
             .map(Self::Convex)
-            .or_else(|| LinearClip::new(path, transform, scale).map(Self::Linear))
+            .or_else(|| LinearClip::new(path, rule, transform, scale).map(Self::Linear))
     }
 
     fn bounds(&self) -> Rect {
@@ -239,15 +239,15 @@ impl WgpuRenderer {
             return ClipState::Empty;
         }
         let first = self.soft_clips.len() as u32 + 1;
-        self.soft_clips.extend(shape.edges().map(|edge| GpuSoftClip {
-            rect: edge,
+        self.soft_clips.extend(shape.edges().iter().map(|edge| GpuSoftClip {
+            rect: *edge,
             radii: [0.; 4],
             link: [0; 4],
         }));
         self.soft_clips.push(GpuSoftClip {
             rect: [0.; 4],
             radii: [0.; 4],
-            link: [parent.soft_index(), 7, first, shape.len() as u32],
+            link: [parent.soft_index(), 7, first, shape.edges().len() as u32],
         });
         intersect_clip_with_rect(
             parent,
@@ -1566,7 +1566,7 @@ impl WgpuRenderer {
                     #[cfg(not(incular_d3d11))]
                     if *coverage == incular_painting::ClipCoverage::AntiAliasWithSaveLayer
                         && let Some(isolation) = isolation
-                        && let Some(shape) = AnalyticPathClip::new(path, transform, scale)
+                        && let Some(shape) = AnalyticPathClip::new(path, *fill_rule, transform, scale)
                     {
                         let end = crate::compositor::find_clip_end(commands, command_index)?;
                         let visible = Rect::from_origin_size(
@@ -1608,7 +1608,7 @@ impl WgpuRenderer {
                         ))
                         && let Some(state) = path.elliptical_rrect_clip()
                             .and_then(|shape| self.push_elliptical_rrect_clip(parent, shape, transform, scale))
-                            .or_else(|| AnalyticPathClip::new(path, transform, scale)
+                            .or_else(|| AnalyticPathClip::new(path, *fill_rule, transform, scale)
                                 .map(|shape| self.push_analytic_path_clip(parent, shape, scale)))
                     {
                         clips.push(state);

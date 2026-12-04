@@ -327,3 +327,115 @@ fn a_rotated_concave_clip_matches_square_area_under_both_fill_rules() {
         assert!(partial > 20);
     }
 }
+
+#[test]
+fn fractional_path_holes_respect_fill_rule_orientation_and_contour_order() {
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    let exterior = [(2., 2.), (14., 2.), (14., 14.), (2., 14.)];
+    let interior = [(5.25, 5.25), (10.75, 5.25), (10.75, 10.75), (5.25, 10.75)];
+    for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+        for reverse in [false, true] {
+            let mut inside = interior;
+            if reverse {
+                inside.reverse();
+            }
+            for first_is_inner in [false, true] {
+                let contours = if first_is_inner {
+                    [inside, exterior]
+                } else {
+                    [exterior, inside]
+                };
+                let mut builder = Path::builder();
+                for [first, rest @ ..] in contours {
+                    builder.move_to(Offset::new(first.0, first.1));
+                    for (x, y) in rest {
+                        builder.line_to(Offset::new(x, y));
+                    }
+                    builder.close();
+                }
+                let path = Arc::new(builder.build());
+                let aa = capture_with_rule(
+                    &mut renderer,
+                    path.clone(),
+                    rule,
+                    ClipCoverage::AntiAlias,
+                    &[Color::WHITE],
+                );
+                let saved = capture_with_rule(
+                    &mut renderer,
+                    path,
+                    rule,
+                    ClipCoverage::AntiAliasWithSaveLayer,
+                    &[Color::WHITE],
+                );
+                assert_eq!(aa.rgba8, saved.rgba8);
+                let hole = reverse || rule == FillRule::EvenOdd;
+                assert_eq!(alpha(&aa, 3, 3), 255);
+                assert_eq!(alpha(&aa, 15, 15), 0);
+                assert_eq!(alpha(&aa, 8, 8), if hole { 0 } else { 255 });
+                assert_eq!(alpha(&aa, 5, 8), if hole { 64 } else { 255 });
+            }
+        }
+    }
+}
+
+#[test]
+fn overlapping_contours_still_use_the_existing_fill_rule_stencil() {
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    let mut builder = Path::builder();
+    for (x, y) in [(2.25, 2.25), (6.25, 6.25)] {
+        builder.add_rect(Rect::from_origin_size(Offset::new(x, y), Size::new(8., 8.)));
+    }
+    let path = Arc::new(builder.build());
+    for (rule, middle) in [(FillRule::NonZero, 255), (FillRule::EvenOdd, 0)] {
+        let hard = capture_with_rule(
+            &mut renderer,
+            path.clone(),
+            rule,
+            ClipCoverage::HardEdge,
+            &[Color::WHITE],
+        );
+        let aa = capture_with_rule(
+            &mut renderer,
+            path.clone(),
+            rule,
+            ClipCoverage::AntiAlias,
+            &[Color::WHITE],
+        );
+        assert_eq!(aa.rgba8, hard.rgba8);
+        assert_eq!(alpha(&aa, 7, 7), middle);
+        assert_eq!(alpha(&aa, 4, 4), 255);
+    }
+}
+
+#[test]
+fn disjoint_contours_contribute_only_their_combined_fraction_of_a_pixel() {
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    let mut builder = Path::builder();
+    for (x, width) in [(2., 4.25), (6.75, 5.25)] {
+        builder.add_rect(Rect::from_origin_size(
+            Offset::new(x, 2.),
+            Size::new(width, 8.),
+        ));
+    }
+    let path = Arc::new(builder.build());
+    for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+        let image = capture_with_rule(
+            &mut renderer,
+            path.clone(),
+            rule,
+            ClipCoverage::AntiAlias,
+            &[Color::WHITE],
+        );
+        assert_eq!(alpha(&image, 5, 6), 255);
+        assert_eq!(alpha(&image, 6, 6), 128);
+        assert_eq!(alpha(&image, 7, 6), 255);
+        assert_eq!(alpha(&image, 6, 11), 0);
+    }
+}

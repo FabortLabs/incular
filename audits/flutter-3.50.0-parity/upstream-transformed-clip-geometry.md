@@ -611,3 +611,24 @@ do not. Native readback also compares the full rotated, fractional
 contour against an independent clipped-polygon area calculation under
 both fill rules. These are authored comparisons, not original
 registration credit.
+
+#### Two disjoint or nested straight contours
+
+The same bounded scan also handles two contours sharing a total of
+eight edges. For a nested pair, parity always toggles the inside
+state under even-odd; under nonzero a same-winding inner boundary is
+redundant and a reversed one cuts a hole. The order of the recorded
+contours does not affect the result. Disjoint contours contribute
+only their respective areas, even if both reach the same device
+pixel. Crossing or touching contours still fall back to the winding
+stencil, and geometry is validated at the precision uploaded to
+the shader.
+
+In both engines the tiny fractional-hole fixture has identical
+solid interior and exterior controls under both fill rules, either
+inner winding and either contour order. The tested hole fringe is
+alpha 63 in pinned Flutter and 64 in WGPU; there is no claim of exact
+alpha parity. Ordinary and saved native captures agree when drawing
+one color. The overlap control still distinguishes a filled nonzero
+intersection from an even-odd hole. No extra mask texture is used,
+and there is no change to the original registration count.
