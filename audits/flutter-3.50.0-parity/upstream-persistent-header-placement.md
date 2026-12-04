@@ -141,12 +141,23 @@ child's actual hit region. This comparison does not exercise invalid
 geometry from an undersized pinned child at zero scroll. It adds
 no upstream registration credit.
 
-## Open Dart diagnostics comparison
+## Diagnostics without reentering the header delegate
 
-The pinned :484 original passed. It replaces a live delegate getter
-with one that throws during `toStringDeep`, then requires an inline
-`EXCEPTION (FlutterError)` property while the render-tree dump continues.
-Incular currently supplies persistent header extent numbers directly
-rather than callable property getters, and has no equivalent Dart-style
-render-tree dump. The normal pinned layout has been compared; the
-exception-isolation and diagnostic output are not paired.
+The unchanged pinned :484 passed. Flutter's getter throws after
+layout; the render-tree dump still contains the committed 200 px
+sliver geometry and child and prints an inline
+`EXCEPTION (FlutterError)` for the failing property.
+
+The mounted Incular fixture uses the same 100–200 px pinned
+extents in an 800 × 600 viewport. It verifies 200 px scroll,
+paint, max-paint, and cache extents, a 100 px obstruction, and
+the same painted 800 × 200 child at (0, 0). The test then arms
+the live Rust header builder to panic if called again and
+requests the actual retained diagnostic subtree twice. Both
+reports include the mounted child and its measured size. They
+do not execute layout or builds, move the child, or invalidate
+the display list. All 21 focused native header tests passed.
+
+This is a paired diagnostic difference. Incular takes typed
+extent values rather than invoking Dart-style overridable
+getters, so there is no exception sentinel for the property.

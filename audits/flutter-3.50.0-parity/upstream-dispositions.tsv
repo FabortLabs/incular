@@ -7489,7 +7489,7 @@ packages/flutter/test/widgets/sliver_persistent_header_test.dart	812	SliverPersi
 packages/flutter/test/widgets/sliver_persistent_header_test.dart	36	_SliverScrollingPersistentHeader should update stretchConfiguration	paired-match	upstream-persistent-header-placement.md#updating-mounted-header-settings
 packages/flutter/test/widgets/sliver_persistent_header_test.dart	70	_SliverPinnedPersistentHeader should update stretchConfiguration	paired-match	upstream-persistent-header-placement.md#updating-mounted-header-settings
 packages/flutter/test/widgets/sliver_persistent_header_test.dart	105	_SliverPinnedPersistentHeader should update showOnScreenConfiguration	paired-match	upstream-persistent-header-placement.md#updating-mounted-header-settings
-packages/flutter/test/widgets/sliver_persistent_header_test.dart	484	SliverPersistentHeader - toStringDeep of maxExtent that throws	reference-ran-incular-open	upstream-persistent-header-placement.md#open-dart-diagnostics-comparison
+packages/flutter/test/widgets/sliver_persistent_header_test.dart	484	SliverPersistentHeader - toStringDeep of maxExtent that throws	paired-mismatch	upstream-persistent-header-placement.md#diagnostics-without-reentering-the-header-delegate
 packages/flutter/test/widgets/scrollable_restoration_test.dart	10	CustomScrollView restoration	paired-match	upstream-scrollable-restoration.md#customscrollview-and-natural-sliver-rows
 packages/flutter/test/widgets/scrollable_restoration_test.dart	31	ListView restoration	paired-match	upstream-scrollable-restoration.md#static-and-custom-listview-constructors
 packages/flutter/test/widgets/scrollable_restoration_test.dart	48	ListView.builder restoration	paired-match	upstream-scrollable-restoration.md#static-and-custom-listview-constructors

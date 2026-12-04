@@ -1107,3 +1107,84 @@ fn short_persistent_delegate_floating_pinned_near_the_end() {
         true,
     );
 }
+
+#[test]
+fn persistent_header_diagnostics_keep_the_committed_geometry_without_running_the_delegate() {
+    use incular_core::DiagnosticLevel;
+    use std::{cell::Cell, rc::Rc};
+
+    let deny_calls = Rc::new(Cell::new(false));
+    let visits = Rc::new(Cell::new(0));
+    let header = SliverPersistentHeader::with_delegate(100., 200., {
+        let deny_calls = deny_calls.clone();
+        let visits = visits.clone();
+        move |_, _| {
+            assert!(
+                !deny_calls.get(),
+                "inspection reentered the live header builder"
+            );
+            visits.set(visits.get() + 1);
+            fixed_header_content()
+        }
+    })
+    .scroll_behavior(SliverHeaderScrollBehavior::Pinned);
+    let (header, measured) = observed(header);
+    let position = ScrollController::new();
+    let mut tree = mount(vec![header], &position, ScrollPhysics::CLAMPING);
+    let at = Instant::now();
+    frame(&mut tree, at);
+    let child = tree.element_with_key(&HEADER_KEY).unwrap();
+    let render = tree.render_id(child).unwrap();
+    let viewport = tree.root().unwrap();
+    let measured = measured.get().unwrap();
+    assert_eq!(measured.constraints.scroll_offset, 0.);
+    assert_eq!(measured.constraints.preceding_scroll_extent, 0.);
+    assert_eq!(measured.constraints.remaining_paint_extent, 600.);
+    assert_eq!(measured.constraints.viewport_main_axis_extent, 600.);
+    assert_eq!(measured.constraints.cross_axis_extent, 800.);
+    assert_eq!(measured.geometry.scroll_extent, 200.);
+    assert_eq!(measured.geometry.paint_extent, 200.);
+    assert_eq!(measured.geometry.max_paint_extent, 200.);
+    assert_eq!(measured.geometry.cache_extent, 200.);
+    assert_eq!(measured.geometry.max_scroll_obstruction_extent, 100.);
+    assert_eq!(measured.local_child, 0.);
+    let initial = tree.element_bounds(child).unwrap();
+    assert_eq!(
+        initial,
+        Rect::from_origin_size(Offset::ZERO, Size::new(800., 200.))
+    );
+    let rendered = tree.paint();
+    assert!(
+        rendered
+            .commands()
+            .iter()
+            .any(|command| { matches!(command, incular_rendering::PaintCommand::GlyphRun { .. }) })
+    );
+    let retained_viewport = tree.sliver_viewport_diagnostics().unwrap();
+    assert_eq!(retained_viewport.viewport_extent, 600.);
+    assert_eq!(retained_viewport.materialized_item_count, 1);
+    let previous_calls = visits.get();
+    assert!(previous_calls > 0);
+    deny_calls.set(true);
+    let before = tree.diagnostics();
+    let inspect = |tree: &WidgetTree| {
+        tree.element_diagnostics(viewport)
+            .unwrap()
+            .to_string_deep(DiagnosticLevel::Info)
+    };
+    let first = inspect(&tree);
+    assert!(first.contains("Text"), "{first}");
+    assert!(
+        first.contains("800.0") && first.contains("200.0"),
+        "{first}"
+    );
+    assert_eq!(first, inspect(&tree));
+    assert_eq!(visits.get(), previous_calls);
+    assert_eq!(tree.diagnostics().layouts, before.layouts);
+    assert_eq!(tree.diagnostics().rebuilds, before.rebuilds);
+    assert_eq!(tree.render_id(child), Some(render));
+    assert_eq!(tree.element_bounds(child), Some(initial));
+    assert_eq!(tree.sliver_viewport_diagnostics(), Some(retained_viewport));
+    assert!(tree.paint().shares_buffer(&rendered));
+    tree.verify_invariants().unwrap();
+}
