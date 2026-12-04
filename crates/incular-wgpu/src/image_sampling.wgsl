@@ -170,14 +170,14 @@ fn bilinear_mip(uv: vec2<f32>, level: i32) -> vec4<f32> {
     );
 }
 
+// The CPU clamps `lod` to the chain's highest level: WebGL2 cannot query
+// the level count, and at the highest level the fraction is zero.
 fn mipmapped_image(uv: vec2<f32>, lod: f32) -> vec4<f32> {
-    let last = i32(textureNumLevels(image)) - 1;
-    let lower = min(i32(floor(lod)), last);
-    let upper = min(lower + 1, last);
+    let lower = i32(floor(lod));
     var sum = bilinear_mip(uv, lower);
     let fraction = fract(lod);
-    if lower != upper && fraction != 0. {
-        sum = mix(sum, bilinear_mip(uv, upper), fraction);
+    if fraction != 0. {
+        sum = mix(sum, bilinear_mip(uv, lower + 1), fraction);
     }
     if sum.a > 0. {
         return vec4<f32>(sum.rgb / sum.a, sum.a);

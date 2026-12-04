@@ -103,19 +103,20 @@ impl RawImageMipper {
 }
 
 impl WgpuRenderer {
-    pub(super) fn ensure_raw_image_mips(&mut self, id: ImageId) -> bool {
-        let Some(entry) = self.image_cache.get(&id) else {
-            return false;
-        };
-        if entry.resource.mips.is_some() {
-            return true;
-        }
+    /// Builds the image's full mip chain once and returns its highest level,
+    /// or `None` when the image has no levels above its base. Shaders cannot
+    /// query the level count on WebGL2, so callers clamp LODs to this level.
+    pub(super) fn ensure_raw_image_mips(&mut self, id: ImageId) -> Option<u32> {
+        let entry = self.image_cache.get(&id)?;
         let source = entry.resource.resource.clone();
         let width = source.width;
         let height = source.height;
         let levels = u32::BITS - width.max(height).leading_zeros();
         if levels <= 1 {
-            return false;
+            return None;
+        }
+        if entry.resource.mips.is_some() {
+            return Some(levels - 1);
         }
         let mipper = self
             .raw_image_mipper
@@ -152,13 +153,11 @@ impl WgpuRenderer {
             bytes += u64::from((width >> level).max(1)) * u64::from((height >> level).max(1)) * 4;
         }
         self.submit(encoder);
-        let Some(entry) = self.image_cache.get_mut(&id) else {
-            return false;
-        };
+        let entry = self.image_cache.get_mut(&id)?;
         entry.resource.mips = Some(GpuImageMips {
             view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
             bytes,
         });
-        true
+        Some(levels - 1)
     }
 }

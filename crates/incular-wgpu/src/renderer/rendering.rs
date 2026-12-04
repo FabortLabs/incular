@@ -311,7 +311,12 @@ impl WgpuRenderer {
         let clip_bindings = if self.soft_clips.is_empty() {
             self.no_soft_clip.clone()
         } else {
-            SoftClipBindings::create(&self.device, &self.soft_clip_layout, &self.soft_clips)
+            SoftClipBindings::create(
+                &self.device,
+                &self.queue,
+                &self.soft_clip_layout,
+                &self.soft_clips,
+            )
         };
         let mut pending = batches.iter().peekable();
         while let Some(batch) = pending.next() {

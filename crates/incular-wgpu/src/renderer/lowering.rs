@@ -645,8 +645,10 @@ impl WgpuRenderer {
                     #[cfg(not(incular_d3d11))]
                     let mip_lod = if *sampling == ImageSampling::LinearMipmap {
                         let lod = instance.image_mip_lod(source.size);
-                        if lod > 0. && self.ensure_raw_image_mips(image.id()) {
-                            lod
+                        if lod > 0.
+                            && let Some(top) = self.ensure_raw_image_mips(image.id())
+                        {
+                            lod.min(top as f32)
                         } else {
                             0.
                         }

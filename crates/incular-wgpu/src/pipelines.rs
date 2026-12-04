@@ -96,6 +96,17 @@ pub(crate) struct GpuSoftClip {
     pub(crate) link: [u32; 4],
 }
 
+/// Clip nodes per row of the clip table texture. Each node is three
+/// `Rgba32Uint` texels, so a row is 768 texels wide: within the 2048-texel
+/// minimum that WebGL2 adapters guarantee. Must match `soft_clip.wgsl`.
+#[cfg(not(incular_d3d11))]
+const SOFT_CLIPS_PER_ROW: usize = 256;
+#[cfg(not(incular_d3d11))]
+const SOFT_CLIP_TEXELS: usize = size_of::<GpuSoftClip>() / 16;
+
+/// The frame's clip table and per-draw index uniforms. The table is a
+/// `Rgba32Uint` texture rather than a storage buffer because WebGL2 has no
+/// fragment storage buffers; `textureLoad` returns the exact bits.
 #[cfg(not(incular_d3d11))]
 #[derive(Clone)]
 pub(crate) struct SoftClipBindings {
@@ -107,19 +118,41 @@ pub(crate) struct SoftClipBindings {
 impl SoftClipBindings {
     pub(crate) fn create(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
         nodes: &[GpuSoftClip],
     ) -> Self {
         let stride = device.limits().min_uniform_buffer_offset_alignment.max(16);
-        let mut storage = Vec::with_capacity(nodes.len() + 1);
+        let count = nodes.len() + 1;
+        let row = count.min(SOFT_CLIPS_PER_ROW);
+        let rows = count.div_ceil(SOFT_CLIPS_PER_ROW);
+        // Index zero is the empty stack; the last row is padded so the
+        // upload covers whole texture rows.
+        let mut storage = Vec::with_capacity(row * rows);
         storage.push(GpuSoftClip::zeroed());
         storage.extend_from_slice(nodes);
-        let masks = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("incular rounded clip stack"),
-            contents: bytemuck::cast_slice(&storage),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let mut indices = vec![0; storage.len() * stride as usize];
+        storage.resize(row * rows, GpuSoftClip::zeroed());
+        let masks = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("incular rounded clip stack"),
+                size: wgpu::Extent3d {
+                    width: (row * SOFT_CLIP_TEXELS) as u32,
+                    height: rows as u32,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Uint,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            bytemuck::cast_slice(&storage),
+        );
+        let masks = masks.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut indices = vec![0; count * stride as usize];
         for (index, block) in indices.chunks_exact_mut(stride as usize).enumerate() {
             block[..4].copy_from_slice(&(index as u32).to_le_bytes());
         }
@@ -134,7 +167,7 @@ impl SoftClipBindings {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: masks.as_entire_binding(),
+                    resource: wgpu::BindingResource::TextureView(&masks),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -806,12 +839,10 @@ impl SharedBindGroupLayoutsOwned {
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
                         visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: wgpu::BufferSize::new(
-                                std::mem::size_of::<GpuSoftClip>() as u64,
-                            ),
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Uint,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
                         },
                         count: None,
                     },
@@ -1055,7 +1086,7 @@ pub(crate) async fn create_shared_pipeline_resources(
             soft_clip: soft_clip_layout,
     } = owned_bind_group_layouts.clone();
     #[cfg(not(incular_d3d11))]
-    let no_soft_clip = SoftClipBindings::create(device, &soft_clip_layout, &[]);
+    let no_soft_clip = SoftClipBindings::create(device, queue, &soft_clip_layout, &[]);
     let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("incular glyph atlas sampler"),
         address_mode_u: wgpu::AddressMode::ClampToEdge,

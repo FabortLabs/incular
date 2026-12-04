@@ -1,7 +1,7 @@
 
 // Per-instance values are passed flat; only `local` and `coverage` vary
 // across the mesh.
-struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f32>, @location(1) @interpolate(flat) color: vec4<f32>, @location(2) @interpolate(flat) gradient: vec4<f32>, @location(3) @interpolate(flat) options: vec4<f32>, @location(4) @interpolate(flat) gradient_ext: vec4<f32>, @location(5) @interpolate(linear) coverage: f32, @location(6) @interpolate(flat) device_mapping: vec3<f32> };
+struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f32>, @location(1) @interpolate(flat) color: vec4<f32>, @location(2) @interpolate(flat) gradient: vec4<f32>, @location(3) @interpolate(flat) options: vec4<f32>, @location(4) @interpolate(flat) gradient_ext: vec4<f32>, @location(5) coverage: vec2<f32>, @location(6) @interpolate(flat) device_mapping: vec3<f32> };
 @group(0) @binding(0) var gradient_lut: texture_2d<f32>;
 @group(0) @binding(1) var gradient_sampler: sampler;
 @vertex fn vs_main(@location(0) local: vec2<f32>, @location(1) affine: vec4<f32>, @location(2) translation: vec4<f32>, @location(3) surface: vec4<f32>, @location(4) color: vec4<f32>, @location(5) gradient: vec4<f32>, @location(6) options: vec4<f32>, @location(7) gradient_ext: vec4<f32>, @location(8) extrude: vec2<f32>, @location(9) coverage: f32) -> Out {
@@ -39,7 +39,9 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
       cap_normal.x * edge_shift - edge_normal.x * cap_shift,
     ) / determinant;
   }
-  out.coverage = coverage;
+  // Coverage is screen-linear. WebGL2 has no `noperspective`, so carry
+  // `(coverage * w, w)`: their perspective-correct ratio is the linear value.
+  out.coverage = vec2<f32>(coverage * w, w);
   out.position = vec4<f32>((physical.x / surface.x * 2. - 1.) * w, (1. - physical.y / surface.y * 2.) * w, 0., w);
   out.color = color;
   out.local = local;
@@ -75,6 +77,6 @@ fn stable_sample(i: Out) -> vec2<f32> {
 fn draw_color(i: Out) -> vec4<f32> {
   // Solid fills, the common case, never touch the gradient texture.
   var c=i.color; if(i.options.x>0.) { c=gradient_sample(stable_sample(i),i.options.x,i.gradient,i.gradient_ext); }
-  return vec4(c.rgb,c.a*clamp(i.coverage,0.,1.)); }
+  return vec4(c.rgb,c.a*clamp(i.coverage.x / i.coverage.y,0.,1.)); }
 
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> { return draw_color(input); }

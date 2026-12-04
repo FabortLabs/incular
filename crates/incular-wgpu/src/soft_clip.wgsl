@@ -5,8 +5,19 @@ struct SoftClip {
   radii: vec4<f32>,
   link: vec4<u32>,
 }
-@group(1) @binding(0) var<storage, read> soft_clips: array<SoftClip>;
+// The table is a texture of three texels per node, 256 nodes per row
+// (`SOFT_CLIPS_PER_ROW`): WebGL2 has no fragment storage buffers.
+@group(1) @binding(0) var soft_clip_table: texture_2d<u32>;
 @group(1) @binding(1) var<uniform> soft_clip_index: vec4<u32>;
+
+fn soft_clip(index: u32) -> SoftClip {
+  let texel = vec2<u32>((index % 256u) * 3u, index / 256u);
+  return SoftClip(
+    bitcast<vec4<f32>>(textureLoad(soft_clip_table, texel, 0)),
+    bitcast<vec4<f32>>(textureLoad(soft_clip_table, texel + vec2(1u, 0u), 0)),
+    textureLoad(soft_clip_table, texel + vec2(2u, 0u), 0),
+  );
+}
 
 // Pixel-square intersection with a half-plane. Along a diagonal the
 // projected box is triangular at its extremes, not a linear ramp.
@@ -35,7 +46,7 @@ fn convex_clip_weight(point: vec2<f32>, inner: vec4<f32>, first: u32, count: u32
   }
   var weight = 1.;
   for (var i = 0u; i < count; i += 1u) {
-    let edge = soft_clips[first + i];
+    let edge = soft_clip(first + i);
     let normal = edge.radii.xy;
     let distance = dot(normal, point - edge.rect.xy);
     // A pixel that meets two edges at a polygon corner uses both
@@ -84,7 +95,7 @@ fn elliptical_rrect_clip_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
   if (any(side <= -footprint)) {
     return 0.;
   }
-  let corners = soft_clips[mask.link.z];
+  let corners = soft_clip(mask.link.z);
   let left = max(corners.rect.x, corners.rect.w);
   let top = max(corners.radii.x, corners.radii.y);
   let right = max(corners.rect.y, corners.rect.z);
@@ -120,7 +131,7 @@ fn clip_weight(point: vec2<f32>) -> f32 {
   var index = soft_clip_index.x;
   var weight = 1.0;
   while (index != 0u) {
-    let mask = soft_clips[index];
+    let mask = soft_clip(index);
     if (mask.link.y == 4u) {
       weight *= convex_clip_weight(point, mask.rect, mask.link.z, mask.link.w);
     } else if (mask.link.y == 5u) {

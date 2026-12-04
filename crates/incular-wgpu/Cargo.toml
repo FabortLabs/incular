@@ -77,7 +77,7 @@ postcard = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 wgpu = { workspace = true, features = ["wgsl"] }
-naga = { version = "30", default-features = false, features = ["wgsl-in", "serialize"] }
+naga = { version = "30", default-features = false, features = ["wgsl-in", "serialize", "glsl-out"] }
 fontdue = { workspace = true }
 raw-window-handle = { workspace = true }
 trybuild = { workspace = true }

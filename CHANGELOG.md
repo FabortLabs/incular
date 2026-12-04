@@ -908,6 +908,18 @@ a version and date when publishing.
   the FXC shader compiler. Previously every morphology (dilate, erode) and
   viewport stretch effect failed with error X3500 on those adapters.
 
+- The web build runs on WebGL2 again. Every page had failed at startup,
+  because the shaders used three features that GLSL ES 3.00 lacks:
+  - The antialiased clip table was a fragment storage buffer. It is now an
+    `Rgba32Uint` texture on every backend.
+  - Mipmapped images queried `textureNumLevels`. The CPU now clamps the
+    level of detail to the image's highest mip.
+  - Path coverage used a `noperspective` varying. It is now carried as a
+    ratio that interpolates to the same screen-linear value.
+
+  A new test translates every built-in shader to WebGL2 GLSL, so these
+  regressions now fail CI.
+
 - A LinearBorder now reserves a Container's logical start or end space
   on the same side it paints, including during a live RTL change.
 
