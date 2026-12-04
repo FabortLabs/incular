@@ -293,3 +293,17 @@ the sample (10,17). Weight one gives the ordinary quadratic. Both
 pinned cases and 18 focused native path tests passed. No original
 registration was added. Positive rational-conic public control bounds
 are a separate comparison from topology and containment.
+
+## Rational conic control bounds
+
+For a conic with control point (50,-70), Flutter reports top=-70 even
+though the drawn curve does not reach that point. Native previously
+reported top=-10.945432, from the approximation cubics. The new public
+bounds use the original conic control and endpoint rather than exposing
+the internal subdivision. Adding the path to a longer contour and
+translating or rotating it preserve the relevant controls, and
+weights 0.4, 2 and 1000 retain the same input bounds. Tight culling
+bounds and the interned mesh identity are still based on drawn geometry.
+
+The pinned probe and 27 focused native curve, stencil and clip tests
+passed. This authored comparison adds no original registration.

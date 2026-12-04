@@ -27,12 +27,26 @@ pub struct Path {
     geometry: Arc<PathGeometry>,
     fill_rule: FillRule,
     elliptical_rrect: Option<Arc<EllipticalRRectClip>>,
+    conics: Option<Arc<ConicPathMetadata>>,
 }
 #[derive(Debug)]
 struct PathGeometry {
     id: PathId,
     path: BezPath,
     tight_bounds: Option<Rect>,
+    control_bounds: OnceLock<Option<Rect>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ConicSpan {
+    first: usize,
+    end: usize,
+    control: Point,
+}
+
+#[derive(Debug)]
+struct ConicPathMetadata {
+    spans: Box<[ConicSpan]>,
     control_bounds: OnceLock<Option<Rect>>,
 }
 /// Analytic form of a path constructed as a rounded rectangle. Radii
@@ -52,6 +66,11 @@ impl PartialEq for Path {
         self.id() == other.id()
             && self.fill_rule == other.fill_rule
             && self.elliptical_rrect == other.elliptical_rrect
+            && match (&self.conics, &other.conics) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.spans == b.spans,
+                _ => false,
+            }
     }
 }
 
@@ -96,6 +115,7 @@ impl InternTable {
                 geometry,
                 fill_rule: FillRule::NonZero,
                 elliptical_rrect: None,
+                conics: None,
             };
         }
         if self.paths.len() >= self.sweep_at.max(Self::MIN_SWEEP) {
@@ -119,6 +139,7 @@ impl InternTable {
             geometry,
             fill_rule: FillRule::NonZero,
             elliptical_rrect: None,
+            conics: None,
         }
     }
 }
@@ -201,10 +222,74 @@ impl Path {
     /// points. Returns no rectangle for an empty or non-finite path.
     #[must_use]
     pub fn bounds(&self) -> Option<Rect> {
+        if let Some(conics) = &self.conics {
+            return *conics.control_bounds.get_or_init(|| {
+                self.source_control_bounds(&conics.spans)
+            });
+        }
         *self.geometry.control_bounds.get_or_init(|| {
             let path = self.bez_path();
             (!path.elements().is_empty() && path.is_finite()).then(|| as_rect(path.control_box()))
         })
+    }
+
+    fn conic_spans(&self) -> &[ConicSpan] {
+        self.conics.as_ref().map_or(&[], |conics| &conics.spans)
+    }
+
+    fn with_conic_spans(mut self, spans: Vec<ConicSpan>) -> Self {
+        self.conics = (!spans.is_empty()).then(|| {
+            Arc::new(ConicPathMetadata {
+                spans: spans.into_boxed_slice(),
+                control_bounds: OnceLock::new(),
+            })
+        });
+        self
+    }
+
+    fn source_control_bounds(&self, conics: &[ConicSpan]) -> Option<Rect> {
+        let path = self.bez_path();
+        if !path.is_finite() {
+            return None;
+        }
+        let mut bounds: Option<kurbo::Rect> = None;
+        let mut add = |point| {
+            bounds = Some(bounds.map_or(
+                kurbo::Rect::from_points(point, point),
+                |bounds| bounds.union_pt(point),
+            ));
+        };
+        // Replace each expanded run by the original rational control and
+        // endpoint. The cubics are a mesh representation, not input verbs.
+        let mut spans = conics.iter().peekable();
+        for (index, element) in path.elements().iter().enumerate() {
+            if let Some(span) = spans.peek() && index >= span.first {
+                if index == span.first {
+                    add(span.control);
+                }
+                if index + 1 == span.end {
+                    if let Some(end) = element.end_point() {
+                        add(end);
+                    }
+                    spans.next();
+                }
+                continue;
+            }
+            match *element {
+                PathEl::MoveTo(p) | PathEl::LineTo(p) => add(p),
+                PathEl::QuadTo(c, p) => {
+                    add(c);
+                    add(p);
+                }
+                PathEl::CurveTo(a, b, p) => {
+                    add(a);
+                    add(b);
+                    add(p);
+                }
+                PathEl::ClosePath => {}
+            }
+        }
+        bounds.map(as_rect)
     }
     /// Tight bounds of the actual curve geometry, for culling and paint damage.
     #[must_use]
@@ -423,8 +508,15 @@ impl Path {
     #[must_use]
     pub fn transformed(&self, transform: Transform) -> Self {
         let mut path = self.bez_path().clone();
-        path.apply_affine(transform.to_kurbo());
-        let mut transformed = Self::from_bez_path(path).with_fill_rule(self.fill_rule);
+        let affine = transform.to_kurbo();
+        path.apply_affine(affine);
+        let spans = self.conic_spans().iter().map(|span| ConicSpan {
+            control: affine * span.control,
+            ..*span
+        }).collect();
+        let mut transformed = Self::from_bez_path(path)
+            .with_fill_rule(self.fill_rule)
+            .with_conic_spans(spans);
         transformed.elliptical_rrect = self.elliptical_rrect.as_ref().map(|shape| {
             Arc::new(EllipticalRRectClip {
                 transform: transform.then(shape.transform),
@@ -442,6 +534,7 @@ impl Default for Path {
 #[derive(Default)]
 pub struct PathBuilder {
     path: BezPath,
+    conics: Vec<ConicSpan>,
 }
 impl PathBuilder {
     /// Flutter begins an implicit contour at zero, or at the starting point
@@ -525,7 +618,10 @@ impl PathBuilder {
             append_conic(path, p0, left_control, middle, half, depth - 1);
             append_conic(path, middle, right_control, p2, half, depth - 1);
         }
-        append_conic(&mut self.path, start, point(control), point(end), weight, 2);
+        let first = self.path.elements().len();
+        let control = point(control);
+        append_conic(&mut self.path, start, control, point(end), weight, 2);
+        self.conics.push(ConicSpan { first, end: self.path.elements().len(), control });
         self
     }
 
@@ -581,6 +677,12 @@ impl PathBuilder {
     /// Adds every contour of `path`, as Flutter `Path.addPath` with no
     /// offset.
     pub fn append(&mut self, path: &Path) -> &mut Self {
+        let base = self.path.elements().len();
+        self.conics.extend(path.conic_spans().iter().map(|span| ConicSpan {
+            first: base + span.first,
+            end: base + span.end,
+            ..*span
+        }));
         self.path.extend(path.bez_path().elements().iter().copied());
         self
     }
@@ -593,7 +695,7 @@ impl PathBuilder {
     }
     #[must_use]
     pub fn build(self) -> Path {
-        Path::from_bez_path(self.path)
+        Path::from_bez_path(self.path).with_conic_spans(self.conics)
     }
 }
 
