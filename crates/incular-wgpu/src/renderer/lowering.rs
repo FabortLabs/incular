@@ -1772,9 +1772,32 @@ impl WgpuRenderer {
         let matrix = Matrix4::translation(-f64::from(origin.x), -f64::from(origin.y), 0.)
             .multiply(projection)
             .multiply(Matrix4::from_affine(transform));
+        let surface = [self.target_width as f32, self.target_height as f32];
+        if color.alpha == 255
+            && scale.is_finite()
+            && scale > 0.
+            && let Some(corners) = diagonal_stroke_corners(path, stroke.width, stroke.cap)
+        {
+            let [_, _, _, wx, _, _, _, wy, _, _, _, _, _, _, _, w0] = *matrix.columns();
+            // Positive and bounded W at every corner keeps the whole
+            // convex stroke on the visible side of the projection pole.
+            if corners.iter().all(|p| {
+                let w = wx * p.x + wy * p.y + w0;
+                w.is_finite() && w > 0.125
+            }) {
+                let polygon = corners.map(|p| {
+                    let p = matrix.transform_point(incular_core::Point64::new(p.x, p.y));
+                    kurbo::Point::new(p.x * f64::from(scale), p.y * f64::from(scale))
+                });
+                if let Some(instance) = convex_solid_instance(polygon, 4, color, surface)
+                    && self.append_convex_path(batches, clip, instance)
+                {
+                    return true;
+                }
+            }
+        }
         let Some(instance) = projective_solid_stroke_instance(
-            path, stroke, color, matrix, scale,
-            [self.target_width as f32, self.target_height as f32],
+            path, stroke, color, matrix, scale, surface,
         ) else { return false };
         let Some(kind) = stroke_mesh_kind(stroke, PathPlacement { transform, scale }) else {
             return false;

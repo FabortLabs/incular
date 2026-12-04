@@ -1004,6 +1004,44 @@ pub(crate) fn convex_path_instance(
         polygon[count] = point;
         count += 1;
     }
+    convex_solid_instance(polygon, count, color, surface)
+}
+
+/// Return a butt stroke's outline without tessellating or allocating a path.
+/// Axis-aligned strokes, other cap styles, and hairlines keep their own AA.
+pub(crate) fn diagonal_stroke_corners(
+    path: &Path,
+    width: f32,
+    cap: incular_painting::LineCap,
+) -> Option<[kurbo::Point; 4]> {
+    use kurbo::PathEl;
+    if !width.is_finite() || width <= 0. || cap != incular_painting::LineCap::Butt {
+        return None;
+    }
+    let [PathEl::MoveTo(start), PathEl::LineTo(end)] = path.bez_path().elements() else {
+        return None;
+    };
+    let delta = *end - *start;
+    if !delta.is_finite() || delta.x == 0. || delta.y == 0. {
+        return None;
+    }
+    let length = delta.hypot();
+    if !length.is_finite() || length == 0. {
+        return None;
+    }
+    let normal = kurbo::Vec2::new(-delta.y, delta.x) * (f64::from(width) / (2. * length));
+    Some([*start + normal, *end + normal, *end - normal, *start - normal])
+}
+
+pub(crate) fn convex_solid_instance(
+    polygon: [kurbo::Point; 4],
+    count: usize,
+    color: Color,
+    surface: [f32; 2],
+) -> Option<GpuPathInstance> {
+    if color.alpha != 255 {
+        return None;
+    }
     let scan = prepare_convex_scan(polygon, count)?;
     let ConvexScan {
         vertices: polygon,

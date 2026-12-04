@@ -456,6 +456,143 @@ fn compound_stroke_readback_preserves_contours_under_perspective() {
 }
 
 #[test]
+fn diagonal_butt_stroke_and_geometric_outline_readback() {
+    use incular_rendering::{Brush, Path, Stroke};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for diagonal stroke readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let matrix = Matrix4::translation(6., 9.25, 0.).multiply(Matrix4::from_columns([
+        1., 0., 0., 0., 0., 1., 0., 0.018, 0., 0., 1., 0., 0., 0., 0., 1.,
+    ]));
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(64., 48.));
+    let start = Point64::new(10., 9.);
+    let end = Point64::new(52., 33.);
+    let length = (42_f64).hypot(24.);
+    let normal = (-24. / length, 42. / length);
+    let corner = |point: Point64, side: f64| {
+        Point64::new(point.x + side * normal.0, point.y + side * normal.1)
+    };
+    let corners = [
+        corner(start, 1.),
+        corner(end, 1.),
+        corner(end, -1.),
+        corner(start, -1.),
+    ];
+    for projected in [false, true] {
+        let mut first = None;
+        for (stroke, reversed) in [(false, false), (true, false), (true, true)] {
+            let mut path = Path::builder();
+            let brush = Brush::Solid(Color::BLACK);
+            let command = if stroke {
+                let [start, end] = if reversed { [end, start] } else { [start, end] };
+                path.move_to(Offset::new(start.x as f32, start.y as f32))
+                    .line_to(Offset::new(end.x as f32, end.y as f32));
+                PaintCommand::StrokePath {
+                    path: Arc::new(path.build()),
+                    brush,
+                    stroke: Stroke {
+                        width: 2.,
+                        ..Stroke::default()
+                    },
+                }
+            } else {
+                let corners = corners.map(|corner| {
+                    let corner = if projected {
+                        matrix.transform_point(corner)
+                    } else {
+                        corner
+                    };
+                    Offset::new(corner.x as f32, corner.y as f32)
+                });
+                path.move_to(corners[0])
+                    .line_to(corners[1])
+                    .line_to(corners[2])
+                    .line_to(corners[3])
+                    .close();
+                PaintCommand::FillPath {
+                    path: Arc::new(path.build()),
+                    brush,
+                    fill_rule: incular_rendering::FillRule::NonZero,
+                }
+            };
+            let mut list = DisplayList::new();
+            list.push(command);
+            let mut tree = LayerTree::new();
+            let root = tree.create_transform(Transform::IDENTITY);
+            let picture = tree.create_picture(list, bounds);
+            if projected && stroke {
+                let projection = tree.create_projective_transform(matrix);
+                tree.set_children(root, vec![projection]);
+                tree.set_children(projection, vec![picture]);
+            } else {
+                tree.set_children(root, vec![picture]);
+            }
+            tree.set_root(root);
+            let image = tree
+                .record_offset_layer_for_image(root, bounds, 1.)
+                .unwrap();
+            let direct = renderer.counters().projective_stroke_direct_passes;
+            let frame = renderer.capture_layer_image(&image).unwrap();
+            assert_eq!(
+                renderer.counters().projective_stroke_direct_passes,
+                direct + u64::from(projected && stroke)
+            );
+            assert_eq!(pixel(&frame, 0, 0)[3], 0);
+            assert!(frame.rgba8.chunks_exact(4).any(|rgba| rgba[3] == 255));
+
+            // Exact phase samples from pinned diagonal_stroke_outline_test.dart.
+            let expected = if projected {
+                [
+                    (14, 16, 24),
+                    (15, 16, 137),
+                    (16, 17, 238),
+                    (18, 17, 6),
+                    (14, 18, 12),
+                    (23, 23, 0),
+                ]
+            } else {
+                [
+                    (10, 8, 126),
+                    (11, 8, 47),
+                    (9, 9, 65),
+                    (10, 10, 82),
+                    (13, 10, 242),
+                    (52, 33, 0),
+                ]
+            };
+            for (x, y, alpha) in expected {
+                assert_eq!(pixel(&frame, x, y)[3], alpha, "pixel ({x}, {y})");
+            }
+
+            if !reversed && let Some(output) = std::env::var_os("INCULAR_DIAGONAL_STROKE_DIR") {
+                let placement = if projected { "projected" } else { "flat" };
+                let geometry = if stroke { "stroke" } else { "outline" };
+                std::fs::write(
+                    std::path::PathBuf::from(output)
+                        .join(format!("incular_{placement}_{geometry}.rgba")),
+                    &frame.rgba8,
+                )
+                .unwrap();
+            }
+            if let Some(first) = &first {
+                assert!(
+                    frame.rgba8 == *first,
+                    "stroke disagrees with the filled outline"
+                );
+            } else {
+                first = Some(frame.rgba8);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_projected_offscreen_edge_is_independent_of_transparent_source_padding() {
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
         Ok(renderer) => renderer,

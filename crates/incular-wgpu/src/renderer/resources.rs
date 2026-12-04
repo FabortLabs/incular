@@ -15,33 +15,40 @@ impl WgpuRenderer {
         if clip == ClipState::Empty || !path_visible(path, kind, placement, clip) {
             return;
         }
-        let kind = crate::render_plan::stroke_fringe_for_placement(path, kind, placement);
-        if matches!(kind, PathMeshKind::Fill(_)) {
-            let surface = [self.target_width as f32, self.target_height as f32];
-            let convex_instance = match brush {
-                Brush::Solid(color) => convex_path_instance(path, *color, placement, surface),
-                Brush::LinearGradient(gradient) => {
-                    convex_gradient_triangle_instance(path, gradient, placement, surface)
-                }
-                _ => None,
-            };
-            if let Some(instance) = convex_instance {
-                let unit = self.shape_path(false, Size::new(1., 1.));
-                let key = PathMeshKey {
-                    path: unit.id(),
-                    kind: PathMeshKind::HardEdgeRect,
-                };
-                if self.ensure_path_mesh(key, &unit) {
-                    batches.push(DrawBatch::Path {
-                        clip,
-                        key,
-                        gradient: None,
-                        instance,
-                    });
-                    return;
-                }
+        let surface = [self.target_width as f32, self.target_height as f32];
+        let convex = match (kind, brush) {
+            (PathMeshKind::Fill(_), Brush::Solid(color)) => {
+                convex_path_instance(path, *color, placement, surface)
             }
+            (PathMeshKind::Fill(_), Brush::LinearGradient(gradient)) => {
+                convex_gradient_triangle_instance(path, gradient, placement, surface)
+            }
+            (
+                PathMeshKind::Stroke {
+                    width,
+                    cap,
+                    device_linear: None,
+                    ..
+                },
+                Brush::Solid(color),
+            ) if color.alpha == 255 => diagonal_stroke_corners(path, f32::from_bits(width), cap)
+                .and_then(|corners| {
+                    let transform = placement.transform.to_kurbo();
+                    let scale = f64::from(placement.scale);
+                    let polygon = corners.map(|p| {
+                        let p = transform * p;
+                        kurbo::Point::new(p.x * scale, p.y * scale)
+                    });
+                    convex_solid_instance(polygon, 4, *color, surface)
+                }),
+            _ => None,
+        };
+        if let Some(instance) = convex
+            && self.append_convex_path(batches, clip, instance)
+        {
+            return;
         }
+        let kind = crate::render_plan::stroke_fringe_for_placement(path, kind, placement);
         let key = PathMeshKey {
             path: path.id(),
             kind,
@@ -62,6 +69,29 @@ impl WgpuRenderer {
             ),
         });
     }
+    pub(super) fn append_convex_path(
+        &mut self,
+        batches: &mut Vec<DrawBatch>,
+        clip: ClipState,
+        instance: GpuPathInstance,
+    ) -> bool {
+        let unit = self.shape_path(false, Size::new(1., 1.));
+        let key = PathMeshKey {
+            path: unit.id(),
+            kind: PathMeshKind::HardEdgeRect,
+        };
+        if !self.ensure_path_mesh(key, &unit) {
+            return false;
+        }
+        batches.push(DrawBatch::Path {
+            clip,
+            key,
+            gradient: None,
+            instance,
+        });
+        true
+    }
+
     /// The retained path of a rectangle or oval of `size` at the origin.
     pub(super) fn shape_path(&mut self, oval: bool, size: Size) -> std::sync::Arc<Path> {
         let frame = self.counters.frames;

@@ -700,3 +700,33 @@ to an existing directory for both
 `run-reference-linux.sh probe projected_compound_stroke_test.dart` and
 the single `compound_stroke_readback_preserves_contours_under_perspective`
 test in the native `projective_group_readback` target.
+
+### One diagonal stroke matches its filled outline
+
+On pinned Flutter, a single opaque 2px butt-capped line has the
+same pixels as its geometrically expanded filled quadrilateral,
+both flat and projected. Incular's standalone filled outline also
+matched the pinned results, but its stroke did not. The old stroke
+differed at 120 flat pixels and 73 projected pixels, including 11
+projected visible-versus-transparent disagreements.
+
+For this eligible two-point opaque stroke, wgpu now sends the four
+stroke corners through existing bounded device-space convex coverage.
+Perspective projects the corners before coverage and no longer
+resamples the offscreen source for this case. The optimization reuses
+the unit quad without constructing a path or an offscreen texture.
+Complex contours, hairlines, other caps, translucent strokes and
+unusable projected quads keep their existing paths.
+
+Each 64×48 native stroke now matches every pinned RGBA pixel for
+this fixture, in both placements. Reversing the native endpoints
+still matches the filled outline byte for byte. The test also checks
+that both projected strokes drew directly. The compound outline and
+the original wheel goldens were not made exact by this change.
+
+Regenerate the reference and native captures by setting
+`INCULAR_DIAGONAL_STROKE_DIR` to the same existing directory for
+`run-reference-linux.sh probe diagonal_stroke_outline_test.dart` and
+`diagonal_butt_stroke_and_geometric_outline_readback` in the native
+`projective_group_readback` target. This is authored evidence and
+adds no paired original.
