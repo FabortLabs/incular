@@ -288,6 +288,7 @@ impl WgpuRenderer {
 
         let mut children = rendered?;
         let mut instance = blend_instance(placed, parent, scale, mode);
+        instance.alpha[0] = saved_opacity;
         let source = if batches_have_content(&children) {
             let mut seed = composite_instance(placed, placed, scale, 1.);
             seed.uv = uv;

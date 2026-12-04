@@ -165,6 +165,15 @@ fn source_backdrop_frame(
     soft: bool,
     child: SourceChild,
 ) -> Result<(Vec<u8>, usize), String> {
+    source_backdrop_frame_with_opacity(mode, soft, child, false)
+}
+
+fn source_backdrop_frame_with_opacity(
+    mode: incular_rendering::BlendMode,
+    soft: bool,
+    child: SourceChild,
+    with_opacity: bool,
+) -> Result<(Vec<u8>, usize), String> {
     use incular_core::{Offset, Rect};
     use incular_widgets::{ClipShape, CustomClipper};
 
@@ -230,6 +239,11 @@ fn source_backdrop_frame(
             .custom_clipper(HalfPixelEdge)
     } else {
         panel
+    };
+    let panel: Widget = if with_opacity {
+        incular_widgets::Opacity::new(0.5, panel).into()
+    } else {
+        panel.into()
     };
     let root = Stack::new([
         Widget::from(colored(0xff0000ff)),
@@ -329,5 +343,24 @@ fn isolated_backdrop_multiply_and_screen_blend_the_complete_group() {
             difference, None,
             "backdrop blend {mode:?}, soft clip: {soft}"
         );
+    }
+}
+
+#[test]
+fn backdrop_restore_inside_parent_opacity_matches_flutter() {
+    use incular_rendering::BlendMode;
+    let expected = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/backdrop-source-layer/parent-opacity.rgba"
+    );
+    for (index, mode) in [BlendMode::Src, BlendMode::Multiply].into_iter().enumerate() {
+        let (actual, _) =
+            source_backdrop_frame_with_opacity(mode, false, SourceChild::Marker, true).unwrap();
+        let reference = &expected[index * 1024..(index + 1) * 1024];
+        let difference = actual
+            .chunks_exact(4)
+            .zip(reference.chunks_exact(4))
+            .enumerate()
+            .find(|(_, (a, b))| a != b);
+        assert_eq!(difference, None, "backdrop {mode:?} under Opacity");
     }
 }

@@ -53,9 +53,36 @@ pub(crate) fn find_clip_end(
 pub(crate) fn opacity_folds_into_content(commands: &[PaintCommand]) -> bool {
     let mut sources = 0_usize;
     let mut backdrop_open = false;
-    for command in commands {
+    let mut index = 0;
+    while let Some(command) = commands.get(index) {
         match command {
             PaintCommand::Image { .. } | PaintCommand::TintedAtlasSprite { .. } => sources += 1,
+            PaintCommand::PushBackdropFilter {
+                enabled,
+                blend_mode,
+                blur,
+                matrix,
+                image_filter,
+                ..
+            } if !backdrop_open
+                && *blend_mode != BlendMode::SrcOver
+                && crate::diagnostics::supports_backdrop_blend(*blend_mode)
+                && incular_painting::backdrop_stage_is_active(
+                    *blur,
+                    *enabled,
+                    matrix.as_deref().copied(),
+                    image_filter.as_deref(),
+                ) =>
+            {
+                // Its child and the filtered backdrop already form a single
+                // isolated result. Opacity belongs to that restore, not an
+                // extra layer with a different destination.
+                let Ok(end) = find_effect_end(commands, index) else {
+                    return false;
+                };
+                index = end;
+                sources += 1;
+            }
             PaintCommand::PushBackdropFilter {
                 enabled: true,
                 blend_mode: incular_painting::BlendMode::SrcOver,
@@ -80,6 +107,7 @@ pub(crate) fn opacity_folds_into_content(commands: &[PaintCommand]) -> bool {
         if sources > 1 {
             return false;
         }
+        index += 1;
     }
     sources == 1 && !backdrop_open
 }

@@ -2478,7 +2478,8 @@ impl WgpuRenderer {
         // A previous non-singular filter may have left a backing with the
         // same dimensions. Recycle its allocation, not its pixels.
         self.release_opacity_sources(&[layer]);
-        let Some((source, _)) = self.render_offscreen_group(
+        let opacity = std::mem::replace(&mut self.content_opacity, 1.);
+        let rendered = self.render_offscreen_group(
             LayerGroup {
                 commands: &source,
                 scale,
@@ -2491,21 +2492,24 @@ impl WgpuRenderer {
             "incular transparent backdrop restore",
             None,
             true,
-        )?
-        else {
+        );
+        self.content_opacity = opacity;
+        let Some((source, _)) = rendered? else {
             return Ok(None);
         };
+        let mut instance = blend_instance(
+            Placed::new(source.origin, source.width, source.height),
+            Placed::new(self.target_origin, self.target_width, self.target_height),
+            scale,
+            mode,
+        );
+        instance.alpha[0] = opacity;
         Ok(Some(DrawBatch::Blend {
             clip: parent_clip,
             layer,
             source: BlendSource::Group,
             mode,
-            instance: blend_instance(
-                Placed::new(source.origin, source.width, source.height),
-                Placed::new(self.target_origin, self.target_width, self.target_height),
-                scale,
-                mode,
-            ),
+            instance,
         }))
     }
 

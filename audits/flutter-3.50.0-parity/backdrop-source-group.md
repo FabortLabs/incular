@@ -46,3 +46,20 @@ destination, not separately blend the filtered source and the child.
 Vulkan and GL match all 1,024 added pixels, using the same clip-sized
 group as Source. These are authored controls; other unverified blend
 modes continue to report a typed unsupported effect.
+
+## Parent opacity fades the restore, not the destination
+
+The pinned `backdrop_parent_opacity_test.dart` wraps the filter and its
+child in `Opacity(0.5)`, with the opaque blue background outside it.
+Flutter applies opacity to the already assembled group before restoring
+with the requested blend mode. In Source mode the green child stays
+green with alpha 128; it is not mixed into the old opaque blue by a
+second SourceOver operation. Multiply instead uses the old blue as
+its destination and yields (0, 0, 127, 255) at that child pixel.
+
+The baseline Incular frame left a blue strip where the half-alpha
+Source result should replace it. A single isolated backdrop group
+now accepts the inherited opacity on restoration, and paints its
+filter and child at their original opacity internally. The ordinary
+opacity-isolation path remains in place for additional sibling draws.
+Both complete 16 × 16 frames match Flutter on Vulkan and GL.
