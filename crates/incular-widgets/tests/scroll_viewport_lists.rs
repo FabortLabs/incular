@@ -3141,6 +3141,97 @@ fn nested_drag_partial_then_boundary_spills_outward() {
 }
 
 #[test]
+fn nested_drag_drops_an_outer_route_that_changes_axis() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+    use incular_scroll::ScrollNotificationType::{End, Metrics, Start, Update};
+    use incular_widgets::Stack;
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let view = |axis| -> Widget {
+        let inner_view: Widget =
+            SingleChildScrollView::new(Widget::box_(Size::new(150., 300.), Color::WHITE))
+                .controller(inner.clone())
+                .into();
+        let fixed: Widget =
+            SizedBox::from_dimensions(Some(150.), Some(150.), Some(inner_view)).into();
+        SingleChildScrollView::new(Stack::new([
+            Widget::box_(Size::new(350., 350.), Color::WHITE),
+            fixed,
+        ]))
+        .scroll_direction(axis)
+        .controller(outer.clone())
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = mount_tight(&mut tree, view(Axis::Vertical), 200., 200.);
+    assert!(inner.jump_to(140.));
+    let (outer_events, _guard) = listen(&outer);
+    touch(&mut tree, 1, Offset::new(90., 70.), Down, 0);
+    touch(&mut tree, 1, Offset::new(90., 48.), Move, 10);
+    touch(&mut tree, 1, Offset::new(90., 26.), Move, 20);
+    assert_eq!(inner.offset(), 150.);
+    assert_eq!(
+        outer.offset(),
+        12.,
+        "the original same-axis route accepts the remainder"
+    );
+    assert_eq!(outer_events.borrow().as_slice(), &[Start, Update]);
+    let inner_activity = inner.current_activity_id().expect("inner drag started");
+
+    tree.update(root, view(Axis::Horizontal))
+        .expect("reorient outer");
+    tree.layout(Constraints::tight(Size::new(200., 200.)))
+        .expect("layout");
+    assert_eq!(inner.current_activity_id(), Some(inner_activity));
+    assert_eq!(
+        outer.viewport_axis_context(),
+        Some((Axis::Horizontal, false))
+    );
+    let horizontal_offset = outer.offset();
+    assert_eq!(inner.max_offset(), 150., "same cross-axis constraints");
+    assert!(outer.max_offset() > horizontal_offset + 25.);
+
+    assert_eq!(
+        outer_events
+            .borrow()
+            .iter()
+            .copied()
+            .filter(|kind| *kind != Metrics)
+            .collect::<Vec<_>>(),
+        [Start, Update, End],
+        "retiring the ancestor's route balances its activity immediately"
+    );
+    assert!(outer.current_activity_id().is_none());
+    touch(&mut tree, 1, Offset::new(90., 4.), Move, 30);
+    assert_eq!(
+        outer.offset(),
+        horizontal_offset,
+        "vertical remainder cannot scroll a horizontal ancestor"
+    );
+    touch(&mut tree, 1, Offset::new(90., 29.), Move, 40);
+    assert_eq!(
+        inner.offset(),
+        125.,
+        "the still-captured inner drag can move back"
+    );
+    assert_eq!(inner.current_activity_id(), Some(inner_activity));
+    touch(&mut tree, 1, Offset::new(90., 29.), Up, 2_000);
+    assert!(inner.current_activity_id().is_none());
+    assert!(outer.current_activity_id().is_none());
+
+    touch(&mut tree, 2, Offset::new(90., 70.), Down, 3_000);
+    touch(&mut tree, 2, Offset::new(65., 70.), Move, 3_010);
+    touch(&mut tree, 2, Offset::new(40., 70.), Move, 3_020);
+    touch(&mut tree, 2, Offset::new(40., 70.), Up, 5_000);
+    assert_eq!(
+        outer.offset(),
+        horizontal_offset + 25.,
+        "a fresh horizontal drag still works"
+    );
+}
+
+#[test]
 fn nested_drag_inner_at_boundary_spills_all_outward() {
     // Inner pinned at its bound: the spill travels whole to the outer,
     // which moves 0 -> 22 under its own bracket while the inner bracket

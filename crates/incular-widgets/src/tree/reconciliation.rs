@@ -4300,9 +4300,36 @@ impl WidgetTree {
                 if changes_axis {
                     // An accepted drag's samples and release velocity
                     // belong to the old axis, even on the same attachment.
-                    let retired = self.input.scroll_brackets.iter()
-                        .filter_map(|(&key, bracket)| (bracket.attachment == attachment).then_some(key))
-                        .collect::<Vec<_>>();
+                    let mut retired = Vec::new();
+                    let mut activities = Vec::new();
+                    let mut retire_links = |links: &mut Vec<NestedDrive>| {
+                        links.retain_mut(|link| {
+                            if link.attachment != attachment {
+                                return true;
+                            }
+                            activities.extend(link.activity.take());
+                            false
+                        });
+                    };
+                    for (&key, bracket) in &mut self.input.scroll_brackets {
+                        if bracket.attachment == attachment
+                            || bracket.parallel_grid.as_ref().is_some_and(|drive| {
+                                drive.attachment == attachment
+                            })
+                        {
+                            retired.push(key);
+                            continue;
+                        }
+                        // Removing an ancestor route must not end the
+                        // same-axis child drag that supplied its remainder.
+                        retire_links(&mut bracket.outer);
+                        if let Some(cross) = &mut bracket.cross {
+                            retire_links(&mut cross.outer);
+                        }
+                    }
+                    for activity in activities {
+                        activity.finish();
+                    }
                     for key in retired {
                         self.cancel_gesture_stream(key, true);
                     }
