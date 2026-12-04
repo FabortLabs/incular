@@ -316,3 +316,51 @@ fn a_single_child_with_space_between_stays_at_logical_start() {
     assert_eq!(bounds(&t, BAR).size, Size::new(100., 30.));
     assert_eq!(bounds(&t, 0).origin.x, 52.);
 }
+
+#[test]
+fn dry_overflow_bar_switches_at_the_exact_fitting_width_without_moving_children() {
+    let roomy = Constraints::at_most(200., 400.);
+    let exact = Constraints::at_most(164., 400.);
+    let narrow = Constraints::at_most(163.75, 400.);
+    for aligned in [false, true] {
+        let mut bar = bar(&SHAPES).spacing(10.).overflow_spacing(3.);
+        if aligned {
+            bar = bar.alignment(MainAxisAlignment::Center);
+        }
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(keyed(bar.text_direction(LTR))).unwrap();
+        let id = tree.render_id(root).unwrap();
+        assert_eq!(tree.dry_layout_size(id, exact), Some(Size::new(164., 64.)));
+        assert_eq!(tree.element_layout_size(root), None);
+        tree.layout(roomy).unwrap();
+        let original = tree.element_layout_size(root);
+        let placements = geometry(&tree);
+        assert_eq!(
+            original,
+            Some(Size::new(if aligned { 200. } else { 164. }, 64.))
+        );
+        assert_eq!(
+            tree.dry_layout_size(id, narrow),
+            Some(Size::new(163.75, 150.))
+        );
+        assert_eq!(tree.element_layout_size(root), original);
+        assert_eq!(geometry(&tree), placements);
+        if aligned {
+            assert_eq!(tree.dry_layout_size(id, Constraints::unbounded()), None);
+        }
+        tree.layout(narrow).unwrap();
+        assert_eq!(
+            tree.element_layout_size(root),
+            Some(Size::new(163.75, 150.))
+        );
+    }
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(keyed(OverflowBar::default().text_direction(LTR)))
+        .unwrap();
+    let id = tree.render_id(root).unwrap();
+    assert_eq!(
+        tree.dry_layout_size(id, Constraints::new(5., 200., 8., 120.)),
+        Some(Size::new(5., 8.))
+    );
+}

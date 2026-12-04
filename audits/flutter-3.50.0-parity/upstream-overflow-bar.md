@@ -40,3 +40,16 @@ do not add upstream registration counts.
 
 The adjacent existing Wrap baseline-registration failure (`wrap_test.dart:878`)
 reproduced unchanged. It is a separate audit item, not a failure of OverflowBar.
+
+## Dry sizing at the exact wrap threshold
+
+The authored pinned probe uses three children with total row width
+164 px including spacing. A 164 px cap stays a 164 × 64 row; a
+163.75 px cap produces a 163.75 × 150 column. Explicit alignment
+fills the available width when there is room. An empty bar returns
+the incoming minimum.
+
+Native dry sizing previously returned no size. It now measures loose
+child bounds without moving the live children. The authored pinned
+case and 28 focused native checks passed. This adds no original
+registration credit.

@@ -719,6 +719,30 @@ impl WidgetTree {
                 Some(fitted_box_layout_size(*fit, constraints, natural))
             }
             RenderKind::Wrap { wrap, .. } => self.dry_wrap_size(&node.children, wrap, constraints),
+            RenderKind::OverflowBar { spacing, overflow_spacing, alignment, .. } => {
+                if node.children.is_empty() {
+                    return Some(constraints.smallest());
+                }
+                let bounds = constraints.loosen();
+                let mut width = 0.0_f64;
+                let mut column_height = 0.0_f64;
+                let mut row_height = 0.0_f32;
+                for &child in &node.children {
+                    let size = with_recursive_tree_stack(|| self.dry_layout_size(child, bounds))?;
+                    width += f64::from(size.width);
+                    column_height += f64::from(size.height) + f64::from(*overflow_spacing);
+                    row_height = row_height.max(size.height);
+                }
+                width += f64::from(*spacing) * node.children.len().saturating_sub(1) as f64;
+                let max_width = constraints.max_width();
+                let desired = if width > f64::from(max_width) {
+                    Size::maybe_new(max_width, (column_height - f64::from(*overflow_spacing)) as f32)?
+                } else {
+                    let row_width = if alignment.is_some() { max_width } else { width as f32 };
+                    Size::maybe_new(row_width, row_height)?
+                };
+                Some(constraints.constrain(desired))
+            }
             RenderKind::Stack { stack } => self.dry_stack_size(&node.children, *stack, constraints),
             RenderKind::IndexedStack { alignment, fit, clip_behavior, .. } => self.dry_stack_size(
                 &node.children,
