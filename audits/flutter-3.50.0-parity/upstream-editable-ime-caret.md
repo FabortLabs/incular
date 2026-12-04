@@ -70,3 +70,30 @@ The pinned reference and all 27 focused native pointer, caret,
 keyboard and perspective tests passed. This verifies a real
 touch down/up; it does not assert every drag or wheel policy under
 perspective and adds no upstream registration credit.
+
+## Android cursor-update subscription
+
+The [pinned Android input connection](https://github.com/flutter/flutter/blob/ab2912035e160d9cad6306df307576da6128ebdb/engine/src/flutter/shell/platform/android/io/flutter/plugin/editing/InputConnectionAdaptor.java#L218-L238)
+supports immediate and ongoing cursor notifications to the input
+method. Its `CursorAnchorInfo` contains selection and composing text
+in Android's UTF-16 offsets, without a projected insertion marker.
+The [Android input connection contract](https://developer.android.com/reference/android/view/inputmethod/InputConnection#requestCursorUpdates(int))
+lets a later request turn monitoring off.
+
+Incular's Android shell previously only sent `updateSelection`.
+It now supplies the cursor subscription on each live connection.
+The immediate flag sends one snapshot; the monitor flag follows
+committed mirror changes, and a request without that flag stops
+monitoring. A retired connection cannot read or publish the
+replacement's text or hand down its subscription. A missing or
+invalid composing range is reported as an empty composition.
+
+The full Kotlin shell compiles against Android API 35. The JVM
+fixture exercises the production subscription and payload with
+reversed selection, a composing emoji, changed and invalid
+composition, every immediate/monitor combination, and retirement.
+Run it with `run-android-cursor-anchor-jvm.sh /path/to/android.jar`.
+This verifies the Kotlin subscription and payload, not dispatch
+on a real device or candidate-window position. Android still does
+not consume the separate `SetCaretRect` command. No registry cases
+were added.

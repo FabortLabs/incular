@@ -13,6 +13,7 @@ import android.text.Spanned
 import android.view.KeyEvent
 import android.view.SurfaceView
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -34,6 +35,7 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
     private var client: Long? = null
     private var connection: IncularInputConnection? = null
     private var editable: Editable = Editable.Factory.getInstance().newEditable("")
+    private val cursorAnchorBuilder by lazy { CursorAnchorInfo.Builder() }
 
     /** The last mirror state Rust knows: pushed from Rust, or reported by the input connection. */
     internal var reported: MirrorState? = null
@@ -82,6 +84,7 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
     fun update(text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int) {
         if (client == null) return
         val textChanged = editable.toString() != text
+        val previous = reported
         if (textChanged) retireConnection()
         setMirror(text, selStart, selEnd, compStart, compEnd)
         if (textChanged) {
@@ -89,6 +92,7 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
             imm.restartInput(this)
         } else {
             reportSelection()
+            if (reported != previous) connection?.editingStateChanged()
         }
     }
 
@@ -133,6 +137,16 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
             BaseInputConnection.getComposingSpanStart(editable),
             BaseInputConnection.getComposingSpanEnd(editable),
         )
+    }
+
+    internal fun publishCursorAnchor(snapshot: CursorAnchorSnapshot) {
+        val builder = cursorAnchorBuilder
+        builder.reset()
+        builder.setSelectionRange(snapshot.selectionStart, snapshot.selectionEnd)
+        builder.setComposingText(snapshot.composingStart, snapshot.composingText)
+        // Flutter's pinned Android adaptor publishes selection/composition
+        // here, without an insertion marker or a projected view matrix.
+        imm.updateCursorAnchorInfo(this, builder.build())
     }
 
     /**
@@ -188,6 +202,12 @@ internal class IncularInputConnection(
     private var batchDepth = 0
 
     private fun active() = view.owns(this, client)
+    private val cursorUpdates = CursorAnchorUpdates(::active, ::mirrorState, view::publishCursorAnchor)
+
+    override fun requestCursorUpdates(cursorUpdateMode: Int): Boolean =
+        cursorUpdates.request(cursorUpdateMode)
+
+    internal fun editingStateChanged() = cursorUpdates.editingStateChanged()
 
     override fun getEditable(): Editable? = mirror.takeIf { active() }
 
@@ -320,21 +340,21 @@ internal class IncularInputConnection(
     private fun characters() = BreakIterator.getCharacterInstance().apply { setText(mirror.toString()) }
 
     /** Sends the mirror's state to Rust once per change and tells the input method. */
+    private fun mirrorState() = MirrorState(
+        mirror.toString(),
+        Selection.getSelectionStart(mirror),
+        Selection.getSelectionEnd(mirror),
+        getComposingSpanStart(mirror),
+        getComposingSpanEnd(mirror),
+    )
+
     private fun report() {
         if (!active()) return
-        val state = MirrorState(
-            mirror.toString(),
-            Selection.getSelectionStart(mirror),
-            Selection.getSelectionEnd(mirror),
-            getComposingSpanStart(mirror),
-            getComposingSpanEnd(mirror),
-        )
+        val state = mirrorState()
         if (state == view.reported) return
         view.reported = state
         view.reportSelection()
+        editingStateChanged()
         IncularNative.nativeEditingState(client, state.text, state.selStart, state.selEnd, state.compStart, state.compEnd)
     }
 }
-
-/** A snapshot of the mirror, compared to suppress duplicate reports. */
-internal data class MirrorState(val text: String, val selStart: Int, val selEnd: Int, val compStart: Int, val compEnd: Int)
