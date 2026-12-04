@@ -579,6 +579,74 @@ impl Path {
         path
     }
 
+    /// Recognizes a single closed, axis-aligned oval from its four exact
+    /// quarter conics. Additional contours, lines, and arbitrary curves
+    /// are not inferred from their bounds.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn axis_aligned_oval_bounds(&self) -> Option<Rect> {
+        let [a, b, c, d] = self.conic_spans() else {
+            return None;
+        };
+        let elements = self.bez_path().elements();
+        let Some(PathEl::MoveTo(start)) = elements.first() else {
+            return None;
+        };
+        if a.first != 1
+            || a.end != b.first
+            || b.end != c.first
+            || c.end != d.first
+            || elements.get(d.end..) != Some(&[PathEl::ClosePath])
+        {
+            return None;
+        }
+        let spans = [a, b, c, d];
+        let ends = spans.map(|span| elements[span.end - 1].end_point());
+        let [Some(e0), Some(e1), Some(e2), Some(e3)] = ends else {
+            return None;
+        };
+        if e3 != *start || spans.iter().any(|span| span.weight != std::f32::consts::FRAC_1_SQRT_2) {
+            return None;
+        }
+        let ends = [e0, e1, e2, e3];
+        let mut left = f64::INFINITY;
+        let mut top = f64::INFINITY;
+        let mut right = f64::NEG_INFINITY;
+        let mut bottom = f64::NEG_INFINITY;
+        for end in ends {
+            if !end.is_finite() {
+                return None;
+            }
+            left = left.min(end.x);
+            top = top.min(end.y);
+            right = right.max(end.x);
+            bottom = bottom.max(end.y);
+        }
+        if right <= left || bottom <= top {
+            return None;
+        }
+        let vertical = |p: Point| p.y == top || p.y == bottom;
+        let horizontal = |p: Point| p.x == left || p.x == right;
+        // Constructors may round the midpoint to f32 before recording
+        // it. Match that exact value, not a geometric tolerance.
+        let mx = ((left as f32 + right as f32) * 0.5) as f64;
+        let my = ((top as f32 + bottom as f32) * 0.5) as f64;
+        for (i, &to) in ends.iter().enumerate() {
+            let from = ends[(i + 3) % 4];
+            let (x, y) = if vertical(from) && from.x == mx && horizontal(to) && to.y == my {
+                (to.x, from.y)
+            } else if vertical(to) && to.x == mx && horizontal(from) && from.y == my {
+                (from.x, to.y)
+            } else {
+                return None;
+            };
+            if spans[i].control != Point::new(x, y) || ends[(i + 2) % 4] == to {
+                return None;
+            }
+        }
+        Some(as_rect(kurbo::Rect::new(left, top, right, bottom)))
+    }
+
     /// Returns the analytic shape only if this path was built as a rounded
     /// rectangle (a generic contour is never guessed from its bounds).
     #[must_use]

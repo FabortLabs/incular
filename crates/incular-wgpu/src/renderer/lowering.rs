@@ -606,6 +606,57 @@ impl WgpuRenderer {
         )
     }
 
+    #[cfg(not(incular_d3d11))]
+    fn push_hard_oval_clip(
+        &mut self,
+        parent: ClipState,
+        local: Rect,
+        transform: Transform,
+        scale: f32,
+    ) -> Option<ClipState> {
+        let [a, b, c, d, _, _] = transform.coefficients();
+        if a <= 0. || d <= 0. || b != 0. || c != 0. || !scale.is_finite() || scale <= 0. {
+            return None;
+        }
+        let rect = transform.try_transform_rect_bbox(local)?;
+        let Some(visible) = clip_device_region(parent, scale, self.target_width, self.target_height) else {
+            return Some(ClipState::Empty);
+        };
+        // The reference may trim the input curves before conversion if
+        // their whole bounds do not fit the receiving clip.
+        if rect.origin.x * scale < visible.x as f32
+            || rect.origin.y * scale < visible.y as f32
+            || (rect.origin.x + rect.size.width) * scale > (visible.x + visible.width) as f32
+            || (rect.origin.y + rect.size.height) * scale > (visible.y + visible.height) as f32
+        {
+            return None;
+        }
+        let oval = crate::hard_oval::HardOval::new(rect, scale)?;
+        if oval.left.is_empty() || oval.right.is_empty() {
+            return Some(ClipState::Empty);
+        }
+        let first = self.soft_clips.len() as u32 + 1;
+        let left = oval.left.len() as u32;
+        let right = oval.right.len() as f32;
+        self.soft_clips.extend(oval.left.into_iter().chain(oval.right).map(|edge| GpuSoftClip {
+            rect: [edge.first_row as f32, edge.end_row as f32, 0., 0.],
+            radii: [0.; 4],
+            link: [edge.first_x as u32, edge.step_x as u32, 0, 0],
+        }));
+        self.soft_clips.push(GpuSoftClip {
+            rect: [right, 0., 0., 0.],
+            radii: [0.; 4],
+            link: [parent.soft_index(), 13, first, left],
+        });
+        // Integer edge ties can cover a neighboring column outside the
+        // mathematical bounds. Keep one pixel of scissor safety.
+        let bounds = crate::compositor::uniform_outset(rect, 1. / scale);
+        Some(intersect_clip_with_rect(parent, ClipRect {
+            rect: bounds,
+            soft: self.soft_clips.len() as u32,
+        }))
+    }
+
     pub(super) fn lower_commands(
         &mut self,
         commands: &[PaintCommand],
@@ -1779,6 +1830,23 @@ impl WgpuRenderer {
                 } => {
                     let [a, b, c, d, _, _] = transform.to_kurbo().as_coeffs();
                     #[cfg(not(incular_d3d11))]
+                    if *coverage == incular_painting::ClipCoverage::HardEdge
+                        && rrect.rect.size.width > 0.
+                        && rrect.rect.size.width == rrect.rect.size.height
+                        && rrect.radii.normalized(rrect.rect.size)
+                            == incular_painting::CornerRadii::uniform(rrect.rect.size.width * 0.5)
+                        && !*has_destination_effect.get_or_insert_with(|| commands.iter().any(
+                            |command| matches!(command, PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. })
+                        ))
+                        && let Some(state) = self.push_hard_oval_clip(clip, rrect.rect, transform, scale)
+                    {
+                        clips.push(state);
+                        clip_masks.push(None);
+                        self.counters.clip_rrect_pushes += 1;
+                        command_index += 1;
+                        continue;
+                    }
+                    #[cfg(not(incular_d3d11))]
                     let uniform_scale = a as f32;
                     #[cfg(not(incular_d3d11))]
                     if *coverage == incular_painting::ClipCoverage::AntiAlias
@@ -1868,6 +1936,19 @@ impl WgpuRenderer {
                     let parent = *clips.last().expect("clip stack");
                     let transform = clip_transform.map_or(transform, |clip| transform.then(clip));
                     let [a, b, c, d, _, _] = transform.to_kurbo().as_coeffs();
+                    #[cfg(not(incular_d3d11))]
+                    if *coverage == incular_painting::ClipCoverage::HardEdge
+                        && !*has_destination_effect.get_or_insert_with(|| commands.iter().any(
+                            |command| matches!(command, PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. })
+                        ))
+                        && let Some(state) = self.push_hard_oval_clip(parent, *rect, transform, scale)
+                    {
+                        clips.push(state);
+                        clip_masks.push(None);
+                        self.counters.clip_rrect_pushes += 1;
+                        command_index += 1;
+                        continue;
+                    }
                     if *coverage == incular_painting::ClipCoverage::AntiAliasWithSaveLayer
                         && let Some(isolation) = isolation
                         && (a, b, c, d) == (1., 0., 0., 1.)
@@ -1960,6 +2041,20 @@ impl WgpuRenderer {
                     path, fill_rule, coverage, isolation,
                 } => {
                     let parent = *clips.last().expect("clip stack");
+                    #[cfg(not(incular_d3d11))]
+                    if *coverage == incular_painting::ClipCoverage::HardEdge
+                        && let Some(oval) = path.axis_aligned_oval_bounds()
+                        && !*has_destination_effect.get_or_insert_with(|| commands.iter().any(
+                            |command| matches!(command, PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. })
+                        ))
+                        && let Some(state) = self.push_hard_oval_clip(parent, oval, transform, scale)
+                    {
+                        clips.push(state);
+                        clip_masks.push(None);
+                        self.counters.clip_path_pushes += 1;
+                        command_index += 1;
+                        continue;
+                    }
                     #[cfg(not(incular_d3d11))]
                     if *coverage == incular_painting::ClipCoverage::AntiAliasWithSaveLayer
                         && let Some(isolation) = isolation

@@ -48,6 +48,8 @@ mod prelude {
 #[cfg(not(incular_d3d11))]
 mod affine_oval;
 #[cfg(not(incular_d3d11))]
+mod hard_oval;
+#[cfg(not(incular_d3d11))]
 mod convex_clip;
 mod batching;
 #[cfg(not(incular_d3d11))]

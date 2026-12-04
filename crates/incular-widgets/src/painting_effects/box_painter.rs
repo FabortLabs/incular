@@ -1316,7 +1316,7 @@ fn circle_rect(center: Offset, radius: f32) -> Rect {
 
 fn circle_path(center: Offset, radius: f32) -> Path {
     let mut builder = Path::builder();
-    builder.rounded_rect(circle_rect(center, radius), CornerRadii::uniform(radius));
+    builder.add_oval(circle_rect(center, radius));
     builder.build()
 }
 

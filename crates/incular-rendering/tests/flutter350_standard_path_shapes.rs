@@ -118,3 +118,24 @@ fn polygons_start_separately_and_close_only_when_requested() {
         PathEl::MoveTo(Point::new(100., 50.))
     );
 }
+
+#[test]
+fn an_exact_single_oval_is_recognized_without_guessing_from_path_bounds() {
+    let bounds = Rect::from_origin_size(Offset::new(20.25, 0.5), Size::new(60., 36.));
+    let mut oval = Path::builder();
+    oval.add_oval(bounds);
+    let oval = oval.build();
+    assert_eq!(oval.axis_aligned_oval_bounds(), Some(bounds));
+
+    let mut rectangle = Path::builder();
+    rectangle.add_rect(bounds);
+    assert_eq!(rectangle.build().axis_aligned_oval_bounds(), None);
+
+    let mut compound = Path::builder();
+    compound.add_oval(bounds).add_oval(bounds);
+    assert_eq!(compound.build().axis_aligned_oval_bounds(), None);
+
+    let mut partial = Path::builder();
+    partial.add_arc(bounds, 0., std::f32::consts::PI);
+    assert_eq!(partial.build().axis_aligned_oval_bounds(), None);
+}

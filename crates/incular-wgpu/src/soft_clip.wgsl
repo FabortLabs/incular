@@ -493,6 +493,36 @@ fn hard_rect_hole(point: vec2<f32>, first: u32) -> f32 {
   return select(1., 0., inside);
 }
 
+// A side consists of consecutive, nonoverlapping row intervals sorted
+// by their exclusive ends. Only its current chord needs to be evaluated.
+fn hard_oval_side(row: i32, first: u32, count: u32, missing: i32) -> i32 {
+  var lo = 0u;
+  var hi = count;
+  while (lo < hi) {
+    let mid = lo + (hi - lo) / 2u;
+    if (row < i32(soft_clips[first + mid].rect.y)) {
+      hi = mid;
+    } else {
+      lo = mid + 1u;
+    }
+  }
+  if (lo >= count) { return missing; }
+  let edge = soft_clips[first + lo];
+  let top = i32(edge.rect.x);
+  if (row < top) { return missing; }
+  let x = bitcast<i32>(edge.link.x) + (row - top) * bitcast<i32>(edge.link.y);
+  return (x + 32768) >> 16u;
+}
+
+fn hard_oval_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
+  let row = i32(floor(point.y));
+  let column = i32(floor(point.x));
+  let left = hard_oval_side(row, mask.link.z, mask.link.w, 2147483647);
+  let right = hard_oval_side(row, mask.link.z + mask.link.w, u32(mask.rect.x), -2147483647);
+  if (left == 2147483647 || right == -2147483647) { return 0.; }
+  return select(0., 1., column >= min(left, right) && column < max(left, right));
+}
+
 fn clip_weight(point: vec2<f32>) -> f32 {
   var index = soft_clip_index.x;
   var weight = 1.0;
@@ -524,6 +554,8 @@ fn clip_weight(point: vec2<f32>) -> f32 {
       weight *= 1. - convex_scan_clip_weight(point, mask);
     } else if (mask.link.y == 12u) {
       weight *= hard_rect_hole(point, mask.link.z);
+    } else if (mask.link.y == 13u) {
+      weight *= hard_oval_weight(point, mask);
     } else {
       weight *= analytic_coverage(point, mask.rect, mask.radii, mask.link.y);
     }

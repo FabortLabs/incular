@@ -215,11 +215,10 @@ passed. The new reporting only runs when an inspector asks for it.
 An authored pinned Flutter probe now compares all 6,000 pixels of a
 100×60 undecorated green child over white. The unclipped child fills
 the full box; hard clipping exposes the inscribed circle and adds no
-border. WGPU's analytic rounded clip and an explicit tessellated ClipPath
-produce the same pixels. Both include eight boundary samples that
-Flutter's software hard mask excludes, at x=31 and 68 on rows 6 and 53
-and x=26 and 73 on rows 11 and 48. Every other pixel is exact, and the
-regression admits no other discrepancy or third color.
+border. In the initial WGPU captures, both the shape clip and the
+explicit tessellated ClipPath included eight additional edge samples:
+x=31 and 68 on rows 6 and 53, and x=26 and 73 on rows 11 and 48.
+The fixed scan below now matches all 6,000 pixels with either clip.
 
 A second 110×110 fixture compares every pixel with child clipping on
 and off. Both Flutter and native WGPU preserve all exterior shadow
@@ -284,8 +283,27 @@ A strict mounted Vulkan comparison now reproduces the mismatch with
 both the native Path clip and the dedicated native oval clip (the
 reference RRect is geometrically equivalent). The exact differing
 pixel counts for Path/oval are 8/8, 11/23, 10/20, 4/3, and 5/5 in
-fixture order. The renderer paths therefore differ as well at some
-fractional placements. The regression is marked ignored pending
-the fix; run the test `hard_oval_clip_matches_fractional_reference_scanlines`
-explicitly with `--ignored`. No tolerance or scene-specific exception
-is built into the new comparison.
+fixture order. The two prior renderer paths therefore differed even
+from each other at some fractional placements.
+
+### Matching the reference's hard oval edges
+
+The fixed scan builds monotone chords from the four quarter conics,
+quantizes the inputs to 26.6, and advances intersections in 16.16.
+Tangent controls are kept in order before quantization, including
+when a rounding error would otherwise move a half-pixel join to a
+different row. This follows the pinned Skia
+[conic edge builder](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkEdgeBuilder.cpp)
+and [quadratic scan edge](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkEdge.cpp).
+WGPU receives compact row intervals and computes the binary result
+from the current left and right chord. It does not upload a mask
+texture or tessellate a new clip per oval.
+
+All 28 mounted Vulkan readbacks match the pinned spans, including
+1× and 2× transforms, the dedicated oval and Path forms, and circular
+RRect clips. The previous eight-pixel exemption is removed from the
+mounted Container control. The change is limited to contained,
+axis-aligned hard clips with positive axis scales. Rotated or reflected
+placements, curves clipped before scanning, destination-reading effects,
+and antialiasing retain their previous paths. This does not add an
+original registration credit or establish performance timing.
