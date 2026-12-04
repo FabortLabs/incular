@@ -63,6 +63,8 @@ fn clip_raster_generation<const N: usize>(generation: u64, transforms: [Transfor
         })
 }
 
+const AXIS_AA_RECT_SHADER_KIND: u32 = 2;
+
 enum AnalyticClip {
     Rounded([f32; 4]),
     Oval,
@@ -73,7 +75,7 @@ enum AnalyticClip {
 impl AnalyticClip {
     fn shader_parts(self) -> ([f32; 4], u32) {
         match self {
-            Self::Rounded(radii) if radii == [0.; 4] => (radii, 2),
+            Self::Rounded(radii) if radii == [0.; 4] => (radii, AXIS_AA_RECT_SHADER_KIND),
             Self::Rounded(radii) => (radii, 0),
             Self::Oval => ([0.; 4], 1),
             #[cfg(not(incular_d3d11))]
@@ -655,20 +657,60 @@ impl WgpuRenderer {
         let Some(visible) = clip_device_region(parent, scale, self.target_width, self.target_height) else {
             return Some(ClipState::Empty);
         };
-        // A rectangular integer receiving clip is available directly.
-        // An analytic or stencil parent may have a different exact
-        // clip region, so do not trim curves to its conservative bounds.
+        // Use an exact integer raster bound where it is known. A single
+        // axis AA rectangle on the quarter-pixel grid has a known nonempty
+        // mask bound, independent of the one-pixel shader scissor guard.
+        let soft_rect_bounds = if let ClipState::Rect(rect) = parent
+            && let Some(index) = rect.soft.checked_sub(1)
+            && let Some(node) = self.soft_clips.get(index as usize)
+            && node.link[0] == 0
+            && node.link[1] == AXIS_AA_RECT_SHADER_KIND
+        {
+            let [x, y, w, h] = node.rect;
+            let edges = [x, y, x + w, y + h];
+            let [l, t, r, b] = [x.floor(), y.floor(), (x + w).ceil(), (y + h).ceil()];
+            let state = rect.rect;
+            let [sl, st, sr, sb] = [
+                state.origin.x,
+                state.origin.y,
+                state.origin.x + state.size.width,
+                state.origin.y + state.size.height,
+            ]
+            .map(|edge| edge * scale);
+            // The accumulated scissor may also contain a hard ancestor.
+            // If it cuts into these pixels, its edge must be integral.
+            (edges.iter().all(|edge| (*edge * 4.).fract() == 0.)
+                && (sl <= l || sl.fract() == 0.)
+                && (st <= t || st.fract() == 0.)
+                && (sr >= r || sr.fract() == 0.)
+                && (sb >= b || sb.fract() == 0.))
+                .then_some([l, t, r, b])
+        } else {
+            None
+        };
         let integer_crop = self.offscreen_nesting_depth == 0
             && self.target_origin == Offset::ZERO
-            && match parent {
-                ClipState::Unbounded => true,
-                ClipState::Rect(parent) if parent.soft == 0 => device_pixel_aligned(parent.rect, scale),
-                _ => false,
-            };
-        let device_clip = [
+            && (soft_rect_bounds.is_some()
+                || match parent {
+                    ClipState::Unbounded => true,
+                    ClipState::Rect(parent) if parent.soft == 0 =>
+                        device_pixel_aligned(parent.rect, scale),
+                    _ => false,
+                });
+        let mut device_clip = [
             visible.x as f32, visible.y as f32,
             (visible.x + visible.width) as f32, (visible.y + visible.height) as f32,
         ];
+        if integer_crop && let Some([l, t, r, b]) = soft_rect_bounds {
+            // The original soft node remains linked to the oval below.
+            device_clip = [
+                device_clip[0].max(l), device_clip[1].max(t),
+                device_clip[2].min(r), device_clip[3].min(b),
+            ];
+            if device_clip[0] >= device_clip[2] || device_clip[1] >= device_clip[3] {
+                return Some(ClipState::Empty);
+            }
+        }
         let oval = if b == 0. && c == 0. {
             // The canonical device rect already absorbs an axis reflection.
             crate::hard_oval::HardOval::new(rect, scale, device_clip, integer_crop)

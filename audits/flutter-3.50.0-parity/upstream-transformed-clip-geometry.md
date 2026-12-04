@@ -880,3 +880,20 @@ signs at both 1× and 2× canvas scales. The previous code fell back to
 stencil for a mirrored cutoff. Removing the sign restriction adds
 114 exact frames on Vulkan and GL, for 246 axis-aligned frames, with
 no tessellation or stencil use. This does not add original sites.
+
+### A hard oval inside a fractional antialiased rectangle
+
+The pinned authored `hard_oval_soft_parent_test.dart` checks all
+9,216 pixels: the hard oval's binary mask retains the exact alpha of the
+fractional rectangular parent wherever it covers that pixel. The
+[pinned raster clip](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkRasterClip.cpp#L171-L192)
+uses the current mask bounds when forming the new hard region.
+
+Native previously drew one extra opaque green pixel at (55, 27)
+because it fell back to stencil. A single rectangular soft parent on
+the quarter-device-pixel grid now supplies its actual integer mask bounds
+instead of the padded shader scissor. The new hard oval remains linked
+to the parent's soft coverage. The complete Path and oval frames
+match the pinned alpha fixture on Vulkan and GL without new tessellation.
+An off-grid rectangle still uses the old fallback. Nested soft shapes,
+unknown ancestor bounds, and isolated targets are outside this check.

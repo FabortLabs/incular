@@ -789,3 +789,77 @@ fn canvas_saved_polygon_clip_matches_one_coverage_application() {
         );
     }
 }
+
+#[test]
+fn hard_affine_oval_clip_matches_flutter_under_a_fractional_rectangle() {
+    use incular_core::Transform;
+    use incular_rendering::{Canvas, ClipOp, FillRule, Path};
+    use incular_widgets::CustomPaint;
+    use std::sync::Arc;
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let expected = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/hard-oval-clip/soft-parent-oval.alpha"
+    );
+    let mut path = Path::builder();
+    path.add_oval(Rect::from_origin_size(Offset::ZERO, Size::new(60., 60.)));
+    let path = Arc::new(path.build());
+    let placement =
+        Transform::from_coefficients([0.5403023, 0.841471, -0.841471, 0.5403023, 40.25, 3.5]);
+    let scene = |parent_left, use_path| {
+        let mut canvas = Canvas::default();
+        canvas.save_clip_rect(
+            Rect::from_origin_size(Offset::new(parent_left, 17.5), Size::new(49.5, 37.75)),
+            ClipOp::Intersect,
+            true,
+        );
+        canvas.save_transform(placement);
+        if use_path {
+            canvas.save_clip_path(path.clone(), FillRule::NonZero);
+        } else {
+            canvas.save_clip_oval(Rect::from_origin_size(Offset::ZERO, Size::new(60., 60.)));
+        }
+        canvas.save_transform(placement.inverse().unwrap());
+        canvas.rect(
+            Rect::from_origin_size(Offset::new(-1., -1.), Size::new(98., 98.)),
+            Color::rgba(0, 255, 0, 255),
+        );
+        for _ in 0..4 {
+            canvas.restore();
+        }
+        CustomPaint::new(Size::new(96., 96.), canvas.finish())
+    };
+    for use_path in [false, true] {
+        let meshes = renderer.counters().path_tessellation_cache_misses;
+        let actual = capture(&mut renderer, (96, 96), scene(15.25, use_path));
+        let deltas: Vec<_> = actual
+            .chunks_exact(4)
+            .zip(expected)
+            .enumerate()
+            .filter_map(|(index, (px, alpha))| {
+                let rgba = if *alpha == 0 {
+                    [0; 4]
+                } else {
+                    [0, 255, 0, *alpha]
+                };
+                (px != rgba).then_some((index % 96, index / 96, px[3], *alpha))
+            })
+            .collect();
+        assert!(
+            deltas.is_empty(),
+            "path {use_path}: {} differences, first {:?}",
+            deltas.len(),
+            deltas.first()
+        );
+        assert_eq!(renderer.counters().path_tessellation_cache_misses, meshes);
+    }
+    let meshes = renderer.counters().path_tessellation_cache_misses;
+    let _ = capture(&mut renderer, (96, 96), scene(15.2, true));
+    assert_eq!(
+        renderer.counters().path_tessellation_cache_misses,
+        meshes + 1,
+        "an off-grid soft rectangle must keep the safe fallback"
+    );
+}
