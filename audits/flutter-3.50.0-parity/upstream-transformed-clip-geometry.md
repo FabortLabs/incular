@@ -806,3 +806,12 @@ The retained-widget test checks that the oval primitive reaches the renderer
 and that only the saved mode owns an isolation layer. This verifies how
 coverage is applied, not identical antialiased edge alpha across renderers.
 The original rotated `ClipOval` golden remains a paired mismatch.
+
+The same isolation now works when a Canvas records the oval directly rather
+than through a retained widget. The direct Canvas regression initially
+differed at the antialiased boundary even with no rotation. The fix gives the
+clip a frame-local offscreen target, using the same lifetime as Canvas
+`saveLayer`. At rest and at opposite rotations the full saved readback
+matches one covered white draw, and a sibling drawn after `restore` is
+unclipped. This is the Canvas equivalent of the pinned reference's explicit
+clip followed by `saveLayer` and adds no registration-site credit.

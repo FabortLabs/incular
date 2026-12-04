@@ -603,3 +603,62 @@ fn affine_saved_oval_clip_matches_one_mask_application() {
         );
     }
 }
+
+#[test]
+fn canvas_saved_oval_clip_matches_one_mask_application_and_restores() {
+    use incular_core::Transform;
+    use incular_rendering::{Canvas, ClipCoverage};
+    use incular_widgets::CustomPaint;
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let shape = Rect::from_origin_size(Offset::new(17., 19.), Size::new(48., 29.));
+    let field = Rect::from_origin_size(Offset::ZERO, Size::new(80., 64.));
+    let target = Size::new(128., 128.);
+    let make = |placement, coverage, double_draw| {
+        let mut canvas = Canvas::default();
+        canvas.save_transform(placement);
+        canvas.save_clip_oval_with_coverage(shape, coverage);
+        if double_draw {
+            canvas.rect(field, Color::rgba(255, 0, 0, 255));
+        }
+        canvas.rect(field, Color::WHITE);
+        canvas.restore();
+        canvas.restore();
+        canvas.rect(
+            Rect::from_origin_size(Offset::new(3., 5.), Size::new(7., 11.)),
+            Color::rgba(0, 255, 0, 255),
+        );
+        CustomPaint::new(target, canvas.finish())
+    };
+    for angle in [0., 0.63, -0.63] {
+        let placement = Transform::translation(Offset::new(64., 58.))
+            .then(Transform::rotation(angle))
+            .then(Transform::translation(Offset::new(-40., -32.)));
+        let saved = capture(
+            &mut renderer,
+            (128, 128),
+            make(placement, ClipCoverage::AntiAliasWithSaveLayer, true),
+        );
+        let one = capture(
+            &mut renderer,
+            (128, 128),
+            make(placement, ClipCoverage::AntiAlias, false),
+        );
+        let each = capture(
+            &mut renderer,
+            (128, 128),
+            make(placement, ClipCoverage::AntiAlias, true),
+        );
+        assert_eq!(pixel(&saved, 128, 6, 9), [0, 255, 0, 255]);
+        assert_eq!(pixel(&saved, 128, 64, 58), [255; 4]);
+        assert_eq!(pixel(&saved, 128, 0, 0), [0; 4]);
+        assert!(each.chunks_exact(4).any(|px| px[0] > px[1] && px[3] < 255));
+        let different = saved
+            .chunks_exact(4)
+            .zip(one.chunks_exact(4))
+            .position(|(a, b)| a != b);
+        assert_eq!(different, None, "Canvas oval isolation at {angle} radians");
+    }
+}

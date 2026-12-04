@@ -1963,13 +1963,19 @@ impl WgpuRenderer {
                         continue;
                     }
                     if *coverage == incular_painting::ClipCoverage::AntiAliasWithSaveLayer
-                        && let Some(isolation) = isolation
                         && let Some((bounds, shape)) =
                             Self::oval_isolation_shape(*rect, transform, scale)
                     {
                         let end = crate::compositor::find_clip_end(commands, command_index)?;
                         let start = command_index + 1;
                         command_index = end + 1;
+                        // Canvas occurrences have no stable layer identity.
+                        // Use the same per-frame lifetime as Canvas saveLayer.
+                        let isolation =
+                            isolation.unwrap_or_else(|| incular_painting::ClipIsolation {
+                                layer: self.take_canvas_group_layer(),
+                                generation: 0,
+                            });
                         let bounds = Rect::from_origin_size(
                             self.target_origin + bounds.origin,
                             bounds.size,
@@ -2302,6 +2308,12 @@ impl WgpuRenderer {
         }))
     }
 
+    fn take_canvas_group_layer(&mut self) -> incular_painting::LayerId {
+        let index = self.canvas_group_count;
+        self.canvas_group_count = index.checked_add(1).expect("Canvas group count exhausted");
+        incular_painting::LayerId::canvas_group(index)
+    }
+
     fn lower_canvas_layer(
         &mut self,
         commands: &[PaintCommand],
@@ -2403,12 +2415,10 @@ impl WgpuRenderer {
             .concat();
             (positioned.as_slice(), Offset::ZERO)
         };
-        let index = self.canvas_group_count;
-        self.canvas_group_count = index.checked_add(1).expect("Canvas group count exhausted");
         let group = LayerGroup {
             commands,
             scale,
-            layer: incular_painting::LayerId::canvas_group(index),
+            layer: self.take_canvas_group_layer(),
             generation: 0,
             bounds: Rect::from_origin_size(rect.origin + self.target_origin, rect.size),
             parent_clip,
