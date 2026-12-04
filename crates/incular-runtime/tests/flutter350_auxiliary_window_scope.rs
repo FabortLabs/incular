@@ -216,19 +216,45 @@ fn separate_auxiliary_windows_read_their_own_host_acknowledgments_and_destructio
         }
     }
 
-    let only = ids[2];
+    let sizes = [
+        (197, 121, 2., Size::new(98.5, 60.5)),
+        (101, 75, 1., Size::new(101., 75.)),
+        (144, 100, 2., Size::new(72., 50.)),
+        (355, 210, 2., Size::new(177.5, 105.)),
+    ];
+    for (slot, (width, height, scale, expected)) in sizes.into_iter().enumerate() {
+        let resized = ids[slot];
+        app.handle_window_event(WindowEvent::platform(
+            resized,
+            PlatformEvent::Metrics(WindowMetrics::new(PhysicalSize::new(width, height), scale)),
+        ));
+        for id in ids {
+            // The readers use acknowledged metrics, not these frame constraints.
+            frame(&mut app, id, Size::new(72., 50.));
+        }
+        let updates = snapshots.take();
+        assert_eq!(
+            updates.len(),
+            1,
+            "metrics for {resized:?} rebuilt a sibling"
+        );
+        assert_eq!(updates[0].0, slot);
+        assert_eq!(updates[0].1.id, resized);
+        assert_eq!(updates[0].1.content_size, expected);
+    }
+
+    // An independent DPI change with the same logical dimensions does not
+    // republish the unchanged content size.
     app.handle_window_event(WindowEvent::platform(
-        only,
-        PlatformEvent::Metrics(WindowMetrics::new(PhysicalSize::new(144, 100), 2.)),
+        ids[0],
+        PlatformEvent::Metrics(WindowMetrics::new(PhysicalSize::new(394, 242), 4.)),
     ));
     for id in ids {
         frame(&mut app, id, Size::new(72., 50.));
     }
-    let updates = snapshots.take();
-    assert_eq!(updates.len(), 1);
-    assert_eq!(updates[0].0, 2);
-    assert_eq!(updates[0].1.content_size, Size::new(72., 50.));
+    assert!(snapshots.take().is_empty());
 
+    let only = ids[2];
     app.handle_window_event(WindowEvent::lifecycle(only, WindowLifecycle::Focused));
     frame(&mut app, only, Size::new(72., 50.));
     let focused = snapshots.take();

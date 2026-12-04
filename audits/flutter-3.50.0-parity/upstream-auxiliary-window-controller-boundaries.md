@@ -171,3 +171,20 @@ repeating the same acknowledged state produces no rebuild. Eighteen
 focused native checks passed. These pair the getter behavior, not
 Flutter's specialized controller types or physical window-manager
 capabilities.
+
+## Auxiliary window content size reads
+
+The eight unchanged pinned auxiliary-window size registrations passed
+(:704, :726, :748, :770 and :814, :836, :858, :880). Both required and
+optional getters expose a present zero size before metrics. The actual
+four mounted native auxiliary views return those same values, not
+their creation options and not an absent optional result.
+
+The native test also feeds each window a different acknowledged
+physical size and scale. Only its scope reader rebuilds, and the
+required and optional getters agree on the resulting logical size,
+including 98.5 × 60.5 and 177.5 × 105. Those values come from the host
+measurements, not the frame constraints used by the test. A different
+DPI with unchanged logical dimensions does not republish the size.
+All 18 focused native checks passed. This pairs the size value
+behavior, not the separately compared controller subtype API.
