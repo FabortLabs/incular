@@ -48,8 +48,10 @@ rustls-platform-verifier = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+incular-config = { workspace = true }
 incular-core = { workspace = true }
 incular-platform = { workspace = true }
+incular-widgets = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true
