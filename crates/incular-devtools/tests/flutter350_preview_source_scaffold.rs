@@ -826,8 +826,14 @@ fn web_startup_replaces_stale_custom_files_but_native_startup_does_not_copy_them
 
     let first = project.prepare_web_source_scaffold("sdk", HOST).unwrap();
     assert_eq!(first.preview_count, 1);
-    assert_eq!(fs::read(output.join("index.html")).unwrap(), b"<html>custom index</html>");
-    assert_eq!(fs::read(output.join("stale.js")).unwrap(), b"console.log(\"stale\");");
+    assert_eq!(
+        fs::read(output.join("index.html")).unwrap(),
+        b"<html>custom index</html>"
+    );
+    assert_eq!(
+        fs::read(output.join("stale.js")).unwrap(),
+        b"console.log(\"stale\");"
+    );
     let registry = fs::read(&first.registry_path).unwrap();
 
     fs::remove_file(root.join("web/stale.js")).unwrap();
@@ -837,8 +843,14 @@ fn web_startup_replaces_stale_custom_files_but_native_startup_does_not_copy_them
     assert!(!second.registry_changed);
     assert_eq!(fs::read(second.registry_path).unwrap(), registry);
     assert!(!output.join("stale.js").exists());
-    assert_eq!(fs::read(output.join("new.js")).unwrap(), b"console.log(\"new\");");
-    assert_eq!(fs::read(output.join("index.html")).unwrap(), b"<html>custom index</html>");
+    assert_eq!(
+        fs::read(output.join("new.js")).unwrap(),
+        b"console.log(\"new\");"
+    );
+    assert_eq!(
+        fs::read(output.join("index.html")).unwrap(),
+        b"<html>custom index</html>"
+    );
 }
 
 #[cfg(unix)]
@@ -866,6 +878,159 @@ fn a_failed_web_asset_refresh_leaves_the_previous_registry_and_web_files() {
         Err(PreviewSourceScaffoldError::WebAssets(_))
     ));
     assert_eq!(fs::read(first.registry_path).unwrap(), registry);
-    assert_eq!(fs::read(output.join("index.html")).unwrap(), b"<html>initial</html>");
+    assert_eq!(
+        fs::read(output.join("index.html")).unwrap(),
+        b"<html>initial</html>"
+    );
     assert!(!output.join("outside").exists());
+}
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn live_previews_follow_declared_files_outside_regular_source_directories() {
+    use std::{num::NonZeroU8, time::Duration};
+
+    use incular_devtools::{
+        preview_changes::PreviewChange,
+        preview_execution::{PreviewExecution, PreviewExecutionKind},
+        preview_reload::{
+            PreviewReload, PreviewReloadCoordinator, PreviewReloadError, PreviewReloadPolicy,
+        },
+        preview_source_scaffold::PreviewSourceReloadHost,
+        preview_watcher::{PreviewWatchUpdate, PreviewWatcher},
+    };
+    use tokio::time::timeout;
+
+    async fn expect_source(watcher: &mut PreviewWatcher, path: &Path) {
+        timeout(Duration::from_secs(5), async {
+            while watcher.next_update().await.unwrap().unwrap()
+                != PreviewWatchUpdate::Change(PreviewChange::Source(path.into()))
+            {}
+        })
+        .await
+        .expect("missing source invalidation");
+    }
+
+    async fn expect_rescan(watcher: &mut PreviewWatcher) {
+        timeout(Duration::from_secs(5), async {
+            while watcher.next_update().await.unwrap().unwrap()
+                != PreviewWatchUpdate::RescanRequired
+            {}
+        })
+        .await
+        .expect("missing watch scope refresh");
+    }
+
+    async fn expect_reload(execution: &mut PreviewExecution) {
+        assert_eq!(
+            timeout(
+                Duration::from_secs(2),
+                execution.perform_next(std::future::ready)
+            )
+            .await
+            .unwrap(),
+            Some(PreviewExecutionKind::HotReload)
+        );
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    put(
+        &root,
+        "Cargo.toml",
+        "[package]\nname='sample'\nversion='0.1.0'\n",
+    );
+    put(
+        &root,
+        "src/lib.rs",
+        r#"#[path = "../panels/selected.rs"] pub mod card;"#,
+    );
+    let factory =
+        |title| format!("incular::widget_preview! {{ {title:?}; pub fn card() {{ todo!() }} }}");
+    put(&root, "panels/selected.rs", &factory("Initial"));
+    let selected = root.join("panels/selected.rs");
+    let unrelated = root.join("panels/unrelated.rs");
+    let moved = root.join("replacement/deep/second.inc");
+    let entry = root.join("src/lib.rs");
+
+    let project = PreviewProject::locate(&root, &[]).unwrap();
+    let (host, prepared) = PreviewSourceReloadHost::prepare(project, "sdk", HOST).unwrap();
+    assert_eq!(prepared.preview_count, 1);
+    let registry = prepared.registry_path;
+    let router = host.change_router().unwrap();
+    let mut watcher = PreviewWatcher::start(router.clone()).unwrap();
+    assert_eq!(router.route(&unrelated), None);
+    let mut execution = PreviewExecution::new();
+    let requests = execution.requests();
+    assert!(requests.connected());
+    let coordinator = PreviewReloadCoordinator::with_policy(
+        router.clone(),
+        host,
+        PreviewReloadPolicy {
+            lookup_attempts: NonZeroU8::MIN,
+            ..PreviewReloadPolicy::default()
+        },
+    )
+    .with_execution_requests(requests);
+
+    // Real atomic editor save must find the file despite it being outside src.
+    put(&root, "panels/selected.tmp", &factory("Updated"));
+    fs::rename(root.join("panels/selected.tmp"), &selected).unwrap();
+    expect_source(&mut watcher, &selected).await;
+    assert!(
+        matches!(coordinator.handle(&selected).await.unwrap(), PreviewReload::Reloaded { previews, .. } if previews.preview_count() == 1)
+    );
+    let updated = fs::read_to_string(&registry).unwrap();
+    assert!(updated.contains("Updated") && !updated.contains("Initial"));
+    expect_reload(&mut execution).await;
+
+    // An edit declares the replacement before it exists. Keep the previous
+    // registry, then pick up the newly created file without touching lib again.
+    put(
+        &root,
+        "src/lib.rs",
+        r#"#[path = "../replacement/deep/second.inc"] pub mod card;"#,
+    );
+    expect_source(&mut watcher, &entry).await;
+    assert!(matches!(
+        coordinator.handle(&entry).await,
+        Err(PreviewReloadError::Lookup { .. })
+    ));
+    assert_eq!(fs::read_to_string(&registry).unwrap(), updated);
+    assert_eq!(
+        router.route(&moved),
+        Some(PreviewChange::Source(moved.clone()))
+    );
+    assert_eq!(
+        router.route(&selected),
+        Some(PreviewChange::Source(selected.clone()))
+    );
+    expect_rescan(&mut watcher).await;
+    fs::create_dir(root.join("replacement")).unwrap();
+    expect_rescan(&mut watcher).await;
+    fs::create_dir(root.join("replacement/deep")).unwrap();
+    expect_rescan(&mut watcher).await;
+    put(&root, "replacement/deep/second.inc", &factory("Moved"));
+    expect_source(&mut watcher, &moved).await;
+    assert!(
+        matches!(coordinator.handle(&moved).await.unwrap(), PreviewReload::Reloaded { previews, .. } if previews.preview_count() == 1)
+    );
+    let moved_registry = fs::read_to_string(&registry).unwrap();
+    assert!(moved_registry.contains("Moved") && !moved_registry.contains("Updated"));
+    expect_reload(&mut execution).await;
+    assert_eq!(router.route(&selected), None);
+    assert_eq!(router.route(&unrelated), None);
+
+    fs::remove_file(&moved).unwrap();
+    expect_source(&mut watcher, &moved).await;
+    assert!(matches!(
+        coordinator.handle(&moved).await,
+        Err(PreviewReloadError::Lookup { .. })
+    ));
+    assert_eq!(fs::read_to_string(&registry).unwrap(), moved_registry);
+    put(&root, "replacement/deep/second.inc", &factory("Restored"));
+    expect_source(&mut watcher, &moved).await;
+    coordinator.handle(&moved).await.unwrap();
+    assert!(fs::read_to_string(&registry).unwrap().contains("Restored"));
+    expect_reload(&mut execution).await;
 }

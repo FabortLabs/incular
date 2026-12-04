@@ -143,7 +143,8 @@ impl PreviewWatcher {
                     | EventKind::Modify(ModifyKind::Name(_))
             ) {
                 let changed = if self.refresh_scope()? {
-                    self.refresh_source_directories()?
+                    self.refresh_source_directories()?;
+                    true
                 } else {
                     let mut changed = false;
                     for path in &event.paths {

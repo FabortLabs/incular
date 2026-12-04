@@ -1,7 +1,7 @@
 //! Prepares a workspace's native preview Cargo inputs and generated registry.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     io,
     path::{Path, PathBuf},
     process::Command,
@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::{
     preview_changes::PreviewChangeRouter,
     preview_codegen::{PreviewCodegenError, generate_preview_registry},
-    preview_discovery::{PreviewDiscoveryError, discover_library_previews},
+    preview_discovery::{PreviewDiscoveryError, discover_library_previews_tracking},
     preview_manifest::{
         PreviewManifest, PreviewManifestError, PreviewRegeneration, PreviewScaffoldPreparationError,
     },
@@ -184,6 +184,7 @@ impl PreviewProject {
 pub struct PreviewRegistrySnapshot {
     source: String,
     count: usize,
+    sources: BTreeSet<PathBuf>,
 }
 
 impl PreviewRegistrySnapshot {
@@ -212,6 +213,7 @@ pub struct PreviewSourceReloadHost {
     host_cargo_template: String,
     inputs: SourceInputs,
     router: PreviewChangeRouter,
+    published_sources: BTreeSet<PathBuf>,
 }
 
 impl PreviewSourceReloadHost {
@@ -228,6 +230,7 @@ impl PreviewSourceReloadHost {
         let router = inputs.change_router()?;
         let registry = inputs.registry()?;
         let prepared = inputs.prepare(&host_cargo_template, &registry, false)?;
+        router.publish_discovered_sources(registry.sources.iter().cloned());
         Ok((
             Self {
                 project,
@@ -235,6 +238,7 @@ impl PreviewSourceReloadHost {
                 host_cargo_template,
                 inputs,
                 router,
+                published_sources: registry.sources,
             },
             prepared,
         ))
@@ -259,7 +263,24 @@ impl PreviewReloadHost for PreviewSourceReloadHost {
 
     async fn load_previews(&mut self, _source: &Path) -> Result<Self::Previews, Self::Error> {
         let inputs = self.inputs.clone();
-        tokio::task::spawn_blocking(move || inputs.registry()).await?
+        let (result, attempted_sources) = tokio::task::spawn_blocking(move || {
+            let mut sources = BTreeSet::new();
+            let result = inputs.registry_tracking(&mut sources);
+            (result, sources)
+        })
+        .await?;
+        if result.is_err() {
+            // Keep the last good registry and its files. Also watch valid
+            // paths reached by the failed scan so creating or repairing a
+            // newly declared file can recover without re-editing its parent.
+            self.router.publish_discovered_sources(
+                self.published_sources
+                    .iter()
+                    .cloned()
+                    .chain(attempted_sources),
+            );
+        }
+        result
     }
 
     async fn publish_previews(
@@ -270,6 +291,9 @@ impl PreviewReloadHost for PreviewSourceReloadHost {
         self.inputs
             .manifest
             .write_preview_registry(previews.source())?;
+        self.published_sources.clone_from(&previews.sources);
+        self.router
+            .publish_discovered_sources(self.published_sources.iter().cloned());
         Ok(())
     }
 
@@ -285,6 +309,8 @@ impl PreviewReloadHost for PreviewSourceReloadHost {
         .await??;
         inputs.prepare(&self.host_cargo_template, &registry, false)?;
         self.inputs = inputs;
+        self.published_sources = registry.sources;
+        router.publish_discovered_sources(self.published_sources.iter().cloned());
         self.router.publish_scope(router);
         Ok(())
     }
@@ -331,18 +357,27 @@ impl SourceInputs {
     }
 
     fn registry(&self) -> Result<PreviewRegistrySnapshot, PreviewSourceScaffoldError> {
+        self.registry_tracking(&mut BTreeSet::new())
+    }
+
+    fn registry_tracking(
+        &self,
+        sources: &mut BTreeSet<PathBuf>,
+    ) -> Result<PreviewRegistrySnapshot, PreviewSourceScaffoldError> {
         let mut previews = Vec::new();
         for library in self.libraries.iter() {
-            previews.extend(discover_library_previews(
+            previews.extend(discover_library_previews_tracking(
                 &library.package,
                 &library.library,
                 &library.directory,
                 &library.source,
+                sources,
             )?);
         }
         Ok(PreviewRegistrySnapshot {
             source: generate_preview_registry([], &previews)?,
             count: previews.len(),
+            sources: std::mem::take(sources),
         })
     }
 

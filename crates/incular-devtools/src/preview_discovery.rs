@@ -1,9 +1,9 @@
 //! Static discovery for explicitly marked widget factories in Cargo libraries.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use syn::{
@@ -62,6 +62,16 @@ pub fn discover_library_previews(
     package_root: &Path,
     entry: &Path,
 ) -> Result<Vec<DiscoveredPreview>, PreviewDiscoveryError> {
+    discover_library_previews_tracking(package, library, package_root, entry, &mut BTreeSet::new())
+}
+
+pub(crate) fn discover_library_previews_tracking(
+    package: &str,
+    library: &str,
+    package_root: &Path,
+    entry: &Path,
+    sources: &mut BTreeSet<PathBuf>,
+) -> Result<Vec<DiscoveredPreview>, PreviewDiscoveryError> {
     if !valid_identifier(library) {
         return Err(PreviewDiscoveryError::InvalidLibrary(library.into()));
     }
@@ -72,6 +82,7 @@ pub fn discover_library_previews(
         package,
         root,
         active: HashSet::new(),
+        sources,
         previews: Vec::new(),
     };
     scanner.file(&entry, &directory, library)?;
@@ -153,6 +164,7 @@ struct Scanner<'a> {
     package: &'a str,
     root: PathBuf,
     active: HashSet<PathBuf>,
+    sources: &'a mut BTreeSet<PathBuf>,
     previews: Vec<DiscoveredPreview>,
 }
 
@@ -163,10 +175,19 @@ impl Scanner<'_> {
         directory: &Path,
         namespace: &str,
     ) -> Result<(), PreviewDiscoveryError> {
-        let path = canonical(spelling)?;
+        let path = match spelling.canonicalize() {
+            Ok(path) => path,
+            Err(error) => {
+                if error.kind() == io::ErrorKind::NotFound {
+                    self.track_missing(spelling);
+                }
+                return Err(read_error(spelling, error));
+            }
+        };
         if !path.starts_with(&self.root) || !self.active.insert(path.clone()) {
             return Err(PreviewDiscoveryError::InvalidSource(path));
         }
+        self.sources.insert(path.clone());
         let text = fs::read_to_string(&path).map_err(|source| read_error(&path, source))?;
         let file = syn::parse_file(&text).map_err(|source| syntax_error(&path, source))?;
         if !conditional(&file.attrs) {
@@ -177,6 +198,24 @@ impl Scanner<'_> {
         }
         self.active.remove(&path);
         Ok(())
+    }
+
+    // A newly declared file may arrive after its parent or the declaration.
+    // Check its existing ancestor before allowing the watcher to wait for it.
+    fn track_missing(&mut self, spelling: &Path) {
+        for parent in spelling.ancestors().skip(1) {
+            if let Ok(base) = parent.canonicalize() {
+                let relative = spelling.strip_prefix(parent).expect("source ancestor");
+                if base.starts_with(&self.root)
+                    && relative
+                        .components()
+                        .all(|part| matches!(part, Component::Normal(_)))
+                {
+                    self.sources.insert(base.join(relative));
+                }
+                break;
+            }
+        }
     }
 
     fn items(
@@ -257,7 +296,11 @@ impl Scanner<'_> {
                     let selected = match (exists(&flat)?, exists(&nested)?) {
                         (true, true) => return Err(PreviewDiscoveryError::AmbiguousModule(flat)),
                         (_, true) => &nested,
-                        (_, false) => &flat,
+                        (true, false) => &flat,
+                        (false, false) => {
+                            self.track_missing(&nested);
+                            &flat
+                        }
                     };
                     self.file(selected, &nested_dir, &namespace)?;
                 }

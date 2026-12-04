@@ -8,7 +8,8 @@ a version and date when publishing.
 ### Added
 
 - Widget previews discover factories inside public modules declared with a
-  literal `#[path = "..."]` within their Cargo package.
+  literal `#[path = "..."]` within their Cargo package, and refresh when those
+  files change outside the usual source directories.
 
 - `Table::sparse` mounts only occupied cells in a fixed grid. Empty slots
   add no widgets, render objects, or accessibility nodes.

@@ -121,6 +121,15 @@ location, and still rejects cyclic modules and paths outside the package.
 The focused fixtures compile and invoke the generated registry for seven
 different module and directory combinations. A native filesystem watcher
 also verifies that atomic saves in an explicitly located module add, edit,
-and remove its factory. Live watching still requires the file to be under
-a watched source directory. These are authored counterparts to Flutter's
-multi-file discovery, not additional Flutter registration matches.
+and remove its factory. The real Cargo host built the selected project's
+factory through its declared import and mounted it in the preview gallery.
+
+The native watch scope also follows explicitly located files outside the
+usual source directories. Watch routes admit only the files the scan found,
+not unrelated files beside them. A missing replacement preserves the previous
+registry, then the watcher retries when the new file arrives. The integration
+test uses atomic replacement, creation of two previously missing directories,
+and removal/restoration of the new file. It checks that the active registry
+changes before the native reload request, and that a retired file stops
+triggering updates. These are authored counterparts to Flutter's multi-file
+discovery, not additional Flutter registration matches.

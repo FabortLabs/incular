@@ -36,6 +36,7 @@ pub(crate) struct PreviewChangeScope {
     root: PathBuf,
     manifests: BTreeSet<PathBuf>,
     sources: BTreeSet<PathBuf>,
+    discovered_sources: BTreeSet<PathBuf>,
     source_dirs: BTreeSet<PathBuf>,
     excluded: BTreeSet<PathBuf>,
     #[cfg(feature = "preview-watch")]
@@ -83,6 +84,25 @@ impl PreviewChangeRouter {
                 return false;
             }
             *current = next;
+            true
+        });
+    }
+
+    /// Publish exactly the extra files referenced by the latest source scan.
+    #[cfg(feature = "preview-discovery")]
+    pub(crate) fn publish_discovered_sources(&self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.scope.send_if_modified(|current| {
+            let next = paths
+                .into_iter()
+                .filter(|path| {
+                    !current.excluded.iter().any(|dir| path.starts_with(dir))
+                        && !current.is_regular_source(path)
+                })
+                .collect::<BTreeSet<_>>();
+            if current.discovered_sources == next {
+                return false;
+            }
+            Arc::make_mut(current).discovered_sources = next;
             true
         });
     }
@@ -174,6 +194,7 @@ impl PreviewChangeScope {
             root,
             manifests: BTreeSet::new(),
             sources: BTreeSet::new(),
+            discovered_sources: BTreeSet::new(),
             source_dirs: BTreeSet::new(),
             excluded: BTreeSet::from([Self::absolute(&cwd, scaffold)?]),
             #[cfg(feature = "preview-watch")]
@@ -211,21 +232,24 @@ impl PreviewChangeScope {
         if self.manifests.contains(&path) {
             return Some(PreviewChange::Manifest(path));
         }
-        let rust_source = path.extension().is_some_and(|extension| extension == "rs");
-        if self.sources.contains(&path)
-            || rust_source && self.source_dirs.iter().any(|dir| path.starts_with(dir))
-        {
+        if self.discovered_sources.contains(&path) || self.is_regular_source(&path) {
             return Some(PreviewChange::Source(path));
         }
         #[cfg(feature = "preview-watch")]
-        if self.is_workspace_candidate_event(&path, rust_source) {
+        if self.is_workspace_candidate_event(&path) {
             return Some(PreviewChange::Manifest(self.root.join("Cargo.toml")));
         }
         None
     }
 
+    fn is_regular_source(&self, path: &Path) -> bool {
+        self.sources.contains(path)
+            || path.extension().is_some_and(|extension| extension == "rs")
+                && self.source_dirs.iter().any(|dir| path.starts_with(dir))
+    }
+
     #[cfg(feature = "preview-watch")]
-    fn is_workspace_candidate_event(&self, path: &Path, rust_source: bool) -> bool {
+    fn is_workspace_candidate_event(&self, path: &Path) -> bool {
         let Some(parent) = path
             .parent()
             .filter(|parent| parent.starts_with(&self.root))
@@ -240,7 +264,9 @@ impl PreviewChangeScope {
         // Some generators write a manifest before a library exists. The
         // first Cargo lookup can legitimately fail; a later source create
         // in that unregistered candidate is also a metadata retry signal.
-        rust_source && self.inside_pending_package(parent) && !self.has_link_in_workspace_path(path)
+        path.extension().is_some_and(|extension| extension == "rs")
+            && self.inside_pending_package(parent)
+            && !self.has_link_in_workspace_path(path)
     }
 
     #[cfg(feature = "preview-watch")]
@@ -376,7 +402,11 @@ impl PreviewChangeScope {
         }
 
         let mut plan = BTreeMap::new();
-        for file in self.manifests.iter().chain(&self.sources) {
+        let discovered = self
+            .discovered_sources
+            .iter()
+            .filter(|path| !self.has_link_in_workspace_path(path));
+        for file in self.manifests.iter().chain(&self.sources).chain(discovered) {
             if !self
                 .excluded
                 .iter()
