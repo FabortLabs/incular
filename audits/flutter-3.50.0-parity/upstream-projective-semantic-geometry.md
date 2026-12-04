@@ -20,3 +20,22 @@ Both pinned probe variants and 24 focused native mouse, wheel,
 accessibility inspector, and semantic publication tests pass. This is
 an authored comparison, not an upstream registration or verification
 with physical assistive-technology hardware.
+
+## Approximate clipping inside the projected subtree
+
+A pinned neutral ClipRect probe first exposes the same full 100 × 50
+projected control at Clip.none. Using an explicit approximate local
+clip from (10, 20) to (60, 60) changes the exported accessible edges
+to (4.6875, 16.6667, 66.6667, 37.5). These are not the exact crop
+polygon's bounds: Flutter carries an approximate bounding rectangle
+to ancestor space, maps it back to local, trims the child and
+reprojects the result.
+
+Incular previously intersected an unprojected clip with the projected
+child, yielding a left edge of 10. It now reproduces the round trip
+for a projective descendant and leaves the ordinary affine path
+unchanged. The native test switches Clip.none, HardEdge, and
+Clip.none on the same 100 × 100 laid-out control and semantic node.
+Both pinned variants and eleven focused native clip, wheel and
+projective pointer cases passed. No change to clip rasterization or
+pointer input policy, and no upstream registration credit.
