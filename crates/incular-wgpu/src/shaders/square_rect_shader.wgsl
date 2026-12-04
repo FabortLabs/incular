@@ -6,21 +6,23 @@
 
 // Everything but `local` is constant across an instance's quad, so it is
 // passed flat: no per-fragment interpolation, and the exact instance value.
-struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f32>, @location(1) @interpolate(flat) radii: vec4<f32>, @location(2) @interpolate(flat) a: vec4<f32>, @location(3) @interpolate(flat) gradient: vec4<f32>, @location(4) @interpolate(flat) options: vec4<f32>, @location(5) @interpolate(flat) gradient_ext: vec4<f32>, @location(6) @interpolate(flat) hard: f32, @location(7) @interpolate(flat) device_rect: vec3<f32> };
+struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f32>, @location(1) @interpolate(flat) radii: vec4<f32>, @location(2) @interpolate(flat) a: vec4<f32>, @location(3) @interpolate(flat) gradient: vec4<f32>, @location(4) @interpolate(flat) options: vec4<f32>, @location(5) @interpolate(flat) gradient_ext: vec4<f32>, @location(6) @interpolate(flat) hard: f32, @location(7) @interpolate(flat) device_rect: vec3<f32>, @location(8) @interpolate(flat) device_to_local: vec4<f32> };
 @group(0) @binding(0) var gradient_lut: texture_2d<f32>;
 @group(0) @binding(1) var gradient_sampler: sampler;
 // The quad grows one device unit past the shape so the outer half of the
 // one-pixel analytic edge ramp is rasterized (Skia's analytic rect/rrect AA).
 @vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) affine: vec4<f32>, @location(3) translation: vec4<f32>, @location(4) surface: vec4<f32>, @location(5) radii: vec4<f32>, @location(6) a: vec4<f32>, @location(7) b: vec4<f32>, @location(8) gradient: vec4<f32>, @location(9) options: vec4<f32>, @location(10) gradient_ext: vec4<f32>) -> Out { var o: Out; let device=options.zw; let per_unit=select(vec2(0.),rect.zw/max(device,vec2(1e-6)),device>vec2(0.)); var pad=vec2(select(1.,0.,surface.z>0.));
+  o.device_to_local = vec4(0.);
   if (surface.w == 3.) {
     // Inverse image of one device pixel in local coordinates. Conservatively
     // include the complete fringe even under downscaling or shear.
     let axis_x = affine.xy * per_unit.x;
     let axis_y = affine.zw * per_unit.y;
-    let determinant = abs(axis_x.x * axis_y.y - axis_x.y * axis_y.x);
+    let determinant = axis_x.x * axis_y.y - axis_x.y * axis_y.x;
+    o.device_to_local = vec4(axis_y.y, -axis_x.y, -axis_y.x, axis_x.x) / determinant;
     pad = max(
         vec2(1.),
-        (vec2(abs(axis_y.y) + abs(axis_y.x), abs(axis_x.y) + abs(axis_x.x))) * (0.5 / determinant),
+        (vec2(abs(axis_y.y) + abs(axis_y.x), abs(axis_x.y) + abs(axis_x.x))) * (0.5 / abs(determinant)),
     );
   }
   let q=quad*(device+2.*pad)-pad; let local=rect.xy+q*per_unit; let p=vec2<f32>(affine.x*local.x+affine.z*local.y+translation.x,affine.y*local.x+affine.w*local.y+translation.y); o.position=vec4(p.x/surface.x*2.-1.,1.-p.y/surface.y*2.,0.,1.); o.local=q; o.radii=radii; o.a=a; o.gradient=gradient; o.options=options; o.gradient_ext=gradient_ext; o.hard=surface.z;
@@ -179,7 +181,14 @@ fn draw_color(i: Out) -> vec4<f32> { let size=i.options.zw; let width=i.options.
     edge = min(floor(coverage * 256. + 0.5), 255.) / 255.;
   }
   if (i.device_rect.z == 3.) {
-    edge = affine_rectangle_coverage(i.local, size, dx, dy);
+    // Use the exact inverse of the submitted affine at the physical pixel
+    // center. Rasterizer interpolation and derivatives can perturb small
+    // corner coverages or disagree across the quad's triangle seam.
+    let p = i.position.xy - i.device_rect.xy;
+    let inverse_x = i.device_to_local.xy;
+    let inverse_y = i.device_to_local.zw;
+    let local = p.x * inverse_x + p.y * inverse_y;
+    edge = affine_rectangle_coverage(local, size, inverse_x, inverse_y);
   }
   // Solid fills, the common case, never touch the gradient texture.
   var color=i.a;

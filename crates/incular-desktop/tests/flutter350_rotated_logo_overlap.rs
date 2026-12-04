@@ -95,10 +95,10 @@ fn rotated_logo_overlap_rectangle_and_polygon_readbacks() {
                 );
             }
         } else {
-            assert!(
-                alpha(385, 345).abs_diff(124) <= 1,
-                "the general rectangle keeps ideal affine coverage"
-            );
+            // Exact continuous intersections of the device pixel and
+            // the unquantized parallelogram, independent of the path policy.
+            assert!(alpha(385, 345).abs_diff(119) <= 1);
+            assert!(alpha(393, 345).abs_diff(157) <= 1);
         }
     }
 }

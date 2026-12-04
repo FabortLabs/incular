@@ -209,6 +209,22 @@ That dark peak is worse than the previous 13 despite fewer differences
 overall, and is now near (418,312), not the isolated overlap sample.
 The original exact full-logo golden still fails.
 
-The continuous affine rectangle unit-area test also failed on the
-unchanged baseline and this revision at rotation (24,9), 87 vs ideal
-82. The overlap fix does not resolve that separate discrepancy.
+## Continuous affine rectangles and hard clip admission
+
+The continuous affine rectangle control failed independently of the
+logo path change. For example, rotation at (24,9) gave alpha 87 rather
+than the mathematically integrated 82. The rectangle now evaluates the
+actual device-pixel center with the submitted inverse transform instead
+of reconstructing it from rasterizer interpolants and derivatives.
+Rotations, shear with reflection, and downscaled edges are compared
+against the independent pixel-intersection calculation.
+
+That change also exposed a separate error in the hard stencil: the
+pixel at (37,22) lies inside the rotated clip and used to disappear.
+An affine rectangular stencil submits conservative geometry and tests
+the actual pixel center against its inverse-mapped bounds. Admitted
+fill pixels retain their fractional alpha; clipping does not apply an
+extra coverage ramp. The stencil is compared against the exact center
+test at 1× and 2× DPR. The logo's direct rectangle control now checks
+the unquantized 119/157 edge values; the widget still uses the separate
+pinned-compatible polygon and the observed 112/143 edge values above.
