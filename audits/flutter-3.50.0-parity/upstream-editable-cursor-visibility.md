@@ -155,3 +155,13 @@ controller positions match all four reference samples. Focus, retained
 editor and text client survive the resize; no widget or input client
 is replaced. The narrow regression plus 36 nearby native cases passed.
 Fixed-offset and controller-free fields are outside this comparison.
+
+The follow-up runs the same four positions without supplying an
+app-owned controller. That baseline clipped the whole caret at x=−2
+at the logical end. The default and explicitly controlled editors now
+share the same horizontal coordinate origin. Both match the four
+pinned caret rectangles. A manual jump to 100 px still holds, even
+when it puts the caret outside the viewport; explicitly bringing the
+caret into view then restores 127 px and x=39 without changing focus
+or reopening text input. Both pinned variants and 68 focused native
+checks passed. Explicit fixed offsets retain their separate behavior.

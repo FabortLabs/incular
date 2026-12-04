@@ -98,7 +98,7 @@ pub(super) fn editable_caret_x(field: &TextFieldRender, width: f32, x: f32) -> f
         let limit = (width - field.content_padding.horizontal() - editable_caret_margin(field))
             .max(0.);
         x.clamp(0., limit)
-    } else if field.has_controlled_rtl_line() {
+    } else if field.has_normalized_rtl_line() {
         x.max(0.)
     } else {
         x
@@ -225,9 +225,10 @@ pub(super) fn reveal_horizontal_caret(
 }
 
 impl TextFieldRender {
-    pub(in crate::tree) fn has_controlled_rtl_line(&self) -> bool {
-        !self.multiline && self.text_direction == TextDirection::Rtl
-            && self.scroll_controller.is_some() && self.fixed_scroll_offset.is_none()
+    pub(in crate::tree) fn has_normalized_rtl_line(&self) -> bool {
+        !self.multiline
+            && self.text_direction == TextDirection::Rtl
+            && self.fixed_scroll_offset.is_none()
     }
 
     /// Resolves the externally controlled displacement without changing the
@@ -1066,21 +1067,19 @@ impl WidgetTree {
             return false;
         };
         let empty = field.controller.with_value(|value| value.text.is_empty());
-        let controlled_rtl = field.has_controlled_rtl_line();
+        let normalized_rtl = field.has_normalized_rtl_line();
         let (caret, caret_y, caret_height) = text_field_caret_geometry_with_origin(
             &layout, offset, affinity, empty, field,
-            if controlled_rtl { CaretOrigin::Painted } else { CaretOrigin::Logical },
+            if normalized_rtl {
+                CaretOrigin::Painted
+            } else {
+                CaretOrigin::Logical
+            },
         );
         let size = node.size;
         let multiline = field.multiline;
         let available = (size.width - field.content_padding.horizontal()).max(0.);
         let viewport = (size.height - field.content_padding.vertical()).max(0.);
-        let horizontal = (!multiline && (field.text_direction == TextDirection::Ltr || controlled_rtl)).then(|| {
-            (
-                field.cursor_width,
-                editable_horizontal_max_scroll(field, &layout, available),
-            )
-        });
         let state = self.text_field_state_live(render);
         let mut target = field.scroll_offset(state.scroll_x, state.scroll_y);
         if multiline {
@@ -1089,15 +1088,14 @@ impl WidgetTree {
             } else if caret_y + caret_height - target.y > viewport {
                 target.y = caret_y + caret_height - viewport;
             }
-        } else if let Some((cursor_width, max)) = horizontal {
+        } else {
             target.x = reveal_horizontal_caret(
-                target.x, editable_caret_x(field, size.width, caret), cursor_width, available,
+                target.x,
+                editable_caret_x(field, size.width, caret),
+                field.cursor_width,
+                available,
             )
-                .clamp(0., max);
-        } else if caret - target.x > available {
-            target.x = caret - available;
-        } else if caret < target.x {
-            target.x = caret;
+            .clamp(0., editable_horizontal_max_scroll(field, &layout, available));
         }
         self.update_editor_scroll(render, target)
     }

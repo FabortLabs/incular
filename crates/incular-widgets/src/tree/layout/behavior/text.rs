@@ -594,20 +594,27 @@ impl WidgetTree {
                     // measurement bound that was just discarded.
                     (metrics, layout, document) = shape(self, width);
                 }
-                if field.has_controlled_rtl_line()
+                if field.has_normalized_rtl_line()
                     && let Some(layout) = &mut layout
                     && let Some(line) = layout.lines.first()
                     && line.offset < 0.
                     && width_plan.text_width(width).is_some_and(|lane| line.visible_advance > lane)
                 {
                     // Align a naturally wide unwrapped paragraph inside its
-                    // own content width. The attached controller's pixels
-                    // begin at the left content edge, never at a negative x.
+                    // own content width. Scroll pixels begin at the same
+                    // left edge with or without an external controller.
                     let content_width = line.width;
-                    let align = crate::tree::rendering::physical_text_align(field.text_align, field.text_direction);
-                    if align != incular_text::TextAlign::Justify {
-                        incular_text::TextLayout::realign_fixed_width(layout, content_width, align, field.text_direction);
-                    }
+                    let align = crate::tree::rendering::physical_text_align(
+                        field.text_align, field.text_direction,
+                    );
+                    let align = if align == incular_text::TextAlign::Justify {
+                        incular_text::TextAlign::Right
+                    } else {
+                        align
+                    };
+                    incular_text::TextLayout::realign_fixed_width(
+                        layout, content_width, align, field.text_direction,
+                    );
                 }
                 let mut decorations = text_field_decorations(
                     controller,

@@ -258,48 +258,19 @@ impl WidgetTree {
                     );
                     let available = (size.width - content_padding.horizontal()).max(0.);
                     if !multiline && field.fixed_scroll_offset.is_none() {
-                        if field.text_direction == TextDirection::Ltr || field.has_controlled_rtl_line() {
-                            if reveal {
-                                active_scroll_x = reveal_horizontal_caret(
-                                    active_scroll_x,
-                                    editable_caret_x(field, size.width, caret),
-                                    cursor_width,
-                                    available,
-                                );
-                            }
-                            if reveal || field.scroll_controller.is_none() {
-                                active_scroll_x = active_scroll_x.clamp(
-                                    0.,
-                                    editable_horizontal_max_scroll(field, &layout, available),
-                                );
-                            }
-                        } else {
-                            if reveal && caret - active_scroll_x > available {
-                                active_scroll_x = caret - available;
-                            } else if reveal && caret < active_scroll_x {
-                                active_scroll_x = caret;
-                            }
-                            if (reveal || field.scroll_controller.is_none())
-                                && matches!(field.text_align, TextAlign::Start | TextAlign::End)
-                            {
-                                // RTL overflow can have a negative line origin.
-                                let (left, right) = layout.lines().fold(
-                                    (f32::INFINITY, f32::NEG_INFINITY),
-                                    |(left, right), line| {
-                                        (
-                                            left.min(line.offset()),
-                                            right.max(line.offset() + line.width()),
-                                        )
-                                    },
-                                );
-                                active_scroll_x = if right - left > available {
-                                    active_scroll_x.clamp(left, right - available)
-                                } else {
-                                    0.
-                                };
-                            } else if field.scroll_controller.is_none() {
-                                active_scroll_x = active_scroll_x.max(0.);
-                            }
+                        if reveal {
+                            active_scroll_x = reveal_horizontal_caret(
+                                active_scroll_x,
+                                editable_caret_x(field, size.width, caret),
+                                cursor_width,
+                                available,
+                            );
+                        }
+                        if reveal || field.scroll_controller.is_none() {
+                            active_scroll_x = active_scroll_x.clamp(
+                                0.,
+                                editable_horizontal_max_scroll(field, &layout, available),
+                            );
                         }
                     }
                     let top = text_field_content_top(

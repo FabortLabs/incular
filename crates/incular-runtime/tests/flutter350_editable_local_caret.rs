@@ -230,6 +230,15 @@ fn downstream_terminal_caret_uses_paragraph_end_but_upstream_uses_the_last_run()
 
 #[test]
 fn narrow_rtl_editor_reveals_the_same_focused_caret_at_each_end() {
+    verify_narrow_rtl_reveal(true);
+}
+
+#[test]
+fn narrow_rtl_editor_without_an_explicit_controller_reveals_at_both_ends() {
+    verify_narrow_rtl_reveal(false);
+}
+
+fn verify_narrow_rtl_reveal(use_controller: bool) {
     use incular_config::{Alignment, TargetPlatform};
     use incular_text::register_application_font_as;
     use incular_widgets::Align;
@@ -248,8 +257,12 @@ fn narrow_rtl_editor_reveals_the_same_focused_caret_at_each_end() {
         .autofocus(true)
         .text_direction(TextDirection::Rtl)
         .style(TextStyle::new().font_family(FONT).font_size(14.))
-        .cursor_color(CURSOR)
-        .scroll_controller(scroll.clone());
+        .cursor_color(CURSOR);
+    let field = if use_controller {
+        field.scroll_controller(scroll.clone())
+    } else {
+        field
+    };
     let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, field).into()).unwrap();
     runtime.set_text_target_platform(TargetPlatform::Ios);
     runtime.set_debug_deterministic_cursor(true);
@@ -296,7 +309,36 @@ fn narrow_rtl_editor_reveals_the_same_focused_caret_at_each_end() {
             Rect::from_origin_size(Offset::new(x, -1.), Size::new(2., 16.)),
             "width {width} at UTF-8 byte {byte}"
         );
-        assert_eq!(scroll.offset(), pixels);
+        if use_controller {
+            assert_eq!(scroll.offset(), pixels);
+        }
         assert_eq!(painted_caret(&frame), caret);
+    }
+    if use_controller {
+        let position = |runtime: &Runtime| {
+            runtime
+                .tree()
+                .editable_local_caret_rect(id, 0, TextAffinity::Downstream)
+                .unwrap()
+                .origin
+                .x
+        };
+        assert!(scroll.jump_to(100.));
+        runtime.run_frame(view(41.)).unwrap();
+        assert_eq!(scroll.offset(), 100.);
+        assert_eq!(position(&runtime), 66.);
+        assert!(runtime.tree_mut().text_field_bring_position_into_view(
+            id,
+            0,
+            TextAffinity::Downstream
+        ));
+        runtime.run_frame(view(41.)).unwrap();
+        assert_eq!(scroll.offset(), 127.);
+        assert_eq!(position(&runtime), 39.);
+        assert_eq!(runtime.focused_element(), Some(id));
+        assert_eq!(
+            runtime.flutter_text_input_configuration().unwrap().0,
+            client
+        );
     }
 }
