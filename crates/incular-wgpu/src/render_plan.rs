@@ -973,7 +973,82 @@ pub(crate) fn convex_path_instance(
         polygon[count] = point;
         count += 1;
     }
-    if count < 3 {
+    let scan = prepare_convex_scan(polygon, count)?;
+    let ConvexScan {
+        vertices: polygon,
+        slopes,
+        shape: scan_shape,
+        edge_drift,
+    } = scan;
+    let vertices = &polygon[..count];
+    let phase_margin = edge_drift + 1. / 32.;
+    let mut lo = vertices[0];
+    let mut hi = vertices[0];
+    for point in &vertices[1..] {
+        lo.x = lo.x.min(point.x);
+        lo.y = lo.y.min(point.y);
+        hi.x = hi.x.max(point.x);
+        hi.y = hi.y.max(point.y);
+    }
+    let left = (lo.x - edge_drift).floor();
+    let right = (hi.x + edge_drift).ceil();
+    let bounds = kurbo::Vec2::new(right - left, hi.y.ceil() - lo.y.floor());
+    let origin = vertices[0];
+    let twice_area: f64 = vertices[1..]
+        .windows(2)
+        .map(|edge| (edge[0] - origin).cross(edge[1] - origin))
+        .sum();
+    let (affine, mut translation) = if bounds.x * bounds.y <= 2. * twice_area {
+        (
+            [bounds.x as f32, 0., 0., bounds.y as f32],
+            [left as f32, lo.y.floor() as f32, 0., 0.],
+        )
+    } else {
+        // A window-sized box around a thin diagonal would spend almost
+        // all its shading work rejecting empty pixels. Use a conservative
+        // oriented quad only when it satisfies the same overdraw limit.
+        oriented_convex_cover(vertices, twice_area, phase_margin)?
+    };
+    let xy = |a: usize, b: usize| {
+        [
+            polygon[a].x as f32,
+            polygon[a].y as f32,
+            polygon[b].x as f32,
+            polygon[b].y as f32,
+        ]
+    };
+    // Convex coverage uses only the first two position and surface words.
+    // Carry the four prepared slopes in the otherwise unused lanes.
+    translation[2..].copy_from_slice(&slopes[..2]);
+    Some(GpuPathInstance {
+        affine,
+        translation,
+        surface: [surface[0], surface[1], slopes[2], slopes[3]],
+        color: incular_painting::working_rgba(color),
+        gradient: xy(0, 1),
+        options: [0., 0., scan_shape as f32, phase_margin as f32],
+        gradient_ext: xy(2, 3),
+    })
+}
+
+/// Subpixel coverage of a prepared convex contour; independent of its
+/// texture, material, or conservative cover.
+pub(crate) struct ConvexScan<const N: usize> {
+    pub(crate) vertices: [kurbo::Point; N],
+    pub(crate) slopes: [f32; N],
+    pub(crate) shape: u32,
+    pub(crate) edge_drift: f64,
+}
+
+pub(crate) fn prepare_convex_scan<const N: usize>(
+    mut polygon: [kurbo::Point; N],
+    count: usize,
+) -> Option<ConvexScan<N>> {
+    if !(3..=N.min(8)).contains(&count)
+        || polygon[..count]
+            .iter()
+            .any(|p| !p.is_finite() || p.x.abs() > 65536. || p.y.abs() > 65536.)
+    {
         return None;
     }
 
@@ -989,9 +1064,9 @@ pub(crate) fn convex_path_instance(
     let pixel_width = (raw_hi.x.ceil() - raw_lo.x.floor()) as i64;
     let pixel_height = (raw_hi.y.ceil() - raw_lo.y.floor()) as i64;
     let wide_scanlines = pixel_width > 32 || ((pixel_width + 3) & !3) * pixel_height > 1024;
-    // Count, partial-row mode, and the four small reciprocal
-    // corrections share the existing per-instance metadata word.
-    let mut scan_shape = count as u32 | (u32::from(wide_scanlines) << 3);
+    // Count (zero encodes eight), partial-row mode and the reciprocal
+    // corrections fit in the existing metadata word.
+    let mut scan_shape = (count as u32 & 7) | (u32::from(wide_scanlines) << 3);
     // Retain the edge anchors at fixed subpixel precision. The coarser
     // horizontal phase still belongs to scanline crossings, not vertices.
     for point in &mut *vertices {
@@ -1016,7 +1091,7 @@ pub(crate) fn convex_path_instance(
     if winding < 0. {
         vertices.reverse();
     }
-    let mut slopes = [0.; 4];
+    let mut slopes = [0.; N];
     let mut edge_drift: f64 = 0.;
     for index in 0..count {
         let (mut from, mut to) = (vertices[index], vertices[(index + 1) % count]);
@@ -1050,50 +1125,11 @@ pub(crate) fn convex_path_instance(
     if edge_drift > 1. / 16. {
         return None;
     }
-    let phase_margin = edge_drift + 1. / 32.;
-    let mut lo = vertices[0];
-    let mut hi = vertices[0];
-    for point in &vertices[1..] {
-        lo.x = lo.x.min(point.x);
-        lo.y = lo.y.min(point.y);
-        hi.x = hi.x.max(point.x);
-        hi.y = hi.y.max(point.y);
-    }
-    let left = (lo.x - edge_drift).floor();
-    let right = (hi.x + edge_drift).ceil();
-    let bounds = kurbo::Vec2::new(right - left, hi.y.ceil() - lo.y.floor());
-    let origin = vertices[0];
-    let twice_area: f64 = vertices[1..].windows(2)
-        .map(|edge| (edge[0] - origin).cross(edge[1] - origin))
-        .sum();
-    let (affine, mut translation) = if bounds.x * bounds.y <= 2. * twice_area {
-        (
-            [bounds.x as f32, 0., 0., bounds.y as f32],
-            [left as f32, lo.y.floor() as f32, 0., 0.],
-        )
-    } else {
-        // A window-sized box around a thin diagonal would spend almost
-        // all its shading work rejecting empty pixels. Use a conservative
-        // oriented quad only when it satisfies the same overdraw limit.
-        oriented_convex_cover(vertices, twice_area, phase_margin)?
-    };
-    let xy = |a: usize, b: usize| [
-        polygon[a].x as f32,
-        polygon[a].y as f32,
-        polygon[b].x as f32,
-        polygon[b].y as f32,
-    ];
-    // Convex coverage uses only the first two position and surface words.
-    // Carry the four prepared slopes in the otherwise unused lanes.
-    translation[2..].copy_from_slice(&slopes[..2]);
-    Some(GpuPathInstance {
-        affine,
-        translation,
-        surface: [surface[0], surface[1], slopes[2], slopes[3]],
-        color: incular_painting::working_rgba(color),
-        gradient: xy(0, 1),
-        options: [0., 0., scan_shape as f32, phase_margin as f32],
-        gradient_ext: xy(2, 3),
+    Some(ConvexScan {
+        vertices: polygon,
+        slopes,
+        shape: scan_shape,
+        edge_drift,
     })
 }
 

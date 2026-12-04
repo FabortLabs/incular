@@ -18,8 +18,17 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
                 include_str!("src/gradient_dither.wgsl"),
             );
         }
-        "convex_path_shader" => include_str!("src/gradient_dither.wgsl"),
-        "resample_shader" => include_str!("src/image_mitchell.wgsl"),
+        "convex_path_shader" | "resample_shader" => {
+            let (points, sampling_or_color) = if name == "resample_shader" {
+                (8, include_str!("src/image_mitchell.wgsl"))
+            } else {
+                (4, include_str!("src/gradient_dither.wgsl"))
+            };
+            return format!(
+                "const CONVEX_SCAN_POINTS = {points}u;\n{base}\n{sampling_or_color}\n{}",
+                include_str!("src/convex_scan_coverage.wgsl"),
+            );
+        }
         "image_shader" => {
             return format!(
                 "{base}\n{}\n{}",

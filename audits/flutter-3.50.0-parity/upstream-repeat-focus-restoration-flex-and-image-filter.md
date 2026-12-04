@@ -391,3 +391,40 @@ top-row bilinear expectation omitted the vertical transparent tap.
 The fixture now checks all RGBA channels across the whole 8×8 result,
 including the transparent borders and unchanged nearest duplication.
 The five mounted matrix tests and all 14 effect-sampling tests passed.
+
+### Rotated Medium filters cover the visible quad
+
+The pinned 152×88 solid-blue probe separates geometry from sampling.
+Its 10° Medium result is byte-identical to drawing the rotated path
+directly in all 30,720 pixels. Low uses a different edge profile:
+its alpha at (174,45) is 44 instead of the Medium result's 15.
+The old native Medium output used the same reconstruction as Low
+and differed in 493 pixels. The native direct quad and Low control
+already matched their respective pinned captures exactly.
+
+A rigid subtree rotation at Medium quality now samples the source
+through an antialiased convex quad in the existing resample pass.
+The quad is intersected with the effect target before the scanline
+endpoints are quantized. This matters when an edge extends beyond
+the frame: rounding that invisible endpoint first changes the
+coverage slope inside the frame. The bounded interior still uses
+one hardware bilinear read. Only the rim evaluates the shared
+convex coverage, and it clamps the source taps so outside alpha
+does not apply that coverage twice. Other qualities, non-rigid
+transforms, the backdrop path and the aligned half-scale path are
+unchanged. The six mounted Vulkan tests passed; all three authored
+frames now match the corresponding pinned captures byte for byte.
+
+With the clipped quad on the full shared bitmap, differences drop
+from 764 to five out of 480,000. All five are one channel level
+inside the quad, not at the rim. The replay now checks the exact
+rim, the coverage bounds, and the interior one-level limit. The
+actual mounted original :121 changes from 478,196 to 478,259 exact
+pixels; samples differing by more than one visible level fall from
+1,726 to 1,676. That source still differs before filtering, and the
+native original still extends one extra bottom row. Both original
+matrix registrations remain partial.
+
+The clipping unit case retains all eight vertices of a centered
+diamond. Shader assembly, convex clip readbacks, all 14 effect
+samples, and the strict 480,000-pixel logo golden passed unchanged.

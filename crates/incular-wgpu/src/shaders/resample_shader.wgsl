@@ -157,6 +157,34 @@ fn matrix_half_box(position: vec2<f32>) -> vec4<f32> {
   return vec4<f32>(vec4<u32>(round(sum * 255.)) / 4u) / 255.;
 }
 
+fn matrix_rotated_coverage(position: vec2<f32>, source_px: vec2<f32>) -> vec4<f32> {
+  let guard = vec2<f32>(1.);
+  let size = params.source_size;
+  if (any(source_px < -guard) || any(source_px >= size + guard)) {
+    return vec4<f32>(0.);
+  }
+  // Interior samples still need just one hardware bilinear read.
+  var coverage = 1.;
+  if (any(source_px < guard) || any(source_px >= size - guard)) {
+    let a = params.weights[2];
+    let b = params.weights[3];
+    let c = params.weights[4];
+    let d = params.weights[5];
+    let polygon = ConvexScanVertices(a.xy, a.zw, b.xy, b.zw, c.xy, c.zw, d.xy, d.zw);
+    let s = params.weights[6];
+    let t = params.weights[7];
+    let slopes = ConvexScanSlopes(s.x, s.y, s.z, s.w, t.x, t.y, t.z, t.w);
+    let scan = params.weights[8];
+    coverage = convex_pixel_coverage(position, polygon, u32(scan.x), slopes, scan.y);
+    if (coverage == 0.) {
+      return vec4<f32>(0.);
+    }
+  }
+  // The quad owns geometric coverage. Clamp the filter taps at the
+  // texture extent so a transparent outside tap cannot fade it twice.
+  return textureSampleLevel(source, source_sampler, source_px / size, 0.) * coverage;
+}
+
 // A separable rectangle morphology pass. Coordinates refer to integer
 // device texels, including the offset between source and output origins.
 // Transparent exterior is neutral for dilation and absorbing for erosion.
@@ -387,11 +415,11 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
   // UV already addresses output pixel centers. Keep source coordinates in
   // that convention so upsampling retains coverage at the first texel.
   var px = input.uv * params.output_size * params.direction - params.source_origin;
-  if (params.mode == 2u || params.mode == 4u || params.mode == 6u || params.mode == 8u) {
+  if (params.mode == 2u || params.mode == 4u || params.mode == 6u || params.mode == 8u || params.mode == 16u) {
     // An affine resample (ImageFilter.matrix): the output pixel position
     // maps through [a c e; b d f], packed in the first weights. Mode 4
     // samples the nearest texel (FilterQuality.none).
-    let position = input.uv * params.output_size;
+    let position = select(input.uv * params.output_size, input.position.xy, params.mode == 16u);
     let linear = params.weights[0];
     let offset = params.weights[1].xy;
     px = vec2<f32>(
@@ -401,6 +429,9 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
     if (params.mode == 4u) {
       px = floor(px) + vec2<f32>(0.5);
     }
+  }
+  if (params.mode == 16u) {
+    return matrix_rotated_coverage(input.position.xy, px);
   }
   let level = select(0., params.weights[1].z, params.mode == 6u);
   if (params.sampling_mode == 0u && params.mode == 6u) {

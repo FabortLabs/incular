@@ -7,8 +7,10 @@
 #[cfg(not(incular_d3d11))]
 use super::effects::EffectPasses;
 use super::*;
+use crate::render_plan::{ConvexScan, prepare_convex_scan};
 
 const MATRIX_HALF_BYTE_BOX: u32 = 15;
+const MATRIX_ROTATED_COVERAGE: u32 = 16;
 
 impl WgpuRenderer {
     /// Lowers a matrix filter group to the `Filtered` composite of its
@@ -152,7 +154,8 @@ impl WgpuRenderer {
             .expect("source cache for matrix filter")
             .target
             .clone();
-        self.sample_matrix_target(&source_target, &target, sampling, quality)?;
+        let coverage = rotated_matrix_coverage(&source_target, &target, sampling, quality);
+        self.sample_matrix_stage(&source_target, &target, sampling, quality, coverage)?;
         let bind_group =
             self.create_composite_bind_group(&target, "incular matrix filter bind group");
         let bytes = target.bytes();
@@ -193,15 +196,36 @@ impl WgpuRenderer {
         sampling: Transform,
         quality: incular_painting::ImageSampling,
     ) -> Result<(), RendererError> {
+        self.sample_matrix_stage(source, target, sampling, quality, None)
+    }
+
+    fn sample_matrix_stage(
+        &mut self,
+        source: &OffscreenTarget,
+        target: &OffscreenTarget,
+        sampling: Transform,
+        quality: incular_painting::ImageSampling,
+        coverage: Option<ConvexScan<8>>,
+    ) -> Result<(), RendererError> {
         let mode = matrix_mode(quality);
         let coefficients = sampling.to_kurbo().as_coeffs().map(|value| value as f32);
-        let mode = if mode == 6 && aligned_byte_half_scale(coefficients, source, target) {
+        let mode = if coverage.is_some() {
+            MATRIX_ROTATED_COVERAGE
+        } else if mode == 6 && aligned_byte_half_scale(coefficients, source, target) {
             MATRIX_HALF_BYTE_BOX
         } else {
             mode
         };
         let mut weights = [0.; BLUR_WEIGHT_SLOTS];
         weights[..6].copy_from_slice(&coefficients);
+        if let Some(coverage) = coverage {
+            for (words, vertex) in weights[8..24].chunks_exact_mut(2).zip(coverage.vertices) {
+                words.copy_from_slice(&[vertex.x as f32, vertex.y as f32]);
+            }
+            weights[24..32].copy_from_slice(&coverage.slopes);
+            weights[32] = coverage.shape as f32;
+            weights[33] = (coverage.edge_drift + 1. / 32.) as f32;
+        }
         let mut passes = self.begin_effect_passes("incular matrix sampling");
         #[cfg(not(incular_d3d11))]
         let mip_view = if mode == 6 {
@@ -309,6 +333,92 @@ impl WgpuRenderer {
     }
 }
 
+/// A rigid rotation at Medium quality preserves the source pixels'
+/// sampling density. Its cropped texture is covered by an antialiased
+/// quad, rather than by transparent bilinear reconstruction outside it.
+fn rotated_matrix_coverage(
+    source: &OffscreenTarget,
+    target: &OffscreenTarget,
+    sampling: Transform,
+    quality: incular_painting::ImageSampling,
+) -> Option<ConvexScan<8>> {
+    if matrix_mode(quality) != 6 {
+        return None;
+    }
+    let [a, b, c, d, ..] = sampling.to_kurbo().as_coeffs();
+    let tolerance = f64::from(f32::EPSILON) * 4.;
+    if b == 0.
+        || c == 0.
+        || (a - d).abs() > tolerance
+        || (b + c).abs() > tolerance
+        || (a * a + b * b - 1.).abs() > tolerance
+    {
+        return None;
+    }
+    let source_to_target = sampling.inverse()?.to_kurbo();
+    let (width, height) = (f64::from(source.width), f64::from(source.height));
+    let corners = [(0., 0.), (width, 0.), (width, height), (0., height)]
+        .map(|(x, y)| source_to_target * kurbo::Point::new(x, y));
+    clip_rotated_quad(corners, f64::from(target.width), f64::from(target.height))
+}
+
+/// Scan conversion rounds the endpoints of the visible segments, not
+/// the portions beyond the output. A long clipped edge can otherwise
+/// accumulate a different slope and noticeably shift the coverage.
+fn clip_rotated_quad(corners: [kurbo::Point; 4], width: f64, height: f64) -> Option<ConvexScan<8>> {
+    let mut polygon = [kurbo::Point::ZERO; 8];
+    polygon[..4].copy_from_slice(&corners);
+    let mut count = 4;
+    for (x_axis, boundary, lower) in [
+        (true, 0., true),
+        (true, width, false),
+        (false, 0., true),
+        (false, height, false),
+    ] {
+        if count < 3 {
+            return None;
+        }
+        let coordinate = |p: kurbo::Point| if x_axis { p.x } else { p.y };
+        let inside = |value: f64| {
+            if lower {
+                value >= boundary
+            } else {
+                value <= boundary
+            }
+        };
+        let previous = polygon;
+        let mut a = previous[count - 1];
+        let mut next = 0;
+        let mut push = |point| -> Option<()> {
+            if next == 0 || polygon[next - 1] != point {
+                *polygon.get_mut(next)? = point;
+                next += 1;
+            }
+            Some(())
+        };
+        for &b in &previous[..count] {
+            let (a_pos, b_pos) = (coordinate(a), coordinate(b));
+            if inside(a_pos) != inside(b_pos) {
+                let cross = a.lerp(b, (boundary - a_pos) / (b_pos - a_pos));
+                push(if x_axis {
+                    kurbo::Point::new(boundary, cross.y)
+                } else {
+                    kurbo::Point::new(cross.x, boundary)
+                })?;
+            }
+            if inside(b_pos) {
+                push(b)?;
+            }
+            a = b;
+        }
+        count = next;
+        if count > 1 && polygon[0] == polygon[count - 1] {
+            count -= 1;
+        }
+    }
+    prepare_convex_scan(polygon, count)
+}
+
 /// At an aligned 2:1 reduction the base-level bilinear and level-one
 /// mip footprints cover the same four texels. On byte targets a single
 /// exact box can replace both levels. Odd sizes, misaligned origins and
@@ -369,4 +479,33 @@ struct MatrixResample {
     sampling: Transform,
     quality: incular_painting::ImageSampling,
     source: CachedSource,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clip_rotated_quad;
+    use kurbo::Point;
+
+    #[test]
+    fn clipping_a_centered_diamond_keeps_all_eight_vertices() {
+        let diamond = [(-1., 3.), (3., -1.), (7., 3.), (3., 7.)].map(|(x, y)| Point::new(x, y));
+        let scan = clip_rotated_quad(diamond, 6., 6.).unwrap();
+        assert_eq!(scan.shape & 7, 0, "eight vertices use the zero count code");
+        let expected = [
+            (0., 4.),
+            (0., 2.),
+            (2., 0.),
+            (4., 0.),
+            (6., 2.),
+            (6., 4.),
+            (4., 6.),
+            (2., 6.),
+        ]
+        .map(|(x, y)| Point::new(x, y));
+        assert!(
+            expected.iter().all(|p| scan.vertices.contains(p)),
+            "{:?}",
+            scan.vertices
+        );
+    }
 }

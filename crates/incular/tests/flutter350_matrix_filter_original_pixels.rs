@@ -61,18 +61,103 @@ fn page(family: &str) -> Widget {
 }
 
 fn capture_page(renderer: &mut WgpuRenderer, root: Widget) -> CapturedFrame {
+    capture_sized(renderer, root, Size::new(800., 600.))
+}
+
+fn capture_sized(renderer: &mut WgpuRenderer, root: Widget, size: Size) -> CapturedFrame {
     let mut tree = WidgetTree::new();
     let boundary = tree.mount(RepaintBoundary::new(root).into()).unwrap();
-    tree.layout(Constraints::tight(Size::new(800., 600.)))
-        .unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
     tree.update_compositor(Instant::now()).unwrap();
     let _ = tree.paint();
     let scene = tree
         .record_repaint_boundary_for_image(boundary, 1.)
         .unwrap();
     let frame = renderer.capture_layer_image(&scene).unwrap();
-    assert_eq!((frame.width, frame.height), (800, 600));
+    assert_eq!(
+        (frame.width, frame.height),
+        (size.width as u32, size.height as u32)
+    );
     frame
+}
+
+#[test]
+fn capture_rotated_matrix_coverage_and_its_quad_control() {
+    use incular_rendering::{Canvas, FillRule, FilterQuality, Path};
+    use incular_widgets::{CustomPaint, Positioned, Stack};
+    use std::sync::Arc;
+
+    let directory = std::env::var_os("INCULAR_ROTATED_QUAD_DIR").map(PathBuf::from);
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for rotated matrix readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let origin = Offset::new(28., 20.);
+    let source = Size::new(152., 88.);
+    let capture = Size::new(192., 160.);
+    let blue = Color::from_argb32(0xff0000ff);
+    let theta = std::f32::consts::PI / 18.;
+    let (s, c) = theta.sin_cos();
+    let point = |x, y| origin + Offset::new(x * c - y * s, x * s + y * c);
+    let mut path = Path::builder();
+    path.move_to(origin)
+        .line_to(point(source.width, 0.))
+        .line_to(point(source.width, source.height))
+        .line_to(point(0., source.height))
+        .close();
+    let mut canvas = Canvas::default();
+    canvas.fill_path(Arc::new(path.build()), blue, FillRule::NonZero);
+    let shape = CustomPaint::new(capture, canvas.finish());
+    let scene = |quality| {
+        let filter = ImageFilter::matrix_with_quality(Affine::rotation(theta), quality);
+        let filtered = ImageFiltered::new(filter, Widget::box_(source, blue)).unwrap();
+        Stack::new([Positioned::new(filtered)
+            .left(origin.x)
+            .top(origin.y)
+            .width(source.width)
+            .height(source.height)])
+        .into()
+    };
+    let mut quad = Vec::new();
+    let edge = (45 * 192 + 174) * 4 + 3;
+    for (name, root) in [
+        ("quad", shape.into()),
+        ("low", scene(FilterQuality::Low)),
+        ("medium", scene(FilterQuality::Medium)),
+    ] {
+        let frame = capture_sized(&mut renderer, root, capture);
+        assert_eq!(frame.rgba8[0..4], [0; 4]);
+        assert_eq!(frame.rgba8[(80 * 192 + 80) * 4..][..4], [0, 0, 255, 255]);
+        if let Some(directory) = &directory {
+            std::fs::write(directory.join(format!("incular_{name}.rgba")), &frame.rgba8).unwrap();
+        }
+        match name {
+            "quad" => {
+                assert_eq!(frame.rgba8[edge], 15);
+                quad = frame.rgba8;
+            }
+            "medium" => {
+                let different = frame
+                    .rgba8
+                    .chunks_exact(4)
+                    .zip(quad.chunks_exact(4))
+                    .filter(|(a, b)| a != b)
+                    .count();
+                assert_eq!(
+                    different, 0,
+                    "the rotated Medium filter must paint the exact quad"
+                );
+            }
+            _ => assert!(frame.rgba8[edge].abs_diff(44) <= 1),
+        }
+    }
 }
 
 #[test]
