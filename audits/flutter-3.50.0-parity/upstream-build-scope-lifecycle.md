@@ -49,12 +49,10 @@ one insertion, one deduplication, one actual rebuild, and only the
 latest text becoming visible and accessible. The element and render
 remain the originals. This registration is a paired difference.
 
-:2005 and :2052 remain reference-only. Built-in deferred layout
-builders and global-key moves are covered elsewhere, but they are
-not a public user-created BuildScope with a manually flushable dirty
-list. :2109 and :2130 remain reference-only because native mounted
-values do not expose Flutter's separate throwing deactivate/activate
-virtual hooks. Disposal failure is a different registration and
+:2005 and :2052 are now compared below against the native automatic
+layout scheduler. :2109 and :2130 remain reference-only because native
+mounted values do not expose Flutter's separate throwing
+deactivate/activate virtual hooks. Disposal failure is a different registration and
 already has a native retained-state comparison.
 
 All nine selected native state and retained layout checks passed.
@@ -158,3 +156,26 @@ has no release-build cost. A separately removed owner returns
 `Unmounted` without attempting the state mutation. The unchanged
 :167 original, authored Flutter case and 16 focused native tests passed.
 The authored case does not add an upstream registration.
+
+## Independent dirty queues and keyed layout handoff
+
+The unchanged Flutter :2005 and :2052 originals passed. In :2005,
+the ordinary root rebuild drains normally; work queued inside a
+user-created BuildScope stays dirty until that owner is explicitly
+flushed. The mounted Incular comparison requests each of root,
+layout scope, and descendant in turn. Each normal frame runs exactly
+the one requested builder. The unrelated builders do not rerun;
+the selected descendant publishes its new 18 px width and preserves
+its element identity. The subsequent idle frame runs none.
+
+In :2052, a dirty keyed child moves under the custom Flutter build
+scope and remains dirty after the ordinary pump. In Incular,
+the mounted layout owner runs first, then the same keyed child
+consumes its pending update exactly once in that frame. The new
+24 px width is visible in the destination with the original render,
+element, and live setter. No stale work follows on another frame.
+
+These are two paired scheduling differences, not equivalence with
+a user-created, manually flushed Dart BuildScope. Both originals
+and seven focused native layout-scope and keyed-reconciliation
+cases passed.
