@@ -1,11 +1,14 @@
 //! Selection accessories belong to a mounted editor, but they must not sit
 //! above it in the element tree: adding a portal is not a new editable.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use super::{
-    ElementId, FramePhase, RenderKind, RetainedState, TextFieldSpec, TreeError, Widget, WidgetKind,
-    WidgetTree,
+    ElementId, FramePhase, RenderKind, RenderObjectId, RetainedState, TextFieldSpec, TreeError,
+    Widget, WidgetKind, WidgetTree, context::InheritedScopeValue,
 };
 use crate::{
     Positioned, SelectionHandleType, Stack, StackFit, TextMagnifierConfiguration,
@@ -182,56 +185,112 @@ fn configure(spec: &mut TextFieldSpec, previous: Option<&TextFieldSpec>) {
 }
 
 struct RegionAccessories {
-    menu: Rc<TextContextMenuState>,
+    revision: Rc<Cell<u64>>,
+    menu: RefCell<Option<Rc<TextContextMenuState>>>,
     handles: Rc<TextSelectionHandlesState>,
 }
+
+/// Marks the zero-sized sibling of the selectable content, not the
+/// selection region or its application subtree.
+struct RegionAccessorySlot;
 
 impl RetainedState for RegionAccessories {
     const DISPOSE_ON_UNMOUNT: bool = true;
 
-    fn dispose(&self) {
-        self.menu.dispose();
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {
+        // Accessory updates belong to the private zero-sized slot, not
+        // the retained builder that owns the application child.
     }
 
-    fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
-        self.menu.rebind_revision(revision.clone());
-        self.handles.rebind_revision(revision);
+    fn dispose(&self) {
+        self.clear_menu();
     }
 }
 
-/// Give both accessories one retained owner and one ordered set of children.
-/// The handle portals are built and painted first; the toolbar is above them
-/// even when a release makes all three visible in the same frame.
+impl RegionAccessories {
+    fn clear_menu(&self) {
+        let menu = self.menu.borrow_mut().take();
+        if let Some(menu) = menu {
+            menu.dispose();
+        }
+    }
+
+    fn configured_menu(&self, enabled: bool) -> Option<Rc<TextContextMenuState>> {
+        if !enabled {
+            self.clear_menu();
+            return None;
+        }
+        Some(
+            self.menu
+                .borrow_mut()
+                .get_or_insert_with(|| Rc::new(TextContextMenuState::new(self.revision.clone())))
+                .clone(),
+        )
+    }
+}
+
+/// Retain the application child independently of the selection accessories.
+/// Handles precede the optional menu so release order cannot change which
+/// surface receives a touch.
 pub(super) fn with_region_accessories(
-    child: impl Fn(Rc<TextContextMenuState>, Rc<TextSelectionHandlesState>) -> Widget + 'static,
-    menu_builder: EditableTextContextMenuBuilder,
+    child: impl Fn(Option<Rc<TextContextMenuState>>, Rc<TextSelectionHandlesState>) -> Widget + 'static,
+    menu_builder: Option<EditableTextContextMenuBuilder>,
     handle_builder: crate::TextSelectionHandleBuilder,
     magnifier: TextMagnifierConfiguration,
 ) -> Widget {
     let collapsed = TextSelectionHandleLayout::standard(SelectionHandleType::Collapsed);
     let handle_builder = HandleOverlayBuilder::Individual(handle_builder);
     Widget::mount_scoped_builder(
-        move |revision| RegionAccessories {
-            menu: Rc::new(TextContextMenuState::new(revision.clone())),
-            handles: Rc::new(TextSelectionHandlesState::new(revision, collapsed)),
+        move |_| {
+            let revision = Rc::new(Cell::new(0));
+            RegionAccessories {
+                menu: RefCell::new(None),
+                handles: Rc::new(TextSelectionHandlesState::new(revision.clone(), collapsed)),
+                revision,
+            }
         },
         move |state, _| {
-            let position = |portal| {
-                Positioned::new(portal).left(0.).top(0.).width(0.).height(0.).into()
+            let position = |portal: Widget| {
+                Positioned::new(portal)
+                    .left(0.)
+                    .top(0.)
+                    .width(0.)
+                    .height(0.)
+                    .into()
             };
-            Stack::new([
-                child(state.menu.clone(), state.handles.clone()),
-                position(editable_handles_portal(
-                    &state.handles,
-                    &handle_builder,
-                    collapsed,
-                    &magnifier,
-                )),
-                position(editable_toolbar_portal(&state.menu, Some(&menu_builder), None)),
-            ])
-            .fit(StackFit::Passthrough)
-            .clip_behavior(incular_config::Clip::None)
-            .into()
+            let menu = state.configured_menu(menu_builder.is_some());
+            let mut slot = Widget::stateful_builder(state.revision.clone(), {
+                let handles = state.handles.clone();
+                let menu = menu.clone();
+                let handle_builder = handle_builder.clone();
+                let menu_builder = menu_builder.clone();
+                let magnifier = magnifier.clone();
+                move |_| {
+                    let handles = position(
+                        editable_handles_portal(&handles, &handle_builder, collapsed, &magnifier)
+                            .into(),
+                    );
+                    let portals = if let (Some(menu), Some(builder)) = (&menu, &menu_builder) {
+                        let menu =
+                            position(editable_toolbar_portal(menu, Some(builder), None).into());
+                        Stack::new([handles, menu])
+                    } else {
+                        Stack::new([handles])
+                    };
+                    portals
+                        .fit(StackFit::Passthrough)
+                        .clip_behavior(incular_config::Clip::None)
+                        .into()
+                }
+            });
+            let WidgetKind::LayoutBuilder { environment, .. } = slot.kind_mut() else {
+                unreachable!("a selection accessory slot is a stateful layout builder");
+            };
+            *environment = Some(InheritedScopeValue::new(RegionAccessorySlot));
+            Stack::new([child(menu, state.handles.clone()), position(slot)])
+                .fit(StackFit::Passthrough)
+                .clip_behavior(incular_config::Clip::None)
+                .into()
         },
     )
 }
@@ -246,56 +305,92 @@ pub(super) fn dispose(widget: &Widget) {
 }
 
 impl WidgetTree {
-    pub(super) fn is_editable_overlay_layout_boundary(&self, id: super::RenderObjectId) -> bool {
-        let Some(node) = self.renders.get(id.0) else { return false };
+    pub(super) fn is_selection_accessory_layout_boundary(&self, id: RenderObjectId) -> bool {
+        let Some(node) = self.renders.get(id.0) else {
+            return false;
+        };
         if !matches!(node.object.kind(), RenderKind::LayoutBuilder) {
             return false;
         }
-        node.parent.and_then(|parent| self.renders.get(parent.0)).is_some_and(|parent| {
-            matches!(parent.object.kind(), RenderKind::TextField(field) if field.has_editable_overlays)
-                && parent.children.last() == Some(&id)
-        })
+        node.parent
+            .and_then(|parent| self.renders.get(parent.0))
+            .is_some_and(|parent| match parent.object.kind() {
+                RenderKind::TextField(field) => {
+                    field.has_editable_overlays && parent.children.last() == Some(&id)
+                }
+                RenderKind::Positioned { .. } => self
+                    .element_for_render(id)
+                    .and_then(|element| self.elements.get(element.0))
+                    .is_some_and(|element| {
+                        element
+                            .widget
+                            .environment_value::<RegionAccessorySlot>()
+                            .is_some()
+                    }),
+                _ => false,
+            })
     }
 
-    /// Updates the editor's zero-sized accessories after their positions
-    /// were sampled from this frame's settled layout. The editor itself
-    /// does not relayout and clean accessories do no work.
+    fn editable_accessory_render(&self, field: ElementId) -> Option<RenderObjectId> {
+        let editor = self.renders.get(self.render_id(field)?.0)?;
+        match editor.object.kind() {
+            RenderKind::TextField(field) if field.has_editable_overlays => {
+                editor.children.last().copied()
+            }
+            _ => None,
+        }
+    }
+
+    fn region_accessory_render(&self, region: ElementId) -> Option<RenderObjectId> {
+        let parent = self.elements.get(self.elements.get(region.0)?.parent?.0)?;
+        let [content, slot_parent] = parent.children.as_slice() else {
+            return None;
+        };
+        if *content != region {
+            return None;
+        }
+        let slot = self
+            .elements
+            .get(self.elements.get(slot_parent.0)?.children.first()?.0)?;
+        slot.widget.environment_value::<RegionAccessorySlot>()?;
+        Some(slot.render)
+    }
+
+    /// Updates zero-sized selection accessories after their positions were
+    /// sampled from settled layout. The editor and selectable content do
+    /// not relayout, and their clean accessories do no additional work.
     #[doc(hidden)]
-    pub fn refresh_editable_overlay_for_presentation(
+    pub fn refresh_selection_overlays_for_presentation(
         &mut self,
-        field: ElementId,
+        field: Option<ElementId>,
+        region: Option<ElementId>,
         view: Constraints,
     ) -> Result<bool, TreeError> {
-        let Some(editor) = self.render_id(field).and_then(|id| self.renders.get(id.0)) else {
-            return Ok(false);
-        };
-        if !matches!(editor.object.kind(), RenderKind::TextField(field) if field.has_editable_overlays)
-        {
-            return Ok(false);
-        }
-        let Some(&overlay) = editor.children.last() else {
-            return Ok(false);
-        };
-        let Some(element) = self
-            .element_for_render(overlay)
-            .and_then(|id| self.elements.get(id.0))
-        else {
-            return Ok(false);
-        };
-        let WidgetKind::LayoutBuilder {
-            revision: Some(revision),
-            ..
-        } = element.widget.kind()
-        else {
-            return Ok(false);
-        };
-        if revision.get() == element.layout_builder_revision() {
+        let slots = [
+            field.and_then(|field| self.editable_accessory_render(field)),
+            region.and_then(|region| self.region_accessory_render(region)),
+        ]
+        .map(|render| {
+            let render = render?;
+            let element = self.elements.get(self.element_for_render(render)?.0)?;
+            let WidgetKind::LayoutBuilder {
+                revision: Some(revision),
+                ..
+            } = element.widget.kind()
+            else {
+                return None;
+            };
+            (revision.get() != element.layout_builder_revision()).then_some(render)
+        });
+        if slots.iter().all(Option::is_none) {
             return Ok(false);
         }
         let _guard = self.guard_phase_root(FramePhase::Layout);
-        let slot = Constraints::tight(Size::ZERO);
-        self.reconcile_retained_builder_before_layout(overlay, slot)?;
-        self.layout_render(overlay, slot)?;
+        let constraints = Constraints::tight(Size::ZERO);
+        for overlay in slots.into_iter().flatten() {
+            self.reconcile_retained_builder_before_layout(overlay, constraints)?;
+            self.layout_render(overlay, constraints)?;
+        }
         self.resolve_transient_placements(view)?;
         Ok(true)
     }

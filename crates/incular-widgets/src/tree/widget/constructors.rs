@@ -1013,33 +1013,20 @@ impl Widget {
                 semantics: None,
             })
         };
-        if let (Some(menu_builder), Some(handle_builder)) = (&builder, &handle_builder) {
+        if let Some(handle_builder) = handle_builder {
             return super::super::editable_overlays::with_region_accessories(
-                move |menu, handles| create(Some(menu), Some(handles)),
-                menu_builder.clone(),
-                handle_builder.clone(),
+                move |menu, handles| create(menu, Some(handles)),
+                builder,
+                handle_builder,
                 magnifier,
             );
         }
-        let with_handles = move |menu: Option<Rc<crate::context_menu::TextContextMenuState>>| {
-            if let Some(builder) = &handle_builder {
-                let create = create.clone();
-                crate::text_selection_handles::with_text_selection_handles(
-                    move |state| create(menu.clone(), Some(state)),
-                    crate::text_selection_handles::HandleOverlayBuilder::Individual(builder.clone()),
-                    None,
-                    magnifier.clone(),
-                )
-            } else {
-                create(menu, None)
-            }
-        };
         if let Some(builder) = builder {
             crate::context_menu::with_text_context_menu(
-                move |state| with_handles(Some(state)), builder,
+                move |menu| create(Some(menu), None), builder,
             )
         } else {
-            with_handles(None)
+            create(None, None)
         }
     }
     #[must_use]

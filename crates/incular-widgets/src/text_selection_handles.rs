@@ -10,8 +10,8 @@
 //! [`EditableText`]: crate::EditableText
 
 use crate::{
-    BuildContext, Opacity, OpacityController, OverlayPortal, Positioned, SelectionHandleType, SizedBox, Stack, StackFit,
-    TransientRole, Widget, tree::RetainedState,
+    BuildContext, Opacity, OpacityController, OverlayPortal, SelectionHandleType, SizedBox, Stack, StackFit,
+    TransientRole, Widget,
 };
 use incular_config::{Clip, TextDirection};
 use incular_core::{Offset, Rect, Size, time::Instant};
@@ -260,20 +260,11 @@ impl HandleFade {
 pub struct TextSelectionHandlesState {
     handles: RefCell<Option<TextSelectionHandles>>,
     collapsed_layout: Cell<TextSelectionHandleLayout>,
-    revision: RefCell<Rc<Cell<u64>>>,
+    revision: Rc<Cell<u64>>,
     magnifier: RefCell<Option<Rc<crate::magnifier::TextMagnifierState>>>,
     individual_fades: RefCell<Option<(HandleFade, HandleFade)>>,
     #[cfg(debug_assertions)]
     _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
-}
-
-impl RetainedState for TextSelectionHandlesState {
-    fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
-        *self.revision.borrow_mut() = revision.clone();
-        if let Some(magnifier) = self.magnifier.borrow().as_ref() {
-            magnifier.rebind_revision(revision);
-        }
-    }
 }
 
 impl TextSelectionHandlesState {
@@ -283,7 +274,7 @@ impl TextSelectionHandlesState {
             collapsed_layout: Cell::new(collapsed_layout),
             magnifier: RefCell::new(None),
             individual_fades: RefCell::new(None),
-            revision: RefCell::new(revision),
+            revision,
             #[cfg(debug_assertions)]
             _allocation: incular_core::memory::allocations::ObjectLifetime::new_if_observed(
                 "widgets", "TextSelectionOverlay",
@@ -345,7 +336,7 @@ impl TextSelectionHandlesState {
         let mut magnifier = self.magnifier.borrow_mut();
         if enabled {
             magnifier.get_or_insert_with(|| Rc::new(
-                crate::magnifier::TextMagnifierState::new(self.revision.borrow().clone())
+                crate::magnifier::TextMagnifierState::new(self.revision.clone())
             ));
         } else {
             let _ = magnifier.take();
@@ -367,8 +358,7 @@ impl TextSelectionHandlesState {
     }
 
     fn bump(&self) {
-        let revision = self.revision.borrow().clone();
-        revision.set(revision.get().wrapping_add(1));
+        self.revision.set(self.revision.get().wrapping_add(1));
     }
 
     /// Whether handles are showing.
@@ -443,40 +433,6 @@ impl TextSelectionHandlesState {
     pub(crate) fn caret_reveal_bottom_clearance(&self) -> f32 {
         self.collapsed_layout.get().clearance_below_endpoint()
     }
-}
-
-/// Lays `child` out unchanged and keeps a zero-size portal beside it that
-/// presents the handles while `state` shows them. As with the context menu,
-/// the child keeps its element when the handles toggle.
-pub(crate) fn with_text_selection_handles(
-    child: impl Fn(Rc<TextSelectionHandlesState>) -> Widget + 'static,
-    builder: HandleOverlayBuilder,
-    collapsed_layout: Option<TextSelectionHandleLayout>,
-    magnifier: crate::TextMagnifierConfiguration,
-) -> Widget {
-    let collapsed_layout = collapsed_layout
-        .unwrap_or_else(|| TextSelectionHandleLayout::standard(SelectionHandleType::Collapsed));
-    Widget::retained_builder(
-        move |revision| TextSelectionHandlesState::new(revision, collapsed_layout),
-        move |state, _, _| {
-            let portal = editable_handles_portal(state, &builder, collapsed_layout, &magnifier);
-            Stack::new([
-                child(state.clone()),
-                Positioned::builder()
-                    .left(0.0)
-                    .top(0.0)
-                    .width(0.0)
-                    .height(0.0)
-                    .child(portal)
-                    .build()
-                    .into(),
-            ])
-            .fit(StackFit::Passthrough)
-            .clip_behavior(Clip::None)
-            .into()
-        },
-        false,
-    )
 }
 
 fn fade_handle_artwork(controller: OpacityController, mut artwork: Widget) -> Widget {

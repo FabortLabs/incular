@@ -3059,7 +3059,9 @@ impl WidgetTree {
                 self.preview_layout_active && *constraint_dependent,
             )
         };
-        if !before_layout && revision_value != previous_revision {
+        if !before_layout && revision_value != previous_revision
+            && !self.is_selection_accessory_layout_boundary(id)
+        {
             // A revision-driven rebuild carries new content (not new
             // constraints): invalidate the enclosing sliver measurement so it
             // revalidates unbounded. Constraints-driven rebuilds from
@@ -3154,7 +3156,9 @@ impl WidgetTree {
         } else {
             self.apply_descendant_build_invalidations(element_id);
         }
-        if before_layout && self.render_needs_layout(id) == Some(true) {
+        if before_layout && self.render_needs_layout(id) == Some(true)
+            && !self.is_selection_accessory_layout_boundary(id)
+        {
             self.invalidate_enclosing_sliver_measurement(element_id);
         }
         let confirmed = sensitivity.filter(|_| {

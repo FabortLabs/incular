@@ -180,3 +180,29 @@ comparison, not a comparison of handle artwork.
 The pinned probe and all 66 focused native selection, wheel-like
 projection and scroll-pointer cases passed. No original
 registration count changes.
+
+### Read-only handles follow a changed projection in the first frame
+
+The same pinned long-press probe varies perspective through
+0.01 → 0 → −0.01 → 0.01. One pump per change moves the same
+two mounted Flutter handles. Incular updated its handle data in
+that frame but left the actual first marker at y=12.2807 when
+the unprojected line moved to y=14.
+
+The read-only region now keeps its controls in a separate
+zero-sized sibling slot. When geometry changes after layout,
+the same presentation pass refreshes the slot for both editable
+and read-only selection without rebuilding the content. A direct
+revision of the zero-sized slot no longer requests a new sliver
+measurement. The mounted
+comparisons check both handle positions and retained identities
+with and without a toolbar builder. Enabling and removing the
+optional toolbar also keeps the selected paragraph, selection,
+and both handle IDs unchanged.
+
+The pinned probe, all 69 focused native selection/editor cases,
+and 12 structural performance contracts passed. These authored
+cases add no upstream registration credit.
+
+The required wgpu editable-transition pixel check also passed after
+the shared presentation pass changed.

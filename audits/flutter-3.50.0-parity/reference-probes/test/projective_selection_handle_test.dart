@@ -8,6 +8,8 @@ void main() {
     'Long press attaches both selection handles to a projected line',
     (WidgetTester tester) async {
       const label = 'abcdefghij';
+      final perspective = ValueNotifier<double>(0.01);
+      addTearDown(perspective.dispose);
       await tester.pumpWidget(
         WidgetsApp(
           color: const Color(0xffffffff),
@@ -17,8 +19,12 @@ void main() {
               contextMenuBuilder: (_, _) => const SizedBox.shrink(),
               child: Align(
                 alignment: Alignment.topLeft,
-                child: Transform(
-                  transform: Matrix4.identity()..setEntry(3, 1, 0.01),
+                child: ValueListenableBuilder<double>(
+                  valueListenable: perspective,
+                  builder: (_, coefficient, text) => Transform(
+                    transform: Matrix4.identity()..setEntry(3, 1, coefficient),
+                    child: text,
+                  ),
                   child: const Text(
                     label,
                     style: TextStyle(fontFamily: 'Ahem', fontSize: 14),
@@ -46,12 +52,24 @@ void main() {
       ]);
       final left = find.byKey(const ValueKey(TextSelectionHandleType.left));
       final right = find.byKey(const ValueKey(TextSelectionHandleType.right));
-      final start = tester.getTopLeft(left);
-      final end = tester.getTopLeft(right);
-      expect(start.dx, closeTo(0, 0.001));
-      expect(start.dy, closeTo(14 / 1.14, 0.001));
-      expect(end.dx, closeTo(140 / 1.14, 0.001));
-      expect(end.dy, closeTo(14 / 1.14, 0.001));
+      final leftElement = tester.element(left);
+      final rightElement = tester.element(right);
+      for (final coefficient in <double>[0.01, 0, -0.01, 0.01]) {
+        perspective.value = coefficient;
+        await tester.pump();
+        final start = tester.getTopLeft(left);
+        final end = tester.getTopLeft(right);
+        final divisor = 1 + 14 * coefficient;
+        expect(start.dx, closeTo(0, 0.001));
+        expect(start.dy, closeTo(14 / divisor, 0.001));
+        expect(end.dx, closeTo(140 / divisor, 0.001));
+        expect(end.dy, closeTo(14 / divisor, 0.001));
+        expect(tester.element(left), same(leftElement));
+        expect(tester.element(right), same(rightElement));
+        expect(paragraph.selections, [
+          const TextSelection(baseOffset: 0, extentOffset: 10),
+        ]);
+      }
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );

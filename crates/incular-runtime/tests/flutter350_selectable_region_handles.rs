@@ -50,28 +50,39 @@ impl Scene {
         wrap: impl FnOnce(Widget) -> Widget,
         configure: impl FnOnce(SelectableRegion) -> SelectableRegion,
     ) -> Self {
+        Self::mount_configured_with_toolbar(platform, text, label_key, wrap, configure, true)
+    }
+
+    fn mount_configured_with_toolbar(
+        platform: TargetPlatform,
+        text: Widget,
+        label_key: &str,
+        wrap: impl FnOnce(Widget) -> Widget,
+        configure: impl FnOnce(SelectableRegion) -> SelectableRegion,
+        toolbar: bool,
+    ) -> Self {
         let builds = Rc::new(RefCell::new(Vec::new()));
         let menu = Rc::new(RefCell::new(None));
-        let region = SelectableRegion::new(text)
-            .selection_handle_builder({
-                let builds = Rc::clone(&builds);
-                move |_, handle| {
-                    builds.borrow_mut().push("handle");
-                    let key = match handle.handle_type {
-                        SelectionHandleType::Left => "start",
-                        SelectionHandleType::Right => "end",
-                        SelectionHandleType::Collapsed => "collapsed",
-                    };
-                    let rect = handle.rect();
-                    Widget::from(
-                        Positioned::new(SizedBox::from_size(rect.size))
-                            .left(rect.origin.x)
-                            .top(rect.origin.y),
-                    )
-                    .with_key(key)
-                }
-            })
-            .context_menu_builder({
+        let mut region = SelectableRegion::new(text).selection_handle_builder({
+            let builds = Rc::clone(&builds);
+            move |_, handle| {
+                builds.borrow_mut().push("handle");
+                let key = match handle.handle_type {
+                    SelectionHandleType::Left => "start",
+                    SelectionHandleType::Right => "end",
+                    SelectionHandleType::Collapsed => "collapsed",
+                };
+                let rect = handle.rect();
+                Widget::from(
+                    Positioned::new(SizedBox::from_size(rect.size))
+                        .left(rect.origin.x)
+                        .top(rect.origin.y),
+                )
+                .with_key(key)
+            }
+        });
+        if toolbar {
+            region = region.context_menu_builder({
                 let builds = Rc::clone(&builds);
                 let observed = Rc::clone(&menu);
                 move |_, menu| {
@@ -80,9 +91,11 @@ impl Scene {
                     Widget::from(SizedBox::shrink()).with_key("toolbar")
                 }
             });
-        let mut runtime =
-            Runtime::new(Directionality::new(TextDirection::Ltr, wrap(configure(region).into())).into())
-                .unwrap();
+        }
+        let mut runtime = Runtime::new(
+            Directionality::new(TextDirection::Ltr, wrap(configure(region).into())).into(),
+        )
+        .unwrap();
         runtime.set_text_target_platform(platform);
         runtime.set_clipboard(Box::<incular_platform::MemoryClipboard>::default());
         let time = Instant::now();
@@ -1313,6 +1326,17 @@ fn a_fully_selected_line_keeps_both_handles_on_the_viewport_edges() {
 
 #[test]
 fn selectable_handles_attach_to_the_projected_word_edges() {
+    assert_selectable_handles_follow_camera(true);
+}
+
+#[test]
+fn selectable_handles_follow_the_camera_without_a_toolbar_builder() {
+    assert_selectable_handles_follow_camera(false);
+}
+
+fn assert_selectable_handles_follow_camera(toolbar: bool) {
+    use std::cell::Cell;
+
     use incular_core::Matrix4;
     use incular_widgets::Transform;
 
@@ -1325,10 +1349,19 @@ fn selectable_handles_attach_to_the_projected_word_edges() {
         Text::new("abcdefghij").style(TextStyle::new().font_family(FAMILY).font_size(14.)),
     )
     .with_key("projective word");
-    let mut matrix = *Matrix4::IDENTITY.columns();
-    matrix[7] = 0.01;
-    let transformed = Transform::from_matrix4(Matrix4::from_columns(matrix), label).unwrap();
-    let mut scene = Scene::mount_configured(
+    let perspective = Rc::new(Cell::new(0.01));
+    let revision = Rc::new(Cell::new(0));
+    let transformed = Widget::stateful_builder(revision.clone(), {
+        let perspective = perspective.clone();
+        move |_| {
+            let mut matrix = *Matrix4::IDENTITY.columns();
+            matrix[7] = perspective.get();
+            Transform::from_matrix4(Matrix4::from_columns(matrix), label.clone())
+                .unwrap()
+                .into()
+        }
+    });
+    let mut scene = Scene::mount_configured_with_toolbar(
         TargetPlatform::Android,
         Align::new(Alignment::TOP_LEFT, transformed).into(),
         "projective word",
@@ -1348,6 +1381,7 @@ fn selectable_handles_attach_to_the_projected_word_edges() {
                 .with_key(key)
             })
         },
+        toolbar,
     );
     let point = Offset::new(70. / 1.07, 7. / 1.07);
     scene.pointer_at(PointerPhase::Down, point);
@@ -1355,17 +1389,140 @@ fn selectable_handles_attach_to_the_projected_word_edges() {
     scene.pointer_at(PointerPhase::Up, point);
     scene.settle();
     assert_eq!(scene.selection(), TextSelection::new(0, 10));
-    let handles = scene.handles().handles().expect("mounted handles");
-    for (key, handle, wanted) in [
-        ("start", handles.start, Offset::new(0., 14. / 1.14)),
-        ("end", handles.end.unwrap(), Offset::new(140. / 1.14, 14. / 1.14)),
-    ] {
-        assert!((handle.anchor.x - wanted.x).abs() < 0.001, "{handle:?}");
-        assert!((handle.anchor.y - wanted.y).abs() < 0.001, "{handle:?}");
-        let tree = scene.runtime.tree();
-        let element = tree.element_with_key(&key.into()).unwrap();
-        let painted = tree.element_bounds(element).unwrap().origin;
-        assert!((painted.x - wanted.x).abs() < 0.001, "{key}: {painted:?}");
-        assert!((painted.y - wanted.y).abs() < 0.001, "{key}: {painted:?}");
+    let first_markers =
+        ["start", "end"].map(|key| scene.runtime.tree().element_with_key(&key.into()).unwrap());
+    for (step, coefficient) in [0.01, 0., -0.01, 0.01].into_iter().enumerate() {
+        if step != 0 {
+            perspective.set(coefficient);
+            revision.set(step as u64);
+            scene.frame(16);
+        }
+        assert_eq!(scene.selection(), TextSelection::new(0, 10));
+        let handles = scene.handles().handles().expect("mounted handles");
+        let divisor = 1. + 14. * coefficient as f32;
+        for (index, (key, handle, wanted)) in [
+            ("start", handles.start, Offset::new(0., 14. / divisor)),
+            (
+                "end",
+                handles.end.unwrap(),
+                Offset::new(140. / divisor, 14. / divisor),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(
+                (handle.anchor.x - wanted.x).abs() < 0.001,
+                "{coefficient}: {handle:?}"
+            );
+            assert!(
+                (handle.anchor.y - wanted.y).abs() < 0.001,
+                "{coefficient}: {handle:?}"
+            );
+            let tree = scene.runtime.tree();
+            let element = tree.element_with_key(&key.into()).unwrap();
+            assert_eq!(element, first_markers[index]);
+            let painted = tree.element_bounds(element).unwrap().origin;
+            assert!(
+                (painted.x - wanted.x).abs() < 0.001,
+                "{coefficient} {key}: {painted:?}"
+            );
+            assert!(
+                (painted.y - wanted.y).abs() < 0.001,
+                "{coefficient} {key}: {painted:?}"
+            );
+        }
     }
+}
+
+#[test]
+fn configuring_the_toolbar_does_not_replace_the_selected_paragraph_or_handles() {
+    use std::cell::Cell;
+
+    use incular_runtime::TextShortcutPlatform;
+
+    let enabled = Rc::new(Cell::new(false));
+    let revision = Rc::new(Cell::new(0));
+    let selection = SelectionAreaController::new();
+    let scene = Widget::stateful_builder(revision.clone(), {
+        let enabled = enabled.clone();
+        let selection = selection.clone();
+        move |_| {
+            let text = Widget::from(Text::new("A selectable line")).with_key("retained paragraph");
+            let region = SelectableRegion::new(text)
+                .controller(selection.clone())
+                .selection_handle_builder(|_, handle| {
+                    let key = match handle.handle_type {
+                        SelectionHandleType::Left => "retained left",
+                        SelectionHandleType::Right => "retained right",
+                        SelectionHandleType::Collapsed => "retained collapsed",
+                    };
+                    Widget::from(
+                        Positioned::new(SizedBox::square(10.))
+                            .left(handle.anchor.x)
+                            .top(handle.anchor.y),
+                    )
+                    .with_key(key)
+                });
+            if enabled.get() {
+                region
+                    .context_menu_builder(|_, _| {
+                        Widget::from(SizedBox::square(10.)).with_key("optional region toolbar")
+                    })
+                    .into()
+            } else {
+                region.into()
+            }
+        }
+    });
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, scene).into()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+    let view = Constraints::tight(Size::new(400., 200.));
+    let now = Instant::now();
+    let frame = |runtime: &mut Runtime, n: u64| {
+        runtime
+            .run_frame_at(view, now + Duration::from_millis(160 * n))
+            .unwrap();
+    };
+    let node = |runtime: &Runtime, name: &str| runtime.tree().element_with_key(&name.into());
+    frame(&mut runtime, 0);
+    let paragraph = node(&runtime, "retained paragraph").unwrap();
+    let region = runtime
+        .tree()
+        .selectable_keyboard_region(paragraph)
+        .unwrap();
+    assert!(runtime.select_all_from_selectable_region_toolbar(region));
+    frame(&mut runtime, 1);
+    let markers = ["retained left", "retained right"];
+    let first = markers.map(|key| node(&runtime, key).unwrap());
+    assert_eq!(selection.selected_text(), "A selectable line");
+
+    enabled.set(true);
+    revision.set(1);
+    frame(&mut runtime, 2);
+    assert!(
+        runtime
+            .tree()
+            .selectable_text_context_menu(region)
+            .is_some()
+    );
+    assert!(node(&runtime, "optional region toolbar").is_none());
+    assert!(runtime.select_all_from_selectable_region_toolbar(region));
+    frame(&mut runtime, 3);
+    assert!(node(&runtime, "optional region toolbar").is_some());
+    assert_eq!(markers.map(|key| node(&runtime, key).unwrap()), first);
+
+    enabled.set(false);
+    revision.set(2);
+    frame(&mut runtime, 4);
+    assert!(
+        runtime
+            .tree()
+            .selectable_text_context_menu(region)
+            .is_none()
+    );
+    assert!(node(&runtime, "optional region toolbar").is_none());
+    assert_eq!(node(&runtime, "retained paragraph"), Some(paragraph));
+    assert_eq!(markers.map(|key| node(&runtime, key).unwrap()), first);
+    assert_eq!(selection.selected_text(), "A selectable line");
 }

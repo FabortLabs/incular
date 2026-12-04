@@ -2570,8 +2570,8 @@ impl WidgetTree {
                 self.render_measurements.get_mut().remove(&render);
             }
             let deferred_popup = propagate_layout && needs_layout && self.is_deferred_popup(render);
-            let editable_overlay = propagate_layout && needs_layout
-                && self.is_editable_overlay_layout_boundary(render);
+            let selection_overlay = propagate_layout && needs_layout
+                && self.is_selection_accessory_layout_boundary(render);
             let node = self.render_live_mut(render, "dirty propagation render must remain live");
             node.dirty.insert(flags);
             // Overlay placement lays this child out independently. Its
@@ -2579,7 +2579,7 @@ impl WidgetTree {
             if deferred_popup {
                 break;
             }
-            if editable_overlay
+            if selection_overlay
                 || (propagate_layout
                     && needs_layout
                     && node.parent.is_some()
@@ -2589,7 +2589,7 @@ impl WidgetTree {
                             && bounds.min_height() == bounds.max_height()
                     }))
             {
-                // A zero-sized editor overlay or an expanding viewport
+                // A zero-sized selection accessory or an expanding viewport
                 // under tight constraints cannot change parent geometry.
                 self.pending_layout_boundaries.insert(render);
                 break;
