@@ -309,9 +309,18 @@ fn hard_oval_clip_matches_fractional_reference_scanlines() {
         "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/hard-oval-clip/scanlines.json"
     ))
     .unwrap();
+    let limited: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/hard-oval-clip/trimmed-scanlines.json"
+    ))
+    .unwrap();
     let size = Size::new(100., 80.);
     let mut differences = Vec::new();
-    for case in reference.as_array().unwrap() {
+    for case in reference
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(limited.as_array().unwrap())
+    {
         let [x, y, width, height] =
             std::array::from_fn(|i| case["rect"][i].as_f64().unwrap() as f32);
         let mut expected = vec![false; 100 * 80];
@@ -335,6 +344,14 @@ fn hard_oval_clip_matches_fractional_reference_scanlines() {
                 );
                 let mut canvas = Canvas::default();
                 canvas.save_transform(Transform::scale(scale));
+                let outer = case["parent"].as_array().map(|values| {
+                    let [x, y, w, h] =
+                        std::array::from_fn(|i| values[i].as_f64().unwrap() as f32 / scale);
+                    Rect::from_origin_size(Offset::new(x, y), Size::new(w, h))
+                });
+                if let Some(outer) = outer {
+                    canvas.save_clip(outer);
+                }
                 match consumer {
                     "path" => {
                         let mut shape = Path::builder();
@@ -352,6 +369,9 @@ fn hard_oval_clip_matches_fractional_reference_scanlines() {
                     Color::rgba(0, 255, 0, 255),
                 );
                 canvas.restore();
+                if outer.is_some() {
+                    canvas.restore();
+                }
                 canvas.restore();
                 let tessellations = renderer.counters().path_tessellation_cache_misses;
                 let max_stencil_depth = renderer.counters().stencil_depth_max;

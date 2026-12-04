@@ -307,3 +307,30 @@ axis-aligned hard clips with positive axis scales. Rotated or reflected
 placements, curves clipped before scanning, destination-reading effects,
 and antialiasing retain their previous paths. This does not add an
 original registration credit or establish performance timing.
+
+### Ovals that cross the viewport or an integer parent clip
+
+The next pinned [Canvas probe](reference-probes/test/hard_oval_clip_trim_test.dart)
+cuts the oval at each of the four viewport edges, clips it by a smaller
+integer parent rectangle, and also checks a near-boundary fraction
+and a wholly outside oval. Flutter's Path and RRect controls again
+agree. The [trimmed spans](reference-probes/fixtures/hard-oval-clip/trimmed-scanlines.json)
+remain binary, including at the intersections.
+
+For a rectangular receiving clip the relevant conic quarters are
+trimmed before the fixed scan. The vertically clipped endpoints are
+recomputed on the curve; on a horizontal side the outside pieces
+become vertical boundaries. Clamping only the completed raster to
+the parent can use different chords near the edges. The choice uses
+the reference's conservative integer bounds, so a near-boundary
+fraction does not force a trim unnecessarily. See the pinned
+[monotone edge clipper](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkEdgeClipper.cpp).
+
+The new cases share the exact-pixel native regression. The trimmed
+branch is limited to the receiving surface or an integer rectangular
+parent, not an arbitrary stencil parent or a cropped offscreen
+effect. No original registration was added.
+All 66 native captures across the contained and trimmed checks match
+exactly on both Vulkan and GL, without path tessellation or stencil
+depth increases in the strict oval test. The four neighboring Vulkan
+Container checks also pass.

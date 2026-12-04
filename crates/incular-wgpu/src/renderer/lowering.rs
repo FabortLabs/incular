@@ -622,16 +622,21 @@ impl WgpuRenderer {
         let Some(visible) = clip_device_region(parent, scale, self.target_width, self.target_height) else {
             return Some(ClipState::Empty);
         };
-        // The reference may trim the input curves before conversion if
-        // their whole bounds do not fit the receiving clip.
-        if rect.origin.x * scale < visible.x as f32
-            || rect.origin.y * scale < visible.y as f32
-            || (rect.origin.x + rect.size.width) * scale > (visible.x + visible.width) as f32
-            || (rect.origin.y + rect.size.height) * scale > (visible.y + visible.height) as f32
-        {
-            return None;
-        }
-        let oval = crate::hard_oval::HardOval::new(rect, scale)?;
+        // A rectangular integer receiving clip is available directly.
+        // An analytic or stencil parent may have a different exact
+        // clip region, so do not trim curves to its conservative bounds.
+        let can_trim = self.offscreen_nesting_depth == 0
+            && self.target_origin == Offset::ZERO
+            && match parent {
+                ClipState::Unbounded => true,
+                ClipState::Rect(parent) if parent.soft == 0 => device_pixel_aligned(parent.rect, scale),
+                _ => false,
+            };
+        let device_clip = [
+            visible.x as f32, visible.y as f32,
+            (visible.x + visible.width) as f32, (visible.y + visible.height) as f32,
+        ];
+        let oval = crate::hard_oval::HardOval::new(rect, scale, device_clip, can_trim)?;
         if oval.left.is_empty() || oval.right.is_empty() {
             return Some(ClipState::Empty);
         }

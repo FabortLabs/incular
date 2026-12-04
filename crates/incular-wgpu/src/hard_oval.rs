@@ -22,7 +22,7 @@ pub(crate) struct HardOval {
 }
 
 impl HardOval {
-    pub(crate) fn new(rect: Rect, scale: f32) -> Option<Self> {
+    pub(crate) fn new(rect: Rect, scale: f32, clip: [f32; 4], can_trim: bool) -> Option<Self> {
         // Keep 16.16 crossing arithmetic representable in the shader,
         // including the difference between either side of the origin.
         let [l, t, r, b] = [
@@ -35,6 +35,18 @@ impl HardOval {
         if !(l < r && t < b && [l, t, r, b].into_iter().all(|v| v.abs() <= 8192.)) {
             return None;
         }
+        // The rasterizer picks its clipped-edge path using conservative
+        // integer bounds, not the unrounded control rectangle.
+        const BIAS: f64 = 0.5 + 1.5 / 64.;
+        let [left_edge, top_edge, right_edge, bottom_edge] = clip.map(f64::from);
+        let needs_trim = (f64::from(l) - BIAS).ceil() < left_edge
+            || (f64::from(t) - BIAS).ceil() < top_edge
+            || (f64::from(r) + BIAS).floor() > right_edge
+            || (f64::from(b) + BIAS).floor() > bottom_edge;
+        if needs_trim && !can_trim {
+            return None;
+        }
+        let trim = needs_trim.then_some(clip);
         let [mx, my] = [(l + r) * 0.5, (t + b) * 0.5];
         let top = [mx, t];
         let bottom = [mx, b];
@@ -42,17 +54,17 @@ impl HardOval {
         let mut right = Vec::new();
         // Keep the clockwise conic order through subdivision, then
         // order the final edges by row for the device's binary search.
-        conic([top, [r, t], [r, my]], &mut right)?;
-        conic([[r, my], [r, b], bottom], &mut right)?;
-        conic([bottom, [l, b], [l, my]], &mut left)?;
-        conic([[l, my], [l, t], top], &mut left)?;
+        conic([top, [r, t], [r, my]], trim, &mut right)?;
+        conic([[r, my], [r, b], bottom], trim, &mut right)?;
+        conic([bottom, [l, b], [l, my]], trim, &mut left)?;
+        conic([[l, my], [l, t], top], trim, &mut left)?;
         left.sort_unstable_by_key(|edge| edge.first_row);
         right.sort_unstable_by_key(|edge| edge.first_row);
         Some(Self { left, right })
     }
 }
 
-fn conic(points: [Point; 3], edges: &mut Vec<Edge>) -> Option<()> {
+fn conic(points: [Point; 3], trim: Option<[f32; 4]>, edges: &mut Vec<Edge>) -> Option<()> {
     const WEIGHT: f32 = std::f32::consts::FRAC_1_SQRT_2;
     let [a, b, c] = points;
     let factor = (WEIGHT - 1.) / (4. * (1. + WEIGHT));
@@ -64,12 +76,22 @@ fn conic(points: [Point; 3], edges: &mut Vec<Edge>) -> Option<()> {
         depth += 1;
         error *= 0.25;
     }
-    split(points, WEIGHT, depth, edges)
+    split(points, WEIGHT, depth, trim, edges)
 }
 
-fn split(points: [Point; 3], w: f32, depth: u8, edges: &mut Vec<Edge>) -> Option<()> {
+fn split(
+    points: [Point; 3],
+    w: f32,
+    depth: u8,
+    trim: Option<[f32; 4]>,
+    edges: &mut Vec<Edge>,
+) -> Option<()> {
     if depth == 0 {
-        return quadratic(points, edges);
+        return if let Some(clip) = trim {
+            trim_quad(points, clip, edges)
+        } else {
+            quadratic(points, edges)
+        };
     }
     let [a, b, c] = points;
     let reciprocal = 1. / (1. + w);
@@ -94,8 +116,96 @@ fn split(points: [Point; 3], w: f32, depth: u8, edges: &mut Vec<Edge>) -> Option
         right[1] = c[1];
     }
     let w = (0.5 + w * 0.5).sqrt();
-    split([a, left, mid], w, depth - 1, edges)?;
-    split([mid, right, c], w, depth - 1, edges)
+    split([a, left, mid], w, depth - 1, trim, edges)?;
+    split([mid, right, c], w, depth - 1, trim, edges)
+}
+
+// Trim monotone quarters before fixed-point subdivision. Merely
+// applying the parent scissor to the already-sampled oval uses a
+// different sequence of chords near the viewport boundary.
+fn trim_quad(
+    mut p: [Point; 3],
+    [left, top, right, bottom]: [f32; 4],
+    edges: &mut Vec<Edge>,
+) -> Option<()> {
+    if p[0][1] > p[2][1] {
+        p.swap(0, 2);
+    }
+    if p[2][1] <= top || p[0][1] >= bottom {
+        return Some(());
+    }
+    if p[0][1] < top {
+        let (_, tail) = chop_at(p, 1, top)?;
+        p = tail;
+        p[0][1] = top;
+        p[1][1] = p[1][1].max(top);
+    }
+    if p[2][1] > bottom {
+        let (head, _) = chop_at(p, 1, bottom)?;
+        p = head;
+        p[1][1] = p[1][1].min(bottom);
+        p[2][1] = bottom;
+    }
+    if p[0][0] > p[2][0] {
+        p.swap(0, 2);
+    }
+    if p[2][0] <= left {
+        return vertical(left, p[0][1], p[2][1], edges);
+    }
+    if p[0][0] >= right {
+        return vertical(right, p[0][1], p[2][1], edges);
+    }
+    if p[0][0] < left {
+        let (head, tail) = chop_at(p, 0, left)?;
+        vertical(left, head[0][1], head[2][1], edges)?;
+        p = tail;
+        p[0][0] = left;
+        p[1][0] = p[1][0].max(left);
+    }
+    if p[2][0] > right {
+        let (mut head, tail) = chop_at(p, 0, right)?;
+        vertical(right, tail[0][1], tail[2][1], edges)?;
+        head[1][0] = head[1][0].min(right);
+        head[2][0] = right;
+        p = head;
+    }
+    quadratic(p, edges)
+}
+
+fn chop_at(
+    [p0, p1, p2]: [Point; 3],
+    axis: usize,
+    boundary: f32,
+) -> Option<([Point; 3], [Point; 3])> {
+    let a = (p0[axis] - p1[axis]) - p1[axis] + p2[axis];
+    let b = 2. * (p1[axis] - p0[axis]);
+    let c = p0[axis] - boundary;
+    let t = if a == 0. {
+        let t = -c / b;
+        (t > 0. && t < 1.).then_some(t)?
+    } else {
+        let root = (f64::from(b) * f64::from(b) - 4. * f64::from(a) * f64::from(c)).sqrt() as f32;
+        let q = -0.5 * if b < 0. { b - root } else { b + root };
+        [q / a, c / q]
+            .into_iter()
+            .filter(|t| *t > 0. && *t < 1.)
+            .min_by(f32::total_cmp)?
+    };
+    let lerp = |a: Point, b: Point| [0, 1].map(|i| a[i] + (b[i] - a[i]) * t);
+    let left = lerp(p0, p1);
+    let right = lerp(p1, p2);
+    let mid = lerp(left, right);
+    Some(([p0, left, mid], [mid, right, p2]))
+}
+
+fn vertical(x: f32, first: f32, last: f32, edges: &mut Vec<Edge>) -> Option<()> {
+    let x = (x * 64.) as i32;
+    let low = (first.min(last) * 64.) as i32;
+    let high = (first.max(last) * 64.) as i32;
+    if let Some(edge) = line([x, low], [x, high])? {
+        edges.push(edge);
+    }
+    Some(())
 }
 
 fn quadratic(points: [Point; 3], edges: &mut Vec<Edge>) -> Option<()> {
