@@ -21,6 +21,11 @@ void main() {
         ..addRect(bounds)
         ..addPolygon([bounds.topRight, bounds.bottomLeft], false)
         ..addPolygon([bounds.topLeft, bounds.bottomRight], false);
+      final separateStrokes = [
+        ui.Path()..addRect(bounds),
+        ui.Path()..addPolygon([bounds.topRight, bounds.bottomLeft], false),
+        ui.Path()..addPolygon([bounds.topLeft, bounds.bottomRight], false),
+      ];
       final ring = ui.Path.combine(
         ui.PathOperation.difference,
         ui.Path()..addRect(bounds.inflate(width / 2)),
@@ -57,8 +62,9 @@ void main() {
           ('stroke', stroke),
           ('union', union),
           ('nonzero', nonzero),
+          ('separate', stroke),
         ]) {
-          final filled = geometry != 'stroke';
+          final filled = geometry == 'union' || geometry == 'nonzero';
           final recorder = ui.PictureRecorder();
           final canvas = ui.Canvas(recorder);
           if (projected) {
@@ -83,12 +89,16 @@ void main() {
               ]),
             );
           }
-          canvas.drawPath(
-            shape,
-            ui.Paint()
-              ..style = filled ? ui.PaintingStyle.fill : ui.PaintingStyle.stroke
-              ..strokeWidth = width,
-          );
+          final paint = ui.Paint()
+            ..style = filled ? ui.PaintingStyle.fill : ui.PaintingStyle.stroke
+            ..strokeWidth = width;
+          if (geometry == 'separate') {
+            for (final part in separateStrokes) {
+              canvas.drawPath(part, paint);
+            }
+          } else {
+            canvas.drawPath(shape, paint);
+          }
           final picture = recorder.endRecording();
           try {
             final image = await picture.toImage(64, 48);
@@ -102,12 +112,15 @@ void main() {
               );
               expect(rgba[3], 0);
               final occlusion = projected ? (16, 17) : (31, 20);
-              expect(rgba[(occlusion.$2 * 64 + occlusion.$1) * 4 + 3], 255);
+              expect(
+                rgba[(occlusion.$2 * 64 + occlusion.$1) * 4 + 3],
+                projected && geometry == 'separate' ? 251 : 255,
+              );
               if (geometry == 'stroke') {
                 original = Uint8List.fromList(rgba);
               } else if (!projected && geometry == 'nonzero') {
                 expect(rgba, orderedEquals(original!));
-              } else {
+              } else if (geometry != 'separate') {
                 final (x, y, strokeAlpha, fillAlpha) = switch ((
                   projected,
                   geometry,

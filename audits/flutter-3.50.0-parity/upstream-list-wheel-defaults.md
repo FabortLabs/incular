@@ -777,3 +777,13 @@ single-quad shortcut. The native fallback stays unchanged. Pinned
 `compound_stroke_union_test.dart` asserts the observed differences;
 set `INCULAR_COMPOUND_UNION_DIR` to save the six raw captures. No
 original coverage credit is added.
+
+Drawing the rectangle and both diagonals in three separate Flutter
+stroke calls also fails the control. Against the single compound
+draw, 85 flat pixels and 153 projected pixels differ. The projected
+crossing control at (16, 17) changes from opaque (255) to alpha 251.
+The differences are not confined to intersections: 67 flat and 102
+projected differences fall more than three device pixels from the
+four corner points and central crossing. Splitting a compound draw
+into three individually accurate stroke draws would therefore change
+its appearance, even before considering performance.
