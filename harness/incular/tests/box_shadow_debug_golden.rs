@@ -115,7 +115,13 @@ fn debug_toggle_repaints_only_the_box_shadow_mask_in_an_existing_runtime() {
     ] {
         let expected = image::load_from_memory(expected).unwrap().into_rgba8();
         assert_eq!(expected.dimensions(), (200, 200));
-        assert!(actual.chunks_exact(4).all(|pixel| pixel[..3] == [0, 0, 0]));
+        assert!(
+            actual
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[..3] == [0, 0, 0])
+        );
         if let Some(dir) = std::env::var_os("INCULAR_BOX_SHADOW_CAPTURE_DIR") {
             image::save_buffer(
                 std::path::Path::new(&dir).join(format!("native-{name}.png")),
@@ -130,8 +136,10 @@ fn debug_toggle_repaints_only_the_box_shadow_mask_in_an_existing_runtime() {
         let mut max_alpha_delta = 0;
         let mut coverage_delta = 0;
         for (left, right) in actual
-            .chunks_exact(4)
-            .zip(expected.as_raw().chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.as_raw().as_chunks::<4>().0)
         {
             changed += usize::from(left != right);
             max_alpha_delta = max_alpha_delta.max(left[3].abs_diff(right[3]));

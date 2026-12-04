@@ -81,8 +81,10 @@ fn opaque_decoration_layers_match_both_original_sliver_images() {
         }
         let mut differences = actual
             .rgba8
-            .chunks_exact(4)
-            .zip(expected.as_raw().chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.as_raw().as_chunks::<4>().0)
             .enumerate()
             .filter(|(_, (left, right))| left != right);
         if let Some((index, (left, right))) = differences.next() {

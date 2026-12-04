@@ -990,7 +990,7 @@ mod precision_tests {
     fn exact_binary32_comparison_accepts_only_the_nearest_native_float() {
         let sample = 97856.20106027898_f64;
         let native = sample as f32;
-        assert_eq!(native, 97856.203125);
+        assert_eq!(native, 97_856.2);
         let (matches, raw) = exact_native_f32_diff(&json!(sample), &json!(f64::from(native)));
         assert!(matches);
         assert!(raw > Tolerances::default().value);

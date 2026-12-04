@@ -137,7 +137,9 @@ fn beveled_shape_shadows_stay_within_the_reference_alpha_error_at_every_elevatio
         assert!(
             actual
                 .rgba8
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .all(|pixel| pixel[..3] == [0, 0, 0])
         );
         if let Some(dir) = std::env::var_os("INCULAR_SHAPE_SHADOW_CAPTURE_DIR") {
@@ -156,8 +158,10 @@ fn beveled_shape_shadows_stay_within_the_reference_alpha_error_at_every_elevatio
         let mut sum = 0_u64;
         for (native, flutter) in actual
             .rgba8
-            .chunks_exact(4)
-            .zip(expected.as_raw().chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.as_raw().as_chunks::<4>().0)
         {
             let delta = native[3].abs_diff(flutter[3]);
             changed += usize::from(native != flutter);

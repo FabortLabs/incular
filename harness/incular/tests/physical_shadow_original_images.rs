@@ -61,7 +61,8 @@ fn paint(runtime: &mut Runtime, renderer: &mut WgpuRenderer) -> (Vec<u8>, Vec<f3
     let (paint, _) = runtime
         .run_frame(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
-    let strokes = paint
+    let scene = paint.expanded();
+    let strokes = scene
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -69,7 +70,7 @@ fn paint(runtime: &mut Runtime, renderer: &mut WgpuRenderer) -> (Vec<u8>, Vec<f3
             _ => None,
         })
         .collect();
-    let blur_count = paint
+    let blur_count = scene
         .commands()
         .iter()
         .filter(|op| matches!(op, PaintCommand::PushDropShadow { .. }))
@@ -102,8 +103,10 @@ fn compare(name: &str, actual: &[u8], golden: &[u8]) -> (usize, u8, u64) {
     let mut peak = 0;
     let mut sum = 0_u64;
     for (left, right) in actual
-        .chunks_exact(4)
-        .zip(expected.as_raw().chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.as_raw().as_chunks::<4>().0)
     {
         changed += usize::from(left != right);
         for (l, r) in left.iter().zip(right) {

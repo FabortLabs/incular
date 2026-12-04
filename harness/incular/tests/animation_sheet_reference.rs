@@ -128,7 +128,7 @@ fn frame_sheet_skips_paused_samples_and_keeps_five_cells_per_row() {
     };
     let start = Instant::now();
     let controller = AnimationController::new(Duration::from_secs(1));
-    let _ = controller.repeat_forever(start, false);
+    controller.repeat_forever(start, false);
     let bounds = rect(0., 0., 12., 3.);
     let mut tree = LayerTree::new();
     let root = tree.create_transform(Transform::IDENTITY);
@@ -163,7 +163,7 @@ fn full_scene_crop_captures_a_painted_sibling_of_the_recording_boundary() {
     };
     let start = Instant::now();
     let controller = AnimationController::new(Duration::from_secs(1));
-    let _ = controller.repeat_forever(start, false);
+    controller.repeat_forever(start, false);
     let bounds = rect(0., 0., 12., 3.);
     let crop = rect(0., 0., 8., 2.);
     let mut tree = LayerTree::new();
@@ -205,7 +205,7 @@ fn dropping_an_uncollated_animation_recording_releases_each_owned_capture() {
     };
     let start = Instant::now();
     let controller = AnimationController::new(Duration::from_secs(1));
-    let _ = controller.repeat_forever(start, false);
+    controller.repeat_forever(start, false);
     let bounds = rect(0., 0., 12., 3.);
     let mut tree = LayerTree::new();
     let root = tree.create_transform(Transform::IDENTITY);

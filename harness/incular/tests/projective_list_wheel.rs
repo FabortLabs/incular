@@ -39,7 +39,7 @@ fn row_color(row: u8) -> Color {
 
 fn source_of(list: &DisplayList, row: u8) -> (LayerId, u64, incular_core::Matrix4) {
     let mut stage = None;
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushProjectiveTransform {
                 layer,
@@ -214,6 +214,7 @@ fn partially_overlapping_rows_split_at_the_magnifier_band() {
         expected.push((x, y, color));
     }
     let opacity: Vec<_> = frame
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

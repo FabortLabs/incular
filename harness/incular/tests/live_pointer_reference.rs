@@ -39,8 +39,10 @@ fn raster(renderer: &mut WgpuRenderer, display: DisplayList) -> Vec<u8> {
 fn changed_bounds(frame: &[u8], baseline: &[u8]) -> Option<[usize; 4]> {
     let mut bounds = [200, 200, 0, 0];
     for (pixel, (new, old)) in frame
-        .chunks_exact(4)
-        .zip(baseline.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(baseline.as_chunks::<4>().0)
         .enumerate()
     {
         if new != old {
@@ -95,9 +97,17 @@ fn compare_recorded_stages(native: &[Vec<u8>]) {
             shapes => panic!("stage {stage}: different indicator visibility {shapes:?}"),
         }
         let raster_differences = native_frame
-            .chunks_exact(4)
-            .zip(reference_frame.chunks_exact(4))
-            .zip(native[0].chunks_exact(4).zip(oracle[0].chunks_exact(4)))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(reference_frame.as_chunks::<4>().0)
+            .zip(
+                native[0]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(oracle[0].as_chunks::<4>().0),
+            )
             .filter(|((a, b), (old_a, old_b))| (a != old_a || b != old_b) && a != b)
             .count();
         eprintln!("stage {stage}: {raster_differences} differing indicator pixels");

@@ -319,7 +319,7 @@ fn fade_timeline(h: &mut FrameHarness, pop: bool) {
             .reverse_transition_duration(Duration::ZERO)
             .transitions_builder(|_, secondary, child| {
                 let opacity = DoubleAnimation::new(SecondaryFade(secondary.clone()));
-                FadeTransition::from_animation(opacity, child).into()
+                FadeTransition::from_animation(opacity, child)
             })
             .build(),
     );
@@ -333,7 +333,7 @@ fn fade_timeline(h: &mut FrameHarness, pop: bool) {
             .transition_duration(FADE)
             .reverse_transition_duration(FADE)
             .transitions_builder(|primary, _, child| {
-                FadeTransition::from_animation(primary.clone(), child).into()
+                FadeTransition::from_animation(primary.clone(), child)
             })
             .build(),
     );
@@ -382,7 +382,7 @@ fn hero_flight(h: &mut FrameHarness, pop: bool) {
             .transition_duration(FADE)
             .reverse_transition_duration(FADE)
             .transitions_builder(|primary, _, child| {
-                FadeTransition::from_animation(primary.clone(), child).into()
+                FadeTransition::from_animation(primary.clone(), child)
             })
             .build(),
     );

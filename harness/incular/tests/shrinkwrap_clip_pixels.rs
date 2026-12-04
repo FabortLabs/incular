@@ -51,8 +51,10 @@ fn compare(reference_dir: Option<&Path>, name: &str, stage: &str, pixels: &[u8])
         .unwrap();
     }
     let mut changed = reference
-        .chunks_exact(4)
-        .zip(pixels.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(pixels.as_chunks::<4>().0)
         .enumerate()
         .filter(|(_, (want, have))| want != have);
     let (index, (want, have)) = changed.next().unwrap();
