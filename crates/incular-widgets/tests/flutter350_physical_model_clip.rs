@@ -1,7 +1,11 @@
 use incular_config::{Clip, Constraints};
 use incular_core::{Color, Offset, Size, time::Instant};
 use incular_rendering::{FillRule, PaintCommand};
-use incular_widgets::{BoxShape, PhysicalModel, SizedBox, Widget, internal::WidgetTree};
+use incular_widgets::{
+    BoxShape, PhysicalModel, SizedBox, TransitionExt, Widget,
+    internal::WidgetTree,
+    motion::{Transition, ms},
+};
 
 const COLOR: Color = Color::rgba(18, 52, 86, 255);
 const SIZE: Size = Size {
@@ -57,7 +61,7 @@ fn physical_oval_paint_does_not_claim_a_hit_from_an_empty_child() {
 #[test]
 fn physical_model_can_lay_out_and_paint_at_zero_area() {
     let mut tree = WidgetTree::new();
-    tree.mount(PhysicalModel::new(COLOR, SizedBox::expand()).into())
+    tree.mount(PhysicalModel::builder().color(COLOR).build().into())
         .unwrap();
     tree.layout(Constraints::tight(Size::ZERO)).unwrap();
     tree.update_compositor(Instant::now()).unwrap();
@@ -78,4 +82,26 @@ fn physical_shape_can_lay_out_and_paint_at_zero_area() {
     tree.update_compositor(Instant::now()).unwrap();
     assert_eq!(tree.root_layout_size(), Some(Size::ZERO));
     let _ = tree.paint();
+}
+
+#[test]
+fn a_childless_model_takes_the_minimum_of_loose_constraints() {
+    for animate in [false, true] {
+        let model = PhysicalModel::builder().color(COLOR).elevation(4.).build();
+        let widget = if animate {
+            model.transition(Transition::linear(ms(160)))
+        } else {
+            model.into()
+        };
+        let mut tree = WidgetTree::new();
+        tree.mount(widget).unwrap();
+        tree.layout(Constraints::new(7., 100., 9., 40.)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        assert_eq!(tree.root_layout_size(), Some(Size::new(7., 9.)));
+        assert!(tree.hit_test(Offset::new(3., 4.)).is_none());
+        assert!(!tree.paint().commands().iter().any(|command| matches!(
+            command,
+            PaintCommand::FillPath { .. } | PaintCommand::RRect { .. }
+        )));
+    }
 }

@@ -328,13 +328,17 @@ pub struct PhysicalModel {
     pub(crate) shape: BoxShape,
     #[builder(default = Clip::None)]
     pub(crate) clip_behavior: Clip,
-    #[builder(setter(into))]
-    pub(crate) child: Widget,
+    #[builder(default, setter(strip_option, into))]
+    pub(crate) child: Option<Widget>,
 }
 
 impl PhysicalModel {
     #[must_use]
     pub fn new(color: Color, child: impl Into<Widget>) -> Self {
+        Self::with_optional_child(color, Some(child.into()))
+    }
+
+    pub(crate) fn with_optional_child(color: Color, child: Option<Widget>) -> Self {
         Self {
             color,
             shadow_color: Color::BLACK,
@@ -342,7 +346,7 @@ impl PhysicalModel {
             border_radius: CornerRadii::default(),
             shape: BoxShape::Rectangle,
             clip_behavior: Clip::None,
-            child: child.into(),
+            child,
         }
     }
 
@@ -380,9 +384,12 @@ impl PhysicalModel {
 
 impl From<PhysicalModel> for Widget {
     fn from(value: PhysicalModel) -> Self {
+        let Some(child) = value.child else {
+            return childless_physical_surface();
+        };
         let isolated = value.clip_behavior == Clip::AntiAliasWithSaveLayer;
         let fill_inside = if isolated { value.color } else { Color::TRANSPARENT };
-        let child = physical_fill_in_clip(fill_inside, None, value.child);
+        let child = physical_fill_in_clip(fill_inside, None, child);
         // The default physical outline clips paint but does not restrict
         // hit testing. Neither changing the clip mode nor adding a shadow
         // changes which subtree owns the child.
@@ -855,12 +862,7 @@ impl From<PhysicalShape> for Widget {
             child,
         } = value;
         let Some(child) = child else {
-            // A childless render proxy takes the minimum allowed size, but
-            // does not allocate the physical fill, clip, or shadow.
-            return Stack::new([Widget::from(crate::SizedBox::shrink())])
-                .fit(StackFit::Passthrough)
-                .clip_behavior(Clip::None)
-                .into();
+            return childless_physical_surface();
         };
         // The custom outline always restricts hit testing, even when it
         // does not clip painted descendants. Keep the same mounted child
@@ -903,6 +905,15 @@ impl From<PhysicalShape> for Widget {
             .clip_behavior(Clip::None)
             .into()
     }
+}
+
+fn childless_physical_surface() -> Widget {
+    // Retain the same root and use only its sizing slot. A childless render
+    // proxy takes the minimum allowed size without a fill, clip, or shadow.
+    Stack::new([Widget::from(crate::SizedBox::shrink())])
+        .fit(StackFit::Passthrough)
+        .clip_behavior(Clip::None)
+        .into()
 }
 
 fn physical_fill_in_clip(color: Color, outline: Option<PhysicalPath>, child: Widget) -> Widget {

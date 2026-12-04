@@ -206,3 +206,22 @@ The authored capture does not add an upstream registration.
 
 The original zero-area case and 31 focused native tests passed,
 including all four required wgpu captures.
+
+### PhysicalModel also accepts an omitted child
+
+The same pinned capture now checks PhysicalModel. With no child, it
+keeps its 60 × 40 tight size and paints nothing. A separate loose
+constraint fixture has a 7 × 9 minimum, and that is the size the
+childless model takes, rather than its 100 × 40 maximum.
+
+The native builder now accepts this state without a fake child.
+Adding and removing the real child keeps the same shape identity;
+the actual wgpu capture switches from transparent to blue and back.
+The existing constructor still requires a supplied child. Incular's
+optional `.transition()` wrapper preserves the absent child rather
+than substituting a paintable box. This revisits the already-paired
+zero-area original with a genuinely omitted child, and does not add
+a registration.
+
+The original, three authored Flutter variants, and 52 focused native
+checks passed, including five required wgpu captures.

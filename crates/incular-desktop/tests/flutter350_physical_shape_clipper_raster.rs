@@ -9,8 +9,8 @@ use incular_rendering::LayerTree;
 use incular_runtime::Runtime;
 use incular_wgpu::{CapturedFrame, WgpuRenderer};
 use incular_widgets::{
-    BorderSide, CircleBorder, PhysicalShape, ShapeBorder, ShapeBorderClipper, SizedBox, Widget,
-    internal::Key,
+    BorderSide, BoxShape, CircleBorder, PhysicalModel, PhysicalShape, ShapeBorder,
+    ShapeBorderClipper, SizedBox, Widget, internal::Key,
 };
 
 const BLUE: Color = Color::rgba(0, 0, 255, 255);
@@ -251,18 +251,6 @@ fn a_live_reclip_moves_both_physical_shadow_masks() {
 
 #[test]
 fn a_childless_physical_shape_keeps_its_tight_size_without_painting_or_hitting() {
-    const SIZE: Size = Size {
-        width: 60.,
-        height: 40.,
-    };
-    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
-        Ok(renderer) => renderer,
-        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
-            eprintln!("No renderer for childless physical surface readback: {error}");
-            return;
-        }
-        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
-    };
     let clipper = ShapeBorderClipper::new(Rc::new(CircleBorder::new(BorderSide::NONE)), None);
     let scene = |with_child| -> Widget {
         let shape = PhysicalShape::builder()
@@ -275,6 +263,37 @@ fn a_childless_physical_shape_keeps_its_tight_size_without_painting_or_hitting()
             shape.build()
         };
         shape.into()
+    };
+    check_childless_physical_surface(scene);
+}
+
+#[test]
+fn a_childless_physical_model_keeps_its_tight_size_without_painting_or_hitting() {
+    check_childless_physical_surface(|with_child| {
+        let model = PhysicalModel::builder()
+            .color(BLUE)
+            .shape(BoxShape::Circle)
+            .elevation(4.);
+        if with_child {
+            model.child(SizedBox::expand()).build().into()
+        } else {
+            model.build().into()
+        }
+    });
+}
+
+fn check_childless_physical_surface(scene: impl Fn(bool) -> Widget) {
+    const SIZE: Size = Size {
+        width: 60.,
+        height: 40.,
+    };
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for childless physical surface readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
     };
     let mut runtime = Runtime::new(scene(false)).unwrap();
     let root = runtime.tree().root().unwrap();

@@ -1592,7 +1592,7 @@ pub struct AnimatedPhysicalModel {
     clip_behavior: Clip,
     animate_color: bool,
     animate_shadow_color: bool,
-    child: Widget,
+    child: Option<Widget>,
     timing: ImplicitTiming,
 }
 
@@ -1614,7 +1614,7 @@ impl AnimatedPhysicalModel {
             clip_behavior: Clip::None,
             animate_color: true,
             animate_shadow_color: true,
-            child: child.into(),
+            child: Some(child.into()),
             timing: ImplicitTiming::new(duration),
         }
     }
@@ -1691,7 +1691,7 @@ impl ImplicitlyAnimated for AnimatedPhysicalModel {
             self.shadow_color
         };
         let border_radius = evaluate(&tweens.border_radius, t).unwrap_or(self.border_radius);
-        PhysicalModel::new(color, self.child.clone())
+        PhysicalModel::with_optional_child(color, self.child.clone())
             .shape(self.shape)
             .shadow_color(shadow_color)
             .elevation(evaluate(&tweens.elevation, t).unwrap_or(self.elevation))
