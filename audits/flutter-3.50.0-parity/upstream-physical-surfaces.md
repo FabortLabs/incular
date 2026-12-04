@@ -160,3 +160,13 @@ clipper and changes the color: when the delegate declines reclipping,
 both paint and hits keep the existing outline until the box resizes.
 The pinned probe and 25 focused native checks passed. This authored
 follow-up adds no registration credit.
+
+The elevated live-clip follow-up moves the outline x=8 → 42 → 8
+inside a 72 × 52 capture at elevation 4. Both Flutter and wgpu
+move a nontransparent shadow-only sample to the current outline
+while leaving the old sample transparent. The wgpu frames also
+match their complete independent absolute-path controls with
+`AntiAliasWithSaveLayer`, proving that neither ambient nor spot
+mask stays at the previous position. The two pinned cases and three
+focused wgpu tests passed; the shadow kernels are not compared
+pixel-for-pixel across renderers.

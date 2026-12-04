@@ -166,3 +166,85 @@ fn a_reclip_signal_moves_physical_pixels_and_hits_without_layout() {
     assert_eq!(sample(&right, 10, 20), [0, 0, 0, 0]);
     assert_eq!(sample(&right, 50, 20), [0, 0, 255, 255]);
 }
+
+#[test]
+fn a_live_reclip_moves_both_physical_shadow_masks() {
+    use incular_widgets::{ClipReclip, ClipShape, CustomClipper};
+    use std::cell::Cell;
+
+    const SIZE: Size = Size {
+        width: 72.,
+        height: 52.,
+    };
+    const ELEVATION: f32 = 4.;
+    let make_rect = |x| Rect::from_origin_size(Offset::new(x, 12.), Size::new(20., 24.));
+    struct MovingCard {
+        x: Rc<Cell<f32>>,
+        signal: ClipReclip,
+    }
+    impl CustomClipper for MovingCard {
+        fn get_clip(&self, _: Size) -> ClipShape {
+            ClipShape::Rect(Rect::from_origin_size(
+                Offset::new(self.x.get(), 12.),
+                Size::new(20., 24.),
+            ))
+        }
+        fn reclip(&self) -> Option<ClipReclip> {
+            Some(self.signal.clone())
+        }
+    }
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for physical shadow readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let x = Rc::new(Cell::new(8.));
+    let signal = ClipReclip::default();
+    let mut moving = Runtime::new(
+        PhysicalShape::from_custom_clipper(
+            MovingCard {
+                x: x.clone(),
+                signal: signal.clone(),
+            },
+            BLUE,
+            SizedBox::expand(),
+        )
+        .elevation(ELEVATION)
+        .clip_behavior(Clip::AntiAliasWithSaveLayer)
+        .into(),
+    )
+    .unwrap();
+    for (left, shadow_x, old_x) in [(8., 18, 52), (42., 52, 18), (8., 18, 52)] {
+        let before = moving.tree().diagnostics().layouts;
+        let changes = x.replace(left) != left;
+        if changes {
+            signal.notify();
+            assert!(moving.frame_requested());
+        }
+        let live = capture(&mut renderer, &mut moving, SIZE);
+        if changes {
+            assert_eq!(moving.tree().diagnostics().layouts, before);
+        }
+        assert_eq!(sample(&live, shadow_x, 24), [0, 0, 255, 255]);
+        let underside = sample(&live, shadow_x, 38);
+        assert_ne!(underside, [0, 0, 0, 0], "no shadow at the current outline");
+        assert_eq!(sample(&live, old_x, 38), [0, 0, 0, 0]);
+        assert_eq!(sample(&live, old_x, 24), [0, 0, 0, 0]);
+
+        // Rebuilding with an absolute outline exercises the ordinary
+        // shadow plan independently of live clipper invalidation.
+        let mut outline = incular_rendering::Path::builder();
+        outline.rounded_rect(make_rect(left), incular_rendering::CornerRadii::ZERO);
+        let mut fixed = Runtime::new(
+            PhysicalShape::new(outline.build(), BLUE, SizedBox::expand())
+                .elevation(ELEVATION)
+                .clip_behavior(Clip::AntiAliasWithSaveLayer)
+                .into(),
+        )
+        .unwrap();
+        assert_eq!(live.rgba8, capture(&mut renderer, &mut fixed, SIZE).rgba8);
+    }
+}
