@@ -21,23 +21,39 @@ scroll gesture lifecycle.
 
 ## Visibility, platform gates, and geometry changes
 
-Pinned iOS cases :496, :654, and :700 all passed. Of these, two are
-paired: disabling handwriting sends no rectangle on show or a later
-frame, and a 13 px viewport with 0.5 px scroll still sends all five
-14 px boxes crossing both vertical edges. The mounted host also stays
+Pinned iOS cases :496, :654, and :700 all passed and are paired.
+Disabling handwriting sends no rectangle on show or a later frame,
+and a 13 px viewport with 0.5 px scroll still sends all five 14 px
+boxes crossing both vertical edges. The mounted host also stays
 silent for its browser protocol and non-iOS platforms while ordinary
 keyboard show still succeeds.
 
-The native :496 comparison retains the same client and tests exact
-bounds after wrapping to 20 px, clipping to 45 px, aligning to x = 5,
-and changing an idle scroll offset by 14 px. The rectangle ending exactly
-at the top edge is included. An unchanged rebuild emits nothing. This
-case is partial: the family emoji yields one grapheme at the same
-UTF-16 index, x/y, and height, but the native fallback lays it out as
-one joined glyph 17.43164 px wide on this test host, while Flutter's
-test-font environment produces a 42 px box. The host sends its own
-laid-out bounds rather than imposing Flutter's test-font width.
-All four focused native tests passed.
+The native :496 comparison retains the same client and uses a host edit
+with real UTF-16 offsets. It verifies exact rectangles after wrapping to
+20 px, clipping to 45 px, aligning to x=5, and jumping the attached
+scroll controller 14 px. The rectangle ending exactly at the top edge
+is included. An unchanged rebuild emits nothing.
+
+With the pinned missing-glyph advances, the family emoji reports the
+original 42 × 14 rectangle at (0, 70), as one grapheme starting at
+UTF-16 offset 5. A separate system-font run verifies that the host
+reports the actual geometry of the shaped family glyph, not a fixed
+42 px width. The test font preserves each scalar and zero-width joiner;
+it changes only fallback glyph coverage to reproduce the isolated
+Flutter test environment. Both runs operate on the mounted editor and
+same text client, not a synthetic list of rectangles.
+
+The unchanged pinned :496 and 77 focused native Scribble and painter
+checks passed. This compares the host method payload; it does not
+exercise a physical iOS device.
+
+```sh
+python3 audits/flutter-3.50.0-parity/extract-flutter-test-font.py \
+  --emoji-caret-fixture .tmp/flutter .tmp/FlutterTest-emoji-caret.ttf
+INCULAR_FLUTTER_EMOJI_CARET_FONT_PATH="$PWD/.tmp/FlutterTest-emoji-caret.ttf" \
+  cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_scribble_selection_rects -- --test-threads=1
+```
 
 ## Selection-change cause during a handwriting interaction
 
@@ -119,8 +135,8 @@ suffix at (0, 28). Removing the slot restores the original bounds.
 The controller text, selection and composing state remain unchanged.
 The opt-out and a stale client are no-ops. Sixteen focused runtime tests
 passed, including existing caret paint, Scribble rectangle, and input
-connection cases. This does not exercise Apple Pencil/UIKit hardware or
-claim the separate emoji-fallback width in :496.
+connection cases. This does not exercise Apple Pencil/UIKit hardware. The separate
+emoji-fallback comparison for :496 is described above.
 
 ## Bounds pause during touch momentum
 
