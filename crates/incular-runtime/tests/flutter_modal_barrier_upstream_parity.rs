@@ -1080,6 +1080,91 @@ fn locked_barriers_request_one_host_alert_only_after_a_stable_release() {
 }
 
 #[test]
+fn modal_barriers_send_one_alert_to_a_flutter_compatible_host() {
+    use incular_platform::{
+        FlutterJsonMethodResult, FlutterMockHandler, FlutterMockMessenger, SystemSound,
+    };
+    use std::{
+        future::{Future, ready},
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+
+    for kind in [BarrierKind::Static, BarrierKind::Animated] {
+        let taps = Rc::new(Cell::new(0));
+        let target =
+            GestureDetector::new(Widget::box_(Size::new(10., 10.), Color::WHITE)).on_tap({
+                let taps = taps.clone();
+                move || taps.set(taps.get() + 1)
+            });
+        let mut runtime = Runtime::new(
+            Stack::new([
+                Widget::from(target),
+                Positioned::fill(kind.plain(false)).into(),
+            ])
+            .into(),
+        )
+        .unwrap();
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let mut messenger = FlutterMockMessenger::default();
+        messenger.set_mock_message_handler(
+            "flutter/platform",
+            Some(FlutterMockHandler::json_method({
+                let calls = calls.clone();
+                move |call| {
+                    calls.borrow_mut().push(call);
+                    ready(FlutterJsonMethodResult::Success(serde_json::Value::Null))
+                }
+            })),
+        );
+        let messenger = Rc::new(RefCell::new(messenger));
+        runtime.system_sound().bind_host({
+            let messenger = messenger.clone();
+            move |sound| {
+                let mut messenger = messenger.borrow_mut();
+                let result = pin!(SystemSound::play_on_flutter_channel(&mut *messenger, sound))
+                    .poll(&mut Context::from_waker(Waker::noop()));
+                assert!(matches!(result, Poll::Ready(Ok(()))), "{result:?}");
+            }
+        });
+        let now = Instant::now();
+        runtime.run_frame_at(bounds(), now).unwrap();
+        send_touch(
+            &mut runtime,
+            now,
+            1,
+            PointerPhase::Down,
+            ORIGIN_TARGET,
+            PRIMARY_POINTER_BUTTON,
+        );
+        assert!(calls.borrow().is_empty());
+        send_touch(
+            &mut runtime,
+            now + Duration::from_millis(8),
+            1,
+            PointerPhase::Up,
+            ORIGIN_TARGET,
+            PRIMARY_POINTER_BUTTON,
+        );
+        runtime
+            .run_frame_at(bounds(), now + Duration::from_millis(16))
+            .unwrap();
+        assert_eq!(
+            taps.get(),
+            0,
+            "the target behind the barrier must not receive the tap"
+        );
+        let calls = calls.borrow();
+        assert_eq!(calls.len(), 1, "{kind:?}");
+        assert_eq!(calls[0].method, "SystemSound.play");
+        assert_eq!(calls[0].arguments, "SystemSoundType.alert");
+        messenger
+            .borrow_mut()
+            .set_mock_message_handler("flutter/platform", None);
+    }
+}
+
+#[test]
 fn barrier_semantics_follow_target_platform_without_changing_pointer_dismissal() {
     use incular_config::TargetPlatform::{Android, Fuchsia, Ios, Linux, MacOs, Windows};
     use incular_semantics::SemanticActionKind::{Activate, Dismiss};

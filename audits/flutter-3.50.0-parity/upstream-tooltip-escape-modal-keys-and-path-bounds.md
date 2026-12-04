@@ -260,3 +260,20 @@ in the gesture library, with context “while handling a gesture”,
 and keeps the original typed error payload. The next contact invokes
 the callback normally. Existing user-facing callback formatting is
 unchanged. The three focused gesture and 22 Runtime tests passed.
+
+### Full alert request through a compatible host
+
+Both unchanged :159 and :630 registrations pass. The native comparison
+mounts the same static and animated locked barriers in front of a
+tappable target. A real contact sends nothing on press, then the
+released barrier prevents the target tap and emits exactly one
+`SystemSound.play` call on `flutter/platform` with argument
+`SystemSoundType.alert`. The test connects the runtime's bound sound
+service to the existing Flutter-compatible adapter and decoded mock
+messenger; it does not manufacture the alert from the expected value.
+
+All 23 focused modal tests passed, including the native host's typed
+alert, cancellation and shutdown controls. The originals are paired
+with a transport difference: Flutter uses its default binary messenger
+and Incular uses a window service with an explicitly bound adapter.
+This verifies requests only, not playback or Wayland support.
