@@ -126,31 +126,34 @@ fn matrix_color_and_composed_filters_replay_exact_pixels_when_toggled() {
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
     };
     let composed = ImageFilter::compose(shift.clone(), tint.clone());
-    for (filter, translates, colors) in [
-        (shift.clone(), true, false),
-        (tint.clone(), false, true),
-        (composed.clone(), true, true),
+    let singular = ImageFilter::matrix(Matrix::scale(0.));
+    for (filter, translates, colors, collapses) in [
+        (shift.clone(), true, false, false),
+        (tint.clone(), false, true, false),
+        (composed.clone(), true, true, false),
+        (singular, false, false, true),
     ] {
         check_filter_updates(
             &mut renderer,
-            [true, false, true, false].map(|enabled| (filter.clone(), enabled, translates, colors)),
+            [true, false, true, false]
+                .map(|enabled| (filter.clone(), enabled, translates, colors, collapses)),
         );
     }
     check_filter_updates(
         &mut renderer,
         [
-            (shift.clone(), true, true, false),
-            (tint, true, false, true),
-            (composed.clone(), true, true, true),
-            (composed, false, false, false),
-            (shift, true, true, false),
+            (shift.clone(), true, true, false, false),
+            (tint, true, false, true, false),
+            (composed.clone(), true, true, true, false),
+            (composed, false, false, false, false),
+            (shift, true, true, false, false),
         ],
     );
 }
 
 fn check_filter_updates<const N: usize>(
     renderer: &mut WgpuRenderer,
-    frames: [(incular_rendering::ImageFilter, bool, bool, bool); N],
+    frames: [(incular_rendering::ImageFilter, bool, bool, bool, bool); N],
 ) {
     use incular_config::Alignment;
     use incular_widgets::{Align, ImageFiltered};
@@ -171,7 +174,7 @@ fn check_filter_updates<const N: usize>(
     };
     let mut tree = WidgetTree::new();
     let root = tree.mount(scene(frames[0].0.clone(), frames[0].1)).unwrap();
-    for (filter, enabled, translates, colors) in frames {
+    for (filter, enabled, translates, colors, collapses) in frames {
         tree.update(root, scene(filter, enabled)).unwrap();
         tree.layout(Constraints::tight(VIEW)).unwrap();
         let _ = tree.paint();
@@ -182,7 +185,7 @@ fn check_filter_updates<const N: usize>(
         for (index, pixel) in capture.rgba8.chunks_exact(4).enumerate() {
             let x = index % 60;
             let y = index / 60;
-            let expected = if y < 10 && (left..left + 12).contains(&x) {
+            let expected = if !(enabled && collapses) && y < 10 && (left..left + 12).contains(&x) {
                 if enabled && colors {
                     [255, 0, 0, 255]
                 } else {

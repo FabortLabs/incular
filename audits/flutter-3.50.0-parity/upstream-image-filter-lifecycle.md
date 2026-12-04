@@ -76,3 +76,14 @@ and native mounted test both observe actual tap callbacks. A native
 control for the general blur changes sigma from 5 to 10 on the same
 layer; disabling then removes the layer while retaining the render
 object. Nine focused native checks passed.
+
+### A singular matrix suppresses paint, not focus
+
+The zero-scale matrix produces a fully transparent image while active
+and restores the original pixels when disabled. It does not make the
+editable child inert: the first tap still focuses it, and repeated
+toggles retain its client and selection. The pinned capture checks
+every 60 × 40 pixel, and the required Vulkan wgpu capture matches.
+Nine pinned cases, six focused native checks and two wgpu tests
+passed. These are authored controls, not additional registration
+credit.

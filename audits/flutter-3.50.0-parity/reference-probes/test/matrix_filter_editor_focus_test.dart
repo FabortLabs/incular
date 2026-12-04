@@ -9,6 +9,9 @@ void main() {
   final shift = ui.ImageFilter.matrix(
     Matrix4.translationValues(24, 0, 0).storage,
   );
+  final collapsed = ui.ImageFilter.matrix(
+    Matrix4.diagonal3Values(0, 0, 1).storage,
+  );
   const color = ui.ColorFilter.mode(Color(0xffff0000), ui.BlendMode.srcIn);
   final combined = ui.ImageFilter.compose(outer: shift, inner: color);
   for (final (name, initial, replacements)
@@ -27,6 +30,11 @@ void main() {
           'Toggling a composed',
           combined,
           [(combined, false), (combined, true), (combined, false)],
+        ),
+        (
+          'Toggling a singular matrix',
+          collapsed,
+          [(collapsed, false), (collapsed, true), (collapsed, false)],
         ),
         (
           'Changing the selected',
@@ -116,15 +124,17 @@ void main() {
       expect(controller.text, 'dft');
     });
   }
-  for (final (name, imageFilter, translates, colors) in [
-    ('matrix', shift, true, false),
-    ('color', color, false, true),
+  for (final (name, imageFilter, translates, colors, singular) in [
+    ('matrix', shift, true, false, false),
+    ('color', color, false, true, false),
     (
       'composed color and matrix',
       ui.ImageFilter.compose(outer: shift, inner: color),
       true,
       true,
+      false,
     ),
+    ('singular matrix', collapsed, false, false, true),
   ]) {
     testWidgets('Toggling the $name filter produces exact pixels', (
       tester,
@@ -179,7 +189,8 @@ void main() {
         for (var y = 0; y < 40; y++) {
           for (var x = 0; x < 60; x++) {
             final index = (y * 60 + x) * 4;
-            final expected = y < 10 && x >= left && x < left + 12
+            final expected =
+                !(active && singular) && y < 10 && x >= left && x < left + 12
                 ? inside
                 : const [0, 0, 0, 0];
             expect(

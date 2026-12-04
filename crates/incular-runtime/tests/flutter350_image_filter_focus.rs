@@ -16,6 +16,12 @@ fn toggling_a_matrix_image_filter_keeps_the_editor_client_and_selection() {
 }
 
 #[test]
+fn a_singular_paint_filter_does_not_make_a_focused_editor_inert() {
+    let collapsed = Transform::scale(0.);
+    check_focus(ImageFilter::matrix(collapsed), Some(collapsed), false);
+}
+
+#[test]
 fn toggling_color_and_composed_image_filters_keeps_the_editor_client_and_selection() {
     let color = ImageFilter::color(
         ColorFilter::mode(Color::rgba(255, 0, 0, 255), BlendMode::SrcIn).unwrap(),
