@@ -131,6 +131,12 @@ pub enum PaintCommand {
         rect: Rect,
         color: Color,
     },
+    /// A solid `Canvas::draw_rect` fill, which follows a convex path's
+    /// scan conversion under a non-axis-aligned transform.
+    CanvasRect {
+        rect: Rect,
+        color: Color,
+    },
     /// A solid rectangle rasterized without fractional edge coverage.
     HardEdgeRect {
         rect: Rect,
@@ -879,7 +885,9 @@ impl DisplayList {
                     transforms.pop();
                 }
                 PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition => {}
-                PaintCommand::Rect { rect, color } | PaintCommand::HardEdgeRect { rect, color } => {
+                PaintCommand::Rect { rect, color }
+                | PaintCommand::CanvasRect { rect, color }
+                | PaintCommand::HardEdgeRect { rect, color } => {
                     if color.alpha != u8::MAX {
                         return false;
                     }
@@ -1240,7 +1248,10 @@ impl Canvas {
         if paint.style_value() == PaintStyle::Fill && !canvas_needs_path_effect(paint) {
             let brush = canvas_paint_brush(paint);
             if let Brush::Solid(color) = brush.as_ref() {
-                self.rect(rect, *color);
+                self.list.push(PaintCommand::CanvasRect {
+                    rect,
+                    color: *color,
+                });
             } else {
                 self.rrect(
                     RRect::new(rect, crate::CornerRadii::ZERO),

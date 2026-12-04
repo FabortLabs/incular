@@ -254,7 +254,7 @@ pub(crate) fn display_list_composition_bounds(
     for command in commands {
         let transform = *transforms.last().expect("root transform");
         match command {
-            PaintCommand::Rect { rect, .. } => {
+            PaintCommand::Rect { rect, .. } | PaintCommand::CanvasRect { rect, .. } => {
                 let world = transform.transform_rect_bbox(*rect);
                 let candidate = if !transform.is_translation() {
                     outset(world, path_fringe_reach(transform, scale))

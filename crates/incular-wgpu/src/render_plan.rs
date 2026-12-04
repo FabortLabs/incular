@@ -985,6 +985,38 @@ fn convex_edge_ratio(numerator: i64, denominator: i64) -> i64 {
     }
 }
 
+/// Reuse the path's device scan conversion for opaque affine rectangles,
+/// without constructing a path or changing axis-aligned fill batching.
+pub(crate) fn convex_rectangle_instance(
+    rect: Rect,
+    color: Color,
+    placement: PathPlacement,
+    surface: [f32; 2],
+) -> Option<GpuPathInstance> {
+    if color.alpha != 255 || rect.size.width <= 0. || rect.size.height <= 0. {
+        return None;
+    }
+    let affine = placement.transform.to_kurbo();
+    let [a, b, c, d, ..] = affine.as_coeffs();
+    if (b == 0. && c == 0.) || (a == 0. && d == 0.) {
+        return None;
+    }
+    let x = f64::from(rect.origin.x);
+    let y = f64::from(rect.origin.y);
+    let right = x + f64::from(rect.size.width);
+    let bottom = y + f64::from(rect.size.height);
+    let scale = f64::from(placement.scale);
+    convex_solid_instance(
+        [(x, y), (right, y), (right, bottom), (x, bottom)].map(|point| {
+            let p = affine * kurbo::Point::from(point);
+            kurbo::Point::new(p.x * scale, p.y * scale)
+        }),
+        4,
+        color,
+        surface,
+    )
+}
+
 /// A small convex solid polygon can cover a pixel analytically with a
 /// single conservative unit quad. Keep curves, self-intersections,
 /// nearly collapsed polygons and high-overdraw slivers on the mesh path.

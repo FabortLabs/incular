@@ -400,3 +400,34 @@ replay above.
 After restoring production, all three focused rectangle and oval
 coverage controls passed. The original beveled edge budgets remain
 open.
+
+### Opaque Canvas rectangles use the same scan as their path
+
+A pinned transparent-surface probe draws the same red 100 px square
+as a rectangle and as an explicit four-point path. Flutter's complete
+RGBA output agrees across the original one-radian angle, a subpixel
+translation, a reversed angle and a shallower angle. WGPU's convex
+path already reproduced every pixel of those four captures; the
+continuous-area rectangle differed by 347–456 visible pixels.
+
+Eligible opaque `Canvas.draw_rect` fills now use that existing
+convex scan under an affine transform. The rectangle is supplied as
+four device-space points; no temporary path mesh is constructed.
+Adjacent convex fills with the same clip and mesh remain batched in
+painter order. Axis-aligned, translucent, and ineligible contours
+retain their existing paths.
+
+An experiment applying this more broadly to retained widget rectangles
+made the original overlay byte-exact and improved the other standalone
+captures. It also pushed additional physical-surface edge measurements
+outside their old budgets. That broader change was not adopted.
+The retained widget rectangle path is unchanged, and the five original
+captures are byte-for-byte identical to the previous production
+captures. This is a scoped Canvas parity fix, with no additional
+upstream registration credit or revised bevel budget.
+
+The native regression checks all 294,912 RGBA pixels for the two APIs
+across the four pinned scenes. It passes on required wgpu Vulkan and
+GL, as does the adjacent-draw check: three overlapping fills occupy
+one indexed draw without changing which color is on top. The original
+continuous-area renderer control still passes independently.

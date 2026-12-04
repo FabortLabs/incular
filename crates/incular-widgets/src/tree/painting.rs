@@ -3883,7 +3883,9 @@ fn painted_bounds(commands: &[PaintCommand], size: Size) -> Rect {
     for command in commands {
         let transform = transforms[depth];
         let local = match command {
-            PaintCommand::Rect { rect, .. } | PaintCommand::HardEdgeRect { rect, .. } => {
+            PaintCommand::Rect { rect, .. }
+            | PaintCommand::CanvasRect { rect, .. }
+            | PaintCommand::HardEdgeRect { rect, .. } => {
                 Some(*rect)
             }
             PaintCommand::RRect { rrect, .. } | PaintCommand::Border { rrect, .. } => {

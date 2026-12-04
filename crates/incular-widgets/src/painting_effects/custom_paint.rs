@@ -233,6 +233,7 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             PaintCommand::PushSurfacePartition { .. } => (4, true),
             PaintCommand::PopSurfacePartition => (4, false),
             PaintCommand::Rect { .. }
+            | PaintCommand::CanvasRect { .. }
             | PaintCommand::HardEdgeRect { .. }
             | PaintCommand::RRect { .. }
             | PaintCommand::Border { .. }

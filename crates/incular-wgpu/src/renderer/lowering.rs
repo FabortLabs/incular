@@ -303,7 +303,8 @@ impl WgpuRenderer {
             let translation = transform.translation_offset();
             match command {
                 PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition => {}
-                PaintCommand::Rect { rect, color } => {
+                PaintCommand::Rect { rect, color }
+                | PaintCommand::CanvasRect { rect, color } => {
                     if transform.is_translation()
                         && !device_pixel_aligned(translated_rect(*rect, translation), scale)
                     {
@@ -334,6 +335,18 @@ impl WgpuRenderer {
                                 color: *color,
                             },
                         );
+                    } else if matches!(command, PaintCommand::CanvasRect { .. })
+                        && clip != ClipState::Empty
+                        && let Some(instance) = convex_rectangle_instance(
+                            *rect,
+                            *color,
+                            PathPlacement { transform, scale },
+                            [self.target_width as f32, self.target_height as f32],
+                        )
+                        && self.append_convex_path(batches, clip, instance)
+                    {
+                        // The equivalent opaque path and rectangle use
+                        // the same fixed device scan coverage.
                     } else if rect.size.width > 0.
                         && rect.size.height > 0.
                         && affine_rect_has_finite_inverse(transform)

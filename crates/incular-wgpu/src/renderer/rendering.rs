@@ -328,7 +328,8 @@ impl WgpuRenderer {
         } else {
             SoftClipBindings::create(&self.device, &self.soft_clip_layout, &self.soft_clips)
         };
-        for batch in batches.iter() {
+        let mut ordered_batches = batches.iter().peekable();
+        while let Some(batch) = ordered_batches.next() {
             let clip = match batch {
                 DrawBatch::Rectangles { clip, .. }
                 | DrawBatch::Glyphs { clip, .. }
@@ -519,7 +520,27 @@ impl WgpuRenderer {
                 }
                 DrawBatch::Path { key, gradient, instance, filter, .. } => {
                     let start = path_offset;
-                    path_offset += std::mem::size_of::<GpuPathInstance>() as u64;
+                    let mut instance_count = 1;
+                    // Convex scans share a cached unit quad, and their
+                    // instances were uploaded in unchanged painter order.
+                    // Keep adjacent fills batched as in the square path.
+                    if filter.is_none() && gradient.is_none() && instance.options[2] != 0. {
+                        while matches!(
+                            ordered_batches.peek(),
+                            Some(DrawBatch::Path {
+                                key: next_key,
+                                clip: next_clip,
+                                gradient: None,
+                                filter: None,
+                                instance: next,
+                            }) if next_key == key && *next_clip == clip && next.options[2] != 0.
+                        ) {
+                            ordered_batches.next();
+                            instance_count += 1;
+                        }
+                    }
+                    path_offset += u64::from(instance_count)
+                        * std::mem::size_of::<GpuPathInstance>() as u64;
                     if let Some(mesh) = self.gpu_path_cache.get_mut(key) {
                         mesh.last_used_frame = self.counters.frames;
                     } else {
@@ -540,10 +561,11 @@ impl WgpuRenderer {
                     pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                     pass.set_vertex_buffer(1, self.path_instances.slice(start..path_offset));
                     pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                    pass.draw_indexed(0..mesh.index_count, 0, 0..instance_count);
                     draw_calls += 1;
                     self.counters.path_draw_calls += 1;
-                    self.counters.path_triangles += u64::from(mesh.index_count / 3);
+                    self.counters.path_triangles +=
+                        u64::from(mesh.index_count / 3) * u64::from(instance_count);
                 }
                 DrawBatch::StencilRRect { increment, .. } => {
                     let start = rounded_offset;
