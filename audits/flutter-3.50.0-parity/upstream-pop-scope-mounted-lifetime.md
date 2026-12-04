@@ -20,10 +20,8 @@ portable fixture an inner root declines Back, the outer root veto
 claims it without popping, and changing the veto to allow makes Back
 bubble. Four focused native cases and 30 nearby widget controls passed.
 
-Both registrations stay partial. The portable dispatcher report is
-not the Android host message `SystemNavigator.setFrameworkHandlesBack`,
-and the nested native fixture uses an explicitly bound portable
-dispatcher rather than claiming automatic platform setup.
+Those initial portable tests did not exercise the host's Back decision.
+The mounted host comparison is below.
 
 ## Connecting the veto to an actual route
 
@@ -96,3 +94,26 @@ expansions; 20 mounted native Back and PopScope tests passed.
 These pair the boolean consumed by the Android bridge after a
 committed frame. They do not claim Flutter's method-channel
 transport or physical device animations as a native API.
+
+
+## Native Back ownership with duplicate or nested guards
+
+The unchanged :366 again passed all six Flutter target variants. The
+Incular mounted test uses two keyed positions containing the same
+PopScope descriptor, without supplying a dispatcher. Two guards and one
+guard both report DoNotPop and keep the actual host-facing Back bit
+true; removing the final guard reports Bubble and clears that bit.
+System Back follows the same decisions. The root stays mounted and the
+second guard's keyed position survives removal of the first.
+
+The unchanged :415 also passed. The authored Android-policy
+`nested_pop_scope_host_back_test.dart` additionally reads the boolean
+from the real framework method channel using a mock Android host.
+A veto between the outer and inner roots gives Flutter ownership.
+Allowing the same guard returns ownership to the host without popping
+or replacing either route. The retained native test asserts the same
+values for the boolean consumed by the Android shell after a committed
+frame and verifies actual Back dispatch. All 21 focused native PopScope
+and Android ownership checks passed. Both are paired differences for
+host transport: Dart method-channel messages versus the native
+post-frame ownership query. No physical Android run is claimed.

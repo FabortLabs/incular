@@ -75,6 +75,7 @@ fn a_root_pop_scope_veto_claims_system_back_without_popping_the_route() {
             .is_some()
     );
 
+    assert!(runtime.framework_handles_back());
     assert!(
         runtime.handle_back_button(),
         "a vetoed root still consumes native Back"
@@ -84,6 +85,8 @@ fn a_root_pop_scope_veto_claims_system_back_without_popping_the_route() {
     assert_eq!(*calls.borrow(), [false]);
 
     controller.set_can_pop(true);
+    draw(&mut runtime, &outlet);
+    assert!(!runtime.framework_handles_back());
     assert!(
         !runtime.handle_back_button(),
         "neither mounted stack can pop"
@@ -509,4 +512,64 @@ fn a_live_secondary_scope_toggles_programmatic_and_system_back() {
     draw(&mut runtime, &outlet);
     expect_page(&runtime, false, false);
     assert_eq!(*callbacks.borrow(), [true, true, false, false, true, true]);
+}
+
+/// pop_scope_test.dart:366 (two mounts of the same descriptor).
+#[test]
+fn duplicate_root_guards_keep_owning_android_back_until_both_unmount() {
+    use incular_navigation::RoutePopDisposition::{Bubble, DoNotPop};
+    use std::cell::Cell;
+
+    let nav = Navigator::new();
+    let removed = Rc::new(Cell::new(0));
+    let duplicate: Widget = PopScope::new(SizedBox::square(10.)).can_pop(false).into();
+    let home = nav.push(Route::new(
+        "/",
+        Widget::stateful_builder(removed.clone(), {
+            let removed = removed.clone();
+            move |_| {
+                let probe = Widget::from(SizedBox::expand()).with_key("disposition probe");
+                let mut children = vec![probe];
+                for index in removed.get()..2 {
+                    let key = if index == 0 {
+                        "first guard mount"
+                    } else {
+                        "second guard mount"
+                    };
+                    children.push(Widget::from(Stack::new([duplicate.clone()])).with_key(key));
+                }
+                Stack::new(children).into()
+            }
+        }),
+    ));
+    let (mut runtime, outlet, _) = scene(&nav, None);
+    begin(&mut runtime, &outlet, None);
+    let key = "disposition probe".into();
+    let initial_probe = runtime.tree().element_with_key(&key).unwrap();
+    let first = "first guard mount".into();
+    let second = "second guard mount".into();
+    let first_mount = runtime.tree().element_with_key(&first).unwrap();
+    let second_mount = runtime.tree().element_with_key(&second).unwrap();
+    for (count, expected_disposition, owns_back) in
+        [(0, DoNotPop, true), (1, DoNotPop, true), (2, Bubble, false)]
+    {
+        removed.set(count);
+        draw(&mut runtime, &outlet);
+        assert_eq!(
+            modal_disposition(&runtime, "disposition probe"),
+            expected_disposition
+        );
+        assert_eq!(runtime.framework_handles_back(), owns_back);
+        assert_eq!(runtime.handle_back_button(), owns_back);
+        assert_eq!(nav.current().unwrap().id, home);
+        assert_eq!(runtime.tree().element_with_key(&key), Some(initial_probe));
+        assert_eq!(
+            runtime.tree().element_with_key(&first),
+            (count == 0).then_some(first_mount)
+        );
+        assert_eq!(
+            runtime.tree().element_with_key(&second),
+            (count < 2).then_some(second_mount)
+        );
+    }
 }
