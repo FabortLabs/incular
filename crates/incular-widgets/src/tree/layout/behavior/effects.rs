@@ -24,17 +24,9 @@ impl WidgetTree {
             RenderKind::Transform { .. }
             | RenderKind::Scale { .. }
             | RenderKind::Affine { .. }
-            | RenderKind::Rotation { .. } => {
-                if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints)?;
-                    let size = constraints.constrain(
-                        self.render_live(child, "retained render must remain live")
-                            .size,
-                    );
-                    (size, ChildOffsets::One(Offset::ZERO))
-                } else {
-                    (constraints.constrain(Size::ZERO), ChildOffsets::default())
-                }
+            | RenderKind::Rotation { .. }
+            | RenderKind::Opacity { .. } => {
+                self.layout_baseline_proxy(id, children.first().copied(), constraints)?
             }
             RenderKind::InlineScale { scale } => {
                 if let Some(&child) = children.first() {
@@ -66,21 +58,6 @@ impl WidgetTree {
                     self.render_live_mut(id, "fitted render must remain live")
                         .baseline = None;
                     (constraints.constrain(Size::ZERO), ChildOffsets::default())
-                }
-            }
-            RenderKind::Opacity { .. } => {
-                if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints)?;
-                    let child = self.render_live(child, "opacity child remains live");
-                    let size = constraints.constrain(child.size);
-                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(0.0);
-                    self.render_live_mut(id, "opacity render remains live")
-                        .set_baseline_metrics(alphabetic, ideographic);
-                    (size, ChildOffsets::One(Offset::ZERO))
-                } else {
-                    self.render_live_mut(id, "opacity render remains live")
-                        .set_baseline_metrics(None, None);
-                    (constraints.smallest(), ChildOffsets::default())
                 }
             }
             RenderKind::ViewportStretch { axis, strength } => {

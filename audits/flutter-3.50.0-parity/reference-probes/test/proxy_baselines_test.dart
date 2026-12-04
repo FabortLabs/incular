@@ -260,4 +260,53 @@ void main() {
       }
     },
   );
+  testWidgets('paint transforms preserve the untransformed text baseline', (
+    tester,
+  ) async {
+    const bounds = BoxConstraints(maxWidth: 60, maxHeight: 50);
+    const proxyKey = ValueKey('transform');
+    const leaf = Text(
+      'a',
+      textDirection: TextDirection.ltr,
+      style: TextStyle(fontFamily: 'FlutterTest', fontSize: 16),
+    );
+    for (final proxy in [
+      Transform.translate(
+        key: proxyKey,
+        offset: const Offset(3, 20),
+        child: leaf,
+      ),
+      Transform.scale(key: proxyKey, scale: 1.5, child: leaf),
+      Transform.rotate(key: proxyKey, angle: 0.6, child: leaf),
+      const ScaleTransition(
+        key: proxyKey,
+        scale: AlwaysStoppedAnimation(1.5),
+        child: leaf,
+      ),
+      const RotationTransition(
+        key: proxyKey,
+        turns: AlwaysStoppedAnimation(0.125),
+        child: leaf,
+      ),
+    ]) {
+      await tester.pumpWidget(
+        Center(
+          child: ConstrainedBox(
+            constraints: bounds,
+            child: _MeasureBaseline(child: proxy),
+          ),
+        ),
+      );
+      final box = tester.renderObject<RenderBox>(find.byKey(proxyKey));
+      expect(box.size, const Size(16, 16));
+      expect(box.getDryLayout(bounds), const Size(16, 16));
+      expect(box.getDryBaseline(bounds, TextBaseline.alphabetic), 12);
+      expect(
+        tester
+            .renderObject<_RenderMeasureBaseline>(find.byType(_MeasureBaseline))
+            .actual,
+        12,
+      );
+    }
+  });
 }

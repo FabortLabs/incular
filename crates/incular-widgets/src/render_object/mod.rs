@@ -573,6 +573,10 @@ impl RenderFeatureState {
             | RenderKind::RepaintBoundary
             | RenderKind::ConditionalRepaintBoundary { .. }
             | RenderKind::Opacity { .. }
+            | RenderKind::Transform { .. }
+            | RenderKind::Scale { .. }
+            | RenderKind::Affine { .. }
+            | RenderKind::Rotation { .. }
             | RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Single(_),
             } => FeatureClass::BaselineMetrics,

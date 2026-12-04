@@ -51,6 +51,9 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
             | RenderKind::Opacity { .. }
             | RenderKind::BackdropFilter { .. }
             | RenderKind::Transform { .. }
+            | RenderKind::Scale { .. }
+            | RenderKind::Affine { .. }
+            | RenderKind::Rotation { .. }
             | RenderKind::FittedBox { .. }
             | RenderKind::SizeObserver { .. }
             | RenderKind::AnimationTicker { .. }

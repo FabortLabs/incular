@@ -26,6 +26,31 @@ fn fitted_box_layout_size(fit: ImageFit, constraints: Constraints, child: Size) 
     }
 }
 
+impl WidgetTree {
+    /// A paint-only box effect shares the child's layout bounds and baseline.
+    fn layout_baseline_proxy(
+        &mut self,
+        id: RenderObjectId,
+        child: Option<RenderObjectId>,
+        constraints: Constraints,
+    ) -> Result<(Size, ChildOffsets), TreeError> {
+        let (size, (alphabetic, ideographic), offsets) = if let Some(child) = child {
+            self.layout_render(child, constraints)?;
+            let child = self.render_live(child, "box proxy child remains live");
+            (
+                constraints.constrain(child.size),
+                child.shifted_baseline_metrics(0.0),
+                ChildOffsets::One(Offset::ZERO),
+            )
+        } else {
+            (constraints.smallest(), (None, None), ChildOffsets::default())
+        };
+        self.render_live_mut(id, "box proxy remains live")
+            .set_baseline_metrics(alphabetic, ideographic);
+        Ok((size, offsets))
+    }
+}
+
 fn wheel_band_pieces(
     band: &crate::advanced_scrolling::WheelBandPaint,
     viewport: Size,

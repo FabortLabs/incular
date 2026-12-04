@@ -373,3 +373,11 @@ The live proxy now preserves the child's baseline across the fade
 without changing compositor, hit, or semantics behavior. Five
 authored Flutter checks and 54 focused native tests passed. No
 original registration credit was added.
+
+Paint-only translation, scaling, rotation, and the corresponding
+scale and rotation transitions also retain their child's original
+16 × 16 layout and baseline 12. The actual query previously lost the
+baseline even when the dry query could find it. Both query paths now
+preserve the untransformed baseline; the paint transform still takes
+effect independently. Six pinned authored and 58 focused native
+checks passed. No original registration was added.

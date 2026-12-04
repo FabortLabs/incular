@@ -206,3 +206,44 @@ fn opacity_does_not_move_a_baseline_aligned_row_as_its_child_fades() {
         assert_eq!(tree.root_layout_size(), Some(Size::new(48., 32.)));
     }
 }
+
+#[test]
+fn paint_transforms_preserve_the_untransformed_baseline() {
+    use incular_core::Offset;
+    use incular_text::{TextEngine, TextStyle};
+    use incular_widgets::internal::ScaleController;
+    use incular_widgets::{RotationTransition, ScaleTransition, Transform};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let bytes = std::fs::read(font).unwrap();
+    let family = "Pinned Flutter transform baseline";
+    for kind in 0..5 {
+        let child = Text::new("a")
+            .text_direction(TextDirection::Ltr)
+            .style(TextStyle::new().font_family(family).font_size(16.));
+        let scene = match kind {
+            0 => Widget::from(Transform::translation(Offset::new(3., 20.), child)),
+            1 => Widget::from(Transform::scale(1.5, child)),
+            2 => Widget::from(Transform::rotation(0.6, child)),
+            3 => {
+                let controller = ScaleController::new();
+                controller.set_scale(1.5);
+                Widget::from(ScaleTransition::new(controller, child))
+            }
+            _ => Widget::from(RotationTransition::from_turns(0.125, child)),
+        };
+        let mut engine = TextEngine::with_system_fonts(false);
+        assert!(engine.register_font_bytes_as(family, bytes.clone()));
+        let mut tree = WidgetTree::with_text_engine(engine);
+        let root = tree.mount(scene).unwrap();
+        let id = tree.render_id(root).unwrap();
+        let bounds = Constraints::at_most(60., 50.);
+        assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(16., 16.)));
+        assert_eq!(tree.dry_alphabetic_baseline(id, bounds), Some(12.));
+        tree.layout(bounds).unwrap();
+        assert_eq!(tree.element_layout_size(root), Some(Size::new(16., 16.)));
+        assert_eq!(tree.baseline(id), Some(12.));
+    }
+}
