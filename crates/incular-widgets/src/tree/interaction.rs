@@ -881,6 +881,46 @@ impl WidgetTree {
         }
     }
 
+    pub(super) fn refresh_grid_extent_contacts(
+        &mut self,
+        horizontal: u64,
+        vertical: u64,
+        horizontal_accepts: bool,
+        vertical_accepts: bool,
+    ) {
+        if horizontal_accepts && vertical_accepts {
+            return;
+        }
+        let retired = |attachment| {
+            (attachment == horizontal && !horizontal_accepts)
+                || (attachment == vertical && !vertical_accepts)
+        };
+        let mut contacts = Vec::new();
+        for (&key, bracket) in &mut self.input.scroll_brackets {
+            if let Some(pan) = &bracket.parallel_grid {
+                // A shared pan can continue with whichever of its original
+                // positions accepts it. Retire it only when neither does.
+                if retired(bracket.attachment) && retired(pan.attachment) {
+                    contacts.push(key);
+                }
+            } else {
+                if bracket
+                    .cross
+                    .as_ref()
+                    .is_some_and(|cross| retired(cross.attachment))
+                {
+                    bracket.cross = None;
+                }
+                if retired(bracket.attachment) {
+                    contacts.push(key);
+                }
+            }
+        }
+        for key in contacts {
+            self.retire_scroll_contact_for_extent(key);
+        }
+    }
+
     /// Opens the scroll bracket for an accepted motion action on this
     /// stream's scroll member — unless a live token already owns it.
     /// Takeover by another driver simply leaves a stale token behind;

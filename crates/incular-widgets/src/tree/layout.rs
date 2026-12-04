@@ -1500,6 +1500,12 @@ impl WidgetTree {
                 mode,
                 retire_shared,
             );
+            self.refresh_grid_extent_contacts(
+                horizontal_attachment,
+                vertical_attachment,
+                horizontal.accepts_viewport_drag(),
+                vertical.accepts_viewport_drag(),
+            );
         }
         Ok(())
     }

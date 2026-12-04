@@ -184,3 +184,21 @@ native decorators across every pixel of the 800 × 600 frame, then
 return to baseline on release. The adjacent glow, shader-stretch, and
 matrix-stretch raster tests also passed. The authored comparison
 does not add an upstream registration.
+
+## A held contact when both axis ranges disappear
+
+The pinned `two_axis_pending_extent_membership_test.dart` starts a touch at
+zero in a scrollable grid, reduces both maximum extents to zero, and restores
+them before the first move. In locked and free modes the old touch stays at
+(0, 0). A fresh touch with the same movement reaches (32, 0) in locked mode
+and (32, 8) in free mode.
+
+The native locked baseline incorrectly let the old touch move to (32, 0).
+The viewport now checks touch eligibility after both positions publish their
+extents. A locked route is retired if its owning position no longer accepts
+drags. A shared pan is retired only when neither of its two positions accepts
+it; losing only one range does not disable the other axis. The native fixture
+keeps all originally visible cells and both mounted position attachments.
+These 60 focused native checks and the two pinned authored variants do not add
+original Flutter registration credit. They verify the zero-offset case, not
+Flutter's separate range maintenance at an already nonzero offset.
