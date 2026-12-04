@@ -42,6 +42,8 @@ struct WidgetAllocation {
     validation: Cell<u8>,
     // Public diagnostic identity for a composition lowered to another kind.
     is_container: bool,
+    // A focus-bound raw registration survives a temporarily absent callback.
+    is_raw_keyboard_listener: bool,
     #[cfg(feature = "devtools")]
     inspector_source: Option<&'static std::panic::Location<'static>>,
     #[cfg(feature = "devtools")]
@@ -130,6 +132,7 @@ impl PartialEq for Widget {
     fn eq(&self, other: &Self) -> bool {
         self.ptr_eq(other)
             || (self.is_container_descriptor() == other.is_container_descriptor()
+                && self.is_raw_keyboard_listener() == other.is_raw_keyboard_listener()
                 && self.key() == other.key()
                 && self.kind() == other.kind()
                 && self.semantic_properties() == other.semantic_properties())

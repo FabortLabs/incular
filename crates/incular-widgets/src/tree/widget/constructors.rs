@@ -15,6 +15,7 @@ impl Widget {
                 node,
                 validation: Cell::new(0),
                 is_container: false,
+                is_raw_keyboard_listener: false,
                 #[cfg(feature = "devtools")]
                 inspector_source: None,
                 #[cfg(feature = "devtools")]
@@ -149,6 +150,7 @@ impl Widget {
         let incoming = other.node();
         if current.key != incoming.key
             || self.is_container_descriptor() != other.is_container_descriptor()
+            || self.is_raw_keyboard_listener() != other.is_raw_keyboard_listener()
         {
             return false;
         }
@@ -2644,6 +2646,16 @@ impl Widget {
             .as_ref()
             .expect("live widget descriptor handle")
             .is_container
+    }
+
+    pub(crate) fn with_raw_keyboard_listener(mut self) -> Self {
+        Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle"))
+            .is_raw_keyboard_listener = true;
+        self
+    }
+
+    pub(in crate::tree) fn is_raw_keyboard_listener(&self) -> bool {
+        self.node.as_ref().expect("live widget descriptor handle").is_raw_keyboard_listener
     }
 
     /// Name of the public descriptor used in ancestor-query diagnostics.

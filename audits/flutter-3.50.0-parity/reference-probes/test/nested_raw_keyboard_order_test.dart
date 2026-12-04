@@ -55,4 +55,36 @@ void main() {
       await expectOrder(['early', 'outer', 'late', 'inner']);
     },
   );
+  testWidgets('changing the callback preserves a mounted raw registration', (
+    tester,
+  ) async {
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    final trace = <String>[];
+    Widget listener(String? label) => RawKeyboardListener(
+      focusNode: focus,
+      onKey: label == null ? null : (_) => trace.add(label),
+      child: const SizedBox(),
+    );
+
+    await tester.pumpWidget(listener(null));
+    focus.requestFocus();
+    await tester.pump();
+    expect(focus.hasPrimaryFocus, true);
+    void global(RawKeyEvent event) => trace.add('global');
+    RawKeyboard.instance.addListener(global);
+    addTearDown(() => RawKeyboard.instance.removeListener(global));
+
+    for (final label in <String?>['one', 'two', null, 'three']) {
+      await tester.pumpWidget(listener(label));
+      expect(focus.hasPrimaryFocus, true);
+      final expected = <String>[if (label != null) label, 'global'];
+      trace.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+      expect(trace, expected);
+      trace.clear();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      expect(trace, expected);
+    }
+  });
 }

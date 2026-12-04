@@ -263,3 +263,46 @@ fn nested_mounted_raw_listeners_join_the_window_list_in_focus_registration_order
     assert!(inner.has_primary_focus());
     expect_order(&mut runtime, &["early", "outer", "late", "inner"]);
 }
+
+#[test]
+fn mounted_raw_listener_keeps_its_position_when_its_callback_changes() {
+    use incular_widgets::Widget;
+
+    let focus = FocusNode::new();
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let descriptor = |label| {
+        let listener = RawKeyboardListener::new(SizedBox::shrink()).focus_node(focus.clone());
+        Widget::from(if let Some(label) = label {
+            let trace = trace.clone();
+            listener.on_raw_key(move |_| trace.borrow_mut().push(label))
+        } else {
+            listener
+        })
+    };
+    let mut runtime = Runtime::new(descriptor(None)).unwrap();
+    let frame = |runtime: &mut Runtime| {
+        runtime
+            .run_frame(Constraints::tight(Size::new(160., 100.)))
+            .unwrap();
+    };
+    frame(&mut runtime);
+    focus.request_focus();
+    frame(&mut runtime);
+    assert!(focus.has_primary_focus());
+    let _later = runtime.add_raw_keyboard_listener({
+        let trace = trace.clone();
+        move |_| trace.borrow_mut().push("global")
+    });
+    let root = runtime.tree().root().unwrap();
+    for label in [Some("one"), Some("two"), None, Some("three")] {
+        runtime.schedule_update(root, descriptor(label)).unwrap();
+        frame(&mut runtime);
+        assert!(focus.has_primary_focus());
+        let mut expected = label.into_iter().collect::<Vec<_>>();
+        expected.push("global");
+        for down in [true, false] {
+            assert!(!dispatch(&mut runtime, Code::KeyA, "a", down, false));
+            assert_eq!(trace.take(), expected);
+        }
+    }
+}

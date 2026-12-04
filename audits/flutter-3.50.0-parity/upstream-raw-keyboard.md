@@ -190,3 +190,15 @@ in the same sequence as window callbacks. Raw observers still run
 before consuming focus handlers; typed-only events do not trigger
 these listeners. The authored pinned test and 23 focused native
 checks passed. This does not add an original registration.
+
+A second authored case starts a focused raw listener with no callback,
+adds a global listener, then supplies, replaces, clears and restores
+the mounted callback. Only the current callback runs, ahead of the
+later global listener, and it remains silent while unset. The native
+baseline put the first supplied callback after the global listener.
+The retained descriptor now keeps its chronological registration
+even when its callback is temporarily absent. No callback is invoked
+or copied for a silent registration. This adds no original credit.
+Both authored Flutter checks, the three unchanged raw dispatch variants,
+and all 24 focused native keyboard checks passed. The memory and six
+structural performance contracts also passed.

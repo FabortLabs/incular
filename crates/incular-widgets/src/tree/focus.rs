@@ -423,7 +423,8 @@ impl WidgetTree {
     }
 
     pub(super) fn sync_focus_node_binding(&mut self, id: ElementId) {
-        let kind = self.elements.get(id.0).map(|element| element.widget.kind());
+        let widget = self.elements.get(id.0).map(|element| &element.widget);
+        let kind = widget.map(Widget::kind);
         if let Some(annotated) = kind.and_then(annotated_focus_node) {
             self.focus_semantics_bindings
                 .get_or_insert_with(FocusSemanticsBindings::default)
@@ -470,10 +471,9 @@ impl WidgetTree {
             self.focus_change_bindings.remove(&id);
         }
         if let Some(hosted) = self.hosted_focus_nodes.as_mut() {
-            let has_raw_observer = matches!(
-                kind, Some(WidgetKind::Gesture { callbacks, .. })
-                    if callbacks.on_raw_key_observer.is_some(),
-            );
+            let has_raw_observer = widget.is_some_and(Widget::is_raw_keyboard_listener)
+                || matches!(kind, Some(WidgetKind::Gesture { callbacks, .. })
+                    if callbacks.on_raw_key_observer.is_some());
             let raw_changed = if has_raw_observer {
                 self.raw_observer_elements.insert(id)
             } else {
