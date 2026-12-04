@@ -2930,6 +2930,18 @@ impl Runtime {
                 self.handle_text_editing_state(state);
                 None
             }
+            PlatformEvent::TextEditingStateForClient { client, state } => {
+                if self.active_flutter_editable_client() == Some(client) {
+                    self.handle_text_editing_state(state);
+                }
+                None
+            }
+            PlatformEvent::TextInputActionForClient { client, action } => {
+                if self.active_flutter_editable_client() == Some(client) {
+                    self.handle_text_input_action(action);
+                }
+                None
+            }
             PlatformEvent::TextInputConnectionClosed(client) => {
                 self.text_input_connection_closed(client);
                 None

@@ -150,3 +150,18 @@ continue to use the existing UTF-8 path.
 All 37 focused native tests and both pinned authored tests passed.
 No original registration was credited, and Cut and Paste behavior
 were not changed.
+
+## Retired host clients after changing editors
+
+A pinned authored test opens editor A and then B, and delivers A's
+late whole editing state and Done action through the actual Flutter
+text-input channel. Neither field changes, B keeps focus, and no
+submission fires. B's current client can still edit and submit,
+including a value ending in a surrogate pair.
+
+The portable runtime now offers equivalent connection-scoped platform
+events in addition to the existing ownerless desktop forms. It rejects
+a retired client before altering editing state or handling an IME
+action. The mounted native test exercises the same two-editor
+handoff and confirms the active client still works. This verifies the
+runtime boundary, not delivery from a real Android keyboard.

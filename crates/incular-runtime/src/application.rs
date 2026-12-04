@@ -1835,20 +1835,12 @@ impl Application {
                     }
                 });
             }
-            WindowEventKind::Platform(PlatformEvent::TextInputAction(action)) => {
-                let _ = self.with_window_mut(window_id, |record| {
-                    record.input_events = record.input_events.wrapping_add(1);
-                    let _ = record.runtime.handle_text_input_action(action);
-                });
-            }
-            WindowEventKind::Platform(PlatformEvent::TextEditingState(state)) => {
-                let _ = self.with_window_mut(window_id, |record| {
-                    record.input_events = record.input_events.wrapping_add(1);
-                    record.runtime.handle_text_editing_state(state);
-                });
-            }
             WindowEventKind::Platform(
-                event @ (PlatformEvent::RequestExistingTextInputState
+                event @ (PlatformEvent::TextInputAction(_)
+                | PlatformEvent::TextEditingState(_)
+                | PlatformEvent::TextEditingStateForClient { .. }
+                | PlatformEvent::TextInputActionForClient { .. }
+                | PlatformEvent::RequestExistingTextInputState
                 | PlatformEvent::TextInputConnectionClosed(_)
                 | PlatformEvent::PlatformView(_)),
             ) => {

@@ -1194,6 +1194,17 @@ pub enum PlatformEvent {
     /// runtime applies the difference as a user edit, so input formatters
     /// run, and sends the field's state back only when they changed it.
     TextEditingState(TextInputState),
+    /// A whole editing state from a host that identifies the input connection.
+    /// The runtime rejects it if that connection has since been retired.
+    TextEditingStateForClient {
+        client: TextInputClientId,
+        state: TextInputState,
+    },
+    /// An IME action from a specific input connection, not a hardware key.
+    TextInputActionForClient {
+        client: TextInputClientId,
+        action: TextInputAction,
+    },
     /// The host lost its editing snapshot and requests the active client's
     /// configuration and latest value again, without reopening the keyboard.
     RequestExistingTextInputState,
