@@ -64,4 +64,48 @@ void main() {
       proxy.dispose();
     }
   });
+
+  test('dry Padding and Align deflate bounds before applying size factors', () {
+    final leaf = RenderConstrainedBox(
+      additionalConstraints: const BoxConstraints.tightFor(
+        width: 20,
+        height: 9,
+      ),
+    );
+    final align = RenderPositionedBox(
+      alignment: Alignment.bottomRight,
+      widthFactor: 1.5,
+      heightFactor: 2,
+      child: leaf,
+    );
+    final padding = RenderPadding(
+      padding: const EdgeInsets.fromLTRB(3, 5, 7, 11),
+      child: align,
+    );
+    Size? previous;
+    for (final (constraints, expected) in [
+      (const BoxConstraints(maxWidth: 100, maxHeight: 100), const Size(40, 34)),
+      (const BoxConstraints(maxWidth: 31, maxHeight: 27), const Size(31, 27)),
+      (
+        const BoxConstraints.tightFor(width: 25, height: 31),
+        const Size(25, 31),
+      ),
+      (const BoxConstraints.tightFor(width: 4, height: 8), const Size(4, 8)),
+    ]) {
+      expect(padding.getDryLayout(constraints), expected);
+      if (previous != null) {
+        expect(padding.size, previous);
+      } else {
+        expect(padding.hasSize, false);
+      }
+      padding.layout(constraints);
+      expect(padding.size, expected);
+      previous = expected;
+    }
+    padding.child = null;
+    align.child = null;
+    leaf.dispose();
+    align.dispose();
+    padding.dispose();
+  });
 }

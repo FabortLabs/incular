@@ -194,10 +194,43 @@ fn intrinsic_proxy_dry_baselines_use_the_resolved_bounds_without_moving_text() {
         tree.layout(room).unwrap();
         let original = tree.root_layout_size().unwrap();
         assert_eq!(tree.baseline(render), Some(56.));
+        assert_eq!(
+            tree.dry_layout_size(render, cap),
+            Some(Size::new(if by_width { 32. } else { 100. }, 50.)),
+        );
         assert_eq!(tree.dry_alphabetic_baseline(render, cap), Some(42.));
         assert_eq!(tree.baseline(render), Some(56.));
         assert_eq!(tree.root_layout_size(), Some(original));
         tree.layout(cap).unwrap();
         assert_eq!(tree.baseline(render), Some(42.));
+    }
+}
+
+#[test]
+fn dry_padding_and_align_apply_factors_and_deflate_before_measuring() {
+    use incular_config::{Alignment, EdgeInsets};
+    use incular_widgets::{Align, Padding};
+
+    let aligned = Align::new(
+        Alignment::BOTTOM_RIGHT,
+        SizedBox::new().width(20.).height(9.),
+    )
+    .width_factor(1.5)
+    .height_factor(2.);
+    let padded = Padding::new(EdgeInsets::from_ltrb(3., 5., 7., 11.), aligned);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(padded.into()).unwrap();
+    let id = tree.render_id(root).unwrap();
+    for (constraints, expected) in [
+        (Constraints::at_most(100., 100.), Size::new(40., 34.)),
+        (Constraints::at_most(31., 27.), Size::new(31., 27.)),
+        (Constraints::tight(Size::new(25., 31.)), Size::new(25., 31.)),
+        (Constraints::tight(Size::new(4., 8.)), Size::new(4., 8.)),
+    ] {
+        let previous = tree.root_layout_size();
+        assert_eq!(tree.dry_layout_size(id, constraints), Some(expected));
+        assert_eq!(tree.root_layout_size(), previous);
+        tree.layout(constraints).unwrap();
+        assert_eq!(tree.root_layout_size(), Some(expected));
     }
 }

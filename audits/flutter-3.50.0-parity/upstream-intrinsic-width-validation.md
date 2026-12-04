@@ -66,3 +66,18 @@ The native dry baseline previously did not reach the child. It now
 shares the exact child-constraint calculation used by dry sizing
 and forwards the baseline policy without an extra layout pass.
 This is an authored comparison and adds no original registration.
+
+## Padding and Align compose with dry measurements
+
+The authored pinned dry-layout probe also measures a 20 × 9 child
+in bottom-right Align with factors 1.5 and 2, inside asymmetric
+padding. It gets 40 × 34 in roomy bounds, 31 × 27 when capped,
+25 × 31 when tight, and 4 × 8 when the padding itself exceeds the
+available box. Each later real layout agrees, and dry queries leave
+the preceding layout intact.
+
+The native size API now shares the existing read-only measurement
+for Align and Padding instead of returning no result. The baseline
+composition above also returns its dry size at the proposed cap.
+All three authored Flutter cases and 59 focused native tests passed.
+No original registration was added.
