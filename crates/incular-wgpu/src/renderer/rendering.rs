@@ -199,7 +199,11 @@ impl WgpuRenderer {
                 DrawBatch::Rectangles { .. } => &self.rectangle_pipeline,
                 DrawBatch::Glyphs { clear, .. } => self.glyph_pipeline(*clear),
                 DrawBatch::Images { filter, .. } => {
-                    if filter.is_some() { &self.filtered_image_pipeline } else { &self.image_pipeline }
+                    if filter.is_some() {
+                        &self.filtered_image_pipeline
+                    } else {
+                        &self.image_pipeline
+                    }
                 }
                 DrawBatch::RoundedRects { instances, .. } => {
                     if instances.iter().any(is_square_rect) {
@@ -219,7 +223,8 @@ impl WgpuRenderer {
                     increment: true, ..
                 } => &self.stencil_path_increment_pipeline,
                 DrawBatch::StencilPath { .. } => &self.stencil_path_decrement_pipeline,
-                DrawBatch::Offscreen { .. } | DrawBatch::RetainedLayerImage { .. }
+                DrawBatch::Offscreen { .. }
+                | DrawBatch::RetainedLayerImage { .. }
                 | DrawBatch::Filtered { .. }
                 | DrawBatch::Shadow { .. } => &self.composite_pipeline,
                 DrawBatch::Blend { mode, .. } if mode.requires_destination_read() => {
@@ -412,7 +417,10 @@ impl WgpuRenderer {
                     draw_calls += 1;
                 }
                 DrawBatch::Glyphs {
-                    page, clear, instances, ..
+                    page,
+                    clear,
+                    instances,
+                    ..
                 } if !instances.is_empty() => {
                     let start = glyph_offset;
                     glyph_offset +=
@@ -593,11 +601,10 @@ impl WgpuRenderer {
                     let start = composite_offset;
                     composite_offset += std::mem::size_of::<GpuCompositeInstance>() as u64;
                     let bind_group = match batch {
-                        DrawBatch::RetainedLayerImage { key, .. } => {
-                            self.retained_layer_images
-                                .get(key)
-                                .map(|entry| &entry.bind_group)
-                        }
+                        DrawBatch::RetainedLayerImage { key, .. } => self
+                            .retained_layer_images
+                            .get(key)
+                            .map(|entry| &entry.bind_group),
                         DrawBatch::Offscreen { layer, .. } => {
                             self.offscreen_cache.get_mut(layer).map(|entry| {
                                 entry.last_used_frame = self.counters.frames;

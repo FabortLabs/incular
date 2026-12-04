@@ -675,7 +675,8 @@ impl WgpuRenderer {
         let before = self.counters;
         self.release_opacity_sources(list.retired_opacity_sources());
         if !self.retained_layer_images.is_empty() {
-            self.retained_layer_images.retain(|_, image| image.is_live());
+            self.retained_layer_images
+                .retain(|_, image| image.is_live());
         }
         if !self.window_gpu.presentation.configured {
             // Still driven but presenting nothing (zero-size surface): no
