@@ -147,3 +147,12 @@ ancestor-transformed bounds back to logical pixels. The mounted
 native semantic node follows the same displaced rectangle and exact
 size in all three viewport kinds. This is a retained semantics-tree
 comparison, not a native screen-reader device test.
+
+A separate stationary-mouse probe observes exactly one enter when the
+held touch releases over the matrix-displaced target, and one exit as
+the spring restores its resting bounds. Both callbacks retain the same
+global mouse point and a target-local point inside the two-pixel
+width. No mouse move creates either callback. The native shader
+control emits neither event at that point. The pinned probe and 23
+focused native mouse and hover tests passed. No production code or
+upstream count changed.
