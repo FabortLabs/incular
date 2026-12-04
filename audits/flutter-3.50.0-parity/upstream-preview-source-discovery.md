@@ -6,9 +6,9 @@ and edits marked functions and checks the new set or metadata. The
 first bounded attempt at the exact added-preview LSP case reached web
 compilation and Chrome startup without a result. A longer focused run
 of the unchanged case passed: the reference started Chrome, detected a
-new file, and reported the generated script update. The removed and
-modified cases are source-reviewed. The unchanged library-part test
-was run later; see the live gallery comparison below.
+new file, and reported the generated script update. Removal is
+source-reviewed. The unchanged library-part and modified-preview
+cases were run later; see the live gallery comparisons below.
 
 The native discovery backend follows the public module tree beginning at
 a Cargo library entry. `incular::widget_preview!` expands to a public
@@ -165,3 +165,15 @@ WebGPU gallery, not an in-place application-state hot reload.
 Ctrl-C closes the loopback listener and the browser promptly even when
 the watcher has begun a second build; the CLI then waits for its own
 Cargo job so it does not leave an orphan.
+
+## Editing a published preview name
+
+The unchanged Flutter 3.50.0 `widget_preview_detection_test.dart:161`
+passed in headless Chromium. Editing an existing preview annotation
+notifies the running preview tool and changes the entry name to
+`Updated` without adding a duplicate. The native live-browser
+fixture has the same result after an atomic file save: one entry
+remains, the generated registry exposes the new `Edited preview`
+name, and the old name is absent. The same tab also paints the
+updated 680-color-pixel card without stale pixels. This pairs the
+observable metadata update, not Flutter's Dart-specific transport.

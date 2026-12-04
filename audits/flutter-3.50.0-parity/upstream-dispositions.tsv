@@ -7213,7 +7213,7 @@ packages/flutter/test/widgets/editable_text_test.dart	15789	selectionControls ca
 dev/integration_tests/widget_preview_scaffold/test/template_change_detection_smoke_test.dart	13	Widget Preview Scaffold template change detection	partial-match	upstream-preview-cargo-template-recovery.md
 packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	42	Newly added previews are detected (LSP)	partial-match	upstream-preview-source-discovery.md
 packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	87	Removed previews are detected (LSP)	partial-match	upstream-preview-source-discovery.md
-packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	161	Modified previews are detected (LSP)	partial-match	upstream-preview-source-discovery.md
+packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	161	Modified previews are detected (LSP)	paired-match	upstream-preview-source-discovery.md#editing-a-published-preview-name
 packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	236	Previews within libraries with parts are detected (LSP)	paired-match	upstream-preview-source-discovery.md#automatic-publication-in-a-running-webgpu-gallery
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	554	start succeeds when no .dart_tool/ directory exists	paired-mismatch	upstream-preview-project-startup.md#preparing-source-factories-at-startup
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	579	start creates .dart_tool/widget_preview_scaffold	paired-mismatch	upstream-preview-project-startup.md#preparing-source-factories-at-startup
