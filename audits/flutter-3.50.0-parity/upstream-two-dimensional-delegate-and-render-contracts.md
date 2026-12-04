@@ -212,3 +212,12 @@ contact again reaches (32, 0) or (32, 8), respectively. The comparison
 uses real mounted grids rather than a bare scrollable with synthetic
 dimensions. No original registration is credited for this variant.
 All five pinned viewport probes and eleven focused runtime checks passed.
+
+A second mounted variation starts dragging before the resize. A 40 px
+horizontal and 10 px vertical move changes (160, 120) to (200, 120) in
+locked mode, or (200, 130) in free mode. Both engines clamp to (0, 0)
+and retain the keyed cell and positions through collapse and regrowth.
+Two fast moves from the retired touch do not restart scrolling, and
+release produces neither a fling nor a tap. The next drag and tap
+both work. These are authored controls, not upstream registration
+credit.

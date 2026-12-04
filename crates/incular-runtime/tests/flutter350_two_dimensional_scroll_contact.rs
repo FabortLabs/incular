@@ -656,15 +656,27 @@ fn a_contact_cannot_restart_after_both_grid_ranges_disappear() {
     use incular_core::DragStartBehavior;
     use incular_widgets::{ScrollController, ScrollPhysics};
 
-    for (start_x, start_y) in [(0., 0.), (160., 120.)] {
+    for (start_x, start_y, active) in [(0., 0., false), (160., 120., false), (160., 120., true)] {
         for mode in [DiagonalDragBehavior::None, DiagonalDragBehavior::Free] {
+            let taps = Rc::new(std::cell::Cell::new(0));
             let x = ScrollController::new();
             let y = ScrollController::new();
             let build = |large| {
                 let (rows, columns) = if large { (6, 7) } else { (3, 4) };
+                let taps = taps.clone();
                 let mut view = TwoDimensionalScrollView::with_controllers(
-                    TwoDimensionalChildDelegate::new(rows, columns, |vicinity| {
-                        let cell = Widget::from(SizedBox::square(CELL));
+                    TwoDimensionalChildDelegate::new(rows, columns, move |vicinity| {
+                        let taps = taps.clone();
+                        let body = SizedBox::square(CELL);
+                        let cell = if active {
+                            Widget::from(
+                                GestureDetector::new(body)
+                                    .behavior(incular_widgets::HitTestBehavior::Opaque)
+                                    .on_tap(move || taps.set(taps.get() + 1)),
+                            )
+                        } else {
+                            Widget::from(body)
+                        };
                         Some(if vicinity == ChildVicinity::new(1, 1) {
                             cell.with_key("grid-cell-survives-two-axis-resize")
                         } else {
@@ -710,6 +722,20 @@ fn a_contact_cannot_restart_after_both_grid_ranges_disappear() {
                 Offset::new(200. - start_x, 200. - start_y),
             );
             contact.touch(PointerPhase::Down, point, 1);
+            let mut current = point;
+            if active {
+                current = current - Offset::new(40., 10.);
+                contact.touch(PointerPhase::Move, current, 15);
+                contact.frame(0);
+                assert_eq!(
+                    offsets(),
+                    if mode == DiagonalDragBehavior::None {
+                        (200., 120.)
+                    } else {
+                        (200., 130.)
+                    }
+                );
+            }
             for (large, expected) in [(false, 0.), (true, 600.)] {
                 contact.runtime.schedule_update(root, build(large)).unwrap();
                 contact.frame(16);
@@ -725,14 +751,25 @@ fn a_contact_cannot_restart_after_both_grid_ranges_disappear() {
                     Offset::new(200., 200.),
                 );
             }
-            contact.touch(PointerPhase::Move, end, 20);
+            current = current - Offset::new(32., 8.);
+            contact.touch(PointerPhase::Move, current, 20);
             contact.frame(1);
             assert_eq!(
                 offsets(),
                 (0., 0.),
                 "{mode:?}: the old contact must not restart"
             );
-            contact.touch(PointerPhase::Up, end, 200);
+            current = current - Offset::new(38., 12.);
+            contact.touch(PointerPhase::Move, current, 10);
+            contact.frame(0);
+            assert_eq!(offsets(), (0., 0.), "{mode:?}: more stale movement");
+            contact.touch(PointerPhase::Up, current, 4);
+            for _ in 0..15 {
+                contact.frame(16);
+                assert_eq!(offsets(), (0., 0.), "{mode:?}: stale fling on release");
+                assert_eq!((x.activity_velocity(), y.activity_velocity()), (0., 0.));
+            }
+            assert_eq!(taps.get(), 0, "{mode:?}: a retired drag must not tap");
             contact.pointer += 1;
             contact.touch(PointerPhase::Down, point, 1);
             contact.touch(PointerPhase::Move, end, 20);
@@ -748,6 +785,12 @@ fn a_contact_cannot_restart_after_both_grid_ranges_disappear() {
                 "{mode:?}: a fresh contact still scrolls"
             );
             contact.touch(PointerPhase::Up, end, 200);
+            contact.frame(16);
+            assert_eq!(taps.get(), 0);
+            if active {
+                contact.tap(Offset::new(240., 220.));
+                assert_eq!(taps.get(), 1, "{mode:?}: subsequent taps still work");
+            }
         }
     }
 }

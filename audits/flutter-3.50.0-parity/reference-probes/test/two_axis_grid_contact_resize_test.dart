@@ -6,7 +6,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  for (final mode in [DiagonalDragBehavior.none, DiagonalDragBehavior.free]) {
+  const modes = [DiagonalDragBehavior.none, DiagonalDragBehavior.free];
+  for (final mode in modes) {
     testWidgets(
       'A held ${mode.name} grid contact after shrinking and regrowing one axis',
       (tester) async {
@@ -94,9 +95,15 @@ void main() {
         await tester.pumpAndSettle();
       },
     );
+  }
+  for (final (mode, active) in [
+    for (final mode in modes)
+      for (final active in [false, true]) (mode, active),
+  ]) {
     testWidgets(
-      'A held ${mode.name} grid contact loses both extents from nonzero offsets',
+      'A ${active ? 'dragging' : 'pending'} ${mode.name} grid contact loses both extents from nonzero offsets',
       (tester) async {
+        var taps = 0;
         final horizontal = ScrollController();
         final vertical = ScrollController();
         addTearDown(horizontal.dispose);
@@ -121,10 +128,17 @@ void main() {
                 delegate: TwoDimensionalChildBuilderDelegate(
                   maxXIndex: (large ? 7 : 4) - 1,
                   maxYIndex: (large ? 6 : 3) - 1,
-                  builder: (_, cell) => ColoredBox(
-                    key: ValueKey(cell),
-                    color: const Color(0xff91bfff),
-                  ),
+                  builder: (_, cell) {
+                    const body = ColoredBox(color: Color(0xff91bfff));
+                    return active
+                        ? GestureDetector(
+                            key: ValueKey(cell),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => taps++,
+                            child: body,
+                          )
+                        : ColoredBox(key: ValueKey(cell), color: body.color);
+                  },
                 ),
               ),
             ),
@@ -144,6 +158,17 @@ void main() {
         expect(tester.getTopLeft(cell), const Offset(40, 80));
         final hold = await tester.startGesture(const Offset(240, 200));
         expect(offsets(), (160.0, 120.0));
+        if (active) {
+          await hold.moveBy(
+            const Offset(-40, -10),
+            timeStamp: const Duration(milliseconds: 15),
+          );
+          await tester.pump();
+          expect(
+            offsets(),
+            mode == DiagonalDragBehavior.none ? (200.0, 120.0) : (200.0, 130.0),
+          );
+        }
         for (final large in [false, true]) {
           await build(large);
           expect(offsets(), (0.0, 0.0));
@@ -160,8 +185,16 @@ void main() {
         );
         await tester.pump();
         expect(offsets(), (0.0, 0.0));
-        await hold.up(timeStamp: const Duration(milliseconds: 200));
+        await hold.moveBy(
+          const Offset(-38, -12),
+          timeStamp: const Duration(milliseconds: 80),
+        );
+        await tester.pump();
+        expect(offsets(), (0.0, 0.0));
+        await hold.up(timeStamp: const Duration(milliseconds: 84));
         await tester.pumpAndSettle();
+        expect(offsets(), (0.0, 0.0));
+        expect(taps, 0);
         final fresh = await tester.startGesture(const Offset(240, 200));
         await fresh.moveBy(
           const Offset(-32, -8),
@@ -174,6 +207,11 @@ void main() {
         );
         await fresh.up(timeStamp: const Duration(milliseconds: 200));
         await tester.pumpAndSettle();
+        expect(taps, 0);
+        if (active) {
+          await tester.tapAt(const Offset(240, 220));
+          expect(taps, 1);
+        }
       },
     );
   }
