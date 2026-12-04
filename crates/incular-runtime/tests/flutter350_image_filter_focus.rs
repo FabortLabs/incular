@@ -152,3 +152,106 @@ fn check_stages(commands: &[PaintCommand], matrix: Option<Transform>, color: boo
         usize::from(color)
     );
 }
+
+#[test]
+fn a_matrix_filter_moves_only_paint_not_the_hit_and_semantics_geometry() {
+    use incular_core::Rect;
+    use incular_widgets::{GestureDetector, HitTestBehavior, Semantics};
+    use std::{cell::Cell, rc::Rc};
+
+    let taps = Rc::new(Cell::new(0));
+    let shift = Transform::translation(Offset::new(24., 0.));
+    let size = Size::new(20., 15.);
+    let scene = |enabled| {
+        let taps = taps.clone();
+        let target = GestureDetector::new(incular_widgets::Widget::box_(
+            size,
+            Color::rgba(255, 0, 0, 255),
+        ))
+        .behavior(HitTestBehavior::Opaque)
+        .on_tap(move || taps.set(taps.get() + 1));
+        let target = Semantics::new(target)
+            .container(true)
+            .label("filter contact");
+        Align::new(
+            Alignment::TOP_LEFT,
+            ImageFiltered::new(ImageFilter::matrix(shift), target)
+                .unwrap()
+                .enabled(enabled),
+        )
+        .into()
+    };
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    runtime.set_platform_semantics_enabled(true);
+    let bounds = Constraints::tight(Size::new(60., 40.));
+    runtime.run_frame(bounds).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let mut original = None;
+    for enabled in [true, false, true] {
+        runtime.schedule_update(root, scene(enabled)).unwrap();
+        let (display, _) = runtime.run_frame(bounds).unwrap();
+        check_stages(display.commands(), enabled.then_some(shift), false);
+        let (_, semantic) = runtime
+            .tree()
+            .semantics()
+            .iter()
+            .find(|(_, semantic)| semantic.label.as_deref() == Some("filter contact"))
+            .expect("the logical target is published");
+        assert_eq!(semantic.bounds, Rect::from_origin_size(Offset::ZERO, size));
+        let id = semantic.id;
+        if let Some(expected) = original {
+            assert_eq!(
+                id, expected,
+                "toggling the effect does not replace the semantic ID"
+            );
+        } else {
+            original = Some(id);
+        }
+        let before = taps.get();
+        for point in [Offset::new(5., 5.), Offset::new(29., 5.)] {
+            for phase in [PointerPhase::Down, PointerPhase::Up] {
+                let _ = runtime.handle_input(InputEvent::Pointer {
+                    phase,
+                    position: point,
+                });
+            }
+            runtime.run_frame(bounds).unwrap();
+            assert_eq!(taps.get(), before + 1, "enabled={enabled}, point={point:?}");
+        }
+    }
+}
+
+#[test]
+fn a_general_blur_keeps_its_layer_on_parameter_updates_but_not_when_disabled() {
+    use incular_widgets::{Widget, internal::WidgetTree};
+
+    let shape = |sigma, enabled| {
+        ImageFiltered::new(
+            ImageFilter::blur(sigma, sigma),
+            Widget::box_(Size::new(20., 15.), Color::WHITE),
+        )
+        .unwrap()
+        .enabled(enabled)
+        .into()
+    };
+    let constraints = Constraints::tight(Size::new(60., 40.));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(shape(5., true)).unwrap();
+    tree.layout(constraints).unwrap();
+    let _ = tree.paint();
+    let layer = tree.render_compositing_layer(root).unwrap();
+    let render = tree.render_id(root).unwrap();
+
+    tree.update(root, shape(10., true)).unwrap();
+    tree.layout(constraints).unwrap();
+    let _ = tree.paint();
+    assert_eq!(tree.render_id(root), Some(render));
+    assert_eq!(tree.render_compositing_layer(root), Some(layer));
+
+    tree.update(root, shape(10., false)).unwrap();
+    tree.layout(constraints).unwrap();
+    let _ = tree.paint();
+    assert_eq!(tree.render_id(root), Some(render));
+    assert_eq!(tree.render_compositing_layer(root), None);
+    assert!(!tree.compositor_layers().contains(layer));
+}

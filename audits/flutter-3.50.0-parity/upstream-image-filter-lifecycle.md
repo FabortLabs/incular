@@ -65,3 +65,14 @@ effect. This authored check does not add an upstream registration.
 Seven pinned cases, 34 focused native checks and eight required
 Vulkan wgpu checks passed. The wgpu checks include bounded and
 tiled blurs, clipped source sampling, and scaled and rotated morphology.
+
+### Painted movement does not move the tap target
+
+A 24 px filter translation moves the raster without moving the
+20 × 15 logical target. Across enabled, disabled and enabled frames,
+a tap at (5, 5) activates it and a tap at (29, 5) does not. Its
+published semantic ID and bounds stay unchanged. The [pinned probe](reference-probes/test/matrix_filter_semantic_geometry_test.dart)
+and native mounted test both observe actual tap callbacks. A native
+control for the general blur changes sigma from 5 to 10 on the same
+layer; disabling then removes the layer while retaining the render
+object. Nine focused native checks passed.
