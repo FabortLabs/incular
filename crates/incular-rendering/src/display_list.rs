@@ -954,6 +954,49 @@ impl Canvas {
             }
         }
     }
+    /// Draws a rounded rectangle using the paint's fill or stroke style.
+    pub fn draw_rrect(&mut self, rounded: RRect, paint: &Paint) {
+        if paint.style_value() == PaintStyle::Fill {
+            self.rrect(rounded, paint.brush_value().clone());
+        } else {
+            let mut path = Path::builder();
+            path.rounded_rect(rounded.rect, rounded.radii);
+            self.draw_path(Arc::new(path.build()), paint, FillRule::NonZero);
+        }
+    }
+
+    /// Draws the two rounded outlines with even-odd filling or with
+    /// both boundaries stroked. The inner bounds must fit in the outer
+    /// bounds; the rounded corners themselves are not a containment test.
+    pub fn draw_drrect(&mut self, outer: RRect, inner: RRect, paint: &Paint) {
+        let a = outer.rect;
+        let b = inner.rect;
+        if a.size.width <= 0. || a.size.height <= 0. {
+            return;
+        }
+        if b.size.width <= 0. || b.size.height <= 0. {
+            self.draw_rrect(outer, paint);
+            return;
+        }
+        if b.origin.x < a.origin.x
+            || b.origin.y < a.origin.y
+            || b.origin.x + b.size.width > a.origin.x + a.size.width
+            || b.origin.y + b.size.height > a.origin.y + a.size.height
+        {
+            return;
+        }
+        if outer == inner {
+            if paint.style_value() == PaintStyle::Stroke {
+                self.draw_rrect(outer, paint);
+            }
+            return;
+        }
+        let mut path = Path::builder();
+        path.rounded_rect(a, outer.radii);
+        path.rounded_rect(b, inner.radii);
+        self.draw_path(Arc::new(path.build()), paint, FillRule::EvenOdd);
+    }
+
     /// Draws an oval arc with radians measured clockwise from the right.
     /// With `use_center`, the arc includes both radii; otherwise only fill
     /// implicitly crosses the chord and stroke draws the curved edge alone.
