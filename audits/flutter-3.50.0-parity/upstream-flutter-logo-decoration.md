@@ -170,3 +170,45 @@ pinned frames beside its test project. The native
 when `INCULAR_LOGO_MATTE_OUTPUT_DIR` points to a writable folder.
 The test asserts the actual background and beam pixels; it does not
 accept a new tolerance for the entire frame.
+
+## Rotated overlap and general convex scanlines
+
+The isolated rotated square in
+`reference-probes/test/rotated_logo_overlap_coverage_test.dart` has identical
+alpha masks when the pinned Flutter Canvas draws it as a rectangle or as
+a straight polygon. At (385,345), Flutter covers 108/255 of the pixel,
+while the ordinary Incular affine rectangle covers 124/255. The logo now
+uses a cached polygon for this one overlap, without changing the general
+Canvas rectangle path.
+
+The wgpu opaque convex triangle/quad fast path now snaps the X crossings
+at the top and bottom of each horizontal strip, after intersecting the
+edges, rather than snapping each input vertex independently. Quarter-pixel
+Y phases remain in physical pixels. Full and empty pixels still use fast
+edge tests, and the earlier convexity, size, and overdraw guards are
+unchanged. The pinned reference's
+[edge setup](https://raw.githubusercontent.com/google/skia/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkAnalyticEdge.cpp)
+and
+[scanline setup](https://raw.githubusercontent.com/google/skia/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp)
+explain the separate phases; Incular applies this with its own wgpu
+coverage calculation.
+
+The isolated Rust test can compare the actual GPU mask against the
+exported pinned path mask with `INCULAR_ROTATED_OVERLAP_REFERENCE_RGBA`.
+Differing alpha pixels fell from 578 in the prior rectangle to 86; the
+maximum difference fell from 16 to 4. Three samples on the right edge
+match 143 exactly. The opposite edge at (385,345) is still 112 vs 108,
+not an exact match.
+
+The full transparent logo is now 3,854 differing pixels, down from 4,193.
+Transparent/nontransparent disagreements fell from 33 to 4; differences
+where both pixels are opaque fell from 1,882 to 1,800. On white there are
+3,581 differences (1,024 by more than one byte, maximum 12). On dark
+there are 3,594 differences (980 by more than one byte, maximum 15).
+That dark peak is worse than the previous 13 despite fewer differences
+overall, and is now near (418,312), not the isolated overlap sample.
+The original exact full-logo golden still fails.
+
+The continuous affine rectangle unit-area test also failed on the
+unchanged baseline and this revision at rotation (24,9), 87 vs ideal
+82. The overlap fix does not resolve that separate discrepancy.

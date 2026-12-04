@@ -28,54 +28,68 @@ fn cross2(a: vec2<f32>, b: vec2<f32>) -> f32 {
   return a.x * b.y - a.y * b.x;
 }
 
-fn convex_pixel_coverage(center: vec2<f32>, corners: array<vec2<f32>, 4>, count: u32) -> f32 {
-  // Work relative to the pixel center to avoid subtracting large absolute
-  // products. A square clipped by four half-planes has at most eight vertices.
-  var polygon: array<vec2<f32>, 8>;
-  polygon[0] = vec2(-0.5, -0.5);
-  polygon[1] = vec2(0.5, -0.5);
-  polygon[2] = vec2(0.5, 0.5);
-  polygon[3] = vec2(-0.5, 0.5);
-  var len = 4u;
-  var boundary = false;
-  for (var edge = 0u; edge < count; edge += 1u) {
-    let anchor = corners[edge] - center;
-    let delta = corners[(edge + 1u) % count] - corners[edge];
-    let distance = cross2(delta, -anchor);
-    let reach = (abs(delta.x) + abs(delta.y)) * 0.5;
-    if (distance <= -reach) { return 0.; }
-    if (distance >= reach) { continue; }
-    boundary = true;
+// Integral of clamp(x, 0, 1). The linear tail avoids loss of
+// precision from subtracting two large squared distances.
+fn integrated_unit_clamp(x: f32) -> f32 {
+  if (x <= 0.) { return 0.; }
+  if (x >= 1.) { return x - 0.5; }
+  return 0.5 * x * x;
+}
 
-    var next: array<vec2<f32>, 8>;
-    var next_len = 0u;
-    var previous = polygon[len - 1u];
-    var previous_distance = cross2(delta, previous - anchor);
-    for (var vertex = 0u; vertex < len; vertex += 1u) {
-      let point = polygon[vertex];
-      let current_distance = cross2(delta, point - anchor);
-      if ((previous_distance < 0. && current_distance > 0.) ||
-          (previous_distance > 0. && current_distance < 0.)) {
-        next[next_len] = mix(previous, point, previous_distance / (previous_distance - current_distance));
-        next_len += 1u;
-      }
-      if (current_distance >= 0.) {
-        next[next_len] = point;
-        next_len += 1u;
-      }
-      previous = point;
-      previous_distance = current_distance;
-    }
-    if (next_len < 3u) { return 0.; }
-    polygon = next;
-    len = next_len;
+fn average_unit_clamp(ends: vec2<f32>) -> f32 {
+  if (max(ends.x, ends.y) <= 0.) { return 0.; }
+  if (min(ends.x, ends.y) >= 1.) { return 1.; }
+  let delta = ends.y - ends.x;
+  if (abs(delta) < 1e-6) { return clamp(ends.x, 0., 1.); }
+  return (integrated_unit_clamp(ends.y) - integrated_unit_clamp(ends.x)) / delta;
+}
+
+fn convex_pixel_coverage(center: vec2<f32>, corners: array<vec2<f32>, 4>, count: u32) -> f32 {
+  // Fast accept/reject against the original edges, allowing for the
+  // largest horizontal displacement when a scanline rounds to 1/16 px.
+  var inside = true;
+  for (var i = 0u; i < count; i += 1u) {
+    let edge = corners[(i + 1u) % count] - corners[i];
+    let distance = cross2(edge, center - corners[i]);
+    let reach = 0.5 * (abs(edge.x) + abs(edge.y)) + abs(edge.y) / 32.;
+    if (distance <= -reach) { return 0.; }
+    inside = inside && distance >= reach;
   }
-  if (!boundary) { return 1.; }
+  if (inside) { return 1.; }
+
+  // Each row is split at a vertex Y so its two edges remain linear
+  // throughout the strip. Snap their horizontal intersections at both
+  // strip bounds, not the polygon vertices: a sloped scanline may use
+  // a different subpixel phase from the edge's original endpoint.
+  let origin = center - vec2(0.5);
   var area = 0.;
-  for (var vertex = 0u; vertex < len; vertex += 1u) {
-    area += cross2(polygon[vertex], polygon[(vertex + 1u) % len]);
+  var top = 0.;
+  for (var slice = 0u; slice <= count && top < 1.; slice += 1u) {
+    var bottom = 1.;
+    for (var i = 0u; i < count; i += 1u) {
+      let y = corners[i].y - origin.y;
+      if (y > top && y < bottom) { bottom = y; }
+    }
+    let middle = (top + bottom) * 0.5;
+    var left = vec2(1e10);
+    var right = vec2(-1e10);
+    for (var i = 0u; i < count; i += 1u) {
+      let start = corners[i] - origin;
+      let end = corners[(i + 1u) % count] - origin;
+      if (middle > min(start.y, end.y) && middle < max(start.y, end.y)) {
+        let factor = (vec2(top, bottom) - start.y) / (end.y - start.y);
+        let x = start.x + factor * (end.x - start.x);
+        let snapped = floor(x * 16. + 0.5) / 16.;
+        if (snapped.x + snapped.y < left.x + left.y) { left = snapped; }
+        if (snapped.x + snapped.y > right.x + right.y) { right = snapped; }
+      }
+    }
+    if (left.x + left.y < right.x + right.y) {
+      area += (bottom - top) * (average_unit_clamp(right) - average_unit_clamp(left));
+    }
+    top = bottom;
   }
-  return clamp(area * 0.5, 0., 1.);
+  return clamp(area, 0., 1.);
 }
 
 fn draw_color(i: Out) -> vec4<f32> {

@@ -968,18 +968,9 @@ pub(crate) fn convex_path_instance(
     }
 
     let vertices = &mut polygon[..count];
-    // A translated device-lattice outline has one shared subpixel phase.
-    // Quantize its scanline X phase without changing the slopes of general
-    // affine polygons, which still use their original X endpoints.
-    let anchor = vertices[0];
-    let same_phase = |distance: f64| (distance - distance.round()).abs() <= 1e-4;
-    let translated_lattice = vertices.iter().all(|point| {
-        same_phase(point.x - anchor.x) && same_phase(point.y - anchor.y)
-    });
+    // The horizontal phase belongs to a scanline crossing, not a
+    // vertex. The fragment stage applies it after intersecting the edges.
     for point in &mut *vertices {
-        if translated_lattice {
-            point.x = (point.x * 16. + 0.5).floor() / 16.;
-        }
         point.y = (point.y * 4. + 0.5).floor() * 0.25;
     }
     let mut winding: f64 = 0.;
