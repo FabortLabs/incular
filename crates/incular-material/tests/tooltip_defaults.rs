@@ -30,6 +30,7 @@ fn desktop_tooltip_box() {
         .expect("layout");
     let rrects: Vec<_> = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

@@ -17,7 +17,7 @@ fn chip_shape_and_label_inset() {
     let mut stack = vec![Offset::ZERO];
     let mut surface = None;
     let mut text = None;
-    for command in tree.paint().commands() {
+    for command in tree.paint().expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let top = *stack.last().unwrap();

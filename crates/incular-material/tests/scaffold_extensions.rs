@@ -178,7 +178,7 @@ fn drawers_bottom_app_bar_and_background_execute() {
     // The background color reaches the body paint.
     let painted = runtime.tree_mut().paint();
     assert!(
-        painted.commands().iter().any(|command| {
+        painted.expanded().commands().iter().any(|command| {
             matches!(command,
                 PaintCommand::Rect { color, .. }
                 | PaintCommand::RRect { brush: Brush::Solid(color), .. } if *color == background)

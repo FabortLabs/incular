@@ -25,6 +25,7 @@ fn open_drawer_panel_geometry() {
         .expect("layout");
     let panel = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {

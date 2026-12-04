@@ -272,6 +272,7 @@ fn snap_natural_floating_header_keeps_bottom_paint_and_semantics() {
     // keeps its measured bounds after the animation.
     assert!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command,
@@ -460,6 +461,7 @@ fn snap_resolves_immediately_through_material_path_under_reduced_motion() {
     );
     assert!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command,

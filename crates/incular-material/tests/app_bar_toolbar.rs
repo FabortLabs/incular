@@ -321,7 +321,7 @@ fn flexible_space_paints_behind_toolbar_row() {
     runtime
         .run_frame(Constraints::tight(Size::new(200., 40.)))
         .expect("frame");
-    let commands = runtime.tree_mut().paint();
+    let commands = runtime.tree_mut().paint().expanded();
     let commands = commands.commands();
     let flex_at = commands.iter().position(|command| {
         matches!(command, PaintCommand::Rect { rect, color }
@@ -364,7 +364,7 @@ fn elevation_paints_shadow_only_when_positive() {
             .run_frame(Constraints::tight(Size::new(200., 40.)))
             .expect("frame");
         let paint = runtime.tree_mut().paint();
-        let has_shadow = paint.commands().iter().any(|command| {
+        let has_shadow = paint.expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::PushDropShadow { .. })
                 || format!("{command:?}").contains("DropShadow")
         });

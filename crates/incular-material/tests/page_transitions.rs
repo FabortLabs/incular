@@ -28,7 +28,8 @@ fn paint(widget: Widget) -> DisplayList {
 
 /// The x scale of every transform pushed in the frame.
 fn scales(list: &DisplayList) -> Vec<f32> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::PushTransform { transform } => Some(
@@ -90,7 +91,7 @@ fn the_zoom_transition_scales_in_over_a_surface_scrim() {
     );
     // The scrim reaches 60% of the surface by a third of the way through.
     let scrim = (f32::from(surface.alpha) * 0.6).round() as u8;
-    assert!(list.commands().iter().any(|command| matches!(
+    assert!(list.expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::RRect { brush: incular_rendering::Brush::Solid(color), .. }
             if *color == Color::rgba(surface.red, surface.green, surface.blue, scrim)

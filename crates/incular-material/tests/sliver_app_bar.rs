@@ -47,7 +47,7 @@ fn replacing_title_preserves_configured_app_bar_slots_and_background() {
         .expect("layout");
     let commands = tree.paint();
     let painted = |expected| {
-        commands.commands().iter().any(|command| {
+        commands.expanded().commands().iter().any(|command| {
             matches!(command,
                 PaintCommand::Rect { color, .. }
                 | PaintCommand::RRect { brush: Brush::Solid(color), .. } if *color == expected
@@ -188,9 +188,15 @@ fn header_measures_bottom_content_and_resolves_the_mounted_theme() {
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .expect("layout");
     let commands = tree.paint();
-    assert!(commands.commands().iter().any(|command| matches!(command,
-        PaintCommand::RRect { brush: Brush::Solid(color), .. } if *color == surface
-    )));
+    assert!(
+        commands
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::RRect { brush: Brush::Solid(color), .. } if *color == surface
+            ))
+    );
     // Inspect the sliver protocol's measured extent independently of text size.
     let header = SliverAppBar::from_app_bar(
         AppBar::new(Text::new("Header").text_direction(incular_widgets::TextDirection::Ltr))
@@ -296,10 +302,14 @@ fn natural_stretch_expands_toolbar_and_tracks_later_content_changes() {
             assert_eq!(controller.content_extent(), 855.);
             let display = tree.paint();
             assert!(
-                display.commands().iter().any(|command| matches!(command,
-                    PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-                    if *color == background && rrect.rect.size.height == height - 15.
-                )),
+                display
+                    .expanded()
+                    .commands()
+                    .iter()
+                    .any(|command| matches!(command,
+                        PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                        if *color == background && rrect.rect.size.height == height - 15.
+                    )),
                 "toolbar must fill remaining height at {pinned}/{floating}"
             );
             assert!(
@@ -476,6 +486,7 @@ fn natural_stretch_honors_disabled_clamping_and_theme() {
     assert!(
         themed
             .paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command,
@@ -624,10 +635,14 @@ fn natural_stretch_measures_hintless_layout_builder_bottom() {
             assert_eq!(controller.content_extent(), 860.);
             let display = tree.paint();
             assert!(
-                display.commands().iter().any(|command| matches!(command,
-                    PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-                    if *color == background && rrect.rect.size.height == height - 20.
-                )),
+                display
+                    .expanded()
+                    .commands()
+                    .iter()
+                    .any(|command| matches!(command,
+                        PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                        if *color == background && rrect.rect.size.height == height - 20.
+                    )),
                 "toolbar must fill remaining height at {pinned}/{floating}"
             );
             assert!(
@@ -725,10 +740,14 @@ fn natural_stretch_uses_wrapped_text_height_and_tracks_cross_resize() {
     assert_eq!(tree.render_size(header), Some(Size::new(200., height)));
     let display = tree.paint();
     assert!(
-        display.commands().iter().any(|command| matches!(command,
-            PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-            if *color == background && rrect.rect.size.height == height - bottom_height
-        )),
+        display
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                if *color == background && rrect.rect.size.height == height - bottom_height
+            )),
         "toolbar must fill remaining height above wrapped bottom"
     );
     tree.update_semantics();
@@ -961,10 +980,14 @@ fn taller_replacement_bottom_during_overscroll_revalidates() {
     assert_eq!(tree.render_origin(header), Offset::ZERO);
     let display = tree.paint();
     assert!(
-        display.commands().iter().any(|command| matches!(command,
-            PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-            if *color == background && rrect.rect.size.height == height - 25.
-        )),
+        display
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                if *color == background && rrect.rect.size.height == height - 25.
+            )),
         "toolbar must fill remaining height above taller bottom"
     );
     assert!(
@@ -1092,10 +1115,14 @@ fn stateful_bottom_change_during_overscroll_revalidates() {
     assert_eq!(tree.render_size(header), Some(Size::new(200., height)));
     let display = tree.paint();
     assert!(
-        display.commands().iter().any(|command| matches!(command,
-            PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-            if *color == background && rrect.rect.size.height == height - 40.
-        )),
+        display
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                if *color == background && rrect.rect.size.height == height - 40.
+            )),
         "toolbar must fill remaining height above grown bottom"
     );
     assert!(
@@ -1344,10 +1371,14 @@ fn inherited_theme_change_during_overscroll_revalidates() {
     assert_eq!(tree.render_size(header), Some(Size::new(200., height)));
     let display = tree.paint();
     assert!(
-        display.commands().iter().any(|command| matches!(command,
-            PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-            if *color == background && rrect.rect.size.height == height - 45.
-        )),
+        display
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                if *color == background && rrect.rect.size.height == height - 45.
+            )),
         "toolbar must fill remaining height above theme-grown bottom"
     );
     assert!(
@@ -1525,7 +1556,7 @@ fn text_style_change_reflows_bottom_through_render_updates() {
     assert_eq!(tree.render_size(header), Some(Size::new(200., height)));
     let display = tree.paint();
     assert!(
-        display.commands().iter().any(|command| matches!(command,
+        display.expanded().commands().iter().any(|command| matches!(command,
             PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
             if *color == background && rrect.rect.size.height == height - grown_bottom.size.height
         )),
@@ -1744,10 +1775,14 @@ fn controller_driven_text_growth_uses_supported_behavior() {
     // Growth never consumes the configured toolbar height.
     let display = tree.paint();
     assert!(
-        display.commands().iter().any(|command| matches!(command,
-            PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-            if *color == background && rrect.rect.size.height == 40.
-        )),
+        display
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                if *color == background && rrect.rect.size.height == 40.
+            )),
         "toolbar must keep its configured height while the bottom grows"
     );
     // Hit tests identify the intended descendants, not merely something. The

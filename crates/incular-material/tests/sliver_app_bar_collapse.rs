@@ -132,10 +132,14 @@ fn collapsing_composition_preserves_slots_and_measures_bottom_before_toolbar() {
         assert_eq!(bottom.size.height, 15.);
         let display = tree.paint();
         assert!(
-            display.commands().iter().any(|command| matches!(command,
-                PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-                if *color == background && rrect.rect.size.height == height - 15.
-            )),
+            display
+                .expanded()
+                .commands()
+                .iter()
+                .any(|command| matches!(command,
+                    PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                    if *color == background && rrect.rect.size.height == height - 15.
+                )),
             "toolbar background must fill remaining height at {offset}"
         );
     }
@@ -298,10 +302,14 @@ fn explicit_stretch_expands_toolbar_and_recovers_without_range_drift() {
             // Bottom keeps its measured height; the toolbar fills the rest.
             let display = tree.paint();
             assert!(
-                display.commands().iter().any(|command| matches!(command,
-                    PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-                    if *color == background && rrect.rect.size.height == height - 15.
-                )),
+                display
+                    .expanded()
+                    .commands()
+                    .iter()
+                    .any(|command| matches!(command,
+                        PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                        if *color == background && rrect.rect.size.height == height - 15.
+                    )),
                 "toolbar must fill remaining height at {pinned}/{floating}"
             );
             // The stretched header stays hit-testable; paint agreement above

@@ -14,6 +14,7 @@ fn surfaces(widget: Widget) -> Vec<RRect> {
     tree.layout(Constraints::loose(Size::new(400., 400.)))
         .expect("layout");
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

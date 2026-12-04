@@ -23,6 +23,7 @@ fn card_surface_geometry() {
     let mut origin = Offset::ZERO;
     let surface = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {
