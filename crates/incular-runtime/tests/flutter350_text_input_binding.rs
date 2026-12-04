@@ -765,3 +765,132 @@ fn scribble_placeholders_reflow_live_text_without_editing_it() {
         baseline();
     }
 }
+
+#[test]
+fn rtl_handwriting_preserves_the_caret_and_hangs_space_on_the_placeholder_line() {
+    use incular_config::{Alignment, TargetPlatform};
+    use incular_text::{
+        TextAffinity, TextRange, TextSelection, TextStyle, register_application_font_as,
+    };
+    use incular_widgets::Align;
+
+    const FONT: &str = "FlutterTest RTL Scribble";
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
+        return;
+    };
+    register_application_font_as(FONT, std::fs::read(font).unwrap());
+    const TEXT: &str = "אבגדה ואבגדה";
+    let at = TEXT.find(' ').unwrap();
+    let suffix_end = at + 1 + 'ו'.len_utf8();
+    for lines in [1, 2] {
+        let controller = TextEditingController::with_text(TEXT);
+        controller.set_selection(TextSelection::collapsed(at));
+        let original = controller.value();
+        let field = EditableText::new(controller.clone())
+            .autofocus(true)
+            .style(TextStyle::new().font_family(FONT).font_size(14.))
+            .text_direction(TextDirection::Rtl)
+            .max_lines(Some(lines));
+        let mut instance = Runtime::new(Align::new(Alignment::TOP_LEFT, field).into()).unwrap();
+        instance.set_text_target_platform(TargetPlatform::Ios);
+        instance.set_debug_deterministic_cursor(true);
+        let runtime = Rc::new(RefCell::new(instance));
+        let host = Host::new();
+        let _binding = FlutterTextInputBinding::install(&host.inbound, &runtime);
+        let frame = || {
+            runtime
+                .borrow_mut()
+                .run_frame(Constraints::tight(Size::new(800., 600.)))
+                .unwrap()
+        };
+        frame();
+        let focus = runtime.borrow().focused_element().unwrap();
+        let client = runtime
+            .borrow()
+            .flutter_text_input_configuration()
+            .unwrap()
+            .0;
+        let snapshot = || {
+            let runtime = runtime.borrow();
+            let tree = runtime.tree();
+            assert_eq!(runtime.focused_element(), Some(focus));
+            assert_eq!(
+                runtime.flutter_text_input_configuration().unwrap().0,
+                client
+            );
+            assert_eq!(controller.value(), original);
+            (
+                tree.editable_local_caret_rect(focus, at, TextAffinity::Downstream)
+                    .unwrap(),
+                tree.editable_composing_rect(focus, TextRange::new(at, at + 1))
+                    .unwrap(),
+                tree.editable_composing_rect(focus, TextRange::new(at + 1, suffix_end))
+                    .unwrap(),
+                tree.editable_handwriting_placeholder_boxes(focus)
+                    .unwrap()
+                    .to_vec(),
+            )
+        };
+        let before = snapshot();
+        assert!(before.3.is_empty());
+        let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+        assert_eq!(before.0, rect(727., -1., 2., 16.));
+        assert_eq!(before.1, rect(713., 0., 14., 14.));
+        assert_eq!(before.2, rect(699., 0., 14., 14.));
+        let reply = host
+            .send(
+                "TextInputClient.insertTextPlaceholder",
+                json!([client.get(), 0, 0]),
+            )
+            .unwrap();
+        assert_eq!(
+            JsonMethodCodec::decode_envelope(&reply).unwrap(),
+            Value::Null
+        );
+        frame();
+        let during = snapshot();
+        if lines == 1 {
+            assert_eq!(during.0, before.0, "the caret stays before the 100px box");
+            assert_eq!(
+                during.1,
+                Rect::from_origin_size(before.1.origin - Offset::new(100., 0.), before.1.size)
+            );
+            assert_eq!(
+                during.2,
+                Rect::from_origin_size(before.2.origin - Offset::new(100., 0.), before.2.size)
+            );
+            assert_eq!(
+                during
+                    .3
+                    .iter()
+                    .map(|slot| slot.rect.size)
+                    .collect::<Vec<_>>(),
+                [Size::new(100., 0.)]
+            );
+        } else {
+            assert_eq!(during.0, rect(797., 13., 2., 16.));
+            assert_eq!(during.1, rect(-14., 14., 14., 14.));
+            assert_eq!(during.2, rect(783., 28., 14., 14.));
+            assert_eq!(
+                during
+                    .3
+                    .iter()
+                    .map(|slot| slot.rect.size)
+                    .collect::<Vec<_>>(),
+                [Size::ZERO, Size::new(800., 0.)]
+            );
+        }
+        let reply = host
+            .send(
+                "TextInputClient.removeTextPlaceholder",
+                json!([client.get()]),
+            )
+            .unwrap();
+        assert_eq!(
+            JsonMethodCodec::decode_envelope(&reply).unwrap(),
+            Value::Null
+        );
+        frame();
+        assert_eq!(snapshot(), before);
+    }
+}

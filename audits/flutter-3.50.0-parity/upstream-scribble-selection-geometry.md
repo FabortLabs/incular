@@ -139,3 +139,27 @@ fling; the old motion does not overwrite its jump or its bounds.
 All 21 focused native cases passed. This comparison does not add an upstream registration or establish
 parity for the edge bounce, carried momentum, physical Scribble input,
 single-line editors, or other platforms.
+
+## Right-to-left handwriting placeholders
+
+The [pinned right-to-left probe](reference-probes/test/editor_scribble_rtl_placeholder_test.dart)
+inserts and removes placeholders inside a Hebrew run in single-line and
+multiline editors. In the single-line case the suffix moves left 100 px,
+while the caret retains its prior position. The native baseline moved
+the caret left by 100 px too, to the far edge of the reserved box.
+
+With multiple lines, Flutter puts the 14 px space at (-14, 14), the
+caret at (797, 13), and the first suffix glyph at (783, 28). The native
+baseline left the space on the suffix line and put the caret at x=0.
+Incular now moves the space to the placeholder line and anchors the
+caret on the box's logical leading edge. Those three multiline
+rectangles match exactly. Single-line suffix rectangles also match;
+the native caret starts and stays 2 px farther right, a separate
+difference in how the editor treats its cursor width in RTL text.
+
+Both pinned variants and 45 focused native cases passed. The native
+comparison runs through the installed handwriting method channel and
+keeps the same editor, client, text, and selection during the change.
+It uses the existing pinned bidi font fixture to match glyph advances.
+No physical UIKit/Apple Pencil behavior or new original registration is
+claimed.

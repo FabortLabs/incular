@@ -5937,8 +5937,18 @@ pub(super) fn text_field_caret_geometry(
             .filter(|slot| slot.index == byte)
             .max_by_key(|slot| slot.id)
     {
+        // A placeholder's logical leading edge is its visual right in
+        // an RTL run. Look at the adjacent text on this line before
+        // falling back to the paragraph's base direction for an isolated box.
+        let rtl = whole.lines.get(slot.line)
+            .and_then(|line| {
+                line.clusters.iter().find(|cluster| cluster.range().end == byte)
+                    .or_else(|| line.clusters.iter().find(|cluster| cluster.range().start == byte))
+            })
+            .map_or(field.text_direction == TextDirection::Rtl, |cluster| cluster.rtl);
+        let edge = slot.rect.origin.x + if rtl { slot.rect.size.width } else { 0. };
         (
-            slot.rect.origin.x,
+            edge,
             slot.line as f32 * layout.metrics().line_height,
             layout.metrics().line_height,
         )

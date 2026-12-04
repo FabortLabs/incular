@@ -269,10 +269,7 @@ impl TextLayout {
         options: TextLayoutOptions,
     ) {
         use crate::TextAlign;
-        use incular_config::TextDirection;
-        if options.text_direction == Some(TextDirection::Rtl) {
-            return;
-        }
+        let base_rtl = options.text_direction == Some(incular_config::TextDirection::Rtl);
         let space_end = at
             + text[at..]
                 .chars()
@@ -301,28 +298,44 @@ impl TextLayout {
         if !space_line.clusters.is_empty() || following.start != at || following.end <= space_end {
             return;
         }
-        let mut leading = following.clusters.iter().take_while(|cluster| {
-            !cluster.rtl && cluster.start as usize >= at && cluster.end as usize <= space_end
-        });
-        let Some(first) = leading.next() else {
+        let is_space = |byte: u32| (byte as usize) < space_end;
+        // Parley exposes clusters in visual order. A logically leading
+        // RTL space is at the other end of that sequence.
+        let mut spaces = following.clusters.iter().filter(|cluster| is_space(cluster.start));
+        let Some(first) = spaces.next() else {
             return;
         };
-        let last = leading.last().unwrap_or(first);
-        if last.end as usize != space_end {
+        let rtl = first.rtl;
+        let (mut left, mut right, mut end) = (first.left, first.right, first.end as usize);
+        for cluster in spaces {
+            if cluster.rtl != rtl || cluster.end as usize > space_end {
+                return;
+            }
+            left = left.min(cluster.left);
+            right = right.max(cluster.right);
+            end = end.max(cluster.end as usize);
+        }
+        let width = (right - left).max(0.);
+        if end != space_end || width <= 0. {
             return;
         }
-        let width = (last.right - first.left).max(0.);
-        if width <= 0. {
-            return;
-        }
-        let shift_into_blank_line = slot.rect.origin.x + slot.rect.size.width - first.left;
+        // Stay at the logical trailing edge of the isolated box. Flutter
+        // keeps an oversized RTL box inside the paragraph's leading
+        // edge rather than letting the reserved caret margin shift it.
+        let slot_left = slot.rect.origin.x.max(0.);
+        let shift_into_blank_line = if rtl {
+            slot_left - right
+        } else {
+            slot_left + slot.rect.size.width - left
+        };
         let alignment_shift = match options.align {
             TextAlign::Center => width * 0.5,
-            TextAlign::Right | TextAlign::End => width,
+            TextAlign::Right => width,
+            TextAlign::Start | TextAlign::Justify if base_rtl => width,
+            TextAlign::End if !base_rtl => width,
             _ => 0.,
         };
-        let shift_following = alignment_shift - width;
-        let is_space = |byte: u32| (byte as usize) < space_end;
+        let shift_following = alignment_shift - if rtl { 0. } else { width };
         let mut space_clusters = Vec::new();
         following.clusters = following
             .clusters
@@ -380,6 +393,13 @@ impl TextLayout {
         let following = &mut after[0];
         space_line.caret_end = space_end;
         space_line.end = space_end;
+        space_line.offset = if rtl { slot_left - width } else { slot_left };
+        if slot_left != slot.rect.origin.x {
+            let slots = Arc::make_mut(&mut self.placeholders);
+            if let Some(placed) = slots.iter_mut().find(|placed| placed.id == slot.id) {
+                placed.rect.origin.x = slot_left;
+            }
+        }
         space_line.hanging_advance += width;
         space_line.width += width;
         following.start = space_end;
