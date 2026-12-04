@@ -356,8 +356,8 @@ fn leaving_a_hit_clears_the_old_hover_without_ending_inspection() {
 
 #[test]
 fn a_singular_paint_transform_is_safe_to_inspect_and_excludes_its_text() {
-    use incular_core::Transform as Affine;
     use incular_config::TextDirection;
+    use incular_core::Transform as Affine;
     use incular_widgets::{Directionality, Stack, Text, Transform};
 
     let mut app = Application::new(|_| {
@@ -425,11 +425,8 @@ fn selected_geometry_is_window_local_and_follows_its_retained_layout() {
     let other = app
         .open_window(
             WindowOptions::default(),
-            incular_widgets::Padding::all(
-                15.,
-                Widget::box_(Size::new(60., 40.), Color::WHITE),
-            )
-            .into(),
+            incular_widgets::Padding::all(15., Widget::box_(Size::new(60., 40.), Color::WHITE))
+                .into(),
         )
         .unwrap()
         .id();
@@ -511,51 +508,79 @@ fn a_long_press_used_to_inspect_does_not_reach_the_application_gesture() {
     };
     render(&mut application, 0);
 
-    let dispatch = |picker: &mut DevToolsState,
-                    application: &mut Application,
-                    phase,
+    let dispatch =
+        |picker: &mut DevToolsState, application: &mut Application, phase, pointer, elapsed| {
+            let position = Offset::new(30., 20.);
+            let down = phase == PointerPhase::Down;
+            let event = PlatformEvent::InputAt {
+                input: InputEvent::PointerWithMetadata {
                     pointer,
-                    elapsed| {
-        let position = Offset::new(30., 20.);
-        let down = phase == PointerPhase::Down;
-        let event = PlatformEvent::InputAt {
-            input: InputEvent::PointerWithMetadata {
-                pointer,
-                device: 1,
-                kind: PointerDeviceKind::Touch,
-                buttons: if down { PRIMARY_POINTER_BUTTON } else { 0 },
-                button: Some(PRIMARY_POINTER_BUTTON),
-                sample: PointerSampleMetadata::EMPTY,
-                phase,
-                position,
-            },
-            time: start + Duration::from_millis(elapsed),
+                    device: 1,
+                    kind: PointerDeviceKind::Touch,
+                    buttons: if down { PRIMARY_POINTER_BUTTON } else { 0 },
+                    button: Some(PRIMARY_POINTER_BUTTON),
+                    sample: PointerSampleMetadata::EMPTY,
+                    phase,
+                    position,
+                },
+                time: start + Duration::from_millis(elapsed),
+            };
+            // A touchscreen contact need not be near the last mouse cursor.
+            let captured = picker.inspect_platform_input(
+                application,
+                window,
+                Offset::new(5000., 5000.),
+                false,
+                [&event],
+            );
+            if !captured {
+                application.handle_window_event(WindowEvent::platform(window, event));
+            }
+            captured
         };
-        // A touchscreen contact need not be near the last mouse cursor.
-        let captured = picker.inspect_platform_input(
-            application,
-            window,
-            Offset::new(5000., 5000.),
-            false,
-            [&event],
-        );
-        if !captured {
-            application.handle_window_event(WindowEvent::platform(window, event));
-        }
-        captured
-    };
     picker.begin_inspection(window);
-    assert!(dispatch(&mut picker, &mut application, PointerPhase::Down, 1, 10));
-    assert!(!picker.is_selecting(window), "the contact, not the mouse, picked a widget");
+    assert!(dispatch(
+        &mut picker,
+        &mut application,
+        PointerPhase::Down,
+        1,
+        10
+    ));
+    assert!(
+        !picker.is_selecting(window),
+        "the contact, not the mouse, picked a widget"
+    );
     render(&mut application, 660);
-    assert!(dispatch(&mut picker, &mut application, PointerPhase::Up, 1, 670));
+    assert!(dispatch(
+        &mut picker,
+        &mut application,
+        PointerPhase::Up,
+        1,
+        670
+    ));
     assert_eq!(callbacks.get(), 0);
     assert!(!picker.captures_pointer(window));
 
-    assert!(!dispatch(&mut picker, &mut application, PointerPhase::Down, 2, 700));
+    assert!(!dispatch(
+        &mut picker,
+        &mut application,
+        PointerPhase::Down,
+        2,
+        700
+    ));
     render(&mut application, 1350);
-    assert!(!dispatch(&mut picker, &mut application, PointerPhase::Up, 2, 1360));
-    assert_eq!(callbacks.get(), 1, "the same mounted target accepts a real hold");
+    assert!(!dispatch(
+        &mut picker,
+        &mut application,
+        PointerPhase::Up,
+        2,
+        1360
+    ));
+    assert_eq!(
+        callbacks.get(),
+        1,
+        "the same mounted target accepts a real hold"
+    );
 }
 
 /// widget_inspector_test.dart:727 and :3401. An opaque entry keeps its
@@ -1892,7 +1917,10 @@ fn transformed_inspection_highlight_tracks_the_projected_box_without_layout() {
         .then(Affine::scale(0.8))
         .then(Affine::translation(Offset::new(100., 50.)));
     let mut app = Application::new(move |_| {
-        let child = SizedBox::new().width(50.).height(100.).child(ColoredBox::empty(red));
+        let child = SizedBox::new()
+            .width(50.)
+            .height(100.)
+            .child(ColoredBox::empty(red));
         let inner = ColoredBox::new(Color::WHITE, Center::new(child));
         RepaintBoundary::new(ColoredBox::new(gray, Transform::new(matrix, inner))).into()
     })
@@ -1967,7 +1995,9 @@ fn verify_transformed_inspector_pixels(art: DisplayList, overlay: DisplayList, s
         let picture = compositor.create_picture(list, size);
         compositor.set_root(root);
         compositor.set_children(root, vec![picture]);
-        let image = compositor.record_offset_layer_for_image(root, size, 1.).unwrap();
+        let image = compositor
+            .record_offset_layer_for_image(root, size, 1.)
+            .unwrap();
         renderer.capture_layer_image(&image).unwrap()
     };
     let untreated = capture(art.clone());
@@ -1986,7 +2016,11 @@ fn verify_transformed_inspector_pixels(art: DisplayList, overlay: DisplayList, s
     assert_eq!(pixel(&selected, 0, 0), [158, 158, 158, 255]);
     assert_eq!(pixel(&selected, 470, 350), [255, 255, 255, 255]);
     let mid = pixel(&selected, 450, 310);
-    assert_ne!(mid, [186, 98, 155, 255], "Flutter uses a different debug brush");
+    assert_ne!(
+        mid,
+        [186, 98, 155, 255],
+        "Flutter uses a different debug brush"
+    );
     assert!(mid[0] < 244 && mid[1] > 67 && mid[2] > 54 && mid[3] == 255);
     eprintln!("Native inspector center RGBA: {mid:?}");
     for y in 270..350 {
