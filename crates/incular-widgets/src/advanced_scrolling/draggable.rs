@@ -669,7 +669,7 @@ impl DraggableSizeAnimation {
                 handle.stop_frame_ticker();
             }
         });
-        let _ = ticker.start();
+        ticker.start();
         state.borrow_mut().size_ticker = Some(ticker);
     }
 

@@ -311,10 +311,11 @@ impl Image {
     #[must_use]
     #[track_caller]
     pub fn file(path: impl Into<std::path::PathBuf>) -> crate::ProviderImage {
-        assert!(
-            !cfg!(target_arch = "wasm32"),
-            "Image.file is not supported on the web. Use Image::asset or a browser-compatible Image::provider instead."
-        );
+        if cfg!(target_arch = "wasm32") {
+            panic!(
+                "Image.file is not supported on the web. Use Image::asset or a browser-compatible Image::provider instead."
+            );
+        }
         Self::provider(crate::FileImage::new(path))
     }
 

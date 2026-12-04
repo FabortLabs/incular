@@ -559,7 +559,7 @@ impl SelectionAreaController {
     }
 }
 
-type SelectedContentCombiner = dyn Fn(&[&str]) -> String;
+pub(crate) type SelectedContentCombiner = dyn Fn(&[&str]) -> String;
 
 /// The concrete retained delegate used by the higher-level selection container widget.
 #[derive(Clone)]

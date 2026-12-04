@@ -109,7 +109,7 @@ fn animated_opacity_composites_only_when_the_layer_has_a_visible_source() {
             ColoredBox::new(Color::WHITE, SizedBox::square(1.)),
         );
         let mut tree = WidgetTree::new();
-        tree.mount(fade.into()).unwrap();
+        tree.mount(fade).unwrap();
         let list = paint(&mut tree);
         assert_eq!(
             layer(&list).map(|(_, alpha, _)| alpha),
@@ -134,13 +134,10 @@ fn tiny_animated_opacity_reports_child_eligibility_without_raster_work() {
     controller.set_value(0.49 / 255.);
     let mut tree = WidgetTree::new();
     let root = tree
-        .mount(
-            FadeTransition::from_animation(
-                controller,
-                ColoredBox::new(Color::WHITE, SizedBox::square(1.)),
-            )
-            .into(),
-        )
+        .mount(FadeTransition::from_animation(
+            controller,
+            ColoredBox::new(Color::WHITE, SizedBox::square(1.)),
+        ))
         .unwrap();
     let list = paint(&mut tree);
     assert!(layer(&list).is_none());

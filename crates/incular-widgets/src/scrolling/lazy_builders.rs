@@ -136,13 +136,15 @@ impl LazyBoxBuilder {
     ) -> usize {
         while lower < upper {
             let mid = lower + (upper - lower) / 2;
-            if widgets.contains_key(&mid) {
-                lower = mid + 1;
-            } else if let Some(widget) = self.build(mid) {
-                widgets.insert(mid, widget);
-                lower = mid + 1;
-            } else {
-                upper = mid;
+            match widgets.entry(mid) {
+                std::collections::hash_map::Entry::Occupied(_) => lower = mid + 1,
+                std::collections::hash_map::Entry::Vacant(slot) => match self.build(mid) {
+                    Some(widget) => {
+                        slot.insert(widget);
+                        lower = mid + 1;
+                    }
+                    None => upper = mid,
+                },
             }
         }
         lower

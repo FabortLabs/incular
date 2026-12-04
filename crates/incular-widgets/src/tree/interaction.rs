@@ -31,6 +31,16 @@ enum WheelAxes<'a> {
     },
 }
 
+/// The scrollable that claims a wheel event: its element, controller,
+/// physics, claimed delta, and the nested controllers along its path.
+type PointerScrollClaim = (
+    ElementId,
+    ScrollController,
+    ScrollPhysics,
+    f32,
+    Option<Vec<ScrollController>>,
+);
+
 impl WidgetTree {
     /// Routes one OS-recognized aggregate trackpad gesture. The native gesture
     /// has already been recognized, so the retained arena resolves only widget
@@ -5347,7 +5357,7 @@ impl WidgetTree {
                                     .is_some_and(|ids| !ids.is_empty())
                             });
                         if has_overlay_children
-                            || self.viewport_needs_debug_padding(&config)
+                            || self.viewport_needs_debug_padding(config)
                             || config.delegate.scroll_layout_dependency()
                                 == crate::scrolling::SliverScrollDependency::ScrollOffset
                         {
@@ -6038,13 +6048,7 @@ impl WidgetTree {
         &self,
         event: crate::raw_input::RawPointerEvent,
         axes: WheelAxes<'_>,
-    ) -> Option<(
-        ElementId,
-        ScrollController,
-        ScrollPhysics,
-        f32,
-        Option<Vec<ScrollController>>,
-    )> {
+    ) -> Option<PointerScrollClaim> {
         let element = self
             .hit_test(event.position)
             .and_then(|render| self.element_for_render(render))?;

@@ -159,11 +159,11 @@ fn mounted_animation_opacity_semantics_track_crossings_on_the_same_child() {
     use std::time::{Duration, Instant};
 
     let controller = AnimationController::new(Duration::from_millis(100));
-    let fade = Widget::from(FadeTransition::from_animation(
+    let fade = FadeTransition::from_animation(
         controller.clone(),
         Widget::from(Text::new("opacity child").text_direction(TextDirection::Ltr))
             .with_key("mounted opacity child"),
-    ));
+    );
     let mut tree = WidgetTree::new();
     assert_eq!(controller.value(), 0.);
     controller.set_value(0.2);

@@ -63,6 +63,10 @@ impl AlignedShapeGradient {
         }
     }
 
+    #[expect(
+        clippy::wrong_self_convention,
+        reason = "mirrors the gradients' public `from_color`"
+    )]
     fn from_color(&self, color: Color) -> Self {
         match self {
             Self::Linear(g) => Self::Linear(Arc::new(g.from_color(color))),

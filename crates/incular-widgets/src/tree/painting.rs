@@ -1955,6 +1955,10 @@ impl WidgetTree {
     /// child that blocks its siblings; the retained target keeps searching
     /// the children behind it until one claims the point. Returns whether
     /// any child's bounds held the point, and the retained target.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the recursive hit walk threads its target, wheel, origin and precision state"
+    )]
     fn collect_pointer_hit_children(
         &self,
         parent: RenderObjectId,

@@ -1286,23 +1286,23 @@ impl RenderSliver for ReorderableRenderSliver {
                 }
             })
             .collect();
-        if let Some((item, position, offset, extent)) = uncached_proxy {
-            if self.item_positions.contains_key(&item) {
-                children.push(SliverChildLayout {
-                    id: SliverChildId::list_item(item),
-                    widget: self.presented_child(position, item, count, animation.as_ref()),
-                    semantic_index: Some(position),
-                    offset,
-                    cross_offset: 0.,
-                    constraints: sliver_child_constraints(
-                        constraints.axis,
-                        constraints.cross_axis_extent,
-                        tight.then_some(extent),
-                    ),
-                    extent,
-                    placement: crate::scrolling::SliverChildPlacement::Floating,
-                });
-            }
+        if let Some((item, position, offset, extent)) = uncached_proxy
+            && self.item_positions.contains_key(&item)
+        {
+            children.push(SliverChildLayout {
+                id: SliverChildId::list_item(item),
+                widget: self.presented_child(position, item, count, animation.as_ref()),
+                semantic_index: Some(position),
+                offset,
+                cross_offset: 0.,
+                constraints: sliver_child_constraints(
+                    constraints.axis,
+                    constraints.cross_axis_extent,
+                    tight.then_some(extent),
+                ),
+                extent,
+                placement: crate::scrolling::SliverChildPlacement::Floating,
+            });
         }
         // The built items' geometry also drives pointer-to-drop-slot mapping.
         {

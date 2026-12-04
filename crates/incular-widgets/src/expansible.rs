@@ -76,7 +76,6 @@ impl ExpansibleController {
     }
 
     /// Listens for actual changes until the subscription is dropped.
-    #[must_use]
     pub fn add_listener(&self, listener: impl Fn() + 'static) -> ChangeNotifierSubscription {
         self.0.changes.add_listener(listener)
     }
@@ -363,7 +362,7 @@ impl ExpansionState {
         if previous.is_none() {
             self.clock.set_value(if expanded { 1. } else { 0. });
         } else if previous != Some(expanded) {
-            let _ = match (expanded, current_frame_time()) {
+            match (expanded, current_frame_time()) {
                 (true, Some(now)) => self.clock.forward(now),
                 (false, Some(now)) => self.clock.reverse(now),
                 (true, None) => self.clock.forward_on_next_tick(),

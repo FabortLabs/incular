@@ -728,7 +728,7 @@ fn hint_and_value_merges_match_the_complete_two_pane_graph() {
             assert!(pane.state.has_implicit_scrolling);
             assert_eq!(pane.children.len(), 1);
             let annotation = tree.node(pane.children[0]).unwrap();
-            assert_eq!(annotation.tags(), &[tag.clone()]);
+            assert_eq!(annotation.tags(), std::slice::from_ref(tag));
             assert!(outer.tags().is_empty() && pane.tags().is_empty());
             assert!(outer.value.is_none() && pane.value.is_none());
             assert!(outer.description.is_none() && pane.description.is_none());

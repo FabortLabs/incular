@@ -2038,10 +2038,11 @@ impl<T: 'static> RouterRuntime<T> {
         if !installed && let (Some(provider), Some(_parser)) = (provider, parser) {
             let information = provider.value();
             // Provider code can publish reentrantly during this read.
-            if {
+            let res = {
                 let state = runtime.borrow();
                 state.current.is_some() || state.pending_work.is_some() || state.has_queued_parse()
-            } {
+            };
+            if res {
                 return;
             }
             if Self::start_route(runtime, information, RouteApplyKind::Initial).is_ok() {

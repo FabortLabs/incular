@@ -1946,14 +1946,16 @@ impl WidgetTree {
                 }
                 // The selection controls own clipboard affordances even when
                 // their toolbar is closed. A bare editor has no such controls.
-                if focused && !spec.obscure_text && selection.is_some_and(|s| !s.is_collapsed()) {
-                    if let Some(options) = editor_semantic_clipboard_options(spec) {
-                        if options.copy {
-                            actions.push(SemanticActionKind::Copy);
-                        }
-                        if options.cut && !spec.read_only {
-                            actions.push(SemanticActionKind::Cut);
-                        }
+                if focused
+                    && !spec.obscure_text
+                    && selection.is_some_and(|s| !s.is_collapsed())
+                    && let Some(options) = editor_semantic_clipboard_options(spec)
+                {
+                    if options.copy {
+                        actions.push(SemanticActionKind::Copy);
+                    }
+                    if options.cut && !spec.read_only {
+                        actions.push(SemanticActionKind::Cut);
                     }
                 }
                 if focused && selection.is_some() && self.semantic_pasteable_editor == Some(element)
@@ -3636,21 +3638,21 @@ impl WidgetTree {
         if let Some(label) = element_own_label(entry) {
             labels.add_label(&label, direction, element_label_attributes(entry));
         }
-        if let Some(explicit) = &entry.widget.semantic_properties().explicit {
-            if let Some(hint) = &explicit.description {
-                append_semantic_text(
-                    &mut hints.text,
-                    &mut hints.attributes,
-                    &mut hints.direction,
-                    hint,
-                    direction,
-                    explicit
-                        .state
-                        .text_attributes
-                        .as_ref()
-                        .map_or(&[], |attrs| attrs.hint.as_slice()),
-                );
-            }
+        if let Some(explicit) = &entry.widget.semantic_properties().explicit
+            && let Some(hint) = &explicit.description
+        {
+            append_semantic_text(
+                &mut hints.text,
+                &mut hints.attributes,
+                &mut hints.direction,
+                hint,
+                direction,
+                explicit
+                    .state
+                    .text_attributes
+                    .as_ref()
+                    .map_or(&[], |attrs| attrs.hint.as_slice()),
+            );
         }
         with_recursive_tree_stack(|| {
             for &child in self.visible_semantic_children(element, entry).iter() {

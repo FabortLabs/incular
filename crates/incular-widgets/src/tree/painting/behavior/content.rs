@@ -1136,6 +1136,10 @@ fn push_text_decoration(
 }
 
 /// One decoration line from `left` to `right` centred on `y`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a decoration line needs its extent, offset, thickness, color, style and scale"
+)]
 fn push_decoration_line(
     cache: &mut DisplayList,
     left: f32,

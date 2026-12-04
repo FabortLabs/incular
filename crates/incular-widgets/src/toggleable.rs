@@ -185,11 +185,11 @@ impl Mount {
     }
 
     fn drive(controller: &AnimationController, active: bool) {
-        let _ = if active {
-            controller.forward_on_next_tick()
+        if active {
+            controller.forward_on_next_tick();
         } else {
-            controller.reverse_on_next_tick()
-        };
+            controller.reverse_on_next_tick();
+        }
     }
 
     fn press(&self, point: Option<Offset>) {

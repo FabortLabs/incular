@@ -70,7 +70,6 @@ impl WidgetsLocalizations {
     }
 
     /// Retrieves the closest widget resource set, diagnosing its absence.
-    #[must_use]
     pub fn of(context: &BuildContext<'_>) -> Result<Self, incular_core::FlutterError> {
         Self::maybe_of(context).ok_or_else(|| crate::tree::missing_widgets_localizations(context))
     }

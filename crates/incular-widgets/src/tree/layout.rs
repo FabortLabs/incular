@@ -589,11 +589,11 @@ impl WidgetTree {
                 self.retain_boundary_layout_dirty(id, None);
                 continue;
             }
-            if let Some(constraints) = self.renders.get(id.0).and_then(|node| node.constraints) {
-                if let Err(error) = self.layout_render(id, constraints) {
-                    self.pending_layout_boundaries.insert(id);
-                    return Err(error);
-                }
+            if let Some(constraints) = self.renders.get(id.0).and_then(|node| node.constraints)
+                && let Err(error) = self.layout_render(id, constraints)
+            {
+                self.pending_layout_boundaries.insert(id);
+                return Err(error);
             }
         }
         Ok(())

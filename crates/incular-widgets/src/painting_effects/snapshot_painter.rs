@@ -101,7 +101,6 @@ impl SnapshotPainterHandle {
         }
     }
 
-    #[must_use]
     pub fn add_listener(&self, listener: impl Fn() + 'static) -> ChangeNotifierSubscription {
         self.0.notifier.add_listener(listener)
     }

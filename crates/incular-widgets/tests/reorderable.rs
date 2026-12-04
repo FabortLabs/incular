@@ -2218,7 +2218,7 @@ fn sliver_reorderable_finds_retained_builder_keys_on_rebuild_not_initial_layout(
 
     tree.update(root, scene(77)).unwrap();
     tree.layout(Constraints::tight(size)).unwrap();
-    assert_eq!(*calls.borrow(), [key.clone()]);
+    assert_eq!(*calls.borrow(), std::slice::from_ref(&key));
     assert_eq!(tree.element_with_key(&key), Some(first));
     assert_eq!(tree.element_bounds(first).unwrap().size.height, 2000.);
 }

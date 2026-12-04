@@ -4071,7 +4071,10 @@ impl WidgetTree {
         }
     }
 
-    fn selection_content_combiner(&self, area: ElementId) -> Option<&dyn Fn(&[&str]) -> String> {
+    fn selection_content_combiner(
+        &self,
+        area: ElementId,
+    ) -> Option<&crate::selection::SelectedContentCombiner> {
         match self.elements.get(area.0)?.widget.kind() {
             WidgetKind::SelectionContainer { delegate, .. } => delegate.content_combiner(),
             _ => None,
@@ -4303,9 +4306,7 @@ impl WidgetTree {
         point: StaticSelectionPoint,
         handle_type: SelectionHandleType,
     ) -> Option<SelectionPoint> {
-        if selection_member_index(entries, point).is_none() {
-            return None;
-        }
+        selection_member_index(entries, point)?;
         let render = self.render_id(point.element)?;
         let layout = self.renders.get(render.0)?.text_layout()?.as_ref();
         let (x, y, line_height) = caret_geometry(layout, point.byte, point.affinity);

@@ -343,7 +343,7 @@ impl Container {
                     None,
                     Some(current),
                 )
-                .as_container_background(false);
+                .into_container_background(false);
             }
             Some(Decoration::Box(box_)) => {
                 let resolve_directional_radius =
@@ -356,7 +356,7 @@ impl Container {
                     Some(current),
                     Some(Rc::new(box_)),
                 )
-                .as_container_background(resolve_directional_radius);
+                .into_container_background(resolve_directional_radius);
             }
             Some(decoration) => {
                 current = decoration.decorate(current, DecorationPosition::Background);

@@ -70,6 +70,8 @@ impl<S: Eq + Hash> SlottedLayoutContext<'_, S> {
     }
 }
 
+type DebugName<S> = Rc<dyn Fn(&S) -> String>;
+
 type PerformLayout = dyn Fn(
     Constraints,
     &mut dyn FnMut(usize, Constraints) -> Size,
@@ -86,7 +88,7 @@ pub struct SlottedRenderObjectWidget<S> {
     layout: Rc<PerformLayout>,
     children: Vec<Widget>,
     paint_order: Option<Rc<[usize]>>,
-    debug_name: Option<Rc<dyn Fn(&S) -> String>>,
+    debug_name: Option<DebugName<S>>,
 }
 
 impl<S: Clone + Debug + Eq + Hash + 'static> SlottedRenderObjectWidget<S> {

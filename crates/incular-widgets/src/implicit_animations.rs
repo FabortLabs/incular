@@ -1876,7 +1876,7 @@ impl crate::dx::transition::Transitionable for Padding {
 impl crate::dx::transition::Transitionable for Align {
     fn into_transitioning(self, transition: Transition) -> Widget {
         AnimatedAlign {
-            alignment: self.alignment.into(),
+            alignment: self.alignment,
             width_factor: self.width_factor,
             height_factor: self.height_factor,
             child: self.child,

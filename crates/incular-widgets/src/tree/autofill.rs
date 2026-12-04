@@ -135,17 +135,13 @@ impl WidgetTree {
     /// Keep ancestry across a temporary detach, so an untaken inner
     /// group is not treated as topmost when it is finally disposed.
     pub(super) fn note_parked_autofill_ancestor(&mut self, id: ElementId) {
-        if self.autofill_registry.is_some()
-            && self
-                .parent(id)
-                .and_then(|parent| self.autofill_scope(parent))
-                .is_some()
+        if self
+            .parent(id)
+            .and_then(|parent| self.autofill_scope(parent))
+            .is_some()
+            && let Some(registry) = self.autofill_registry.as_mut()
         {
-            self.autofill_registry
-                .as_mut()
-                .expect("registry exists")
-                .parked_under_group
-                .insert(id);
+            registry.parked_under_group.insert(id);
         }
     }
 

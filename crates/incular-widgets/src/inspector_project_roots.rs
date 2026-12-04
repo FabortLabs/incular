@@ -103,7 +103,7 @@ fn uri_path(reference: &str) -> String {
     let (scheme, remainder) = before_query
         .split_once(':')
         .filter(|(scheme, _)| is_uri_scheme(scheme))
-        .map_or(("", before_query), |parts| parts);
+        .unwrap_or(("", before_query));
     let path = if remainder.contains('\\') {
         Cow::Owned(remainder.replace('\\', "/"))
     } else {

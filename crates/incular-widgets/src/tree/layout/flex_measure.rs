@@ -62,7 +62,7 @@ impl MainIntrinsicFlex {
 impl WidgetTree {
     pub(super) fn flex_child_metadata(&self, mut id: RenderObjectId) -> (u32, FlexFit) {
         loop {
-            let node = self.render_live(&id, "flex child must remain live");
+            let node = self.render_live(id, "flex child must remain live");
             if let RenderKind::Flexible { flex, fit } = node.object.kind() {
                 return (*flex, *fit);
             }

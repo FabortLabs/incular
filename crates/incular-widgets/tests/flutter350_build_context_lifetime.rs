@@ -219,7 +219,7 @@ fn disposable_context_reports_create_and_one_dispose_for_each_owned_handle() {
 
     let events = events.borrow();
     assert_eq!(events.len(), 4);
-    for pair in events.chunks_exact(2) {
+    for pair in events.as_chunks::<2>().0 {
         assert_eq!(pair[0].kind, ObjectEventKind::Created);
         assert_eq!(pair[1].kind, ObjectEventKind::Disposed);
         assert_eq!(pair[0].id, pair[1].id);

@@ -43,9 +43,9 @@ fn duplicate_children_share_the_same_first_key_and_parent_as_mount_validation() 
             "has multiple children with key [<'key'>].",
         )
     );
-    assert_eq!(
-        debug_children_have_duplicate_keys(&parent, [box_(None), box_(None)].iter(), None).unwrap(),
-        false
+    assert!(
+        !debug_children_have_duplicate_keys(&parent, [box_(None), box_(None)].iter(), None)
+            .unwrap()
     );
 }
 

@@ -894,7 +894,7 @@ impl ImagePlaybackLoader {
         {
             let mut active = self.active.borrow_mut();
             active.reads = active.reads.wrapping_add(1);
-            if active.reads % 32 == 0 {
+            if active.reads.is_multiple_of(32) {
                 active.entries.retain(|_, bucket| {
                     bucket.retain(|entry| entry.strong_count() != 0);
                     !bucket.is_empty()

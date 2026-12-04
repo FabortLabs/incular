@@ -97,14 +97,14 @@ fn a_custom_slotted_parent_sizes_itself_and_paints_at_measured_child_offsets() {
             tree.update(root, descriptor).unwrap();
             assert_eq!(paint(tree), expected_paint);
             assert_eq!(tree.element_layout_size(node(tree, "diagonal")), Some(size));
-            let positions = items
+
+            items
                 .iter()
                 .map(|(_, child)| {
                     tree.element_bounds(node(tree, child.key().unwrap().clone()))
                         .unwrap()
                 })
-                .collect::<Vec<_>>();
-            positions
+                .collect::<Vec<_>>()
         };
     let top = |w, h| block(w, h, YELLOW, "top");
     let bottom = |w, h| block(w, h, GREEN, "bottom");

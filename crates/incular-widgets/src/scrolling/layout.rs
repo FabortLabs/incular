@@ -224,8 +224,7 @@ fn fixed_extent_geometry(
     // Like Flutter's fixed-extent adaptor, keep the viewport clip when the
     // last laid-out child reaches the paint boundary exactly.
     if !range.is_empty() && paint_end.is_finite() {
-        geometry.has_visual_overflow |=
-            range.end - 1 >= metrics.max_child_index(f64::from(paint_end));
+        geometry.has_visual_overflow |= range.end > metrics.max_child_index(f64::from(paint_end));
     }
     geometry
 }
@@ -5945,12 +5944,10 @@ fn adopt_variable_extent_measurements(
                 .as_ref()
                 .filter(|anchor| anchor.index > 0)
             && let Some(widget) = fresh.builder.build(anchor.index)
+            && widget.key() == anchor.key.as_ref()
+            && std::mem::discriminant(widget.kind()) == anchor.kind
         {
-            if widget.key() == anchor.key.as_ref()
-                && std::mem::discriminant(widget.kind()) == anchor.kind
-            {
-                *bias = anchor.offset - fresh.index.offset_for_index(anchor.index);
-            }
+            *bias = anchor.offset - fresh.index.offset_for_index(anchor.index);
         }
         // Every new extent is already known; an old measured slot would
         // overwrite the new declaration instead of preserving only position.

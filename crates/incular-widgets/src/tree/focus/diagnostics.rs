@@ -19,7 +19,7 @@ impl WidgetTree {
     /// Enables or disables printed focus-transition diagnostics for this tree.
     /// The closure runs synchronously during focus publication, not when a
     /// deferred request is queued.
-    pub fn set_debug_focus_changes(&mut self, sink: Option<Rc<dyn Fn(&str)>>) {
+    pub fn set_debug_focus_changes(&mut self, sink: Option<FocusDebugSink>) {
         self.focus_debug.sink = sink;
     }
 

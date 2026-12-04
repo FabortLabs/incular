@@ -232,10 +232,9 @@ fn swapping_a_scrollables_viewport_clears_and_recreates_its_two_pane_semantics()
 
     let key = GlobalKey::new();
     let make = |with_viewport| {
-        let key = key.clone();
         let scroll = Scrollable::new(move |controller| {
-            let child = Widget::from(Semantics::new(Text::new("text1")).container(true))
-                .with_key(key.clone());
+            let child =
+                Widget::from(Semantics::new(Text::new("text1")).container(true)).with_key(key);
             if with_viewport {
                 let children = [Box::new(SliverToBoxAdapter::new(child)) as Box<dyn Sliver>];
                 Widget::from(Viewport::new(children).controller(controller.clone()))

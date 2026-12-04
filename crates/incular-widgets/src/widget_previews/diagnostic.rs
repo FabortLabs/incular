@@ -184,7 +184,7 @@ impl From<PreviewDiagnostic> for Widget {
         });
         let trace = Widget::selection_area(SelectionAreaController::new(), trace.into());
         let content = Column::new([
-            Widget::from(Text::new(&format!(
+            Widget::from(Text::new(format!(
                 "Failed to initialize widget tree: {}",
                 diagnostic.message
             ))),

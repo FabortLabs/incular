@@ -423,9 +423,11 @@ impl From<PhysicalModel> for Widget {
             )
             .into()
         };
-        let fill = (!isolated)
-            .then_some(value.color)
-            .unwrap_or(Color::TRANSPARENT);
+        let fill = if !isolated {
+            value.color
+        } else {
+            Color::TRANSPARENT
+        };
         let background = physical_elevation_background(
             value.elevation,
             value.shadow_color,

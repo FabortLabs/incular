@@ -401,7 +401,10 @@ fn assert_provider_swap_paint(direct_key: bool, gapless: bool) {
     let first_image = pixels(10, 10);
     assert!(first_completion.complete(first_image.clone()));
     harness.layout();
-    assert_eq!(painted_images(&mut harness.tree), [first_image.clone()]);
+    assert_eq!(
+        painted_images(&mut harness.tree),
+        std::slice::from_ref(&first_image)
+    );
 
     harness.update(mount(second));
     assert_eq!(

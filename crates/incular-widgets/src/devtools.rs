@@ -157,7 +157,7 @@ impl WidgetTree {
         include_internal: bool,
     ) -> Vec<ElementId> {
         if include_internal {
-            return root.children.iter().copied().collect();
+            return root.children.to_vec();
         }
         let mut visible = Vec::new();
         let mut frames = Vec::new();

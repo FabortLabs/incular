@@ -669,9 +669,11 @@ pub enum StreamEvent<T, E> {
     Done,
 }
 
+type StreamCallback<T, E> = Box<dyn Fn(&StreamEvent<T, E>)>;
+
 struct StreamListener<T, E> {
     active: Cell<bool>,
-    callback: Box<dyn Fn(&StreamEvent<T, E>)>,
+    callback: StreamCallback<T, E>,
 }
 
 struct StreamCell<T, E> {

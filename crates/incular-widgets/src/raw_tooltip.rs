@@ -211,9 +211,9 @@ impl TooltipPresentation {
             // Flutter reverses from the last value actually sampled. Do not
             // advance the old direction on the frame applying a new request.
             if visible {
-                let _ = self.timeline.forward(now);
+                self.timeline.forward(now);
             } else {
-                let _ = self.timeline.reverse(now);
+                self.timeline.reverse(now);
             }
         } else {
             self.timeline.tick(now);

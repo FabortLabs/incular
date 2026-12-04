@@ -10,6 +10,8 @@ use incular_widgets::{
     internal::{Key, WidgetTree},
 };
 
+type FrameCase = (&'static [usize], f32, &'static [(usize, u32)]);
+
 #[test]
 fn viewport_reorders_object_keyed_rows_with_the_pinned_state_generations() {
     let keys: [GlobalObjectKey; 9] =
@@ -36,7 +38,7 @@ fn viewport_reorders_object_keyed_rows_with_the_pinned_state_generations() {
     };
     let normal = &[1, 2, 3, 4, 5, 6, 7, 8, 9];
     let adjacent = &[1, 2, 3, 5, 4, 6, 7, 8, 9];
-    let frames: [(&[usize], f32, &[(usize, u32)]); 7] = [
+    let frames: [FrameCase; 7] = [
         (
             normal,
             0.,

@@ -230,7 +230,7 @@ fn cached_list_rows_have_hidden_semantics_and_stop_at_the_exact_boundary() {
         })
         .scroll_cache_extent(cache);
         let (mut tree, _) = mount(list);
-        let _ = tree.update_semantics();
+        tree.update_semantics();
         let nodes = tree.semantics();
         let hidden = |i| {
             let label = format!("Item {i}");

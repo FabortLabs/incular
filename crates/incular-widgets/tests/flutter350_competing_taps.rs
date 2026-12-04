@@ -7,6 +7,8 @@ use incular_widgets::{GestureDetector, Widget, internal::WidgetTree};
 
 type TapLog = Rc<RefCell<Vec<(&'static str, &'static str)>>>;
 
+type TapEvent = (u64, PointerPhase, &'static [(&'static str, &'static str)]);
+
 fn record(owner: &'static str, log: &TapLog, child: impl Into<Widget>) -> GestureDetector {
     let emit = |phase| {
         let log = Rc::clone(log);
@@ -212,7 +214,7 @@ fn a_secondary_drag_never_invokes_primary_recognizers() {
 
 fn horizontal_drag_with_tap(log: &TapLog) -> WidgetTree {
     let emit = |owner, phase| {
-        let log = Rc::clone(&log);
+        let log = Rc::clone(log);
         move || log.borrow_mut().push((owner, phase))
     };
     let h_down = emit("H", "down");
@@ -407,7 +409,7 @@ fn an_accepted_vertical_drag_ends_only_after_the_last_tracked_contact_cancels() 
         .on_vertical_drag_cancel(emit("D", "cancel"));
     let mut tree = mounted(drag);
     let now = Instant::now();
-    let events: &[(u64, PointerPhase, &[(&str, &str)])] = &[
+    let events: &[TapEvent] = &[
         (1, PointerPhase::Down, &[("D", "down")]),
         (2, PointerPhase::Down, &[]),
         (3, PointerPhase::Down, &[]),

@@ -829,10 +829,9 @@ impl<'a> BuildContext<'a> {
         &self,
         mut matches: impl FnMut(ElementId, &Widget) -> bool,
     ) -> bool {
-        assert!(
-            cfg!(debug_assertions),
-            "ancestor lookup diagnostic requires debug assertions"
-        );
+        if !cfg!(debug_assertions) {
+            panic!("ancestor lookup diagnostic requires debug assertions");
+        }
         let (mut crossed, mut hidden) = (false, false);
         self.visit_ancestor_elements(|id, widget| {
             if matches(id, widget) {

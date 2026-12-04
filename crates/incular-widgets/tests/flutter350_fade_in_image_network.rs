@@ -251,9 +251,7 @@ fn both_network_constructors_reject_either_fade_out_override_in_overlap_mode() {
         ] {
             let result =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Widget::from(invalid)));
-            let error = result
-                .err()
-                .expect("explicit fade-out setting must be rejected");
+            let error = result.expect_err("explicit fade-out setting must be rejected");
             let message = error
                 .downcast_ref::<&str>()
                 .copied()

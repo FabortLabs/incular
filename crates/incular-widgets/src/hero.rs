@@ -1311,7 +1311,7 @@ impl HeroFlights {
                         from_route: pending.from.clone(),
                         to_route: pending.to.clone(),
                         create_rect_tween: pending.create_rect_tween.clone(),
-                        default_shuttle_media: ShuttleMedia::from_endpoints(&from_hero, &to_hero),
+                        default_shuttle_media: ShuttleMedia::from_endpoints(&from_hero, to_hero),
                         curve,
                     })
                 }

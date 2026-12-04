@@ -50,12 +50,11 @@ pub(super) fn prepare(widget: &mut Widget, previous: Option<&Widget>) {
         Some(WidgetKind::TextField(spec)) => Some(spec.as_ref()),
         _ => None,
     };
-    if matches!(widget.kind(), WidgetKind::TextField(spec) if spec.overlay_config.is_some())
-        || previous.is_some_and(|spec| spec.mounted_overlays.is_some())
+    if (matches!(widget.kind(), WidgetKind::TextField(spec) if spec.overlay_config.is_some())
+        || previous.is_some_and(|spec| spec.mounted_overlays.is_some()))
+        && let WidgetKind::TextField(spec) = widget.kind_mut()
     {
-        if let WidgetKind::TextField(spec) = widget.kind_mut() {
-            configure(spec, previous);
-        }
+        configure(spec, previous);
     }
 }
 

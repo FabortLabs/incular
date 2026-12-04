@@ -273,9 +273,10 @@ impl FilteringTextInputFormatter {
         }
         match &self.filter {
             FilterPattern::Scalar(predicate) => regions(
-                source.char_indices().filter_map(|(offset, ch)| {
-                    predicate(ch).then(|| offset..offset + ch.len_utf8())
-                }),
+                source
+                    .char_indices()
+                    .filter(|&(_, ch)| predicate(ch))
+                    .map(|(offset, ch)| offset..offset + ch.len_utf8()),
                 source.len(),
                 self.allow,
                 &mut visit,

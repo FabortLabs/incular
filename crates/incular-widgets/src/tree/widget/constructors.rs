@@ -759,7 +759,7 @@ impl Widget {
 
     /// Keeps Container's diagnostic owner on the actual paint descriptor,
     /// even when sizing or margin wraps that descriptor.
-    pub(crate) fn as_container_background(mut self, resolve_directional_radius: bool) -> Self {
+    pub(crate) fn into_container_background(mut self, resolve_directional_radius: bool) -> Self {
         if let WidgetKind::Decorated {
             hit_decoration:
                 Some(DecorationHitGeometry::Box {

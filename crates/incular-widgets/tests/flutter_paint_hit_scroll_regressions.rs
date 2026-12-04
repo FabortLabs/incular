@@ -78,8 +78,8 @@ fn built_indices(extent: f32, cache_start: f32, cache_end: f32) -> Vec<usize> {
         cache_extent,
         0.0,
     ));
-    let indices = built.borrow().clone();
-    indices
+
+    built.borrow().clone()
 }
 
 #[test]

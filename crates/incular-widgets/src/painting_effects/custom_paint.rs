@@ -35,7 +35,7 @@ impl CustomPainterSemantics {
         Self {
             rect,
             key: None,
-            semantics: semantics.as_custom_painter_region(),
+            semantics: semantics.into_custom_painter_region(),
         }
     }
 

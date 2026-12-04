@@ -524,7 +524,7 @@ impl Semantics {
         self
     }
 
-    pub(crate) fn as_custom_painter_region(mut self) -> Self {
+    pub(crate) fn into_custom_painter_region(mut self) -> Self {
         // Flutter assembles each declared region as a separate semantic
         // node, even when the region has only a plain label. Do not let
         // the generic implicit-text policy merge it into a larger target.

@@ -653,9 +653,11 @@ impl DismissState {
     }
 }
 
+type DismissView = (Rc<Dismissible>, Rc<DismissState>, Widget);
+
 #[derive(Default)]
 struct MountedDismissible {
-    view: RefCell<Option<(Rc<Dismissible>, Rc<DismissState>, Widget)>>,
+    view: RefCell<Option<DismissView>>,
 }
 
 impl MountedDismissible {

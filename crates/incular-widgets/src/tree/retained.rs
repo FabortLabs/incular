@@ -9,6 +9,8 @@ use crate::transient::{
     TransientSurfaceSnapshot, place_transient,
 };
 
+type SemanticsEventHandler = Rc<dyn Fn(Option<SemanticNodeId>, incular_platform::SemanticsEvent)>;
+
 pub(super) type TransientPortalEntry = (
     TransientSurfaceId,
     TransientPortalMarker,
@@ -1142,10 +1144,7 @@ impl WidgetTree {
     }
 
     #[doc(hidden)]
-    pub fn set_semantics_event_handler(
-        &mut self,
-        handler: Option<Rc<dyn Fn(Option<SemanticNodeId>, incular_platform::SemanticsEvent)>>,
-    ) {
+    pub fn set_semantics_event_handler(&mut self, handler: Option<SemanticsEventHandler>) {
         *self.semantic_events.0.borrow_mut() = handler;
     }
 

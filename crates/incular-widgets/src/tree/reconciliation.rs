@@ -3699,11 +3699,11 @@ impl WidgetTree {
                 continue;
             };
             let controller = controller.clone();
-            let dispatcher = (style != OverscrollStyle::None)
-                .then(|| {
-                    crate::NotificationDispatcher::of(&BuildContext::new(&element.build_context))
-                })
-                .unwrap_or_default();
+            let dispatcher = if style != OverscrollStyle::None {
+                { crate::NotificationDispatcher::of(&BuildContext::new(&element.build_context)) }
+            } else {
+                Default::default()
+            };
             let Some(element) = self.elements.get_mut(id.0) else {
                 continue;
             };
@@ -3832,21 +3832,22 @@ impl WidgetTree {
                 claim().map_err(|conflict| self.attachment_conflict(conflict, element))?
             }
         };
-        if self.scroll_attachments.contains_key(&element) {
-            self.install_replacement_viewport_lease(
-                element,
-                attachment,
-                page_position.is_none(),
-                activity_handoff,
-            );
-        } else {
-            self.scroll_attachments.insert(element, vec![attachment]);
+        if let std::collections::hash_map::Entry::Vacant(e) = self.scroll_attachments.entry(element)
+        {
+            e.insert(vec![attachment]);
             if page_position.is_none() {
                 self.bind_scroll_storage(element, controller, true);
                 self.register_nested_body_position(element, controller);
                 self.bind_draggable_extent_notifications(element, controller);
             }
             self.announce_viewport_attachments(element);
+        } else {
+            self.install_replacement_viewport_lease(
+                element,
+                attachment,
+                page_position.is_none(),
+                activity_handoff,
+            );
         }
         Ok(())
     }

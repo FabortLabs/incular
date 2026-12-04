@@ -191,6 +191,8 @@ impl FieldState {
     }
 }
 
+type LiveFormEntry = (Rc<RefCell<FormRegistry>>, Rc<dyn FormEntry>);
+
 /// A live, type-erased view of a field in a form's registry. It does not hold
 /// the field mounted. Read or update its value using the field's Rust type.
 #[derive(Clone)]
@@ -205,7 +207,7 @@ impl RegisteredFormField {
         self.id
     }
 
-    fn live_entry(&self) -> Option<(Rc<RefCell<FormRegistry>>, Rc<dyn FormEntry>)> {
+    fn live_entry(&self) -> Option<LiveFormEntry> {
         let form = self.form.upgrade()?;
         let field = {
             let registry = form.borrow();

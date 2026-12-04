@@ -152,7 +152,7 @@ fn fade_animates_to_one_and_nonopaque_endpoints_without_repainting() {
         assert_eq!(counts.get(), 0);
         assert!(!shows_child(&zero));
 
-        let _ = controller.forward(start);
+        controller.forward(start);
         let _ = frame(&mut tree, start);
         let mid = frame(&mut tree, start + Duration::from_millis(500));
         assert_eq!(counts.get(), 1);
@@ -236,7 +236,7 @@ fn fading_to_zero_omits_child_pixels_without_repainting() {
     let (layer, _, _) = opacity_group(&visible).unwrap();
     assert!(shows_child(&visible));
     assert_eq!(counts.get(), 1);
-    let _ = controller.reverse(start);
+    controller.reverse(start);
     let _ = frame(&mut tree, start);
     let _ = frame(&mut tree, start + Duration::from_secs(2));
     assert_eq!(counts.get(), 1);
@@ -273,7 +273,7 @@ fn a_two_second_fade_updates_compositing_without_reentering_child_build() {
     frame(&mut tree, start);
     assert_eq!(builds.get(), 1);
 
-    let _ = controller.forward(start);
+    controller.forward(start);
     for (milliseconds, expected) in [
         (0, 0.),
         (500, 64. / 255.),

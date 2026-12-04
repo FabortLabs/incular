@@ -52,7 +52,7 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
                 } else {
                     None
                 };
-                padding = padding + border.dimensions(direction);
+                padding += border.dimensions(direction);
             }
             RenderKind::Padding { padding }
         }

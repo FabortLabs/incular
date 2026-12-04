@@ -24,7 +24,7 @@ use incular_widgets::{
 type Precache = UiFuture<(), Infallible>;
 
 fn build_precache(
-    provider: impl ImageProvider + Clone + 'static,
+    provider: impl ImageProvider + 'static,
     on_error: Option<ImageErrorListener>,
 ) -> (WidgetTree, Precache) {
     let slot = Rc::new(RefCell::new(None));

@@ -62,6 +62,10 @@ fn sized() -> SizedBox {
 }
 
 #[test]
+#[expect(
+    clippy::approx_constant,
+    reason = "3.14159 is the reference scale whose matrix Flutter recorded"
+)]
 fn translate_and_scale_send_the_reference_matrices_to_resampling() {
     assert_matrix(
         Transform::translation(Offset::new(25., 25.), sized()).filter_quality(FilterQuality::Low),

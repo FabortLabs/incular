@@ -298,7 +298,7 @@ impl EdgeDraggingAutoScroller {
             };
             let from = controller.offset();
             let run = self.state.run.get();
-            let _ = self.ticker.start();
+            self.ticker.start();
             let activity = controller.start_owned_driven_activity();
             if self.state.run.get() != run {
                 activity.finish();

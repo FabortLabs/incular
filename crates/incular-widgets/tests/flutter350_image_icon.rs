@@ -42,7 +42,7 @@ fn icon_widget(icon: ImageIcon) -> Widget {
 fn painted_icon(tree: &mut WidgetTree) -> (Option<ColorFilter>, Vec<(ImageHandle, Size)>) {
     let list = tree.paint();
     let filter = list.expanded().commands().iter().find_map(|op| match op {
-        PaintCommand::PushColorFilter { filter, .. } => Some(filter.clone()),
+        PaintCommand::PushColorFilter { filter, .. } => Some(*filter),
         _ => None,
     });
     let images = list

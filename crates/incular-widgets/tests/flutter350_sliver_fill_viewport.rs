@@ -17,9 +17,10 @@ fn scene(
     axis: Axis,
     reverse: bool,
 ) -> Widget {
-    let children = pages.iter().enumerate().map(|(index, key)| {
-        Widget::from(Text::new(format!("Page {}", index + 1))).with_key(key.clone())
-    });
+    let children = pages
+        .iter()
+        .enumerate()
+        .map(|(index, key)| Widget::from(Text::new(format!("Page {}", index + 1))).with_key(*key));
     let mut sliver = SliverFillViewport::new(children);
     if let Some(implicit) = implicit {
         sliver = sliver.allow_implicit_scrolling(implicit);
@@ -69,7 +70,7 @@ fn allow_implicit_scrolling_toggles_cached_semantics_without_losing_the_page() {
     let size = Size::new(800., 600.);
     frame(&mut tree, size);
     let retained = tree
-        .element_with_key(&keys[1].clone().into())
+        .element_with_key(&keys[1].into())
         .expect("second page is cached");
     assert_eq!(labels(&tree), ["Page 1"]);
 
@@ -77,10 +78,7 @@ fn allow_implicit_scrolling_toggles_cached_semantics_without_losing_the_page() {
         .expect("default implicit scrolling");
     frame(&mut tree, size);
     assert_eq!(labels(&tree), ["Page 1", "Page 2"]);
-    assert_eq!(
-        tree.element_with_key(&keys[1].clone().into()),
-        Some(retained)
-    );
+    assert_eq!(tree.element_with_key(&keys[1].into()), Some(retained));
 
     tree.update(
         root,
@@ -89,10 +87,7 @@ fn allow_implicit_scrolling_toggles_cached_semantics_without_losing_the_page() {
     .expect("disable again");
     frame(&mut tree, size);
     assert_eq!(labels(&tree), ["Page 1"]);
-    assert_eq!(
-        tree.element_with_key(&keys[1].clone().into()),
-        Some(retained)
-    );
+    assert_eq!(tree.element_with_key(&keys[1].into()), Some(retained));
     tree.verify_invariants().expect("retained viewport");
 }
 
@@ -106,12 +101,8 @@ fn disabled_implicit_scrolling_tracks_half_open_page_overlap_in_both_axes() {
             .expect("mount");
         let size = axis.size(600., 800.);
         frame(&mut tree, size);
-        let first = tree
-            .element_with_key(&keys[0].clone().into())
-            .expect("first page");
-        let second = tree
-            .element_with_key(&keys[1].clone().into())
-            .expect("second page");
+        let first = tree.element_with_key(&keys[0].into()).expect("first page");
+        let second = tree.element_with_key(&keys[1].into()).expect("second page");
         for (offset, expected) in [
             (0., &["Page 1"][..]),
             (599., &["Page 1", "Page 2"][..]),
@@ -128,8 +119,8 @@ fn disabled_implicit_scrolling_tracks_half_open_page_overlap_in_both_axes() {
                 expected,
                 "axis={axis:?} reverse={reverse} scroll={offset}"
             );
-            assert_eq!(tree.element_with_key(&keys[0].clone().into()), Some(first));
-            assert_eq!(tree.element_with_key(&keys[1].clone().into()), Some(second));
+            assert_eq!(tree.element_with_key(&keys[0].into()), Some(first));
+            assert_eq!(tree.element_with_key(&keys[1].into()), Some(second));
         }
         tree.verify_invariants().expect("retained viewport");
     }
