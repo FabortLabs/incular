@@ -103,3 +103,58 @@ fn ordinary_clips_forward_the_retained_child_baseline_regardless_of_clip_mode() 
         }
     }
 }
+
+#[test]
+fn pointer_proxies_without_children_expand_in_dry_layout() {
+    use incular_widgets::{Listener, MouseRegion};
+
+    for scene in [
+        Widget::from(Listener::without_child()),
+        MouseRegion::without_child().into(),
+    ] {
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene).unwrap();
+        let id = tree.render_id(root).unwrap();
+        let bounds = Constraints::new(4., 100., 7., 80.);
+        assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(100., 80.)));
+        assert_eq!(tree.element_layout_size(root), None);
+        assert_eq!(tree.dry_alphabetic_baseline(id, bounds), None);
+        tree.layout(bounds).unwrap();
+        assert_eq!(tree.element_layout_size(root), Some(Size::new(100., 80.)));
+    }
+}
+
+#[test]
+fn pointer_and_repaint_proxies_do_not_drop_text_baselines() {
+    use incular_text::{TextEngine, TextStyle};
+    use incular_widgets::{AbsorbPointer, IgnorePointer, Listener, MouseRegion, RepaintBoundary};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let bytes = std::fs::read(font).unwrap();
+    let family = "Pinned Flutter input proxy";
+    for kind in 0..5 {
+        let leaf = Text::new("a")
+            .text_direction(TextDirection::Ltr)
+            .style(TextStyle::new().font_family(family).font_size(16.));
+        let scene = match kind {
+            0 => Widget::from(Listener::new(leaf)),
+            1 => Widget::from(MouseRegion::new(leaf)),
+            2 => Widget::from(IgnorePointer::new(leaf)),
+            3 => Widget::from(AbsorbPointer::new(leaf)),
+            _ => Widget::from(RepaintBoundary::new(leaf)),
+        };
+        let mut engine = TextEngine::with_system_fonts(false);
+        assert!(engine.register_font_bytes_as(family, bytes.clone()));
+        let mut tree = WidgetTree::with_text_engine(engine);
+        let root = tree.mount(scene).unwrap();
+        let id = tree.render_id(root).unwrap();
+        let bounds = Constraints::at_most(60., 50.);
+        assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(16., 16.)));
+        assert_eq!(tree.dry_alphabetic_baseline(id, bounds), Some(12.));
+        tree.layout(bounds).unwrap();
+        assert_eq!(tree.element_layout_size(root), Some(Size::new(16., 16.)));
+        assert_eq!(tree.baseline(id), Some(12.));
+    }
+}

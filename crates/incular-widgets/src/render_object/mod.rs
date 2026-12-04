@@ -569,6 +569,9 @@ impl RenderFeatureState {
             | RenderKind::ClipRRect { .. }
             | RenderKind::ClipOval { .. }
             | RenderKind::ClipPath { .. }
+            | RenderKind::Gesture
+            | RenderKind::RepaintBoundary
+            | RenderKind::ConditionalRepaintBoundary { .. }
             | RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Single(_),
             } => FeatureClass::BaselineMetrics,

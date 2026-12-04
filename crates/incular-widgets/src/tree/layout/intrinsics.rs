@@ -122,6 +122,19 @@ pub(super) fn overflow_bar_intrinsic_extent<E>(
 }
 
 impl WidgetTree {
+    pub(super) fn empty_input_proxy_size(
+        &self,
+        id: RenderObjectId,
+        constraints: Constraints,
+    ) -> Size {
+        let expands = self.element_for_render(id)
+            .and_then(|element| self.elements.get(element.0))
+            .is_some_and(|element| matches!(
+                element.widget.kind(), WidgetKind::RawInput { child: None, .. },
+            ));
+        if expands { constraints.biggest() } else { constraints.smallest() }
+    }
+
     fn measure_unbuilt_retained_box(
         &self,
         id: RenderObjectId,
@@ -804,6 +817,9 @@ impl WidgetTree {
             ),
             // An all-unset Positioned participates like an ordinary child.
             RenderKind::Positioned { .. } => child(constraints),
+            RenderKind::Gesture if node.children.is_empty() => {
+                Some(self.empty_input_proxy_size(id, constraints))
+            }
             RenderKind::Visibility { visible, maintain_size, .. } => {
                 if *visible || *maintain_size {
                     child(constraints).map(|size| constraints.constrain(size))

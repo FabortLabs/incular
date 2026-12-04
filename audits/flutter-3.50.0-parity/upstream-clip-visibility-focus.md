@@ -347,3 +347,17 @@ and intrinsic queries pass through the same child. This authored
 comparison does not add original registration credit.
 Both authored pinned checks and 44 focused native checks passed; the
 clip baseline test was rerun with all four modes.
+
+## Pointer scopes and repaint boundaries preserve layout metrics
+
+The authored pinned proxy tests show that an empty Listener or
+MouseRegion reports the full bounded size (100 × 80), not the
+4 × 7 minimum. A real glyph under Listener, MouseRegion,
+IgnorePointer, AbsorbPointer or RepaintBoundary measures 16 × 16
+with baseline 12 in both dry and actual layout.
+
+Native empty input proxies now share their dry and real sizing
+policy. The childed input and repaint wrappers preserve both
+baseline metrics. Hit routing, semantics and retained layer ownership
+are unchanged. Four authored Flutter checks and 53 focused native
+checks passed. No original registration credit was added.

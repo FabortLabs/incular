@@ -257,6 +257,9 @@ impl WidgetTree {
                 Some((size, baseline))
             }
             RenderKind::Positioned { .. } => child(constraints),
+            RenderKind::Gesture if node.children.is_empty() => {
+                Some((self.empty_input_proxy_size(id, constraints), None))
+            }
             RenderKind::Visibility { visible, maintain_size, .. } => {
                 if *visible || *maintain_size {
                     child(constraints).map(|(size, baseline)| (constraints.constrain(size), baseline))

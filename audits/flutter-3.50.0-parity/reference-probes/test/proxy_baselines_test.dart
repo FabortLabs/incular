@@ -135,4 +135,67 @@ void main() {
       }
     },
   );
+  testWidgets(
+    'childless pointer proxies take the full bounded size in dry layout',
+    (tester) async {
+      const bounds = BoxConstraints(
+        minWidth: 4,
+        maxWidth: 100,
+        minHeight: 7,
+        maxHeight: 80,
+      );
+      const proxyKey = ValueKey('input');
+      for (final proxy in [
+        const Listener(key: proxyKey),
+        const MouseRegion(key: proxyKey),
+      ]) {
+        await tester.pumpWidget(
+          Center(
+            child: ConstrainedBox(constraints: bounds, child: proxy),
+          ),
+        );
+        final box = tester.renderObject<RenderBox>(find.byKey(proxyKey));
+        expect(box.getDryLayout(bounds), const Size(100, 80));
+        expect(box.getDryBaseline(bounds, TextBaseline.alphabetic), null);
+        expect(box.size, const Size(100, 80));
+      }
+    },
+  );
+
+  testWidgets('pointer and repaint proxies do not drop text baselines', (
+    tester,
+  ) async {
+    const bounds = BoxConstraints(maxWidth: 60, maxHeight: 50);
+    const proxyKey = ValueKey('input');
+    const leaf = Text(
+      'a',
+      textDirection: TextDirection.ltr,
+      style: TextStyle(fontFamily: 'FlutterTest', fontSize: 16),
+    );
+    for (final proxy in [
+      const Listener(key: proxyKey, child: leaf),
+      const MouseRegion(key: proxyKey, child: leaf),
+      const IgnorePointer(key: proxyKey, child: leaf),
+      const AbsorbPointer(key: proxyKey, child: leaf),
+      const RepaintBoundary(key: proxyKey, child: leaf),
+    ]) {
+      await tester.pumpWidget(
+        Center(
+          child: ConstrainedBox(
+            constraints: bounds,
+            child: _MeasureBaseline(child: proxy),
+          ),
+        ),
+      );
+      final box = tester.renderObject<RenderBox>(find.byKey(proxyKey));
+      expect(box.getDryLayout(bounds), const Size(16, 16));
+      expect(box.getDryBaseline(bounds, TextBaseline.alphabetic), 12);
+      expect(
+        tester
+            .renderObject<_RenderMeasureBaseline>(find.byType(_MeasureBaseline))
+            .actual,
+        12,
+      );
+    }
+  });
 }

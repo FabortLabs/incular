@@ -817,43 +817,34 @@ impl WidgetTree {
             | RenderKind::SelectionListener
             | RenderKind::IndexedSemantics
             | RenderKind::SemanticsDebugger { .. } => {
+                let preserves_baseline = matches!(
+                    kind,
+                    RenderKind::Gesture | RenderKind::RepaintBoundary
+                        | RenderKind::ConditionalRepaintBoundary { .. },
+                );
                 if let Some(&child) = children.first() {
                     // Proxies pass their constraints through, as Flutter's
                     // `RenderProxyBox` does.
                     self.layout_render(child, constraints)?;
-                    let size = constraints.constrain(
-                        self.render_live(child, "retained render must remain live")
-                            .size,
-                    );
+                    let child = self.render_live(child, "retained render must remain live");
+                    let size = constraints.constrain(child.size);
+                    if preserves_baseline {
+                        let (alphabetic, ideographic) = child.shifted_baseline_metrics(0.0);
+                        self.render_live_mut(id, "baseline proxy remains live")
+                            .set_baseline_metrics(alphabetic, ideographic);
+                    }
                     (size, ChildOffsets::One(Offset::ZERO))
                 } else {
-                    let expands = self
-                        .element_for_render(id)
-                        .and_then(|element| self.elements.get(element.0))
-                        .is_some_and(|element| {
-                            matches!(
-                                element.widget.kind(),
-                                WidgetKind::RawInput { child: None, .. }
-                            )
-                        });
-                    if expands {
-                        let width = if constraints.max_width().is_finite() {
-                            constraints.max_width()
-                        } else {
-                            constraints.min_width()
-                        };
-                        let height = if constraints.max_height().is_finite() {
-                            constraints.max_height()
-                        } else {
-                            constraints.min_height()
-                        };
-                        (
-                            constraints.constrain(Size::new(width, height)),
-                            ChildOffsets::default(),
-                        )
-                    } else {
-                        (constraints.constrain(Size::ZERO), ChildOffsets::default())
+                    if preserves_baseline {
+                        self.render_live_mut(id, "baseline proxy remains live")
+                            .set_baseline_metrics(None, None);
                     }
+                    let size = if matches!(kind, RenderKind::Gesture) {
+                        self.empty_input_proxy_size(id, constraints)
+                    } else {
+                        constraints.smallest()
+                    };
+                    (size, ChildOffsets::default())
                 }
             }
             RenderKind::PersistentHeader { .. } => {
