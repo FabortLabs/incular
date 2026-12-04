@@ -145,3 +145,28 @@ translated device-lattice polygons. All four pinned variants and the
 endpoints of general affine polygons was tested but not adopted: it
 added 49 mismatches to the full logo and did not improve its
 transparency count. Other affine polygons keep their existing X path.
+
+## Opaque backdrops
+
+Captures of the same mounted default logo on white and on dark
+`#161C27` give a better picture of the visible remaining differences
+than the straight-RGBA image over transparency. On the same pinned
+Flutter and SwiftShader Vulkan fixtures:
+
+| Backdrop | Pixels differing | More than one byte in any channel | Maximum byte difference |
+| --- | ---: | ---: | ---: |
+| White | 3,985 | 1,426 | 13 |
+| Dark | 4,125 | 1,442 | 13 |
+
+Both renderers keep the untouched background at (532,30) and
+(532,569), the old stray horizontal fringe rows, and use the same
+opaque beam color at (532,31). The largest remaining difference in
+both matte captures is at (385,345), not an exterior horizontal row.
+These captures do not replace the exact full golden.
+
+`reference-probes/test/flutter_logo_matte_raster_test.dart` saves the
+pinned frames beside its test project. The native
+`mounted_logo_over_light_and_dark_mattes` writes its two RGBA frames
+when `INCULAR_LOGO_MATTE_OUTPUT_DIR` points to a writable folder.
+The test asserts the actual background and beam pixels; it does not
+accept a new tolerance for the entire frame.

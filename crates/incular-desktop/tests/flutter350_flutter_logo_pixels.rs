@@ -193,3 +193,56 @@ fn full_default_logo_golden_matches_pinned_flutter_pixels() {
          {opaque_color_changed} differences where both samples are fully opaque",
     );
 }
+
+#[test]
+fn mounted_logo_over_light_and_dark_mattes() {
+    use incular_widgets::ColoredBox;
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(_) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => return,
+        Err(error) => panic!("Required WGPU renderer unavailable: {error}"),
+    };
+    let size = Size::new(800., 600.);
+    let bounds = Rect::from_origin_size(Offset::ZERO, size);
+    for (name, matte) in [
+        ("light", Color::WHITE),
+        ("dark", Color::rgba(22, 28, 39, 255)),
+    ] {
+        let logo = FlutterLogoDecoration::new()
+            .decorate(SizedBox::expand(), DecorationPosition::Background);
+        let mut runtime = Runtime::new(ColoredBox::new(matte, logo).into()).unwrap();
+        let (display, _) = runtime.run_frame(Constraints::tight(size)).unwrap();
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let picture = tree.create_picture(display, bounds);
+        tree.set_root(root);
+        tree.set_children(root, vec![picture]);
+        let scene = tree
+            .record_offset_layer_for_image(root, bounds, 1.)
+            .unwrap();
+        let image = renderer.capture_layer_image(&scene).unwrap();
+        assert_eq!((image.width, image.height), (800, 600));
+        assert_eq!(image.rgba8[..4], [matte.red, matte.green, matte.blue, 255]);
+        assert!(image.rgba8.chunks_exact(4).all(|p| p[3] == 255));
+        let pixel = |x: usize, y: usize| {
+            let i = (y * 800 + x) * 4;
+            &image.rgba8[i..i + 4]
+        };
+        for y in [30, 569] {
+            assert_eq!(
+                pixel(532, y),
+                [matte.red, matte.green, matte.blue, 255],
+                "{name} retains the untouched background outside the beam"
+            );
+        }
+        assert_eq!(pixel(532, 31), [84, 197, 248, 255]);
+        if let Some(path) = std::env::var_os("INCULAR_LOGO_MATTE_OUTPUT_DIR") {
+            std::fs::write(
+                std::path::Path::new(&path).join(format!("logo-matte-{name}-native.rgba")),
+                image.rgba8,
+            )
+            .unwrap();
+        }
+    }
+}
