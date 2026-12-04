@@ -1695,3 +1695,89 @@ fn diagonal_grid_pull_nests_both_stretches_and_disabling_retires_them_live() {
     assert_eq!((h.offset(), v.offset()), (0., 0.));
     scene.tree.verify_invariants().unwrap();
 }
+
+#[test]
+fn grid_release_motion_matches_flutter_for_a_fast_or_held_outward_pull() {
+    use incular_config::{Axis, Clip};
+    use incular_widgets::{Center, TwoDimensionalChildDelegate, TwoDimensionalScrollView};
+
+    for (axis, delta) in [
+        (Axis::Horizontal, Offset::new(40., 0.)),
+        (Axis::Vertical, Offset::new(0., 40.)),
+    ] {
+        for held in [false, true] {
+            let h = ScrollController::new();
+            let v = ScrollController::new();
+            let mut grid = TwoDimensionalScrollView::with_controllers(
+                TwoDimensionalChildDelegate::new(8, 8, |_| {
+                    Some(Widget::box_(Size::new(102.5, 95.), Color::WHITE))
+                }),
+                h.clone(),
+                v.clone(),
+                95.,
+                102.5,
+            );
+            for axis in [Axis::Horizontal, Axis::Vertical] {
+                grid.scrollable_mut()
+                    .set_axis_physics(axis, Some(ScrollPhysics::clamping()));
+            }
+            grid.viewport_mut().set_clip_behavior(Clip::None);
+            let mut scene = Scene::new(habitat(
+                Center::new(SizedBox::new().width(320.).height(260.).child(grid)),
+                false,
+            ));
+            assert_eq!((h.max_offset(), v.max_offset()), (500., 500.));
+            let start = Offset::new(400., 300.);
+            let send = |scene: &mut Scene, phase, position, millis| {
+                scene.tree.dispatch_gesture(PointerEvent {
+                    pointer: 1,
+                    position,
+                    phase,
+                    time: scene.base + Duration::from_millis(millis),
+                });
+            };
+            send(&mut scene, PointerPhase::Down, start, 1);
+            send(&mut scene, PointerPhase::Move, start + delta, 2);
+            scene.pump(20);
+            send(&mut scene, PointerPhase::Move, start + delta + delta, 21);
+            scene.pump(20);
+            assert_eq!((h.offset(), v.offset()), (0., 0.));
+            if held {
+                scene.pump_fling(300);
+                send(&mut scene, PointerPhase::Move, start + delta + delta, 341);
+                scene.pump_fling(60);
+            }
+            send(
+                &mut scene,
+                PointerPhase::Up,
+                start + delta + delta,
+                if held { 401 } else { 41 },
+            );
+            let flutter_trace = [
+                0.,
+                158.975_307_462_219_52,
+                315.905_876_757_196_3,
+                470.798_710_376_996_44,
+            ];
+            for frame in 0..25 {
+                scene.pump_fling(20);
+                let (moving, stationary) = match axis {
+                    Axis::Horizontal => (h.offset(), v.offset()),
+                    Axis::Vertical => (v.offset(), h.offset()),
+                };
+                let expected = if held {
+                    0.
+                } else {
+                    flutter_trace.get(frame).copied().unwrap_or(500.)
+                };
+                assert!(
+                    (f64::from(moving) - expected).abs() < 0.001,
+                    "{axis:?}, held={held}, frame {frame}: expected {expected}, got {moving}"
+                );
+                assert_eq!(stationary, 0.);
+            }
+            assert!(!h.is_scrolling() && !v.is_scrolling());
+            scene.tree.verify_invariants().unwrap();
+        }
+    }
+}

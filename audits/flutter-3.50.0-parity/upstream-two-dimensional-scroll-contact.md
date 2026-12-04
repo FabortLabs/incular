@@ -114,3 +114,16 @@ existing scroll notification and focus-scope mechanism. Replacing
 the controller pair transfers both subscriptions to the new pair.
 The original Flutter registration passes, and so do the focused
 two-axis, one-axis keyboard dismissal and scroll lifecycle targets.
+
+## Fast versus held release at the leading edge
+
+The authored pinned Flutter and native controls use identical contact
+timestamps under clamping physics. Both axis positions stay at zero
+during the outward pull. With a fast release, Flutter's velocity
+estimate starts an inward fling on the pulled axis; here the first
+20 ms samples are 0, 158.975, 315.906, and 470.799 px before clamping
+at 500 px. The native trace matches all 25 samples and the stationary
+axis remains at zero. Holding the contact before release keeps both
+positions at zero throughout. Both controllers finish idle in all
+four cases. This verifies an unexpected but shared gesture outcome,
+not a fix or a newly counted upstream registration.
