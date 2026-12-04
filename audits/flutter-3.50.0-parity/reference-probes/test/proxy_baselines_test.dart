@@ -26,59 +26,113 @@ class _RenderMeasureBaseline extends RenderProxyBox {
 }
 
 void main() {
-  testWidgets('semantics and backdrop proxies forward and clear real baselines', (
-    tester,
-  ) async {
-    const bounds = BoxConstraints.tightFor(width: 40, height: 20);
-    const outer = ValueKey('outer');
-    const leaf = ValueKey('leaf');
-    const proxy = ValueKey('proxy');
-    for (final isBackdrop in [false, true]) {
-      RenderBox? retained;
-      for (final hasBaseline in [false, true, null, false]) {
-        final Widget? child = hasBaseline == null
-            ? null
-            : _MeasureBaseline(
-                key: leaf,
-                child: hasBaseline
-                    ? const Text('Ag', textDirection: TextDirection.ltr)
-                    : const SizedBox(width: 40, height: 20),
-              );
-        await tester.pumpWidget(
-          Center(
-            child: SizedBox(
-              width: 40,
-              height: 20,
-              child: _MeasureBaseline(
-                key: outer,
-                child: isBackdrop
-                    ? BackdropFilter(
-                        key: proxy,
-                        filter: ui.ImageFilter.blur(sigmaX: 1, sigmaY: 1),
-                        child: child,
-                      )
-                    : Semantics(key: proxy, child: child),
+  testWidgets(
+    'semantics and backdrop proxies forward and clear real baselines',
+    (tester) async {
+      const bounds = BoxConstraints.tightFor(width: 40, height: 20);
+      const outer = ValueKey('outer');
+      const leaf = ValueKey('leaf');
+      const proxy = ValueKey('proxy');
+      for (final isBackdrop in [false, true]) {
+        RenderBox? retained;
+        for (final hasBaseline in [false, true, null, false]) {
+          final Widget? child = hasBaseline == null
+              ? null
+              : _MeasureBaseline(
+                  key: leaf,
+                  child: hasBaseline
+                      ? const Text('Ag', textDirection: TextDirection.ltr)
+                      : const SizedBox(width: 40, height: 20),
+                );
+          await tester.pumpWidget(
+            Center(
+              child: SizedBox(
+                width: 40,
+                height: 20,
+                child: _MeasureBaseline(
+                  key: outer,
+                  child: isBackdrop
+                      ? BackdropFilter(
+                          key: proxy,
+                          filter: ui.ImageFilter.blur(sigmaX: 1, sigmaY: 1),
+                          child: child,
+                        )
+                      : Semantics(key: proxy, child: child),
+                ),
               ),
             ),
-          ),
-        );
-        final render = tester.renderObject<RenderBox>(find.byKey(proxy));
-        retained ??= render;
-        expect(render, same(retained));
-        expect(render.getDryLayout(bounds), const Size(40, 20));
+          );
+          final render = tester.renderObject<RenderBox>(find.byKey(proxy));
+          retained ??= render;
+          expect(render, same(retained));
+          expect(render.getDryLayout(bounds), const Size(40, 20));
 
-        final measured = tester
-            .renderObject<_RenderMeasureBaseline>(find.byKey(outer))
-            .actual;
-        final measuredLeaf = hasBaseline == null
-            ? null
-            : tester.renderObject<_RenderMeasureBaseline>(find.byKey(leaf));
-        final dry = measuredLeaf?.getDryBaseline(bounds, TextBaseline.alphabetic);
-        expect(measured != null, hasBaseline == true);
-        expect(measured, measuredLeaf?.actual);
-        expect(dry != null, hasBaseline == true);
-        expect(render.getDryBaseline(bounds, TextBaseline.alphabetic), dry);
+          final measured = tester
+              .renderObject<_RenderMeasureBaseline>(find.byKey(outer))
+              .actual;
+          final measuredLeaf = hasBaseline == null
+              ? null
+              : tester.renderObject<_RenderMeasureBaseline>(find.byKey(leaf));
+          final dry = measuredLeaf?.getDryBaseline(
+            bounds,
+            TextBaseline.alphabetic,
+          );
+          expect(measured != null, hasBaseline == true);
+          expect(measured, measuredLeaf?.actual);
+          expect(dry != null, hasBaseline == true);
+          expect(render.getDryBaseline(bounds, TextBaseline.alphabetic), dry);
+        }
       }
-    }
-  });
+    },
+  );
+  testWidgets(
+    'ordinary clips forward their retained child baseline in every clip mode',
+    (tester) async {
+      const bounds = BoxConstraints(maxWidth: 60, maxHeight: 50);
+      const proxyKey = ValueKey('clip');
+      const leaf = Text(
+        'a',
+        textDirection: TextDirection.ltr,
+        style: TextStyle(fontFamily: 'FlutterTest', fontSize: 16),
+      );
+      for (final kind in [0, 1, 2, 3]) {
+        RenderBox? retained;
+        for (final mode in Clip.values) {
+          final Widget clip = switch (kind) {
+            0 => ClipRect(key: proxyKey, clipBehavior: mode, child: leaf),
+            1 => ClipRRect(
+              key: proxyKey,
+              clipBehavior: mode,
+              borderRadius: BorderRadius.circular(3),
+              child: leaf,
+            ),
+            2 => ClipOval(key: proxyKey, clipBehavior: mode, child: leaf),
+            _ => ClipPath(key: proxyKey, clipBehavior: mode, child: leaf),
+          };
+          await tester.pumpWidget(
+            Center(
+              child: ConstrainedBox(
+                constraints: bounds,
+                child: _MeasureBaseline(child: clip),
+              ),
+            ),
+          );
+          final box = tester.renderObject<RenderBox>(find.byKey(proxyKey));
+          retained ??= box;
+          expect(box, same(retained));
+          expect(box.getDryLayout(bounds), const Size(16, 16));
+          expect(box.getDryBaseline(bounds, TextBaseline.alphabetic), 12);
+          expect(box.size, const Size(16, 16));
+          expect(
+            tester
+                .renderObject<_RenderMeasureBaseline>(
+                  find.byType(_MeasureBaseline),
+                )
+                .actual,
+            12,
+          );
+        }
+      }
+    },
+  );
 }

@@ -57,3 +57,49 @@ fn a_childless_backdrop_proxy_has_no_dry_or_actual_baseline() {
         None => BackdropFilter::without_child(GaussianBlur::uniform(1.)).into(),
     });
 }
+
+#[test]
+fn ordinary_clips_forward_the_retained_child_baseline_regardless_of_clip_mode() {
+    use incular_config::Clip;
+    use incular_text::{TextEngine, TextStyle};
+    use incular_widgets::{ClipOval, ClipPath, ClipRRect, ClipRect};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let bytes = std::fs::read(font).unwrap();
+    let family = "Pinned Flutter clip baseline";
+    for kind in 0..4 {
+        let scene = |mode| {
+            let leaf = Text::new("a")
+                .text_direction(TextDirection::Ltr)
+                .style(TextStyle::new().font_family(family).font_size(16.));
+            match kind {
+                0 => Widget::from(ClipRect::new(leaf).clip_behavior(mode)),
+                1 => Widget::from(ClipRRect::new(3., leaf).clip_behavior(mode)),
+                2 => Widget::from(ClipOval::new(leaf).clip_behavior(mode)),
+                _ => Widget::from(ClipPath::builder().child(leaf).clip_behavior(mode).build()),
+            }
+        };
+        let mut engine = TextEngine::with_system_fonts(false);
+        assert!(engine.register_font_bytes_as(family, bytes.clone()));
+        let mut tree = WidgetTree::with_text_engine(engine);
+        let root = tree.mount(scene(Clip::HardEdge)).unwrap();
+        let id = tree.render_id(root).unwrap();
+        let bounds = Constraints::at_most(60., 50.);
+        for clip in [
+            Clip::HardEdge,
+            Clip::None,
+            Clip::AntiAlias,
+            Clip::AntiAliasWithSaveLayer,
+        ] {
+            tree.update(root, scene(clip)).unwrap();
+            assert_eq!(tree.render_id(root), Some(id));
+            assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(16., 16.)));
+            assert_eq!(tree.dry_alphabetic_baseline(id, bounds), Some(12.));
+            tree.layout(bounds).unwrap();
+            assert_eq!(tree.element_layout_size(root), Some(Size::new(16., 16.)));
+            assert_eq!(tree.baseline(id), Some(12.));
+        }
+    }
+}

@@ -761,11 +761,15 @@ impl WidgetTree {
             | RenderKind::ClipPath { .. } => {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, constraints)?;
-                    let size = self
-                        .render_live(child, "retained render must remain live")
-                        .size;
+                    let child = self.render_live(child, "retained render must remain live");
+                    let size = child.size;
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(0.0);
+                    self.render_live_mut(id, "clip render remains live")
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (constraints.constrain(size), ChildOffsets::One(Offset::ZERO))
                 } else {
+                    self.render_live_mut(id, "clip render remains live")
+                        .set_baseline_metrics(None, None);
                     (constraints.constrain(Size::ZERO), ChildOffsets::default())
                 }
             }

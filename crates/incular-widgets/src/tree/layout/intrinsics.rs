@@ -59,6 +59,9 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
                     | ChildLayoutMode::IgnoreBaseline,
             }
             | RenderKind::ClipRect { .. }
+            | RenderKind::ClipRRect { .. }
+            | RenderKind::ClipOval { .. }
+            | RenderKind::ClipPath { .. }
             | RenderKind::Gesture
             | RenderKind::Flexible { .. }
             | RenderKind::RepaintBoundary

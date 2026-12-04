@@ -330,3 +330,20 @@ its baseline policy. Hidden wrappers that explicitly preserve space
 continue to measure like a visible box. This is a geometry change;
 focus retention, pointer routing and rendering policy are unchanged.
 This authored comparison adds no original registration credit.
+
+## Ordinary clips do not change text baselines
+
+The authored pinned `proxy_baselines_test.dart` compares rectangle,
+rounded rectangle, oval and path clips using 16 px FlutterTest text.
+The measured child remains 16 × 16 with baseline 12 in every clip
+mode, including no clip and antialiasing with a save layer. Both live
+and dry baseline queries agree, with the same retained clip object
+across mode changes.
+
+Incular now forwards the child's real and dry baseline through
+these clip proxies. Changing a clip remains a paint/hit policy
+rather than a reason to recalculate its text layout. The dry size
+and intrinsic queries pass through the same child. This authored
+comparison does not add original registration credit.
+Both authored pinned checks and 44 focused native checks passed; the
+clip baseline test was rerun with all four modes.

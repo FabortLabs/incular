@@ -565,6 +565,10 @@ impl RenderFeatureState {
             | RenderKind::Align { .. }
             | RenderKind::Padding { .. }
             | RenderKind::Visibility { .. }
+            | RenderKind::ClipRect { .. }
+            | RenderKind::ClipRRect { .. }
+            | RenderKind::ClipOval { .. }
+            | RenderKind::ClipPath { .. }
             | RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Single(_),
             } => FeatureClass::BaselineMetrics,
