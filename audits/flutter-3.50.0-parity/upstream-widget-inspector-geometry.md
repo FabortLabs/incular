@@ -632,3 +632,16 @@ The picker also ignores a delayed Stop or selection result from a
 different window while a new window owns the picker. The new picker
 continues until its own stop result. This preserves the native
 per-window input boundary without changing the wire format.
+
+## A streamed replacement of the inspector root
+
+A runtime remount supplies the before and after trees to a live-delta
+fixture. A Remove and Insert batch does not identify the next tree root.
+Previously the client retained the removed root ID and displayed an
+empty tree. It now requests one complete snapshot when the current root
+disappears. Repeated deltas and frame telemetry do not start another
+request while that snapshot is outstanding.
+
+On arrival the new root and its rows become visible, and selection
+no longer points at a widget from the retired tree. This is native
+transport regression coverage, not an original Flutter registration.

@@ -1104,9 +1104,11 @@ async fn apply_message<S>(
         Message::Event(TargetEvent::FrameRecord(frame)) => {
             let retry_window = if let Ok(mut state) = model.lock() {
                 state.note_frame_arrival(frame.window);
-                let retry_window = (!state.tree_retry_sent && state.rows.is_empty())
-                    .then_some(state.active_window)
-                    .flatten();
+                let retry_window = (!state.tree_retry_sent
+                    && !state.tree_resync_pending
+                    && state.rows.is_empty())
+                .then_some(state.active_window)
+                .flatten();
                 if retry_window.is_some() {
                     state.tree_retry_sent = true;
                 }
@@ -1139,22 +1141,35 @@ async fn apply_message<S>(
             deltas,
             tree_revision,
         }) => {
-            let refresh = if let Ok(mut state) = model.lock()
+            let follow_up = if let Ok(mut state) = model.lock()
                 && state.active_window == Some(window)
             {
-                state.apply_streamed_tree(tree_revision, deltas)
+                let live_root = |state: &InspectorModel| {
+                    state.roots.get(&window).is_some_and(|root| state.nodes.contains_key(root))
+                };
+                let had_root = live_root(&state);
+                let refresh = state.apply_streamed_tree(tree_revision, deltas);
+                if had_root && !live_root(&state) && !state.tree_resync_pending {
+                    // A structural delta can remove the old root but does
+                    // not nominate the next root. Ask the target once rather
+                    // than selecting an arbitrary inserted node.
+                    state.tree_resync_pending = true;
+                    Some(RequestMethod::GetWidgetTree { window })
+                } else {
+                    refresh.map(|id| RequestMethod::GetNodeDetails { id })
+                }
             } else {
                 None
             };
-            if let Some(id) = refresh {
-                let _ = send_internal_request(
-                    model,
-                    sink,
-                    next,
-                    pending,
-                    RequestMethod::GetNodeDetails { id },
-                )
-                .await;
+            if let Some(request) = follow_up {
+                let repairing = matches!(request, RequestMethod::GetWidgetTree { .. });
+                if send_internal_request(model, sink, next, pending, request).await.is_err()
+                    && repairing
+                    && let Ok(mut state) = model.lock()
+                    && state.active_window == Some(window)
+                {
+                    state.tree_resync_pending = false;
+                }
             }
         }
         Message::Event(TargetEvent::WidgetSelectedByUser { window, id }) => {
@@ -1968,6 +1983,127 @@ mod tests {
                 0, &mut sink, &mut next, &mut pending,
             ).await;
             assert_eq!(model.lock().unwrap().details, Some(second_details));
+        });
+    }
+
+    #[test]
+    fn a_streamed_root_replacement_requests_one_authoritative_snapshot() {
+        use incular::prelude::{Center, Widget};
+        use incular::runtime::Runtime;
+        let first = Widget::from(Column::new([
+            Text::new("Old root child").text_direction(TextDirection::Ltr)
+        ]));
+        let second = Widget::from(Center::new(
+            Text::new("New root child").text_direction(TextDirection::Ltr),
+        ));
+        let mut runtime = Runtime::new(first).unwrap();
+        let window = DevWindowId::new(1, 0);
+        let snapshot = |runtime: &mut Runtime| {
+            runtime
+                .run_frame_at(Constraints::tight(Size::new(200., 100.)), Instant::now())
+                .unwrap();
+            let tree = runtime.tree();
+            let (mut nodes, truncated) = tree.devtools_snapshot(tree.root().unwrap(), false);
+            let root = Box::new(nodes.remove(0));
+            TreeDelta::Snapshot {
+                window,
+                root,
+                nodes,
+                truncated,
+            }
+        };
+        let first = snapshot(&mut runtime);
+        let TreeDelta::Snapshot {
+            root: old_root,
+            nodes: old_nodes,
+            ..
+        } = &first
+        else {
+            unreachable!();
+        };
+        let old_id = old_root.id;
+        let old_leaf = old_nodes
+            .iter()
+            .find(|node| node.label.as_deref() == Some("Old root child"))
+            .unwrap()
+            .id;
+        let mut delta: Vec<_> = std::iter::once(old_root.as_ref())
+            .chain(old_nodes)
+            .map(|node| TreeDelta::Remove { id: node.id })
+            .collect();
+        let mut state = InspectorModel::default();
+        state.apply_tree(1, [first]);
+        assert!(state.select_node(old_leaf));
+
+        runtime.tree_mut().mount(second).unwrap();
+        let snapshot = snapshot(&mut runtime);
+        let TreeDelta::Snapshot { root, nodes, .. } = &snapshot else {
+            unreachable!();
+        };
+        let new_root = root.id;
+        assert_ne!(new_root, old_id);
+        delta.extend(
+            std::iter::once(root.as_ref())
+                .chain(nodes)
+                .cloned()
+                .map(|node| TreeDelta::Insert {
+                    node: Box::new(node),
+                }),
+        );
+        let model = Arc::new(crate::inspector::ModelCell::new(state));
+        let updates = Arc::new(tokio::sync::Notify::new());
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            let mut sink = futures_util::sink::drain();
+            let mut next = 1;
+            let mut pending = HashMap::new();
+            for _ in 0..2 {
+                apply_message(
+                    &model, &updates,
+                    Message::Event(TargetEvent::WidgetTreeDeltas {
+                        window, deltas: delta.clone(), tree_revision: 2,
+                    }),
+                    0, &mut sink, &mut next, &mut pending,
+                ).await;
+            }
+            apply_message(
+                &model,
+                &updates,
+                Message::Event(TargetEvent::FrameRecord(incular_devtools_protocol::FrameRecordEvent {
+                    window,
+                    frame: 2,
+                    timings: Default::default(),
+                    budget_us: None,
+                    over_budget: false,
+                    draw_calls: 0,
+                    instances: 0,
+                    upload_bytes: 0,
+                    pipelines_created: 0,
+                })),
+                0,
+                &mut sink,
+                &mut next,
+                &mut pending,
+            ).await;
+            assert_eq!(next, 2, "a replaced root must request exactly one repair");
+            assert!(matches!(pending[&1].body, RequestMethod::GetWidgetTree { window: requested } if requested == window));
+            {
+                let state = model.lock().unwrap();
+                assert_eq!(state.selected_node(), None);
+                assert!(!state.nodes.contains_key(&old_leaf));
+                assert!(state.tree_resync_pending);
+            }
+            apply_message(
+                &model, &updates,
+                Message::Response {
+                    request_id: 1,
+                    payload: Ok(ResponsePayload::WidgetTree { deltas: vec![snapshot], tree_revision: 2 }),
+                },
+                0, &mut sink, &mut next, &mut pending,
+            ).await;
+            let state = model.lock().unwrap();
+            assert_eq!(state.selected_node(), Some(new_root));
+            assert_eq!(state.rows.first().map(|row| row.id), Some(new_root));
+            assert!(!state.tree_resync_pending);
         });
     }
 
