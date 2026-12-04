@@ -783,6 +783,6 @@ impl Lerp for Constraints {
             return *other;
         }
         self.try_lerp(*other, t)
-            .unwrap_or_else(|_| if t < 0.5 { *self } else { *other })
+            .unwrap_or(if t < 0.5 { *self } else { *other })
     }
 }
