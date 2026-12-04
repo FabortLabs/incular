@@ -1276,7 +1276,7 @@ impl Runtime {
                 apply(String::new()),
             ));
         }
-        let anchors = self.text_field_menu_anchors(field, snapshot.caret_rect.origin);
+        let anchors = self.text_field_spell_menu_anchors(field, snapshot.caret_rect.origin);
         self.hide_text_field_handles(field);
         self.frame_requested = true;
         menu.show_spell_check(anchors, buttons, span)
@@ -3228,7 +3228,7 @@ impl Runtime {
         }
     }
 
-    /// Shows the focused editor's retained selection toolbar at its caret
+    /// Shows the focused editor's retained toolbar for its selection
     /// without synthesizing a pointer gesture.
     ///
     /// Returns false for an unfocused or missing editor, an already open
@@ -3275,10 +3275,9 @@ impl Runtime {
         if menu.is_showing() {
             return false;
         }
-        let Some(snapshot) = self.tree.text_field_input_geometry(field) else {
+        let Some(anchors) = self.tree.editable_selection_toolbar_anchors(field) else {
             return false;
         };
-        let anchors = self.text_field_menu_anchors(field, snapshot.caret_rect.origin);
         self.present_editable_toolbar(field, &menu, anchors)
     }
 
@@ -3367,14 +3366,14 @@ impl Runtime {
     /// field has a context menu builder.
     fn show_text_field_touch_menu(&mut self, field: ElementId, position: Offset) {
         if let Some(menu) = self.tree.text_field_context_menu(field) {
-            let anchors = self.text_field_menu_anchors(field, position);
+            let anchors = self.tree.editable_selection_toolbar_anchors(field)
+                .unwrap_or_else(|| TextSelectionToolbarAnchors::at(position));
             self.present_editable_toolbar(field, &menu, anchors);
         }
     }
 
-    /// `EditableText.contextMenuAnchors`: at the press's x, above the top of
-    /// the selection's line, or below its bottom.
-    fn text_field_menu_anchors(
+    /// The spelling menu has its own caret-based placement.
+    fn text_field_spell_menu_anchors(
         &self,
         field: ElementId,
         position: Offset,

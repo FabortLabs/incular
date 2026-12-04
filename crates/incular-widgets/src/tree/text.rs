@@ -4643,18 +4643,40 @@ impl WidgetTree {
     /// uses the whole editor width rather than just the selected glyphs.
     #[must_use]
     pub fn editable_selection_menu_rect(&self, id: ElementId) -> Option<Rect> {
-        use incular_text::TextAffinity::{Downstream, Upstream};
+        self.editable_selection_menu_geometry(id).map(|(selection, _)| selection)
+    }
 
+    /// Geometry for a selection-invoked toolbar, separate from a
+    /// secondary-click toolbar at the pointer location.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn editable_selection_toolbar_anchors(
+        &self,
+        id: ElementId,
+    ) -> Option<crate::TextSelectionToolbarAnchors> {
+        let (selection, editor) = self.editable_selection_menu_geometry(id)?;
+        if selection == Rect::default() {
+            return Some(crate::TextSelectionToolbarAnchors::at(Offset::ZERO));
+        }
+        let x = selection.origin.x + selection.size.width / 2.;
+        let clamped_y = |y: f32| y.clamp(editor.origin.y, editor.origin.y + editor.size.height);
+        Some(crate::TextSelectionToolbarAnchors {
+            primary_anchor: Offset::new(x, clamped_y(selection.origin.y)),
+            secondary_anchor: Some(Offset::new(
+                x,
+                clamped_y(selection.origin.y + selection.size.height),
+            )),
+        })
+    }
+
+    fn editable_selection_menu_geometry(&self, id: ElementId) -> Option<(Rect, Rect)> {
         let render = self.render_id(id)?;
         let node = self.renders.get(render.0)?;
         let RenderKind::TextField(field) = node.object.kind() else {
             return None;
         };
-        let layout = node.field_layout()?;
-        let state = self.text_field_state_live(render);
-        let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
-        let preferred_height = layout.metrics().line_height;
-        let (selection, empty, edge_clusters) = field.controller.with_value(|value| {
+        let preferred_height = node.field_layout()?.metrics().line_height;
+        let (selection, edge_clusters) = field.controller.with_value(|value| {
             let selection = value.selection;
             let range = selection.range();
             let clusters = value.text.get(range.as_range()).filter(|s| !s.is_empty()).map(|_| {
@@ -4663,7 +4685,7 @@ impl WidgetTree {
                     TextRange::new(previous_grapheme_boundary(&value.text, range.end), range.end),
                 )
             });
-            (selection, value.text.is_empty(), clusters)
+            (selection, clusters)
         });
         let glyph_height = |range| {
             self.editable_composing_rect(id, range)
@@ -4673,33 +4695,35 @@ impl WidgetTree {
             (preferred_height, preferred_height),
             |(start, end)| (glyph_height(start), glyph_height(end)),
         );
-        let padding = field.content_padding;
-        let content_top = text_field_content_top(
-            field,
-            node.size.height,
-            preferred_height,
-            padding,
-        );
-        let endpoint = |byte, affinity| {
-            let (x, y, line_height) = text_field_caret_geometry(&layout, byte, affinity, empty, field);
-            Offset::new(
-                x + padding.left - scroll.x,
-                y + line_height + content_top - scroll.y,
-            )
-        };
-        let (first, last) = if selection.is_collapsed() {
-            let point = endpoint(selection.extent, field.controller.caret_affinity());
-            (point, point)
-        } else {
-            (endpoint(selection.start(), Downstream), endpoint(selection.end(), Upstream))
-        };
+        let endpoints =
+            self.editable_selection_endpoints(id, selection, field.controller.caret_affinity())?;
+        let (first, last) = (endpoints.first()?.point, endpoints.last()?.point);
 
-        let world = self.render_world_transform(render);
-        let a = world.transform_point(Offset::ZERO);
-        let b = world.transform_point(Offset::new(node.size.width, node.size.height));
-        if [a.x, a.y, b.x, b.y].into_iter().any(f32::is_nan) {
-            return Some(Rect::default());
+        // Flutter projects the two opposite editor corners, then uses
+        // untransformed text offsets relative to that region for menus.
+        // Unlike selection handles, these anchors don't follow the
+        // projection of each glyph endpoint.
+        let corner = Offset::new(node.size.width, node.size.height);
+        let (a, b) = if self.has_projective_paint_ancestor(render, true) {
+            let matrix = self.render_world_paint_matrix_with_wheel_projection(render, true);
+            let project = |point: Offset| {
+                let point = matrix.transform_point(incular_core::Point64::new(
+                    f64::from(point.x), f64::from(point.y),
+                ));
+                Offset::new(point.x as f32, point.y as f32)
+            };
+            (project(Offset::ZERO), project(corner))
+        } else {
+            let world = self.render_world_transform(render);
+            (world.transform_point(Offset::ZERO), world.transform_point(corner))
+        };
+        if [a.x, a.y, b.x, b.y].into_iter().any(|value| !value.is_finite()) {
+            return Some((Rect::default(), Rect::default()));
         }
+        let editor = Rect::from_origin_size(
+            Offset::new(a.x.min(b.x), a.y.min(b.y)),
+            Size::maybe_new((a.x - b.x).abs(), (a.y - b.y).abs())?,
+        );
         let left = a.x.min(b.x);
         let top = a.y.min(b.y);
         let crosses_lines = last.y - first.y > end_height / 2.;
@@ -4710,10 +4734,11 @@ impl WidgetTree {
         };
         let rect_top = top + first.y - start_height;
         let rect_bottom = top + last.y;
-        Some(Rect::from_origin_size(
+        let selection = Rect::from_origin_size(
             Offset::new(left, rect_top),
             Size::maybe_new(right - left, rect_bottom - rect_top)?,
-        ))
+        );
+        Some((selection, editor))
     }
 
     /// Checks the selection against the editable viewport, any ancestor
