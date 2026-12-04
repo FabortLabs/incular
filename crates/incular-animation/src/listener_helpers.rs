@@ -40,6 +40,8 @@ impl<T: ?Sized> Hash for Identity<T> {
 /// A recoverable failure while calling a local animation listener.
 pub type AnimationListenerPanic = Box<dyn Any + Send + 'static>;
 
+type StatusListeners = ObserverList<Identity<dyn Fn(AnimationStatus)>>;
+
 /// Observer storage for an animation that only needs its parent while observed.
 ///
 /// The first registration of either kind starts parent observation. Only
@@ -47,7 +49,7 @@ pub type AnimationListenerPanic = Box<dyn Any + Send + 'static>;
 /// fire once per identity; status callbacks fire for each registration.
 pub struct LazyAnimationListeners {
     values: RefCell<HashedObserverList<Identity<dyn Fn()>>>,
-    statuses: RefCell<ObserverList<Identity<dyn Fn(AnimationStatus)>>>,
+    statuses: RefCell<StatusListeners>,
     start: Box<dyn Fn()>,
     stop: Box<dyn Fn()>,
 }

@@ -88,18 +88,18 @@ fn status_listener_iteration_retains_duplicate_registrations_in_order() {
     });
     let third = controller.add_status_listener(record(&log, "listener3"));
     removals.set([first, third]);
-    let _ = controller.forward_on_next_tick();
+    controller.forward_on_next_tick();
     assert_eq!(log.take(), ["listener1", "listener2"]);
-    let _ = controller.reverse_on_next_tick();
+    controller.reverse_on_next_tick();
     assert_eq!(log.take(), ["listener2", "listener4"]);
-    let _ = controller.forward_on_next_tick();
+    controller.forward_on_next_tick();
     assert_eq!(log.take(), ["listener2", "listener4", "listener4"]);
 
     assert!(controller.remove_status_listener(middle));
     let ids = added.take();
     assert_eq!(ids.len(), 3);
     assert!(controller.remove_status_listener(ids[1]));
-    let _ = controller.reverse_on_next_tick();
+    controller.reverse_on_next_tick();
     assert_eq!(log.take(), ["listener4", "listener4"]);
 }
 
@@ -149,7 +149,7 @@ fn a_throwing_listener_is_reported_without_skipping_other_callbacks() {
                 controller.add_status_listener(record(&log, "listener1"));
                 controller.add_status_listener(move |_| bad());
                 controller.add_status_listener(record(&log, "listener2"));
-                let _ = controller.forward_on_next_tick();
+                controller.forward_on_next_tick();
             }
         }
         assert_eq!(log.take(), ["listener1", "badListener", "listener2"]);

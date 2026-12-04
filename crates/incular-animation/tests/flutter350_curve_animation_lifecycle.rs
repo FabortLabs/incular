@@ -48,7 +48,7 @@ fn linear_curved_and_reversed_wrappers_inherit_different_direction_durations() {
         .into();
     let reversed = curved.clone().reversed();
     let now = Instant::now();
-    let _ = parent.forward_on_next_tick();
+    parent.forward_on_next_tick();
     assert_eq!(curved.status(), AnimationStatus::Forward);
     assert_eq!(reversed.status(), AnimationStatus::Reverse);
     let compare = |expected: f32| {
@@ -72,7 +72,7 @@ fn linear_curved_and_reversed_wrappers_inherit_different_direction_durations() {
     parent.tick(now + ms(101));
     assert_eq!(curved.status(), AnimationStatus::Completed);
     assert_eq!(reversed.status(), AnimationStatus::Dismissed);
-    let _ = parent.reverse_on_next_tick();
+    parent.reverse_on_next_tick();
     assert_eq!(curved.status(), AnimationStatus::Reverse);
     assert_eq!(reversed.status(), AnimationStatus::Forward);
     for index in 0..=5 {
@@ -99,12 +99,12 @@ fn disposing_a_curved_animation_freezes_its_curve_direction_not_parent_reads() {
         let notifications = notifications.clone();
         move || notifications.set(notifications.get() + 1)
     });
-    let _ = parent.forward_from_on_next_tick(0.5);
+    parent.forward_from_on_next_tick(0.5);
     assert_eq!(parent.status(), AnimationStatus::Forward);
     assert_eq!(curved.value(), 1.);
     parent.set_value(1.);
     assert_eq!(parent.status(), AnimationStatus::Completed);
-    let _ = parent.reverse_from_on_next_tick(0.5);
+    parent.reverse_from_on_next_tick(0.5);
     assert_eq!(parent.status(), AnimationStatus::Reverse);
     assert_eq!(curved.value(), 0.);
     assert!(!curved.is_disposed());
@@ -114,7 +114,7 @@ fn disposing_a_curved_animation_freezes_its_curve_direction_not_parent_reads() {
     let before = notifications.get();
     parent.set_value(0.);
     assert_eq!(parent.status(), AnimationStatus::Dismissed);
-    let _ = parent.forward_from_on_next_tick(0.5);
+    parent.forward_from_on_next_tick(0.5);
     assert_eq!(parent.status(), AnimationStatus::Forward);
     assert_eq!(curved.value(), 0.);
     assert!(
@@ -143,7 +143,7 @@ fn animation_wrappers_have_one_line_diagnostics_in_either_direction() {
             .reverse_curve(incular_animation::Curves::ELASTIC_OUT),
     );
     let controller = AnimationController::new(ms(500)).with_value(0.5);
-    let _ = controller.reverse_on_next_tick();
+    controller.reverse_on_next_tick();
     one_line(
         CurvedAnimation::new(&controller, Curve::Ease)
             .reverse_curve(incular_animation::Curves::ELASTIC_OUT),
@@ -217,7 +217,9 @@ fn wrapped_animation_lifetimes_emit_exactly_one_create_and_dispose() {
     let events = events.borrow();
     assert_eq!(events.len(), 4);
     for (pair, expected) in events
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .zip(["CurvedAnimation", "TrainHoppingAnimation"])
     {
         assert_eq!(pair[0].class_name, expected);

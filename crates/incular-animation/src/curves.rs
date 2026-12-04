@@ -608,8 +608,7 @@ impl Curve {
                     let flipped = (1.0 - x2, 1.0 - y2, 1.0 - x1, 1.0 - y1);
                     NAMED_CUBICS
                         .iter()
-                        .cloned()
-                        .find(|named| {
+                        .find(|&named| {
                             named.cubic_points().is_some_and(|points| {
                                 [
                                     points.0 - flipped.0,
@@ -621,6 +620,7 @@ impl Curve {
                                 .all(|difference| difference.abs() < 1e-5)
                             })
                         })
+                        .cloned()
                         .unwrap_or(Self::CubicBezier {
                             x1: flipped.0,
                             y1: flipped.1,

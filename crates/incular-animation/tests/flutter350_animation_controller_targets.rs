@@ -167,7 +167,7 @@ fn a_projected_endpoint_does_not_replace_the_real_completion_bound() {
     let controller = AnimationController::new(Duration::from_secs(1));
     let start = Instant::now();
     let near_end = start + Duration::from_nanos(999_999_990);
-    let _ = controller.forward(start);
+    controller.forward(start);
     let _ = controller.tick(near_end);
     assert_eq!(controller.value(), 1.);
     assert!(controller.value_f64() < 1.);
@@ -282,31 +282,31 @@ fn absent_duration_reports_the_operation_that_cannot_start() {
         (
             "forward",
             panic_text(|| {
-                let _ = controller.forward(now);
+                controller.forward(now);
             }),
         ),
         (
             "reverse",
             panic_text(|| {
-                let _ = controller.reverse(now);
+                controller.reverse(now);
             }),
         ),
         (
             "animateTo",
             panic_text(|| {
-                let _ = controller.animate_to(now, 0.8);
+                controller.animate_to(now, 0.8);
             }),
         ),
         (
             "animateBack",
             panic_text(|| {
-                let _ = controller.animate_back(now, 0.8);
+                controller.animate_back(now, 0.8);
             }),
         ),
         (
             "repeat",
             panic_text(|| {
-                let _ = controller.repeat(now, false);
+                controller.repeat(now, false);
             }),
         ),
     ] {
@@ -337,7 +337,7 @@ fn reverse_duration_alone_is_enough_for_animate_back_but_not_forward() {
     assert_eq!(controller.value(), 0.8);
     assert_eq!(&*log.borrow(), &[Reverse, Dismissed]);
     let _ = panic_text(|| {
-        let _ = controller.forward(now);
+        controller.forward(now);
     });
 }
 
@@ -350,7 +350,7 @@ fn explicit_timing_and_explicit_zero_differ_from_an_absent_default() {
     let _ = controller.tick(now + ms(100));
     let value = controller.value();
     let _ = panic_text(|| {
-        let _ = controller.forward_from(now + ms(100), 1.);
+        controller.forward_from(now + ms(100), 1.);
     });
     assert!(!active.is_canceled());
     assert!(controller.is_animating());
@@ -502,20 +502,20 @@ fn all_original_ticker_operations_reject_a_disposed_controller() {
     let now = Instant::now();
     let rejected = [
         panic_text(|| {
-            let _ = other_handle.animate_back(now, 0.);
+            other_handle.animate_back(now, 0.);
         }),
         panic_text(|| {
-            let _ = other_handle.animate_to(now, 0.);
+            other_handle.animate_to(now, 0.);
         }),
         panic_text(|| {
-            let _ = other_handle.animate_with(GravitySimulation::new(0., 0., 0., 0.));
+            other_handle.animate_with(GravitySimulation::new(0., 0., 0., 0.));
         }),
         panic_text(|| other_handle.stop()),
         panic_text(|| {
-            let _ = other_handle.forward(now);
+            other_handle.forward(now);
         }),
         panic_text(|| {
-            let _ = other_handle.reverse(now);
+            other_handle.reverse(now);
         }),
     ];
     assert!(
@@ -534,7 +534,7 @@ fn missing_duration_diagnostics_include_the_complete_pinned_remediation() {
     let cases = [
         (
             panic_text(|| {
-                let _ = controller.forward(now);
+                controller.forward(now);
             }),
             [
                 "   AnimationController.forward() called with no default duration.",
@@ -545,7 +545,7 @@ fn missing_duration_diagnostics_include_the_complete_pinned_remediation() {
         ),
         (
             panic_text(|| {
-                let _ = controller.reverse(now);
+                controller.reverse(now);
             }),
             [
                 "   AnimationController.reverse() called with no default duration or",
@@ -558,7 +558,7 @@ fn missing_duration_diagnostics_include_the_complete_pinned_remediation() {
         ),
         (
             panic_text(|| {
-                let _ = controller.animate_to(now, 0.8);
+                controller.animate_to(now, 0.8);
             }),
             [
                 "   AnimationController.animateTo() called with no explicit duration",
@@ -572,7 +572,7 @@ fn missing_duration_diagnostics_include_the_complete_pinned_remediation() {
         ),
         (
             panic_text(|| {
-                let _ = controller.animate_back(now, 0.8);
+                controller.animate_back(now, 0.8);
             }),
             [
                 "   AnimationController.animateBack() called with no explicit",
@@ -601,25 +601,25 @@ fn controller_errors_keep_operation_context_and_the_disposed_controller_identity
     for (diagnostic, operation) in [
         (
             panic_text(|| {
-                let _ = controller.forward(now);
+                controller.forward(now);
             }),
             "AnimationController.forward()",
         ),
         (
             panic_text(|| {
-                let _ = controller.reverse(now);
+                controller.reverse(now);
             }),
             "AnimationController.reverse()",
         ),
         (
             panic_text(|| {
-                let _ = controller.animate_to(now, 0.5);
+                controller.animate_to(now, 0.5);
             }),
             "AnimationController.animateTo()",
         ),
         (
             panic_text(|| {
-                let _ = controller.repeat(now, false);
+                controller.repeat(now, false);
             }),
             "AnimationController.repeat()",
         ),
