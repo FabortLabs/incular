@@ -371,16 +371,33 @@ fn changing_reverse_keeps_the_contact_and_uses_the_new_direction_immediately() {
 
 #[test]
 fn page_semantics_change_axes_without_changing_extent_or_native_node_id() {
-    for snap in [true, false] {
-        verify_page_semantics_direction_and_snap(snap);
+    for (fraction, snap, initial, settled, page) in [
+        (1., true, 240., 360., 3.),
+        (1., false, 240., 336., 2.8),
+        (0.75, true, 180., 270., 3.),
+        (1.25, true, 315., 465., 3.),
+        (2., true, 540., 540., 2.),
+        (2., false, 540., 636., 2.4),
+    ] {
+        verify_page_semantics_direction_and_snap(fraction, snap, initial, settled, page);
     }
 }
 
-fn verify_page_semantics_direction_and_snap(snap: bool) {
+fn verify_page_semantics_direction_and_snap(
+    fraction: f32,
+    snap: bool,
+    initial: f32,
+    settled: f32,
+    expected_page: f32,
+) {
     use incular_config::Axis;
     use incular_semantics::{SemanticAction, SemanticActionKind};
     use incular_widgets::Semantics;
-    let controller = PageController::new().with_initial_page(2);
+    use std::{cell::RefCell, rc::Rc};
+    let controller = PageController::new()
+        .with_initial_page(2)
+        .with_viewport_fraction(fraction);
+    let changes = Rc::new(RefCell::new(Vec::new()));
     let viewport = Constraints::tight(Size::new(120., 120.));
     let scene = |axis| {
         Widget::from(
@@ -390,6 +407,10 @@ fn verify_page_semantics_direction_and_snap(snap: bool) {
             }))
             .controller(controller.clone())
             .page_snapping(snap)
+            .on_page_changed({
+                let changes = changes.clone();
+                move |page| changes.borrow_mut().push(page)
+            })
             .scroll_direction(axis),
         )
     };
@@ -411,7 +432,7 @@ fn verify_page_semantics_direction_and_snap(snap: bool) {
             .contains(&SemanticActionKind::ScrollRight)
     );
     assert!(!horizontal.actions.contains(&SemanticActionKind::ScrollUp));
-    assert_eq!(position.offset(), 240.);
+    assert_eq!(position.offset(), initial);
 
     runtime
         .schedule_update(root, scene(Axis::Vertical))
@@ -424,13 +445,13 @@ fn verify_page_semantics_direction_and_snap(snap: bool) {
     assert!(vertical.actions.contains(&SemanticActionKind::ScrollDown));
     assert!(!vertical.actions.contains(&SemanticActionKind::ScrollLeft));
     assert!(!vertical.actions.contains(&SemanticActionKind::ScrollRight));
-    assert_eq!(position.offset(), 240.);
+    assert_eq!(position.offset(), initial);
     assert!(!runtime.dispatch_semantic_action(id, SemanticAction::ScrollLeft));
-    assert_eq!(position.offset(), 240.);
+    assert_eq!(position.offset(), initial);
     assert!(runtime.dispatch_semantic_action(id, SemanticAction::ScrollUp));
     assert_eq!(
         position.offset(),
-        336.,
+        initial + 96.,
         "apply the usual 80% accessibility step"
     );
     assert_eq!(position.has_pending_settle(), snap);
@@ -439,7 +460,19 @@ fn verify_page_semantics_direction_and_snap(snap: bool) {
             .run_frame_at(viewport, t + Duration::from_millis(frame * 16))
             .unwrap();
     }
-    let expected_page = if snap { 3. } else { 2.8 };
-    assert!((controller.page().unwrap() - expected_page).abs() < 0.0001);
-    assert_eq!(position.offset(), if snap { 360. } else { 336. });
+    assert!(
+        (controller.page().unwrap() - expected_page).abs() < 0.0001,
+        "{fraction} {snap}"
+    );
+    assert_eq!(position.offset(), settled, "{fraction} {snap}");
+    let expected_callbacks: &[usize] = if snap && fraction == 2. {
+        &[3, 2]
+    } else {
+        &[3]
+    };
+    assert_eq!(
+        changes.borrow().as_slice(),
+        expected_callbacks,
+        "{fraction} {snap}"
+    );
 }

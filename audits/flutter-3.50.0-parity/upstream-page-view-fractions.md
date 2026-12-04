@@ -131,3 +131,13 @@ The two pinned variants and 25 focused native accessibility, viewport
 and gesture tests passed. Settlement is compared, not animation
 timing or a physical screen reader. These authored controls do not
 add an original registration to the ledger.
+
+The same action was checked at fractions 0.75, 1.25 and 2.0. The
+smaller and 1.25 snapped pages settle at 270 and 465 px respectively.
+At fraction 2 the 96 px increment is under half a page, so snapping
+returns to 540 px; without snapping it stays at 636 px. Flutter and
+native both emit page callbacks `[3, 2]` for the snapped fraction-2
+control and just `[3]` for the other cases. The callback uses the
+notification metrics even when the controller ultimately reports
+the prior logical page. All six pinned variants and 18 focused
+native checks passed without another production change.
