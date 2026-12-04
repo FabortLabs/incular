@@ -113,3 +113,21 @@ update, both exact movements match, and the release uses the new
 direction. The pinned probe and 30 focused native gesture and
 controller checks passed. This does not change the deliberate contact
 retirement when the axis itself changes.
+
+### Accessibility actions on a square PageView
+
+The [pinned semantics probe](reference-probes/test/page_view_axis_semantics_test.dart)
+switches a 120 × 120 PageView from horizontal to vertical without
+changing its scroll dimensions. Both frameworks keep the same
+semantic node and position, withdraw the horizontal actions, and
+publish vertical actions. An old horizontal action does nothing.
+
+A valid upward accessibility action advances 80% of the viewport.
+With snapping disabled both finish at 336 px (page 2.8). Flutter's
+snapped case continues to 360 px (page 3); Incular previously stopped
+at 336 regardless of the policy. The snapped native request now
+schedules the existing page-settling simulation after the 80% move.
+The two pinned variants and 25 focused native accessibility, viewport
+and gesture tests passed. Settlement is compared, not animation
+timing or a physical screen reader. These authored controls do not
+add an original registration to the ledger.

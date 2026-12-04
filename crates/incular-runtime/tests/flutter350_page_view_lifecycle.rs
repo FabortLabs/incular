@@ -368,3 +368,78 @@ fn changing_reverse_keeps_the_contact_and_uses_the_new_direction_immediately() {
         "the release velocity is expressed in the live direction"
     );
 }
+
+#[test]
+fn page_semantics_change_axes_without_changing_extent_or_native_node_id() {
+    for snap in [true, false] {
+        verify_page_semantics_direction_and_snap(snap);
+    }
+}
+
+fn verify_page_semantics_direction_and_snap(snap: bool) {
+    use incular_config::Axis;
+    use incular_semantics::{SemanticAction, SemanticActionKind};
+    use incular_widgets::Semantics;
+    let controller = PageController::new().with_initial_page(2);
+    let viewport = Constraints::tight(Size::new(120., 120.));
+    let scene = |axis| {
+        Widget::from(
+            PageView::new((0..6).map(|i| {
+                Semantics::new(Widget::box_(Size::new(1., 1.), Color::WHITE))
+                    .label(format!("page {i}"))
+            }))
+            .controller(controller.clone())
+            .page_snapping(snap)
+            .scroll_direction(axis),
+        )
+    };
+    let mut runtime = Runtime::new(scene(Axis::Horizontal)).unwrap();
+    runtime.set_platform_semantics_enabled(true);
+    let t = Instant::now();
+    runtime.run_frame_at(viewport, t).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let position = controller.try_page_position().unwrap();
+    let (id, horizontal) = runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find(|(_, node)| node.actions.contains(&SemanticActionKind::ScrollLeft))
+        .unwrap();
+    assert!(
+        horizontal
+            .actions
+            .contains(&SemanticActionKind::ScrollRight)
+    );
+    assert!(!horizontal.actions.contains(&SemanticActionKind::ScrollUp));
+    assert_eq!(position.offset(), 240.);
+
+    runtime
+        .schedule_update(root, scene(Axis::Vertical))
+        .unwrap();
+    runtime
+        .run_frame_at(viewport, t + Duration::from_millis(16))
+        .unwrap();
+    let vertical = runtime.tree().semantics().node(id).unwrap();
+    assert!(vertical.actions.contains(&SemanticActionKind::ScrollUp));
+    assert!(vertical.actions.contains(&SemanticActionKind::ScrollDown));
+    assert!(!vertical.actions.contains(&SemanticActionKind::ScrollLeft));
+    assert!(!vertical.actions.contains(&SemanticActionKind::ScrollRight));
+    assert_eq!(position.offset(), 240.);
+    assert!(!runtime.dispatch_semantic_action(id, SemanticAction::ScrollLeft));
+    assert_eq!(position.offset(), 240.);
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::ScrollUp));
+    assert_eq!(
+        position.offset(),
+        336.,
+        "apply the usual 80% accessibility step"
+    );
+    assert_eq!(position.has_pending_settle(), snap);
+    for frame in 2..=65 {
+        runtime
+            .run_frame_at(viewport, t + Duration::from_millis(frame * 16))
+            .unwrap();
+    }
+    let expected_page = if snap { 3. } else { 2.8 };
+    assert!((controller.page().unwrap() - expected_page).abs() < 0.0001);
+    assert_eq!(position.offset(), if snap { 360. } else { 336. });
+}

@@ -6051,7 +6051,16 @@ impl WidgetTree {
         } else {
             return false;
         };
-        let changed = controller.apply_physics(physics, delta).consumed != 0.;
+        let changed = if matches!(physics.snap, incular_scroll::SnapPhysics::PageViewport) {
+            // A physical accessibility action first requests the ordinary
+            // 80% increment. A snapped PageView settles to a page afterward,
+            // rather than stopping in the middle like an ordinary viewport.
+            let target = (offset + delta).clamp(min, max);
+            controller.reveal_at(target);
+            controller.offset() != offset
+        } else {
+            controller.apply_physics(physics, delta).consumed != 0.
+        };
         if changed {
             self.diagnostics.scroll_events += 1;
         }
