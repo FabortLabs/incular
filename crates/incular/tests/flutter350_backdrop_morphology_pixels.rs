@@ -5,7 +5,7 @@ use incular_core::{Color, Size, time::Instant};
 use incular_rendering::ImageFilter;
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
-    BackdropFilter, ClipRect, Directionality, Positioned, RepaintBoundary, SizedBox, Stack,
+    BackdropFilter, ClipRect, ColoredBox, Directionality, Positioned, RepaintBoundary, SizedBox, Stack,
     StackFit, Widget, internal::WidgetTree,
 };
 
@@ -150,4 +150,66 @@ fn rotated_backdrop_dilation_keeps_the_filter_axes() {
             );
         }
     }
+}
+
+fn source_backdrop_frame(mode: incular_rendering::BlendMode) -> Result<Vec<u8>, String> {
+    use incular_rendering::ColorFilter;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let colored = |argb| ColoredBox::empty(Color::from_argb32(argb));
+    let filter = ColorFilter::mode(
+        Color::from_argb32(0x80ff0000),
+        incular_rendering::BlendMode::Src,
+    )
+    .unwrap();
+    let filter_child = Stack::new([Positioned::new(colored(0xff00ff00))
+        .left(4.)
+        .top(3.)
+        .width(3.)
+        .height(4.)]);
+    let effect = BackdropFilter::image_filter(ImageFilter::color(filter), filter_child)
+        .unwrap()
+        .blend_mode(mode);
+    let root = Stack::new([
+        Widget::from(colored(0xff0000ff)),
+        Positioned::new(ClipRect::new(effect))
+            .left(3.)
+            .top(3.)
+            .width(10.)
+            .height(10.)
+            .into(),
+    ])
+    .fit(StackFit::Expand);
+    let mut tree = WidgetTree::new();
+    let boundary = tree
+        .mount(RepaintBoundary::new(Directionality::new(TextDirection::Ltr, root)).into())
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(16., 16.)))
+        .unwrap();
+    tree.update_compositor(Instant::now()).unwrap();
+    let _ = tree.paint();
+    let view = tree
+        .record_repaint_boundary_for_image(boundary, 1.)
+        .unwrap();
+    renderer.capture_layer_image(&view).map(|frame| frame.rgba8)
+}
+
+const SOURCE_BACKDROP_REFERENCE: &[u8] = include_bytes!(
+    "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/backdrop-source-layer/layers.rgba"
+);
+
+#[test]
+fn backdrop_source_over_composites_parent_alpha_once() {
+    let image = source_backdrop_frame(incular_rendering::BlendMode::SrcOver).unwrap();
+    assert_eq!(image, SOURCE_BACKDROP_REFERENCE[..1024]);
+}
+
+#[test]
+#[ignore = "wgpu must isolate filtered backdrop and child for BlendMode::Src"]
+fn backdrop_source_replaces_the_whole_filtered_group() {
+    let image = source_backdrop_frame(incular_rendering::BlendMode::Src).unwrap();
+    assert_eq!(image, SOURCE_BACKDROP_REFERENCE[1024..]);
 }
