@@ -2409,6 +2409,21 @@ impl WidgetTree {
                         properties.push(describe("color", format!("Color(0x{:08x})", color.to_argb32()), DiagnosticLevel::Info));
                         Some("_RenderColoredBox")
                     }
+                    RenderKind::Decorated { background, paint_position, .. } => {
+                        let position = match paint_position {
+                            crate::DecorationPosition::Background => "background",
+                            crate::DecorationPosition::Foreground => "foreground",
+                        };
+                        properties.push(describe("decorationPosition", position.into(), DiagnosticLevel::Info));
+                        if let Some(Brush::Solid(color)) = background {
+                            let argb = color.to_argb32();
+                            properties.push(
+                                describe("decorationColor", format!("Color(0x{argb:08x})"), DiagnosticLevel::Info)
+                                    .with_detail("argb", argb),
+                            );
+                        }
+                        Some("RenderDecoratedBox")
+                    }
                     RenderKind::CustomLayout {
                         delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(_),
                     } => Some("SlottedRenderBox"),

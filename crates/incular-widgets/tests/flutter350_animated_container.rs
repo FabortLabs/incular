@@ -424,3 +424,70 @@ fn childless_container_updates_the_same_render_object_and_paints_the_final_color
     assert_eq!(scene.tree.render_size(render), Some(Size::new(800., 600.)));
     assert_eq!(fills(&mut scene), [(bounds, blue)]);
 }
+
+#[test]
+fn mounted_diagnostics_track_the_actual_tween_color_without_remounting() {
+    use incular_core::{Color, DiagnosticLevel, DiagnosticsNode, DiagnosticsSerializationOptions};
+    use incular_widgets::BoxDecoration;
+
+    fn decoration(node: &DiagnosticsNode) -> Option<(u32, String, String, String)> {
+        let mut color = None;
+        let mut render = None;
+        let mut size = None;
+        let mut position = None;
+        for property in node.properties() {
+            let data = property.to_json(DiagnosticsSerializationOptions::default(), &());
+            match data["name"].as_str() {
+                Some("decorationColor") => color = data["argb"].as_u64().map(|argb| argb as u32),
+                Some("decorationPosition") => {
+                    position = data["description"].as_str().map(str::to_owned)
+                }
+                Some("renderObject") => render = data["description"].as_str().map(str::to_owned),
+                Some("size") => size = data["description"].as_str().map(str::to_owned),
+                _ => {}
+            }
+        }
+        match (color, render, size, position) {
+            (Some(color), Some(render), Some(size), Some(position)) => {
+                Some((color, render, size, position))
+            }
+            _ => node.children().iter().find_map(decoration),
+        }
+    }
+
+    let key = Key::from("inspect animated decoration");
+    let build = |color| {
+        Widget::from(AnimatedContainer::new(DURATION).decoration(BoxDecoration::new().color(color)))
+            .with_key(key.clone())
+    };
+    let green = Color::rgba(0, 255, 0, 255);
+    let blue = Color::rgba(0, 0, 255, 255);
+    let mut scene = Scene::new(build(green));
+    let original = scene.target(&key);
+    let snapshot = |scene: &Scene| scene.tree.element_diagnostics(original).unwrap();
+    let initial = snapshot(&scene);
+    let root = decoration(&initial).expect("inspect the mounted solid fill");
+    assert_eq!(root.0, 0xff00ff00);
+    assert!(root.1.starts_with("RenderDecoratedBox#"));
+    assert_eq!(root.2, format!("{:?}", Size::new(800., 600.)));
+    assert_eq!(root.3, "background");
+
+    scene.replace(build(blue), 0);
+    for (millis, expected) in [(0, 0xff00ff00), (100, 0xff008080), (1000, 0xff0000ff)] {
+        scene.at(millis);
+        assert_eq!(scene.target(&key), original);
+        let current = snapshot(&scene);
+        assert_eq!(
+            decoration(&current),
+            Some((expected, root.1.clone(), root.2.clone(), root.3.clone())),
+        );
+        // Native uses one measured fractional child instead of Flutter's
+        // no-op padding and LimitedBox chain for an empty Container.
+        let details = current.to_string_deep(DiagnosticLevel::Info);
+        assert!(
+            details.contains("RenderFractionallySizedOverflowBox"),
+            "{details}"
+        );
+    }
+    assert_eq!(decoration(&initial), Some(root));
+}

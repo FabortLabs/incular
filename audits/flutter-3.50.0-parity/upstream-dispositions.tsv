@@ -8228,7 +8228,7 @@ packages/flutter/test/widgets/animated_positioned_test.dart	23	AnimatedPositione
 packages/flutter/test/widgets/animated_positioned_test.dart	111	AnimatedPositionedDirectional - basics (LTR)	paired-mismatch	upstream-animated-positioned.md#retained-stack-parent-data-diagnostics
 packages/flutter/test/widgets/animated_positioned_test.dart	203	AnimatedPositionedDirectional - basics (RTL)	paired-mismatch	upstream-animated-positioned.md#retained-stack-parent-data-diagnostics
 packages/flutter/test/widgets/obscured_animated_image_test.dart	20	Obscured image does not animate	paired-match	upstream-image-playback.md#obscured-named-route
-packages/flutter/test/widgets/animated_container_test.dart	27	AnimatedContainer control test	partial-match	upstream-animated-container.md
+packages/flutter/test/widgets/animated_container_test.dart	27	AnimatedContainer control test	paired-mismatch	upstream-animated-container.md#mounted-fill-and-diagnostics-throughout-a-retarget
 packages/flutter/test/widgets/widget_states_controller_test.dart	10	WidgetStatesController constructor	paired-match	upstream-widget-state-property.md#widgetstatescontroller
 packages/flutter/test/widgets/widget_states_controller_test.dart	18	WidgetStatesController dispatches memory events	paired-match	upstream-widget-state-property.md#widgetstatescontroller
 packages/flutter/test/widgets/widget_states_controller_test.dart	25	WidgetStatesController update, listener	paired-match	upstream-widget-state-property.md#widgetstatescontroller
