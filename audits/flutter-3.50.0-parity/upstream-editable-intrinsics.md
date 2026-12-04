@@ -58,9 +58,8 @@ of minimum width: five Ahem digits measure 50 minimum / 52 maximum;
 font state as normal layout. Measuring after late font registration
 does not suppress the retained editor's subsequent reflow.
 
-The original is marked partial: native tests now cover its minimum
-and maximum width and height, but not Dart's detached render object's
-diagnostic tree. The authored probe adds no original registration.
+The authored probe adds no original registration. The original's
+diagnostic output is compared separately below.
 
 ## WidgetSpan content scales once around its logical child
 
@@ -76,3 +75,26 @@ scales, verifies the intrinsic query does no retained layout, and
 checks the actual child's unscaled render size and scaled world bounds.
 All 13 editable-span tests pass without a production change for this
 case. The authored probe adds no original registration credit.
+
+## Diagnostics before an editor's first layout
+
+The unchanged pinned :12 original passed. The mounted but not
+yet laid-out native editor reports minimum width 50 px, maximum
+width 52 px, and 10 px intrinsic height with the same Ahem setup
+and 1 px caret. Its retained diagnostic output identifies the
+editor and reports the live line limits, cursor and selection
+configuration, scroll offset, locale, and resolved typography,
+without showing unmeasured constraints or size or subscribing the
+inspector to editor changes.
+
+After real layout, the same render object publishes its bounds.
+A retained settings update changes cursor color and locale; a
+range covering an emoji reports offsets 1 → 3 in UTF-16 rather
+than its UTF-8 byte range. Diagnostics never include editor text
+and redact the selection range for obscured fields.
+
+This is a paired diagnostic difference: Flutter formats a
+detached object with Dart notifier and TextSpan details, while
+Incular describes its mounted render without logging buffer text.
+The pinned original and 34 focused native editor, paragraph, and
+container diagnostic checks passed.

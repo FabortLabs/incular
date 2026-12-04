@@ -240,3 +240,117 @@ fn minimum_intrinsic_width_uses_word_breaks_and_never_includes_the_caret_gap() {
     assert_eq!(tree.render_id(root), retained);
     assert_eq!(tree.editable_intrinsic_widths(root), Some(TextIntrinsicWidths { min: 100., max: 162. }));
 }
+
+fn editable_debug_properties(
+    tree: &WidgetTree,
+    id: incular_widgets::internal::ElementId,
+) -> std::collections::BTreeMap<String, String> {
+    use incular_core::DiagnosticsSerializationOptions;
+    let node = tree.element_diagnostics(id).unwrap();
+    node.properties()
+        .iter()
+        .filter_map(|property| {
+            let entry = property.to_json(DiagnosticsSerializationOptions::default(), &());
+            Some((
+                entry["name"].as_str()?.to_owned(),
+                entry["description"].as_str()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
+#[test]
+fn the_cold_editable_reports_settings_without_materializing_or_observing_its_layout() {
+    use incular_core::{Color, reactivity::TrackingGuard};
+    use incular_text::TextSelection;
+    use std::{cell::Cell, rc::Rc};
+
+    let Some(style) = base_style() else { return };
+    let style = style.height(Some(1.));
+    let controller = TextEditingController::with_text("12345");
+    let scene = |cursor, locale: &str| {
+        Widget::from(
+            editor(&controller, &style)
+                .show_cursor(false)
+                .cursor_color(cursor)
+                .locale(locale.parse().unwrap()),
+        )
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(Color::BLACK, "ja-JP")).unwrap();
+    let render = tree.render_id(root);
+    assert!(tree.parent(root).is_none());
+    assert_eq!(tree.editable_min_intrinsic_width(root), Some(50.));
+    assert_eq!(tree.editable_max_intrinsic_width(root), Some(52.));
+    assert_eq!(
+        tree.editable_intrinsic_height(root, f32::INFINITY),
+        Some(10.)
+    );
+
+    let observed = Rc::new(Cell::new(0));
+    let observed_reads = observed.clone();
+    let before = {
+        let _tracking = TrackingGuard::enter(move |_| observed_reads.set(observed_reads.get() + 1));
+        editable_debug_properties(&tree, root)
+    };
+    assert_eq!(observed.get(), 0);
+    assert!(before["renderObject"].starts_with("RenderEditable"));
+    for (name, expected) in [
+        ("maxLines", "1"),
+        ("minLines", "null"),
+        ("locale", "ja-JP"),
+        ("fontSize", "10.0"),
+        ("lineHeight", "1.0x"),
+        ("cursorColor", "Color(0xff000000)"),
+        ("showCursor", "false"),
+        ("selectionColor", "null"),
+        ("selection", "null"),
+        ("scrollOffset", "(0.0, 0.0)"),
+    ] {
+        assert_eq!(
+            before.get(name).map(String::as_str),
+            Some(expected),
+            "{name}"
+        );
+    }
+    assert!(!before.contains_key("constraints"));
+    assert!(!before.contains_key("size"));
+    assert!(!before.contains_key("text"));
+    assert_eq!(tree.diagnostics().layouts, 0);
+
+    controller.set_text("a😀b");
+    controller.set_selection(TextSelection::new(1, 5));
+    tree.update(root, scene(Color::WHITE, "en-US")).unwrap();
+    frame(&mut tree);
+    let after = editable_debug_properties(&tree, root);
+    assert_eq!(tree.render_id(root), render);
+    assert_eq!(after["selection"], "1 → 3 (UTF-16)");
+    assert_eq!(after["locale"], "en-US");
+    assert_eq!(after["cursorColor"], "Color(0xffffffff)");
+    assert!(after.contains_key("constraints"));
+    assert!(after.contains_key("size"));
+}
+
+#[test]
+fn an_obscured_editable_diagnostic_never_exposes_text_or_range_offsets() {
+    use incular_core::DiagnosticLevel;
+    use incular_text::TextSelection;
+
+    let Some(style) = base_style() else { return };
+    let controller = TextEditingController::with_text("unmistakable private value");
+    controller.set_selection(TextSelection::new(2, 7));
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(editor(&controller, &style).obscure_text(true).into())
+        .unwrap();
+    frame(&mut tree);
+    let node = tree.element_diagnostics(root).unwrap();
+    let contents = node.to_string_deep(DiagnosticLevel::Hidden);
+    assert!(
+        !contents.contains("unmistakable private value"),
+        "{contents}"
+    );
+    let details = editable_debug_properties(&tree, root);
+    assert_eq!(details["selection"], "redacted");
+    assert!(!details.contains_key("text"));
+}

@@ -2514,6 +2514,91 @@ impl WidgetTree {
                         }
                         Some("RenderParagraph")
                     }
+                    RenderKind::TextField(field) => {
+                        // Inspect the editor without subscribing the caller
+                        // to caret, text, or scroll changes. The diagnostic
+                        // contains layout/configuration metadata, not text.
+                        let (selection, scroll) = {
+                            let _untracked = incular_core::reactivity::TrackingGuard::enter(|_| {});
+                            let selection = if field.obscure_text {
+                                "redacted".into()
+                            } else {
+                                let selection = field.controller.flutter_selection();
+                                if selection.base_offset < 0 || selection.extent_offset < 0 {
+                                    "null".into()
+                                } else {
+                                    format!(
+                                        "{} → {} (UTF-16)",
+                                        selection.base_offset, selection.extent_offset,
+                                    )
+                                }
+                            };
+                            let scroll = self
+                                .text_field_scroll_offset(id)
+                                .unwrap_or_else(|| field.scroll_offset(0., 0.));
+                            (selection, scroll)
+                        };
+                        let color = |color: Color| format!("Color(0x{:08x})", color.to_argb32());
+                        let lines = |lines: Option<usize>, absent: &str| {
+                            lines.map_or_else(|| absent.to_owned(), |lines| lines.to_string())
+                        };
+                        let height = match field.style.line_height {
+                            None | Some(incular_text::LineHeight::Normal) => "normal".into(),
+                            Some(incular_text::LineHeight::Multiplier(factor)) => {
+                                format!("{factor:?}x")
+                            }
+                            Some(incular_text::LineHeight::Absolute(pixels)) => {
+                                format!("{pixels:?}px")
+                            }
+                        };
+                        properties.extend([
+                            describe(
+                                "cursorColor",
+                                color(field.cursor_color),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "showCursor",
+                                field.show_cursor.to_string(),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "maxLines",
+                                lines(field.max_lines, "unlimited"),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "minLines",
+                                lines(field.min_lines, "null"),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "selectionColor",
+                                field.selection_color.map_or_else(|| "null".into(), color),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe("selection", selection, DiagnosticLevel::Info),
+                            describe(
+                                "scrollOffset",
+                                format!("({:?}, {:?})", scroll.x, scroll.y),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "fontSize",
+                                format!("{:?}", field.style.size),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe("lineHeight", height, DiagnosticLevel::Info),
+                        ]);
+                        if let Some(locale) = &field.style.locale {
+                            properties.push(describe(
+                                "locale",
+                                locale.clone(),
+                                DiagnosticLevel::Info,
+                            ));
+                        }
+                        Some("RenderEditable")
+                    }
                     RenderKind::Limited {
                         max_width,
                         max_height,
