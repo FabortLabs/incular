@@ -104,3 +104,28 @@ samples and the hard/antialiased clip controls. The full logo still
 fails its exact comparison: 4,232 RGBA differences, 33 transparency
 coverage differences, and the same 1,921 opaque-color differences on
 this Vulkan setup. No additional upstream registration credit is added.
+
+## Gradient position independent of the antialias mesh
+
+The standalone constant-hue gradient uses the logo shade's RGB and
+alpha endpoints. The pinned transparent row matches the analytic alpha
+at each pixel center. On the previous wgpu path, 20 of the 60 alpha
+samples differed by one level: alpha arrived late on the left and early
+on the right. A two-texel table alone did not fix that drift. The path
+mesh insets its filled interior for antialiasing while still supplying
+its original local coordinates, stretching the interpolated gradient.
+
+The path shader now obtains its gradient coordinates from the physical
+sample and inverse affine transform; existing hard-stop sampling keeps
+its specialized path. An endpoint-only constant-hue ramp now also
+retains just eight texel bytes rather than a 1,024-byte intermediate
+ramp. The native test checks 360 alpha samples at 1× and 2× with both
+identity and quarter-turn transforms. All four pinned variants and
+22 focused native raster, gradient, cache, and shader cases passed.
+
+On the full logo, there are now 4,193 differing pixels, including 33
+transparency differences and 1,882 with both alphas opaque. The color
+disagreement inside the shaded overlap still exists. The standalone
+opaque control also shows one-level color differences after compositing;
+it does not certify full straight-RGBA equality. No original-registry
+count changes.

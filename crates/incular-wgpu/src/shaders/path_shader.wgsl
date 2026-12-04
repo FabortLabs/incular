@@ -1,7 +1,7 @@
 
 // Per-instance values are passed flat; only `local` and `coverage` vary
 // across the mesh.
-struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec3<f32>, @location(1) @interpolate(flat) color: vec4<f32>, @location(2) @interpolate(flat) gradient: vec4<f32>, @location(3) @interpolate(flat) options: vec4<f32>, @location(4) @interpolate(flat) gradient_ext: vec4<f32>, @location(5) @interpolate(linear) coverage: f32, @location(6) @interpolate(flat) device_mapping: vec3<f32> };
+struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec3<f32>, @location(1) @interpolate(flat) color: vec4<f32>, @location(2) @interpolate(flat) gradient: vec4<f32>, @location(3) @interpolate(flat) options: vec4<f32>, @location(4) @interpolate(flat) gradient_ext: vec4<f32>, @location(5) @interpolate(linear) coverage: f32, @location(6) @interpolate(flat) device_mapping: vec3<f32>, @location(7) @interpolate(flat) inverse_linear: vec4<f32> };
 @group(0) @binding(0) var gradient_lut: texture_2d<f32>;
 @group(0) @binding(1) var gradient_sampler: sampler;
 @vertex fn vs_main(@location(0) local: vec2<f32>, @location(1) affine: vec4<f32>, @location(2) translation: vec4<f32>, @location(3) surface: vec4<f32>, @location(4) color: vec4<f32>, @location(5) gradient: vec4<f32>, @location(6) options: vec4<f32>, @location(7) gradient_ext: vec4<f32>, @location(8) extrude: vec2<f32>, @location(9) coverage: f32) -> Out {
@@ -50,6 +50,14 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec3<f3
   out.options = options;
   out.gradient_ext = gradient_ext;
   out.device_mapping = vec3(translation.xy, surface.w);
+  out.inverse_linear = vec4(0.);
+  // The AA mesh moves its vertices inward or outward while retaining
+  // their original local coordinates. Interpolating those coordinates
+  // would also move a gradient as the mesh is inset.
+  let determinant = affine.x * affine.w - affine.y * affine.z;
+  if options.x > 0. && options.y >= 0. && abs(determinant) > 1e-12 {
+    out.inverse_linear = vec4(affine.w, -affine.z, -affine.y, affine.x) / determinant;
+  }
   return out;
 }
 fn tile(t: f32, mode: f32) -> f32 { if (mode == 1.) { return fract(t); } if (mode == 2.) { let p = fract(t * .5); return 1. - abs(p * 2. - 1.); } return t; }
@@ -70,8 +78,12 @@ fn sweep_angle(p: vec2<f32>, basis: vec2<f32>) -> f32 {
 }
 fn gradient_sample(p: vec2<f32>, kind: f32, g: vec4<f32>, ext: vec4<f32>) -> vec4<f32> { var t=0.; var valid=true; if(kind==1.) { let d=g.zw-g.xy; t=dot(p-g.xy,d)/max(dot(d,d),.0001); } else if(kind==2.) { t=length(p-g.xy)/max(g.z,.0001); } else if(kind==3.) { t=fract((atan2(p.y-g.y,p.x-g.x)-g.z)/6.2831853); } else if(kind==4.) { let r=conical(p,ext.yz,ext.w,g.xy,g.z); t=r.x; valid=r.y>0.; } else if(kind==5.) { let angle=sweep_angle(p - g.xy, ext.yz); let span=g.w-g.z; if(span>0.) { t=(angle-g.z)/span; } else { t=select(-1.,2.,angle>=g.z); } } if(kind!=3.) { valid=valid && !(ext.x==3. && (t<0. || t>1.)); t=tile(t,ext.x); } return select(vec4(0.),lookup(t),valid); }
 fn stable_sample(i: Out) -> vec2<f32> {
+    let physical = i.position.xy - i.device_mapping.xy;
     if (i.device_mapping.z > 0.) {
-        return (i.position.xy - i.device_mapping.xy) / i.device_mapping.z;
+        return physical / i.device_mapping.z;
+    }
+    if (any(i.inverse_linear != vec4(0.))) {
+        return vec2(dot(i.inverse_linear.xy, physical), dot(i.inverse_linear.zw, physical));
     }
     return i.local.xy;
 }

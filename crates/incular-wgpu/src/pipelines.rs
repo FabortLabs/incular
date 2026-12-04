@@ -1597,6 +1597,22 @@ pub(crate) fn gradient_texture_upload(
     stops: &incular_painting::GradientStops,
     max_dimension: u32,
 ) -> GradientTextureUpload {
+    if let [first, last] = stops.as_slice()
+        && first.offset == 0.
+        && last.offset == 1.
+        && max_dimension >= 2
+        && [first.color.red, first.color.green, first.color.blue]
+            == [last.color.red, last.color.green, last.color.blue]
+    {
+        // A constant hue with changing alpha is already linear between its
+        // two texels. Baking and filtering an intermediate RGBA8 ramp
+        // quantizes alpha twice, while a two-texel lookup weights it once.
+        let rgba = |c: incular_core::Color| [c.red, c.green, c.blue, c.alpha];
+        return GradientTextureUpload {
+            pixels: vec![rgba(first.color), rgba(last.color)],
+            size: [2, 1],
+        };
+    }
     let count = stops.as_slice().len();
     if stops.has_repeated_offsets()
         && max_dimension >= 2
