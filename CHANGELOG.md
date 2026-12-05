@@ -885,6 +885,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- Projective transforms now use either sign of a finite, nonzero
+  homogeneous divisor for pointer input, while retaining separate
+  visibility clipping for paint.
+
 - An unfiltered 4×4 Transform with collapsed depth no longer paints
   its child when the original matrix is singular, while invertible 2D
   pointer coordinates still reach the mounted child.

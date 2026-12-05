@@ -3209,10 +3209,11 @@ impl WidgetTree {
                 let position = matrix.unproject_xy_plane(incular_core::Point64::new(
                     f64::from(local.x), f64::from(local.y),
                 ))?;
-                let values = matrix.columns();
-                let w = values[3] * position.x + values[7] * position.y + values[15];
+                // Like Flutter's inverse planar hit map, either finite
+                // nonzero divisor is valid. Camera clipping is paint-only;
+                // unproject_xy_plane already rejects the inverse horizon.
                 let local = Offset::new(position.x as f32, position.y as f32);
-                return (w > 0. && local.x.is_finite() && local.y.is_finite()).then_some((local, false));
+                return (local.x.is_finite() && local.y.is_finite()).then_some((local, false));
             }
             let transform = self.child_content_transform(id);
             let unprojected = transform.inverse_transform_point(local)?;
