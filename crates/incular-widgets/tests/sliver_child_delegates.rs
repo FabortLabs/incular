@@ -6,7 +6,7 @@ use incular_core::{Color, Size};
 use incular_semantics::SemanticRole;
 use incular_widgets::internal::WidgetTree;
 use incular_widgets::{
-    CustomScrollView, Semantics, SliverChildBuilderDelegate, SliverChildDelegate,
+    CustomScrollView, IndexedSemantics, Semantics, SliverChildBuilderDelegate, SliverChildDelegate,
     SliverChildListDelegate, SliverList, Widget,
 };
 
@@ -81,5 +81,26 @@ fn semantic_indexes_follow_the_callback_and_offset() {
             .child_count(10)
             .semantic_index_callback(|_, index| index.is_multiple_of(2).then_some(index / 2)),
     );
-    assert_eq!(item_indexes(callback)[0], Some(0));
+    assert_eq!(item_indexes(callback), [Some(0), None, Some(1)]);
+}
+
+#[test]
+fn disabling_generated_indexes_keeps_only_explicit_indexes() {
+    let make = |index| {
+        if index == 2 {
+            IndexedSemantics::new(42, row(index)).into()
+        } else {
+            row(index)
+        }
+    };
+    let builder = SliverList::delegate(
+        SliverChildBuilderDelegate::new(move |index| Some(make(index)))
+            .child_count(3)
+            .add_semantic_indexes(false),
+    );
+    assert_eq!(item_indexes(builder), [None, None, Some(42)]);
+    let list = SliverList::delegate(
+        SliverChildListDelegate::new((0..3).map(make)).add_semantic_indexes(false),
+    );
+    assert_eq!(item_indexes(list), [None, None, Some(42)]);
 }

@@ -13,3 +13,15 @@ cargo test --locked -j1 -p incular-runtime --test flutter350_sliver_list_semanti
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/sliver_list_test.dart \
   'SliverList.builder respects semanticIndexOffset'
 ```
+
+## Explicitly skipped indexes
+
+The authored pinned probe `sliver_delegate_optional_indexes_test.dart`
+checks mounted semantic rows, including an index on the labeled row's
+ancestor when Flutter uses separate nodes. An alternating builder callback
+produces 0, no index, and 1. Disabling generated indexes leaves the first
+two rows unindexed and keeps the third row's explicit index 42, for both
+builder and list delegates. Incular previously restored indices using the
+physical slot, creating a duplicate index 1 in the callback case. The
+native `sliver_child_delegates` checks cover these three sequences.
+This is supplemental evidence, not another original registration.

@@ -1,0 +1,80 @@
+import 'package:flutter/semantics.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  testWidgets('Sliver delegates do not restore skipped indexes', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    try {
+      Widget row(int index) => Semantics(
+        container: true,
+        label: 'row $index',
+        child: const SizedBox(height: 20),
+      );
+
+      Widget explicitRow(int index) => index == 2
+          ? IndexedSemantics(index: 42, child: row(index))
+          : row(index);
+
+      Future<Map<String, int?>> indexes(SliverChildDelegate delegate) async {
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: CustomScrollView(slivers: [SliverList(delegate: delegate)]),
+          ),
+        );
+        final named = <String, int?>{};
+        void visit(SemanticsNode node, [int? parentIndex]) {
+          final rowIndex = node.indexInParent ?? parentIndex;
+          final label = node.getSemanticsData().label;
+          if (label.startsWith('row ')) {
+            named[label] = rowIndex;
+          }
+          node.visitChildren((child) {
+            visit(child, rowIndex);
+            return true;
+          });
+        }
+
+        visit(tester.getSemantics(find.byType(Scrollable)));
+        return named;
+      }
+
+      expect(
+        await indexes(
+          SliverChildBuilderDelegate(
+            (_, index) => row(index),
+            childCount: 3,
+            semanticIndexCallback: (_, index) =>
+                index.isEven ? index ~/ 2 : null,
+          ),
+        ),
+        {'row 0': 0, 'row 1': null, 'row 2': 1},
+      );
+      const explicitOnly = {'row 0': null, 'row 1': null, 'row 2': 42};
+      expect(
+        await indexes(
+          SliverChildBuilderDelegate(
+            (_, index) => explicitRow(index),
+            childCount: 3,
+            addSemanticIndexes: false,
+          ),
+        ),
+        explicitOnly,
+      );
+      expect(
+        await indexes(
+          SliverChildListDelegate(
+            List<Widget>.generate(3, explicitRow),
+            addSemanticIndexes: false,
+          ),
+        ),
+        explicitOnly,
+      );
+    } finally {
+      handle.dispose();
+    }
+  });
+}

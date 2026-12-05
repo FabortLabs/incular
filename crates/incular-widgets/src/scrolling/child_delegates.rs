@@ -89,6 +89,10 @@ impl ChildWrapping {
         {
             child =
                 IndexedSemantics::new(semantic_index + self.semantic_index_offset, child).into();
+        } else {
+            // A delegate's opt-out must survive the viewport's slot-index
+            // fallback. Explicit IndexedSemantics inside the row still wins.
+            child = child.without_sliver_collection_index();
         }
         if self.add_automatic_keep_alives {
             child = child.with_implicit_keep_alive_scope();
