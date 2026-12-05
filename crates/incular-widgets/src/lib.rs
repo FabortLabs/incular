@@ -123,6 +123,7 @@ mod scroll_behavior;
 mod scrolling;
 mod selection;
 mod selection_container;
+mod selection_surface;
 mod selection_listener;
 mod semantics;
 mod semantic_child_configurations;
@@ -552,6 +553,7 @@ pub use selection::{
     SelectionListenerNotifier, SelectionPoint, SelectionStatus, TextGranularity, TextSelectionPoint,
 };
 pub use selection_container::{SelectionContainer, SelectionRegistrar, SelectionRegistrarScope};
+pub use selection_surface::{Selectable, SelectableSurface};
 pub use selection_listener::SelectionListener;
 pub use semantic_child_configurations::ChildSemanticsConfigurationsDelegate;
 pub use semantics::{BlockSemantics, ExcludeSemantics, MergeSemantics, Semantics};

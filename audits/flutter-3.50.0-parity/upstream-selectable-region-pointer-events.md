@@ -18,9 +18,10 @@ All thirteen previously open cases in the original
   enclosing view keeps the prior selected text and range (:919).
   A zero-sized region mounts and lays out as zero (:989).
 
-The Flutter spy cases above are partial where native verifies selected
-range, content notifications or handles on a real paragraph rather
-than dispatching identical event objects to a user-rendered selectable.
+The earlier native controls verified selected ranges and handles on a
+real paragraph. The custom-surface comparisons below now cover nine
+original event registrations with a real application-defined receiver;
+the arbitrary-selectable handle-link case remains partial.
 
 The existing Android build-order :6768 also ran again. It found a
 native toolbar constructed before the two selection handles. Both
@@ -245,3 +246,33 @@ payloads and paragraph-granularity pointer commands are not proven.
 The authored probe does not add an original registration.
 
 All three pinned cases and 41 focused native selection checks passed.
+
+
+## Actual pointer events delivered to a custom selectable
+
+`SelectableSurface` routes mounted gestures to an application-defined
+`Selectable`. The receiver owns content, geometry and selection state;
+the surface publishes its real results to the controller. It shares the
+raw gesture arena and its press deadlines, rather than translating a
+paragraph's final text range into a synthetic event log.
+
+The pinned :233 mouse drag sends the original global start point and
+first end on its first movement, then sends only the new global end.
+The single click (:715) sends both character edges at the click. Mouse
+and touch doubles (:272/:302) each send one word command. A plain
+finger drag (:385) emits no edge. The real 500 ms touch hold (:751)
+selects a word; the held drag (:859) updates the word-granular end only;
+canceling it (:891) retains the selection without a clear. A held mouse
+press (:960) sends no word command.
+
+The native tap-and-drag adapter had let a recognizer filtered to the
+wrong device win the release without handling its input. It now declines
+that arena entry before the remaining recognizers sweep. The authored
+comparisons also verify global coordinates through a displaced surface,
+no pointer reach outside it, and a vertical finger drag consumed by the
+actual parent scroll view. The dispatcher targets one custom selectable
+surface; this does not claim multi-child custom registration, automatic
+toolbar or layer-linked handle parity.
+
+All nine unchanged Flutter registrations, two authored reference
+controls, and 64 focused Rust checks passed.
