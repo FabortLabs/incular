@@ -41,7 +41,49 @@ impl WgpuRenderer {
                 self.target_height as f32 / scale,
             ),
         );
-        let Some(visible) = intersect_rect(filter.filtered_bounds, target_rect) else {
+        let mut filtered_bounds = filter.filtered_bounds;
+        let [a, b, c, d, ..] = filter.matrix.coefficients();
+        if matrix_mode(filter.sampling) == 6
+            && [a, b, c, d] == [0.5, 0., 0., 0.5]
+            && let Some(ink) = rectangle_source_ink(
+                group.commands,
+                Transform::translation(self.target_origin + group.translation),
+            )
+        {
+            let Some(request) = filter
+                .stage
+                .then(matrix_inverse)
+                .then(stage_inverse)
+                .try_transform_rect_bbox(target_rect)
+            else {
+                return Ok(None);
+            };
+            let pad = scale.recip();
+            let request = Rect::from_origin_size(
+                request.origin - Offset::new(pad, pad),
+                Size::new(request.size.width + 2. * pad, request.size.height + 2. * pad),
+            );
+            let Some(source_bounds) = ink
+                .intersection(group.bounds)
+                .and_then(|bounds| bounds.intersection(request))
+            else {
+                return Ok(None);
+            };
+            let Some(output_bounds) = filter
+                .stage
+                .then(filter.matrix)
+                .then(stage_inverse)
+                .try_transform_rect_bbox(source_bounds)
+            else {
+                return Ok(None);
+            };
+            group.bounds = source_bounds;
+            let Some(bounds) = filtered_bounds.intersection(output_bounds) else {
+                return Ok(None);
+            };
+            filtered_bounds = bounds;
+        }
+        let Some(visible) = intersect_rect(filtered_bounds, target_rect) else {
             return Ok(None);
         };
         let left = ((visible.origin.x - self.target_origin.x) * scale)
@@ -321,6 +363,10 @@ impl WgpuRenderer {
             })
         };
         let mut previous = level_view(0);
+        let byte_levels = matches!(
+            source.format,
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+        );
         for level in 1..=levels_above_base {
             let next = level_view(level);
             let width = |shift: u32| (source.width >> shift).max(1);
@@ -341,7 +387,7 @@ impl WgpuRenderer {
                     7
                 },
                 sampling_mode: 0,
-                _padding: 0,
+                _padding: u32::from(byte_levels),
                 weights: [0.; BLUR_WEIGHT_SLOTS],
             };
             self.record_effect_pass(passes, &previous, &next, &params, false)?;
@@ -349,6 +395,37 @@ impl WgpuRenderer {
         }
         Ok(texture.create_view(&wgpu::TextureViewDescriptor::default()))
     }
+}
+
+/// Some retained pictures specify layout bounds beyond their rectangle ink.
+/// Do not include that transparent padding in the half-scale mip grid. An
+/// unsupported command keeps the general retained source bounds.
+fn rectangle_source_ink(commands: &[PaintCommand], initial: Transform) -> Option<Rect> {
+    const MAX_DEPTH: usize = 8;
+    let mut world = [initial; MAX_DEPTH];
+    let mut depth = 0;
+    let mut ink = None;
+    for command in commands {
+        match *command {
+            PaintCommand::PushTransform { transform } => {
+                let next = world[depth].then(transform);
+                depth += 1;
+                *world.get_mut(depth)? = next;
+            }
+            PaintCommand::PopTransform => depth = depth.checked_sub(1)?,
+            PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition => {}
+            PaintCommand::Rect { rect, color }
+            | PaintCommand::CanvasRect { rect, color }
+            | PaintCommand::HardEdgeRect { rect, color } => {
+                if color.alpha != 0 && rect.size.width > 0. && rect.size.height > 0. {
+                    let rect = world[depth].try_transform_rect_bbox(rect)?;
+                    add_composition_bounds(&mut ink, rect);
+                }
+            }
+            _ => return None,
+        }
+    }
+    if depth == 0 { ink } else { None }
 }
 
 /// A rigid rotation at Medium quality preserves the source pixels'

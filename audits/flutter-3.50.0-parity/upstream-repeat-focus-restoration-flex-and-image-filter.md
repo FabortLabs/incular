@@ -471,3 +471,31 @@ ones; the resampled result tracks the actual source revision so a
 same-size new crop cannot reuse stale pixels. Linear and mip
 footprints are unchanged. All eight focused Vulkan matrix tests
 passed. The authored control adds no original registration credit.
+
+### Half-scale mip input uses the painted extent
+
+The pinned `matrix_half_scale_ink_extent_test.dart` paints an upper
+red bar and a separate lower blue bar in a 20 × 16 box. A second
+case draws the red bar past the box's right edge. Flutter keeps
+that right overflow. In both captures, the lower blue rows
+(output y=4 through 7) have alpha `[16, 226, 255, 0]`. Incular
+previously produced `[18, 227, 247, 32]`, adding a blue row in
+transparent space and dimming the last solid row.
+
+For a half-scale source made of known rectangles, wgpu intersects
+its actual ink with the inverse output request plus one input pixel
+on each side. The mip grid and result bounds follow that cropped
+ink instead of the nominal layout box. The original reference
+[matrix input request](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/effects/imagefilters/SkMatrixTransformImageFilter.cpp#L144-L168)
+includes this extra sample reach. Richer command streams retain
+their existing source bounds. Byte mip levels also truncate the
+widened premultiplied sum, rather than rounding the average on
+store, as in the pinned
+[integer downsampler](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkMipmapHQDownSampler.cpp#L145-L205).
+This fixes the red fringe from alpha 27 to 26.
+
+The pinned probe and all nine focused Vulkan tests passed. Both
+authored 320-pixel frames match in full RGBA. The actual original
+half-scale frame improves from 477,860 to 478,265 exact pixels
+out of 480,000, but its extra blue row remains; the original
+rotated frame remains at 478,259. No original disposition changed.

@@ -140,6 +140,17 @@ fn matrix_mip_tap(extent: u32, index: u32) -> f32 {
   return select(0.25, 0.5, index == 1u);
 }
 
+fn matrix_mip_store(color: vec4<f32>) -> vec4<f32> {
+  if (params._padding == 0u) {
+    return color;
+  }
+  // Byte mip levels pack the two-axis integer box or triangle sum by
+  // truncating each premultiplied channel. Their weights are exact
+  // sixteenths at worst; recover the integer numerator first.
+  let numerator = vec4<u32>(round(color * 4080.));
+  return vec4<f32>(numerator / 16u) * (1. / 255.);
+}
+
 // The aligned 2:1 byte path has no partial footprint at an outer edge.
 // Widen the four premultiplied bytes before summing and truncate once,
 // rather than rounding the average in each sampled mip level.
@@ -376,7 +387,7 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
         sum += textureLoad(source, vec2<i32>(x, y), 0) * w * h;
       }
     }
-    return sum / ((end.x - start.x) * (end.y - start.y));
+    return matrix_mip_store(sum / ((end.x - start.x) * (end.y - start.y)));
   }
   if (params.mode == 12u || params.mode == 13u) {
     let xy = input.position.xy;
@@ -410,7 +421,7 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
         }
       }
     }
-    return sum;
+    return matrix_mip_store(sum);
   }
   // UV already addresses output pixel centers. Keep source coordinates in
   // that convention so upsampling retains coverage at the first texel.
