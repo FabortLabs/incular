@@ -38,6 +38,78 @@ class _Ink extends CustomPainter {
 }
 
 void main() {
+  testWidgets('Half scale keeps text beyond the painted shape', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(80, 60);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final key = GlobalKey();
+    final matrix = Float64List.fromList([
+      0.5,
+      0,
+      0,
+      0,
+      0,
+      0.5,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+    ]);
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: key,
+        child: ImageFiltered(
+          imageFilter: ui.ImageFilter.matrix(matrix),
+          child: const Directionality(
+            textDirection: TextDirection.ltr,
+            child: Stack(
+              children: [
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  width: 40,
+                  height: 12,
+                  child: ColoredBox(color: Color(0xff0000ff)),
+                ),
+                Positioned(
+                  left: 0,
+                  top: 40,
+                  child: Text(
+                    'ink',
+                    style: TextStyle(fontSize: 16, color: Color(0xffffffff)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    final render =
+        key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final image = (await tester.runAsync(render.toImage))!;
+    try {
+      final bytes = (await tester.runAsync(
+        () => image.toByteData(format: ui.ImageByteFormat.rawStraightRgba),
+      ))!;
+      final lower = bytes.buffer.asUint8List(bytes.offsetInBytes + 18 * 80 * 4);
+      expect(
+        Iterable<int>.generate(lower.length ~/ 4)
+            .any((i) => lower[i * 4] > 0 && lower[i * 4 + 3] > 0),
+        isTrue,
+      );
+    } finally {
+      image.dispose();
+    }
+  });
+
   testWidgets('The occupied oval extent sets the half-scale mip grid', (
     tester,
   ) async {

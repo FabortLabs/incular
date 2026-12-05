@@ -193,12 +193,23 @@ pub(crate) struct OffscreenCacheEntry {
     /// Mask placement relative to the pixel-aligned offscreen target.
     /// Integer device-pixel translations can still reuse the group.
     pub(crate) mask_placement: Option<incular_core::Transform>,
+    /// Whether this matrix input can omit its padding without cutting a
+    /// rasterized glyph. Cache rejections too, so unchanged inputs do not
+    /// keep resolving their atlas entries.
+    pub(crate) matrix_glyph_ink: Option<Box<(MatrixGlyphInkProof, bool)>>,
     pub(crate) device_generation: u64,
     pub(crate) last_used_frame: u64,
     pub(crate) bytes: usize,
     /// Stamped when the texture was rendered: equal revisions are the same
     /// pixels.
     pub(crate) revision: u64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct MatrixGlyphInkProof {
+    pub(crate) active_origin: Offset,
+    pub(crate) translation: Offset,
+    pub(crate) candidate: incular_core::Rect,
 }
 pub(crate) struct EffectCacheEntry {
     pub(crate) target: OffscreenTarget,

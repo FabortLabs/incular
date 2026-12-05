@@ -43,6 +43,8 @@ for suffix in suffixes:
 
     if suffix == "_bitmap" and exact != expected.width * expected.height:
         raise SystemExit("The shared bitmap control does not use identical source pixels.")
+    if suffix == "" and expected.getbbox() != actual.getbbox():
+        raise SystemExit("The original half-scale scene changed its occupied bounds.")
     if suffix == "_bitmap_scale" and exact != expected.width * expected.height:
         raise SystemExit("Aligned half-scale sampling of the shared input is not byte-identical.")
     if suffix == "_bitmap_offset" and (

@@ -351,6 +351,7 @@ impl WgpuRenderer {
                     generation: 0,
                     source_translation: None,
                     mask_placement: None,
+                    matrix_glyph_ink: None,
                     device_generation: self.device_generation,
                     last_used_frame: self.counters.frames,
                     bytes,

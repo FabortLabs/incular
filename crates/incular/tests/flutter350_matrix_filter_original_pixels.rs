@@ -469,6 +469,58 @@ fn half_scale_oval_ink_does_not_leave_a_mip_tail_below_the_shape() {
 }
 
 #[test]
+fn half_scale_keeps_glyph_ink_outside_the_shape_hull() {
+    use incular_widgets::{Positioned, Stack};
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let size = Size::new(80., 60.);
+    let family = "Matrix glyph overflow";
+    register_application_font_as(
+        family,
+        include_bytes!("../../incular-web/fonts/Inter-Regular.ttf").to_vec(),
+    );
+    let scene = Directionality::new(
+        TextDirection::Ltr,
+        Stack::new([
+            Widget::from(
+                Positioned::new(SizedBox::from_dimensions(
+                    Some(40.),
+                    Some(12.),
+                    Some(ColoredBox::new(
+                        Color::rgba(0, 0, 255, 255),
+                        SizedBox::new(),
+                    )),
+                ))
+                .left(0.)
+                .top(0.),
+            ),
+            Widget::from(
+                Positioned::new(
+                    Text::new("ink").style(
+                        TextStyle::new()
+                            .font_family(family)
+                            .font_size(16.)
+                            .color(Color::WHITE),
+                    ),
+                )
+                .left(0.)
+                .top(40.),
+            ),
+        ]),
+    );
+    let root = ImageFiltered::new(ImageFilter::matrix(Affine::scale(0.5)), scene).unwrap();
+    let frame = capture_sized(&mut renderer, root.into(), size);
+    assert!(
+        frame.rgba8[18 * 80 * 4..30 * 80 * 4]
+            .chunks_exact(4)
+            .any(|p| p[0] > 0 && p[3] > 0)
+    );
+}
+
+#[test]
 fn nearest_matrix_filters_cull_remote_ink_without_cutting_visible_pixels() {
     use incular_core::Rect;
     use incular_rendering::{Canvas, FilterQuality, Paint};

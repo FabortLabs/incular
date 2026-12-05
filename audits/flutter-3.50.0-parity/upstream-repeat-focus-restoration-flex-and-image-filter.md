@@ -573,3 +573,26 @@ the bounding box of a partially clipped oval or transformed contour
 as its ink. Fractional and nontranslation clip operations retain the
 general path. The four integral control frames compare every RGBA byte;
 no original registration changes disposition.
+
+### Text wholly inside the shape hull does not expand the filter input
+
+In the original half-scale scene the header, body, button label and
+rotated banner all place their glyph quads inside the combined shape
+bounds. Previously the presence of text kept the entire 600-pixel
+layout height in the input mip, even though the painted circle ends
+at y=584. The result incorrectly colored output row 292.
+
+For a small supported mixed picture, the renderer now checks the
+actual atlas glyph quads with a physical-pixel guard. It crops only
+when all of them stay inside the shape hull. Reusing the same
+retained source also reuses the proof or rejection. Text outside
+the shape hull continues to paint, as checked by a separate Flutter
+and native control. Clipped text and large glyph collections retain
+the ordinary lowering path.
+
+The original half-scale frame now has the same occupied bounds as
+Flutter, with no blue on row 292. The replay enforces those bounds.
+Exact pixels improve from 478,264 to 478,289 of 480,000; 1,605 still
+differ by more than one premultiplied byte level. The rotated original
+and shared bitmap results are unchanged. This closes the half-scale
+extent difference, not the full-scene raster comparison.

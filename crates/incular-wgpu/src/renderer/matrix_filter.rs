@@ -7,6 +7,7 @@
 #[cfg(not(incular_d3d11))]
 use super::effects::EffectPasses;
 use super::*;
+use crate::render_passes::MatrixGlyphInkProof;
 use crate::render_plan::{ConvexScan, clip_convex_to_rectangle, prepare_convex_scan};
 
 const MATRIX_HALF_BYTE_BOX: u32 = 15;
@@ -28,6 +29,9 @@ impl WgpuRenderer {
             parent_clip,
             ..
         } = group;
+        if parent_clip == ClipState::Empty {
+            return Ok(None);
+        }
         let (Some(stage_inverse), Some(matrix_inverse)) =
             (filter.stage.inverse(), filter.matrix.inverse())
         else {
@@ -42,6 +46,7 @@ impl WgpuRenderer {
             ),
         );
         let mut filtered_bounds = filter.filtered_bounds;
+        let mut glyph_proof = None;
         let [a, b, c, d, ..] = filter.matrix.coefficients();
         if matrix_mode(filter.sampling) == 6
             && [a, b, c, d] == [0.5, 0., 0., 0.5]
@@ -68,25 +73,41 @@ impl WgpuRenderer {
                     request.size.height + 2. * pad,
                 ),
             );
-            let Some(source_bounds) = ink
+            let source_bounds = ink
+                .bounds
                 .intersection(group.bounds)
-                .and_then(|bounds| bounds.intersection(request))
-            else {
+                .and_then(|bounds| bounds.intersection(request));
+            if let Some(source_bounds) = source_bounds {
+                let proof = MatrixGlyphInkProof {
+                    active_origin: self.target_origin,
+                    translation: group.translation,
+                    candidate: source_bounds,
+                };
+                let fits = if ink.has_glyphs() {
+                    let fits = self.prove_matrix_glyph_ink(group, &ink, proof);
+                    glyph_proof = Some((proof, fits));
+                    fits
+                } else {
+                    true
+                };
+                if fits {
+                    let Some(output_bounds) = filter
+                        .stage
+                        .then(filter.matrix)
+                        .then(stage_inverse)
+                        .try_transform_rect_bbox(source_bounds)
+                    else {
+                        return Ok(None);
+                    };
+                    group.bounds = source_bounds;
+                    let Some(bounds) = filtered_bounds.intersection(output_bounds) else {
+                        return Ok(None);
+                    };
+                    filtered_bounds = bounds;
+                }
+            } else if !ink.has_glyphs() {
                 return Ok(None);
-            };
-            let Some(output_bounds) = filter
-                .stage
-                .then(filter.matrix)
-                .then(stage_inverse)
-                .try_transform_rect_bbox(source_bounds)
-            else {
-                return Ok(None);
-            };
-            group.bounds = source_bounds;
-            let Some(bounds) = filtered_bounds.intersection(output_bounds) else {
-                return Ok(None);
-            };
-            filtered_bounds = bounds;
+            }
         }
         let Some(visible) = intersect_rect(filtered_bounds, target_rect) else {
             return Ok(None);
@@ -133,6 +154,12 @@ impl WgpuRenderer {
         let Some(source) = self.lower_source_group(group)? else {
             return Ok(None);
         };
+        if let Some(proof) = glyph_proof
+            && let Some(entry) = self.offscreen_cache.get_mut(&layer)
+            && entry.matrix_glyph_ink.as_deref() != Some(&proof)
+        {
+            entry.matrix_glyph_ink = Some(Box::new(proof));
+        }
         // An output texel `e` shows the source at
         // S · (W · M⁻¹ · W⁻¹ · (e / S + output_origin) - source_origin).
         let sampling = Transform::scale(scale)
@@ -168,6 +195,107 @@ impl WgpuRenderer {
                 1.,
             ),
         }))
+    }
+
+    /// A glyph quad wholly inside the known shape hull cannot extend
+    /// the source. Measure its real atlas placement only when that
+    /// would make a mixed source eligible, then retain the proof with
+    /// the same offscreen source, scale, and placement.
+    fn prove_matrix_glyph_ink(
+        &mut self,
+        group: LayerGroup<'_>,
+        ink: &SimpleShapeInk<'_>,
+        proof: MatrixGlyphInkProof,
+    ) -> bool {
+        let scale = group.scale;
+        if let Some(entry) = self.offscreen_cache.get(&group.layer)
+            && entry.generation == group.generation
+            && entry.scale_factor_bits == scale.to_bits()
+            && entry.device_generation == self.device_generation
+            && let Some(&(cached, fits)) = entry.matrix_glyph_ink.as_deref()
+            && cached == proof
+        {
+            return fits;
+        }
+        let at = proof.candidate.origin - self.target_origin;
+        let source_origin = self.target_origin
+            + Offset::new(
+                (at.x * scale).floor() / scale,
+                (at.y * scale).floor() / scale,
+            );
+        let stable =
+            |offset: Offset| (offset.x.abs().max(offset.y.abs()) * scale) <= (1u32 << 20) as f32;
+        if !stable(source_origin) || !stable(self.target_origin) {
+            return false;
+        }
+        let pad = scale.recip();
+        // Moving the offscreen origin is an integer device-pixel
+        // rebase. Keep a physical pixel of slack when certifying text,
+        // rather than letting roundoff at the hull enter this fast path.
+        let Some(size) = Size::maybe_new(
+            ink.bounds.size.width - 2. * pad,
+            ink.bounds.size.height - 2. * pad,
+        ) else {
+            return false;
+        };
+        let inner = Rect::from_origin_size(ink.bounds.origin + Offset::new(pad, pad), size);
+        for &(run, world) in ink.glyphs.iter().flatten() {
+            if !stable(world.translation_offset()) || !stable(run.origin) {
+                return false;
+            }
+            let surface = GlyphSurface {
+                transform: Transform::translation(Offset::ZERO - source_origin).then(world),
+                width: 1.,
+                height: 1.,
+                scale,
+            };
+            let paint = GlyphRunPaint::new(Color::WHITE, surface);
+            let mut resolver = self.shared.resolve_glyph_run(run, f64::from(scale));
+            for glyph in run.glyphs.iter() {
+                if !stable(glyph.offset) {
+                    return false;
+                }
+                let origin = glyph_device_origin(run, glyph.offset, surface);
+                let Some((entry, fresh)) = resolver.resolve(
+                    glyph.id,
+                    glyph_phase(origin),
+                    &mut self.frame_pinned_glyph_pages,
+                ) else {
+                    return false;
+                };
+                if entry.width == 0 || entry.height == 0 {
+                    continue;
+                }
+                if fresh {
+                    self.counters.texture_upload_bytes +=
+                        u64::from(entry.width + ATLAS_PADDING * 2)
+                            * u64::from(entry.height + ATLAS_PADDING * 2);
+                }
+                let instance = glyph_instance(run, glyph.offset, entry, &paint, surface, origin);
+                let [x, y, w, h] = instance.rect;
+                let [a, b, c, d] = instance.affine.map(f64::from);
+                let [tx, ty, ..] = instance.translation.map(f64::from);
+                let Some(rect) =
+                    Transform::from_coefficients([a, b, c, d, tx, ty]).try_transform_rect_bbox(
+                        Rect::from_origin_size(Offset::new(x, y), Size::new(w, h)),
+                    )
+                else {
+                    return false;
+                };
+                let logical = Rect::from_origin_size(
+                    source_origin + Offset::new(rect.origin.x / scale, rect.origin.y / scale),
+                    Size::new(rect.size.width / scale, rect.size.height / scale),
+                );
+                if !(logical.origin.x >= inner.origin.x
+                    && logical.origin.y >= inner.origin.y
+                    && logical.origin.x + logical.size.width <= inner.origin.x + inner.size.width
+                    && logical.origin.y + logical.size.height <= inner.origin.y + inner.size.height)
+                {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     /// Resamples the retained source of `layer` through `sampling` into
@@ -408,18 +536,37 @@ impl WgpuRenderer {
 /// Some retained pictures specify layout bounds beyond their shape ink.
 /// Do not include that transparent padding in the half-scale mip grid. An
 /// unsupported command keeps the general retained source bounds.
+struct SimpleShapeInk<'a> {
+    bounds: Rect,
+    glyphs: [Option<(&'a GlyphRun, Transform)>; MAX_GLYPH_RUN_PROOF],
+}
+
+const MAX_GLYPH_RUN_PROOF: usize = 8;
+
+impl SimpleShapeInk<'_> {
+    fn has_glyphs(&self) -> bool {
+        self.glyphs[0].is_some()
+    }
+}
+
 fn simple_shape_source_ink(
     commands: &[PaintCommand],
     initial: Transform,
     target_origin: Offset,
     scale: f32,
-) -> Option<Rect> {
+) -> Option<SimpleShapeInk<'_>> {
     const MAX_DEPTH: usize = 8;
+    // Large text surfaces keep the ordinary one-pass glyph lowering.
+    // Only a small mixed picture can benefit from this preflight.
+    const MAX_GLYPH_PROOF: usize = 256;
     let mut world = [initial; MAX_DEPTH];
     let mut clips = [InkClip::Unbounded; MAX_DEPTH];
     let mut depth = 0;
     let mut clip_depth = 0;
     let mut ink = None;
+    let mut glyphs = [None; MAX_GLYPH_RUN_PROOF];
+    let mut glyph_runs = 0;
+    let mut glyph_count = 0;
     for command in commands {
         match *command {
             PaintCommand::PushTransform { transform } => {
@@ -480,14 +627,29 @@ fn simple_shape_source_ink(
                     }
                 }
             }
+            PaintCommand::GlyphRun { ref run, color } => {
+                if color.alpha != 0 && !matches!(clips[clip_depth], InkClip::Empty) {
+                    // A bounded clip can cull runs before atlas lookup.
+                    // Do not preflight text that ordinary lowering could
+                    // skip and change which glyphs are allowed to upload.
+                    if !matches!(clips[clip_depth], InkClip::Unbounded) {
+                        return None;
+                    }
+                    glyph_count += run.glyphs.len();
+                    if glyph_count > MAX_GLYPH_PROOF {
+                        return None;
+                    }
+                    *glyphs.get_mut(glyph_runs)? = Some((&**run, world[depth]));
+                    glyph_runs += 1;
+                }
+            }
             _ => return None,
         }
     }
-    if depth == 0 && clip_depth == 0 {
-        ink
-    } else {
-        None
-    }
+    (depth == 0 && clip_depth == 0).then_some(SimpleShapeInk {
+        bounds: ink?,
+        glyphs,
+    })
 }
 
 #[derive(Clone, Copy)]

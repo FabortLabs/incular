@@ -3402,6 +3402,7 @@ impl WgpuRenderer {
                 generation,
                 source_translation: Some(translation),
                 mask_placement: mask.map(|(_, placement)| placement),
+                matrix_glyph_ink: None,
                 device_generation: self.device_generation,
                 last_used_frame: self.counters.frames,
                 bytes,
