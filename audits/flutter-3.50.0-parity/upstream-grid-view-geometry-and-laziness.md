@@ -75,3 +75,15 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_grid_view_geometry_and_laziness --test flutter350_grid_extents \
   --test flutter350_grid_view_cache --test flutter350_local_keep_alive -- --test-threads=1
 ```
+
+## Optional accessibility indexes
+
+The pinned `grid_optional_semantic_indexes_test.dart` probe checks actual
+mounted semantics. Built-in grids generate indexes by default. Turning
+off `add_semantic_indexes` for static, builder, count, or extent grids
+keeps a child’s explicit index 42 without assigning indexes to the other
+tiles. A custom delegate with a callback that skips the middle tile and
+starts at offset 7 publishes [7, none, 8]. Incular's row-packed path
+previously substituted its own absolute index for the skipped middle tile.
+The paired native checks cover both row-packed and independently owned
+tiles. This supplementary comparison does not add an original registration.

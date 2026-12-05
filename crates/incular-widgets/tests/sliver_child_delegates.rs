@@ -6,8 +6,9 @@ use incular_core::{Color, Size};
 use incular_semantics::SemanticRole;
 use incular_widgets::internal::WidgetTree;
 use incular_widgets::{
-    CustomScrollView, IndexedSemantics, ListView, MediaQuery, MediaQueryData, Semantics, SizedBox,
-    SliverChildBuilderDelegate, SliverChildDelegate, SliverChildListDelegate, SliverList, Widget,
+    CustomScrollView, GridView, IndexedSemantics, ListView, MediaQuery, MediaQueryData, Semantics,
+    SizedBox, SliverChildBuilderDelegate, SliverChildDelegate, SliverChildListDelegate,
+    SliverGridDelegate, SliverList, Widget,
 };
 
 fn row(index: usize) -> Widget {
@@ -153,6 +154,58 @@ fn builtin_lists_disable_only_generated_semantic_indexes() {
     );
     assert_eq!(
         scene_indexes(ListView::separated(3, row, |_| SizedBox::new().height(1.))),
+        [Some(0), Some(1), Some(2)]
+    );
+}
+
+#[test]
+fn grid_delegate_index_policy_survives_packed_and_independent_tiles() {
+    let grid = || {
+        GridView::custom(
+            SliverGridDelegate::fixed_cross_axis_count(2),
+            SliverChildBuilderDelegate::new(|index| Some(row(index)))
+                .child_count(3)
+                .semantic_index_offset(7)
+                .semantic_index_callback(|_, index| index.is_multiple_of(2).then_some(index / 2)),
+        )
+    };
+    let expected = [Some(7), None, Some(8)];
+    assert_eq!(scene_indexes(grid()), expected, "packed");
+    assert_eq!(
+        scene_indexes(grid().find_child_index_callback(|_| None)),
+        expected,
+        "independent"
+    );
+}
+
+#[test]
+fn builtin_grids_disable_only_generated_tile_indexes() {
+    let child = |index| {
+        if index == 2 {
+            IndexedSemantics::new(42, row(index)).into()
+        } else {
+            row(index)
+        }
+    };
+    let delegate = || SliverGridDelegate::fixed_cross_axis_count(2);
+    let expected = [None, None, Some(42)];
+    for grid in [
+        GridView::new(delegate(), (0..3).map(child)).add_semantic_indexes(false),
+        GridView::count(2, (0..3).map(child)).add_semantic_indexes(false),
+        GridView::extent(50., (0..3).map(child)).add_semantic_indexes(false),
+        GridView::builder(3, delegate(), child).add_semantic_indexes(false),
+        GridView::builder(3, delegate(), child)
+            .add_semantic_indexes(false)
+            .find_child_index_callback(|_| None),
+        GridView::custom(
+            delegate(),
+            SliverChildListDelegate::new((0..3).map(child)).add_semantic_indexes(false),
+        ),
+    ] {
+        assert_eq!(scene_indexes(grid), expected);
+    }
+    assert_eq!(
+        scene_indexes(GridView::count(2, (0..3).map(row))),
         [Some(0), Some(1), Some(2)]
     );
 }

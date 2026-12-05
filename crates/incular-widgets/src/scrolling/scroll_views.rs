@@ -1403,6 +1403,8 @@ pub struct GridView {
     shrink_wrap: bool,
     #[builder(default = true)]
     add_automatic_keep_alives: bool,
+    #[builder(default = true)]
+    add_semantic_indexes: bool,
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
     #[builder(default, setter(strip_option))]
@@ -1462,6 +1464,7 @@ impl GridView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
             controller: None,
             primary: None,
             padding: None,
@@ -1567,6 +1570,7 @@ impl GridView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
             controller: None,
             primary: None,
             padding: None,
@@ -1634,6 +1638,14 @@ impl GridView {
     #[must_use]
     pub fn add_automatic_keep_alives(mut self, enabled: bool) -> Self {
         self.add_automatic_keep_alives = enabled;
+        self
+    }
+
+    /// Controls automatic tile indexes in built-in grids. Defaults to true.
+    /// Explicit IndexedSemantics annotations still supply their own indexes.
+    #[must_use]
+    pub fn add_semantic_indexes(mut self, enabled: bool) -> Self {
+        self.add_semantic_indexes = enabled;
         self
     }
 
@@ -1822,6 +1834,7 @@ impl From<GridView> for Widget {
 fn grid_view_widget(value: GridView) -> Widget {
     let controller = value.controller.unwrap_or_default();
     let automatic = value.add_automatic_keep_alives;
+    let semantic_indexes = value.add_semantic_indexes;
     let mut grid =
         match value.strategy.unwrap_or_else(|| GridViewStrategy::Count {
             delegate: value.grid_delegate,
@@ -1829,10 +1842,12 @@ fn grid_view_widget(value: GridView) -> Widget {
         }) {
             GridViewStrategy::Count { delegate, children } => {
                 let children = Rc::new(children);
-                GridRenderSliver::new(
+                GridRenderSliver::from_builder(
                     children.len(),
                     delegate,
-                    automatic_keep_alive_builder(Rc::new(move |index| children[index].clone()), automatic),
+                    LazyBoxBuilder::Required(Rc::new(move |index| children[index].clone()))
+                        .with_automatic_keep_alive(automatic)
+                        .with_automatic_semantic_indexes(semantic_indexes),
                     value.scroll_direction,
                 )
             }
@@ -1845,7 +1860,9 @@ fn grid_view_widget(value: GridView) -> Widget {
                 let mut sliver = GridRenderSliver::from_builder(
                     item_count,
                     delegate,
-                    builder.with_automatic_keep_alive(automatic),
+                    builder
+                        .with_automatic_keep_alive(automatic)
+                        .with_automatic_semantic_indexes(semantic_indexes),
                     value.scroll_direction,
                 );
                 sliver.open_end_lower_bound = unbounded.then_some(0);

@@ -780,15 +780,6 @@ pub(super) struct GridRenderSliver {
 }
 
 impl GridRenderSliver {
-    pub(super) fn new(
-        item_count: usize,
-        delegate: SliverGridDelegate,
-        builder: Rc<dyn Fn(usize) -> Widget>,
-        axis: Axis,
-    ) -> Self {
-        Self::from_builder(item_count, delegate, LazyBoxBuilder::Required(builder), axis)
-    }
-
     pub(super) fn from_builder(
         item_count: usize,
         delegate: SliverGridDelegate,
@@ -931,6 +922,7 @@ impl RenderSliver for GridRenderSliver {
                         }
                         let child = self.child_widget(index);
                         keep_row |= child.keep_alive_request();
+                        let omits_index = child.omits_sliver_collection_index();
                         let (width, height) = if axis == Axis::Vertical {
                             (cell_cross_extent, main_extent)
                         } else {
@@ -938,10 +930,14 @@ impl RenderSliver for GridRenderSliver {
                         };
                         // The selected tile keeps its child slot even when earlier
                         // siblings leave the row while it is parked.
-                        Some(
+                        let tile =
                             Widget::from(SizedBox::new().width(width).height(height).child(child))
-                                .with_key(crate::tree::Key::GridCell(index)),
-                        )
+                                .with_key(crate::tree::Key::GridCell(index));
+                        Some(if omits_index {
+                            tile.without_sliver_collection_index()
+                        } else {
+                            tile
+                        })
                     })
                     .collect();
                 // Retain logical child order in the fast path. Starting

@@ -1937,16 +1937,19 @@ impl WidgetTree {
         // this item needs its own node to hold separate child boundaries.
         let mut collection = collection;
         let explicit_index = match (entry.widget.kind(), entry.widget.key()) {
-            (WidgetKind::IndexedSemantics { index, .. }, _) => Some(*index),
+            (WidgetKind::IndexedSemantics { index, .. }, _) => Some(Some(*index)),
             // Grid rows are only a materialization detail. Each retained
-            // tile boundary already carries its absolute logical index.
-            (_, Some(Key::GridCell(index))) if collection.is_some() => Some(*index),
+            // tile carries its absolute logical index or the delegate's
+            // opt-out. Neither should inherit the synthetic row index.
+            (_, Some(Key::GridCell(index))) if collection.is_some() => Some(
+                (!entry.widget.omits_sliver_collection_index()).then_some(*index),
+            ),
             _ => None,
         };
         if let Some(index) = explicit_index {
             collection = Some(SemanticCollectionContext {
-                item_index: Some(index),
-                set_size: collection.and_then(|context| context.set_size),
+                item_index: index,
+                set_size: index.and(collection.and_then(|context| context.set_size)),
             });
         } else if collection.is_none()
             && let Some((parent, slot)) = direct_sliver
@@ -1954,7 +1957,7 @@ impl WidgetTree {
         {
             let recorded_index = parent.sliver_child_semantic_indices().get(slot).copied();
             let (item_index, set_size) = if recorded_index == Some(None)
-                || entry.widget.semantic_properties().sliver_collection_index_excluded
+                || entry.widget.omits_sliver_collection_index()
             {
                 // An explicit omission in the layout survives transparent
                 // viewport wrappers, including the per-row MediaQuery.
