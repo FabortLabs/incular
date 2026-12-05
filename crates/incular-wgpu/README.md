@@ -335,6 +335,19 @@ rendered apart from the window (`capture_layer_image`) bake slots where they
 are at that moment. `GpuCounters::slot_table_frames` counts frames drawn
 from kept batches; `slot_table_upload_bytes` counts table bytes written.
 
+## Kept picture batches
+
+A scene that changed anywhere is lowered again, but most of its shared
+pictures are unchanged. The renderer keeps the batches of each picture that
+holds text and draws only rectangles, solid rounded rectangles, borders, text
+and unfiltered images under transforms and rectangular clips. They are keyed
+by the recording, its transform, clip, scale, target size, slot and enclosing
+opacity. A picture drawn again under the same key is appended from those
+batches, through the same batching rules as a fresh lowering, after checking
+that the atlas pages its glyphs sit on still hold them. Kept pictures that no
+frame drew for 64 lowered frames are dropped, and an idle trim keeps only
+those the last frame drew. `GpuCounters::pictures_reused` counts reuses.
+
 ## Gaussian blur and drop shadows
 
 Effect lowering keeps two retained stages: an isolated source texture keyed by

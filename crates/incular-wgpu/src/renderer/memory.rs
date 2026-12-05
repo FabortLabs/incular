@@ -207,6 +207,7 @@ impl WgpuRenderer {
         self.idle_trim_at = None;
         self.offscreen_budget.reset();
         let last_frame = self.counters.frames.saturating_sub(1);
+        self.picture_batches.trim(last_frame);
         let mut released = self.offscreen_target_pool.bytes();
         self.offscreen_target_pool.clear();
         let (_, stencil_texels) = self.offscreen_stencils.usage();

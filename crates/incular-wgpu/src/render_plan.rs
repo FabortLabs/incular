@@ -1852,6 +1852,14 @@ impl GlyphCoverage {
         }
     }
 
+    /// Adds the coverage of another batch, line by line: as conservative
+    /// as adding its glyphs, without measuring each one again.
+    pub(crate) fn extend(&mut self, other: &Self) {
+        for line in &other.lines {
+            self.add(*line);
+        }
+    }
+
     /// Whether device bounds `other` come within `pad` pixels of any glyph.
     pub(crate) fn touches(&self, other: [f32; 4], pad: f32) -> bool {
         bounds_within(other, self.union, pad)

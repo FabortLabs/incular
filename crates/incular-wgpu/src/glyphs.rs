@@ -512,6 +512,26 @@ impl GlyphAtlas {
             .map(|slot| slot.generation)
     }
 
+    /// Marks `pages` used, as a resolve that hit each would, when every
+    /// one still holds the content generation it names. Returns false,
+    /// touching nothing, when any was retired or reused since: placements
+    /// resolved into it no longer name the glyphs they did.
+    pub(crate) fn touch_pages(&mut self, pages: &[(u16, u64)]) -> bool {
+        if pages
+            .iter()
+            .any(|&(page, generation)| self.page_generation(page) != Some(generation))
+        {
+            return false;
+        }
+        self.tick = self.tick.saturating_add(1);
+        for &(page, _) in pages {
+            if let Some(slot) = self.pages.get_mut(usize::from(page)) {
+                slot.last_use = self.tick;
+            }
+        }
+        true
+    }
+
     /// Eviction revision: advances once per retired page. Hosts compare
     /// this across maintenance passes alongside the texture revisions.
     #[must_use]

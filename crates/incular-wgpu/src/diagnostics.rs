@@ -170,6 +170,9 @@ pub struct GpuCounters {
     pub slot_table_frames: u64,
     /// Bytes written to the GPU slot table.
     pub slot_table_upload_bytes: u64,
+    /// Pictures drawn from the batches an earlier frame lowered them to:
+    /// the scene changed, but not the picture or where it is drawn.
+    pub pictures_reused: u64,
     pub max_offscreen_nesting_depth: u64,
     /// Retained effect/source transitions. Source counters are deliberately
     /// separate from filtered-result counters so parameter animation can be

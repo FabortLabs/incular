@@ -43,6 +43,15 @@ a version and date when publishing.
   scroll step moves it instead of repainting the view. Views with an
   overscroll glow or a visible track still repaint.
 
+- **Breaking (`wgpu`):** `GpuCounters::pictures_reused`. When a scene
+  changes, the WGPU renderer keeps the batches of every picture that holds
+  text and draws only plain shapes, text and unfiltered images. A picture
+  drawn again unchanged, under the same transform and clip, is appended
+  from those batches instead of resolving its glyphs again. With one row of
+  a 40-row text list changing color every frame, lowering drops from about
+  80 µs to 33 µs and frame prepare from 90 µs to 45 µs on D3D11. Struct
+  literals of `GpuCounters` need the new field.
+
 - Glyph and rectangle instances are smaller: colors are uploaded as four
   bytes, and glyphs no longer carry two unused translation lanes. A glyph
   instance is 80 instead of 100 bytes and a rectangle 20 instead of 32.

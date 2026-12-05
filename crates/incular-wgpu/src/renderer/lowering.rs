@@ -356,10 +356,16 @@ impl WgpuRenderer {
             let clip = *clips.last().expect("clip stack");
             let translation = transform.translation_offset();
             if self.lowering_slot != 0 && slot_holds_still(command) {
-                self.slots.note(self.lowering_slot, SlotReach::FIXED);
+                self.note_slot(SlotReach::FIXED);
             }
             match command {
                 PaintCommand::Picture { picture } => {
+                    if resume.is_none()
+                        && self.lower_kept_picture(picture, transform, clip, scale, batches)?
+                    {
+                        command_index += 1;
+                        continue;
+                    }
                     debug_assert!(resume.is_none(), "picture references do not nest");
                     resume = Some((commands, command_index + 1));
                     commands = picture.commands();
@@ -675,6 +681,9 @@ impl WgpuRenderer {
                         continue;
                     }
                     self.ensure_gpu_image(image)?;
+                    if let Some(capture) = &mut self.picture_batches.capture {
+                        capture.note_image(image);
+                    }
                     let clamp_to_source = *sampling == ImageSampling::LinearClamped;
                     let paint_opacity = normalize_opacity(*opacity) * self.image_paint_opacity;
                     let opacity = if self.image_paint_filter.is_some() {

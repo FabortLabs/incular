@@ -61,7 +61,7 @@ impl SlotReach {
     /// A draw that both moves and fades with its slot.
     pub(super) const ANY: Self = Self::OPEN;
 
-    fn narrow(&mut self, other: Self) {
+    pub(super) fn narrow(&mut self, other: Self) {
         self.moves = self.moves.min(other.moves);
         self.fades &= other.fades;
     }
@@ -283,9 +283,18 @@ impl WgpuRenderer {
     pub(super) fn slot_draw(&mut self, reach: SlotReach) -> u32 {
         let slot = self.lowering_slot;
         if slot != 0 {
-            self.slots.note(slot, reach);
+            self.note_slot(reach);
         }
         slot
+    }
+
+    /// Narrows what the slot being lowered allows to `reach`, and what a
+    /// picture being kept records for it.
+    pub(super) fn note_slot(&mut self, reach: SlotReach) {
+        self.slots.note(self.lowering_slot, reach);
+        if let Some(capture) = &mut self.picture_batches.capture {
+            capture.reach.get_or_insert(reach).narrow(reach);
+        }
     }
 }
 

@@ -1366,6 +1366,18 @@ impl SharedGpuContext {
             .eviction_revision()
     }
 
+    /// Marks atlas `pages` used by a draw resolved in an earlier frame, when
+    /// each still holds the generation it names; see
+    /// [`crate::GlyphAtlas::touch_pages`].
+    pub(crate) fn touch_glyph_pages(&self, pages: &[(u16, u64)]) -> bool {
+        self.inner
+            .resources
+            .lock()
+            .expect("shared resource lock")
+            .glyph_atlas
+            .touch_pages(pages)
+    }
+
     /// Combined texture-eviction revision across the image, gradient, and
     /// glyph-page caches: the saturating sum of all three revisions. Any
     /// family's eviction strictly advances it (none ever decreases), so one

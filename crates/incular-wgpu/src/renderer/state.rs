@@ -165,6 +165,8 @@ pub struct WgpuRenderer {
     /// these victims: replacing a page mid-frame would rebind already
     /// emitted batches to the replacement content at submit time.
     pub(super) frame_pinned_glyph_pages: HashSet<u16>,
+    /// Lowered batches of unchanged pictures, drawn again next lowering.
+    pub(super) picture_batches: PictureBatches,
     /// CPU staging for the six per-frame instance streams, kept between
     /// uploads so packing a frame reuses last frame's storage.
     pub(super) instance_staging: [Vec<u8>; 6],
@@ -514,6 +516,7 @@ impl WgpuRenderer {
             backdrop_capture_regions: Default::default(),
             atlas_pages: RendererGlyphPages::new(),
             frame_pinned_glyph_pages: HashSet::new(),
+            picture_batches: PictureBatches::default(),
             instance_staging: Default::default(),
             instance_staging_peak: [0; 6],
             instance_uploaded: Default::default(),

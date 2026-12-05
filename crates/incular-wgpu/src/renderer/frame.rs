@@ -995,6 +995,7 @@ impl WgpuRenderer {
                 .evict_unused(self.counters.frames, OFFSCREEN_STENCIL_MAX_UNUSED_FRAMES);
             self.evict_unused_destination_targets();
             self.trim_instance_staging();
+            self.picture_batches.end_frame(self.counters.frames);
         }
         self.idle_trim_at = Some(Instant::now() + IDLE_TRIM_DELAY);
         self.counters.rectangle_instances += rectangles as u64;
