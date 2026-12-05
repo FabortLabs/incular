@@ -160,6 +160,14 @@ clip only with a child and retain their original render IDs through
 the full sequence. Both pinned authored and 52 focused Rust tests
 pass; the original comparison count is unchanged.
 
+`ClipRSuperellipse` now supports the same optional child. The additional
+authored pair keeps a 40×40 render object through empty, attached, empty,
+unclipped attachment, and hard-edge attachment states. The retained
+typed clip layer exists only while a child is painted and clipping is
+enabled; the child still paints in `Clip::None`. All three pinned probes
+and 28 focused native clip and layer tests passed, with no change to
+the original-registration tally.
+
 ## Custom clipper notifications
 
 Pinned original :788 and the Rust port both start with the clip at

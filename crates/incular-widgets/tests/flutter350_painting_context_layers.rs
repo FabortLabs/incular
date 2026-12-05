@@ -140,6 +140,75 @@ fn superellipse_reuses_its_typed_layer_and_updates_the_real_contour() {
 }
 
 #[test]
+fn superellipse_attaches_and_removes_a_child_under_the_same_render_object() {
+    use incular_config::Clip;
+
+    let scene = |present, mode| {
+        let clip = ClipRSuperellipse::builder().clip_behavior(mode);
+        let clip = if present {
+            clip.child(Widget::box_(Size::new(40., 40.), Color::WHITE).with_key("content"))
+                .build()
+        } else {
+            clip.build()
+        };
+        Widget::from(clip)
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(false, Clip::AntiAlias)).unwrap();
+    let mut retained = None;
+    let size = Size::new(40., 40.);
+    for (present, mode) in [
+        (false, Clip::AntiAlias),
+        (true, Clip::AntiAlias),
+        (false, Clip::HardEdge),
+        (true, Clip::None),
+        (true, Clip::HardEdge),
+    ] {
+        tree.update(root, scene(present, mode)).unwrap();
+        tree.layout(Constraints::tight(size)).unwrap();
+        let paint = tree.paint();
+        let render = tree.find_effective_render_object(root).unwrap().unwrap();
+        assert_eq!(render, *retained.get_or_insert(render));
+        assert_eq!(tree.render_size(render), Some(size));
+        assert_eq!(tree.element_with_key(&"content".into()).is_some(), present);
+        assert_eq!(
+            paint.commands().iter().any(|op| matches!(
+                op,
+                PaintCommand::Rect {
+                    color: Color::WHITE,
+                    ..
+                }
+            )),
+            present
+        );
+        let compositor = tree.compositor_layers();
+        let layer_root = compositor.root().unwrap();
+        let layers = std::iter::once(layer_root)
+            .chain(compositor.depth_first_children(layer_root))
+            .filter_map(|id| match compositor.layer(id) {
+                Some((
+                    LayerKind::ClipRSuperellipse {
+                        shape, coverage, ..
+                    },
+                    children,
+                )) => {
+                    assert_eq!(shape.rect, Rect::from_origin_size(Offset::ZERO, size));
+                    assert!(!children.is_empty());
+                    Some(*coverage)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let expected = match (present, mode) {
+            (true, Clip::AntiAlias) => Some(ClipCoverage::AntiAlias),
+            (true, Clip::HardEdge) => Some(ClipCoverage::HardEdge),
+            _ => None,
+        };
+        assert_eq!(layers, expected.as_slice());
+    }
+}
+
+#[test]
 fn color_filter_reuses_its_layer_after_the_filter_changes() {
     let filter = |second| {
         ColorFilter::blend(

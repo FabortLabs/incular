@@ -150,20 +150,33 @@ pub struct ClipRSuperellipse {
     clipper: Option<ClipDelegate>,
     #[builder(default = Clip::AntiAlias)]
     pub(super) clip_behavior: Clip,
-    #[builder(setter(into))]
-    child: Widget,
+    #[builder(default, setter(strip_option, into))]
+    child: Option<Widget>,
 }
 
 impl ClipRSuperellipse {
     #[must_use]
     pub fn new(radius: f32, child: impl Into<Widget>) -> Self {
+        Self::without_child(radius).child(child)
+    }
+
+    /// Creates an empty clip proxy that takes the incoming minimum size.
+    #[must_use]
+    pub fn without_child(radius: f32) -> Self {
         Self {
             radius: radius.max(0.0),
             border_radius: None,
             clipper: None,
             clip_behavior: Clip::AntiAlias,
-            child: child.into(),
+            child: None,
         }
+    }
+
+    /// Adds a child to an empty clip or replaces its existing child.
+    #[must_use]
+    pub fn child(mut self, child: impl Into<Widget>) -> Self {
+        self.child = Some(child.into());
+        self
     }
 
     /// Replaces the uniform radius with physical, directional or mixed
@@ -227,8 +240,14 @@ impl From<ClipRSuperellipse> for Widget {
                 ClipDelegate::new(SuperellipseClipper(radius.resolve(direction)))
                     .with_hit_testing(false)
             });
-            ClipPath::builder().clipper(clipper).clip_behavior(value.clip_behavior)
-                .child(value.child.clone()).build().into()
+            let clip = ClipPath::builder()
+                .clipper(clipper)
+                .clip_behavior(value.clip_behavior);
+            match &value.child {
+                Some(child) => clip.child(child.clone()).build(),
+                None => clip.build(),
+            }
+            .into()
         }).into()
     }
 }
