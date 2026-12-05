@@ -892,4 +892,78 @@ void main() {
       await pen.up();
     },
   );
+  testWidgets(
+    'Ordinary selected text follows the two-handle touch policy',
+    (tester) async {
+      const text = 'How are you?';
+      await tester.pumpWidget(
+        _content(
+          Center(
+            child: SizedBox(
+              width: 300,
+              height: 100,
+              child: SelectableRegion(
+                selectionControls: _VisibleHandles(),
+                child: const Align(
+                  alignment: Alignment.topLeft,
+                  child: Text(
+                    text,
+                    style: TextStyle(
+                      fontFamily: 'Ahem',
+                      fontSize: 20,
+                      height: 1,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(text), matching: find.byType(RichText)),
+      );
+      const origin = Offset(250, 250);
+      await tester.longPressAt(origin + const Offset(110, 10));
+      await tester.pumpAndSettle();
+      expect(paragraph.selections, [
+        const TextSelection(baseOffset: 4, extentOffset: 7),
+      ]);
+
+      final start = await tester.startGesture(
+        tester.getCenter(
+          find.byKey(const ValueKey(TextSelectionHandleType.left)),
+        ),
+      );
+      addTearDown(start.removePointer);
+      await tester.pump();
+      await start.moveBy(const Offset(-20, 0));
+      expect(paragraph.selections, [
+        const TextSelection(baseOffset: 3, extentOffset: 7),
+      ]);
+      final end = await tester.startGesture(
+        tester.getCenter(
+          find.byKey(const ValueKey(TextSelectionHandleType.right)),
+        ),
+      );
+      addTearDown(end.removePointer);
+      await tester.pump();
+      await end.moveBy(const Offset(20, 0));
+      final parallel = defaultTargetPlatform == TargetPlatform.android;
+      expect(paragraph.selections, [
+        TextSelection(baseOffset: 3, extentOffset: parallel ? 8 : 7),
+      ]);
+      await start.up();
+      await tester.pump();
+      await end.moveBy(const Offset(20, 0));
+      expect(paragraph.selections, [
+        TextSelection(baseOffset: 3, extentOffset: parallel ? 9 : 8),
+      ]);
+      await end.up();
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
 }

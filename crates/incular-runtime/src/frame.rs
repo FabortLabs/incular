@@ -421,7 +421,7 @@ pub struct Runtime {
     pending_selectable_span_press: Option<text_gestures::SelectableSpanPress>,
     active_selectable_handles: Option<ElementId>,
     active_selectable_toolbar: Option<ElementId>,
-    selectable_region_handle_drag: Option<text_gestures::SelectableRegionHandleDrag>,
+    selectable_region_handle_drags: Vec<text_gestures::SelectableRegionHandleDrag>,
     pub(crate) secondary_text_press: Option<text_gestures::SecondaryTextPress>,
     /// `SelectableRegionState._lastSecondaryTapDownPosition`.
     pub(crate) last_selectable_secondary: Option<Offset>,
@@ -861,7 +861,7 @@ impl Runtime {
             pending_selectable_span_press: None,
             active_selectable_handles: None,
             active_selectable_toolbar: None,
-            selectable_region_handle_drag: None,
+            selectable_region_handle_drags: Vec::new(),
             secondary_text_press: None,
             last_selectable_secondary: None,
             text_taps: None,
@@ -2173,7 +2173,7 @@ impl Runtime {
         self.pending_packet_cancels = None;
         self.captured_text_field = None;
         self.captured_selectable_text = None;
-        self.selectable_region_handle_drag = None;
+        self.selectable_region_handle_drags.clear();
         self.selectable_keyboard_edge = None;
         self.finalize_selectable_gesture();
         self.selectable_taps = None;
@@ -2239,7 +2239,7 @@ impl Runtime {
         self.text_input_caret_rect = None;
         self.captured_text_field = None;
         self.captured_selectable_text = None;
-        self.selectable_region_handle_drag = None;
+        self.selectable_region_handle_drags.clear();
         self.selectable_keyboard_edge = None;
         self.finalize_selectable_gesture();
         self.selectable_taps = None;
@@ -4019,8 +4019,8 @@ impl Runtime {
                 self.captured_selectable_text = None;
             }
         }
-        if legacy_pointer
-            && let Some(element) = self.route_selectable_region_handle(phase, position, selectable_handle)
+        if (phase != PointerPhase::Down || primary_changed)
+            && let Some(element) = self.route_selectable_region_handle(raw_event, selectable_handle)
         {
             self.release_legacy_pointer(device, pointer, phase, primary_changed);
             return Some(EventTarget { element, action: None });

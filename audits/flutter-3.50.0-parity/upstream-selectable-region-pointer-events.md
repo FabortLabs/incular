@@ -439,3 +439,22 @@ the second sample. The native handler now rebases non-touch grips
 without dropping an outstanding edge retry or changing touch
 behavior. Thirteen pinned authored runs and 53 focused Rust checks
 passed. No original registration is added.
+
+### The ordinary paragraph uses the same two-finger rules
+
+The pinned mounted paragraph starts with range 4 → 7. Dragging the
+start handle brings it to 3 → 7. On Android the other contact extends
+the end to 8, then 9 after the first finger lifts. On iOS it stays at
+7 while the first contact is held, then extends to 8 using only the
+post-release movement. The native test uses measured caret positions
+so differing font advances do not hide the directional edge result.
+
+Incular's ordinary selection previously shared a single legacy pointer
+slot, so Android ignored the second drag. The runtime now captures
+each visible logical handle by its own input stream. A waiting iOS
+contact rebases against the current edge before using its next
+movement. Ending one grip stops the queued scroll without hiding
+the magnifier or opening the menu over another held grip. Fifteen
+pinned authored runs and 53 focused native tests passed. This checks
+read-only paragraph selection, not two-grip behavior in an editor;
+no new original registration is counted.

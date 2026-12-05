@@ -1494,7 +1494,11 @@ pub(super) struct SelectableSpanPress {
 
 #[derive(Clone, Copy)]
 pub(super) struct SelectableRegionHandleDrag {
+    stream: (u64, u64),
     region: ElementId,
+    kind: PointerDeviceKind,
+    admitted: bool,
+    last_point: Offset,
     moves_anchor: bool,
     down: Offset,
     origin: incular_widgets::TextSelectionHandle,
@@ -1535,58 +1539,147 @@ impl Runtime {
         Some((region, endpoint))
     }
 
+    fn selectable_grip_permitted(&self, stream: (u64, u64)) -> bool {
+        let serial = cfg!(target_arch = "wasm32")
+            || matches!(
+                self.text_target_platform,
+                TargetPlatform::Ios | TargetPlatform::MacOs
+            );
+        !serial
+            || !self.selectable_region_handle_drags.iter().any(|drag| {
+                drag.stream != stream && drag.admitted && drag.kind == PointerDeviceKind::Touch
+            })
+    }
+
+    fn selectable_grip_origin(
+        &self,
+        region: ElementId,
+        moves_anchor: bool,
+    ) -> Option<incular_widgets::TextSelectionHandle> {
+        let handles = self
+            .tree
+            .selectable_region_handles_state(region)?
+            .handles()?;
+        let before = self
+            .tree
+            .selectable_region_start_handle_moves_anchor(region)?;
+        if before == moves_anchor {
+            Some(handles.start)
+        } else {
+            handles.end
+        }
+    }
+
     pub(super) fn route_selectable_region_handle(
         &mut self,
-        phase: PointerPhase,
-        point: Offset,
+        event: incular_gestures::RawPointerEvent,
         down_hit: Option<(ElementId, TextSelectionHandleEndpoint)>,
     ) -> Option<ElementId> {
-        match phase {
+        let point = event.position;
+        let stream = (event.device, event.pointer);
+        match event.phase {
             PointerPhase::Down => {
                 let (region, endpoint) = down_hit?;
-                let handles = self.tree.selectable_region_handles_state(region)?.handles()?;
-                let start_moves_anchor = self.tree.selectable_region_start_handle_moves_anchor(region)?;
+                let handles = self
+                    .tree
+                    .selectable_region_handles_state(region)?
+                    .handles()?;
+                let start_moves_anchor = self
+                    .tree
+                    .selectable_region_start_handle_moves_anchor(region)?;
+                let moves_anchor =
+                    (endpoint == TextSelectionHandleEndpoint::Start) == start_moves_anchor;
+                if self.selectable_region_handle_drags.iter().any(|drag| {
+                    drag.stream == stream
+                        || (drag.region == region && drag.moves_anchor == moves_anchor)
+                }) {
+                    return Some(region);
+                }
                 self.cancel_text_long_press();
                 self.selectable_taps = None;
                 self.selectable_keyboard_edge = None;
-                let moves_anchor = (endpoint == TextSelectionHandleEndpoint::Start) == start_moves_anchor;
-                self.selectable_region_handle_drag = Some(SelectableRegionHandleDrag {
-                    region,
-                    moves_anchor,
-                    down: point,
-                    origin: handles.endpoint(endpoint)?,
-                    scroll_owner: self.tree.selectable_handle_scroll_owner(region, moves_anchor, point),
-                    moved: false,
-                });
+                self.selectable_region_handle_drags
+                    .push(SelectableRegionHandleDrag {
+                        stream,
+                        region,
+                        kind: event.kind,
+                        admitted: self.selectable_grip_permitted(stream),
+                        last_point: point,
+                        moves_anchor,
+                        down: point,
+                        origin: handles.endpoint(endpoint)?,
+                        scroll_owner: self.tree.selectable_handle_scroll_owner(
+                            region,
+                            moves_anchor,
+                            point,
+                        ),
+                        moved: false,
+                    });
                 Some(region)
             }
             PointerPhase::Move => {
-                let mut drag = self.selectable_region_handle_drag?;
+                let index = self
+                    .selectable_region_handle_drags
+                    .iter()
+                    .position(|drag| drag.stream == stream)?;
+                let mut drag = self.selectable_region_handle_drags.remove(index);
+                let previous = std::mem::replace(&mut drag.last_point, point);
+                if !self.selectable_grip_permitted(stream) {
+                    self.selectable_region_handle_drags.insert(index, drag);
+                    return Some(drag.region);
+                }
+                if !drag.admitted || drag.kind != PointerDeviceKind::Touch {
+                    let Some(origin) = self.selectable_grip_origin(drag.region, drag.moves_anchor)
+                    else {
+                        return Some(drag.region);
+                    };
+                    drag.admitted = true;
+                    drag.origin = origin;
+                    drag.down = previous;
+                }
                 let delta = point - drag.down;
-                if drag.moved || delta != Offset::ZERO {
-                    if !drag.moved
+                let first_move = !drag.moved;
+                drag.moved |= delta != Offset::ZERO;
+                if drag.moved {
+                    // A scrolled follow-up belongs to the most recent
+                    // admitted movement, not the last pointer to press.
+                    self.selectable_region_handle_drags.push(drag);
+                    if first_move
                         && let Some(menu) = self.tree.selectable_text_context_menu(drag.region)
                     {
                         menu.hide();
                     }
-                    drag.moved = true;
-                    self.selectable_region_handle_drag = Some(drag);
-                    let height = self.tree.selectable_region_handle_geometry(drag.region)
-                        .zip(self.tree.selectable_region_start_handle_moves_anchor(drag.region))
+                    let height = self
+                        .tree
+                        .selectable_region_handle_geometry(drag.region)
+                        .zip(
+                            self.tree
+                                .selectable_region_start_handle_moves_anchor(drag.region),
+                        )
                         .and_then(|(handles, first_moves_anchor)| {
-                            if first_moves_anchor == drag.moves_anchor { Some(handles.start) } else { handles.end }
+                            if first_moves_anchor == drag.moves_anchor {
+                                Some(handles.start)
+                            } else {
+                                handles.end
+                            }
                         })
                         .map_or(drag.origin.line_height, |handle| handle.line_height);
                     let target = drag.origin.anchor + delta - Offset::new(0., height * 0.5);
-                    if let Some(changed) =
-                        self.tree.drag_selectable_region_handle(drag.region, drag.moves_anchor, target)
-                    {
+                    if let Some(changed) = self.tree.drag_selectable_region_handle(
+                        drag.region,
+                        drag.moves_anchor,
+                        target,
+                    ) {
                         if changed && self.text_target_platform == TargetPlatform::Android {
-                            self.tree.emit_haptic_feedback(incular_platform::HapticFeedbackType::SelectionClick);
+                            self.tree.emit_haptic_feedback(
+                                incular_platform::HapticFeedbackType::SelectionClick,
+                            );
                         }
                         self.show_selectable_region_handles(drag.region);
                         self.tree.update_selectable_region_magnifier(
-                            drag.region, drag.moves_anchor, point,
+                            drag.region,
+                            drag.moves_anchor,
+                            point,
                         );
                         self.mark_selectable_gesture_changing(drag.region);
                         self.frame_requested = true;
@@ -1594,16 +1687,28 @@ impl Runtime {
                     if let Some(owner) = drag.scroll_owner {
                         self.arm_selection_edge_scroll(owner, drag.down, target, self.input_now());
                     }
+                } else {
+                    self.selectable_region_handle_drags.insert(index, drag);
                 }
                 Some(drag.region)
             }
             PointerPhase::Up | PointerPhase::Cancel => {
-                let drag = self.selectable_region_handle_drag.take()?;
-                self.frame_requested |= self.tree.hide_selectable_region_magnifier(drag.region);
+                let index = self
+                    .selectable_region_handle_drags
+                    .iter()
+                    .position(|drag| drag.stream == stream)?;
+                let drag = self.selectable_region_handle_drags.remove(index);
+                if !self.selectable_grip_permitted(stream) {
+                    return Some(drag.region);
+                }
+                self.stop_selection_edge_scroll();
                 self.finalize_selectable_gesture();
-                if phase == PointerPhase::Up && drag.moved {
-                    self.show_selectable_touch_menu(drag.region, point);
-                    self.frame_requested = true;
+                if self.selectable_region_handle_drags.is_empty() {
+                    self.frame_requested |= self.tree.hide_selectable_region_magnifier(drag.region);
+                    if event.phase == PointerPhase::Up && drag.moved {
+                        self.show_selectable_touch_menu(drag.region, point);
+                        self.frame_requested = true;
+                    }
                 }
                 Some(drag.region)
             }
@@ -1721,8 +1826,10 @@ impl Runtime {
         if self.selectable_taps.is_some_and(|run| run.area == region) {
             self.selectable_taps = None;
         }
-        if self.selectable_region_handle_drag.is_some_and(|drag| drag.region == region) {
-            self.selectable_region_handle_drag = None;
+        let grips_before = self.selectable_region_handle_drags.len();
+        self.selectable_region_handle_drags.retain(|drag| drag.region != region);
+        if self.selectable_region_handle_drags.len() != grips_before {
+            self.stop_selection_edge_scroll();
             self.finalize_selectable_gesture();
         }
         if self.selectable_keyboard_edge.is_some_and(|edge| edge.area == region) {
@@ -1766,7 +1873,7 @@ impl Runtime {
         }) else {
             return;
         };
-        if self.selectable_region_handle_drag.is_none()
+        if self.selectable_region_handle_drags.is_empty()
             && self.captured_selectable_text.is_some_and(|label| {
                 self.tree.selectable_text_region(label) == Some(run.area)
             })
@@ -2038,7 +2145,7 @@ impl Runtime {
     pub(super) fn pump_selection_edge_scroll(&mut self, now: Instant) -> Option<(Offset, Offset)> {
         let mut scroll = self.selection_edge_scroll.take()?;
         let controller = scroll.activity.controller();
-        if (self.captured_selectable_text.is_none() && self.selectable_region_handle_drag.is_none())
+        if (self.captured_selectable_text.is_none() && self.selectable_region_handle_drags.is_empty())
             || controller.attachment_id() != Some(scroll.attachment)
             || !scroll.activity.is_current()
         {
@@ -2079,7 +2186,9 @@ impl Runtime {
     /// range is computed from the real pointer beyond that edge.
     pub(super) fn refresh_scrolled_selection(&mut self, sample: Offset, actual: Offset) {
         let hit = self.tree.selectable_text_at(sample);
-        if let Some(drag) = self.selectable_region_handle_drag {
+        if let Some(drag) = self.selectable_region_handle_drags.iter().rev()
+            .find(|drag| drag.admitted && drag.moved).copied()
+        {
             if self.tree.drag_selectable_region_handle_with_hit(
                 drag.region, drag.moves_anchor, actual, hit,
             ).is_some() {

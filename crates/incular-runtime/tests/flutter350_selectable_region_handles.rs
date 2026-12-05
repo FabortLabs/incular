@@ -1526,3 +1526,70 @@ fn configuring_the_toolbar_does_not_replace_the_selected_paragraph_or_handles() 
     assert_eq!(markers.map(|key| node(&runtime, key).unwrap()), first);
     assert_eq!(selection.selected_text(), "A selectable line");
 }
+
+#[test]
+fn ordinary_text_admits_two_genuine_touch_grips_on_android_but_serializes_ios() {
+    for platform in [TargetPlatform::Android, TargetPlatform::Ios] {
+        let text = Widget::from(
+            Text::new("How are you?")
+                .style(TextStyle::new().font_family("monospace").font_size(48.)),
+        )
+        .with_key("text");
+        let mut scene = Scene::mount(platform, text, "text", |region| region);
+        start_word_selection(&mut scene, 6);
+        assert_eq!(scene.selection(), TextSelection::new(4, 7));
+        let handles = scene.handles().handles().unwrap();
+        let start = handles.start.anchor + Offset::new(-4., 4.);
+        let end = handles.end.unwrap().anchor + Offset::new(4., 4.);
+        let previous = scene.position(scene.label, 3, true) - scene.position(scene.label, 4, true);
+        // Use equal spatial steps across the two glyphs, as with the
+        // reference's fixed-width font. This fallback font has unequal advances.
+        let next = Offset::new(
+            (scene.position(scene.label, 9, true).x - scene.position(scene.label, 7, true).x) * 0.5,
+            0.,
+        );
+        let further = next;
+        let send = |scene: &mut Scene, pointer, phase, position| {
+            scene.runtime.handle_input_at(
+                InputEvent::PointerWithMetadata {
+                    pointer,
+                    device: 1,
+                    kind: PointerDeviceKind::Touch,
+                    phase,
+                    position,
+                    buttons: if phase == PointerPhase::Up {
+                        0
+                    } else {
+                        PRIMARY_POINTER_BUTTON
+                    },
+                    button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+                    sample: Default::default(),
+                },
+                scene.time,
+            );
+        };
+
+        send(&mut scene, 11, PointerPhase::Down, start);
+        scene.frame(16);
+        send(&mut scene, 11, PointerPhase::Move, start + previous);
+        assert_eq!(scene.selection(), TextSelection::new(3, 7), "{platform:?}");
+        send(&mut scene, 12, PointerPhase::Down, end);
+        scene.frame(16);
+        send(&mut scene, 12, PointerPhase::Move, end + next);
+        let parallel = platform == TargetPlatform::Android;
+        assert_eq!(
+            scene.selection(),
+            TextSelection::new(3, if parallel { 8 } else { 7 }),
+            "{platform:?}"
+        );
+        send(&mut scene, 11, PointerPhase::Up, start + previous);
+        scene.frame(16);
+        send(&mut scene, 12, PointerPhase::Move, end + next + further);
+        assert_eq!(
+            scene.selection(),
+            TextSelection::new(3, if parallel { 9 } else { 8 }),
+            "{platform:?}"
+        );
+        send(&mut scene, 12, PointerPhase::Up, end + next + further);
+    }
+}
