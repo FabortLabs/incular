@@ -113,3 +113,21 @@ accepted touch nor a late release produces an additional rejection.
 
 All 27 focused runtime tests passed. These are mock platform-host
 checks, not Apple-device runs or new original registration credit.
+
+## Replacing recognizer types while a touch is held
+
+A separate authored Flutter probe adds an eager recognizer to a
+mounted UIKit view while its parent is still competing for a press.
+The existing view ID gets one `rejectGesture`; the new recognizer
+does not receive the old release. The next press produces exactly one
+`acceptGesture` with that same ID.
+
+Incular initially discarded the old buffered press silently. The
+reconfigured arena now rejects it before retiring its own recognizers.
+The native fixture also verifies one new recognizer, no new native
+view, empty output for the old release, and the fresh accepted touch's
+Down and Up. Rebuilding with the same recognizer types still keeps the
+old team and its touches.
+
+All 28 focused native cases and the new pinned Flutter probe passed.
+This mock-host comparison does not add original registration credit.

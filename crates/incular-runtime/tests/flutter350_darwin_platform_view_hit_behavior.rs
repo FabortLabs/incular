@@ -798,3 +798,64 @@ fn detaching_uikit_rejects_an_unaccepted_contact_before_dispose_without_echoing_
         );
     }
 }
+
+#[test]
+fn replacing_uikit_factory_types_rejects_pending_touch_without_recreating_native_view() {
+    use incular_widgets::{
+        EagerGestureRecognizer, GestureRecognizerFactoryWithHandlers as Factory,
+    };
+
+    let constructed = Rc::new(Cell::new(0));
+    let tree = |eager: bool| {
+        let mut view = UiKitView::new("webview").layout_direction(TextDirection::Ltr);
+        if eager {
+            let constructed = constructed.clone();
+            view = view.gesture_recognizers([Factory::new(
+                move || {
+                    constructed.set(constructed.get() + 1);
+                    EagerGestureRecognizer::new()
+                },
+                |_| {},
+            )]);
+        }
+        top_left(
+            GestureDetector::new(view)
+                .on_vertical_drag_start(|_| {})
+                .on_long_press(|| {}),
+        )
+    };
+    let mut fixture = Fixture::new(TargetPlatform::Ios, tree(false));
+    fixture.complete_creation();
+    fixture.send(PointerDataChange::Down, POINT.y, 0., 0);
+    assert!(fixture.take().is_empty());
+
+    fixture
+        .runtime
+        .schedule_update(fixture.runtime.tree().root().unwrap(), tree(true))
+        .unwrap();
+    fixture
+        .runtime
+        .run_frame_at(Constraints::tight(WINDOW), fixture.now)
+        .unwrap();
+    assert_eq!(constructed.get(), 1);
+    assert_eq!(
+        fixture.take(),
+        [PlatformViewCommand::RejectCurrentDarwinGesture { id: fixture.native }]
+    );
+    fixture.send(PointerDataChange::Up, POINT.y, 0., 0);
+    assert!(
+        fixture.take().is_empty(),
+        "the old contact never enters the new recognizer"
+    );
+
+    fixture.send(PointerDataChange::Down, POINT.y, 0., 0);
+    assert!(matches!(
+        fixture.take().as_slice(), [PlatformViewCommand::Pointer { id, event }]
+        if *id == fixture.native && event.phase == PointerPhase::Down
+    ));
+    fixture.send(PointerDataChange::Up, POINT.y, 0., 0);
+    assert!(matches!(
+        fixture.take().as_slice(), [PlatformViewCommand::Pointer { id, event }]
+        if *id == fixture.native && event.phase == PointerPhase::Up
+    ));
+}

@@ -359,15 +359,16 @@ impl PlatformViewController {
         }
     }
 
-    fn reset_gestures(&self) {
+    fn reset_gestures(&self) -> BTreeMap<u64, PlatformPointer> {
         let contacts = std::mem::take(&mut *self.state.gestures.borrow_mut());
-        // Flutter resets the Darwin arena on detach, before disposing the
-        // native view. The recognizer and controller can retire separately.
+        // A retired Darwin arena rejects its unresolved contacts, whether
+        // the view is leaving the tree or the recognizer types changed.
         if self.intercepts_native_touches() {
-            for contact in contacts.into_values().filter(|contact| !contact.forwarded) {
+            for contact in contacts.values().filter(|contact| !contact.forwarded) {
                 self.reject_intercepted_darwin_touch(contact.down_embedder_id);
             }
         }
+        contacts
     }
 
     /// Rejects a host gesture whose Down packet supplied a nonzero embedder
@@ -413,7 +414,7 @@ impl PlatformViewController {
         if self.is_disposed() {
             return;
         }
-        self.reset_gestures();
+        drop(self.reset_gestures());
         self.state.disposed.set(true);
         self.state.on_created.borrow_mut().take();
         self.state.created_listeners.borrow_mut().clear();
@@ -626,11 +627,7 @@ impl PlatformArenaRecognizer {
                 .iter()
                 .all(|factory| self.members.iter().any(|(id, _)| *id == factory.type_id()));
         if self.controller != *controller || !same_types {
-            let pointers = {
-                let mut contacts = self.controller.state.gestures.borrow_mut();
-                std::mem::take(&mut *contacts)
-            };
-            for pointer in pointers.into_keys() {
+            for pointer in self.controller.reset_gestures().into_keys() {
                 self.reject_members(pointer);
             }
             self.controller = controller.clone();
@@ -799,7 +796,7 @@ impl GestureRecognizer for PlatformArenaRecognizer {
     }
 
     fn dispose(&mut self) {
-        self.controller.reset_gestures();
+        drop(self.controller.reset_gestures());
         self.dispose_members();
     }
 
