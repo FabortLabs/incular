@@ -100,10 +100,16 @@ def row_bytes(left, right, x, h):
     separated = (max(la, lb) + ONE - 1) // ONE <= min(ra, rb) // ONE
     return max(0, min(255, inside_side(la, lb, x, h, li, True, separated) + inside_side(ra, rb, x, h, ri, False, separated) - h))
 
+def draw(polys, w, h):
+    return draw_edges((edge for p in polys for edge in zip(p, p[1:] + p[:1])), w, h)
+
+
 # Walk active edges in X order, pairing zero-to-nonzero winding
 # transitions. Quarter-row steps keep forecast crossings ordered.
-def draw(polys, w, h):
-    edges = sorted((e for p in polys for a, b in zip(p, p[1:] + p[:1]) if (e := line(a, b))))
+def draw_edges(segments, w, h):
+    edges = sorted(e for a, b in segments if (e := line(a, b)))
+    if not edges:
+        return bytes(w * h)
     waiting = edges[:]
     active = []
     coverage = bytearray(w * h)
@@ -178,6 +184,32 @@ def clip_rect(poly, w, h):
             if db >= 0:
                 poly.append(b)
     return poly
+
+
+def clip_edges(poly, w, h):
+    """Clip lines before quantization, preserving events at X clip boundaries."""
+    points = [tuple(map(f32, p)) for p in poly]
+    for a, b in zip(points, points[1:] + points[:1]):
+        if a[1] == b[1] or max(a[1], b[1]) <= 0 or min(a[1], b[1]) >= h:
+            continue
+        vertical = []
+        for x, y in (a, b):
+            limit = min(max(y, 0), h)
+            if limit != y:
+                x = f32(a[0] + (limit - a[1]) * (b[0] - a[0]) / (b[1] - a[1]))
+            vertical.append((x, limit))
+        a, b = vertical
+        nodes = [a]
+        for limit in ((0, w) if a[0] < b[0] else (w, 0)):
+            if min(a[0], b[0]) < limit < max(a[0], b[0]):
+                y = f32(a[1] + (limit - a[0]) * (b[1] - a[1]) / (b[0] - a[0]))
+                nodes.append((limit, y))
+        nodes.append(b)
+        # Clip in X by projecting the two exterior pieces to vertical
+        # edges, retaining their winding and each piece's Y endpoints.
+        nodes = [(min(max(x, 0), w), y) for x, y in nodes]
+        yield from zip(nodes, nodes[1:])
+
 
 def rect(a, b, c, d):
     return [(a, b), (c, b), (c, d), (a, d)]
@@ -265,15 +297,19 @@ def compare_frozen(directory):
 
         width, height = 802, 602
         outline = placeholder_outline(2 if kind == "dilate" else 4, 1)
-        modeled = draw([clip_rect(shape, width, height) for shape in outline], width, height)
+        modeled = draw_edges(
+            (edge for shape in outline for edge in clip_edges(shape, width, height)),
+            width,
+            height,
+        )
         pinned = read_alpha(directory / f"{kind}_padded_1.rgba", width, height)
         summarize(f"Padded {kind} source, model", modeled, pinned, width)
         modeled_filter = Image.frombytes("L", (width, height), modeled)
         modeled_filter = modeled_filter.filter(operation).crop((1, 1, 801, 601)).tobytes()
         live = read_alpha(directory / f"{kind}_live.rgba", 800, 600)
         summarize(f"Live {kind}, padded scan model with full output", modeled_filter, live, 800)
-        if kind == "dilate":
-            assert modeled == pinned and modeled_filter == live, "dilation scan model drift"
+        assert modeled == pinned and modeled_filter == live, f"{kind} scan model drift"
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

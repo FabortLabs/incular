@@ -534,12 +534,17 @@ pinned captures. This
 checks the native filter with identical source pixels, not the
 native vector raster or the original full frame.
 
-The padded straight-edge scan model also exactly reproduces all
-482,804 alpha samples of the pinned thin dilation source and all
-480,000 output alpha samples after extrema. The thicker erosion
-outline still differs at 1,140 source and 1,154 output alpha
-samples. The exact dilation result identifies a route to the
-vector-raster fix, but the model is not on the rendering path.
+The padded straight-edge scan model exactly reproduces all
+482,804 alpha samples per source and all 480,000 output alpha
+samples per frame for both operations. The erosion model had
+1,140 source alpha differences when clipping double-precision
+outline coordinates as complete polygons. Converting endpoints
+to single precision before clipping removed all but three.
+Preserving the Y events where individual edges meet the clip
+removed the last three, consistent with the pinned
+[line clipping](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkLineClipper.cpp#L166-L259)
+and [analytic edge setup](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkAnalyticEdge.cpp#L151-L198).
+The model is not on the rendering path.
 
 ### Bound axis-aligned morphology input to its sampling reach
 
