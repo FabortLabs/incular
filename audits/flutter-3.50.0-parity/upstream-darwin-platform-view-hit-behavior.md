@@ -95,3 +95,21 @@ All 30 focused runtime packet, platform host, and recognizer tests
 passed. The AppKit case here uses a mock host, not a claim about a
 real NSView gesture recognizer. Both Flutter originals were already
 paired; this recheck does not change the coverage count.
+
+## Removing a UIKit view during a held touch
+
+Two authored, pinned UIKit widget probes exercise the order of the
+actual platform-channel calls. A previously accepted press sends only
+`dispose` when the widget is removed. If a competing parent has kept
+the touch unresolved, removal sends `rejectGesture` before `dispose`.
+A later release sends nothing in either case.
+
+The mounted Incular view previously sent only Dispose for the
+unresolved touch. Removing its Flutter-side route now rejects the
+pending contact before disposing the view. The native fixture checks
+the addressed and unaddressed forms, and confirms that a contact the
+host has already cancelled is not rejected again. Neither a previously
+accepted touch nor a late release produces an additional rejection.
+
+All 27 focused runtime tests passed. These are mock platform-host
+checks, not Apple-device runs or new original registration credit.

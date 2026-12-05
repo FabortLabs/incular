@@ -724,3 +724,77 @@ fn accepted_uikit_pointer_sends_one_view_only_acceptance_to_the_native_intercept
         assert_eq!(drag_count.get(), 0);
     }
 }
+
+#[test]
+fn detaching_uikit_rejects_an_unaccepted_contact_before_dispose_without_echoing_release() {
+    for (competing_parent, host_cancelled, embedder_id) in [
+        (false, false, 0),
+        (true, false, 0),
+        (true, false, EMBEDDER_DOWN),
+        (true, true, 0),
+    ] {
+        let view = native_view(TargetPlatform::Ios, None);
+        let child = if competing_parent {
+            GestureDetector::new(view)
+                .on_vertical_drag_start(|_| {})
+                .on_long_press(|| {})
+                .into()
+        } else {
+            view
+        };
+        let mut fixture = Fixture::new(TargetPlatform::Ios, top_left(child));
+        fixture.complete_creation();
+
+        fixture.send(PointerDataChange::Down, POINT.y, 0., embedder_id);
+        let down = fixture.take();
+        if competing_parent {
+            assert!(down.is_empty());
+        } else {
+            assert!(
+                matches!(down.as_slice(), [PlatformViewCommand::Pointer { id, event }]
+                if *id == fixture.native && event.phase == PointerPhase::Down)
+            );
+        }
+        if host_cancelled {
+            fixture.send(PointerDataChange::Cancel, POINT.y, 0., 0);
+            assert!(
+                fixture.take().is_empty(),
+                "a host Cancel does not echo a rejection"
+            );
+        }
+
+        fixture
+            .runtime
+            .schedule_update(
+                fixture.runtime.tree().root().unwrap(),
+                top_left(incular_widgets::SizedBox::expand()),
+            )
+            .unwrap();
+        fixture
+            .runtime
+            .run_frame_at(Constraints::tight(WINDOW), fixture.now)
+            .unwrap();
+        let mut expected = Vec::new();
+        if competing_parent && !host_cancelled {
+            expected.push(if embedder_id == 0 {
+                PlatformViewCommand::RejectCurrentDarwinGesture { id: fixture.native }
+            } else {
+                PlatformViewCommand::RejectGesture {
+                    id: fixture.native,
+                    embedder_id,
+                }
+            });
+        }
+        expected.push(PlatformViewCommand::Dispose { id: fixture.native });
+        assert_eq!(
+            fixture.take(),
+            expected,
+            "competing parent: {competing_parent}, host cancelled: {host_cancelled}, embedder ID: {embedder_id}"
+        );
+        fixture.send(PointerDataChange::Up, POINT.y, 0., 0);
+        assert!(
+            fixture.take().is_empty(),
+            "a late release cannot reach a retired view"
+        );
+    }
+}

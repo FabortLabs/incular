@@ -359,6 +359,17 @@ impl PlatformViewController {
         }
     }
 
+    fn reset_gestures(&self) {
+        let contacts = std::mem::take(&mut *self.state.gestures.borrow_mut());
+        // Flutter resets the Darwin arena on detach, before disposing the
+        // native view. The recognizer and controller can retire separately.
+        if self.intercepts_native_touches() {
+            for contact in contacts.into_values().filter(|contact| !contact.forwarded) {
+                self.reject_intercepted_darwin_touch(contact.down_embedder_id);
+            }
+        }
+    }
+
     /// Rejects a host gesture whose Down packet supplied a nonzero embedder
     /// identity. An unknown identity cannot address a native contact.
     pub fn reject_gesture(&self, embedder_id: u64) {
@@ -399,10 +410,11 @@ impl PlatformViewController {
     /// dropped. A view disposed before the host received its `Create` never
     /// reaches the host.
     pub fn dispose(&self) {
-        if self.state.disposed.replace(true) {
+        if self.is_disposed() {
             return;
         }
-        self.state.gestures.borrow_mut().clear();
+        self.reset_gestures();
+        self.state.disposed.set(true);
         self.state.on_created.borrow_mut().take();
         self.state.created_listeners.borrow_mut().clear();
         let mut commands = self.state.commands.borrow_mut();
@@ -773,13 +785,21 @@ impl GestureRecognizer for PlatformArenaRecognizer {
     }
 
     fn cancel_pointer(&mut self, pointer: u64) {
-        // Cancellation came from the host itself; it needs no rejection.
-        self.controller.state.gestures.borrow_mut().remove(&pointer);
+        // The raw listener removes an actual host Cancel before arena
+        // routing. A remaining contact was interrupted by the framework
+        // instead (e.g. when the mounted gesture route disappears).
+        let interrupted = self.controller.state.gestures.borrow_mut().remove(&pointer);
         self.reject_members(pointer);
+        if let Some(contact) = interrupted.filter(|contact| !contact.forwarded)
+            && self.controller.intercepts_native_touches()
+        {
+            self.controller
+                .reject_intercepted_darwin_touch(contact.down_embedder_id);
+        }
     }
 
     fn dispose(&mut self) {
-        self.controller.state.gestures.borrow_mut().clear();
+        self.controller.reset_gestures();
         self.dispose_members();
     }
 
