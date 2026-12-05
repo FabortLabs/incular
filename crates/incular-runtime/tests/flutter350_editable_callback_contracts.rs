@@ -299,3 +299,59 @@ fn first_matching_packet_keeps_the_later_composition_commit_observable() {
     assert_eq!(calls[0].proposal.composing, None);
     assert_eq!(text.text(), "test");
 }
+
+#[test]
+fn a_throwing_controller_listener_does_not_skip_the_editors_changed_callback() {
+    use incular_core::FlutterError;
+
+    for retained in [false, true] {
+        let text = TextEditingController::with_text("draft");
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let mut runtime = mount(&text, {
+            let changes = changes.clone();
+            move |editor| {
+                editor.on_changed(move |value| changes.borrow_mut().push(value.to_owned()))
+            }
+        });
+        let original_client = runtime.flutter_text_input_configuration().unwrap().0;
+        let manual = if retained {
+            None
+        } else {
+            Some(text.add_listener(|_| panic!("text observer failed")))
+        };
+        let _retained = if retained {
+            Some(text.observe(|_| panic!("text observer failed")))
+        } else {
+            None
+        };
+        let later = Rc::new(RefCell::new(Vec::new()));
+        let _later = text.observe({
+            let later = later.clone();
+            move |value| later.borrow_mut().push(value.text.clone())
+        });
+        let errors = Rc::new(RefCell::new(Vec::new()));
+        FlutterError::with_error_handler(
+            {
+                let errors = errors.clone();
+                move |details| {
+                    errors
+                        .borrow_mut()
+                        .push(details.summary().as_str().to_owned())
+                }
+            },
+            || send(&mut runtime, "fresh", 5, None),
+        );
+        if let Some(token) = manual {
+            assert!(text.remove_listener(token));
+        }
+        assert_eq!(errors.borrow().as_slice(), ["text observer failed"]);
+        assert_eq!(changes.borrow().as_slice(), ["fresh"]);
+        assert!(later.borrow().contains(&"fresh".to_owned()));
+        assert_eq!(text.text(), "fresh");
+        assert_eq!(
+            runtime.flutter_text_input_configuration().unwrap().0,
+            original_client
+        );
+        runtime.tree().verify_invariants().unwrap();
+    }
+}
