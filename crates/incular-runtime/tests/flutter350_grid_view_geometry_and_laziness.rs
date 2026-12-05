@@ -312,6 +312,32 @@ fn a_grid_reuses_explicit_child_descriptors_when_only_layout_changes() {
 }
 
 #[test]
+fn a_replaced_outgoing_grid_child_builds_before_cache_eviction() {
+    let built = Rc::new(RefCell::new(Vec::new()));
+    let build_tile = |index| {
+        let built = built.clone();
+        Widget::from(Builder::new(move |_| {
+            built.borrow_mut().push(index);
+            tile(index)
+        }))
+    };
+    let mut children = (0..40).map(build_tile).collect::<Vec<_>>();
+    let mut probe = Probe::new(GridView::count(4, children.iter().cloned()));
+    probe.frame();
+    assert_eq!(*built.borrow(), (0..20).collect::<Vec<_>>());
+    built.borrow_mut().clear();
+    children[19] = build_tile(19);
+    let root = probe.runtime.tree().root().unwrap();
+    probe
+        .runtime
+        .schedule_update(root, scene(GridView::count(2, children)))
+        .unwrap();
+    probe.frame();
+    assert!(probe.bounds(19).is_none());
+    assert_eq!(*built.borrow(), [19]);
+}
+
+#[test]
 fn grid_reflow_refreshes_real_inherited_and_constraint_dependencies() {
     use incular_widgets::LayoutBuilder;
 

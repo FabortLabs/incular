@@ -52,6 +52,13 @@ mounted children as text direction changes and a LayoutBuilder
 receives widths of 200 and 400. Three pinned probes and 57 focused
 Rust tests passed.
 
+A narrower probe changes just one descriptor at index 19 and reuses
+all others. Flutter calls precisely builder 19 before removing that
+cache entry; the final tree no longer contains it. The focused Rust
+regression confirms that Incular currently removes the same entry
+without the callback. A fix must update only changed mounted
+descriptors and must not leave a new off-cache element behind.
+
 ## Keyed tile relocation (:15)
 
 The original asserts that changing a builder's item count calls

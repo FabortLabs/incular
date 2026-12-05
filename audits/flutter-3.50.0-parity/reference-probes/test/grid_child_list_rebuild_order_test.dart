@@ -90,4 +90,30 @@ void main() {
       expect(widths, [200, 400]);
     },
   );
+
+  testWidgets(
+    'Only the replaced outgoing child rebuilds before cache eviction',
+    (tester) async {
+      final log = <int>[];
+      Widget tile(int index) => Builder(
+        builder: (_) {
+          log.add(index);
+          return Text('tile $index');
+        },
+      );
+      final children = List<Widget>.generate(40, tile);
+      Widget grid(int columns, List<Widget> children) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: GridView.count(crossAxisCount: columns, children: children),
+      );
+      await tester.pumpWidget(grid(4, children));
+      expect(log, List<int>.generate(20, (index) => index));
+      log.clear();
+      await tester.pumpWidget(
+        grid(2, List<Widget>.of(children)..[19] = tile(19)),
+      );
+      expect(log, [19]);
+      expect(find.text('tile 19', skipOffstage: false), findsNothing);
+    },
+  );
 }
