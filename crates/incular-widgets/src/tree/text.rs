@@ -2539,12 +2539,12 @@ impl WidgetTree {
     fn custom_selection_keyboard(
         &self,
         target: ElementId,
-    ) -> Option<&crate::selection_surface::CustomSelectionKeyboard> {
+    ) -> Option<(ElementId, &crate::selection_surface::CustomSelectionKeyboard)> {
         let mut element = Some(target);
         while let Some(id) = element {
             let node = self.elements.get(id.0)?;
             if let Some(surface) = node.widget.environment_value() {
-                return Some(surface);
+                return Some((id, surface));
             }
             if matches!(node.widget.kind(), WidgetKind::SelectionArea { .. }) {
                 // A nested ordinary region owns its own keyboard actions.
@@ -2558,7 +2558,7 @@ impl WidgetTree {
     /// Dispatches Select All to the custom selectable containing focus.
     #[doc(hidden)]
     pub fn select_all_in_custom_surface(&self, target: ElementId) -> bool {
-        let Some(surface) = self.custom_selection_keyboard(target) else {
+        let Some((_, surface)) = self.custom_selection_keyboard(target) else {
             return false;
         };
         surface.select_all();
@@ -2570,7 +2570,7 @@ impl WidgetTree {
     #[doc(hidden)]
     pub fn copy_from_custom_surface(&self, target: ElementId) -> Option<Option<String>> {
         self.custom_selection_keyboard(target)
-            .map(|surface| surface.selected_content().map(|selected| selected.plain_text))
+            .map(|(_, surface)| surface.selected_content().map(|selected| selected.plain_text))
     }
 
     /// A plain caret movement is consumed by the custom selection boundary
@@ -2581,13 +2581,17 @@ impl WidgetTree {
         target: ElementId,
         forward: bool,
         collapse: bool,
-        granularity: crate::TextGranularity,
+        granularity: Option<crate::TextGranularity>,
     ) -> bool {
-        let Some(surface) = self.custom_selection_keyboard(target) else {
+        let Some((owner, surface)) = self.custom_selection_keyboard(target) else {
             return false;
         };
         if !collapse {
-            surface.extend(forward, granularity);
+            if let Some(unit) = granularity {
+                surface.extend(forward, unit);
+            } else if let Ok(transform) = self.element_paint_matrix_to(owner, None) {
+                surface.extend_vertically(forward, transform);
+            }
         }
         true
     }

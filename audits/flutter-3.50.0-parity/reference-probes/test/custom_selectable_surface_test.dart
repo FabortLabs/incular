@@ -66,6 +66,7 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
   bool answerSelectAll = false;
   SelectionPoint? keyboardStart;
   SelectionPoint? keyboardEnd;
+  Offset? nextVerticalEnd;
 
   @override
   void performLayout() => size = constraints.biggest;
@@ -112,6 +113,20 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
       value = const SelectionGeometry(
         hasContent: true,
         status: SelectionStatus.none,
+      );
+      _notifier.notifyListeners();
+    }
+    if (event is DirectionallyExtendSelectionEvent &&
+        event.isEnd &&
+        nextVerticalEnd != null) {
+      final replacement = nextVerticalEnd!;
+      nextVerticalEnd = null;
+      value = value.copyWith(
+        endSelectionPoint: SelectionPoint(
+          localPosition: replacement,
+          lineHeight: 14,
+          handleType: TextSelectionHandleType.right,
+        ),
       );
       _notifier.notifyListeners();
     }
@@ -1782,6 +1797,98 @@ void main() {
         (first.forward, first.isEnd, first.granularity),
         (false, true, TextGranularity.character),
       );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+  testWidgets(
+    'Vertical keyboard expansion keeps its local column as the custom surface moves',
+    (tester) async {
+      final events = <SelectionEvent>[];
+      final focus = FocusNode();
+      final shift = ValueNotifier<double>(0);
+      addTearDown(focus.dispose);
+      addTearDown(shift.dispose);
+      await tester.pumpWidget(
+        _content(
+          Center(
+            child: ValueListenableBuilder<double>(
+              valueListenable: shift,
+              child: SizedBox(
+                width: 160,
+                height: 100,
+                child: SelectableRegion(
+                  focusNode: focus,
+                  selectionControls: _VisibleHandles(),
+                  child: _Target(events, selectOnWord: true),
+                ),
+              ),
+              builder: (_, x, child) =>
+                  Transform.translate(offset: Offset(x, 0), child: child),
+            ),
+          ),
+        ),
+      );
+      final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+      target.answerSelectAll = true;
+      target.clearGeometryOnClear = true;
+      target.keyboardStart = const SelectionPoint(
+        localPosition: Offset(25, 20),
+        lineHeight: 14,
+        handleType: TextSelectionHandleType.left,
+      );
+      target.keyboardEnd = const SelectionPoint(
+        localPosition: Offset(120, 70),
+        lineHeight: 14,
+        handleType: TextSelectionHandleType.right,
+      );
+      target.nextVerticalEnd = const Offset(45, 85);
+      focus.requestFocus();
+      await tester.pump();
+
+      Future<void> shortcut(
+        LogicalKeyboardKey key,
+        LogicalKeyboardKey modifier,
+      ) async {
+        await tester.sendKeyDownEvent(modifier);
+        await tester.sendKeyEvent(key);
+        await tester.sendKeyUpEvent(modifier);
+        await tester.pump();
+      }
+
+      await shortcut(LogicalKeyboardKey.keyA, LogicalKeyboardKey.controlLeft);
+      events.clear();
+      await shortcut(
+        LogicalKeyboardKey.arrowDown,
+        LogicalKeyboardKey.shiftLeft,
+      );
+      expect(target.value.endSelectionPoint!.localPosition.dx, 45);
+      shift.value = 30;
+      await tester.pump();
+      await shortcut(
+        LogicalKeyboardKey.arrowDown,
+        LogicalKeyboardKey.shiftLeft,
+      );
+      await shortcut(LogicalKeyboardKey.arrowUp, LogicalKeyboardKey.shiftLeft);
+      await shortcut(
+        LogicalKeyboardKey.arrowLeft,
+        LogicalKeyboardKey.shiftLeft,
+      );
+      await shortcut(
+        LogicalKeyboardKey.arrowDown,
+        LogicalKeyboardKey.shiftLeft,
+      );
+      expect(
+        events.whereType<DirectionallyExtendSelectionEvent>().map(
+          (event) => (event.dx, event.isEnd, event.direction),
+        ),
+        [
+          (440.0, true, SelectionExtendDirection.nextLine),
+          (470.0, true, SelectionExtendDirection.nextLine),
+          (470.0, true, SelectionExtendDirection.previousLine),
+          (395.0, true, SelectionExtendDirection.nextLine),
+        ],
+      );
+      expect(focus.hasPrimaryFocus, isTrue);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );

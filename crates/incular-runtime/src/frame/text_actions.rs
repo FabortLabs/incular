@@ -1065,7 +1065,7 @@ impl Runtime {
         target: ElementId,
         intent: TextIntent,
     ) -> bool {
-        let Some((forward, collapse, Some(unit))) = selectable_keyboard_extension(intent) else {
+        let Some((forward, collapse, unit)) = selectable_keyboard_extension(intent) else {
             return false;
         };
         self.tree

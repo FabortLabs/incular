@@ -164,6 +164,7 @@ impl DeferredEdge {
 struct SurfacePointer {
     edge: DeferredEdge,
     keyboard_end: Cell<Option<bool>>,
+    keyboard_column: Cell<Option<f32>>,
     selectable: RefCell<Option<Weak<dyn Selectable>>>,
     status: RefCell<Option<SelectableRegionSelectionStatusNotifier>>,
 }
@@ -190,6 +191,7 @@ impl SurfacePointer {
     fn detach(&self) {
         self.edge.clear();
         self.keyboard_end.set(None);
+        self.keyboard_column.set(None);
         let status = self.status.borrow_mut().take();
         if let Some(status) = status {
             status.finalize();
@@ -636,17 +638,49 @@ impl CustomSelectionKeyboard {
     }
 
     pub(crate) fn extend(&self, forward: bool, granularity: TextGranularity) {
-        let geometry = self.0.controller.selection_geometry();
-        if !geometry.has_selection() {
-            return;
-        }
-        let (Some(start), Some(end)) =
-            (geometry.start_selection_point, geometry.end_selection_point)
-        else {
+        self.0.pointer.keyboard_column.set(None);
+        let Some((is_end, _)) = self.extending_edge(forward) else {
             return;
         };
-        let start = start.local_position;
-        let end = end.local_position;
+        self.publish_extension(SelectionEvent::GranularlyExtend {
+            forward,
+            is_end,
+            granularity,
+        });
+    }
+
+    pub(crate) fn extend_vertically(&self, forward: bool, transform: Matrix4) {
+        let Some((is_end, point)) = self.extending_edge(forward) else {
+            return;
+        };
+        let column = &self.0.pointer.keyboard_column;
+        let local_x = column.get().unwrap_or_else(|| {
+            column.set(Some(point.x));
+            point.x
+        });
+        let dx = transform
+            .transform_point(Point64::new(f64::from(local_x), 0.))
+            .x as f32;
+        if dx.is_finite() {
+            self.publish_extension(SelectionEvent::DirectionallyExtend {
+                dx,
+                is_end,
+                direction: if forward {
+                    crate::SelectionExtendDirection::NextLine
+                } else {
+                    crate::SelectionExtendDirection::PreviousLine
+                },
+            });
+        }
+    }
+
+    fn extending_edge(&self, forward: bool) -> Option<(bool, Offset)> {
+        let geometry = self.0.controller.selection_geometry();
+        if !geometry.has_selection() {
+            return None;
+        }
+        let start = geometry.start_selection_point?.local_position;
+        let end = geometry.end_selection_point?.local_position;
         let edge = &self.0.pointer.keyboard_end;
         let is_end = edge.get().unwrap_or_else(|| {
             let reversed = start.y > end.y || (start.y == end.y && start.x > end.x);
@@ -654,13 +688,14 @@ impl CustomSelectionKeyboard {
             edge.set(Some(is_end));
             is_end
         });
-        self.0.event(SelectionEvent::GranularlyExtend {
-            forward,
-            is_end,
-            granularity,
-        });
-        self.0.begin();
-        self.0.finish();
+        Some((is_end, if is_end { end } else { start }))
+    }
+
+    fn publish_extension(&self, event: SelectionEvent) {
+        self.0.event(event);
+        let status = self.0.controller.selection_status_notifier();
+        status.mark_changing();
+        status.finalize();
     }
 }
 
@@ -682,6 +717,7 @@ impl Participant {
         }
         if event == SelectionEvent::Clear {
             self.pointer.keyboard_end.set(None);
+            self.pointer.keyboard_column.set(None);
             self.menu.hide();
         }
         let result = self.selectable.dispatch_selection_event(event);

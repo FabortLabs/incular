@@ -42,3 +42,23 @@ selection region, and the custom boundary retains the chosen endpoint.
 The native regression checks all emitted event fields and focus. All
 39 authored Flutter expansions and 68 targeted Rust tests passed; no
 upstream registration credit is added.
+
+## Vertical movement during a surface translation
+
+Shift+Down starts from the custom selection end's local x=120. The
+receiver reports a shorter next line at local x=45 and the whole
+surface moves right by 30 px. The pinned next and previous-line
+events use global x=470, not 395 or the original 440: the retained
+column follows the surface but not the shortened glyph line.
+A granular Shift+Left resets the preferred column, so the next
+vertical event uses x=395. The logical end remains fixed as the
+adjusting edge throughout.
+
+Incular previously sent no vertical keyboard event to the custom
+receiver. It now stores the preferred column in local coordinates
+and maps it through the current mounted paint transform. Like the
+pinned selection handler, keyboard extension finalizes its status
+without retiring an unrelated pending pointer edge. All 40 authored
+Flutter expansions and 69 targeted Rust tests passed, including
+the neighboring ordinary moving-region and focus controls. The
+additional checks do not change the original coverage count.

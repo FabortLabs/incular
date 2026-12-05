@@ -36,6 +36,7 @@ struct Spy {
     next_start_point: Cell<Option<Offset>>,
     selection_rect_override: Cell<Option<Rect>>,
     selected_payload: RefCell<Option<String>>,
+    next_vertical_end: Cell<Option<Offset>>,
     endpoints: Cell<[Option<SelectionPoint>; 2]>,
     links: RefCell<[Option<LayerLink>; 2]>,
 }
@@ -68,6 +69,17 @@ impl Selectable for Spy {
         {
             let mut points = self.endpoints.get();
             if let Some(point) = &mut points[0] {
+                point.local_position = position;
+            }
+            self.endpoints.set(points);
+        }
+        if matches!(
+            event,
+            SelectionEvent::DirectionallyExtend { is_end: true, .. }
+        ) && let Some(position) = self.next_vertical_end.take()
+        {
+            let mut points = self.endpoints.get();
+            if let Some(point) = &mut points[1] {
                 point.local_position = position;
             }
             self.endpoints.set(points);
@@ -1795,4 +1807,90 @@ fn keyboard_expansion_keeps_the_custom_edge_when_the_direction_reverses() {
     m.take();
     key(&mut m, Code::ArrowLeft, Modifiers::SHIFT, 180);
     assert_eq!(m.take(), [event(false, true, TextGranularity::Character)]);
+}
+
+#[test]
+fn vertical_keyboard_expansion_rebases_the_custom_column_when_the_surface_moves() {
+    use incular_core::{Code, KeyState, KeyboardEvent, KeyboardKey, Modifiers, NamedKey};
+    use incular_widgets::{Center, SelectionExtendDirection, Transform};
+    let shift = Rc::new(Cell::new(0.));
+    let revision = Rc::new(Cell::new(0));
+    let live_shift = shift.clone();
+    let mut m = Mounted::with_layout(100., |surface| {
+        let surface = Widget::from(surface.platform(TargetPlatform::Linux));
+        Widget::stateful_builder(revision.clone(), move |_| {
+            Center::new(Transform::translation(
+                Offset::new(live_shift.get(), 0.),
+                SizedBox::new()
+                    .width(160.)
+                    .height(100.)
+                    .child(surface.clone()),
+            ))
+            .into()
+        })
+    });
+    m.runtime.set_text_target_platform(TargetPlatform::Linux);
+    m.spy.endpoints.set([
+        Some(SelectionPoint {
+            local_position: Offset::new(25., 20.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Left,
+        }),
+        Some(SelectionPoint {
+            local_position: Offset::new(120., 70.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Right,
+        }),
+    ]);
+    m.spy.next_vertical_end.set(Some(Offset::new(45., 85.)));
+    m.focus.request_focus();
+    m.frame(12);
+    let key = |m: &mut Mounted, code, modifiers, millis: u64| {
+        let mut event = KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::Unidentified), code);
+        event.modifiers = modifiers;
+        let mut up = event.clone();
+        up.state = KeyState::Up;
+        m.runtime
+            .handle_input_at(InputEvent::Key(event), m.at + Duration::from_millis(millis));
+        m.runtime.handle_input_at(
+            InputEvent::Key(up),
+            m.at + Duration::from_millis(millis + 1),
+        );
+        m.frame(millis + 2);
+    };
+    let event = |dx, direction| SelectionEvent::DirectionallyExtend {
+        dx,
+        is_end: true,
+        direction,
+    };
+    key(&mut m, Code::KeyA, Modifiers::CONTROL, 20);
+    m.take();
+    key(&mut m, Code::ArrowDown, Modifiers::SHIFT, 40);
+    assert_eq!(m.take(), [event(440., SelectionExtendDirection::NextLine)]);
+    assert_eq!(
+        m.controller
+            .selection_geometry()
+            .end_selection_point
+            .unwrap()
+            .local_position
+            .x,
+        45.
+    );
+    shift.set(30.);
+    revision.set(1);
+    m.frame(60);
+    key(&mut m, Code::ArrowDown, Modifiers::SHIFT, 80);
+    key(&mut m, Code::ArrowUp, Modifiers::SHIFT, 100);
+    assert_eq!(
+        m.take(),
+        [
+            event(470., SelectionExtendDirection::NextLine),
+            event(470., SelectionExtendDirection::PreviousLine),
+        ]
+    );
+    key(&mut m, Code::ArrowLeft, Modifiers::SHIFT, 120);
+    m.take();
+    key(&mut m, Code::ArrowDown, Modifiers::SHIFT, 140);
+    assert_eq!(m.take(), [event(395., SelectionExtendDirection::NextLine)]);
+    assert!(m.focus.has_primary_focus());
 }
