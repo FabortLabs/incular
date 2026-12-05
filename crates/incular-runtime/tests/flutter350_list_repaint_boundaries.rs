@@ -51,6 +51,69 @@ fn frame(runtime: &mut Runtime) -> DisplayList {
 }
 
 #[test]
+fn grid_tile_boundaries_follow_the_builtin_option_and_custom_delegate() {
+    use incular_widgets::{GridView, SliverChildBuilderDelegate, SliverGridDelegate};
+
+    for (kind, policy, expect_layers) in [
+        ("builder", None, false),
+        ("builder", Some(true), true),
+        ("builder", Some(false), false),
+        ("count", Some(true), true),
+        ("custom", Some(true), true),
+        ("custom", Some(false), false),
+    ] {
+        let keys = [GlobalKey::new(), GlobalKey::new()];
+        let counters = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
+        let build = {
+            let counters = counters.clone();
+            move |index: usize| row(keys[index], &counters[index], Color::WHITE)
+        };
+        let delegate = SliverGridDelegate::fixed_cross_axis_count(2);
+        let grid = match (kind, policy) {
+            ("count", Some(enabled)) => {
+                GridView::count(2, (0..2).map(build)).add_repaint_boundaries(enabled)
+            }
+            ("custom", Some(enabled)) => GridView::custom(
+                delegate,
+                SliverChildBuilderDelegate::new(move |index| Some(build(index)))
+                    .child_count(2)
+                    .add_repaint_boundaries(enabled),
+            )
+            .add_repaint_boundaries(!enabled),
+            (_, Some(enabled)) => {
+                GridView::builder(2, delegate, build).add_repaint_boundaries(enabled)
+            }
+            (_, None) => GridView::builder(2, delegate, build),
+        }
+        .main_axis_extent(100.);
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, grid).into()).unwrap();
+        frame(&mut runtime);
+        assert_eq!(counters.each_ref().map(|count| count.get()), [1, 1]);
+        let tree = runtime.tree();
+        let tiles = keys.map(|key| tree.element_with_key(&key.into()).unwrap());
+        let owners = tiles.map(|tile| tree.parent(tile).unwrap());
+        let layers = owners.map(|owner| tree.render_compositing_layer(owner));
+        assert_eq!(layers.map(|layer| layer.is_some()), [expect_layers; 2]);
+        if expect_layers {
+            assert_ne!(layers[0], layers[1]);
+        }
+        assert_eq!(
+            tiles.map(|tile| tree.element_bounds(tile).unwrap().origin.x),
+            [0., 400.]
+        );
+
+        runtime.tree_mut().mark_paint(tiles[0]).unwrap();
+        frame(&mut runtime);
+        assert_eq!(counters.each_ref().map(|count| count.get()), [2, 1]);
+        assert_eq!(
+            owners.map(|owner| runtime.tree().render_compositing_layer(owner)),
+            layers
+        );
+    }
+}
+
+#[test]
 fn opt_in_repaints_one_builder_row_without_repainting_its_sibling() {
     let keys = [GlobalKey::new(), GlobalKey::new()];
     let counters = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];

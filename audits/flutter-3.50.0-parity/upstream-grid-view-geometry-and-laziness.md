@@ -91,3 +91,20 @@ tiles. This supplementary comparison does not add an original registration.
 Toggling the setting on a mounted grid clears and then restores its
 scroll index (0 → none → 0). Both backends retain the same scroll owner,
 its three-item total, and all three labels across the toggle.
+
+## Tile repaint boundaries
+
+In the pinned `grid_repaint_boundaries_test.dart` fixture, default and
+explicitly enabled tile boundaries keep two independent layers. Marking
+only the first custom painter dirty changes paint counts from [1, 1]
+to [2, 1]. With boundaries off, Flutter gives the tiles no independent
+layers and calls both painters again ([2, 2]).
+
+Incular now exposes the built-in `GridView::add_repaint_boundaries` option.
+Enabling it creates separate retained tile layers; disabling it leaves
+them shared. The existing Incular default is shared layers, unlike
+Flutter, because the retained painter still avoids rerunning the
+unchanged tile ([2, 1] in all tested modes). A custom delegate's setting
+remains authoritative. The mounted test verifies the two tile positions,
+layer identity across invalidation, and per-tile painter counts, not a
+GPU timing benchmark. No original registration changes disposition.

@@ -1378,6 +1378,7 @@ enum GridViewStrategy {
         unbounded: bool,
         delegate: SliverGridDelegate,
         builder: LazyBoxBuilder,
+        custom_delegate: bool,
     },
 }
 
@@ -1405,6 +1406,8 @@ pub struct GridView {
     add_automatic_keep_alives: bool,
     #[builder(default = true)]
     add_semantic_indexes: bool,
+    #[builder(default = false)]
+    add_repaint_boundaries: bool,
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
     #[builder(default, setter(strip_option))]
@@ -1465,6 +1468,7 @@ impl GridView {
             shrink_wrap: false,
             add_automatic_keep_alives: true,
             add_semantic_indexes: true,
+            add_repaint_boundaries: false,
             controller: None,
             primary: None,
             padding: None,
@@ -1491,6 +1495,9 @@ impl GridView {
         let (count, builder) = lazy_delegate_builder(children);
         let mut view = Self::from_lazy_builder(count, grid_delegate, builder)
             .add_automatic_keep_alives(false);
+        if let Some(GridViewStrategy::Builder { custom_delegate, .. }) = view.strategy.as_mut() {
+            *custom_delegate = true;
+        }
         view.find_child_index = lookup;
         view
     }
@@ -1563,6 +1570,7 @@ impl GridView {
                 unbounded: item_count.is_none(),
                 delegate: grid_delegate,
                 builder,
+                custom_delegate: false,
             }),
             find_child_index: None,
             grid_delegate: SliverGridDelegate::default(),
@@ -1571,6 +1579,7 @@ impl GridView {
             shrink_wrap: false,
             add_automatic_keep_alives: true,
             add_semantic_indexes: true,
+            add_repaint_boundaries: false,
             controller: None,
             primary: None,
             padding: None,
@@ -1646,6 +1655,14 @@ impl GridView {
     #[must_use]
     pub fn add_semantic_indexes(mut self, enabled: bool) -> Self {
         self.add_semantic_indexes = enabled;
+        self
+    }
+
+    /// Gives each built-in tile its own retained paint layer. Like ListView,
+    /// the native default shares layers; custom delegates control themselves.
+    #[must_use]
+    pub fn add_repaint_boundaries(mut self, enabled: bool) -> Self {
+        self.add_repaint_boundaries = enabled;
         self
     }
 
@@ -1835,6 +1852,7 @@ fn grid_view_widget(value: GridView) -> Widget {
     let controller = value.controller.unwrap_or_default();
     let automatic = value.add_automatic_keep_alives;
     let semantic_indexes = value.add_semantic_indexes;
+    let repaint_boundaries = value.add_repaint_boundaries;
     let mut grid =
         match value.strategy.unwrap_or_else(|| GridViewStrategy::Count {
             delegate: value.grid_delegate,
@@ -1847,6 +1865,7 @@ fn grid_view_widget(value: GridView) -> Widget {
                     delegate,
                     LazyBoxBuilder::Required(Rc::new(move |index| children[index].clone()))
                         .with_automatic_keep_alive(automatic)
+                        .with_repaint_boundaries(repaint_boundaries)
                         .with_automatic_semantic_indexes(semantic_indexes),
                     value.scroll_direction,
                 )
@@ -1856,13 +1875,15 @@ fn grid_view_widget(value: GridView) -> Widget {
                 unbounded,
                 delegate,
                 builder,
+                custom_delegate,
             } => {
                 let mut sliver = GridRenderSliver::from_builder(
                     item_count,
                     delegate,
                     builder
                         .with_automatic_keep_alive(automatic)
-                        .with_automatic_semantic_indexes(semantic_indexes),
+                        .with_repaint_boundaries(repaint_boundaries && !custom_delegate)
+                        .with_automatic_semantic_indexes(semantic_indexes || custom_delegate),
                     value.scroll_direction,
                 );
                 sliver.open_end_lower_bound = unbounded.then_some(0);
