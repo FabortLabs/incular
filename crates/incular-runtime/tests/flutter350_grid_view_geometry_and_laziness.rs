@@ -356,6 +356,67 @@ fn independently_owned_grid_keeps_a_surviving_tiles_state_across_column_changes(
 }
 
 #[test]
+fn toggling_a_grid_index_lookup_keeps_the_same_mounted_tile() {
+    use incular_widgets::{CustomScrollView, Sliver, SliverGrid, internal::Key};
+    use std::cell::Cell;
+
+    let mounts = Rc::new(Cell::new(0));
+    let controller = ScrollController::new();
+    let grid = |lookup, columns| {
+        let mounts = mounts.clone();
+        let mut sliver = SliverGrid::builder(
+            12,
+            SliverGridDelegate::fixed_cross_axis_count(columns).main_axis_extent(55.),
+            move |index| {
+                if index != 5 {
+                    return tile(index);
+                }
+                let mounts = mounts.clone();
+                Widget::with_mounted_value(
+                    move || mounts.set(mounts.get() + 1),
+                    |_, _| Widget::box_(Size::new(100., 55.), MARK),
+                )
+                .with_key(5_u64)
+            },
+        );
+        if lookup {
+            sliver = sliver.find_child_index_callback(|key| match key {
+                Key::Value(id) => Some(*id as usize),
+                _ => None,
+            });
+        }
+        CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>]).controller(controller.clone())
+    };
+
+    for initial_lookup in [false, true] {
+        mounts.set(0);
+        let mut probe = Probe::new(grid(initial_lookup, 4));
+        probe.frame();
+        let tree = probe.runtime.tree();
+        let root = tree.root().unwrap();
+        let original = tree.element_with_key(&5_u64.into()).unwrap();
+        assert_eq!(probe.bounds(5).unwrap().origin, Offset::new(200., 55.));
+
+        for (lookup, columns, expected) in [
+            (!initial_lookup, 2, Offset::new(400., 110.)),
+            (initial_lookup, 4, Offset::new(200., 55.)),
+        ] {
+            probe
+                .runtime
+                .schedule_update(root, scene(grid(lookup, columns)))
+                .unwrap();
+            probe.frame();
+            assert_eq!(probe.bounds(5).unwrap().origin, expected);
+            assert_eq!(
+                probe.runtime.tree().element_with_key(&5_u64.into()),
+                Some(original)
+            );
+            assert_eq!(mounts.get(), 1);
+        }
+    }
+}
+
+#[test]
 fn regular_grid_reflow_preserves_editor_focus_and_text_input_client() {
     use incular_text::TextEditingController;
     use incular_widgets::{EditableText, FocusNode};

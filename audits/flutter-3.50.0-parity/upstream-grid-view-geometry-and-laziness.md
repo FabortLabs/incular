@@ -95,6 +95,14 @@ and the state of its visible tiles across a column-count change. The
 pinned Flutter probe and the native geometry and semantics suites
 verify this supplementary case; it adds no upstream registration credit.
 
+Aseparatedelegate-updateprobetogglesthechild-indexlookuponan
+alreadymountedgridwhilechangingthecolumncount.Flutterretains
+thetappedtileandmovesittotheexpectedorigininbothdirections.
+Incular matches the new geometry but remounts the tile when the
+lookup is added. The focused regression is intentionally red pending
+a transfer between packed-row and independent-tile ownership; this
+supplementary test does not change the upstream count.
+
 A `SliverLayoutBuilder` control changes the physical viewport width
 from 800 to 400. The generated grid goes from four columns to two,
 and tile 5 keeps its mounted state as its origin moves from
