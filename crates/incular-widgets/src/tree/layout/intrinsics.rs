@@ -780,6 +780,17 @@ impl WidgetTree {
                 ).ok()?;
                 child(bounds).map(|size| constraints.constrain(size))
             }
+            RenderKind::ListBody { direction } => {
+                let axis = direction.axis();
+                let (cross, inner) = list_body_dry_constraints(axis, constraints)?;
+                let mut main = 0.;
+                for &child in &node.children {
+                    main += axis.main_extent(with_recursive_tree_stack(|| {
+                        self.dry_layout_size(child, inner)
+                    })?);
+                }
+                main.is_finite().then(|| constraints.constrain(axis.size(main, cross)))
+            }
             RenderKind::Overflow { fit, .. } => match fit {
                 OverflowBoxFit::Max => (constraints.is_width_bounded()
                     && constraints.is_height_bounded())

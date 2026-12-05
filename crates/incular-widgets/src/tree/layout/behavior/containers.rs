@@ -192,7 +192,7 @@ impl WidgetTree {
                         .main_extent(self.render_live(child, "list body child remains live").size);
                 }
 
-                let mut baseline = None;
+                let (mut alphabetic, mut ideographic) = (None, None);
                 let mut cursor = 0.0;
                 let offsets = children
                     .iter()
@@ -208,13 +208,16 @@ impl WidgetTree {
                         let offset = axis.offset(main, 0.0);
                         // RenderListBody uses the first real baseline in child
                         // order even if reverse puts another child above it.
-                        if baseline.is_none() {
-                            baseline = child.baseline.map(|local| local + offset.y);
+                        if alphabetic.is_none() || ideographic.is_none() {
+                            let (a, i) = child.shifted_baseline_metrics(offset.y);
+                            alphabetic = alphabetic.or(a);
+                            ideographic = ideographic.or(i);
                         }
                         offset
                     })
                     .collect();
-                self.render_live_mut(id, "list body remains live").baseline = baseline;
+                self.render_live_mut(id, "list body remains live")
+                    .set_baseline_metrics(alphabetic, ideographic);
                 (constraints.constrain(axis.size(extent, cross)), offsets)
             }
             RenderKind::OverflowBar {

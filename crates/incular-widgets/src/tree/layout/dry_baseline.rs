@@ -163,6 +163,40 @@ impl WidgetTree {
                 constraints,
                 requested_baseline,
             ),
+            RenderKind::ListBody { direction } if measure_baseline => {
+                let axis = direction.axis();
+                let (_, inner) = list_body_dry_constraints(axis, constraints)?;
+                let size = self.dry_layout_size(id, constraints)?;
+                let measure = |child| with_recursive_tree_stack(|| {
+                    self.dry_size_and_selected_baseline(child, inner, requested_baseline)
+                });
+                let mut baseline = None;
+                if axis.is_horizontal() {
+                    for &child in &node.children {
+                        if let Some(candidate) = measure(child)?.1 {
+                            baseline = Some(baseline.map_or(candidate, |old: f32| old.min(candidate)));
+                        }
+                    }
+                } else {
+                    // Dry vertical queries start from the topmost child,
+                    // unlike live queries, which use descriptor order.
+                    let mut y = 0.;
+                    for index in 0..node.children.len() {
+                        let index = if direction.is_reversed() {
+                            node.children.len() - 1 - index
+                        } else {
+                            index
+                        };
+                        let (child_size, value) = measure(node.children[index])?;
+                        if let Some(value) = value {
+                            baseline = Some(y + value);
+                            break;
+                        }
+                        y += child_size.height;
+                    }
+                }
+                Some((size, baseline))
+            }
             RenderKind::Wrap { wrap, .. } if measure_baseline => {
                 use super::intrinsics::{strict_wrap_size, wrap_child_constraints};
 

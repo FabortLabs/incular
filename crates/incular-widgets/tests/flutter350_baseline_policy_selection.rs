@@ -529,3 +529,50 @@ fn table_positions_baseline_cells_using_its_configured_policy() {
         }
     }
 }
+
+#[test]
+fn list_body_uses_actual_child_order_and_dry_axis_specific_order() {
+    use incular_config::{Axis, TextDirection};
+    use incular_widgets::{Directionality, ListBody};
+
+    for (axis, reverse, actual, dry) in [
+        (Axis::Vertical, false, [50., 160.], [50., 160.]),
+        (Axis::Vertical, true, [150., 60.], [10., 60.]),
+        (Axis::Horizontal, false, [50., 60.], [10., 60.]),
+        (Axis::Horizontal, true, [50., 60.], [10., 60.]),
+    ] {
+        let bounds = if axis == Axis::Vertical {
+            Constraints::at_most(120., f32::INFINITY)
+        } else {
+            Constraints::at_most(f32::INFINITY, 80.)
+        };
+        let scene = ListBody::new([
+            CustomSingleChildLayout::without_child(Metrics([Some(50.), None])),
+            CustomSingleChildLayout::without_child(Metrics([Some(10.), Some(60.)])),
+        ])
+        .main_axis(axis)
+        .reverse(reverse);
+        let mut tree = WidgetTree::new();
+        tree.mount(
+            Directionality::new(TextDirection::Ltr, Widget::from(scene).with_key("body")).into(),
+        )
+        .unwrap();
+        tree.layout(bounds).unwrap();
+        let id = tree
+            .render_id(tree.element_with_key(&"body".into()).unwrap())
+            .unwrap();
+        for (index, policy) in [Alphabetic, Ideographic].into_iter().enumerate() {
+            assert_eq!(
+                tree.baseline_for(id, policy),
+                Some(actual[index]),
+                "actual {axis:?} {reverse} {policy:?}"
+            );
+            assert_eq!(
+                tree.dry_baseline(id, bounds, policy),
+                Some(dry[index]),
+                "dry {axis:?} {reverse} {policy:?}"
+            );
+        }
+        assert_eq!(tree.dry_layout_size(id, bounds), tree.render_size(id));
+    }
+}

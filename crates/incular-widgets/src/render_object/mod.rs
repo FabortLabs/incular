@@ -570,6 +570,7 @@ impl RenderFeatureState {
             | RenderKind::Stack { .. }
             | RenderKind::IndexedStack { .. }
             | RenderKind::Wrap { .. }
+            | RenderKind::ListBody { .. }
             | RenderKind::Align { .. }
             | RenderKind::Padding { .. }
             | RenderKind::Constrained { .. }

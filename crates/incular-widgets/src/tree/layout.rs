@@ -16,6 +16,20 @@ use super::rendering::{
 };
 use super::text::with_text_field_display;
 
+fn list_body_dry_constraints(axis: Axis, bounds: Constraints) -> Option<(f32, Constraints)> {
+    match axis {
+        Axis::Horizontal if !bounds.is_width_bounded() && bounds.is_height_bounded() => {
+            let height = bounds.max_height();
+            Some((height, Constraints::new(0., f32::INFINITY, height, height)))
+        }
+        Axis::Vertical if !bounds.is_height_bounded() && bounds.is_width_bounded() => {
+            let width = bounds.max_width();
+            Some((width, Constraints::new(width, width, 0., f32::INFINITY)))
+        }
+        _ => None,
+    }
+}
+
 fn fitted_box_layout_size(fit: ImageFit, constraints: Constraints, child: Size) -> Size {
     // ScaleDown sizes against the upper bounds before applying minimums;
     // unlike the other fits, a minimum does not grow the other axis.

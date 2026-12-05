@@ -465,4 +465,67 @@ void main() {
       expect(tester.getTopLeft(find.byKey(cellB)).dy - top, by);
     }
   });
+
+  testWidgets('ListBody has distinct dry and real baseline order', (
+    tester,
+  ) async {
+    const first = _TwoBaselines(alpha: 50, ideo: null);
+    const second = _TwoBaselines(alpha: 10, ideo: 60);
+    for (final (axis, reverse, actual, dry)
+        in <(Axis, bool, (double?, double?), (double?, double?))>[
+          (Axis.vertical, false, (50, 160), (50, 160)),
+          (Axis.vertical, true, (150, 60), (10, 60)),
+          (Axis.horizontal, false, (50, 60), (10, 60)),
+          (Axis.horizontal, true, (50, 60), (10, 60)),
+        ]) {
+      final bounds = axis == Axis.vertical
+          ? const BoxConstraints(maxWidth: 120)
+          : const BoxConstraints(maxHeight: 80);
+      final wrapped = ConstrainedBox(
+        constraints: bounds,
+        child: _ActualBaselineProbe(
+          child: ListBody(
+            mainAxis: axis,
+            reverse: reverse,
+            children: const [first, second],
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: axis == Axis.vertical
+              ? Column(children: [wrapped])
+              : Row(children: [wrapped]),
+        ),
+      );
+      final box = tester.renderObject<_ActualBaselineProbeBox>(
+        find.byType(_ActualBaselineProbe),
+      );
+      final body = box.child!;
+      expect(box.measured, actual);
+      // Use a fresh dry tree: Flutter's RenderBox cache shares the same
+      // constraint/policy entry for both dry and actual baseline queries.
+      final dryBody = RenderListBody(
+        axisDirection: switch ((axis, reverse)) {
+          (Axis.vertical, false) => AxisDirection.down,
+          (Axis.vertical, true) => AxisDirection.up,
+          (Axis.horizontal, false) => AxisDirection.right,
+          (Axis.horizontal, true) => AxisDirection.left,
+        },
+        children: [_BaselineBox(50, null), _BaselineBox(10, 60)],
+      );
+      expect((
+        dryBody.getDryBaseline(bounds, TextBaseline.alphabetic),
+        dryBody.getDryBaseline(bounds, TextBaseline.ideographic),
+      ), dry);
+      expect(dryBody.getDryLayout(bounds), body.size);
+      if (actual.$1 != dry.$1) {
+        expect(
+          () => body.getDryBaseline(bounds, TextBaseline.alphabetic),
+          throwsAssertionError,
+        );
+      }
+    }
+  });
 }

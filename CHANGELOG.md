@@ -885,6 +885,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- ListBody now reports dry dimensions and keeps both baseline policies,
+  using the appropriate child order for live and dry layout.
+
 - Baseline-aligned Table cells now use the table's configured text
   baseline rather than always aligning on the alphabetic baseline.
 

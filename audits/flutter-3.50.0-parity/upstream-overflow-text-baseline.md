@@ -152,3 +152,24 @@ the requested child metric for placement, including across TableCell.
 Seven pinned fixture tests and 22 focused native tests passed. This
 is a live layout comparison; it does not claim that baseline-aligned
 dry table size is available or add an original registration.
+
+## ListBody has different dry and real baseline searches
+
+A pinned authored control measures all four directions with a bounded
+cross axis and unbounded main axis. Actual layout uses the first
+specified baseline in descriptor order, including that child's actual
+offset. Vertical dry layout instead searches from the visual top and
+includes any skipped height; horizontal dry layout takes the minimum.
+For example, reverse vertical reports actual 150/60 and dry 10/60
+(alphabetic/ideographic). A missing ideographic value on the first
+child does not mask the second child's real value.
+
+Pinned Flutter's debug assertion can fire when differing dry and
+actual values are queried at the exact same constraints on a single
+laid-out box: its baseline cache shares that key. The reference probe
+records the assertion and samples the dry algorithm on a fresh tree.
+Incular keeps the two queries separate, so callers can obtain both
+measurements without that cache collision. Before the repair it
+returned no ListBody dry baseline at all. Eight pinned fixture and 19
+focused native tests passed. This authored evidence
+does not add an original registration.
