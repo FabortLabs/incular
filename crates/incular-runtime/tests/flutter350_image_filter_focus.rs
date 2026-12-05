@@ -53,6 +53,18 @@ fn changing_filter_families_and_composition_keeps_the_same_editor_client() {
 }
 
 type FilterUpdate = (ImageFilter, Option<Transform>, bool, bool);
+type FilterOrUniformBlurUpdate = (Option<ImageFilter>, Option<Transform>, bool, bool);
+
+#[test]
+fn switching_the_uniform_blur_constructor_does_not_remount_the_focused_editor() {
+    let shift = Transform::translation(Offset::new(24., 0.));
+    check_focus_updates_with_uniform_blur([
+        (None, None, false, true),
+        (Some(ImageFilter::matrix(shift)), Some(shift), false, true),
+        (None, None, false, false),
+        (None, None, false, true),
+    ]);
+}
 
 fn check_focus(filter: ImageFilter, matrix: Option<Transform>, color: bool) {
     check_focus_updates(
@@ -61,25 +73,33 @@ fn check_focus(filter: ImageFilter, matrix: Option<Transform>, color: bool) {
 }
 
 fn check_focus_updates<const N: usize>(updates: [FilterUpdate; N]) {
+    check_focus_updates_with_uniform_blur(
+        updates.map(|(filter, matrix, color, enabled)| (Some(filter), matrix, color, enabled)),
+    );
+}
+
+fn check_focus_updates_with_uniform_blur<const N: usize>(updates: [FilterOrUniformBlurUpdate; N]) {
     let mut updates = updates.into_iter();
     let (initial, matrix, color, enabled) = updates.next().unwrap();
     let controller = TextEditingController::with_text("draft");
     let focus = FocusNode::new();
     let bounds = Constraints::tight(Size::new(180., 40.));
-    let scene = |filter, enabled| {
+    let scene = |filter: Option<ImageFilter>, enabled| {
         let child = EditableText::new(controller.clone())
             .text_direction(TextDirection::Ltr)
             .focus_node(focus.clone());
-        Align::new(
-            Alignment::TOP_LEFT,
-            ImageFiltered::new(filter, child).unwrap().enabled(enabled),
-        )
-        .into()
+        let filtered = match filter {
+            Some(filter) => ImageFiltered::new(filter, child).unwrap(),
+            None => ImageFiltered::blur(3., child),
+        };
+        Align::new(Alignment::TOP_LEFT, filtered.enabled(enabled)).into()
     };
+    let initial_blur = initial.is_none() && enabled;
     let mut runtime = Runtime::new(scene(initial, enabled)).unwrap();
     runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
     let (first, _) = runtime.run_frame(bounds).unwrap();
     check_stages(first.commands(), matrix, color);
+    check_uniform_blur(first.commands(), initial_blur);
     for phase in [PointerPhase::Down, PointerPhase::Up] {
         let _ = runtime.handle_input(InputEvent::Pointer {
             phase,
@@ -102,6 +122,7 @@ fn check_focus_updates<const N: usize>(updates: [FilterUpdate; N]) {
     let _ = runtime.take_text_input_commands();
 
     for (filter, matrix, color, enabled) in updates {
+        let uniform_blur = filter.is_none() && enabled;
         runtime
             .schedule_update(root, scene(filter, enabled))
             .unwrap();
@@ -122,6 +143,7 @@ fn check_focus_updates<const N: usize>(updates: [FilterUpdate; N]) {
             matrix.filter(|_| enabled),
             enabled && color,
         );
+        check_uniform_blur(display.commands(), uniform_blur);
         assert!(
             !runtime
                 .take_text_input_commands()
@@ -139,6 +161,15 @@ fn check_focus_updates<const N: usize>(updates: [FilterUpdate; N]) {
         Code::Backspace,
     )));
     assert_eq!(controller.text(), "dft");
+}
+
+fn check_uniform_blur(commands: &[PaintCommand], expected: bool) {
+    let sigmas: Vec<_> = commands.iter().filter_map(|command| match command {
+        PaintCommand::PushBlur { blur, .. } => Some(*blur),
+        _ => None,
+    }).collect();
+    let blur = expected.then_some(incular_rendering::GaussianBlur::uniform(3.));
+    assert_eq!(sigmas, blur.as_slice());
 }
 
 fn check_stages(commands: &[PaintCommand], matrix: Option<Transform>, color: bool) {

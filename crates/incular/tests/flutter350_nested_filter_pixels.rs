@@ -2,7 +2,7 @@
 
 use incular_config::{Clip, Constraints};
 use incular_core::{Color, Size, time::Instant};
-use incular_rendering::ColorFilter;
+use incular_rendering::{ColorFilter, ImageFilter};
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
     ColorFiltered, ImageFiltered, Positioned, RepaintBoundary, Stack, Widget, internal::WidgetTree,
@@ -25,27 +25,30 @@ fn an_enclosing_color_filter_does_not_crop_the_blurred_child() {
         0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 0., 0., 0., 0., 1., 0.,
     ]);
     let size = Size::new(96., 96.);
-    let body = ColorFiltered::new(
-        swap_red_blue,
-        ImageFiltered::blur(
-            4.,
-            Widget::box_(Size::new(32., 32.), Color::from_argb32(0xffff0000)),
-        ),
-    );
-    let scene = RepaintBoundary::new(
-        Stack::new([
-            Widget::box_(size, Color::BLACK),
-            Positioned::new(body)
-                .left(32.)
-                .top(32.)
-                .width(32.)
-                .height(32.)
-                .into(),
-        ])
-        .clip_behavior(Clip::None),
-    );
+    let scene = |explicit| {
+        let source = Widget::box_(Size::new(32., 32.), Color::from_argb32(0xffff0000));
+        let blur = if explicit {
+            ImageFiltered::new(ImageFilter::blur(4., 4.), source).unwrap()
+        } else {
+            ImageFiltered::blur(4., source)
+        };
+        let body = ColorFiltered::new(swap_red_blue, blur);
+        RepaintBoundary::new(
+            Stack::new([
+                Widget::box_(size, Color::BLACK),
+                Positioned::new(body)
+                    .left(32.)
+                    .top(32.)
+                    .width(32.)
+                    .height(32.)
+                    .into(),
+            ])
+            .clip_behavior(Clip::None),
+        )
+        .into()
+    };
     let mut tree = WidgetTree::new();
-    let id = tree.mount(scene.into()).unwrap();
+    let id = tree.mount(scene(false)).unwrap();
     tree.layout(Constraints::tight(size)).unwrap();
     tree.update_compositor(Instant::now()).unwrap();
     let _ = tree.paint();
@@ -64,4 +67,12 @@ fn an_enclosing_color_filter_does_not_crop_the_blurred_child() {
         "{halo:?}"
     );
     assert_eq!(pixel(82), [0, 0, 0, 255]);
+
+    tree.update(id, scene(true)).unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    tree.update_compositor(Instant::now()).unwrap();
+    let _ = tree.paint();
+    let snapshot = tree.record_repaint_boundary_for_image(id, 1.).unwrap();
+    let equivalent = renderer.capture_layer_image(&snapshot).unwrap();
+    assert_eq!(equivalent.rgba8, pixels.rgba8);
 }

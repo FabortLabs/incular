@@ -890,6 +890,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Switching between the static blur shortcut and an explicit Gaussian
+  filter now keeps the same retained image-filter layer.
+
 - Projective transforms now use either sign of a finite, nonzero
   homogeneous divisor for pointer input, while retaining separate
   visibility clipping for paint.

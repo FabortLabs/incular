@@ -66,6 +66,25 @@ Seven pinned cases, 34 focused native checks and eight required
 Vulkan wgpu checks passed. The wgpu checks include bounded and
 tiled blurs, clipped source sampling, and scaled and rotated morphology.
 
+### Uniform Gaussian constructors share the retained effect
+
+Flutter's pinned fixture switches among uniform Gaussian sigmas 5, 10,
+7 and 12 on the same filter layer. The Incular test alternates the
+explicit `ImageFilter::blur` and `ImageFiltered::blur` constructors at
+those same checkpoints. It previously replaced the layer at sigma 7,
+even though the widget and mounted editor were already retained. Both
+static constructors now use the same retained stage and unchanged
+Gaussian settings. The live blur controller keeps its compositor-only
+path. A separate real editor switches from the blur shortcut to an
+explicit matrix, disabled blur and enabled blur; focus and selection
+remain live, and Backspace still changes `draft` to `dft`.
+
+All eleven pinned probes and fourteen focused native widget and runtime
+checks passed. Required headless Vulkan wgpu also matched every RGBA byte
+after switching constructors at the same sigma inside a color filter.
+The blue halo still reads (0,0,72,255) at (66,48), outside the original
+source rectangle. The authored controls add no upstream registration.
+
 ### Painted movement does not move the tap target
 
 A 24 px filter translation moves the raster without moving the

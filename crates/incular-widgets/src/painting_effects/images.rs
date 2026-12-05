@@ -518,25 +518,30 @@ impl ImageFiltered {
 
 impl From<ImageFiltered> for Widget {
     fn from(value: ImageFiltered) -> Self {
-        if let Some(filter) = value.filter {
-            return Widget::from_kind(crate::tree::WidgetKind::ImageFilterChain {
-                stages: filter.stages().into(),
+        match (value.filter, value.controller) {
+            (None, Some(controller)) => {
+                // Live controllers retain their compositor-only update path.
+                let sigma = controller.sigma();
+                Widget::blur_stage_with_profile(
+                    [sigma, sigma],
+                    Some(controller),
+                    incular_rendering::BlurProfile::CoverageMask,
+                    incular_rendering::TileMode::Decal,
+                    None,
+                    value.enabled,
+                    value.child,
+                )
+            }
+            (filter, _) => Widget::from_kind(crate::tree::WidgetKind::ImageFilterChain {
+                // The static convenience constructor must use the same
+                // retained filter stage as an explicit Gaussian.
+                stages: match filter {
+                    Some(filter) => filter.stages().into(),
+                    None => [ImageFilter::blur(value.sigma, value.sigma)].into(),
+                },
                 enabled: value.enabled,
                 child: value.child,
-            });
+            }),
         }
-        let sigma = value
-            .controller
-            .as_ref()
-            .map_or(value.sigma, BlurController::sigma);
-        Widget::blur_stage_with_profile(
-            [sigma, sigma],
-            value.controller,
-            incular_rendering::BlurProfile::CoverageMask,
-            incular_rendering::TileMode::Decal,
-            None,
-            value.enabled,
-            value.child,
-        )
     }
 }

@@ -14,6 +14,30 @@ void main() {
   );
   const color = ui.ColorFilter.mode(Color(0xffff0000), ui.BlendMode.srcIn);
   final combined = ui.ImageFilter.compose(outer: shift, inner: color);
+  final uniformBlur = ui.ImageFilter.blur(sigmaX: 3, sigmaY: 3);
+  testWidgets('uniform Gaussian edits retain the same filter layer', (
+    tester,
+  ) async {
+    ImageFilterLayer? layer;
+    for (final sigma in [5.0, 10.0, 7.0, 12.0]) {
+      final filter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
+      await tester.pumpWidget(
+        Center(
+          child: ImageFiltered(
+            imageFilter: filter,
+            child: const SizedBox.square(
+              dimension: 40,
+              child: ColoredBox(color: Color(0xffff0000)),
+            ),
+          ),
+        ),
+      );
+      final actual = tester.layers.whereType<ImageFilterLayer>().single;
+      layer ??= actual;
+      expect(actual, same(layer));
+      expect(actual.imageFilter, filter);
+    }
+  });
   for (final (name, initial, replacements)
       in <(String, ui.ImageFilter, List<(ui.ImageFilter, bool)>)>[
         (
@@ -40,6 +64,11 @@ void main() {
           'Changing the selected',
           shift,
           [(color, true), (combined, true), (color, false), (shift, true)],
+        ),
+        (
+          'Changing a uniform blur to a matrix',
+          uniformBlur,
+          [(shift, true), (uniformBlur, false), (uniformBlur, true)],
         ),
       ]) {
     testWidgets('$name image filter leaves the same editor connected', (
