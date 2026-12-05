@@ -375,3 +375,20 @@ pointer edges without changing the separate touch-hold route. Its cache
 is retired on release, clear, or replacement of the scoped selectable.
 Seven pinned authored probes and 49 focused native tests passed. No
 additional original test registration is counted.
+
+### Custom selection feedback follows movement, not contact noise
+
+The Android and iOS pinned variants both send a selection-click
+request when a real touch hold selects the word. Dragging on either
+platform with unchanged endpoint geometry sends no further request.
+Changing the reported start point sends exactly one more request on
+Android and none on iOS. More movement that leaves that point
+unchanged, and ending the drag, cause no repeat.
+
+The native custom surface now emits through its own window's feedback
+sink. It compares the actual local endpoint positions, in the visual
+order used by Flutter, while an Android touch grip is active. It does
+not treat input motion, changing line height, or moving the entire view
+as changing the selection. Nine pinned authored runs and 46 focused
+Rust tests passed. The native checks observe the host command, not
+a physical haptic motor, and add no registration to the ledger.

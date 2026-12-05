@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -58,6 +59,7 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
   LayerLink? endHandle;
   int pendingEdgeReplies = 0;
   bool pendingEndEdgesOnly = false;
+  Offset? nextStartPoint;
 
   @override
   void performLayout() => size = constraints.biggest;
@@ -91,6 +93,19 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
           handleType: TextSelectionHandleType.right,
         ),
       );
+      _notifier.notifyListeners();
+    }
+    final next = nextStartPoint;
+    if (event.type == SelectionEventType.startEdgeUpdate && next != null) {
+      nextStartPoint = null;
+      value = value.copyWith(
+        startSelectionPoint: SelectionPoint(
+          localPosition: next,
+          lineHeight: 14,
+          handleType: TextSelectionHandleType.left,
+        ),
+      );
+      markNeedsPaint();
       _notifier.notifyListeners();
     }
     return SelectionResult.end;
@@ -601,5 +616,64 @@ void main() {
       expect(ends(), [const Offset(370, 290), const Offset(390, 280)]);
       await touch.up();
     },
+  );
+  testWidgets(
+    'Custom selection feedback follows actual handle movement',
+    (tester) async {
+      final feedback = <Object?>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') {
+          feedback.add(call.arguments);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final events = <SelectionEvent>[];
+      await tester.pumpWidget(
+        _content(
+          Center(
+            child: SizedBox(
+              width: 160,
+              height: 100,
+              child: SelectableRegion(
+                selectionControls: _VisibleHandles(),
+                child: _Target(events, selectOnWord: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+      const click = 'HapticFeedbackType.selectionClick';
+      await tester.longPressAt(const Offset(380, 285));
+      await tester.pumpAndSettle();
+      expect(feedback, [click]);
+      feedback.clear();
+
+      final drag = await tester.startGesture(const Offset(306, 360));
+      addTearDown(drag.removePointer);
+      await tester.pump();
+      await drag.moveBy(const Offset(5, 2));
+      await tester.pump();
+      expect(feedback, isEmpty);
+      target.nextStartPoint = const Offset(10, 100);
+      await drag.moveBy(const Offset(3, 7));
+      await tester.pump();
+      final expected = defaultTargetPlatform == TargetPlatform.android
+          ? [click]
+          : [];
+      expect(feedback, expected);
+      await drag.moveBy(const Offset(3, 2));
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(feedback, expected);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
   );
 }

@@ -33,6 +33,7 @@ struct Spy {
     keep_handle_geometry: Cell<bool>,
     pending_edges: Cell<u32>,
     pending_end_edges_only: Cell<bool>,
+    next_start_point: Cell<Option<Offset>>,
     endpoints: Cell<[Option<SelectionPoint>; 2]>,
     links: RefCell<[Option<LayerLink>; 2]>,
 }
@@ -58,6 +59,17 @@ impl Selectable for Spy {
             SelectionEvent::CharacterEdgeUpdate { .. } => SelectionStatus::Collapsed,
             _ => SelectionStatus::Uncollapsed,
         });
+        if matches!(
+            event,
+            SelectionEvent::CharacterEdgeUpdate { is_end: false, .. }
+        ) && let Some(position) = self.next_start_point.take()
+        {
+            let mut points = self.endpoints.get();
+            if let Some(point) = &mut points[0] {
+                point.local_position = position;
+            }
+            self.endpoints.set(points);
+        }
         SelectionResult::End
     }
 
@@ -816,4 +828,80 @@ fn a_continuous_mouse_edge_retries_but_a_held_word_edge_does_not() {
     m.frame(1524);
     assert!(m.take().is_empty());
     m.event(Touch, PointerPhase::Up, newest, 1532);
+}
+
+#[test]
+fn custom_selection_feedback_tracks_handle_geometry_on_android_but_not_ios() {
+    use PointerDeviceKind::Touch;
+    use incular_core::Color;
+    use incular_platform::HapticFeedbackType::SelectionClick;
+    use incular_widgets::Center;
+
+    for platform in [TargetPlatform::Android, TargetPlatform::Ios] {
+        let mut m = Mounted::with_layout(100., |surface| {
+            Center::new(SizedBox::new().width(160.).height(100.).child(
+                surface.platform(platform).selection_handle_builder(|_, _| {
+                    Widget::box_(Size::new(22., 22.), Color::rgba(11, 23, 37, 255))
+                }),
+            ))
+            .into()
+        });
+        m.runtime.set_text_target_platform(platform);
+        let effects = Rc::new(RefCell::new(Vec::new()));
+        let record = effects.clone();
+        m.runtime
+            .set_haptic_feedback_handler(Some(Rc::new(move |effect| {
+                record.borrow_mut().push(effect);
+            })));
+        m.spy.keep_handle_geometry.set(true);
+        m.spy.endpoints.set([
+            Some(SelectionPoint {
+                local_position: Offset::new(0., 100.),
+                line_height: 14.,
+                handle_type: SelectionHandleType::Left,
+            }),
+            Some(SelectionPoint {
+                local_position: Offset::new(160., 100.),
+                line_height: 14.,
+                handle_type: SelectionHandleType::Right,
+            }),
+        ]);
+        let word = Offset::new(380., 285.);
+        m.event(Touch, PointerPhase::Down, word, 1);
+        m.frame(502);
+        m.event(Touch, PointerPhase::Up, word, 503);
+        m.frame(720);
+        assert_eq!(effects.take(), [SelectionClick], "{platform:?}");
+
+        m.event(Touch, PointerPhase::Down, Offset::new(306., 360.), 1000);
+        m.frame(1008);
+        m.event(Touch, PointerPhase::Move, Offset::new(311., 362.), 1016);
+        m.frame(1020);
+        assert!(
+            effects.borrow().is_empty(),
+            "unchanged geometry: {platform:?}"
+        );
+        let changed = Offset::new(10., 100.);
+        m.spy.next_start_point.set(Some(changed));
+        m.event(Touch, PointerPhase::Move, Offset::new(314., 369.), 1024);
+        m.frame(1028);
+        assert_eq!(
+            m.controller
+                .selection_geometry()
+                .start_selection_point
+                .unwrap()
+                .local_position,
+            changed
+        );
+        let expected: &[_] = if platform == TargetPlatform::Android {
+            &[SelectionClick]
+        } else {
+            &[]
+        };
+        assert_eq!(&*effects.borrow(), expected, "{platform:?}");
+        m.event(Touch, PointerPhase::Move, Offset::new(317., 371.), 1032);
+        m.event(Touch, PointerPhase::Up, Offset::new(317., 371.), 1036);
+        m.frame(1040);
+        assert_eq!(&*effects.borrow(), expected, "end of drag: {platform:?}");
+    }
 }

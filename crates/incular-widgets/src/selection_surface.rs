@@ -14,6 +14,7 @@ use incular_gestures::{
     LongPressGestureRecognizer, PanGestureRecognizer, TapAndDragCallbacks,
     TapAndDragGestureRecognizer,
 };
+use incular_platform::HapticFeedbackType;
 use incular_rendering::LayerLink;
 
 use crate::{
@@ -167,12 +168,18 @@ enum DeferredEdgeTarget {
     Handle(usize),
 }
 
+#[derive(Clone, Copy)]
+struct ActiveGrip {
+    position: Offset,
+    is_touch: bool,
+}
+
 #[derive(Default)]
 struct SurfaceHandles {
     endpoints: Cell<[Option<SelectionPoint>; 2]>,
     selectable: RefCell<Option<Weak<dyn Selectable>>>,
     shown: Cell<bool>,
-    drag_positions: Cell<[Option<Offset>; 2]>,
+    active_grips: Cell<[Option<ActiveGrip>; 2]>,
     drag_edges: [DeferredEdge; 2],
     status: RefCell<Option<SelectableRegionSelectionStatusNotifier>>,
     links: [LayerLink; 2],
@@ -257,7 +264,7 @@ impl SurfaceHandles {
             edge.clear();
         }
         if self
-            .drag_positions
+            .active_grips
             .replace([None, None])
             .iter()
             .any(Option::is_some)
@@ -275,27 +282,53 @@ impl SurfaceHandles {
 
     fn end_drag(&self, endpoint: usize) {
         self.drag_edges[endpoint].clear();
-        let mut positions = self.drag_positions.get();
+        let mut positions = self.active_grips.get();
         let was_dragging = positions[endpoint].take().is_some();
-        self.drag_positions.set(positions);
+        self.active_grips.set(positions);
         if was_dragging && positions.iter().all(Option::is_none) {
             self.finalize_drag_status();
         }
     }
 
-    fn begin_drag(&self, endpoint: usize, anchor: Option<Offset>) {
+    fn begin_drag(&self, endpoint: usize, anchor: Option<Offset>, is_touch: bool) {
         self.end_drag(endpoint);
-        let mut positions = self.drag_positions.get();
-        positions[endpoint] = anchor;
-        self.drag_positions.set(positions);
+        let mut grips = self.active_grips.get();
+        grips[endpoint] = anchor.map(|position| ActiveGrip { position, is_touch });
+        self.active_grips.set(grips);
     }
 
     fn move_drag(&self, endpoint: usize, delta: Offset) -> Option<Offset> {
-        let mut positions = self.drag_positions.get();
-        let position = positions[endpoint]? + delta;
-        positions[endpoint] = Some(position);
-        self.drag_positions.set(positions);
+        let mut grips = self.active_grips.get();
+        let grip = grips[endpoint].as_mut()?;
+        grip.position = grip.position + delta;
+        let position = grip.position;
+        self.active_grips.set(grips);
         Some(position)
+    }
+
+    fn touch_drag_endpoints(&self) -> Option<[Offset; 2]> {
+        if !self
+            .active_grips
+            .get()
+            .into_iter()
+            .flatten()
+            .any(|grip| grip.is_touch)
+        {
+            return None;
+        }
+        let [start, end] = self
+            .endpoints
+            .get()
+            .map(|point| point.map(|point| point.local_position));
+        let start = start.or(end)?;
+        let end = end.unwrap_or(start);
+        // SelectionOverlay compares endpoints in local vertical order.
+        // Changing line height or moving the entire follower isn't an edge change.
+        Some(if start.y > end.y {
+            [end, start]
+        } else {
+            [start, end]
+        })
     }
 
     fn host(
@@ -417,6 +450,7 @@ struct Participant {
     platform: TargetPlatform,
     pointer: Rc<SurfacePointer>,
     handles: Option<Rc<SurfaceHandles>>,
+    haptics: Option<crate::tree::HapticFeedbackSink>,
 }
 
 impl Participant {
@@ -469,7 +503,24 @@ impl Participant {
         let Some(event) = edge.latest.get() else {
             return;
         };
-        if self.event(event) != SelectionResult::Pending
+        let touch_geometry = match (target, self.platform, &self.haptics) {
+            (DeferredEdgeTarget::Handle(_), TargetPlatform::Android, Some(_)) => self
+                .handles
+                .as_ref()
+                .and_then(|handles| handles.touch_drag_endpoints()),
+            _ => None,
+        };
+        let result = self.event(event);
+        if let Some(before) = touch_geometry
+            && let Some(after) = self
+                .handles
+                .as_ref()
+                .and_then(|handles| handles.touch_drag_endpoints())
+            && before != after
+        {
+            self.selection_click();
+        }
+        if result != SelectionResult::Pending
             || edge.generation.get() != generation
             || edge.queued.replace(true)
         {
@@ -507,14 +558,18 @@ impl Participant {
         let cancel = handles.clone();
         let mut callbacks = GestureCallbacks {
             drag_start_behavior: DragStartBehavior::Start,
-            on_pan_start: Some(Rc::new(move |_| {
+            on_pan_start: Some(Rc::new(move |details| {
                 // The drag moves the line endpoint, not the finger's grip in
                 // the enlarged hit box. Use the leader's current view position.
                 let anchor = start.links[endpoint]
                     .leader_transform()
                     .map(|transform| transform.transform_point(Offset::ZERO))
                     .filter(|point| point.x.is_finite() && point.y.is_finite());
-                start.begin_drag(endpoint, anchor);
+                start.begin_drag(
+                    endpoint,
+                    anchor,
+                    details.kind == Some(PointerDeviceKind::Touch),
+                );
             })),
             on_pan_update: Some(Rc::new(move |details| {
                 let handles = update.handles.as_ref().unwrap();
@@ -677,6 +732,12 @@ impl Participant {
         }
     }
 
+    fn selection_click(&self) {
+        if let Some(haptics) = &self.haptics {
+            haptics.emit(HapticFeedbackType::SelectionClick);
+        }
+    }
+
     fn long_press(&self) -> GestureCallbacks {
         let start = self.clone();
         let update = self.clone();
@@ -684,6 +745,7 @@ impl Participant {
         let cancel = self.clone();
         let mut callbacks = GestureCallbacks {
             on_long_press_start: Some(Rc::new(move |event| {
+                start.selection_click();
                 start.focus_node.request_focus();
                 start.event(SelectionEvent::SelectWord {
                     position: event.global_position,
@@ -716,7 +778,7 @@ impl Participant {
 }
 
 impl SelectableSurface {
-    fn build(&self, mounted: &MountedSurface) -> Widget {
+    fn build(&self, mounted: &MountedSurface, context: &crate::BuildContext<'_>) -> Widget {
         let handles = if self.handle_builder.is_some() {
             Some(
                 mounted
@@ -749,6 +811,7 @@ impl SelectableSurface {
             platform: self.platform,
             pointer: mounted.pointer.clone(),
             handles: handles.clone(),
+            haptics: context.haptic_feedback(),
         };
         let touch_callbacks = participant.tap_and_drag(false);
         let long_press = participant.long_press();
@@ -819,7 +882,7 @@ impl From<SelectableSurface> for Widget {
     fn from(value: SelectableSurface) -> Self {
         Widget::with_mounted_value_lifecycle(
             MountedSurface::default,
-            move |mounted, _| value.build(mounted),
+            move |mounted, context| value.build(mounted, context),
             |mounted| {
                 mounted.pointer.detach();
                 let handles = mounted.handles.borrow_mut().take();
