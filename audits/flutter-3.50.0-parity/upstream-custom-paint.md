@@ -280,3 +280,23 @@ revision takes the usual single layout path. This authored probe adds
 no upstream registration credit.
 The pinned authored probe and 59 focused native checks passed,
 including debugger input and retained-work performance contracts.
+
+### Checking a finished painter recording
+
+Ordinary Canvas completion restores outstanding frames for safe
+picture replay. That used to conceal mistaken saves and restores from
+a mounted CustomPainter when its delegate handed back the already
+balanced command list. The recording now retains the original
+imbalance for the painter boundary, while replaying it as a separate
+picture does not transfer that diagnostic to the caller.
+
+The pinned real-canvas probe catches one or two unmatched saves and
+an extra restore in a foreground delegate, retaining the focused
+child and its render object through recovery. The native mounted
+test additionally checks two extra restores, removal of the old
+foreground without discarding the child, no repeated report in
+idle frames, and the recovered foreground on the same child.
+The existing :58 disposition is unchanged.
+
+The unchanged :58 pinned original, the new pinned probe, and all
+18 selected Rust painting, recording, and repaint checks passed.

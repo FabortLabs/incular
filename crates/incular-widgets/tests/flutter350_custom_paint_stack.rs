@@ -97,7 +97,7 @@ impl CustomPainter for PanicsWhileFinishing {
     fn paint(&self, _: Size) -> DisplayList {
         let mut canvas = Canvas::default();
         canvas.save_clip(Rect::from_origin_size(Offset::ZERO, Size::new(1., 1.)));
-        canvas.finish()
+        canvas.try_finish().expect("balanced display list")
     }
 
     fn should_repaint(&self, _: &Self) -> bool {
@@ -243,4 +243,99 @@ fn a_linear_triangle_mesh_is_retained_by_mounted_custom_paint() {
             PaintCommand::PopClip,
         ] if *vertices == geometry
     )));
+}
+
+#[derive(Clone, Copy)]
+struct FinishedPainter(i32);
+
+impl CustomPainter for FinishedPainter {
+    fn paint(&self, _: Size) -> DisplayList {
+        let mut canvas = Canvas::default();
+        for _ in 0..self.0.unsigned_abs() {
+            if self.0 > 0 {
+                canvas.save_opacity_layer(None, 0.5);
+            } else {
+                canvas.restore();
+            }
+        }
+        let color = if self.0 == 0 {
+            RECOVERED_COLOR
+        } else {
+            BAD_COLOR
+        };
+        canvas.rect(Rect::from_origin_size(Offset::ZERO, VIEW), color);
+        canvas.finish()
+    }
+
+    fn should_repaint(&self, old: &Self) -> bool {
+        self.0 != old.0
+    }
+}
+
+#[test]
+fn auto_balanced_canvas_painter_is_diagnosed_while_its_retained_child_recovers() {
+    use incular_widgets::{Focus, FocusNode};
+
+    let key = "painted child".into();
+    let node = FocusNode::new();
+    let render = |delta| {
+        Widget::from(
+            CustomPaint::new(VIEW, DisplayList::new())
+                .foreground_painter(FinishedPainter(delta))
+                .child(
+                    Widget::from(Focus::new(Widget::box_(VIEW, CHILD_COLOR)).node(node.clone()))
+                        .with_key("painted child"),
+                ),
+        )
+    };
+    let mut tree = WidgetTree::new();
+    tree.enable_hosted_focus();
+    let root = tree.mount(render(0)).unwrap();
+    tree.layout(Constraints::tight(VIEW)).unwrap();
+    let child = tree.element_with_key(&key).unwrap();
+    let child_render = tree.render_id(child).unwrap();
+    tree.sync_hosted_focus_chain(Some(child));
+    assert!(node.has_primary_focus());
+    assert!(has_color(&tree.paint(), RECOVERED_COLOR));
+    let notes = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let notes = notes.clone();
+            move |details| {
+                notes
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || {
+            for delta in [1, -1, 2, -2, 0] {
+                tree.update(root, render(delta)).unwrap();
+                tree.layout(Constraints::tight(VIEW)).unwrap();
+                let painted = tree.try_paint().unwrap();
+                assert_eq!(tree.element_with_key(&key), Some(child));
+                assert_eq!(tree.render_id(child), Some(child_render));
+                assert!(node.has_primary_focus());
+                assert!(has_color(&painted, CHILD_COLOR));
+                assert!(!has_color(&painted, BAD_COLOR));
+                assert_eq!(has_color(&painted, RECOVERED_COLOR), delta == 0);
+                let captured = notes.take();
+                assert_eq!(captured.len(), usize::from(delta != 0));
+                if let [message] = captured.as_slice() {
+                    let expectation = if delta < 0 {
+                        "called canvas.restore()"
+                    } else {
+                        "called canvas.save()"
+                    };
+                    assert!(message.contains(expectation), "{message}");
+                    assert!(
+                        message.contains(&format!("{} more time", delta.unsigned_abs())),
+                        "{message}"
+                    );
+                }
+                let quiet = tree.try_paint().unwrap();
+                assert!(notes.borrow().is_empty(), "idle frame repeats the error");
+                assert_eq!(has_color(&quiet, RECOVERED_COLOR), delta == 0);
+            }
+        },
+    );
 }

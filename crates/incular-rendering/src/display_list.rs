@@ -524,6 +524,7 @@ pub struct DisplayList {
     retired_opacity_sources: Option<Arc<Vec<LayerId>>>,
     has_layer_images: bool,
     picture_cache_hints: PictureCacheHints,
+    recording_scope_imbalance: i32,
 }
 impl PartialEq for DisplayList {
     fn eq(&self, other: &Self) -> bool {
@@ -639,7 +640,16 @@ impl DisplayList {
             retired_opacity_sources: None,
             has_layer_images: false,
             picture_cache_hints: PictureCacheHints::NONE,
+            recording_scope_imbalance: 0,
         }
+    }
+
+    /// A positive count is the number of open saves closed by Canvas completion;
+    /// a negative count is the number of restores ignored at the initial frame.
+    /// It describes this recording, not balanced pictures replayed within it.
+    #[must_use]
+    pub const fn recording_scope_imbalance(&self) -> i32 {
+        self.recording_scope_imbalance
     }
 
     /// Returns the cache advisory attached to this individual recording.
@@ -697,6 +707,7 @@ impl DisplayList {
             retired_opacity_sources: self.retired_opacity_sources.clone(),
             has_layer_images: self.has_layer_images,
             picture_cache_hints: self.picture_cache_hints,
+            recording_scope_imbalance: self.recording_scope_imbalance,
         }
     }
     /// Makes room for `total` commands in one allocation, for a recording
@@ -975,6 +986,7 @@ impl DisplayList {
             transform: Transform::translation(offset),
         });
         output.extend_from(self);
+        output.recording_scope_imbalance = self.recording_scope_imbalance;
         output.push(PaintCommand::PopTransform);
         output
             .retired_opacity_sources
@@ -1060,6 +1072,7 @@ impl DisplayList {
         self.retired_opacity_sources = None;
         self.has_layer_images = false;
         self.picture_cache_hints = PictureCacheHints::NONE;
+        self.recording_scope_imbalance = 0;
         if let Some(commands) = self.commands.as_mut() {
             match std::sync::Arc::get_mut(commands) {
                 Some(unique) => unique.clear(),
@@ -2374,7 +2387,10 @@ impl Canvas {
     /// Restores the latest saved frame. At the initial frame it has no effect.
     /// Use [Self::try_restore] to detect an extra restore.
     pub fn restore(&mut self) {
-        let _ = self.try_restore();
+        if self.try_restore().is_err() {
+            self.list.recording_scope_imbalance =
+                self.list.recording_scope_imbalance.saturating_sub(1);
+        }
     }
 
     /// Restores a saved frame and diagnoses an unmatched restore.
@@ -2408,6 +2424,10 @@ impl Canvas {
     /// Use [Self::try_finish] to require explicit balance.
     #[must_use]
     pub fn finish(mut self) -> DisplayList {
+        if self.list.recording_scope_imbalance == 0 {
+            self.list.recording_scope_imbalance =
+                i32::try_from(self.save_depth).unwrap_or(i32::MAX);
+        }
         self.restore_to_count(1);
         self.finish_initial_frame()
     }

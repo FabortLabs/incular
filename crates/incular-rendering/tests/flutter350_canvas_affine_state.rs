@@ -121,3 +121,37 @@ fn finish_balances_open_layers_in_order_and_keeps_the_checked_finish_strict() {
         ],
     );
 }
+
+#[test]
+fn recording_diagnostics_survive_completion_but_not_balanced_picture_replay() {
+    use incular_rendering::UnbalancedCanvas;
+    let mut source = Canvas::default();
+    source.save();
+    source.save_opacity_layer(None, 0.5);
+    source.rect(rect(10., 10.), Color::WHITE);
+    let nested = source.finish();
+    assert_eq!(nested.recording_scope_imbalance(), 2);
+    assert_eq!(
+        nested
+            .translated(Offset::new(3., 4.))
+            .recording_scope_imbalance(),
+        2
+    );
+    let mut outer = Canvas::default();
+    outer.draw_picture(&nested);
+    assert_eq!(outer.finish().recording_scope_imbalance(), 0);
+
+    let mut source = Canvas::default();
+    assert_eq!(
+        source.try_restore(),
+        Err(UnbalancedCanvas::RestoreWithoutSave)
+    );
+    source.restore();
+    source.save();
+    source.restore();
+    source.restore();
+    let mut finished = source.finish();
+    assert_eq!(finished.recording_scope_imbalance(), -2);
+    finished.clear();
+    assert_eq!(finished.recording_scope_imbalance(), 0);
+}

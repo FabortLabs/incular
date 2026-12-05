@@ -204,6 +204,11 @@ enum ScopeViolation {
 }
 
 fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
+    match list.recording_scope_imbalance() {
+        count if count < 0 => return Some(ScopeViolation::ExtraRestores(count.unsigned_abs() as usize)),
+        count if count > 0 => return Some(ScopeViolation::ExtraSaves(count as usize)),
+        _ => {}
+    }
     let mut depths = [0_usize; 5];
     let mut underflows = 0usize;
     for command in list.commands() {
