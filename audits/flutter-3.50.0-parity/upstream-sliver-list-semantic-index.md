@@ -28,3 +28,14 @@ also exercise a custom ListView with 12 pixels of ambient MediaQuery
 padding: that padding must not cause the viewport to restore the skipped
 index through its internal per-row scope. This is supplemental evidence,
 not another original registration.
+
+## ListView constructor defaults and opt-out
+
+Built-in static, builder, and separated ListViews generate indexes by
+default. Turning off `add_semantic_indexes` suppresses generated indexes
+but preserves explicitly annotated children (index 42 in the probes).
+This does not change the delegate's own policy in `ListView::custom`.
+Incular also checks optional builders and the typed builder entry point.
+The original underflow comparison still differs in default repaint
+ownership and renderer diagnostic shape; the semantic option alone
+does not change its disposition.

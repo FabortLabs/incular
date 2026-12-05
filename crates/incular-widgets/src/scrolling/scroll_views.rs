@@ -546,6 +546,8 @@ pub struct ListView {
     shrink_wrap: bool,
     #[builder(default = true)]
     add_automatic_keep_alives: bool,
+    #[builder(default = true)]
+    add_semantic_indexes: bool,
     /// Opts built-in lists into an independent repaint boundary per item.
     /// Custom delegates control their own boundaries.
     #[builder(default = false)]
@@ -623,6 +625,7 @@ impl ListView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
             add_repaint_boundaries: false,
             controller: None,
             primary: None,
@@ -669,6 +672,7 @@ impl ListView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
             add_repaint_boundaries: false,
             controller: None,
             primary: None,
@@ -741,6 +745,7 @@ impl ListView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
             add_repaint_boundaries: false,
             controller: None,
             primary: None,
@@ -790,6 +795,15 @@ impl ListView {
     #[must_use]
     pub fn add_automatic_keep_alives(mut self, enabled: bool) -> Self {
         self.add_automatic_keep_alives = enabled;
+        self
+    }
+
+    /// Controls generated semantic indexes for built-in children and
+    /// builders, including separated lists. Defaults to true. Explicit
+    /// IndexedSemantics and a custom delegate's policy are unchanged.
+    #[must_use]
+    pub fn add_semantic_indexes(mut self, enabled: bool) -> Self {
+        self.add_semantic_indexes = enabled;
         self
     }
 
@@ -1062,6 +1076,7 @@ impl From<ListView> for Widget {
 fn list_view_widget(value: ListView) -> Widget {
     let controller = value.controller.unwrap_or_default();
     let automatic = value.add_automatic_keep_alives;
+    let semantic_indexes = value.add_semantic_indexes;
     let repaint_boundaries = value.add_repaint_boundaries;
     let item_extent = value.item_extent;
     let item_extent_builder = value.item_extent_builder;
@@ -1143,6 +1158,11 @@ fn list_view_widget(value: ListView) -> Widget {
                 Rc::new(move |index| children[index].clone())
             };
             let builder = automatic_keep_alive_builder(builder, automatic);
+            let builder = if semantic_indexes {
+                builder
+            } else {
+                Rc::new(move |index| builder(index).without_sliver_collection_index())
+            };
             let lookup = Some(ListIndexLookup {
                 index: find_child_index,
                 include_active: false,
@@ -1198,7 +1218,8 @@ fn list_view_widget(value: ListView) -> Widget {
             builder
                 .recover_child_errors(separated)
                 .with_repaint_boundaries(repaint_boundaries)
-                .with_automatic_keep_alive(automatic),
+                .with_automatic_keep_alive(automatic)
+                .with_automatic_semantic_indexes(semantic_indexes),
             item_extent,
             item_extent_builder,
             prototype_item,

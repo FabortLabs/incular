@@ -96,6 +96,20 @@ impl LazyBoxBuilder {
         }
     }
 
+    pub(super) fn with_automatic_semantic_indexes(self, enabled: bool) -> Self {
+        if enabled {
+            return self;
+        }
+        match self {
+            Self::Required(build) => Self::Required(Rc::new(move |index| {
+                build(index).without_sliver_collection_index()
+            })),
+            Self::Nullable(build) => Self::Nullable(Rc::new(move |index| {
+                build(index).map(Widget::without_sliver_collection_index)
+            })),
+        }
+    }
+
     pub(super) fn with_repaint_boundaries(self, enabled: bool) -> Self {
         if !enabled {
             return self;

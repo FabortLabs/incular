@@ -6,7 +6,7 @@ use incular_core::{Color, Size};
 use incular_semantics::SemanticRole;
 use incular_widgets::internal::WidgetTree;
 use incular_widgets::{
-    CustomScrollView, IndexedSemantics, ListView, MediaQuery, MediaQueryData, Semantics,
+    CustomScrollView, IndexedSemantics, ListView, MediaQuery, MediaQueryData, Semantics, SizedBox,
     SliverChildBuilderDelegate, SliverChildDelegate, SliverChildListDelegate, SliverList, Widget,
 };
 
@@ -124,4 +124,35 @@ fn list_media_padding_does_not_restore_omitted_indexes() {
         list,
     );
     assert_eq!(scene_indexes(scene), [Some(0), None, Some(1)]);
+}
+
+#[test]
+fn builtin_lists_disable_only_generated_semantic_indexes() {
+    let child = |index| {
+        if index == 2 {
+            IndexedSemantics::new(42, row(index)).into()
+        } else {
+            row(index)
+        }
+    };
+    for list in [
+        ListView::new((0..3).map(child)).add_semantic_indexes(false),
+        ListView::builder(3, child).add_semantic_indexes(false),
+        ListView::builder(3, move |index| Some(child(index))).add_semantic_indexes(false),
+        ListView::separated(3, child, |_| SizedBox::new().height(1.)).add_semantic_indexes(false),
+        ListView::typed_builder()
+            .children((0..3).map(child))
+            .add_semantic_indexes(false)
+            .build(),
+    ] {
+        assert_eq!(scene_indexes(list), [None, None, Some(42)]);
+    }
+    assert_eq!(
+        scene_indexes(ListView::new((0..3).map(row))),
+        [Some(0), Some(1), Some(2)]
+    );
+    assert_eq!(
+        scene_indexes(ListView::separated(3, row, |_| SizedBox::new().height(1.))),
+        [Some(0), Some(1), Some(2)]
+    );
 }

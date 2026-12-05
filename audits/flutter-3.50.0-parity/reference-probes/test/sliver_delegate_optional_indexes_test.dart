@@ -18,23 +18,9 @@ void main() {
           ? IndexedSemantics(index: 42, child: row(index))
           : row(index);
 
-      Future<Map<String, int?>> indexes(
-        SliverChildDelegate delegate, {
-        bool paddedList = false,
-      }) async {
+      Future<Map<String, int?>> indexesForView(Widget view) async {
         await tester.pumpWidget(
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: paddedList
-                ? MediaQuery(
-                    data: const MediaQueryData(padding: EdgeInsets.all(12)),
-                    child: ListView.custom(
-                      itemExtent: 20,
-                      childrenDelegate: delegate,
-                    ),
-                  )
-                : CustomScrollView(slivers: [SliverList(delegate: delegate)]),
-          ),
+          Directionality(textDirection: TextDirection.ltr, child: view),
         );
         final named = <String, int?>{};
         void visit(SemanticsNode node, [int? parentIndex]) {
@@ -52,6 +38,21 @@ void main() {
         visit(tester.getSemantics(find.byType(Scrollable)));
         return named;
       }
+
+      Future<Map<String, int?>> indexes(
+        SliverChildDelegate delegate, {
+        bool paddedList = false,
+      }) => indexesForView(
+        paddedList
+            ? MediaQuery(
+                data: const MediaQueryData(padding: EdgeInsets.all(12)),
+                child: ListView.custom(
+                  itemExtent: 20,
+                  childrenDelegate: delegate,
+                ),
+              )
+            : CustomScrollView(slivers: [SliverList(delegate: delegate)]),
+      );
 
       SliverChildDelegate alternating() => SliverChildBuilderDelegate(
         (_, index) => row(index),
@@ -78,6 +79,40 @@ void main() {
           ),
         ),
         explicitOnly,
+      );
+      for (final list in [
+        ListView(
+          addSemanticIndexes: false,
+          children: List<Widget>.generate(3, explicitRow),
+        ),
+        ListView.builder(
+          itemCount: 3,
+          addSemanticIndexes: false,
+          itemBuilder: (_, index) => explicitRow(index),
+        ),
+        ListView.separated(
+          itemCount: 3,
+          addSemanticIndexes: false,
+          itemBuilder: (_, index) => explicitRow(index),
+          separatorBuilder: (_, _) => const SizedBox(height: 1),
+        ),
+      ]) {
+        expect(await indexesForView(list), explicitOnly);
+      }
+      const generated = {'row 0': 0, 'row 1': 1, 'row 2': 2};
+      expect(
+        await indexesForView(ListView(children: List<Widget>.generate(3, row))),
+        generated,
+      );
+      expect(
+        await indexesForView(
+          ListView.separated(
+            itemCount: 3,
+            itemBuilder: (_, index) => row(index),
+            separatorBuilder: (_, _) => const SizedBox(height: 1),
+          ),
+        ),
+        generated,
       );
       expect(
         await indexes(
