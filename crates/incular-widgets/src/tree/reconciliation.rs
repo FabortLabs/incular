@@ -2549,7 +2549,8 @@ impl WidgetTree {
             .into_iter()
             .flat_map(|grids| grids.last.iter())
             .filter_map(|&(scope, identity, previous)| {
-                packed_grids.binary_search_by_key(&scope, |&(scope, _, _)| scope)
+                let scope = scope.scope_path();
+                packed_grids.binary_search_by_key(&scope, |&(path, _, _)| path.scope_path())
                     .ok()
                     .filter(|&slot| {
                         let (_, current_identity, columns) = packed_grids[slot];
@@ -2745,29 +2746,29 @@ impl WidgetTree {
     fn park_reflowing_grid_tiles(
         &mut self,
         owner: ElementId,
-        scopes: &FastHashSet<usize>,
+        scopes: &FastHashSet<u32>,
         old_rows: &[SliverChildId],
         desired: &[DesiredDynamicChild<SliverChildId>],
     ) {
         let mut destinations = FastHashMap::default();
-        for row in desired.iter().filter(|row| scopes.contains(&row.key.scope())) {
+        for row in desired.iter().filter(|row| scopes.contains(&row.key.scope_path())) {
             for cell in row.widget.children_refs() {
                 if let Some(Key::GridCell(index)) = cell.key() {
-                    destinations.insert((row.key.scope(), *index), (row.key, cell));
+                    destinations.insert((row.key.scope_path(), *index), (row.key, cell));
                 }
             }
         }
         let mut tiles = FastHashMap::default();
         let parent = self.element_live(owner, "grid viewport");
         for (&outer, &row) in parent.children.iter().zip(old_rows) {
-            if !scopes.contains(&row.scope()) {
+            if !scopes.contains(&row.scope_path()) {
                 continue;
             }
             let outer = self.element_live(outer, "packed grid row");
             for &tile in &outer.children {
                 let entry = self.element_live(tile, "packed grid tile");
                 if let Some(Key::GridCell(index)) = entry.widget.key()
-                    && let Some(&(destination, widget)) = destinations.get(&(row.scope(), *index))
+                    && let Some(&(destination, widget)) = destinations.get(&(row.scope_path(), *index))
                     && destination != row
                 {
                     tiles.insert(std::ptr::from_ref(widget.kind()), (widget.clone(), tile));

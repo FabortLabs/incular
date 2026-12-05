@@ -514,12 +514,12 @@ struct ElementScrollingState {
     wheel_scroll_revision: u64,
 }
 
-/// Scope and physical column count for direct packed-grid siblings. Reuse
+/// Full scope paths and physical column counts for packed grids. Reuse
 /// both buffers so ordinary scrolling does not allocate a reflow journal.
 #[derive(Default)]
 struct PackedGridColumns {
-    last: Vec<(usize, u64, usize)>,
-    scratch: Vec<(usize, u64, usize)>,
+    last: Vec<(SliverChildId, u64, usize)>,
+    scratch: Vec<(SliverChildId, u64, usize)>,
 }
 
 /// Owns only the binding installed by this viewport, not one supplied by a

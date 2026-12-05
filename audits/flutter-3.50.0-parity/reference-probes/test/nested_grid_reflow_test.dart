@@ -1,0 +1,83 @@
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _CounterTile extends StatefulWidget {
+  const _CounterTile({required this.index});
+
+  final int index;
+
+  @override
+  State<_CounterTile> createState() => _CounterTileState();
+}
+
+class _CounterTileState extends State<_CounterTile> {
+  int count = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() => count++),
+      child: Text('tile ${widget.index}: $count'),
+    );
+  }
+}
+
+void main() {
+  testWidgets('Nested grid lanes preserve independently tapped tiles', (
+    tester,
+  ) async {
+    Widget scene(int columns) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: CustomScrollView(
+        slivers: [
+          SliverMainAxisGroup(
+            slivers: [
+              const SliverToBoxAdapter(child: SizedBox(height: 40)),
+              SliverCrossAxisGroup(
+                slivers: [
+                  for (final start in [0, 100])
+                    SliverCrossAxisExpanded(
+                      flex: 1,
+                      sliver: SliverGrid(
+                        delegate: SliverChildListDelegate(
+                          List<Widget>.generate(
+                            8,
+                            (i) => _CounterTile(index: start + i),
+                          ),
+                        ),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: columns,
+                          mainAxisExtent: 30,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(scene(4));
+    await tester.tap(find.text('tile 5: 0'));
+    await tester.pump();
+    await tester.tap(find.text('tile 105: 0'));
+    await tester.pump();
+    await tester.tap(find.text('tile 105: 1'));
+    await tester.pump();
+
+    final first = find.text('tile 5: 1');
+    final second = find.text('tile 105: 2');
+    final firstElement = tester.element(first);
+    final secondElement = tester.element(second);
+    expect(tester.getTopLeft(first), const Offset(100, 70));
+    expect(tester.getTopLeft(second), const Offset(500, 70));
+    await tester.pumpWidget(scene(2));
+    expect(tester.element(first), same(firstElement));
+    expect(tester.element(second), same(secondElement));
+    expect(tester.getTopLeft(first), const Offset(200, 100));
+    expect(tester.getTopLeft(second), const Offset(600, 100));
+  });
+}

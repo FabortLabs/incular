@@ -806,7 +806,19 @@ fn count_and_extent_grids_dispatch_taps_to_the_visible_tiles_after_dragging() {
 }
 #[test]
 fn two_grids_keep_independent_state_at_the_same_local_tile_index() {
-    use incular_widgets::{CustomScrollView, Semantics, Sliver, SliverGrid};
+    two_grids_keep_independent_state(false);
+}
+
+#[test]
+fn nested_grid_lanes_keep_independent_state_on_column_change() {
+    two_grids_keep_independent_state(true);
+}
+
+fn two_grids_keep_independent_state(nested: bool) {
+    use incular_widgets::{
+        CustomScrollView, Semantics, Sliver, SliverCrossAxisGroup, SliverGrid, SliverMainAxisGroup,
+        SliverToBoxAdapter,
+    };
     use std::cell::Cell;
     let mounts = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
     let build = |columns| {
@@ -838,20 +850,38 @@ fn two_grids_keep_independent_state_at_the_same_local_tile_index() {
                 )) as Box<dyn Sliver>
             })
             .collect();
-        CustomScrollView::new(slivers)
+        if nested {
+            let header = SliverToBoxAdapter::new(SizedBox::new().height(40.));
+            let lanes = SliverCrossAxisGroup::new(slivers);
+            let group: [Box<dyn Sliver>; 2] = [Box::new(header), Box::new(lanes)];
+            CustomScrollView::new([Box::new(SliverMainAxisGroup::new(group)) as Box<dyn Sliver>])
+        } else {
+            CustomScrollView::new(slivers)
+        }
     };
     let mut p = Probe::new(build(4));
     p.frame();
     let ids =
         |p: &Probe| [5_u64, 105].map(|id| p.runtime.tree().element_with_key(&id.into()).unwrap());
     let before = ids(&p);
-    assert_eq!(p.bounds(5).unwrap().origin, Offset::new(200., 30.));
-    assert_eq!(p.bounds(105).unwrap().origin, Offset::new(200., 90.));
+    let initial = if nested {
+        [Offset::new(100., 70.), Offset::new(500., 70.)]
+    } else {
+        [Offset::new(200., 30.), Offset::new(200., 90.)]
+    };
+    assert_eq!([5, 105].map(|i| p.bounds(i).unwrap().origin), initial);
     let root = p.runtime.tree().root().unwrap();
     p.runtime.schedule_update(root, scene(build(2))).unwrap();
     p.frame();
-    assert_eq!(p.bounds(5).unwrap().origin, Offset::new(400., 60.));
-    assert_eq!(p.bounds(105).unwrap().origin, Offset::new(400., 180.));
+    let final_positions = if nested {
+        [Offset::new(200., 100.), Offset::new(600., 100.)]
+    } else {
+        [Offset::new(400., 60.), Offset::new(400., 180.)]
+    };
+    assert_eq!(
+        [5, 105].map(|i| p.bounds(i).unwrap().origin),
+        final_positions
+    );
     assert_eq!(ids(&p), before);
     assert_eq!(mounts.each_ref().map(|count| count.get()), [1, 1]);
 }

@@ -811,9 +811,10 @@ impl GridRenderSliver {
 }
 
 impl RenderSliver for GridRenderSliver {
-    fn packed_grid_columns(&self) -> Option<(u64, usize)> {
-        (!self.layout_keyed_tiles && self.columns != 0)
-            .then_some((self.packing_identity, self.columns))
+    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+        if !self.layout_keyed_tiles && self.columns != 0 {
+            out.push((SliverChildId(0), self.packing_identity, self.columns));
+        }
     }
 
     fn has_open_trailing_extent(&self) -> bool {
@@ -3957,8 +3958,8 @@ pub(super) struct PaddingRenderSliver {
 }
 
 impl RenderSliver for PaddingRenderSliver {
-    fn packed_grid_columns(&self) -> Option<(u64, usize)> {
-        self.inner.borrow().packed_grid_columns()
+    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+        self.inner.borrow().packed_grids(out);
     }
 
     fn mounts_prepended_children_in_reverse(&self) -> bool {
@@ -4250,6 +4251,10 @@ impl ConstrainedCrossAxisRenderSliver {
 }
 
 impl RenderSliver for ConstrainedCrossAxisRenderSliver {
+    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+        self.inner.borrow().packed_grids(out);
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         self.inner.borrow().has_open_trailing_extent()
     }
@@ -4728,6 +4733,10 @@ pub(super) struct OverlapAbsorberRenderSliver {
 }
 
 impl RenderSliver for OverlapAbsorberRenderSliver {
+    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+        self.inner.borrow().packed_grids(out);
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         self.inner.borrow().has_open_trailing_extent()
     }
@@ -5396,6 +5405,12 @@ impl SequenceRenderSliver {
 }
 
 impl RenderSliver for SequenceRenderSliver {
+    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+        for (scope, child) in self.children.iter().enumerate() {
+            super::geometry::append_scoped_packed_grids(&**child.borrow(), scope, out);
+        }
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         self.children
             .iter()
@@ -6475,11 +6490,9 @@ impl SequenceViewportDelegate {
 }
 
 impl SliverViewportDelegate for SequenceViewportDelegate {
-    fn packed_grids(&self, out: &mut Vec<(usize, u64, usize)>) {
-        let sequence = self.sequence.borrow();
-        out.extend(sequence.children.iter().enumerate().filter_map(|(scope, child)| {
-            child.borrow().packed_grid_columns().map(|(identity, columns)| (scope, identity, columns))
-        }));
+    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+        self.sequence.borrow().packed_grids(out);
+        out.sort_unstable_by_key(|(path, _, _)| path.scope_path());
     }
 
     fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {

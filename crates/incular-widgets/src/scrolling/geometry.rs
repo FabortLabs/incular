@@ -63,7 +63,7 @@ impl From<f32> for ScrollCacheExtent {
 /// Stable identity for a child materialized by a sliver.
 ///
 /// The low 32 bits are owned by the leaf sliver. The high 32 bits contain a
-/// compact stack of eight-bit group scopes, with the innermost scope in the
+/// compact stack of eight-bit group scopes, with the outermost scope in the
 /// least-significant byte. Keeping the scope path in the ID means nested main
 /// and cross-axis groups cannot accidentally reuse each other's child state.
 /// The top 65,536 local values are semantics anchors; the next two
@@ -104,6 +104,10 @@ impl SliverChildId {
         scope
             .checked_sub(1)
             .map_or(usize::MAX, |value| value as usize)
+    }
+
+    pub(crate) const fn scope_path(self) -> u32 {
+        (self.0 >> 32) as u32
     }
 
     pub(super) fn local(self) -> Self {
@@ -271,11 +275,10 @@ pub struct SliverPaddingExtents {
 pub trait RenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout;
 
-    /// Columns per retained grid row, when this sliver packs tiles into rows.
+    /// Packed grid paths, identities and columns. Paths use the same
+    /// nesting as child IDs, without the leaf row number.
     #[doc(hidden)]
-    fn packed_grid_columns(&self) -> Option<(u64, usize)> {
-        None
-    }
+    fn packed_grids(&self, _out: &mut Vec<(SliverChildId, u64, usize)>) {}
 
     /// Whether mounted children are inserted backwards before a retained
     /// leading child, independently of the final layout order.
@@ -518,11 +521,23 @@ impl SliverRevealGeometry {
     }
 }
 
+/// Apply the same parent scope as the group's real child layout.
+pub(super) fn append_scoped_packed_grids(
+    sliver: &dyn RenderSliver,
+    scope: usize,
+    out: &mut Vec<(SliverChildId, u64, usize)>,
+) {
+    let start = out.len();
+    sliver.packed_grids(out);
+    for (path, _, _) in &mut out[start..] {
+        *path = SliverChildId::scoped(scope, *path);
+    }
+}
+
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
-    /// Direct packed-grid scopes, retained identities and column counts,
-    /// ordered by scope.
-    fn packed_grids(&self, _out: &mut Vec<(usize, u64, usize)>) {}
+    /// Packed grid paths, identities and columns, ordered by full scope path.
+    fn packed_grids(&self, _out: &mut Vec<(SliverChildId, u64, usize)>) {}
 
     fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {
         false

@@ -2849,6 +2849,12 @@ impl CrossAxisGroupRenderSliver {
 }
 
 impl RenderSliver for CrossAxisGroupRenderSliver {
+    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+        for (lane, (sliver, _)) in self.children.iter().enumerate() {
+            super::geometry::append_scoped_packed_grids(&**sliver, lane, out);
+        }
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         // Parallel lanes contribute a maximum; one unresolved lane
         // prevents that maximum from being known.

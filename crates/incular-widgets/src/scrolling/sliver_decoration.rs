@@ -101,6 +101,10 @@ impl DecoratedRenderSliver {
 }
 
 impl RenderSliver for DecoratedRenderSliver {
+    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+        super::geometry::append_scoped_packed_grids(&**self.inner.borrow(), 0, out);
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         self.inner.borrow().has_open_trailing_extent()
     }
