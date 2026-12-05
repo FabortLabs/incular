@@ -513,3 +513,21 @@ the captures. Then run
 from this audit directory. The optional `--placeholder-dir` and
 `--filter-dir` arguments accept the output directories from the
 two original-source replay helpers.
+
+The native retained-source trace puts the untransformed dilation
+at (-4, -4) with an 808 × 608 input, and erosion at (-8, -8)
+with an 816 × 616 input, versus the 800 × 600 output. Those
+inputs use conservative stroke bounds rather than the extent
+requested by the filter or the tight outline of the stroke.
+
+The Vulkan test
+`frozen_padded_flutter_source_matches_live_morphology_interior_alpha`
+also takes the one-pixel padded files from that Flutter probe,
+uploads them as real unfiltered image textures, applies the two
+mounted Incular filters, and reads the results back. Set
+`INCULAR_FROZEN_MORPHOLOGY_DIR` to the same probe output directory
+when running the focused `flutter350_image_filter_original_pixels`
+target. It compares all 452,400 dilation and 477,204 erosion
+interior alpha samples directly to the live pinned captures. This
+checks the native filter with identical source pixels, not the
+native vector raster or the original full frame.
