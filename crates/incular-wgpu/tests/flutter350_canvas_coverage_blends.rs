@@ -6,6 +6,126 @@ use incular_wgpu::{CapturedFrame, WgpuRenderer};
 use std::sync::Arc;
 
 #[test]
+fn restoring_a_canvas_save_layer_retires_its_transform_and_clip_before_compositing() {
+    use incular_rendering::ClipOp;
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No WGPU renderer for Canvas saved-layer readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    let mut canvas = Canvas::default();
+    canvas.draw_color(Color::WHITE, BlendMode::Src);
+    canvas.save();
+    canvas.translate(2., 1.);
+    canvas.save_opacity_layer(None, 128. / 255.);
+    canvas.clip_rect(rect(0., 0., 4., 2.), ClipOp::Intersect, false);
+    canvas.translate(1., 1.);
+    canvas.draw_rect(rect(-2., -2., 8., 4.), &Paint::new().color(Color::rgba(255, 0, 0, 255)));
+    canvas.draw_rect(rect(0., 0., 1., 1.), &Paint::new().color(Color::rgba(0, 255, 0, 255)));
+    assert_eq!(canvas.save_count(), 3);
+    canvas.restore_to_count(2);
+    canvas.draw_rect(rect(0., 0., 1., 1.), &Paint::new().color(Color::rgba(0, 0, 255, 255)));
+    canvas.draw_rect(rect(5., 0., 1., 1.), &Paint::new().color(Color::BLACK));
+    canvas.restore_to_count(1);
+    assert_eq!(canvas.save_count(), 1);
+
+    let bounds = rect(0., 0., 16., 12.);
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let layer = tree.create_picture(canvas.try_finish().unwrap(), bounds);
+    tree.set_children(root, vec![layer]);
+    tree.set_root(root);
+    let scene = tree.record_offset_layer_for_image(root, bounds, 1.).unwrap();
+    let frame = renderer.capture_layer_image(&scene).unwrap();
+    for y in 0..12 {
+        for x in 0..16 {
+            let expected = match (x, y) {
+                (2, 1) => [0, 0, 255, 255],
+                (7, 1) => [0, 0, 0, 255],
+                (3, 2) => [127, 255, 127, 255],
+                (2..=5, 1..=2) => [255, 127, 127, 255],
+                _ => [255, 255, 255, 255],
+            };
+            assert_eq!(premultiplied(&frame, x, y), expected, "({x},{y})");
+        }
+    }
+}
+
+#[test]
+fn canvas_save_restores_all_unsaved_transforms_and_clips_in_that_frame() {
+    use incular_rendering::{ClipOp, UnbalancedCanvas};
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No WGPU renderer for Canvas saved-state readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    let mut canvas = Canvas::default();
+    assert_eq!(canvas.save_count(), 1);
+    canvas.translate(2., 1.);
+    assert_eq!(canvas.save_count(), 1);
+    canvas.save();
+    canvas.translate(2., 1.);
+    canvas.clip_rect(rect(0., 0., 8., 6.), ClipOp::Intersect, false);
+    assert_eq!(canvas.save_count(), 2);
+    canvas.save();
+    canvas.translate(2., 1.);
+    canvas.clip_rect(rect(-1., -1., 2., 2.), ClipOp::Difference, false);
+    canvas.draw_rect(
+        rect(0., 0., 4., 3.),
+        &Paint::new().color(Color::rgba(204, 34, 0, 255)),
+    );
+    assert_eq!(canvas.save_count(), 3);
+    canvas.restore();
+    assert_eq!(canvas.save_count(), 2);
+    canvas.restore_to_count(80);
+    assert_eq!(canvas.save_count(), 2);
+    canvas.draw_rect(
+        rect(0., 0., 2., 2.),
+        &Paint::new().color(Color::rgba(34, 153, 68, 255)),
+    );
+    canvas.restore_to_count(0);
+    assert_eq!(canvas.save_count(), 1);
+    assert_eq!(
+        canvas.try_restore(),
+        Err(UnbalancedCanvas::RestoreWithoutSave)
+    );
+    canvas.draw_rect(
+        rect(0., 0., 1., 1.),
+        &Paint::new().color(Color::rgba(255, 204, 0, 255)),
+    );
+
+    let bounds = rect(0., 0., 16., 12.);
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let layer = tree.create_picture(canvas.try_finish().unwrap(), bounds);
+    tree.set_children(root, vec![layer]);
+    tree.set_root(root);
+    let scene = tree
+        .record_offset_layer_for_image(root, bounds, 1.)
+        .unwrap();
+    let frame = renderer.capture_layer_image(&scene).unwrap();
+    for y in 0..12 {
+        for x in 0..16 {
+            let expected = match (x, y) {
+                (2, 1) => [255, 204, 0, 255],
+                (4..=5, 2..=3) => [34, 153, 68, 255],
+                (6..=9, 3..=5) if (x, y) != (6, 3) => [204, 34, 0, 255],
+                _ => [0, 0, 0, 0],
+            };
+            assert_eq!(premultiplied(&frame, x, y), expected, "({x},{y})");
+        }
+    }
+}
+
+#[test]
 fn canvas_color_fills_the_destination_clip_without_following_the_draw_transform() {
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
         Ok(renderer) => renderer,

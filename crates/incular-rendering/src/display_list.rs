@@ -1104,10 +1104,17 @@ pub enum PointMode {
 #[derive(Default)]
 pub struct Canvas {
     list: DisplayList,
-    saves: Vec<SaveKind>,
+    saves: Vec<CanvasStateEntry>,
+    save_depth: usize,
+}
+#[derive(Clone, Copy)]
+struct CanvasStateEntry {
+    kind: SaveKind,
+    is_save: bool,
 }
 #[derive(Clone, Copy)]
 enum SaveKind {
+    Scope,
     Transform,
     Clip,
     Layer,
@@ -2059,35 +2066,64 @@ impl Canvas {
             });
         }
     }
+    fn push_canvas_state(&mut self, kind: SaveKind, is_save: bool) {
+        self.saves.push(CanvasStateEntry { kind, is_save });
+        self.save_depth += usize::from(is_save);
+    }
+
+    /// Saves the caller's transform and clip together. Transform and clip
+    /// changes on this frame do not add more save levels.
+    pub fn save(&mut self) {
+        self.push_canvas_state(SaveKind::Scope, true);
+    }
+
+    /// Changes the current affine transform without adding a save.
+    pub fn transform_affine(&mut self, transform: Transform) {
+        self.push_canvas_state(SaveKind::Transform, false);
+        self.list.push(PaintCommand::PushTransform { transform });
+    }
+
+    /// Translates the current frame without adding a save.
+    pub fn translate(&mut self, dx: f32, dy: f32) {
+        self.transform_affine(Transform::translation(Offset::new(dx, dy)));
+    }
+
+    /// Changes the current rectangular clip without adding a save.
+    pub fn clip_rect(&mut self, rect: Rect, op: ClipOp, is_anti_alias: bool) {
+        self.record_clip_rect(rect, op, is_anti_alias, false);
+    }
+
     pub fn save_transform(&mut self, transform: Transform) {
-        self.saves.push(SaveKind::Transform);
+        self.push_canvas_state(SaveKind::Transform, true);
         self.list.push(PaintCommand::PushTransform { transform });
     }
     pub fn save_clip(&mut self, rect: Rect) {
-        self.saves.push(SaveKind::Clip);
-        self.list.push(PaintCommand::PushClip { rect });
+        self.record_clip_rect(rect, ClipOp::Intersect, false, true);
     }
     /// Saves a rectangular clip, either keeping or removing the rectangle.
     /// Restore once to recover the previous clip.
     pub fn save_clip_rect(&mut self, rect: Rect, op: ClipOp, is_anti_alias: bool) {
-        match op {
-            ClipOp::Intersect if is_anti_alias => self.save_clip_rrect(RRect::uniform(rect, 0.)),
-            ClipOp::Intersect => self.save_clip(rect),
-            ClipOp::Difference => {
-                self.saves.push(SaveKind::Clip);
-                self.list.push(PaintCommand::PushClipRectDifference {
-                    rect,
-                    is_anti_alias,
-                });
-            }
-        }
+        self.record_clip_rect(rect, op, is_anti_alias, true);
+    }
+
+    fn record_clip_rect(&mut self, rect: Rect, op: ClipOp, is_anti_alias: bool, is_save: bool) {
+        self.push_canvas_state(SaveKind::Clip, is_save);
+        self.list.push(match op {
+            ClipOp::Intersect if is_anti_alias => PaintCommand::PushClipRRect {
+                rrect: RRect::uniform(rect, 0.),
+                coverage: ClipCoverage::AntiAlias,
+                isolation: None,
+            },
+            ClipOp::Intersect => PaintCommand::PushClip { rect },
+            ClipOp::Difference => PaintCommand::PushClipRectDifference { rect, is_anti_alias },
+        });
     }
     /// Saves an antialiased rounded clip, the default of Flutter's Canvas.
     pub fn save_clip_rrect(&mut self, rrect: RRect) {
         self.save_clip_rrect_with_coverage(rrect, ClipCoverage::AntiAlias);
     }
     pub fn save_clip_rrect_with_coverage(&mut self, rrect: RRect, coverage: ClipCoverage) {
-        self.saves.push(SaveKind::Clip);
+        self.push_canvas_state(SaveKind::Clip, true);
         self.list.push(PaintCommand::PushClipRRect {
             rrect,
             coverage,
@@ -2126,7 +2162,7 @@ impl Canvas {
         self.save_clip_oval_with_coverage(rect, ClipCoverage::HardEdge);
     }
     pub fn save_clip_oval_with_coverage(&mut self, rect: Rect, coverage: ClipCoverage) {
-        self.saves.push(SaveKind::Clip);
+        self.push_canvas_state(SaveKind::Clip, true);
         self.list.push(PaintCommand::PushClipOval {
             rect,
             coverage,
@@ -2143,7 +2179,7 @@ impl Canvas {
         fill_rule: FillRule,
         coverage: ClipCoverage,
     ) {
-        self.saves.push(SaveKind::Clip);
+        self.push_canvas_state(SaveKind::Clip, true);
         self.list.push(PaintCommand::PushClipPath {
             path,
             fill_rule,
@@ -2169,13 +2205,27 @@ impl Canvas {
     /// Saves a layer. Restore fades its source, filters it, then blends it once.
     pub fn save_layer(&mut self, bounds: Option<Rect>, mut paint: CanvasLayerPaint) {
         paint.opacity = crate::flutter_layer_opacity(paint.opacity);
-        self.saves.push(SaveKind::Layer);
+        self.push_canvas_state(SaveKind::Layer, true);
         self.list.push(PaintCommand::PushCanvasLayer { bounds, paint });
     }
     /// Number of saves that still need a matching restore.
     #[must_use]
     pub const fn save_depth(&self) -> usize {
-        self.saves.len()
+        self.save_depth
+    }
+
+    /// Number of saved frames including the initial Canvas state.
+    #[must_use]
+    pub const fn save_count(&self) -> usize {
+        self.save_depth + 1
+    }
+
+    /// Restores to a previous save count. Zero means the initial frame;
+    /// counts above the current count leave the Canvas unchanged.
+    pub fn restore_to_count(&mut self, count: usize) {
+        while self.save_count() > count.max(1) {
+            self.restore();
+        }
     }
 
     /// Pops the most recent transform, clip, or opacity-layer save.
@@ -2193,15 +2243,26 @@ impl Canvas {
     ///
     /// [`UnbalancedCanvas`] if there is no save to restore.
     pub fn try_restore(&mut self) -> Result<(), UnbalancedCanvas> {
-        let Some(kind) = self.saves.pop() else {
+        if self.save_depth == 0 {
             return Err(UnbalancedCanvas::RestoreWithoutSave);
-        };
+        }
+        while let Some(entry) = self.saves.pop() {
+            self.close_canvas_state(entry.kind);
+            if entry.is_save {
+                self.save_depth -= 1;
+                return Ok(());
+            }
+        }
+        unreachable!("nonzero Canvas save depth requires a save entry");
+    }
+
+    fn close_canvas_state(&mut self, kind: SaveKind) {
         match kind {
+            SaveKind::Scope => {}
             SaveKind::Transform => self.list.push(PaintCommand::PopTransform),
             SaveKind::Clip => self.list.push(PaintCommand::PopClip),
             SaveKind::Layer => self.list.push(PaintCommand::PopEffect),
         }
-        Ok(())
     }
     /// Finishes recording and returns the display list.
     ///
@@ -2218,11 +2279,15 @@ impl Canvas {
     /// # Errors
     ///
     /// [`UnbalancedCanvas`] if a save has no matching restore.
-    pub fn try_finish(self) -> Result<DisplayList, UnbalancedCanvas> {
-        if self.saves.is_empty() {
-            Ok(self.list)
-        } else {
-            Err(UnbalancedCanvas::UnclosedSaves { count: self.saves.len() })
+    pub fn try_finish(mut self) -> Result<DisplayList, UnbalancedCanvas> {
+        if self.save_depth != 0 {
+            return Err(UnbalancedCanvas::UnclosedSaves { count: self.save_depth });
         }
+        // Changes made in the initial frame last to the end of the
+        // recording, but cannot leak when the picture is replayed.
+        while let Some(entry) = self.saves.pop() {
+            self.close_canvas_state(entry.kind);
+        }
+        Ok(self.list)
     }
 }
