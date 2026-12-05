@@ -196,6 +196,16 @@ pub enum PaintCommand {
         transform: Transform,
     },
     PopTransform,
+    /// Begins the content of a slot, a layer whose translation or opacity
+    /// the renderer reads from [`DisplayList::slot_table`] rather than from
+    /// the commands; see [`crate::SlotKind`]. Slots nest; zero is never a
+    /// slot.
+    PushSlot {
+        slot: u32,
+        kind: crate::SlotKind,
+    },
+    /// Ends the most recent slot.
+    PopSlot,
     /// Begins an isolated retained opacity group. The compositor renders the
     /// enclosed commands into a transparent target and applies `alpha` once
     /// when that target is composited back into its parent.
@@ -442,6 +452,8 @@ pub struct DisplayList {
     picture_cache_hints: PictureCacheHints,
     /// Identity of a published scene; see [`DisplayList::revision`].
     revision: Option<SceneRevision>,
+    /// Current state of the scene's slots; see [`DisplayList::slot_table`].
+    slots: Option<Arc<crate::SlotTable>>,
 }
 /// Process-unique identity a [`crate::LayerTree`] stamps on each scene it
 /// publishes. Two lists carrying the same revision record the same scene,
@@ -538,6 +550,7 @@ impl DisplayList {
             has_pictures: false,
             picture_cache_hints: PictureCacheHints::NONE,
             revision: None,
+            slots: None,
         }
     }
 
@@ -553,6 +566,19 @@ impl DisplayList {
 
     pub(crate) fn set_revision(&mut self, revision: SceneRevision) {
         self.revision = Some(revision);
+    }
+
+    /// Where the slots of this scene are now. A [`crate::LayerTree`] that
+    /// only moved or faded slots since it recorded the scene hands out the
+    /// same commands, and the same [`Self::revision`], with a new table.
+    /// `None` when the scene has no slots.
+    #[must_use]
+    pub fn slot_table(&self) -> Option<&crate::SlotTable> {
+        self.slots.as_deref()
+    }
+
+    pub(crate) fn set_slot_table(&mut self, slots: Option<Arc<crate::SlotTable>>) {
+        self.slots = slots;
     }
 
     /// Returns the cache advisory attached to this individual recording.
@@ -583,6 +609,7 @@ impl DisplayList {
 
     fn commands_mut(&mut self) -> &mut Vec<PaintCommand> {
         self.revision = None;
+        self.slots = None;
         std::sync::Arc::make_mut(
             self.commands
                 .get_or_insert_with(|| std::sync::Arc::new(Vec::new())),
@@ -615,6 +642,7 @@ impl DisplayList {
             has_pictures: self.has_pictures,
             picture_cache_hints: self.picture_cache_hints,
             revision: self.revision,
+            slots: self.slots.clone(),
         }
     }
     /// Makes room for `total` commands in one allocation, for a recording
@@ -656,17 +684,24 @@ impl DisplayList {
     }
 
     /// A copy of this list with every [`PaintCommand::Picture`] replaced by
-    /// the picture's commands, for tools and tests that inspect a flattened
-    /// scene command by command.
+    /// the picture's commands and every slot applied, for tools and tests
+    /// that inspect a flattened scene command by command.
+    ///
+    /// Slots are placed by their [`SlotTable`](crate::SlotTable) entries (an
+    /// animation at its start): a translation slot becomes a
+    /// [`PaintCommand::PushTransform`], and an opacity slot's group takes
+    /// the entry's alpha. The copy has no slot table.
     #[must_use]
     pub fn expanded(&self) -> Self {
-        if !self.has_pictures {
+        if !self.has_pictures && self.slots.is_none() {
             return self.clone();
         }
         let mut output = Self::new();
-        output
-            .commands_mut()
-            .extend(expand_pictures(self.commands()).cloned());
+        let commands = expand_pictures(self.commands()).cloned();
+        match self.slots.as_deref() {
+            Some(table) => output.commands_mut().extend(apply_slots(commands, table)),
+            None => output.commands_mut().extend(commands),
+        }
         output.has_layer_images = self.has_layer_images;
         output.picture_cache_hints = self.picture_cache_hints;
         output
@@ -1012,6 +1047,7 @@ impl DisplayList {
     /// Removes every command, keeping the allocation for the next recording.
     pub fn clear(&mut self) {
         self.revision = None;
+        self.slots = None;
         self.retired_opacity_sources = None;
         self.has_layer_images = false;
         self.has_pictures = false;
@@ -1255,4 +1291,64 @@ impl Canvas {
             })
         }
     }
+}
+
+/// `commands` with `table`'s slots applied: translation slots become
+/// transforms, opacity slots set the alpha of the group they bracket.
+fn apply_slots(
+    commands: impl Iterator<Item = PaintCommand>,
+    table: &crate::SlotTable,
+) -> Vec<PaintCommand> {
+    // World transforms of the enclosing transforms, to express a slot's
+    // world-space offset in the local space it is pushed in.
+    let mut worlds = vec![Transform::IDENTITY];
+    // Each enclosing slot: the world offset applied around it, and whether
+    // it pushed a transform.
+    let mut slots = vec![(incular_core::Offset::ZERO, false)];
+    let mut alpha = None;
+    let mut output = Vec::new();
+    for mut command in commands {
+        let world = worlds.last().copied().unwrap_or(Transform::IDENTITY);
+        match &mut command {
+            PaintCommand::PushTransform { transform } => worlds.push(world.then(*transform)),
+            PaintCommand::PopTransform => {
+                worlds.pop();
+            }
+            PaintCommand::PushSlot { slot, kind } => {
+                let entry = table.entry(*slot);
+                let applied = slots
+                    .last()
+                    .map_or(incular_core::Offset::ZERO, |slot| slot.0);
+                let translates = *kind == crate::SlotKind::Translation;
+                slots.push((entry.offset, translates));
+                if translates {
+                    // The world moves by the offset: moved ∘ world = world ∘ local.
+                    let moved = Transform::translation(entry.offset - applied);
+                    let local = world
+                        .inverse()
+                        .map_or(moved, |inverse| inverse.then(moved).then(world));
+                    worlds.push(world.then(local));
+                    output.push(PaintCommand::PushTransform { transform: local });
+                } else {
+                    alpha = Some(entry.opacity);
+                }
+                continue;
+            }
+            PaintCommand::PopSlot => {
+                if slots.pop().is_some_and(|(_, translated)| translated) {
+                    worlds.pop();
+                    output.push(PaintCommand::PopTransform);
+                }
+                continue;
+            }
+            PaintCommand::PushOpacity { alpha: group, .. } => {
+                if let Some(alpha) = alpha.take() {
+                    *group = alpha;
+                }
+            }
+            _ => {}
+        }
+        output.push(command);
+    }
+    output
 }

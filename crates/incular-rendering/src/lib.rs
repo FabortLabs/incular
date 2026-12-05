@@ -16,6 +16,7 @@ mod painting_context;
 mod paths;
 mod rsuperellipse;
 mod selection;
+mod slots;
 mod viewport_constraints;
 
 pub use backdrop::{
@@ -65,6 +66,9 @@ pub use path_boolean::{PathBooleanError, PathOperation};
 pub use paths::{EllipticalRRectClip, Path, PathBuilder, PathId};
 pub use rsuperellipse::rounded_superellipse_contains;
 pub use selection::{SelectionResult, SelectionUtils};
+pub use slots::{
+    SlotAnimation, SlotCurve, SlotEntry, SlotKind, SlotRevision, SlotTable, SlotTiming,
+};
 pub use viewport_constraints::{ViewportConstraintError, debug_check_has_bounded_axis};
 
 // Double-precision geometry utilities; retained rendering still uses affine transforms.

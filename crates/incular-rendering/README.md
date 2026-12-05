@@ -67,6 +67,32 @@ and composite that result once, while an alpha-only change remains a
 compositor update. A clip inside the layer is part of the cached child stream;
 a clip above it remains active when the group quad is composited.
 
+## Slots: moving and fading without recording
+
+A transform layer that keeps moving by translation alone (a scrolled list,
+a sliding panel), or an opacity layer that keeps fading strictly between 0
+and 1, becomes a *slot* after its second update. The next `flatten` brackets
+its content with `PushSlot`/`PopSlot`. From then on, updates change only the
+`SlotTable` the scene carries (`DisplayList::slot_table`): the commands and
+the scene's `SceneRevision` stay the same. A renderer can then redraw the
+draws it already prepared and move or fade them through the table, instead
+of lowering the scene again.
+
+The entries are world-space offsets and opacity products since the scene was
+recorded, including enclosing slots. Content of a translation slot is culled
+against its clip grown by half that clip's extent, so it can move that far
+before content outside the recording could show. Past that margin, or after
+any other change, the scene is recorded again with every slot at rest.
+Slots are not recorded inside layers that isolate their subtree into a
+texture, and a slot holding such a layer records every move.
+
+`LayerTree::animate_transform` and `LayerTree::animate_opacity` give a slot
+an animation instead: a start, a duration and a linear or cubic curve
+(`SlotTiming`). The layer takes its end value at once, and the table carries
+both ends, so a renderer can evaluate every frame of it on the GPU while the
+tree changes nothing. `SlotTable::entry_at` evaluates it on the CPU, and
+`LayerTree::slot_animations_end` says how long frames must keep coming.
+
 ## Gaussian effects
 
 `GaussianBlur` and `DropShadowEffect` are renderer-neutral descriptions. Their

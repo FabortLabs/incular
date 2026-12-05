@@ -27,6 +27,7 @@ use std::{
 
 mod annotation_scene;
 mod projective;
+mod slots;
 use annotation_scene::AnnotationScene;
 pub use projective::ProjectivePieces;
 
@@ -864,6 +865,9 @@ pub struct LayerTree {
     /// leader links stay in world space, independently of that paint pass.
     raster_to_world: Option<Transform>,
     recent_pictures: [Option<LayerId>; 4],
+    /// Layers whose translation or opacity moves through the scene's
+    /// slot table instead of a new recording.
+    slots: slots::Slots,
 }
 impl Default for LayerTree {
     fn default() -> Self {
@@ -912,6 +916,7 @@ impl LayerTree {
             matrix_stages: HashMap::new(),
             raster_to_world: None,
             recent_pictures: [None; 4],
+            slots: slots::Slots::default(),
         }
     }
     /// Whether diagnostic scene publication bypasses fractional opacity.
@@ -1779,6 +1784,7 @@ impl LayerTree {
             self.debug_creators.remove(&id);
             self.matrix_stages.remove(&id);
             self.annotation_options.remove(&id);
+            self.slots.remove(id);
             // The retained flatten result may share resources owned by the
             // removed layer; release them with it. Its buffer is kept for
             // the next recording unless a reader still holds the list.
@@ -2055,9 +2061,11 @@ impl LayerTree {
         if *current == transform {
             return false;
         }
-        *current = transform;
+        let previous = std::mem::replace(current, transform);
         layer.generation = next_generation(&mut self.next_generation);
-        self.scene_dirty = true;
+        if !self.slot_transform_changed(id, previous) {
+            self.scene_dirty = true;
+        }
         self.diagnostics.transform_updates += 1;
         self.reset_cull_bounds(id);
         true
@@ -2090,6 +2098,9 @@ impl LayerTree {
         *current = sampling;
         layer.generation = next_generation(&mut self.next_generation);
         self.scene_dirty = true;
+        // A resampled subtree renders through a texture: start over as an
+        // ordinary layer.
+        self.slots.remove(id);
         if changes_cull {
             self.reset_cull_bounds(id);
         }
@@ -2346,8 +2357,10 @@ impl LayerTree {
         if *current == alpha {
             return false;
         }
-        *current = alpha;
-        self.scene_dirty = true;
+        let previous = std::mem::replace(current, alpha);
+        if !self.slot_opacity_changed(id, previous) {
+            self.scene_dirty = true;
+        }
         self.diagnostics.opacity_updates += 1;
         true
     }
@@ -2958,6 +2971,12 @@ impl LayerTree {
             self.partition_scratch = markers;
         }
         if !self.scene_dirty && self.leader_layers == 0 && self.follower_layers == 0 {
+            if self.slots.is_dirty() {
+                // Only slots moved: the commands stand, the table changes.
+                self.publish_slot_moves();
+                let table = self.slots.table();
+                self.flatten_published.set_slot_table(table);
+            }
             self.fire_composition_callbacks();
             return self.flatten_published.clone();
         }
@@ -2992,7 +3011,13 @@ impl LayerTree {
             // same post-publication state.
             self.publish_leader_links();
             self.begin_memo_pass();
+            if !self.slots.is_empty() {
+                self.begin_slot_flatten();
+            }
             self.flatten_layer(root, Transform::IDENTITY, None, &mut out);
+            if !self.slots.is_empty() {
+                self.finish_slot_pictures();
+            }
             self.memo_pass = 0;
             if self.annotation_layers > 0 {
                 annotations.collect(self, root, Transform::IDENTITY);
@@ -3011,6 +3036,13 @@ impl LayerTree {
             out.set_revision(crate::display_list::SceneRevision::next());
             std::mem::swap(&mut out, &mut self.flatten_published);
         }
+        // An identical recording may still carry different slot entries.
+        let table = if self.slots.is_empty() {
+            None
+        } else {
+            self.slots.table()
+        };
+        self.flatten_published.set_slot_table(table);
         // Drop the scratch commands (and any resources they share) while
         // keeping the buffer's capacity where it is not shared.
         out.clear();
@@ -3445,6 +3477,7 @@ impl LayerTree {
         // are observable even when the transform itself is identity.
         let mut elided = 0;
         while layer.surface_partition.is_none()
+            && !self.slots.is_slot(id)
             && matches!(layer.kind,
                 LayerKind::Transform { transform, sampling: None }
                     if transform == Transform::IDENTITY)
@@ -3689,6 +3722,9 @@ impl LayerTree {
             return;
         }
         let kind = layer.kind.clone();
+        if !self.slots.is_empty() {
+            self.slots.note_layer(&kind);
+        }
         match kind {
             LayerKind::Picture {
                 display_list,
@@ -3709,12 +3745,15 @@ impl LayerTree {
                         .raster_to_world
                         .and_then(|projection| projection.try_transform_rect_bbox(world))
                         .unwrap_or(world),
-                    active_clip: clip.map(|clip| {
+                    active_clip: self.slots.reported_clip(clip).map(|clip| {
                         self.raster_to_world
                             .and_then(|projection| projection.try_transform_rect_bbox(clip))
                             .unwrap_or(clip)
                     }),
                 });
+                if !self.slots.is_empty() {
+                    self.slots.note_picture(self.flattened_pictures.len() - 1);
+                }
                 out.push(PaintCommand::PushTransform {
                     transform: world_transform,
                 });
@@ -3776,7 +3815,21 @@ impl LayerTree {
                     self.diagnostics.layers_culled += 1;
                     return;
                 }
+                if self.slots.is_empty() {
+                    self.flatten_children(id, next, clip, out);
+                    return;
+                }
+                let walk = self.slots.walk();
+                let mut clip = clip;
+                let slot = self.begin_slot(id, world_transform, &mut clip);
+                if let Some((slot, kind)) = slot {
+                    out.push(PaintCommand::PushSlot { slot, kind });
+                }
                 self.flatten_children(id, next, clip, out);
+                if slot.is_some() {
+                    out.push(PaintCommand::PopSlot);
+                    self.slots.end_slot(id, walk);
+                }
             }
             LayerKind::ProjectiveTransform { matrix, pieces } => {
                 if let Some(pieces) = pieces.as_deref() {
@@ -3886,7 +3939,10 @@ impl LayerTree {
                     return;
                 }
                 out.push(self.clip_command(id, &kind, world_transform));
+                let walk = self.slots.walk();
+                self.slots.narrow_clip(clip, shape_bounds);
                 self.flatten_children(id, world_transform, next_clip, out);
+                self.slots.restore(walk);
                 out.push(PaintCommand::PopClip);
             }
             LayerKind::ImageOpacity { alpha } => {
@@ -3915,6 +3971,16 @@ impl LayerTree {
                 };
                 // Keep the command marker and layer identity for retained
                 // diagnostics, but send no source draw work for zero alpha.
+                let walk = self.slots.walk();
+                let slot = if invisible || self.slots.is_empty() {
+                    None
+                } else {
+                    let mut unchanged = clip;
+                    self.begin_slot(id, world_transform, &mut unchanged)
+                };
+                if let Some((slot, kind)) = slot {
+                    out.push(PaintCommand::PushSlot { slot, kind });
+                }
                 out.push(PaintCommand::PushOpacity {
                     layer: id,
                     alpha: if invisible { 0.0 } else { alpha },
@@ -3931,6 +3997,10 @@ impl LayerTree {
                     });
                 }
                 out.push(PaintCommand::PopOpacity);
+                if slot.is_some() {
+                    out.push(PaintCommand::PopSlot);
+                    self.slots.end_slot(id, walk);
+                }
             }
             LayerKind::Blur {
                 blur,
