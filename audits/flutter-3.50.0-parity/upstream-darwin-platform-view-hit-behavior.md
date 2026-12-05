@@ -79,3 +79,19 @@ starting the parent drag.
 All 17 focused runtime checks passed. The optional transport is a
 mock-host comparison, not an Apple-device claim. Both originals were
 already paired, so no new original registration was counted.
+
+## A losing touch without a separately addressed Down
+
+The UIKit loser original at :1908 and the repeated UIKit fixture
+in the AppKit group at :2784 passed again. The retained native
+comparison exercises both Apple widget types with an addressed and
+an unaddressed Down. When the parent vertical drag wins, no buffered
+touch reaches the view. The address-bearing command retains the
+original Down ID; an unaddressed Darwin contact instead rejects the
+view's current gesture. Neither route sends a second rejection on
+release. Android still cannot reject an unaddressed native contact.
+
+All 30 focused runtime packet, platform host, and recognizer tests
+passed. The AppKit case here uses a mock host, not a claim about a
+real NSView gesture recognizer. Both Flutter originals were already
+paired; this recheck does not change the coverage count.

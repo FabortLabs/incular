@@ -763,7 +763,12 @@ impl GestureRecognizer for PlatformArenaRecognizer {
         let removed = self.controller.state.gestures.borrow_mut().remove(&pointer);
         self.reject_members(pointer);
         if let Some(contact) = removed.filter(|contact| !contact.forwarded) {
-            self.controller.reject_gesture(contact.down_embedder_id);
+            if self.controller.intercepts_native_touches() {
+                self.controller
+                    .reject_intercepted_darwin_touch(contact.down_embedder_id);
+            } else {
+                self.controller.reject_gesture(contact.down_embedder_id);
+            }
         }
     }
 

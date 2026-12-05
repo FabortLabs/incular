@@ -191,7 +191,10 @@ fn mounted_apple_views_route_taps_with_each_hit_test_policy() {
 
 #[test]
 fn mounted_apple_views_reject_the_original_touch_when_the_parent_drag_wins() {
-    for target in [TargetPlatform::Ios, TargetPlatform::MacOs] {
+    for (target, down_identity) in [TargetPlatform::Ios, TargetPlatform::MacOs]
+        .into_iter()
+        .flat_map(|target| [(target, EMBEDDER_DOWN), (target, 0)])
+    {
         let parent_drags = Rc::new(Cell::new(0));
         let native = incular_widgets::SizedBox::from_size(Size::new(200., 100.))
             .child(native_view(target, None));
@@ -204,7 +207,7 @@ fn mounted_apple_views_reject_the_original_touch_when_the_parent_drag_wins() {
         );
         let mut fixture = Fixture::new(target, root);
         fixture.complete_creation();
-        fixture.send(PointerDataChange::Down, 50., 0., EMBEDDER_DOWN);
+        fixture.send(PointerDataChange::Down, 50., 0., down_identity);
         assert!(
             fixture.take().is_empty(),
             "{target:?}: contested native down stays buffered"
@@ -212,13 +215,18 @@ fn mounted_apple_views_reject_the_original_touch_when_the_parent_drag_wins() {
         fixture.send(PointerDataChange::Move, 150., 100., 52);
         fixture.send(PointerDataChange::Up, 150., 0., 63);
         assert_eq!(parent_drags.get(), 1, "{target:?}");
+        let rejection = if down_identity == 0 {
+            PlatformViewCommand::RejectCurrentDarwinGesture { id: fixture.native }
+        } else {
+            PlatformViewCommand::RejectGesture {
+                id: fixture.native,
+                embedder_id: down_identity,
+            }
+        };
         assert_eq!(
             fixture.take(),
-            [PlatformViewCommand::RejectGesture {
-                id: fixture.native,
-                embedder_id: EMBEDDER_DOWN
-            }],
-            "{target:?}"
+            [rejection],
+            "{target:?}; Down identity {down_identity}"
         );
     }
 }
