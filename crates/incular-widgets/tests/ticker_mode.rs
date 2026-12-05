@@ -396,8 +396,8 @@ fn assert_muting_retains_ticking_widgets(ticker_count: usize, replace_scope: boo
         }
         assert_eq!(
             count.get(),
-            if replacement { 2 } else { 1 },
-            "muting alone does not rebuild; moving refreshes the context only once"
+            1,
+            "a retained builder with no ticker-mode dependency is not rebuilt"
         );
         for (controller, old_value) in controllers.iter().zip(previous) {
             assert_eq!(controller.value() > old_value, enabled);
@@ -544,4 +544,42 @@ fn a_retained_ticker_only_follows_its_new_scope_when_the_old_scope_is_still_moun
         "only the current scope can force frames"
     );
     controller.stop();
+}
+
+#[test]
+fn a_reparented_builder_with_a_real_ticker_dependency_observes_the_new_scope() {
+    use incular_widgets::{Column, GlobalKey, internal::Key};
+    use std::cell::RefCell;
+
+    let controller = AnimationController::new(Duration::from_secs(10)).with_vsync();
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let retained = GlobalKey::new();
+    let child = Widget::from(Builder::new({
+        let controller = controller.clone();
+        let observed = observed.clone();
+        move |context| {
+            observed.borrow_mut().push(TickerMode::of(context));
+            ticking(&controller)
+        }
+    }))
+    .with_key(retained);
+    let scene = |enabled, key: &'static str| {
+        Widget::from(Column::new([Widget::from(TickerMode::new(
+            enabled,
+            child.clone(),
+        ))
+        .with_key(key)]))
+    };
+    let mut tree = mount(scene(true, "old scope"));
+    let root = tree.root().unwrap();
+    let owner = tree.element_with_key(&Key::Global(retained));
+    assert!(owner.is_some());
+    let now = Instant::now();
+    assert_eq!(*observed.borrow(), [true]);
+    for (enabled, values) in [(false, &[true, false][..]), (true, &[true, false, true][..])] {
+        tree.update(root, scene(enabled, "new scope")).unwrap();
+        pump_mode(&mut tree, now);
+        assert_eq!(tree.element_with_key(&Key::Global(retained)), owner);
+        assert_eq!(&observed.borrow()[..], values);
+    }
 }

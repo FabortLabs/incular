@@ -114,5 +114,6 @@ metrics through their existing child layout. Dry queries do not fire the
 resize callback, and actual size notifications keep the same behavior.
 All five pinned fixture tests and nine focused baseline and layout
 notification tests passed. Two older ticker reparenting assertions also
-failed on the prior commit; those assertions are independent of this fix.
+failed on the prior commit, independently of this measurement fix; see
+[the corrected ticker expectations](upstream-ticker-mode-retention.md).
 This is authored evidence and adds no original registration credit.
