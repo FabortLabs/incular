@@ -1,0 +1,30 @@
+# Canvas vector antialiasing
+
+Flutter 3.50.0's vector `Paint` antialiases by default. Disabling it
+makes the same draw cover whole pixels without changing the stroke
+width, fill rule, or source blend. The pinned
+`canvas_vector_antialias_test.dart` verifies complete 16 × 16 masks for
+a fractional filled rectangle, a path with an even-odd hole, and a
+butt-capped line two logical pixels wide. It also checks that Src on
+a transparent destination keeps the same hard-edge masks.
+
+Incular previously had no antialias control on vector Paint (the separate
+image control did not apply). `Paint::anti_alias(false)` now passes the
+coverage choice through ordinary and filtered Canvas draws. Solid hard
+rectangles retain the cheap rectangle route. General affine paths reuse
+their existing tessellation: the vertex stage collapses the AA fringe
+and leaves the full-coverage interior at its original position. This
+does not add a mesh-cache dimension for antialiasing or change the
+default Canvas route. An AA clip still applies its own coverage.
+
+The native `flutter350_canvas_vector_antialias` test compares every
+hard-edge RGBA pixel, including the open hole and empty background. It
+updates the same mounted paint with default, false, and explicit true
+settings and verifies that fractional coverage returns, both for
+SrcOver and the separate Src path. These authored probes are not
+additional original Flutter test registrations.
+
+All three pinned Dart probes passed. The new mounted test and sixteen
+adjacent Canvas/image cases passed on each of Vulkan and GL. The new
+hard-edge masks exercise quarter-pixel placement; exact half-pixel ties
+and arbitrary transformed curves are separate from this comparison.

@@ -61,7 +61,7 @@ pub(crate) struct GpuPathInstance {
     pub(crate) affine: [f32; 4],
     /// Physical-space translation `[e, f]`; `zw` hold homogeneous W coefficients for a projected stroke.
     pub(crate) translation: [f32; 4],
-    /// Target width/height; z is W's constant term for projection, w is the sweep sample scale.
+    /// Target width/height; z is the hard-edge flag (or W's constant term on projected strokes), w is the sweep sample scale.
     pub(crate) surface: [f32; 4],
     pub(crate) color: [f32; 4],
     pub(crate) gradient: [f32; 4],
@@ -69,6 +69,14 @@ pub(crate) struct GpuPathInstance {
     /// x=tile mode; yzw=focal center/radius or yz=sweep inverse rotation basis.
     pub(crate) gradient_ext: [f32; 4],
 }
+impl GpuPathInstance {
+    pub(crate) fn edge_antialias(mut self, enabled: bool) -> Self {
+        debug_assert!(self.options[1] >= 0.);
+        self.surface[2] = if enabled { 0. } else { 1. };
+        self
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuCompositeInstance {

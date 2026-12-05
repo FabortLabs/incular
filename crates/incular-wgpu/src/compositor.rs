@@ -464,7 +464,8 @@ fn composition_bounds(
                     add_composition_bounds(&mut bounds, candidate);
                 }
             }
-            PaintCommand::FilteredPath { path, stroke, .. } => {
+            PaintCommand::HardEdgePath { path, stroke, .. }
+            | PaintCommand::FilteredPath { path, stroke, .. } => {
                 if let Some(candidate) = path_composition_bounds(path, *stroke, transform, scale) {
                     add_composition_bounds(&mut bounds, candidate);
                 }

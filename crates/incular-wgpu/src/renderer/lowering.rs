@@ -1205,6 +1205,21 @@ impl WgpuRenderer {
                         self.append_path(batches, clip, path, kind, brush, placement);
                     }
                 }
+                PaintCommand::HardEdgePath {
+                    path,
+                    brush,
+                    fill_rule,
+                    stroke,
+                } => {
+                    let placement = PathPlacement { transform, scale };
+                    let kind = match stroke {
+                        None => Some(PathMeshKind::Fill(*fill_rule)),
+                        Some(stroke) => stroke_mesh_kind(*stroke, placement),
+                    };
+                    if let Some(kind) = kind {
+                        self.append_mesh_path(batches, clip, path, kind, brush, placement, false);
+                    }
+                }
                 PaintCommand::FilteredPath {
                     path,
                     brush,
@@ -1212,6 +1227,7 @@ impl WgpuRenderer {
                     fill_rule,
                     stroke,
                     blend,
+                    is_anti_alias,
                 } => {
                     let placement = PathPlacement { transform, scale };
                     let kind = match stroke {
@@ -1220,7 +1236,15 @@ impl WgpuRenderer {
                     };
                     if let Some(kind) = kind {
                         self.append_filtered_path(
-                            batches, clip, path, kind, brush, placement, **filter, *blend,
+                            batches,
+                            clip,
+                            path,
+                            kind,
+                            brush,
+                            placement,
+                            **filter,
+                            *blend,
+                            *is_anti_alias,
                         );
                     }
                 }

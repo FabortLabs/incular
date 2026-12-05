@@ -65,6 +65,7 @@ impl BatchPlan {
                 | PaintCommand::ColoredVertices { .. }
                 | PaintCommand::GradientVertices { .. }
                 | PaintCommand::FillPath { .. }
+                | PaintCommand::HardEdgePath { .. }
                 | PaintCommand::FilteredPath { .. }
                 | PaintCommand::StrokePath { .. }
                 | PaintCommand::PushClip { .. }

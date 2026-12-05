@@ -16,7 +16,10 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec3<f3
     affine.x * local.x + affine.z * local.y + translation.x,
     affine.y * local.x + affine.w * local.y + translation.y,
   );
-  var physical = numerator + reach * (0.5 / scale);
+  // Hard-edge draws share the same mesh. With no extrusion, the fringe
+  // triangles collapse and only the original interior is rasterized.
+  let hard_edge = options.y >= 0. && surface.z != 0.;
+  var physical = select(numerator + reach * (0.5 / scale), numerator, hard_edge);
   var w = 1.;
   if options.y < 0. {
     w = dot(translation.zw, local) + surface.z;

@@ -297,6 +297,7 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
             | PaintCommand::GradientVertices { .. }
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
+            | PaintCommand::HardEdgePath { .. }
             | PaintCommand::FilteredPath { .. }
             | PaintCommand::PushClip { .. }
             | PaintCommand::PushClipRectDifference { .. }

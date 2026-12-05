@@ -84,6 +84,23 @@ impl WgpuRenderer {
             }
             return;
         }
+        self.append_mesh_path(batches, clip, path, kind, brush, placement, true);
+    }
+
+    pub(super) fn append_mesh_path(
+        &mut self,
+        batches: &mut Vec<DrawBatch>,
+        clip: ClipState,
+        path: &Path,
+        kind: PathMeshKind,
+        brush: &Brush,
+        placement: PathPlacement,
+        is_anti_alias: bool,
+    ) {
+        if !is_anti_alias && (clip == ClipState::Empty || !path_visible(path, kind, placement, clip))
+        {
+            return;
+        }
         let kind = match kind {
             PathMeshKind::Fill(rule) => crate::render_plan::fill_mesh_kind(rule, placement),
             _ => crate::render_plan::stroke_fringe_for_placement(path, kind, placement),
@@ -106,7 +123,8 @@ impl WgpuRenderer {
                 kind,
                 placement,
                 [self.target_width as f32, self.target_height as f32],
-            ),
+            )
+            .edge_antialias(is_anti_alias),
         });
     }
     pub(super) fn append_filtered_path(
@@ -119,6 +137,7 @@ impl WgpuRenderer {
         placement: PathPlacement,
         filter: ColorFilter,
         coverage_blend: incular_painting::PathCoverageBlend,
+        is_anti_alias: bool,
     ) {
         if clip == ClipState::Empty || !path_visible(path, kind, placement, clip) {
             return;
@@ -188,7 +207,7 @@ impl WgpuRenderer {
             })
         };
         let surface = [self.target_width as f32, self.target_height as f32];
-        let instance = path_instance(brush, kind, placement, surface);
+        let instance = path_instance(brush, kind, placement, surface).edge_antialias(is_anti_alias);
         use incular_painting::PathCoverageBlend as Blend;
         let extra_filter = |params, coverage_blend, alpha_only| {
             Some(std::sync::Arc::new(SourcePaintFilter {

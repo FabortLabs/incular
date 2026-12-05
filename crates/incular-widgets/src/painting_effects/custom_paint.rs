@@ -245,6 +245,7 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             | PaintCommand::GradientVertices { .. }
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
+            | PaintCommand::HardEdgePath { .. }
             | PaintCommand::FilteredPath { .. }
             | PaintCommand::Image { .. }
             | PaintCommand::TintedAtlasSprite { .. }

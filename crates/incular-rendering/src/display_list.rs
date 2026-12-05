@@ -174,6 +174,13 @@ pub enum PaintCommand {
         brush: Brush,
         stroke: Stroke,
     },
+    /// Draws the same filled or stroked path without a fractional edge fringe.
+    HardEdgePath {
+        path: Arc<Path>,
+        brush: Brush,
+        fill_rule: FillRule,
+        stroke: Option<Stroke>,
+    },
     /// Applies a source filter to the sampled brush before path coverage.
     FilteredPath {
         path: Arc<Path>,
@@ -182,6 +189,7 @@ pub enum PaintCommand {
         fill_rule: FillRule,
         stroke: Option<Stroke>,
         blend: PathCoverageBlend,
+        is_anti_alias: bool,
     },
     /// Source is image pixels; destination is local logical geometry.
     Image {
@@ -553,6 +561,20 @@ impl PaintCommand {
                 },
             ) => sa == sb && ba == bb && shared(a, b),
             (
+                Self::HardEdgePath {
+                    path: a,
+                    brush: ba,
+                    fill_rule: ra,
+                    stroke: sa,
+                },
+                Self::HardEdgePath {
+                    path: b,
+                    brush: bb,
+                    fill_rule: rb,
+                    stroke: sb,
+                },
+            ) => ra == rb && sa == sb && ba == bb && shared(a, b),
+            (
                 Self::FilteredPath {
                     path: a,
                     brush: ba,
@@ -560,6 +582,7 @@ impl PaintCommand {
                     fill_rule: ra,
                     stroke: sa,
                     blend: ea,
+                    is_anti_alias: aa,
                 },
                 Self::FilteredPath {
                     path: b,
@@ -568,8 +591,9 @@ impl PaintCommand {
                     fill_rule: rb,
                     stroke: sb,
                     blend: eb,
+                    is_anti_alias: ab,
                 },
-            ) => fa == fb && ra == rb && sa == sb && ea == eb && ba == bb && shared(a, b),
+            ) => fa == fb && ra == rb && sa == sb && ea == eb && aa == ab && ba == bb && shared(a, b),
             (
                 Self::PushClipPath {
                     path: a,
@@ -1230,28 +1254,49 @@ impl Canvas {
             return;
         }
 
-        if let Some(effect) = canvas_path_effect(paint) {
+        self.record_painted_path(
+            path,
+            canvas_paint_brush(paint).into_owned(),
+            fill_rule,
+            (paint.style_value() == PaintStyle::Stroke).then(|| paint.stroke_value()),
+            canvas_path_effect(paint).as_ref(),
+            paint.is_anti_alias(),
+        );
+    }
+
+    fn record_painted_path(
+        &mut self,
+        path: Arc<Path>,
+        brush: Brush,
+        fill_rule: FillRule,
+        stroke: Option<Stroke>,
+        effect: Option<&CanvasPathEffect>,
+        is_anti_alias: bool,
+    ) {
+        if let Some(effect) = effect {
             self.list.push(PaintCommand::FilteredPath {
                 path,
-                brush: canvas_paint_brush(paint).into_owned(),
-                filter: effect.filter,
+                brush,
+                filter: Arc::clone(&effect.filter),
                 fill_rule,
-                stroke: (paint.style_value() == PaintStyle::Stroke).then(|| paint.stroke_value()),
+                stroke,
                 blend: effect.blend,
+                is_anti_alias,
             });
-            return;
-        }
-        match paint.style_value() {
-            PaintStyle::Fill => {
-                self.fill_path(path, canvas_paint_brush(paint).into_owned(), fill_rule)
-            }
-            PaintStyle::Stroke => self.stroke_path(
+        } else if !is_anti_alias {
+            self.list.push(PaintCommand::HardEdgePath {
                 path,
-                canvas_paint_brush(paint).into_owned(),
-                paint.stroke_value(),
-            ),
+                brush,
+                fill_rule,
+                stroke,
+            });
+        } else if let Some(stroke) = stroke {
+            self.stroke_path(path, brush, stroke);
+        } else {
+            self.fill_path(path, brush, fill_rule);
         }
     }
+
     /// Draws one segment. A line always uses the paint's stroke settings,
     /// regardless of its shape style.
     pub fn draw_line(&mut self, start: Offset, end: Offset, paint: &Paint) {
@@ -1266,6 +1311,7 @@ impl Canvas {
             &canvas_paint_brush(paint),
             paint.stroke_value(),
             filter.as_ref(),
+            paint.is_anti_alias(),
         );
     }
 
@@ -1278,6 +1324,7 @@ impl Canvas {
 
         let brush = canvas_paint_brush(paint);
         let filter = canvas_path_effect(paint);
+        let is_anti_alias = paint.is_anti_alias();
         let mut stroke = paint.stroke_value();
         match mode {
             PointMode::Points => {
@@ -1285,17 +1332,21 @@ impl Canvas {
                     stroke.cap = LineCap::Square;
                 }
                 for &at in points {
-                    self.record_segment(at, at, &brush, stroke, filter.as_ref());
+                    self.record_segment(at, at, &brush, stroke, filter.as_ref(), is_anti_alias);
                 }
             }
             PointMode::Lines => {
                 for pair in points.chunks_exact(2) {
-                    self.draw_segment(pair[0], pair[1], &brush, stroke, filter.as_ref());
+                    self.draw_segment(
+                        pair[0], pair[1], &brush, stroke, filter.as_ref(), is_anti_alias,
+                    );
                 }
             }
             PointMode::Polygon => {
                 for pair in points.windows(2) {
-                    self.draw_segment(pair[0], pair[1], &brush, stroke, filter.as_ref());
+                    self.draw_segment(
+                        pair[0], pair[1], &brush, stroke, filter.as_ref(), is_anti_alias,
+                    );
                 }
             }
         }
@@ -1308,12 +1359,13 @@ impl Canvas {
         brush: &Brush,
         mut stroke: Stroke,
         effect: Option<&CanvasPathEffect>,
+        is_anti_alias: bool,
     ) {
         // Hairline line and polygon modes use butt behavior, unlike hairline stamps.
         if stroke.width == 0. {
             stroke.cap = LineCap::Butt;
         }
-        self.record_segment(start, end, brush, stroke, effect);
+        self.record_segment(start, end, brush, stroke, effect, is_anti_alias);
     }
 
     fn record_segment(
@@ -1323,6 +1375,7 @@ impl Canvas {
         brush: &Brush,
         stroke: Stroke,
         effect: Option<&CanvasPathEffect>,
+        is_anti_alias: bool,
     ) {
         if start == end && stroke.cap == LineCap::Butt
             || ![start.x, start.y, end.x, end.y]
@@ -1333,19 +1386,14 @@ impl Canvas {
         }
         let mut path = Path::builder();
         path.move_to(start).line_to(end);
-        let path = Arc::new(path.build());
-        if let Some(effect) = effect {
-            self.list.push(PaintCommand::FilteredPath {
-                path,
-                brush: brush.clone(),
-                filter: Arc::clone(&effect.filter),
-                fill_rule: FillRule::NonZero,
-                stroke: Some(stroke),
-                blend: effect.blend,
-            });
-        } else {
-            self.stroke_path(path, brush.clone(), stroke);
-        }
+        self.record_painted_path(
+            Arc::new(path.build()),
+            brush.clone(),
+            FillRule::NonZero,
+            Some(stroke),
+            effect,
+            is_anti_alias,
+        );
     }
 
     /// Draws a filled or center-stroked rectangle. As with an oval,
@@ -1364,21 +1412,25 @@ impl Canvas {
         if paint.style_value() == PaintStyle::Fill && !canvas_needs_path_effect(paint) {
             let brush = canvas_paint_brush(paint);
             if let Brush::Solid(color) = brush.as_ref() {
-                self.list.push(PaintCommand::CanvasRect {
-                    rect,
-                    color: *color,
+                let color = *color;
+                self.list.push(if paint.is_anti_alias() {
+                    PaintCommand::CanvasRect { rect, color }
+                } else {
+                    PaintCommand::HardEdgeRect { rect, color }
                 });
-            } else {
+                return;
+            }
+            if paint.is_anti_alias() {
                 self.rrect(
                     RRect::new(rect, crate::CornerRadii::ZERO),
                     canvas_brush_in_rect(brush.into_owned(), rect.origin),
                 );
+                return;
             }
-        } else {
-            let mut path = Path::builder();
-            path.add_rect(rect);
-            self.draw_path(Arc::new(path.build()), paint, FillRule::NonZero);
         }
+        let mut path = Path::builder();
+        path.add_rect(rect);
+        self.draw_path(Arc::new(path.build()), paint, FillRule::NonZero);
     }
 
     fn draw_collapsed_outline(&mut self, rect: Rect, paint: &Paint) -> bool {
@@ -1397,6 +1449,7 @@ impl Canvas {
                     ..paint.stroke_value()
                 },
                 canvas_path_effect(paint).as_ref(),
+                paint.is_anti_alias(),
             );
         }
         true
@@ -1410,7 +1463,10 @@ impl Canvas {
 
         if rounded.radii.is_zero() {
             self.draw_rect(rounded.rect, paint);
-        } else if paint.style_value() == PaintStyle::Fill && !canvas_needs_path_effect(paint) {
+        } else if paint.style_value() == PaintStyle::Fill
+            && paint.is_anti_alias()
+            && !canvas_needs_path_effect(paint)
+        {
             self.rrect(
                 rounded,
                 canvas_brush_in_rect(canvas_paint_brush(paint).into_owned(), rounded.rect.origin),
