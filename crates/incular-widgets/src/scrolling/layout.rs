@@ -777,6 +777,7 @@ pub(super) struct GridRenderSliver {
     pub(super) widgets: HashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
     pub(super) layout_keyed_tiles: bool,
+    packing_identity: u64,
     columns: usize,
 }
 
@@ -796,6 +797,7 @@ impl GridRenderSliver {
             widgets: HashMap::new(),
             find_child_index: None,
             layout_keyed_tiles: false,
+            packing_identity: incular_core::UniqueKey::new().id(),
             columns: 0,
         }
     }
@@ -809,8 +811,9 @@ impl GridRenderSliver {
 }
 
 impl RenderSliver for GridRenderSliver {
-    fn packed_grid_columns(&self) -> Option<usize> {
-        (!self.layout_keyed_tiles && self.columns != 0).then_some(self.columns)
+    fn packed_grid_columns(&self) -> Option<(u64, usize)> {
+        (!self.layout_keyed_tiles && self.columns != 0)
+            .then_some((self.packing_identity, self.columns))
     }
 
     fn has_open_trailing_extent(&self) -> bool {
@@ -3954,7 +3957,7 @@ pub(super) struct PaddingRenderSliver {
 }
 
 impl RenderSliver for PaddingRenderSliver {
-    fn packed_grid_columns(&self) -> Option<usize> {
+    fn packed_grid_columns(&self) -> Option<(u64, usize)> {
         self.inner.borrow().packed_grid_columns()
     }
 
@@ -5836,6 +5839,7 @@ fn adopt_indexed_keep_alives(
             .as_any_mut()
             .and_then(|any| any.downcast_mut::<GridRenderSliver>()),
     ) {
+        fresh.packing_identity = retained.packing_identity;
         transfer_keep_alives(
             &retained.widgets,
             &mut fresh.widgets,
@@ -6471,13 +6475,11 @@ impl SequenceViewportDelegate {
 }
 
 impl SliverViewportDelegate for SequenceViewportDelegate {
-    fn single_packed_grid(&self) -> Option<(usize, usize)> {
+    fn packed_grids(&self, out: &mut Vec<(usize, u64, usize)>) {
         let sequence = self.sequence.borrow();
-        let mut grids = sequence.children.iter().enumerate().filter_map(|(scope, child)| {
-            child.borrow().packed_grid_columns().map(|columns| (scope, columns))
-        });
-        let grid = grids.next()?;
-        grids.next().is_none().then_some(grid)
+        out.extend(sequence.children.iter().enumerate().filter_map(|(scope, child)| {
+            child.borrow().packed_grid_columns().map(|(identity, columns)| (scope, identity, columns))
+        }));
     }
 
     fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {

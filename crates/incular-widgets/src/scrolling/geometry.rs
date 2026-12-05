@@ -273,7 +273,7 @@ pub trait RenderSliver {
 
     /// Columns per retained grid row, when this sliver packs tiles into rows.
     #[doc(hidden)]
-    fn packed_grid_columns(&self) -> Option<usize> {
+    fn packed_grid_columns(&self) -> Option<(u64, usize)> {
         None
     }
 
@@ -520,9 +520,9 @@ impl SliverRevealGeometry {
 
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
-    fn single_packed_grid(&self) -> Option<(usize, usize)> {
-        None
-    }
+    /// Direct packed-grid scopes, retained identities and column counts,
+    /// ordered by scope.
+    fn packed_grids(&self, _out: &mut Vec<(usize, u64, usize)>) {}
 
     fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {
         false

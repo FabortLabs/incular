@@ -378,7 +378,9 @@ struct DesiredDynamicChild<K> {
 /// change, park only still-materialized tiles whose row parent is changing.
 pub(super) struct GridTileReflow {
     owner: ElementId,
-    tiles: FastHashMap<usize, (Widget, ElementId)>,
+    // A freshly generated cell descriptor disambiguates equal tile
+    // indexes in sibling grids. Holding it keeps the address live.
+    tiles: FastHashMap<*const WidgetKind, (Widget, ElementId)>,
 }
 
 struct DynamicChildResult<K> {
@@ -2530,17 +2532,32 @@ impl WidgetTree {
                 "sliver viewport render must have a live element owner",
             )
         });
-        let (old_ids, previous_grid) = {
-            let element = self.element_live(element_id, "sliver viewport element must remain live");
+        let (old_ids, mut packed_grids) = {
+            let element = self.element_live_mut(element_id, "sliver viewport element must remain live");
             (
                 element.sliver_child_ids().to_vec(),
-                element.scrolling_state.as_ref().and_then(|state| state.packed_grid),
+                element.scrolling_state.as_mut()
+                    .and_then(|state| state.packed_grids.as_mut())
+                    .map(|grids| std::mem::take(&mut grids.scratch))
+                    .unwrap_or_default(),
             )
         };
-        let packed_grid = config.delegate.single_packed_grid();
-        let reflow = previous_grid.zip(packed_grid).and_then(|((previous_scope, previous_columns), (scope, columns))| {
-            (scope == previous_scope && columns != previous_columns).then_some(scope)
-        });
+        config.delegate.packed_grids(&mut packed_grids);
+        let reflow: FastHashSet<_> = self.element_live(element_id, "grid viewport")
+            .scrolling_state.as_ref()
+            .and_then(|state| state.packed_grids.as_ref())
+            .into_iter()
+            .flat_map(|grids| grids.last.iter())
+            .filter_map(|&(scope, identity, previous)| {
+                packed_grids.binary_search_by_key(&scope, |&(scope, _, _)| scope)
+                    .ok()
+                    .filter(|&slot| {
+                        let (_, current_identity, columns) = packed_grids[slot];
+                        current_identity == identity && columns != previous
+                    })
+                    .map(|_| scope)
+            })
+            .collect();
         let mut scope = {
             let state = self.elements.get_mut(element_id.0).unwrap().scrolling_state_mut();
             if config.media_axis_padding == crate::scrolling::MediaAxisPadding::Scoped {
@@ -2578,7 +2595,7 @@ impl WidgetTree {
             scope.finish();
         }
         let identity = |key: &SliverChildId| GeneratedChildIdentity::Sliver(format!("{key:?}"));
-        let reconciled = if let Some(scope) = reflow {
+        let reconciled = if !reflow.is_empty() {
             let previous = self.grid_tile_reflow.take();
             let result = self.with_global_key_transaction(|tree| {
                 tree.reconcile_dynamic_children_inner(
@@ -2587,7 +2604,7 @@ impl WidgetTree {
                     desired,
                     true,
                     identity,
-                    |tree, desired| tree.park_reflowing_grid_tiles(element_id, scope, &old_ids, desired),
+                    |tree, desired| tree.park_reflowing_grid_tiles(element_id, &reflow, &old_ids, desired),
                 )
             });
             let remaining = std::mem::replace(&mut self.grid_tile_reflow, previous);
@@ -2686,7 +2703,11 @@ impl WidgetTree {
         element.children = reconciled.children;
         let scrolling = element.scrolling_state_mut();
         scrolling.sliver_child_ids = reconciled.keys;
-        scrolling.packed_grid = packed_grid;
+        if !packed_grids.is_empty() || scrolling.packed_grids.is_some() {
+            let grids = scrolling.packed_grids.get_or_insert_with(Box::default);
+            grids.scratch = std::mem::replace(&mut grids.last, packed_grids);
+            grids.scratch.clear();
+        }
         // Refill the retained buffers so steady-state passes reuse capacity.
         scrolling.sliver_child_semantic_indices.clear();
         scrolling.sliver_overlay_ids.clear();
@@ -2724,32 +2745,32 @@ impl WidgetTree {
     fn park_reflowing_grid_tiles(
         &mut self,
         owner: ElementId,
-        scope: usize,
+        scopes: &FastHashSet<usize>,
         old_rows: &[SliverChildId],
         desired: &[DesiredDynamicChild<SliverChildId>],
     ) {
         let mut destinations = FastHashMap::default();
-        for row in desired.iter().filter(|row| row.key.scope() == scope) {
+        for row in desired.iter().filter(|row| scopes.contains(&row.key.scope())) {
             for cell in row.widget.children_refs() {
                 if let Some(Key::GridCell(index)) = cell.key() {
-                    destinations.insert(*index, (row.key, cell));
+                    destinations.insert((row.key.scope(), *index), (row.key, cell));
                 }
             }
         }
         let mut tiles = FastHashMap::default();
         let parent = self.element_live(owner, "grid viewport");
         for (&outer, &row) in parent.children.iter().zip(old_rows) {
-            if row.scope() != scope {
+            if !scopes.contains(&row.scope()) {
                 continue;
             }
             let outer = self.element_live(outer, "packed grid row");
             for &tile in &outer.children {
                 let entry = self.element_live(tile, "packed grid tile");
                 if let Some(Key::GridCell(index)) = entry.widget.key()
-                    && let Some(&(destination, widget)) = destinations.get(index)
+                    && let Some(&(destination, widget)) = destinations.get(&(row.scope(), *index))
                     && destination != row
                 {
-                    tiles.insert(*index, (widget.clone(), tile));
+                    tiles.insert(std::ptr::from_ref(widget.kind()), (widget.clone(), tile));
                 }
             }
         }
@@ -2768,16 +2789,17 @@ impl WidgetTree {
         parent: ElementId,
         widget: &Widget,
     ) -> Result<Option<ElementId>, TreeError> {
-        if let Some(Key::GridCell(index)) = widget.key()
+        let descriptor = std::ptr::from_ref(widget.kind());
+        if matches!(widget.key(), Some(Key::GridCell(_)))
             && let Some(reflow) = self.grid_tile_reflow.as_ref()
             && self.parent(parent) == Some(reflow.owner)
-            && let Some((destination, id)) = reflow.tiles.get(index)
+            && let Some((destination, id)) = reflow.tiles.get(&descriptor)
             && destination.ptr_eq(widget)
         {
             let id = *id;
             // A packed row is internal layout, not a logical widget detach.
             self.adopt_detached_element(id, parent, widget, false)?;
-            self.grid_tile_reflow.as_mut().unwrap().tiles.remove(index);
+            self.grid_tile_reflow.as_mut().unwrap().tiles.remove(&descriptor);
             return Ok(Some(id));
         }
         self.retake_global_element(parent, widget)

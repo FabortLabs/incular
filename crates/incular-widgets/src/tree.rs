@@ -505,14 +505,21 @@ struct ElementScrollingState {
     advanced_child_keys: Vec<AdvancedChildKey>,
     sliver_delegate_revision: u64,
     sliver_scroll_revision: u64,
-    /// Last scope and physical column count of an immediately contained packed grid.
-    packed_grid: Option<(usize, usize)>,
+    packed_grids: Option<Box<PackedGridColumns>>,
     /// Offset used by the last completed sliver layout.
     sliver_layout_offset: Option<f32>,
     scoped_media_rows: Option<Box<SliverScopedMediaRows>>,
     /// Last consumed wheel-controller revision, mirroring
     /// `sliver_scroll_revision`.
     wheel_scroll_revision: u64,
+}
+
+/// Scope and physical column count for direct packed-grid siblings. Reuse
+/// both buffers so ordinary scrolling does not allocate a reflow journal.
+#[derive(Default)]
+struct PackedGridColumns {
+    last: Vec<(usize, u64, usize)>,
+    scratch: Vec<(usize, u64, usize)>,
 }
 
 /// Owns only the binding installed by this viewport, not one supplied by a

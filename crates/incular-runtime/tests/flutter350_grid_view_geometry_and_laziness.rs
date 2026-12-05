@@ -804,3 +804,54 @@ fn count_and_extent_grids_dispatch_taps_to_the_visible_tiles_after_dragging() {
         }
     }
 }
+#[test]
+fn two_grids_keep_independent_state_at_the_same_local_tile_index() {
+    use incular_widgets::{CustomScrollView, Semantics, Sliver, SliverGrid};
+    use std::cell::Cell;
+    let mounts = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
+    let build = |columns| {
+        let slivers: Vec<Box<dyn Sliver>> = (0..2)
+            .map(|scope| {
+                let mounted = mounts[scope].clone();
+                Box::new(SliverGrid::list(
+                    SliverGridDelegate::fixed_cross_axis_count(columns).main_axis_extent(30.),
+                    (0..8).map(move |i| {
+                        let id = 100 * scope + i;
+                        if i != 5 {
+                            return tile(id);
+                        }
+                        let mounted = mounted.clone();
+                        Widget::with_mounted_value(
+                            move || {
+                                let n = mounted.get();
+                                mounted.set(n + 1);
+                                n
+                            },
+                            move |state, _| {
+                                Semantics::new(Widget::box_(Size::new(50., 30.), MARK))
+                                    .label(format!("tile {id}: {state}"))
+                                    .into()
+                            },
+                        )
+                        .with_key(id as u64)
+                    }),
+                )) as Box<dyn Sliver>
+            })
+            .collect();
+        CustomScrollView::new(slivers)
+    };
+    let mut p = Probe::new(build(4));
+    p.frame();
+    let ids =
+        |p: &Probe| [5_u64, 105].map(|id| p.runtime.tree().element_with_key(&id.into()).unwrap());
+    let before = ids(&p);
+    assert_eq!(p.bounds(5).unwrap().origin, Offset::new(200., 30.));
+    assert_eq!(p.bounds(105).unwrap().origin, Offset::new(200., 90.));
+    let root = p.runtime.tree().root().unwrap();
+    p.runtime.schedule_update(root, scene(build(2))).unwrap();
+    p.frame();
+    assert_eq!(p.bounds(5).unwrap().origin, Offset::new(400., 60.));
+    assert_eq!(p.bounds(105).unwrap().origin, Offset::new(400., 180.));
+    assert_eq!(ids(&p), before);
+    assert_eq!(mounts.each_ref().map(|count| count.get()), [1, 1]);
+}

@@ -77,8 +77,13 @@ tiles. The ordinary packed scroll path remains in use. A separate
 test puts the grid between a 40-pixel header and a footer; reflow
 keeps the same tile when its origin moves from (200,95) to (400,150).
 The adoption is limited to the changed grid's sliver scope. A
-viewport with multiple packed grids or a nested sliver group is
-not covered by this change.
+third probe puts two grids with the same local tile index in one
+viewport, and changes both column counts. Each tile retains its own
+state and moves to its own new origin. The reflow checks each grid's
+retained identity as well as its slot, so another sliver taking over
+that slot cannot claim its tiles. Nested sliver groups and
+changes between packed and independently owned layouts are separate
+cases, not covered by these controls.
 
 A keep-alive tile is also scrolled beyond the cache before changing
 columns. It stays absent from visible semantics while parked, then
