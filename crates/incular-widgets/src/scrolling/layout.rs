@@ -3567,7 +3567,14 @@ impl RenderSliver for ResizingHeaderRenderSliver {
             let available = (constraints.remaining_paint_extent + stretch).min(f32::MAX);
             geometry.paint_extent = current.min(available);
             geometry.hit_test_extent = geometry.paint_extent;
-            geometry.max_paint_extent = current;
+            // A persistent delegate can keep its child shorter than the
+            // stretched constraints. Its decoration still uses the full
+            // stretched header envelope, not the measured child's height.
+            geometry.max_paint_extent = if persistent_delegate {
+                (self.max_extent + stretch).min(f32::MAX)
+            } else {
+                current
+            };
             geometry.paint_origin = -stretch;
             geometry.visible = geometry.paint_extent > 0.;
             // This placement cancels the viewport's overscroll translation.
