@@ -87,6 +87,9 @@ scope. Each tile keeps its own state as it moves; Incular matches
 the complete packed-grid scope path, not just the outer group.
 A decorated lane exercises all four bytes of that path without
 remounting either lane's surviving tile.
+At half opacity the previously remounted lane now keeps its own tile
+in both implementations. The native clipping-plus-opacity control
+retains it as well; these paint wrappers do not add a new grid scope.
 Changes between packed and independently owned layouts remain a
 separate case.
 

@@ -27,7 +27,7 @@ void main() {
   testWidgets('Nested grid lanes preserve independently tapped tiles', (
     tester,
   ) async {
-    for (final decorated in [false, true]) {
+    for (final wrapper in ['none', 'decoration', 'opacity']) {
       Widget scene(int columns) {
         Widget lane(int start) {
           final grid = SliverGrid(
@@ -41,12 +41,16 @@ void main() {
           );
           return SliverCrossAxisExpanded(
             flex: 1,
-            sliver: decorated && start == 100
-                ? DecoratedSliver(
-                    decoration: const BoxDecoration(color: Color(0xffffffff)),
-                    sliver: grid,
-                  )
-                : grid,
+            sliver: start != 100
+                ? grid
+                : switch (wrapper) {
+                    'decoration' => DecoratedSliver(
+                      decoration: const BoxDecoration(color: Color(0xffffffff)),
+                      sliver: grid,
+                    ),
+                    'opacity' => SliverOpacity(opacity: 0.5, sliver: grid),
+                    _ => grid,
+                  },
           );
         }
 

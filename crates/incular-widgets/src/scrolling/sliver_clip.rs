@@ -552,6 +552,10 @@ impl ClipRenderSliver {
 }
 
 impl RenderSliver for ClipRenderSliver {
+    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+        self.inner.borrow().packed_grids(out);
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         self.inner.borrow().has_open_trailing_extent()
     }

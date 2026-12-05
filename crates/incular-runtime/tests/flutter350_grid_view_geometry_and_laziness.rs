@@ -806,23 +806,36 @@ fn count_and_extent_grids_dispatch_taps_to_the_visible_tiles_after_dragging() {
 }
 #[test]
 fn two_grids_keep_independent_state_at_the_same_local_tile_index() {
-    two_grids_keep_independent_state(false, false);
+    two_grids_keep_independent_state(false, GridLanePaint::None);
 }
 
 #[test]
 fn nested_grid_lanes_keep_independent_state_on_column_change() {
-    two_grids_keep_independent_state(true, false);
+    two_grids_keep_independent_state(true, GridLanePaint::None);
 }
 
 #[test]
 fn decorated_nested_grid_adopts_tiles_at_the_full_scope_depth() {
-    two_grids_keep_independent_state(true, true);
+    two_grids_keep_independent_state(true, GridLanePaint::Decoration);
 }
 
-fn two_grids_keep_independent_state(nested: bool, decorated: bool) {
+#[test]
+fn opacity_and_clipping_do_not_interrupt_nested_grid_reflow() {
+    two_grids_keep_independent_state(true, GridLanePaint::Opacity);
+    two_grids_keep_independent_state(true, GridLanePaint::ClippedOpacity);
+}
+
+enum GridLanePaint {
+    None,
+    Decoration,
+    Opacity,
+    ClippedOpacity,
+}
+
+fn two_grids_keep_independent_state(nested: bool, paint: GridLanePaint) {
     use incular_widgets::{
-        BoxDecoration, CustomScrollView, DecoratedSliver, Semantics, Sliver, SliverCrossAxisGroup,
-        SliverGrid, SliverMainAxisGroup, SliverToBoxAdapter,
+        BoxDecoration, CustomScrollView, DecoratedSliver, Semantics, Sliver, SliverClipRect,
+        SliverCrossAxisGroup, SliverGrid, SliverMainAxisGroup, SliverOpacity, SliverToBoxAdapter,
     };
     use std::cell::Cell;
     let mounts = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
@@ -853,13 +866,19 @@ fn two_grids_keep_independent_state(nested: bool, decorated: bool) {
                         .with_key(id as u64)
                     }),
                 );
-                if decorated && scope == 1 {
-                    Box::new(DecoratedSliver::new_box(
+                if scope != 1 {
+                    return Box::new(grid) as Box<dyn Sliver>;
+                }
+                match paint {
+                    GridLanePaint::None => Box::new(grid),
+                    GridLanePaint::Decoration => Box::new(DecoratedSliver::new_box(
                         BoxDecoration::new().color(Color::WHITE),
                         grid,
-                    )) as Box<dyn Sliver>
-                } else {
-                    Box::new(grid)
+                    )),
+                    GridLanePaint::Opacity => Box::new(SliverOpacity::new(0.5, grid)),
+                    GridLanePaint::ClippedOpacity => {
+                        Box::new(SliverClipRect::new(SliverOpacity::new(0.5, grid)))
+                    }
                 }
             })
             .collect();
