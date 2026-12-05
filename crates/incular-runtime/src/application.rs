@@ -2103,6 +2103,13 @@ impl Application {
         .unwrap_or(false)
     }
 
+    /// Drains a deferred back request that should continue at the native host.
+    #[doc(hidden)]
+    pub fn take_window_deferred_host_back(&mut self, window_id: WindowId) -> bool {
+        self.with_window_mut(window_id, |record| record.runtime.take_deferred_host_back())
+            .unwrap_or(false)
+    }
+
     /// Reads Back availability from the mounted tree of exactly one view.
     #[must_use]
     pub fn window_framework_handles_back(&self, window_id: WindowId) -> bool {

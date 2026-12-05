@@ -508,7 +508,7 @@ pub mod prelude {
         ViewAnchorSubscription, ViewCollection, ViewController, ViewData, ViewEvent, ViewId, ViewLifecycle,
         ViewMetrics, ViewSubscription, Viewport, Visibility, VoidCallbackAction, VoidCallbackIntent,
         WheelChildDelegate, WheelChildLayout,
-        WheelLayout, WheelMatrix, WheelProjection, Widget, WidgetOrderTraversalPolicy, WidgetsApp,
+        WheelLayout, WheelMatrix, WheelProjection, Widget, WidgetOrderTraversalPolicy, WidgetsApp, WillPopScope,
         WidgetsAppController, WidgetsAppData, WidgetsAppRouterOptions, WindowChromeSink, WindowDragRegion,
         WindowResizeRegion, Wrap, lerp_outlined_border, normalize_route_location,
     };

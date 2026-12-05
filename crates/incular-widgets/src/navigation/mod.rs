@@ -22,7 +22,7 @@ pub use page_storage::{
 };
 pub use pop_scopes::{
     BackButtonListener, NavigatorPopHandler, NavigatorPopHandlerController, PopScope,
-    PopScopeController,
+    PopScopeController, WillPopScope,
 };
 pub use restoration::{
     RestorationScopeUnavailable, RootRestorationScope, RootRestorationState, UnmanagedRestorationScope,

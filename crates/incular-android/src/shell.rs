@@ -116,6 +116,7 @@ struct PlatformRequests {
     start_stylus_handwriting: bool,
     system_ui_overlay_style: Option<SystemUiOverlayStyle>,
     back_ownership: Option<bool>,
+    deferred_host_back: bool,
 }
 
 impl PlatformRequests {
@@ -126,6 +127,7 @@ impl PlatformRequests {
             start_stylus_handwriting: shell.engine.take_android_stylus_handwriting_start(),
             system_ui_overlay_style: shell.engine.take_system_ui_overlay_style(),
             back_ownership: None,
+            deferred_host_back: shell.engine.take_deferred_host_back(),
         }
     }
 
@@ -145,6 +147,9 @@ impl PlatformRequests {
                 c"(Z)V",
                 &[java::Arg::Bool(handles)],
             );
+        }
+        if self.deferred_host_back {
+            java::call_void(c"finishAfterDeferredBack", c"()V", &[]);
         }
     }
 }

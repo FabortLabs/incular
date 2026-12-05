@@ -331,6 +331,14 @@ impl MobileEngine {
             .is_some_and(|window| self.application.handle_window_back_button(window.id))
     }
 
+    /// Whether an earlier Back waited for a route's decision and now bubbles
+    /// out of the app. The shell owns the fallback, as for an immediate Back.
+    pub fn take_deferred_host_back(&mut self) -> bool {
+        self.window.as_ref().is_some_and(|window| {
+            self.application.take_window_deferred_host_back(window.id)
+        })
+    }
+
     /// Whether the mounted framework will consume a Back action.
     #[must_use]
     pub fn framework_handles_back(&self) -> bool {

@@ -118,6 +118,80 @@ fn an_unclaimed_pop_replies_false_without_waiting_for_the_host() {
 }
 
 #[test]
+fn a_legacy_veto_delays_the_platform_reply_and_only_a_later_allow_calls_the_host() {
+    use incular_navigation::{Navigator, Route};
+    use incular_runtime::RouteOutlet;
+    use incular_widgets::{SizedBox, WillPopScope};
+
+    let answer = Rc::new(Cell::new(None));
+    let navigator = Navigator::new();
+    navigator.push(Route::new(
+        "/",
+        WillPopScope::new(
+            {
+                let answer = answer.clone();
+                move || {
+                    let answer = answer.clone();
+                    poll_fn(move |_| answer.take().map_or(Poll::Pending, Poll::Ready))
+                }
+            },
+            SizedBox::shrink(),
+        ),
+    ));
+    let mut outlet = None;
+    let mut app = Application::new(move |context| {
+        let outlet = outlet.get_or_insert_with(|| {
+            Rc::new(RefCell::new(RouteOutlet::new(
+                &navigator,
+                &context.task_scope(),
+            )))
+        });
+        outlet.borrow().widget()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    app.run_window_frame_at(
+        window,
+        Constraints::tight(Size::new(300., 100.)),
+        Instant::now(),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(app.window_framework_handles_back(window));
+    let payload = pop_packet();
+    let mut context = Context::from_waker(Waker::noop());
+    for allow in [false, true] {
+        let calls = Calls::default();
+        let mut request = Box::pin(app.handle_flutter_navigation_message(
+            window,
+            "flutter/navigation",
+            &payload,
+            Messenger {
+                calls: calls.clone(),
+                reply_ready: Rc::new(Cell::new(true)),
+                fails: false,
+            },
+            |_| panic!("the mock host replies immediately"),
+        ));
+        assert!(request.as_mut().poll(&mut context).is_pending());
+        assert!(calls.borrow().is_empty());
+        answer.set(Some(allow));
+        let Poll::Ready(Ok(Some(reply))) = request.as_mut().poll(&mut context) else {
+            panic!("the legacy decision was supplied");
+        };
+        assert_eq!(
+            JsonMethodCodec::decode_envelope(&reply).unwrap(),
+            json!(!allow)
+        );
+        if allow {
+            assert_host_pop(&calls);
+        } else {
+            assert!(calls.borrow().is_empty());
+        }
+    }
+}
+
+#[test]
 fn a_platform_pop_failure_is_reported_after_the_false_reply() {
     let mut app = fixture();
     let window = app.primary_window();

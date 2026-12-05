@@ -352,6 +352,7 @@ struct MountedRouteFocusScope {
 struct NavigationNotice {
     dispatcher: NotificationDispatcher,
     can_handle_pop: bool,
+    initial_before_will_pop: bool,
 }
 
 struct NotifiedNavigator {
@@ -2022,6 +2023,14 @@ impl RouteOutlet {
         // is committed and with no outlet or navigator borrow held.
         if !navigation_notices.is_empty() {
             for notice in navigation_notices {
+                if notice.initial_before_will_pop {
+                    notice.dispatcher.dispatch(&NavigationNotification {
+                        kind: NavigationNotificationKind::RouteStackChanged,
+                        route_information: None,
+                        can_handle_pop: false,
+                        error: None,
+                    });
+                }
                 notice.dispatcher.dispatch(&NavigationNotification {
                     kind: NavigationNotificationKind::RouteStackChanged,
                     route_information: None,
@@ -2542,11 +2551,20 @@ impl RouteOutlet {
             return None;
         }
 
-        let can_handle_pop = self.navigator.can_pop()
+        let can_handle_without_will_pop = self.navigator.can_pop()
             || self.navigator.current_page_blocks_pop()
             || snapshot.active.is_some_and(|route| {
                 self.route_back_scopes.borrow().get(&route)
                     .is_some_and(|scope| scope.has_blocking_pop_guard())
+            });
+        let has_will_pop = self.navigator.has_mounted_will_pop_callbacks();
+        let can_handle_pop = can_handle_without_will_pop || has_will_pop;
+        // Flutter publishes the initial root's capability, then the
+        // change caused by the legacy callback registering in that frame.
+        let initial_before_will_pop = has_will_pop
+            && !can_handle_without_will_pop
+            && !self.notified.as_ref().is_some_and(|notice| {
+                notice.owner_runtime == runtime.id() && notice.mount == scope
             });
         if let Some(notified) = self.notified.as_mut()
             && notified.owner_runtime == runtime.id()
@@ -2566,7 +2584,11 @@ impl RouteOutlet {
             snapshot: snapshot.clone(),
             can_handle_pop,
         });
-        notify.then_some(NavigationNotice { dispatcher, can_handle_pop })
+        notify.then_some(NavigationNotice {
+            dispatcher,
+            can_handle_pop,
+            initial_before_will_pop,
+        })
     }
 
     /// Stable mount tag for a route, assigned once while the outlet lives.

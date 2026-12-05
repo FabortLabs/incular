@@ -88,6 +88,7 @@ struct AndroidStylusHandwritingHost {
 mod touch_resampling;
 mod navigation_pointer;
 mod predictive_navigation;
+pub(crate) use predictive_navigation::BackAttempt;
 use navigation_pointer::NavigationPointerState;
 
 /// Sequence numbering runtime driver domains so outlet ownership errors
@@ -378,6 +379,7 @@ pub struct Runtime {
     packet_contacts: HashMap<PacketContactKey, RawPointerEvent>,
     navigation_pointers: NavigationPointerState,
     predictive_navigation: predictive_navigation::MountedBackGesture,
+    deferred_back: predictive_navigation::DeferredBack,
     deferred_packet_events: VecDeque<ConvertedPointerEvent>,
     warm_up_packet_lock: bool,
     warm_up_packets: VecDeque<WarmUpPacketInput>,
@@ -825,6 +827,7 @@ impl Runtime {
             packet_contacts: HashMap::new(),
             navigation_pointers: NavigationPointerState::default(),
             predictive_navigation: predictive_navigation::MountedBackGesture::default(),
+            deferred_back: predictive_navigation::DeferredBack::default(),
             deferred_packet_events: VecDeque::new(),
             warm_up_packet_lock: false,
             warm_up_packets: VecDeque::new(),
@@ -6544,12 +6547,21 @@ impl Runtime {
     /// Handles the framework's pop-route request without a hardware key
     /// event. The host provides its own fallback when no route uses it.
     pub fn handle_pop_route(&mut self) -> bool {
-        let handled = self.dismiss_transients(incular_widgets::TransientDismissReason::Escape)
-            || self.dispatch_mounted_back_button();
+        let handled = match self.begin_pop_route() {
+            BackAttempt::Immediate(handled) => handled,
+            BackAttempt::Deferred(future) => self.start_deferred_back(future),
+        };
         if handled {
             self.frame_requested = true;
         }
         handled
+    }
+
+    pub(crate) fn begin_pop_route(&mut self) -> BackAttempt {
+        if self.dismiss_transients(incular_widgets::TransientDismissReason::Escape) {
+            return BackAttempt::Immediate(true);
+        }
+        self.begin_mounted_back_button()
     }
 
     /// The active history reports availability on the iOS undo channel.
@@ -7787,6 +7799,7 @@ impl Runtime {
             paint,
             cpu_total: runtime_messages + build + layout + composite + semantics + paint,
         };
+        self.prune_stale_deferred_back();
         tracing::debug!(
             target: "incular::frame",
             cpu_total_us = timings.cpu_total,

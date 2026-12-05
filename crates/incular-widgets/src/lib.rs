@@ -443,7 +443,7 @@ pub use navigation::{
     OptionalColorAnimation,
     PageStorage, PageStorageBucket, PageStorageIdentifier, PageStorageKey, PopAttempt, PopScope,
     PopScopeController, RestorationScopeUnavailable, RootRestorationScope, RootRestorationState,
-    UnmanagedRestorationScope, current_page_storage_bucket, current_restoration_scope,
+    UnmanagedRestorationScope, WillPopScope, current_page_storage_bucket, current_restoration_scope,
     require_restoration_scope,
 };
 pub use navigation_scopes::{OverlayHost, OverlayPortal, OverlayPortalController};

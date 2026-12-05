@@ -157,6 +157,10 @@ internal object IncularNative {
         activity?.applySystemUiOverlayStyle(statusIcons, navIcons, statusColor, navColor, flags)
     }
 
+    @JvmStatic fun finishAfterDeferredBack() {
+        activity?.finish()
+    }
+
     internal fun isCurrentInput(view: IncularInputView): Boolean = input === view
 
     @JvmStatic fun showTextInput(client: Long, inputType: Int, imeOptions: Int, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int, languageTags: String?) {

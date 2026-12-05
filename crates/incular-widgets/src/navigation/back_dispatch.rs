@@ -14,6 +14,8 @@ use std::{
     cell::RefCell,
     collections::HashSet,
     fmt,
+    future::Future,
+    pin::Pin,
     rc::{Rc, Weak},
 };
 
@@ -22,6 +24,8 @@ type PopCanPop = Rc<dyn Fn() -> bool>;
 type PopInvoked = Rc<dyn Fn(PopAttempt)>;
 type TypedPopInvoked = Rc<dyn Fn(bool, Option<&dyn Any>)>;
 type Fallback = Rc<dyn Fn() -> BackHandlerResult>;
+type WillPopFuture = Pin<Box<dyn Future<Output = bool>>>;
+pub(super) type WillPopCallback = Rc<dyn Fn() -> WillPopFuture>;
 
 /// The result of one platform back/pop attempt.
 ///
@@ -148,11 +152,17 @@ struct PopGuardEntry {
     _can_pop_subscription: Option<Subscription>,
 }
 
+struct WillPopEntry {
+    id: u64,
+    callback: WillPopCallback,
+}
+
 struct DispatcherState {
     next_id: u64,
     handlers: Vec<HandlerEntry>,
     children: Vec<ChildEntry>,
     pop_guards: Vec<PopGuardEntry>,
+    will_pop: Vec<WillPopEntry>,
     fallback: Option<Fallback>,
     is_current_route: Option<Rc<dyn Fn() -> bool>>,
     observed_veto: Option<(bool, DependencySource)>,
@@ -167,6 +177,7 @@ impl Default for DispatcherState {
             handlers: Vec::new(),
             children: Vec::new(),
             pop_guards: Vec::new(),
+            will_pop: Vec::new(),
             fallback: None,
             is_current_route: None,
             observed_veto: None,
@@ -181,6 +192,7 @@ enum RegistrationKind {
     Handler,
     Child,
     PopGuard,
+    WillPop,
     Noop,
 }
 
@@ -210,6 +222,7 @@ impl Drop for BackRegistration {
             return;
         };
         let mut entries = state.borrow_mut();
+        let mut retired_will_pop = None;
         match self.kind {
             RegistrationKind::Handler => {
                 entries.handlers.retain(|entry| entry.id != self.id);
@@ -220,9 +233,15 @@ impl Drop for BackRegistration {
             RegistrationKind::PopGuard => {
                 entries.pop_guards.retain(|entry| entry.id != self.id);
             }
+            RegistrationKind::WillPop => {
+                if let Some(index) = entries.will_pop.iter().position(|entry| entry.id == self.id) {
+                    retired_will_pop = Some(entries.will_pop.remove(index));
+                }
+            }
             RegistrationKind::Noop => {}
         }
         drop(entries);
+        drop(retired_will_pop);
         if matches!(self.kind, RegistrationKind::PopGuard) && !std::thread::panicking() {
             BackButtonDispatcher { state }.publish_observed_veto();
         }
@@ -337,6 +356,46 @@ impl BackButtonDispatcher {
         guards.iter().any(|can_pop| !can_pop())
     }
 
+    /// Whether this mounted route has a legacy async veto to consult.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_will_pop_callbacks(&self) -> bool {
+        !self.state.borrow().will_pop.is_empty()
+    }
+
+    /// Takes the mounted legacy callbacks in registration order. The
+    /// callbacks themselves remain owned by the returned decision, but
+    /// this snapshot does not keep any registration mounted.
+    #[doc(hidden)]
+    pub fn snapshot_will_pop(&self) -> Option<impl Future<Output = bool> + 'static + use<>> {
+        let callbacks = self
+            .state
+            .borrow()
+            .will_pop
+            .iter()
+            .map(|entry| entry.callback.clone())
+            .collect::<Vec<_>>();
+        (!callbacks.is_empty()).then_some(async move {
+            for callback in callbacks {
+                if !callback().await {
+                    return false;
+                }
+            }
+            true
+        })
+    }
+
+    pub(super) fn register_will_pop(&self, callback: WillPopCallback) -> BackRegistration {
+        let mut state = self.state.borrow_mut();
+        let id = next_id(&mut state);
+        state.will_pop.push(WillPopEntry { id, callback });
+        BackRegistration {
+            state: Rc::downgrade(&self.state),
+            kind: RegistrationKind::WillPop,
+            id,
+        }
+    }
+
     /// Tracks the derived veto, not every guard individually.
     #[doc(hidden)]
     pub fn observe_blocking_pop_guard(&self) -> bool {
@@ -384,11 +443,12 @@ impl BackButtonDispatcher {
     }
 
     /// Returns whether this dispatcher has any registered handler, child, or
-    /// pop guard.
+    /// ordinary or legacy pop guard.
     #[must_use]
     pub fn has_callbacks(&self) -> bool {
         let state = self.state.borrow();
-        !state.handlers.is_empty() || !state.children.is_empty() || !state.pop_guards.is_empty()
+        !state.handlers.is_empty() || !state.children.is_empty()
+            || !state.pop_guards.is_empty() || !state.will_pop.is_empty()
     }
 
     pub(super) fn same_dispatcher(&self, other: &Self) -> bool {
@@ -637,7 +697,15 @@ impl BackButtonDispatcher {
     /// callbacks, pop guards, and finally the navigation fallback.
     #[must_use]
     pub fn dispatch_back(&self) -> BackDispatchReport {
-        self.dispatch_back_inner(0, &mut HashSet::new(), None)
+        self.dispatch_back_inner(0, &mut HashSet::new(), None, true)
+    }
+
+    /// Sends Back to higher-priority children and listeners before the
+    /// route owns an async decision. Local pop guards are checked by the
+    /// navigator only after that decision, not in the ordinary fallback.
+    #[doc(hidden)]
+    pub fn dispatch_before_mounted_will_pop(&self) -> BackDispatchReport {
+        self.dispatch_back_inner(0, &mut HashSet::new(), None, false)
     }
 
     /// Alias for [`Self::dispatch_back`] used by platform adapters.
@@ -657,6 +725,7 @@ impl BackButtonDispatcher {
             0,
             &mut HashSet::new(),
             Some(Rc::new(move || BackHandlerResult::from_pop(fallback()))),
+            true,
         )
     }
 
@@ -665,6 +734,7 @@ impl BackButtonDispatcher {
         depth: usize,
         visited: &mut HashSet<usize>,
         fallback_override: Option<Fallback>,
+        dispatch_local_pop: bool,
     ) -> BackDispatchReport {
         let identity = Rc::as_ptr(&self.state) as usize;
         if !visited.insert(identity) {
@@ -691,16 +761,21 @@ impl BackButtonDispatcher {
                 .iter()
                 .map(|entry| entry.callback.clone())
                 .collect::<Vec<_>>();
-            let guards = state
-                .pop_guards
-                .iter()
-                .map(|entry| (entry.can_pop.clone(), entry.callback.clone()))
-                .collect::<Vec<_>>();
-            (children, handlers, guards, state.fallback.clone())
+            let (guards, fallback) = if dispatch_local_pop {
+                (
+                    state.pop_guards.iter()
+                        .map(|entry| (entry.can_pop.clone(), entry.callback.clone()))
+                        .collect(),
+                    fallback_override.or_else(|| state.fallback.clone()),
+                )
+            } else {
+                (Vec::new(), None)
+            };
+            (children, handlers, guards, fallback)
         };
 
         for child in children.into_iter().rev() {
-            let report = Self { state: child }.dispatch_back_inner(depth + 1, visited, None);
+            let report = Self { state: child }.dispatch_back_inner(depth + 1, visited, None, true);
             if report.handled || report.blocked {
                 return report;
             }
@@ -713,7 +788,6 @@ impl BackButtonDispatcher {
             }
         }
 
-        let fallback = fallback_override.or(fallback);
         dispatch_pop(guards, fallback, depth)
     }
 }

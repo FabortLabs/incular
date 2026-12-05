@@ -2,6 +2,7 @@
 
 use super::back_dispatch::{
     BackButtonDispatcher, BackDispatchReport, BackHandlerResult, BackRegistration, PopAttempt,
+    WillPopCallback,
 };
 use crate::app_shell::RouterScope;
 use crate::{
@@ -13,6 +14,7 @@ use serde_json::Value;
 use std::{
     any::Any,
     cell::{Cell, RefCell},
+    future::Future,
     rc::Rc,
 };
 
@@ -24,6 +26,36 @@ type PopHandler = Rc<dyn Fn() -> PopAttempt>;
 
 type BackCallback = Rc<dyn Fn() -> bool>;
 type InstallBackRegistration = Rc<dyn Fn(&BackButtonDispatcher) -> Option<BackRegistration>>;
+
+/// A retained legacy async veto for ordinary back navigation. Use PopScope
+/// when a synchronous decision is needed before a predictive gesture.
+#[derive(Clone)]
+pub struct WillPopScope {
+    child: Widget,
+    on_will_pop: WillPopCallback,
+}
+
+impl WillPopScope {
+    #[must_use]
+    pub fn new<F>(on_will_pop: impl Fn() -> F + 'static, child: impl Into<Widget>) -> Self
+    where
+        F: Future<Output = bool> + 'static,
+    {
+        Self {
+            child: child.into(),
+            on_will_pop: Rc::new(move || Box::pin(on_will_pop())),
+        }
+    }
+}
+
+impl From<WillPopScope> for Widget {
+    fn from(scope: WillPopScope) -> Self {
+        let install = Rc::new(move |dispatcher: &BackButtonDispatcher| {
+            Some(dispatcher.register_will_pop(scope.on_will_pop.clone()))
+        });
+        mount_back_registration(None, install, None, scope.child)
+    }
+}
 
 struct MountedBackRegistration {
     binding: RefCell<Option<BackBinding>>,

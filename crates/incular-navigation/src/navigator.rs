@@ -3,6 +3,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     fmt,
+    future::Future,
     hash::{DefaultHasher, Hash, Hasher},
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     rc::Rc,
@@ -2464,16 +2465,97 @@ impl Navigator {
         self.state.borrow().mounted_pop_scopes.get(&route)?.upgrade()
     }
 
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_mounted_will_pop_callbacks(&self) -> bool {
+        let scope = {
+            let state = self.state.borrow();
+            state.routes.last()
+                .and_then(|route| state.mounted_pop_scopes.get(&route.route.id))
+                .and_then(std::rc::Weak::upgrade)
+        };
+        scope.is_some_and(|scope| scope.has_will_pop_callbacks())
+    }
+
+    #[doc(hidden)]
+    pub fn owns_current_mounted_pop_scope(
+        &self,
+        scope: &Rc<incular_widgets::NavigationBackButtonDispatcher>,
+    ) -> bool {
+        let state = self.state.borrow();
+        state.routes.last()
+            .and_then(|route| state.mounted_pop_scopes.get(&route.route.id))
+            .is_some_and(|bound| bound.ptr_eq(&Rc::downgrade(scope)))
+    }
+
+    fn begin_will_pop_decision(
+        &self,
+    ) -> Option<impl Future<Output = Option<Navigator>> + 'static + use<>> {
+        let route = self.current()?.id;
+        let scope = self.mounted_pop_scope(route)?;
+        let scope_identity = Rc::downgrade(&scope);
+        let callbacks = scope.snapshot_will_pop()?;
+        let navigator = self.downgrade();
+        Some(async move {
+            if !callbacks.await {
+                return None;
+            }
+            let navigator = navigator.upgrade()?;
+            if navigator.current()?.id != route {
+                return None;
+            }
+            let current_scope = navigator.mounted_pop_scope(route)?;
+            Rc::ptr_eq(&current_scope, &scope_identity.upgrade()?).then_some(navigator)
+        })
+    }
+
+    /// Like `maybe_pop`, also awaiting a mounted WillPopScope when present.
+    pub async fn maybe_pop_async(&self) -> PopResult {
+        if let Some(decision) = self.begin_will_pop_decision() {
+            match decision.await {
+                Some(navigator) => navigator.pop_reporting_mounted_scope(true, &mut None),
+                None => PopResult::Blocked,
+            }
+        } else {
+            self.maybe_pop()
+        }
+    }
+
+    /// Awaits legacy vetoes while retaining the caller's typed result.
+    pub async fn maybe_pop_async_with_result<T: 'static>(&self, value: T) -> Result<Route, T> {
+        let type_mismatch = self.state.borrow().routes.last().is_some_and(|top| {
+            top.lifetime.expected_pop_type().or_else(|| {
+                top.page_based.then(|| top.route.page_pop_policy.result_type_info()).flatten()
+            }).is_some_and(|expected| expected.id != TypeId::of::<T>())
+        });
+        if type_mismatch {
+            return Err(value);
+        }
+        if let Some(decision) = self.begin_will_pop_decision() {
+            return match decision.await {
+                Some(navigator) => navigator.pop_reporting_typed_result(true, value),
+                None => Err(value),
+            };
+        }
+        self.maybe_pop_with_result(value)
+    }
+
     /// Attempts a guarded pop. A mounted PopScope may reject it even
     /// when routes remain. A sole mounted route without a veto or local
     /// history bubbles rather than consuming Back.
     pub fn maybe_pop(&self) -> PopResult {
+        if self.has_mounted_will_pop_callbacks() {
+            return PopResult::Blocked;
+        }
         self.pop_reporting_mounted_scope(true, &mut None)
     }
 
     /// Attempts a guarded pop with a typed result. A veto, type mismatch
     /// or bubbling root returns the unchanged object to its caller.
     pub fn maybe_pop_with_result<T: 'static>(&self, value: T) -> Result<Route, T> {
+        if self.has_mounted_will_pop_callbacks() {
+            return Err(value);
+        }
         self.pop_reporting_typed_result(true, value)
     }
 
@@ -2521,6 +2603,9 @@ impl Navigator {
             let method = if respect_widget_veto { "maybePop" } else { "pop" };
             let diagnostic = diagnose_type_mismatch(method, &route, expected, &value);
             return Err(NavigatorPopResultError::TypeMismatch { value, diagnostic });
+        }
+        if respect_widget_veto && self.has_mounted_will_pop_callbacks() {
+            return Err(NavigatorPopResultError::NotPopped(value));
         }
         self.pop_reporting_typed_result(respect_widget_veto, value)
             .map_err(NavigatorPopResultError::NotPopped)
