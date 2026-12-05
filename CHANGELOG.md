@@ -885,6 +885,11 @@ a version and date when publishing.
 
 ### Fixed
 
+- Android keeps the keyboard connection when an app edit leaves the marked
+  text unchanged, even if it moves. An app that replaces or clears active
+  marked text now resets the keyboard, while a keyboard committing its own
+  composition does not.
+
 - Rounded scanline crossings at triangle tips no longer leave stray
   edge pixels; the default Flutter logo golden now matches on Vulkan.
 

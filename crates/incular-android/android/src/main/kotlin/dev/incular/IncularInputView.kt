@@ -9,7 +9,6 @@ import android.os.LocaleList
 import android.text.Editable
 import android.text.InputType
 import android.text.Selection
-import android.text.Spanned
 import android.view.KeyEvent
 import android.view.SurfaceView
 import android.view.inputmethod.BaseInputConnection
@@ -38,6 +37,13 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
     private var connection: IncularInputConnection? = null
     private var editable: Editable = Editable.Factory.getInstance().newEditable("")
     private val cursorAnchorBuilder by lazy { CursorAnchorInfo.Builder() }
+    // This installs Android's own marker without routing the framework's
+    // update back through the active IME connection or notifying Rust.
+    private val composingWriter by lazy {
+        object : BaseInputConnection(this, true) {
+            override fun getEditable(): Editable = this@IncularInputView.editable
+        }
+    }
 
     /** The last mirror state Rust knows: pushed from Rust, or reported by the input connection. */
     internal var reported: MirrorState? = null
@@ -77,7 +83,7 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
         this.languageTags = languageTags
         this.client = client
         retireConnection()
-        setMirror(text, selStart, selEnd, compStart, compEnd)
+        setMirror(frameworkMirror(text, selStart, selEnd, compStart, compEnd))
         requestFocus()
         imm.restartInput(this)
     }
@@ -85,17 +91,17 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
     /** The app changed the field (`TextInput.setEditingState`). */
     fun update(text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int) {
         if (client == null) return
-        val textChanged = editable.toString() != text
-        val previous = reported
-        if (textChanged) retireConnection()
-        setMirror(text, selStart, selEnd, compStart, compEnd)
-        if (textChanged) {
-            // The input method's cached text and composition are stale.
-            imm.restartInput(this)
-        } else {
-            reportSelection()
-            if (reported != previous) connection?.editingStateChanged()
-        }
+        applyFrameworkEditingState(
+            reported,
+            frameworkMirror(text, selStart, selEnd, compStart, compEnd),
+            retire = ::retireConnection,
+            applyMirror = ::setMirror,
+            restart = { imm.restartInput(this) },
+            notify = { changed ->
+                reportSelection()
+                if (changed) connection?.editingStateChanged()
+            },
+        )
     }
 
     fun showKeyboard() {
@@ -159,20 +165,26 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
      * Replaces the mirror with the state Rust pushed. That state is what Rust already has, so
      * it becomes the dedupe baseline: an input method edit that lands on it is not echoed back.
      */
-    private fun setMirror(text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int) {
-        editable.replace(0, editable.length, text)
-        val length = editable.length
-        Selection.setSelection(editable, selStart.coerceIn(0, length), selEnd.coerceIn(0, length))
-        BaseInputConnection.removeComposingSpans(editable)
-        if (compStart in 0..<compEnd && compEnd <= length) {
-            editable.setSpan(ComposingSpan(), compStart, compEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or Spanned.SPAN_COMPOSING)
+    private fun setMirror(state: MirrorState) {
+        editable.replace(0, editable.length, state.text)
+        Selection.setSelection(editable, state.selStart, state.selEnd)
+        if (state.compStart >= 0) {
+            composingWriter.setComposingRegion(state.compStart, state.compEnd)
+        } else {
+            BaseInputConnection.removeComposingSpans(editable)
         }
-        reported = MirrorState(
-            editable.toString(),
-            Selection.getSelectionStart(editable),
-            Selection.getSelectionEnd(editable),
-            BaseInputConnection.getComposingSpanStart(editable),
-            BaseInputConnection.getComposingSpanEnd(editable),
+        reported = state
+    }
+
+    private fun frameworkMirror(text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int): MirrorState {
+        val length = text.length
+        val composing = compStart >= 0 && compStart < compEnd && compEnd <= length
+        return MirrorState(
+            text,
+            selStart.coerceIn(0, length),
+            selEnd.coerceIn(0, length),
+            if (composing) compStart else -1,
+            if (composing) compEnd else -1,
         )
     }
 
@@ -190,8 +202,6 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
             event.repeatCount > 0, event.flags, event.deviceId,
         )
     }
-
-    private class ComposingSpan
 }
 
 /**

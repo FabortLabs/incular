@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compile the real Android shell and run its IME-subscription JVM tests.
+# Compile the real Android shell and run its IME JVM tests.
 # The SDK jar provides API signatures, not an Android device implementation.
 set -euo pipefail
 
@@ -18,9 +18,10 @@ test="$repo/crates/incular-android/android/src/test/kotlin/dev/incular"
 
 "$kotlin" -jvm-target 17 -classpath "$1" "$main"/*.kt -d "$scratch/android-shell.jar"
 "$kotlin" -jvm-target 17 -classpath "$1" \
-    "$main/CursorAnchorUpdates.kt" "$main/ExtractedTextUpdates.kt" \
-    "$test/CursorAnchorUpdatesTest.kt" "$test/ExtractedTextUpdatesTest.kt" \
+    "$main/CursorAnchorUpdates.kt" "$main/ExtractedTextUpdates.kt" "$main/FrameworkEditingState.kt" \
+    "$test/CursorAnchorUpdatesTest.kt" "$test/ExtractedTextUpdatesTest.kt" "$test/FrameworkEditingStateTest.kt" \
     -include-runtime -d "$scratch/tests.jar"
 "$java" -classpath "$scratch/tests.jar" dev.incular.CursorAnchorUpdatesTestKt
 "$java" -classpath "$scratch/tests.jar" dev.incular.ExtractedTextUpdatesTestKt
-printf '%s\n' 'Android Kotlin shell compiled and IME subscription JVM tests passed.'
+"$java" -classpath "$scratch/tests.jar" dev.incular.FrameworkEditingStateTestKt
+printf '%s\n' 'Android Kotlin shell compiled and focused IME JVM tests passed.'
