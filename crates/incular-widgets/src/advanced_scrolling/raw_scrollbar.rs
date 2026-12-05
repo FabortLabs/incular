@@ -514,6 +514,8 @@ impl ScrollbarNotificationSnapshot {
         }
     }
 
+    // Only the debug-build check of unbacked scrollbar motion reads these.
+    #[cfg(debug_assertions)]
     pub(crate) fn uses_default_predicate(&self) -> bool {
         !self.paint_from_notifications
     }
@@ -537,6 +539,7 @@ impl ScrollbarNotificationSnapshot {
         }
     }
 
+    #[cfg(debug_assertions)]
     pub(crate) fn accept_default(
         &self,
         controller: &ScrollController,
