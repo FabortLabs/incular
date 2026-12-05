@@ -104,12 +104,21 @@ impl SelectableSurface {
     }
 }
 
+#[derive(Clone, Copy)]
+struct HandleDrag {
+    generation: u64,
+    position: Offset,
+    edge: Offset,
+    retry_queued: bool,
+}
+
 #[derive(Default)]
 struct SurfaceHandles {
     endpoints: Cell<[Option<SelectionPoint>; 2]>,
     selectable: RefCell<Option<Weak<dyn Selectable>>>,
     shown: Cell<bool>,
-    drag_positions: Cell<[Option<Offset>; 2]>,
+    drags: Cell<[Option<HandleDrag>; 2]>,
+    drag_generation: Cell<u64>,
     status: RefCell<Option<SelectableRegionSelectionStatusNotifier>>,
     links: [LayerLink; 2],
     changes: DependencySource,
@@ -172,7 +181,7 @@ impl SurfaceHandles {
         if old != points {
             for (endpoint, point) in points.iter().enumerate() {
                 if point.is_none() {
-                    self.set_drag_position(endpoint, None);
+                    self.set_drag(endpoint, None);
                 }
             }
             self.changes.notify();
@@ -189,12 +198,7 @@ impl SurfaceHandles {
     }
 
     fn clear_drags(&self) {
-        if self
-            .drag_positions
-            .replace([None, None])
-            .iter()
-            .any(Option::is_some)
-        {
+        if self.drags.replace([None, None]).iter().any(Option::is_some) {
             self.finalize_drag_status();
         }
     }
@@ -206,14 +210,28 @@ impl SurfaceHandles {
         }
     }
 
-    fn set_drag_position(&self, endpoint: usize, position: Option<Offset>) {
-        let mut positions = self.drag_positions.get();
-        let was_dragging = positions[endpoint].is_some();
-        positions[endpoint] = position;
-        self.drag_positions.set(positions);
-        if was_dragging && positions.iter().all(Option::is_none) {
+    fn set_drag(&self, endpoint: usize, drag: Option<HandleDrag>) {
+        let mut drags = self.drags.get();
+        let was_dragging = drags[endpoint].is_some();
+        drags[endpoint] = drag;
+        self.drags.set(drags);
+        if was_dragging && drags.iter().all(Option::is_none) {
             self.finalize_drag_status();
         }
+    }
+
+    fn begin_drag(&self, endpoint: usize, anchor: Option<Offset>) {
+        let drag = anchor.map(|position| {
+            let generation = self.drag_generation.get().wrapping_add(1);
+            self.drag_generation.set(generation);
+            HandleDrag {
+                generation,
+                position,
+                edge: position,
+                retry_queued: false,
+            }
+        });
+        self.set_drag(endpoint, drag);
     }
 
     fn host(
@@ -337,13 +355,13 @@ struct Participant {
 }
 
 impl Participant {
-    fn event(&self, event: SelectionEvent) {
+    fn event(&self, event: SelectionEvent) -> SelectionResult {
         if event == SelectionEvent::Clear
             && let Some(handles) = &self.handles
         {
             handles.set_shown(false);
         }
-        let _ = self.selectable.dispatch_selection_event(event);
+        let result = self.selectable.dispatch_selection_event(event);
         let mut details = self.selectable.selection_details();
         details.geometry.status = details.status;
         if let Some(handles) = &self.handles {
@@ -358,6 +376,40 @@ impl Participant {
             details.range,
             details.geometry,
         );
+        result
+    }
+
+    fn dispatch_handle_edge(&self, endpoint: usize, generation: u64) {
+        let handles = self.handles.as_ref().unwrap();
+        let Some(mut drag) =
+            handles.drags.get()[endpoint].filter(|drag| drag.generation == generation)
+        else {
+            return;
+        };
+        drag.retry_queued = false;
+        handles.set_drag(endpoint, Some(drag));
+        if self.event(SelectionEvent::CharacterEdgeUpdate {
+            position: drag.edge,
+            is_end: endpoint == 1,
+        }) != SelectionResult::Pending
+        {
+            return;
+        }
+        let Some(mut drag) = handles.drags.get()[endpoint]
+            .filter(|drag| drag.generation == generation && !drag.retry_queued)
+        else {
+            return;
+        };
+        drag.retry_queued = true;
+        handles.set_drag(endpoint, Some(drag));
+
+        // A selectable that is still doing layout may need another frame.
+        // Do not enqueue more than one callback per edge or ask the idle
+        // host for frames on its behalf. A new gesture gets a new token.
+        let participant = self.clone();
+        incular_animation::scheduler::add_post_frame_callback(move |_| {
+            participant.dispatch_handle_edge(endpoint, generation);
+        });
     }
 
     fn handle_pan(&self, endpoint: usize) -> GestureCallbacks {
@@ -378,31 +430,32 @@ impl Participant {
                     .leader_transform()
                     .map(|transform| transform.transform_point(Offset::ZERO))
                     .filter(|point| point.x.is_finite() && point.y.is_finite());
-                start.set_drag_position(endpoint, anchor);
+                start.begin_drag(endpoint, anchor);
             })),
             on_pan_update: Some(Rc::new(move |details| {
                 let handles = update.handles.as_ref().unwrap();
-                let (Some(position), Some(point)) = (
-                    handles.drag_positions.get()[endpoint],
+                let (Some(mut drag), Some(point)) = (
+                    handles.drags.get()[endpoint],
                     handles.endpoints.get()[endpoint],
                 ) else {
                     return;
                 };
-                let position = position + details.delta;
-                handles.set_drag_position(endpoint, Some(position));
-                update.edge(
-                    position - Offset::new(0., point.line_height / 2.),
-                    endpoint == 1,
-                    false,
-                );
-                // Dispatch may clear the geometry, in which case there is
-                // no longer a drag whose status can become changing.
-                if handles.drag_positions.get()[endpoint].is_some() {
+                drag.position = drag.position + details.delta;
+                drag.edge = drag.position - Offset::new(0., point.line_height / 2.);
+                handles.set_drag(endpoint, Some(drag));
+                if !drag.retry_queued {
+                    update.dispatch_handle_edge(endpoint, drag.generation);
+                }
+                // Dispatch may clear the geometry. Do not reenter the
+                // changing state for a retired drag.
+                if handles.drags.get()[endpoint]
+                    .is_some_and(|active| active.generation == drag.generation)
+                {
                     update.begin();
                 }
             })),
-            on_pan_end: Some(Rc::new(move |_| end.set_drag_position(endpoint, None))),
-            on_pan_cancel: Some(Rc::new(move || cancel.set_drag_position(endpoint, None))),
+            on_pan_end: Some(Rc::new(move |_| end.set_drag(endpoint, None))),
+            on_pan_cancel: Some(Rc::new(move || cancel.set_drag(endpoint, None))),
             ..GestureCallbacks::default()
         };
         callbacks.set_supported_devices([

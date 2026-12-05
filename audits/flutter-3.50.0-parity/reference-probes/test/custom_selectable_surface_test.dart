@@ -56,6 +56,7 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
   final ChangeNotifier _notifier = ChangeNotifier();
   LayerLink? startHandle;
   LayerLink? endHandle;
+  int pendingEdgeReplies = 0;
 
   @override
   void performLayout() => size = constraints.biggest;
@@ -66,6 +67,10 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
   @override
   SelectionResult dispatchSelectionEvent(SelectionEvent event) {
     events.add(event);
+    if (event is SelectionEdgeUpdateEvent && pendingEdgeReplies > 0) {
+      pendingEdgeReplies -= 1;
+      return SelectionResult.pending;
+    }
     if (selectOnWord && event is SelectWordSelectionEvent) {
       value = const SelectionGeometry(
         hasContent: true,
@@ -473,4 +478,73 @@ void main() {
     expect(event.globalPosition, const Offset(324, 445));
     await drag.up();
   });
+  testWidgets(
+    'A pending custom handle edge follows the newest sample until release',
+    (tester) async {
+      final events = <SelectionEvent>[];
+      await tester.pumpWidget(
+        _content(
+          Center(
+            child: SizedBox(
+              width: 160,
+              height: 100,
+              child: SelectableRegion(
+                selectionControls: _VisibleHandles(),
+                child: _Target(events, selectOnWord: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.longPressAt(const Offset(380, 285));
+      await tester.pumpAndSettle();
+      final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+      final drag = await tester.startGesture(const Offset(306, 360));
+      addTearDown(drag.removePointer);
+      await tester.pump();
+      events.clear();
+      target.pendingEdgeReplies = 2;
+
+      List<Offset> updates() {
+        expect(
+          events.every(
+            (event) => event.type == SelectionEventType.startEdgeUpdate,
+          ),
+          isTrue,
+        );
+        return events
+            .cast<SelectionEdgeUpdateEvent>()
+            .map((event) => event.globalPosition)
+            .toList();
+      }
+
+      await drag.moveBy(const Offset(8, 4));
+      expect(updates(), [const Offset(328, 347)]);
+      await drag.moveBy(const Offset(2, 6));
+      expect(updates(), [const Offset(328, 347)]);
+      tester.binding.scheduleFrame();
+      await tester.pump();
+      expect(updates(), [const Offset(328, 347), const Offset(330, 353)]);
+      tester.binding.scheduleFrame();
+      await tester.pump();
+      expect(updates(), [
+        const Offset(328, 347),
+        const Offset(330, 353),
+        const Offset(330, 353),
+      ]);
+      tester.binding.scheduleFrame();
+      await tester.pump();
+      expect(events, hasLength(3));
+
+      target.pendingEdgeReplies = 2;
+      await drag.moveBy(const Offset(7, 3));
+      expect(updates().last, const Offset(337, 356));
+      expect(events, hasLength(4));
+      await drag.up();
+      tester.binding.scheduleFrame();
+      await tester.pump();
+      expect(events, hasLength(4));
+      expect(target.pendingEdgeReplies, 1);
+    },
+  );
 }

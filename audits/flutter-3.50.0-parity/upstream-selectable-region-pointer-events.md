@@ -344,3 +344,19 @@ edge on press or release. The raw recognizer's down-time input map
 also survives a rescale; the native check asserts retained identity.
 All seven pinned authored tests and 90 focused Rust checks passed.
 No new original registration is credited.
+
+### A pending handle edge retries only while held
+
+A custom selectable returning Pending first receives (328, 347).
+Another movement before the next frame sends nothing immediately.
+The next two real frames receive the latest position, (330, 353),
+until the receiver accepts it. Returning Pending again and releasing
+before the next frame cancels the retry. Scheduling a retry does not
+request an otherwise idle frame.
+
+Incular had sent the second movement immediately and ignored the
+Pending result. The mounted handle now defers at most one edge
+per endpoint and keeps the newest adjusted position. Release,
+cancel or removal retires the active gesture so a callback cannot
+move a later drag. Six pinned Flutter probes and 48 focused native
+checks passed. The authored comparison adds no registration credit.

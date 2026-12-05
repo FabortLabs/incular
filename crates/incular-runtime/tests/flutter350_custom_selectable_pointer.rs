@@ -31,6 +31,7 @@ struct Spy {
     events: RefCell<Vec<SelectionEvent>>,
     status: Cell<SelectionStatus>,
     keep_handle_geometry: Cell<bool>,
+    pending_edges: Cell<u32>,
     endpoints: Cell<[Option<SelectionPoint>; 2]>,
     links: RefCell<[Option<LayerLink>; 2]>,
 }
@@ -38,6 +39,13 @@ struct Spy {
 impl Selectable for Spy {
     fn dispatch_selection_event(&self, event: SelectionEvent) -> SelectionResult {
         self.events.borrow_mut().push(event);
+        if matches!(event, SelectionEvent::CharacterEdgeUpdate { .. }) {
+            let pending = self.pending_edges.get();
+            if pending > 0 {
+                self.pending_edges.set(pending - 1);
+                return SelectionResult::Pending;
+            }
+        }
         self.status.set(match event {
             SelectionEvent::Clear => SelectionStatus::None,
             SelectionEvent::CharacterEdgeUpdate { .. } if self.keep_handle_geometry.get() => {
@@ -698,4 +706,62 @@ fn a_scaled_custom_handle_adds_follower_local_delta_to_its_global_tip() {
     assert_eq!(m.take(), [edge(Offset::new(324., 445.), false)]);
     m.event(Touch, PointerPhase::Up, Offset::new(300., 464.), 1032);
     assert!(m.take().is_empty());
+}
+
+#[test]
+fn a_pending_custom_handle_edge_retries_the_latest_sample_only_while_held() {
+    use PointerDeviceKind::Touch;
+    use incular_core::Color;
+    use incular_widgets::Center;
+
+    let mut m = Mounted::with_layout(100., |surface| {
+        Center::new(SizedBox::new().width(160.).height(100.).child(
+            surface.selection_handle_builder(|_, _| {
+                Widget::box_(Size::new(22., 22.), Color::rgba(11, 23, 37, 255))
+            }),
+        ))
+        .into()
+    });
+    m.spy.keep_handle_geometry.set(true);
+    m.spy.endpoints.set([
+        Some(SelectionPoint {
+            local_position: Offset::new(0., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Left,
+        }),
+        Some(SelectionPoint {
+            local_position: Offset::new(160., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Right,
+        }),
+    ]);
+    let inside = Offset::new(380., 285.);
+    m.event(Touch, PointerPhase::Down, inside, 1);
+    m.frame(502);
+    m.event(Touch, PointerPhase::Up, inside, 503);
+    m.frame(504);
+    m.take();
+    m.event(Touch, PointerPhase::Down, Offset::new(306., 360.), 1000);
+    m.frame(1008);
+    m.spy.pending_edges.set(2);
+
+    m.event(Touch, PointerPhase::Move, Offset::new(314., 364.), 1016);
+    assert_eq!(m.take(), [edge(Offset::new(328., 347.), false)]);
+    m.event(Touch, PointerPhase::Move, Offset::new(316., 370.), 1018);
+    assert!(m.take().is_empty());
+    m.frame(1024);
+    assert_eq!(m.take(), [edge(Offset::new(330., 353.), false)]);
+    m.frame(1040);
+    assert_eq!(m.take(), [edge(Offset::new(330., 353.), false)]);
+    m.frame(1056);
+    assert!(m.take().is_empty());
+
+    m.spy.pending_edges.set(2);
+    let last = Offset::new(323., 373.);
+    m.event(Touch, PointerPhase::Move, last, 1064);
+    assert_eq!(m.take(), [edge(Offset::new(337., 356.), false)]);
+    m.event(Touch, PointerPhase::Up, last, 1072);
+    m.frame(1080);
+    assert!(m.take().is_empty());
+    assert_eq!(m.spy.pending_edges.get(), 1);
 }
