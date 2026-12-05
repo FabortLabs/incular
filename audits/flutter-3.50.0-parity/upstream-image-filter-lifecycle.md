@@ -106,3 +106,22 @@ every 60 × 40 pixel, and the required Vulkan wgpu capture matches.
 Nine pinned cases, six focused native checks and two wgpu tests
 passed. These are authored controls, not additional registration
 credit.
+
+## Foreground Gaussian placement and enclosing bounds
+
+In the pinned `placed_image_filter_blur_test.dart`, an outer 2× X scale
+over a width-4 source and local sigma 4 produces the same 64-pixel alpha
+profile as a width-8 source with explicit sigma 8. A unit-scale sigma-4
+control is narrower. An exact quarter turn over a square maps a local X
+Gaussian onto the vertical output axis. The old Vulkan scale case
+peaked at alpha 165 instead of the explicit native control's 97, and
+its tails stopped earlier.
+
+Foreground and backdrop now share the axis-aligned Gaussian placement
+calculation. The retained blur command and visual subtree bounds use
+the same mapped sigmas, keeping the scaled halo even inside a parent
+color filter. Flutter and Vulkan independently matched the complete
+profiles of their scaled, wrapped, and quarter-turn controls. Arbitrary
+foreground placement and bounded blur are outside this comparison; no
+original registration was added.
+The pinned probe and three focused Vulkan filter checks passed.

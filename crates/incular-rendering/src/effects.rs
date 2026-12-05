@@ -1,6 +1,6 @@
 use crate::geometry::union_rect;
 use incular_core::finite_non_negative;
-use incular_core::{Color, Offset, Rect, Size, finite_or_zero};
+use incular_core::{Color, Offset, Rect, Size, Transform, finite_or_zero};
 
 /// Renderer-neutral separable Gaussian blur description. Sigma is expressed
 /// in logical pixels; a backend converts it to physical pixels at render
@@ -22,6 +22,27 @@ impl GaussianBlur {
     #[must_use]
     pub fn uniform(sigma: f32) -> Self {
         Self::new(sigma, sigma)
+    }
+
+    /// Maps a local Gaussian to target logical axes when the placement only
+    /// scales, reflects or permutes those axes. General rotations and shear
+    /// require directional convolution instead.
+    #[must_use]
+    pub fn after_axis_aligned_placement(self, placement: Transform) -> Option<Self> {
+        let [xx, yx, xy, yy, _, _] = placement.coefficients();
+        let x = f64::from(self.sigma_x);
+        let y = f64::from(self.sigma_y);
+        if xy == 0. && yx == 0. {
+            Some(if xx == 1. && yy == 1. {
+                self
+            } else {
+                Self::new((x * xx.abs()) as f32, (y * yy.abs()) as f32)
+            })
+        } else if xx == 0. && yy == 0. {
+            Some(Self::new((y * xy.abs()) as f32, (x * yx.abs()) as f32))
+        } else {
+            None
+        }
     }
 }
 

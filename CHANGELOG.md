@@ -901,6 +901,9 @@ a version and date when publishing.
 - Switching between the static blur shortcut and an explicit Gaussian
   filter now keeps the same retained image-filter layer.
 
+- Foreground Gaussian filters now scale and swap their kernels with
+  axis-aligned placement. Enclosing effects keep the enlarged halo.
+
 - Projective transforms now use either sign of a finite, nonzero
   homogeneous divisor for pointer input, while retaining separate
   visibility clipping for paint.

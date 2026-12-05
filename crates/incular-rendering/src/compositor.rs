@@ -3595,6 +3595,11 @@ impl LayerTree {
                 tile_mode,
                 sample_bounds,
             } => {
+                let blur = if sample_bounds.is_none() {
+                    blur.after_axis_aligned_placement(world_transform).unwrap_or(blur)
+                } else {
+                    blur
+                };
                 let bounds = self
                     .effect_source_bounds(id, world_transform)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
@@ -4505,8 +4510,14 @@ impl LayerTree {
             LayerKind::Leader { offset, .. } => {
                 child_bounds(leader_world_transform(world_transform, *offset))
             }
-            LayerKind::Blur { blur, .. } => child_bounds(world_transform)
-                .map(|bounds| blur_bounds(bounds, blur.sigma_x, blur.sigma_y)),
+            LayerKind::Blur { blur, sample_bounds, .. } => {
+                let blur = if sample_bounds.is_none() {
+                    blur.after_axis_aligned_placement(world_transform).unwrap_or(*blur)
+                } else {
+                    *blur
+                };
+                child_bounds(world_transform).map(|bounds| blur_bounds(bounds, blur.sigma_x, blur.sigma_y))
+            }
             LayerKind::ViewportStretch { strength, size, .. } => {
                 match active_stretch_viewport(*strength, *size) {
                     Some(bounds) => world_transform.try_transform_rect_bbox(bounds),

@@ -9,6 +9,88 @@ use incular_widgets::{
 };
 
 #[test]
+fn foreground_gaussian_follows_scale_and_quarter_turn_placement() {
+    use incular_config::Alignment;
+    use incular_core::Transform as Affine;
+    use incular_widgets::{Center, Transform};
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let mut tree = WidgetTree::new();
+    let extent = Size::new(64., 64.);
+    let mut boundary = None;
+    let mut capture = |width, sigma_x, sigma_y, placement: Option<Affine>, column, wrapped| {
+        let source = Widget::box_(Size::new(width, 4.), Color::from_argb32(0xffff0000));
+        let filtered = ImageFiltered::new(ImageFilter::blur(sigma_x, sigma_y), source).unwrap();
+        let painted = if let Some(placement) = placement {
+            Widget::from(Transform::new(placement, filtered).alignment(Alignment::CENTER))
+        } else {
+            Widget::from(filtered)
+        };
+        let painted = if wrapped {
+            let blue = ColorFilter::mode(
+                Color::rgba(0, 0, 255, 255),
+                incular_rendering::BlendMode::SrcIn,
+            )
+            .unwrap();
+            Widget::from(ColorFiltered::new(blue, painted))
+        } else {
+            painted
+        };
+        let scene = RepaintBoundary::new(Center::new(painted)).into();
+        let root = if let Some(root) = boundary {
+            tree.update(root, scene).unwrap();
+            root
+        } else {
+            let root = tree.mount(scene).unwrap();
+            boundary = Some(root);
+            root
+        };
+        tree.layout(Constraints::tight(extent)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let snapshot = tree.record_repaint_boundary_for_image(root, 1.).unwrap();
+        let frame = renderer.capture_layer_image(&snapshot).unwrap();
+        (0..64)
+            .map(|i| {
+                let (x, y) = if column { (31, i) } else { (i, 31) };
+                frame.rgba8[(y * 64 + x) * 4 + 3]
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let narrow = capture(8., 4., 0., None, false, false);
+    let wide = capture(8., 8., 0., None, false, false);
+    let scaled = capture(
+        4.,
+        4.,
+        0.,
+        Some(Affine::scale_non_uniform(2., 1.)),
+        false,
+        false,
+    );
+    assert_ne!(narrow, wide);
+    assert_eq!(scaled, wide);
+    let wrapped = capture(
+        4.,
+        4.,
+        0.,
+        Some(Affine::scale_non_uniform(2., 1.)),
+        false,
+        true,
+    );
+    assert_eq!(wrapped, wide);
+
+    let vertical = capture(4., 0., 4., None, true, false);
+    let quarter = Affine::from_coefficients([0., 1., -1., 0., 0., 0.]);
+    let rotated = capture(4., 4., 0., Some(quarter), true, false);
+    assert_eq!(rotated, vertical);
+    assert!(vertical[40] > 0);
+}
+
+#[test]
 fn an_enclosing_color_filter_does_not_crop_the_blurred_child() {
     let io = tokio::runtime::Builder::new_current_thread()
         .build()

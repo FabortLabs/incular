@@ -23,24 +23,12 @@ fn backdrop_gaussian_for_placement(
     transform: Transform,
     allow_projected_axes: bool,
 ) -> BackdropGaussian {
+    if let Some(blur) = blur.after_axis_aligned_placement(transform) {
+        return BackdropGaussian { blur, axes: None };
+    }
     let fallback = BackdropGaussian { blur, axes: None };
     let [xx, yx, xy, yy, _, _] = transform.coefficients();
-    let with_axes = |sigma_x: f64, sigma_y: f64, axes| BackdropGaussian {
-        blur: GaussianBlur::new(sigma_x as f32, sigma_y as f32),
-        axes,
-    };
     let [x, y] = [f64::from(blur.sigma_x), f64::from(blur.sigma_y)];
-    if xy == 0. && yx == 0. {
-        return if xx == 1. && yy == 1. {
-            fallback
-        } else {
-            with_axes(x * xx.abs(), y * yy.abs(), None)
-        };
-    } else if xx == 0. && yy == 0. {
-        // A quarter turn permutes the two axes. The signs don't affect
-        // the width of a symmetric kernel.
-        return with_axes(y * xy.abs(), x * yx.abs(), None);
-    }
     if !allow_projected_axes {
         return fallback;
     }
@@ -56,14 +44,13 @@ fn backdrop_gaussian_for_placement(
     }
     // Each local Gaussian convolves along a projected basis vector. The
     // two passes remain separable in those local axes under shear.
-    with_axes(
-        x * width,
-        y * height,
-        Some([
+    BackdropGaussian {
+        blur: GaussianBlur::new((x * width) as f32, (y * height) as f32),
+        axes: Some([
             [(xx / width) as f32, (yx / width) as f32],
             [(xy / height) as f32, (yy / height) as f32],
         ]),
-    )
+    }
 }
 
 impl WgpuRenderer {
