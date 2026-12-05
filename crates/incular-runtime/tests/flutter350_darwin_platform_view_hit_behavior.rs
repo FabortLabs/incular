@@ -859,3 +859,54 @@ fn replacing_uikit_factory_types_rejects_pending_touch_without_recreating_native
         if *id == fixture.native && event.phase == PointerPhase::Up
     ));
 }
+
+#[test]
+fn changing_uikit_view_type_retires_its_held_touch_without_delivering_it_to_the_new_view() {
+    let tree = |view_type| {
+        top_left(
+            GestureDetector::new(
+                incular_widgets::SizedBox::from_size(Size::new(200., 100.))
+                    .child(UiKitView::new(view_type).layout_direction(TextDirection::Ltr)),
+            )
+            .on_vertical_drag_start(|_| {})
+            .on_long_press(|| {}),
+        )
+    };
+    let mut fixture = Fixture::new(TargetPlatform::Ios, tree("webview"));
+    fixture.complete_creation();
+    let old = fixture.native;
+    fixture.send(PointerDataChange::Down, POINT.y, 0., 0);
+    assert!(fixture.take().is_empty());
+
+    fixture
+        .runtime
+        .schedule_update(fixture.runtime.tree().root().unwrap(), tree("map"))
+        .unwrap();
+    fixture
+        .runtime
+        .run_frame_at(Constraints::tight(WINDOW), fixture.now)
+        .unwrap();
+    let swap = fixture.take();
+    let [
+        PlatformViewCommand::Create {
+            id: new, view_type, ..
+        },
+        PlatformViewCommand::RejectCurrentDarwinGesture { id: rejected },
+        PlatformViewCommand::Dispose { id: disposed },
+    ] = swap.as_slice()
+    else {
+        panic!("expected one creation and address-correct retirement: {swap:?}");
+    };
+    assert_eq!(view_type, "map");
+    assert_eq!((*rejected, *disposed), (old, old));
+    assert_ne!(*new, old);
+    fixture.native = *new;
+    fixture.complete_creation();
+
+    fixture.send(PointerDataChange::Up, POINT.y, 0., 0);
+    forwarded(&mut fixture, &[]);
+    fixture.send(PointerDataChange::Down, POINT.y, 0., 0);
+    forwarded(&mut fixture, &[]);
+    fixture.send(PointerDataChange::Up, POINT.y, 0., 0);
+    forwarded(&mut fixture, &[PointerPhase::Down, PointerPhase::Up]);
+}

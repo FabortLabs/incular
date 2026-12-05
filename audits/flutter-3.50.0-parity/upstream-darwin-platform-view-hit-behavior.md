@@ -131,3 +131,21 @@ old team and its touches.
 
 All 28 focused native cases and the new pinned Flutter probe passed.
 This mock-host comparison does not add original registration credit.
+
+## Changing the native view type during a held touch
+
+Three unchanged Flutter registrations rechecked UIKit/AppKit view
+replacement and rebuilding with the same recognizer types. An authored
+UIKit probe holds an unresolved touch while the view changes from
+`webview` to `map`. Rejection is still addressed to the old view.
+Releasing the old contact is silent; a new contact is accepted by the
+new view. Flutter's channel sequence is dispose old, create new,
+reject old. Incular's typed host receives create new, reject old,
+dispose old, so the host can act on the rejection before disposal.
+
+The native test acknowledges the new view and requires its visible
+placement before releasing the stale touch. Only the fresh contact
+forwards Down and Up. All 21 focused native cases and the authored
+Flutter probe passed. The original cases were already paired; this
+adds a lifecycle regression, not original registration credit or an
+Apple-device result.
