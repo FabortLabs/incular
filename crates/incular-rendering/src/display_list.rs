@@ -2341,16 +2341,13 @@ impl Canvas {
         }
     }
 
-    /// Pops the most recent transform, clip, or opacity-layer save.
-    ///
-    /// # Panics
-    ///
-    /// Panics if there is no save to restore; use [`Self::try_restore`] for
-    /// untrusted input.
+    /// Restores the latest saved frame. At the initial frame it has no effect.
+    /// Use [Self::try_restore] to detect an extra restore.
     pub fn restore(&mut self) {
-        self.try_restore().expect("balanced canvas restore");
+        let _ = self.try_restore();
     }
-    /// [`Self::restore`] returning an error instead of panicking.
+
+    /// Restores a saved frame and diagnoses an unmatched restore.
     ///
     /// # Errors
     ///
@@ -2377,30 +2374,31 @@ impl Canvas {
             SaveKind::Layer => self.list.push(PaintCommand::PopEffect),
         }
     }
-    /// Finishes recording and returns the display list.
-    ///
-    /// # Panics
-    ///
-    /// Panics if a save has no matching restore; use [`Self::try_finish`]
-    /// for untrusted input.
+    /// Finishes recording, restoring open frames before returning the picture.
+    /// Use [Self::try_finish] to require explicit balance.
     #[must_use]
-    pub fn finish(self) -> DisplayList {
-        self.try_finish().expect("balanced display list")
+    pub fn finish(mut self) -> DisplayList {
+        self.restore_to_count(1);
+        self.finish_initial_frame()
     }
-    /// [`Self::finish`] returning an error instead of panicking.
-    ///
+
+    /// Finishes recording only if all saved frames were explicitly restored.
     /// # Errors
     ///
     /// [`UnbalancedCanvas`] if a save has no matching restore.
-    pub fn try_finish(mut self) -> Result<DisplayList, UnbalancedCanvas> {
+    pub fn try_finish(self) -> Result<DisplayList, UnbalancedCanvas> {
         if self.save_depth != 0 {
             return Err(UnbalancedCanvas::UnclosedSaves { count: self.save_depth });
         }
+        Ok(self.finish_initial_frame())
+    }
+
+    fn finish_initial_frame(mut self) -> DisplayList {
         // Changes made in the initial frame last to the end of the
         // recording, but cannot leak when the picture is replayed.
         while let Some(entry) = self.saves.pop() {
             self.close_canvas_state(entry.kind);
         }
-        Ok(self.list)
+        self.list
     }
 }

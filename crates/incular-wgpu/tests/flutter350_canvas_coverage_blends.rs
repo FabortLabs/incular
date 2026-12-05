@@ -618,3 +618,56 @@ fn conservative_difference_clip_bounds_admit_the_wgpu_antialiased_edge() {
         assert_eq!(premultiplied(&frame, 6, 10), [255; 4]);
     }
 }
+
+#[test]
+fn unfinished_canvas_scopes_composite_identically_to_explicit_restores() {
+    use incular_rendering::ClipOp;
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No WGPU renderer for Canvas auto-restore readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    let bounds = rect(0., 0., 12., 12.);
+    for explicit in [false, true] {
+        let mut canvas = Canvas::default();
+        canvas.translate(2., 0.);
+        canvas.restore();
+        canvas.save_opacity_layer(Some(rect(0., 0., 8., 8.)), 128. / 255.);
+        canvas.save();
+        canvas.translate(1., 1.);
+        canvas.clip_rect(rect(1., 1., 2., 2.), ClipOp::Intersect, false);
+        canvas.draw_color(Color::rgba(255, 0, 0, 255), BlendMode::Src);
+        if explicit {
+            canvas.restore_to_count(1);
+        }
+
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let layer = tree.create_picture(canvas.finish(), bounds);
+        tree.set_children(root, vec![layer]);
+        tree.set_root(root);
+        let scene = tree
+            .record_offset_layer_for_image(root, bounds, 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&scene).unwrap();
+        for row in 0..12 {
+            for column in 0..12 {
+                let expected = if (4..6).contains(&column) && (2..4).contains(&row) {
+                    [128, 0, 0, 128]
+                } else {
+                    [0; 4]
+                };
+                assert_eq!(
+                    premultiplied(&frame, column, row),
+                    expected,
+                    "({column},{row}), explicit={explicit}"
+                );
+            }
+        }
+    }
+}

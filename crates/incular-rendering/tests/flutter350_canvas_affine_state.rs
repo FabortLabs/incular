@@ -67,3 +67,57 @@ fn affine_query_ignores_restored_operations_and_replayed_picture_state() {
     canvas.restore();
     expect_affine(&canvas, [-2., 0., 0., -2., 0., 0.]);
 }
+
+#[test]
+fn restore_at_the_initial_frame_preserves_its_changes_but_the_checked_call_reports_it() {
+    use incular_rendering::UnbalancedCanvas;
+    let mut canvas = Canvas::default();
+    canvas.translate(3., 5.);
+    canvas.restore();
+    canvas.restore();
+    assert_eq!(canvas.save_count(), 1);
+    assert_eq!(
+        canvas.try_restore(),
+        Err(UnbalancedCanvas::RestoreWithoutSave)
+    );
+    expect_affine(&canvas, [1., 0., 0., 1., 3., 5.]);
+    assert_eq!(canvas.finish().len(), 2);
+}
+
+#[test]
+fn finish_balances_open_layers_in_order_and_keeps_the_checked_finish_strict() {
+    use incular_rendering::{BlendMode, UnbalancedCanvas};
+
+    let draw = || {
+        let mut canvas = Canvas::default();
+        canvas.translate(2., 0.);
+        canvas.save_opacity_layer(Some(rect(8., 8.)), 128. / 255.);
+        canvas.save();
+        canvas.translate(1., 1.);
+        canvas.clip_rect(
+            Rect::from_origin_size(Offset::new(1., 1.), Size::new(2., 2.)),
+            ClipOp::Intersect,
+            false,
+        );
+        canvas.draw_color(Color::WHITE, BlendMode::Src);
+        canvas
+    };
+
+    assert!(matches!(
+        draw().try_finish(),
+        Err(UnbalancedCanvas::UnclosedSaves { count: 2 })
+    ));
+    let mut explicit = draw();
+    explicit.restore_to_count(1);
+    let expected = explicit.try_finish().unwrap();
+    assert_eq!(draw().finish().commands(), expected.commands());
+    assert_eq!(
+        &expected.commands()[expected.len() - 4..],
+        [
+            PaintCommand::PopClip,
+            PaintCommand::PopTransform,
+            PaintCommand::PopEffect,
+            PaintCommand::PopTransform,
+        ],
+    );
+}

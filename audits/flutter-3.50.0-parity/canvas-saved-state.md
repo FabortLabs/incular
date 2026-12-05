@@ -64,3 +64,18 @@ the transformed interior, the restored green rect, and three untouched
 pixels. This is affine coverage only, not a claim of 4×4 perspective
 support or whole-frame antialias equality. No original registrations
 were added.
+
+## Completion and extra restore
+
+An extra Flutter restore on the initial frame is a no-op; it does not
+discard that frame's existing transform. Ending the recording with a
+live clip, nested transform, and opacity layer produces exactly the
+same picture as restoring explicitly. The ordinary native entry
+points now behave the same. The checked native entry points
+`try_restore` and `try_finish` retain their prior diagnostics; the
+retained painting context still rejects malformed recordings.
+
+Both pinned probes and ten focused Rust checks passed. All ten
+required wgpu Vulkan coverage tests passed, including exact
+premultiplied RGBA at every pixel in both native 12 by 12 recordings.
+These authored checks do not change the original case tally.
