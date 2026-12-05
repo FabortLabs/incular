@@ -1496,3 +1496,35 @@ fn an_explicit_grid_moves_keyed_state_to_a_new_row_without_a_callback() {
         assert_eq!(mounts.get(), 2);
     }
 }
+
+#[test]
+fn a_moved_static_grid_key_displaces_the_old_occupant_during_reflow() {
+    let grid = |after| {
+        GridView::count(
+            if after { 2 } else { 4 },
+            (0..40).map(move |index| match (after, index) {
+                (true, 0) => tile(5),
+                (true, 5) => tile(40),
+                (false, 0) => Widget::from(SizedBox::new().child(tile(0))),
+                _ => tile(index),
+            }),
+        )
+    };
+    let mut probe = Probe::new(grid(false));
+    probe.frame();
+    let tree = probe.runtime.tree();
+    let root = tree.root().unwrap();
+    let keyed = tree.element_with_key(&5_u64.into()).unwrap();
+    probe
+        .runtime
+        .schedule_update(root, scene(grid(true)))
+        .unwrap();
+    probe.frame();
+    assert_eq!(
+        probe.runtime.tree().element_with_key(&5_u64.into()),
+        Some(keyed)
+    );
+    assert_eq!(probe.bounds(5).unwrap().origin, Offset::ZERO);
+    assert!(probe.bounds(0).is_none());
+    assert_eq!(probe.bounds(40).unwrap().origin, Offset::new(400., 800.));
+}

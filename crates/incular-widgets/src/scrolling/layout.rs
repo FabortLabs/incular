@@ -779,6 +779,7 @@ pub(super) struct GridRenderSliver {
     pub(super) layout_keyed_tiles: bool,
     pub(super) explicit_children: Option<Rc<Vec<Widget>>>,
     pending_child_rebuilds: RefCell<Vec<(usize, Widget)>>,
+    pending_static_moves: RefCell<Vec<(usize, usize)>>,
     packing_identity: u64,
     columns: usize,
 }
@@ -801,6 +802,7 @@ impl GridRenderSliver {
             layout_keyed_tiles: false,
             explicit_children: None,
             pending_child_rebuilds: RefCell::new(Vec::new()),
+            pending_static_moves: RefCell::new(Vec::new()),
             packing_identity: incular_core::UniqueKey::new().id(),
             columns: 0,
         }
@@ -823,6 +825,7 @@ impl RenderSliver for GridRenderSliver {
                 identity: self.packing_identity,
                 columns: packed_columns,
                 rebuilds: self.pending_child_rebuilds.take(),
+                moves: self.pending_static_moves.take(),
             });
         }
     }
@@ -5876,12 +5879,13 @@ fn adopt_indexed_keep_alives(
             .and_then(|any| any.downcast_mut::<GridRenderSliver>()),
     ) {
         fresh.packing_identity = retained.packing_identity;
+        let static_lookup = explicit_grid_relocations(fresh, retained);
         transfer_keep_alives(
             &retained.widgets,
             &mut fresh.widgets,
             fresh.item_count,
             |index| fresh.builder.build(index),
-            fresh.find_child_index.as_ref(),
+            fresh.find_child_index.as_ref().or(static_lookup.as_ref()),
             probes,
         );
         // An explicit list replacement updates the children that were
@@ -5921,6 +5925,57 @@ fn adopt_indexed_keep_alives(
         return true;
     }
     false
+}
+
+/// Static children provide their own key-to-index mapping. Scan the new
+/// list only when a previously mounted key is no longer in its old slot.
+fn explicit_grid_relocations(
+    fresh: &mut GridRenderSliver,
+    retained: &GridRenderSliver,
+) -> Option<ListIndexLookup> {
+    if fresh.layout_keyed_tiles || retained.layout_keyed_tiles {
+        return None;
+    }
+    let next = fresh.explicit_children.as_ref()?;
+    let previous = retained.explicit_children.as_ref()?;
+    if Rc::ptr_eq(next, previous) {
+        return None;
+    }
+    let mut sought = HashMap::new();
+    for &index in retained.widgets.keys() {
+        if let Some(key) = previous.get(index).and_then(Widget::key)
+            && next.get(index).and_then(Widget::key) != Some(key)
+        {
+            sought
+                .entry(key.clone())
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(index));
+        }
+    }
+    if sought.is_empty() {
+        return None;
+    }
+    let mut destinations = HashMap::with_capacity(sought.len());
+    let mut moves = Vec::with_capacity(sought.len());
+    for (index, child) in next.iter().enumerate() {
+        if let Some(key) = child.key()
+            && let Some(Some(old)) = sought.remove(key)
+        {
+            destinations.insert(key.clone(), index);
+            moves.push((old, index));
+        }
+        if sought.is_empty() {
+            break;
+        }
+    }
+    if moves.is_empty() {
+        return None;
+    }
+    *fresh.pending_static_moves.get_mut() = moves;
+    Some(ListIndexLookup {
+        index: Rc::new(move |key| destinations.get(key).copied()),
+        include_active: false,
+    })
 }
 
 fn adopt_variable_extent_measurements(

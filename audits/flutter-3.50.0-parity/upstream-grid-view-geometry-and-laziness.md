@@ -80,6 +80,22 @@ Both authored probes (visible and parked) pass on the pinned
 Flutter revision. The focused native regression pack (grid geometry,
 extents, cache, and local keep-alive) passed 22 tests.
 
+### Explicit children move by key without an index callback
+
+The pinned static-list probe swaps two local keys while their tiles
+are visible and while both are kept alive offscreen. Both tiles keep
+their state and exchange exact positions. When a keyed tile moves
+into an occupied slot during a column change, the previous occupant
+leaves the tree and the moved tile keeps its element.
+
+Incular previously matched static packed tiles by slot, recreating
+the two moved states. An explicit list now looks up destinations
+only when a mounted key changes slots. The same lookup transfers
+keep-alive requests to the new positions. Internal row packing and
+ordinary scroll materialization stay in place. Three pinned authored
+comparisons and 75 focused Rust checks passed. These comparisons add
+no original registration credit.
+
 ## Column reflow retains surviving tiles
 
 In the pinned `grid_tile_state_after_column_change_test.dart`, a

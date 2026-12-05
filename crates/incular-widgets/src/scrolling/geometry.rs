@@ -276,6 +276,7 @@ pub struct PackedGridReport {
     pub(crate) identity: u64,
     pub(crate) columns: usize,
     pub(crate) rebuilds: Vec<(usize, Widget)>,
+    pub(crate) moves: Vec<(usize, usize)>,
 }
 
 /// Retained sliver protocol. Implementations receive viewport constraints and
