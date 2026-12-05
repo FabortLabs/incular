@@ -6,7 +6,7 @@ use incular_rendering::{Border, RRect};
 use wgpu::util::DeviceExt;
 
 use crate::built_in_shaders::{RRECT_SHADER, SQUARE_RECT_SHADER, decode};
-use crate::pipelines::{VertexStreams, stream_layouts};
+use crate::pipelines::{VertexStreams, create_slot_buffer, stream_layouts};
 use crate::render_plan::border_instance;
 
 const SIDE: u32 = 64;
@@ -113,6 +113,15 @@ fn check_shader(shader: &'static [u8], radius: f32, cases: &[(f32, [u8; 6])]) {
         })
         .create_view(&Default::default());
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
+    let slot_table = create_slot_buffer(&device);
+    let slots = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("slot table"),
+        layout: &pipeline.get_bind_group_layout(1),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 13,
+            resource: slot_table.as_entire_binding(),
+        }],
+    });
     let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("rounded border gradient bindings"),
         layout: &pipeline.get_bind_group_layout(0),
@@ -180,6 +189,7 @@ fn check_shader(shader: &'static [u8], radius: f32, cases: &[(f32, [u8; 6])]) {
             });
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &bindings, &[]);
+            pass.set_bind_group(1, &slots, &[]);
             pass.set_vertex_buffer(0, quad.slice(..));
             pass.set_vertex_buffer(1, vertices.slice(..));
             pass.draw(0..6, 0..1);

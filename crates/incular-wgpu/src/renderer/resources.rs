@@ -12,7 +12,9 @@ impl WgpuRenderer {
         brush: &Brush,
         placement: PathPlacement,
     ) {
-        if clip == ClipState::Empty || !path_visible(path, kind, placement, clip) {
+        let slot = self.lowering_slot;
+        // Slot content may move into the clip: the scene culled it already.
+        if clip == ClipState::Empty || (slot == 0 && !path_visible(path, kind, placement, clip)) {
             return;
         }
         let key = PathMeshKey {
@@ -23,12 +25,24 @@ impl WgpuRenderer {
             return;
         }
         let gradient_id = self.ensure_gradient(brush);
-        let instance = path_instance(
+        let mut instance = path_instance(
             brush,
             kind,
             placement,
             [self.target_width as f32, self.target_height as f32],
         );
+        if slot != 0 {
+            instance.slot = slot;
+            // Gradients are evaluated in device space: they would stay behind.
+            self.slots.note(
+                slot,
+                if gradient_id.is_some() {
+                    SlotReach::FIXED
+                } else {
+                    SlotReach::MOVES
+                },
+            );
+        }
         let batch = DrawBatch::Path {
             clip,
             key,
@@ -51,8 +65,13 @@ impl WgpuRenderer {
                 gradient: previous_gradient,
                 ..
             },
-            DrawBatch::Glyphs { bounds, .. },
+            DrawBatch::Glyphs {
+                bounds,
+                instances: glyphs,
+                ..
+            },
         ] = batches.as_slice()
+            && same_slot(glyphs, instance.slot)
             && *previous_clip == clip
             && *previous_key == key
             && *previous_gradient == gradient_id

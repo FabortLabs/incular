@@ -28,7 +28,19 @@ pub struct WgpuRenderer {
     /// The scene (and scale) the surface currently shows, while its
     /// contents are known to be intact. A frame asking for the same scene
     /// again is settled as [`FrameOutcome::Unchanged`] without any GPU work.
-    pub(super) presented_scene: Option<(incular_painting::SceneRevision, f32)>,
+    pub(super) presented_scene: Option<PresentedScene>,
+    /// Slots of the scene lowered last; see `slots.rs`.
+    pub(super) slots: super::slots::SlotFrame,
+    /// The slot draws being lowered belong to: zero outside every slot
+    /// and inside isolated groups, which render without the table.
+    pub(super) lowering_slot: u32,
+    /// The GPU slot table this window's draws read.
+    pub(super) slot_buffer: wgpu::Buffer,
+    /// Binds `slot_buffer` to register b13 for the scene pass.
+    #[cfg(incular_d3d11)]
+    pub(super) slot_bind_group: wgpu::BindGroup,
+    /// Alpha of the opacity slot whose group the next `PushOpacity` opens.
+    pub(super) slot_opacity: Option<f32>,
     pub(super) last_capture: Option<Result<CapturedFrame, String>>,
     pub(super) owned_layer_images: Arc<std::sync::atomic::AtomicUsize>,
     pub(super) capture_supported: bool,
@@ -351,6 +363,14 @@ impl WgpuRenderer {
         let rounded_rect_instances = create_rrect_buffer(&device, 1);
         let path_instances = create_path_instance_buffer(&device, 1);
         let composite_instances = create_composite_buffer(&device, 1);
+        let slot_buffer = crate::pipelines::create_slot_buffer(&device);
+        // Direct3D 11 binds a constant buffer only once it holds data.
+        #[cfg(incular_d3d11)]
+        queue.write_buffer(
+            &slot_buffer,
+            0,
+            &[0; crate::pipelines::SLOT_TABLE_BYTES as usize],
+        );
         let effect_param_stride = effect_param_stride(&device);
         let blur_params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("incular gaussian parameters"),
@@ -393,6 +413,12 @@ impl WgpuRenderer {
             latest_gpu_timing: None,
             capture_requested: false,
             presented_scene: None,
+            slots: super::slots::SlotFrame::default(),
+            lowering_slot: 0,
+            slot_buffer: slot_buffer.clone(),
+            #[cfg(incular_d3d11)]
+            slot_bind_group: crate::pipelines::slot_bind_group(&device, &slot_buffer),
+            slot_opacity: None,
             last_capture: None,
             owned_layer_images: Arc::default(),
             capture_supported,
@@ -446,7 +472,8 @@ impl WgpuRenderer {
             #[cfg(not(incular_d3d11))]
             soft_clip_layout: pipelines.soft_clip_layout.clone(),
             #[cfg(not(incular_d3d11))]
-            no_soft_clip: pipelines.no_soft_clip.clone(),
+            no_soft_clip: SoftClipTable::new(&device, &pipelines.soft_clip_layout, 1, &slot_buffer)
+                .bindings,
             #[cfg(not(incular_d3d11))]
             soft_clip_table: None,
             composite_sampler: pipelines.composite_sampler.clone(),
@@ -777,3 +804,11 @@ fn effect_param_stride(device: &wgpu::Device) -> u64 {
     let align = u64::from(device.limits().min_uniform_buffer_offset_alignment).max(1);
     size.div_ceil(align) * align
 }
+
+/// What the surface shows: a scene at a scale, with the slot table it was
+/// presented with.
+pub(super) type PresentedScene = (
+    incular_painting::SceneRevision,
+    f32,
+    Option<incular_painting::SlotRevision>,
+);

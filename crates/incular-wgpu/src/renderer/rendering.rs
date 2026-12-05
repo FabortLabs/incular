@@ -301,6 +301,10 @@ impl WgpuRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        // Direct3D 11 has no clip group: the slot table has a register of
+        // its own, bound once per pass.
+        #[cfg(incular_d3d11)]
+        pass.set_bind_group(0, &self.slot_bind_group, &[]);
         // Consecutive batches mostly share their scissor, stencil reference
         // and the unit quad, so each is set only when it changes: a command
         // the pass does not record is one wgpu does not validate or replay.
@@ -317,6 +321,7 @@ impl WgpuRenderer {
                     &self.device,
                     &self.soft_clip_layout,
                     SoftClipTable::capacity_for(self.soft_clips.len()),
+                    &self.slot_buffer,
                 )
             });
             if table.update(

@@ -30,7 +30,11 @@ fn embedded_modules_match_sources_and_validate_on_gpu() {
         }
         let stem = path.file_stem().unwrap().to_str().unwrap();
         let base = std::fs::read_to_string(&path).unwrap();
-        let expanded = shader_source::with_shared_functions(stem, base);
+        let expanded = shader_source::with_slots(
+            stem,
+            shader_source::with_shared_functions(stem, base),
+            cfg!(incular_d3d11),
+        );
         let source = shader_source::with_soft_clip(stem, expanded, cfg!(incular_d3d11));
         let parsed = naga::front::wgsl::parse_str(&source).unwrap();
         let bytes = std::fs::read(Path::new(env!("OUT_DIR")).join(format!("{stem}.naga"))).unwrap();

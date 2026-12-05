@@ -310,6 +310,31 @@ reports cache hits/misses, rerenders, target creation/reuse/eviction, cached
 bytes and peak bytes, render passes, composite draws, fast paths, and maximum
 nested depth.
 
+## Slot tables and GPU-driven animation
+
+Draws inside a scene slot (`PaintCommand::PushSlot`) carry the slot's index
+in their instance data. The content vertex shaders read a 16 KiB uniform
+table of up to 256 slots (`slot_table.wgsl`: group 1 binding 13 on WGPU,
+register `b13` on Direct3D 11) and offset or fade each draw by it. Lowering
+bakes every draw where the scene's table placed it, so the GPU table holds
+only the difference to that: zero after a full lowering.
+
+When the next frame brings the same scene revision with a different table,
+the renderer keeps the batches of the last lowering and rewrites only the
+table entries that changed, provided each moved slot's draws allow it.
+Clips pushed inside a slot, effects, gradients, filtered images and layer
+images hold still, so moving their slot lowers the scene again; pixel-snapped
+glyphs move only by whole device pixels horizontally, and opacity group
+composites only fade. Batch reordering and glyph merging never cross slots.
+
+A slot animation (`incular_rendering::SlotAnimation`) is written once: both
+ends, start, duration and curve. Each frame then only writes the frame time,
+and the vertex shader evaluates Flutter's linear or cubic `Curve.transform`.
+A frame of a running animation is never reported `Unchanged`. Images
+rendered apart from the window (`capture_layer_image`) bake slots where they
+are at that moment. `GpuCounters::slot_table_frames` counts frames drawn
+from kept batches; `slot_table_upload_bytes` counts table bytes written.
+
 ## Gaussian blur and drop shadows
 
 Effect lowering keeps two retained stages: an isolated source texture keyed by

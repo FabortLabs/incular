@@ -127,6 +127,7 @@ impl WgpuRenderer {
             let ndc_x = 2. / f64::from(self.target_width);
             let ndc_y = 2. / f64::from(self.target_height);
             GpuCompositeInstance {
+                slot: 0,
                 rect: [
                     (left * ndc_x - 1.) as f32,
                     (1. - top * ndc_y) as f32,

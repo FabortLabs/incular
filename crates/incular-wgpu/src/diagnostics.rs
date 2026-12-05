@@ -165,6 +165,11 @@ pub struct GpuCounters {
     /// Opacity layers drawn by fading their single image directly instead of
     /// through an isolated group texture.
     pub opacity_content_folds: u64,
+    /// Frames drawn from the batches of an earlier frame: the scene only
+    /// moved or faded slots, so only the slot table was rewritten.
+    pub slot_table_frames: u64,
+    /// Bytes written to the GPU slot table.
+    pub slot_table_upload_bytes: u64,
     pub max_offscreen_nesting_depth: u64,
     /// Retained effect/source transitions. Source counters are deliberately
     /// separate from filtered-result counters so parameter animation can be

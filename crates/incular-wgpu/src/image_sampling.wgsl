@@ -15,11 +15,14 @@ struct Out {
     @location(0) quad: vec2<f32>,
     @location(1) rect: vec4<f32>,
     @location(2) affine: vec4<f32>,
-    @location(3) translation: vec4<f32>,
+    @location(3) instance_translation: vec4<f32>,
     @location(4) surface: vec4<f32>,
     @location(5) uv: vec4<f32>,
+    @location(6) slot: u32,
 ) -> Out {
     var out: Out;
+    let motion = slot_motion(slot);
+    let translation = vec4<f32>(instance_translation.xy + motion.offset, instance_translation.zw);
     var options = u32(surface.w);
     var destination_uv = quad;
     var inverse = vec4<f32>(0.);
@@ -56,7 +59,7 @@ struct Out {
     }
     out.position = vec4<f32>(coverage_point.x / surface.x * 2. - 1., 1. - coverage_point.y / surface.y * 2., 0., 1.);
     out.uv = uv.xy + sample_quad * (uv.zw - uv.xy);
-    out.opacity = 1. - surface.z;
+    out.opacity = (1. - surface.z) * motion.opacity;
     out.source_uv = uv;
     out.options = options;
     out.sampling = translation.zw;

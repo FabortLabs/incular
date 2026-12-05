@@ -112,7 +112,14 @@ fn capture(
         });
         pass.set_pipeline(pipelines.square_rect_pipeline.get_for(false).unwrap());
         pass.set_bind_group(0, &pipelines.solid_gradient.bind_group, &[]);
-        pass.set_bind_group(1, &pipelines.no_soft_clip.group, &[0]);
+        let no_soft_clip = crate::pipelines::SoftClipTable::new(
+            device,
+            &pipelines.soft_clip_layout,
+            1,
+            &crate::pipelines::create_slot_buffer(device),
+        )
+        .bindings;
+        pass.set_bind_group(1, &no_soft_clip.group, &[0]);
         pass.set_vertex_buffer(0, pipelines.mesh.slice(..));
         pass.set_vertex_buffer(1, buffer.slice(..));
         pass.draw(0..6, 0..1);

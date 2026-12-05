@@ -6,7 +6,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>,
 };
 @group(0) @binding(0) var group_texture: texture_2d<f32>;
 @group(0) @binding(1) var target_sampler: sampler;
-@vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) uv: vec4<f32>, @location(3) alpha: vec4<f32>, @location(4) color: vec4<f32>, @location(5) options: vec4<f32>, @location(6) clip_rect: vec4<f32>, @location(7) clip_radii: vec4<f32>) -> Out {
+@vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) uv: vec4<f32>, @location(3) alpha: vec4<f32>, @location(4) color: vec4<f32>, @location(5) options: vec4<f32>, @location(6) clip_rect: vec4<f32>, @location(7) clip_radii: vec4<f32>, @location(8) slot: u32) -> Out {
   var out: Out;
   if (options.x < 0.) {
     let homogeneous = rect.xyz * quad.x + alpha.yzw * quad.y + color.xyz;
@@ -15,7 +15,8 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>,
     out.position = vec4<f32>(rect.xy + quad * rect.zw, 0., 1.);
   }
   out.uv = uv.xy + quad * (uv.zw - uv.xy);
-  out.alpha = alpha.x;
+  // A composite in an opacity slot fades with the slot's alpha.
+  out.alpha = alpha.x * slot_motion(slot).opacity;
   out.color = color;
   out.mode = options.x;
   out.clip_rect = clip_rect;

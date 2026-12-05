@@ -23,6 +23,9 @@ pub(crate) struct GpuGlyphInstance {
     pub(crate) surface: [f32; 4],
     pub(crate) uv: [f32; 4],
     pub(crate) color: [f32; 4],
+    /// Slot of the scene's slot table that moves or fades this draw;
+    /// zero outside every slot.
+    pub(crate) slot: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -32,6 +35,9 @@ pub(crate) struct GpuImageInstance {
     pub(crate) translation: [f32; 4],
     pub(crate) surface: [f32; 4],
     pub(crate) uv: [f32; 4],
+    /// Slot of the scene's slot table that moves or fades this draw;
+    /// zero outside every slot.
+    pub(crate) slot: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -53,6 +59,9 @@ pub(crate) struct GpuRRectInstance {
     pub(crate) options: [f32; 4],
     /// x=tile mode; yzw=focal center/radius or yz=sweep inverse rotation basis.
     pub(crate) gradient_ext: [f32; 4],
+    /// Slot of the scene's slot table that moves or fades this draw;
+    /// zero outside every slot.
+    pub(crate) slot: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -68,6 +77,9 @@ pub(crate) struct GpuPathInstance {
     pub(crate) options: [f32; 4],
     /// x=tile mode; yzw=focal center/radius or yz=sweep inverse rotation basis.
     pub(crate) gradient_ext: [f32; 4],
+    /// Slot of the scene's slot table that moves or fades this draw;
+    /// zero outside every slot.
+    pub(crate) slot: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -82,6 +94,9 @@ pub(crate) struct GpuCompositeInstance {
     /// Optional rounded clip in framebuffer pixels (x, y, width, height).
     pub(crate) clip_rect: [f32; 4],
     pub(crate) clip_radii: [f32; 4],
+    /// Slot of the scene's slot table that moves or fades this draw;
+    /// zero outside every slot.
+    pub(crate) slot: u32,
 }
 
 #[repr(C)]
@@ -123,6 +138,8 @@ pub(crate) struct SoftClipBindings {
 pub(crate) struct SoftClipTable {
     pub(crate) bindings: SoftClipBindings,
     texture: wgpu::Texture,
+    /// The renderer's slot table, bound alongside the clips.
+    slots: wgpu::Buffer,
     /// Nodes the texture holds, including the empty stack at index zero.
     capacity: usize,
     /// Nodes `1..` as last written to the texture.
@@ -137,6 +154,7 @@ impl SoftClipTable {
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         capacity: usize,
+        slots: &wgpu::Buffer,
     ) -> Self {
         let row = capacity.min(SOFT_CLIPS_PER_ROW);
         let rows = capacity.div_ceil(SOFT_CLIPS_PER_ROW);
@@ -155,10 +173,11 @@ impl SoftClipTable {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        let bindings = SoftClipBindings::create(device, layout, &texture, capacity);
+        let bindings = SoftClipBindings::create(device, layout, &texture, capacity, slots);
         Self {
             bindings,
             texture,
+            slots: slots.clone(),
             capacity,
             uploaded: Vec::new(),
         }
@@ -182,7 +201,8 @@ impl SoftClipTable {
     ) -> bool {
         let grown = nodes.len() + 1 > self.capacity;
         if grown {
-            *self = Self::new(device, layout, Self::capacity_for(nodes.len()));
+            let slots = self.slots.clone();
+            *self = Self::new(device, layout, Self::capacity_for(nodes.len()), &slots);
         }
         let unchanged = self
             .uploaded
@@ -236,6 +256,7 @@ impl SoftClipBindings {
         layout: &wgpu::BindGroupLayout,
         texture: &wgpu::Texture,
         count: usize,
+        slots: &wgpu::Buffer,
     ) -> Self {
         let stride = device.limits().min_uniform_buffer_offset_alignment.max(16);
         let masks = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -263,6 +284,10 @@ impl SoftClipBindings {
                         offset: 0,
                         size: wgpu::BufferSize::new(16),
                     }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: SLOT_TABLE_BINDING,
+                    resource: slots.as_entire_binding(),
                 },
             ],
         });
@@ -409,8 +434,6 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) composite_bind_group_layout: wgpu::BindGroupLayout,
     #[cfg(not(incular_d3d11))]
     pub(crate) soft_clip_layout: wgpu::BindGroupLayout,
-    #[cfg(not(incular_d3d11))]
-    pub(crate) no_soft_clip: SoftClipBindings,
     pub(crate) composite_sampler: wgpu::Sampler,
     pub(crate) blur_bind_group_layout: wgpu::BindGroupLayout,
     pub(crate) blur_sampler: wgpu::Sampler,
@@ -943,6 +966,16 @@ impl SharedBindGroupLayoutsOwned {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: SLOT_TABLE_BINDING,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(SLOT_TABLE_BYTES),
+                        },
+                        count: None,
+                    },
                 ],
             ),
         }
@@ -1172,8 +1205,6 @@ pub(crate) async fn create_shared_pipeline_resources(
         #[cfg(not(incular_d3d11))]
             soft_clip: soft_clip_layout,
     } = owned_bind_group_layouts.clone();
-    #[cfg(not(incular_d3d11))]
-    let no_soft_clip = SoftClipTable::new(device, &soft_clip_layout, 1).bindings;
     let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("incular glyph atlas sampler"),
         address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -1364,8 +1395,6 @@ pub(crate) async fn create_shared_pipeline_resources(
         composite_bind_group_layout,
         #[cfg(not(incular_d3d11))]
         soft_clip_layout,
-        #[cfg(not(incular_d3d11))]
-        no_soft_clip,
         composite_sampler,
         blur_bind_group_layout,
         blur_sampler,
@@ -1450,6 +1479,15 @@ macro_rules! f32x4_attr {
         }
     };
 }
+macro_rules! slot_attr {
+    ($instance:ty, $location:expr) => {
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Uint32,
+            offset: ::std::mem::offset_of!($instance, slot) as u64,
+            shader_location: $location,
+        }
+    };
+}
 pub(crate) fn quad_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<[f32; 2]>() as u64,
@@ -1509,6 +1547,7 @@ pub(crate) fn glyph_layout() -> wgpu::VertexBufferLayout<'static> {
             f32x4_attr!(GpuGlyphInstance, surface, 4),
             f32x4_attr!(GpuGlyphInstance, uv, 5),
             f32x4_attr!(GpuGlyphInstance, color, 6),
+            slot_attr!(GpuGlyphInstance, 7),
         ],
     }
 }
@@ -1522,6 +1561,7 @@ pub(crate) fn image_layout() -> wgpu::VertexBufferLayout<'static> {
             f32x4_attr!(GpuImageInstance, translation, 3),
             f32x4_attr!(GpuImageInstance, surface, 4),
             f32x4_attr!(GpuImageInstance, uv, 5),
+            slot_attr!(GpuImageInstance, 6),
         ],
     }
 }
@@ -1540,6 +1580,7 @@ pub(crate) fn rrect_layout() -> wgpu::VertexBufferLayout<'static> {
             f32x4_attr!(GpuRRectInstance, gradient, 8),
             f32x4_attr!(GpuRRectInstance, options, 9),
             f32x4_attr!(GpuRRectInstance, gradient_ext, 10),
+            slot_attr!(GpuRRectInstance, 11),
         ],
     }
 }
@@ -1559,6 +1600,7 @@ pub(crate) fn path_instance_layout() -> wgpu::VertexBufferLayout<'static> {
             f32x4_attr!(GpuPathInstance, gradient, 5),
             f32x4_attr!(GpuPathInstance, options, 6),
             f32x4_attr!(GpuPathInstance, gradient_ext, 7),
+            slot_attr!(GpuPathInstance, 10),
         ],
     }
 }
@@ -1574,6 +1616,7 @@ pub(crate) fn composite_layout() -> wgpu::VertexBufferLayout<'static> {
             f32x4_attr!(GpuCompositeInstance, options, 5),
             f32x4_attr!(GpuCompositeInstance, clip_rect, 6),
             f32x4_attr!(GpuCompositeInstance, clip_radii, 7),
+            slot_attr!(GpuCompositeInstance, 8),
         ],
     }
 }
@@ -1735,4 +1778,63 @@ pub(crate) fn gradient_texture_upload(
         pixels: gradient_lut_pixels(stops),
         size: [GRADIENT_LUT_SAMPLES, 1],
     }
+}
+
+/// Register of the slot table: binding 13 of the clip group on WGPU and
+/// constant buffer `b13` on Direct3D 11. Must match `shader_source.rs`.
+pub(crate) const SLOT_TABLE_BINDING: u32 = 13;
+/// Slots the table holds, slot zero included: four entries each in a
+/// 16 KiB uniform, the smallest uniform block WebGL2 guarantees.
+pub(crate) const SLOT_TABLE_SLOTS: usize = 256;
+pub(crate) const SLOT_TABLE_BYTES: u64 = (SLOT_TABLE_SLOTS * size_of::<GpuSlot>()) as u64;
+
+/// One slot of the slot table, laid out as `slot_table.wgsl` reads it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub(crate) struct GpuSlot {
+    /// Device offset, opacity factor minus one, and motion mode.
+    pub(crate) now: [f32; 4],
+    /// The animation's end values and curve.
+    pub(crate) end: [f32; 4],
+    /// Start time and duration in seconds.
+    pub(crate) timing: [f32; 4],
+    /// Cubic control points.
+    pub(crate) curve: [f32; 4],
+}
+
+/// A zeroed slot table: every slot holds still.
+pub(crate) fn create_slot_buffer(device: &wgpu::Device) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("incular slot table"),
+        size: SLOT_TABLE_BYTES,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// Binds `slots` to constant buffer `b13`, which every content shader
+/// declares on Direct3D 11.
+#[cfg(incular_d3d11)]
+pub(crate) fn slot_bind_group(device: &wgpu::Device, slots: &wgpu::Buffer) -> wgpu::BindGroup {
+    let layout = device.create_bind_group_layout(&::wgpu::BindGroupLayoutDescriptor {
+        label: Some("incular slot table layout"),
+        entries: &[::wgpu::BindGroupLayoutEntry {
+            binding: SLOT_TABLE_BINDING,
+            visibility: ::wgpu::ShaderStages::VERTEX,
+            ty: ::wgpu::BindingType::Buffer {
+                ty: ::wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("incular slot table"),
+        layout: &layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: SLOT_TABLE_BINDING,
+            resource: slots.as_entire_binding(),
+        }],
+    })
 }

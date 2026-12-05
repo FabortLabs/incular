@@ -16,6 +16,7 @@ fn main() {
     let source_dir = PathBuf::from("src/shaders");
     println!("cargo:rerun-if-changed={}", source_dir.display());
     println!("cargo:rerun-if-changed=src/soft_clip.wgsl");
+    println!("cargo:rerun-if-changed=src/slot_table.wgsl");
     println!("cargo:rerun-if-changed=src/clip_math.wgsl");
     println!("cargo:rerun-if-changed=src/artistic_blend.wgsl");
     println!("cargo:rerun-if-changed=src/image_mitchell.wgsl");
@@ -42,7 +43,11 @@ fn main() {
             .expect("shader stem")
             .to_str()
             .expect("UTF-8 shader name");
-        let base = shader_source::with_shared_functions(name, base);
+        let base = shader_source::with_slots(
+            name,
+            shader_source::with_shared_functions(name, base),
+            native,
+        );
         #[cfg(feature = "d3d11")]
         if native && !matches!(name, "bootstrap_shader" | "raw_image_mip_shader") {
             fs::write(output.join(format!("{name}.hlsl")), direct3d_shader(&base))

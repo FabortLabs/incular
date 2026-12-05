@@ -323,6 +323,11 @@ impl WgpuRenderer {
         let mut transforms = vec![initial_transform];
         let mut clips = vec![initial_clip];
         let mut clip_masks: Vec<Option<ClipMask>> = vec![None];
+        // Slots enclosing the current one; allocated only by scenes with slots.
+        // Enclosing slots, with the world offset applied around each: an
+        // entry includes its enclosing slots' offsets.
+        let mut slot_stack: Vec<(u32, Offset)> = Vec::new();
+        let mut slot_offset = Offset::ZERO;
         #[cfg(not(incular_d3d11))]
         let mut has_destination_effect = None;
         #[cfg(not(incular_d3d11))]
@@ -350,6 +355,9 @@ impl WgpuRenderer {
             // it before they change it.
             let clip = *clips.last().expect("clip stack");
             let translation = transform.translation_offset();
+            if self.lowering_slot != 0 && slot_holds_still(command) {
+                self.slots.note(self.lowering_slot, SlotReach::FIXED);
+            }
             match command {
                 PaintCommand::Picture { picture } => {
                     debug_assert!(resume.is_none(), "picture references do not nest");
@@ -359,9 +367,43 @@ impl WgpuRenderer {
                     continue;
                 }
                 PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition => {}
+                PaintCommand::PushSlot { slot, kind } => {
+                    let entry = self.slots.entry(*slot);
+                    slot_stack.push((self.lowering_slot, slot_offset));
+                    // Draws of a slot past the table are placed by lowering
+                    // alone, like those of the enclosing one.
+                    if self.slots.is_tabled(*slot) {
+                        self.lowering_slot = *slot;
+                    }
+                    match kind {
+                        // Slot content moved by a world-space offset since
+                        // the scene recorded it.
+                        incular_painting::SlotKind::Translation => {
+                            let moved = entry.offset - slot_offset;
+                            slot_offset = entry.offset;
+                            transforms.push(Transform::translation(moved).then(transform));
+                        }
+                        // The group that follows fades with the slot's alpha.
+                        incular_painting::SlotKind::Opacity => {
+                            transforms.push(transform);
+                            self.slot_opacity = Some(entry.opacity);
+                        }
+                    }
+                }
+                PaintCommand::PopSlot => {
+                    if transforms.len() > 1 {
+                        transforms.pop();
+                    }
+                    (self.lowering_slot, slot_offset) =
+                        slot_stack.pop().unwrap_or((0, Offset::ZERO));
+                }
                 PaintCommand::Rect { rect, color } => {
+                    // Slot content can move to fractional pixels: it always
+                    // takes the exact-coverage path, which matches the hard
+                    // one wherever the edges are aligned.
                     if transform.is_translation()
-                        && !device_pixel_aligned(translated_rect(*rect, translation), scale)
+                        && (self.lowering_slot != 0
+                            || !device_pixel_aligned(translated_rect(*rect, translation), scale))
                     {
                         // Fractional device edges are antialiased analytically,
                         // as Skia does, instead of snapping to pixel centres.
@@ -380,6 +422,7 @@ impl WgpuRenderer {
                         // square pipeline can calculate their coverage from
                         // fragment coordinates instead of interpolated UVs.
                         instance.surface[3] = 1.;
+                        instance.slot = self.slot_draw(SlotReach::MOVES);
                         append_rrect(batches, clip, None, instance);
                     } else if transform.is_translation() {
                         append_rectangle(
@@ -411,6 +454,7 @@ impl WgpuRenderer {
                             self.target_height as f32,
                         );
                         instance.surface[3] = 3.;
+                        instance.slot = self.slot_draw(SlotReach::MOVES);
                         append_rrect(batches, clip, None, instance);
                     } else {
                         // The fast rectangle instance shader is axis-aligned.
@@ -462,34 +506,36 @@ impl WgpuRenderer {
                 }
                 // Common solid rounded primitives retain painter order even on
                 // renderers that do not yet select the analytic pipeline.
-                PaintCommand::RRect { rrect, brush } => append_rrect(
-                    batches,
-                    clip,
-                    self.ensure_gradient(brush),
-                    rrect_instance(
+                PaintCommand::RRect { rrect, brush } => {
+                    let gradient = self.ensure_gradient(brush);
+                    let mut instance = rrect_instance(
                         *rrect,
                         brush,
                         transform,
                         scale,
                         self.target_width as f32,
                         self.target_height as f32,
-                    ),
-                ),
+                    );
+                    // Gradients are placed in device space and stay behind.
+                    instance.slot = self.slot_draw(if gradient.is_some() {
+                        SlotReach::FIXED
+                    } else {
+                        SlotReach::MOVES
+                    });
+                    append_rrect(batches, clip, gradient, instance);
+                }
                 PaintCommand::Border { rrect, border } if border.width > 0. => {
                     // Inside-aligned border: analytical shader discards the inset.
-                    append_rrect(
-                        batches,
-                        clip,
-                        None,
-                        border_instance(
-                            *rrect,
-                            *border,
-                            transform,
-                            scale,
-                            self.target_width as f32,
-                            self.target_height as f32,
-                        ),
+                    let mut instance = border_instance(
+                        *rrect,
+                        *border,
+                        transform,
+                        scale,
+                        self.target_width as f32,
+                        self.target_height as f32,
                     );
+                    instance.slot = self.slot_draw(SlotReach::MOVES);
+                    append_rrect(batches, clip, None, instance);
                 }
                 // The analytic shader reserves zero width for filled primitives.
                 // A width-zero analytic Border has no paint; a Flutter hairline
@@ -538,7 +584,10 @@ impl WgpuRenderer {
                             self.target_height as f32 / scale,
                         ),
                     );
-                    if glyph_run_outside_clip(run, transform, clip, target) {
+                    // Slot content may move into the clip: the scene culled it.
+                    if self.lowering_slot == 0
+                        && glyph_run_outside_clip(run, transform, clip, target)
+                    {
                         self.counters.glyph_runs_culled += 1;
                         command_index += 1;
                         continue;
@@ -550,6 +599,12 @@ impl WgpuRenderer {
                         scale,
                     };
                     let paint = GlyphRunPaint::new(color, glyph_surface);
+                    // Pixel-snapped text keeps its horizontal mask phase.
+                    let glyph_slot = self.slot_draw(if transform.is_translation() {
+                        SlotReach::SNAPPED
+                    } else {
+                        SlotReach::MOVES
+                    });
                     // Bindings to build once the run is resolved: the
                     // resolver holds the shared lock that building one takes.
                     let mut stale_pages: Vec<(u16, u64)> = Vec::new();
@@ -588,13 +643,10 @@ impl WgpuRenderer {
                                 stale_pages.push(page);
                             }
                         }
-                        append_glyph(
-                            batches,
-                            clip,
-                            clear,
-                            entry.page,
-                            glyph_instance(run, glyph.offset, entry, &paint, glyph_surface, origin),
-                        );
+                        let mut instance =
+                            glyph_instance(run, glyph.offset, entry, &paint, glyph_surface, origin);
+                        instance.slot = glyph_slot;
+                        append_glyph(batches, clip, clear, entry.page, instance);
                     }
                     drop(resolver);
                     // The run pinned these pages as it resolved them, so their
@@ -672,12 +724,19 @@ impl WgpuRenderer {
                             color,
                         }
                     });
+                    let mut instance = instance.with_image_sampling(sampler, mip_lod);
+                    // A filter carries the enclosing opacity in its parameters.
+                    instance.slot = self.slot_draw(if filter_params.is_some() {
+                        SlotReach::FIXED
+                    } else {
+                        SlotReach::ANY
+                    });
                     append_image(
                         batches,
                         clip,
                         image.id(),
                         sampler,
-                        instance.with_image_sampling(sampler, mip_lod),
+                        instance,
                         filter_params,
                         |params| self.filtered_image_bind_group(image.id(), sampler, params),
                     );
@@ -691,7 +750,7 @@ impl WgpuRenderer {
                     let end = find_opacity_end(commands, command_index)?;
                     let start = command_index + 1;
                     let parent_clip = clip;
-                    let normalized = normalize_opacity(*alpha);
+                    let normalized = normalize_opacity(self.slot_opacity.take().unwrap_or(*alpha));
                     command_index = end.saturating_add(1);
                     if normalized <= 0. {
                         self.counters.opacity_zero_fast_paths += 1;
@@ -736,7 +795,7 @@ impl WgpuRenderer {
                         },
                         normalized,
                     )? {
-                        batches.push(batch);
+                        batches.push(self.slot_composite(batch));
                     }
                     continue;
                 }
@@ -2007,6 +2066,8 @@ impl WgpuRenderer {
             self.offscreen_target_pool.recycle(previous.target);
         }
         let saved_target = (self.target_width, self.target_height, self.target_origin);
+        // The group renders without the table: the composite carries the slot.
+        let saved_slot = std::mem::take(&mut self.lowering_slot);
         self.target_width = width;
         self.target_height = height;
         self.target_origin = target.origin;
@@ -2032,6 +2093,7 @@ impl WgpuRenderer {
         self.target_height = saved_target.1;
         self.target_origin = saved_target.2;
         self.backdrop_scope = saved_scope;
+        self.lowering_slot = saved_slot;
         self.offscreen_nesting_depth = self.offscreen_nesting_depth.saturating_sub(1);
         Ok(rendered?.then_some((target, false)))
     }

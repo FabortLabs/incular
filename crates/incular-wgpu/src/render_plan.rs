@@ -761,9 +761,15 @@ pub(crate) fn append_rectangle(
             clip: old,
             instances,
         },
-        DrawBatch::Glyphs { bounds, .. },
+        DrawBatch::Glyphs {
+            bounds,
+            instances: glyphs,
+            ..
+        },
     ] = batches.as_mut_slice()
         && *old == clip
+        // Hard rectangles never sit in a slot; text that does may move.
+        && same_slot(glyphs, 0)
         && !bounds.touches(rect_device_bounds(instance.rect, scale), 2.)
     {
         instances.push(instance);
@@ -791,6 +797,8 @@ pub(crate) fn append_glyph(
         && *old_page == page
         && *old_clip == clip
         && *old_clear == clear
+        // Each text batch moves with one slot.
+        && same_slot(instances, instance.slot)
     {
         bounds.add(glyph_bounds(&instance));
         instances.push(instance);
@@ -835,12 +843,17 @@ pub(crate) fn append_image(
             instances,
             filter,
         },
-        DrawBatch::Glyphs { bounds, .. },
+        DrawBatch::Glyphs {
+            bounds,
+            instances: glyphs,
+            ..
+        },
     ] = batches.as_mut_slice()
         && *old_image == image
         && *old_sampling == sampling
         && *old_clip == clip
         && filter.as_ref().map(|filter| filter.params) == filter_params
+        && same_slot(glyphs, instance.slot)
         // A row's icon (one shared image) followed by its label: as for
         // `append_rectangle`, an icon no earlier label touches joins the
         // icon batch ahead of that label. Antialiased image edges reach a
@@ -875,6 +888,12 @@ pub(crate) fn is_square_rect(instance: &GpuRRectInstance) -> bool {
     instance.radii == [0.; 4]
 }
 
+/// Whether the glyphs of a text batch move with `slot`. A draw only moves
+/// past text that stays where it is relative to the draw.
+pub(crate) fn same_slot(glyphs: &[GpuGlyphInstance], slot: u32) -> bool {
+    glyphs.first().is_some_and(|glyph| glyph.slot == slot)
+}
+
 /// Whether `instance` leaves its target unchanged: a solid fill whose colour
 /// is fully transparent, drawn source-over.
 pub(crate) fn rrect_is_invisible(instance: &GpuRRectInstance) -> bool {
@@ -906,10 +925,15 @@ pub(crate) fn append_rrect(
             gradient: old_gradient,
             instances,
         },
-        DrawBatch::Glyphs { bounds, .. },
+        DrawBatch::Glyphs {
+            bounds,
+            instances: glyphs,
+            ..
+        },
     ] = batches.as_mut_slice()
         && *old == clip
         && *old_gradient == gradient
+        && same_slot(glyphs, instance.slot)
         // The analytic quad's fringe reaches two device pixels past its
         // rectangle; one more stays clear of glyph filtering. As for
         // `append_rectangle`, a card or button background that no label
@@ -999,6 +1023,7 @@ pub(crate) fn clip_path_instance(
 ) -> GpuPathInstance {
     let (affine, translation) = physical_affine(transform, scale);
     GpuPathInstance {
+        slot: 0,
         affine,
         translation,
         surface: [width, height, 0., 0.],
@@ -1028,6 +1053,7 @@ pub(crate) fn path_instance(
     }
     let (affine, translation) = physical_affine(placement.transform, placement.scale);
     GpuPathInstance {
+        slot: 0,
         affine,
         translation,
         surface: [
@@ -1145,6 +1171,7 @@ pub(crate) fn projective_solid_stroke_instance(
         return None;
     }
     Some(GpuPathInstance {
+        slot: 0,
         affine,
         translation,
         surface: [surface[0], surface[1], w0 as f32, 0.],
@@ -1223,6 +1250,7 @@ pub(crate) fn rrect_instance(
     let (affine, translation) = physical_affine(transform, scale);
 
     GpuRRectInstance {
+        slot: 0,
         rect: [
             rect.origin.x,
             rect.origin.y,
@@ -1375,6 +1403,7 @@ pub(crate) fn glyph_instance(
         // The phase was rasterized into the mask. Integer quad coordinates
         // sample texel centers exactly instead of blurring the mask a second time.
         return GpuGlyphInstance {
+            slot: 0,
             rect: [
                 origin.x.floor() + f32::from(entry.bearing_x),
                 origin.y.floor() - f32::from(entry.bearing_y) - f32::from(entry.height),
@@ -1383,7 +1412,14 @@ pub(crate) fn glyph_instance(
             ],
             affine: [1., 0., 0., 1.],
             translation: [0.; 4],
-            surface: [surface.width, surface.height, 0., 0.],
+            // The unrounded baseline lets a slot round a vertical move again.
+            surface: [
+                surface.width,
+                surface.height,
+                (run.origin.y - offset.y + surface.transform.translation_offset().y)
+                    * surface.scale,
+                1.,
+            ],
             uv: entry.uv_rect(),
             color: paint.color,
         };
@@ -1396,6 +1432,7 @@ pub(crate) fn glyph_instance(
         - offset.y
         - (f32::from(entry.bearing_y) + f32::from(entry.height)) / surface.scale;
     GpuGlyphInstance {
+        slot: 0,
         rect: [
             x,
             y,
@@ -1495,6 +1532,7 @@ pub(crate) fn image_instance(
     let image_height = image.decoded().height() as f32;
     let (affine, translation) = physical_affine(transform, scale);
     GpuImageInstance {
+        slot: 0,
         rect: [
             destination.origin.x,
             destination.origin.y,
@@ -1637,6 +1675,7 @@ pub(crate) fn projective_composite_instance(
         return None;
     }
     Some(GpuCompositeInstance {
+        slot: 0,
         // Negative mode uses the three available vec4 payloads as columns;
         // the shared affine upload layout and clip fields remain unchanged.
         rect: [u[0], u[1], u[2], 0.],
@@ -1668,6 +1707,7 @@ pub(crate) fn composite_instance_with_color(
     shadow: bool,
 ) -> GpuCompositeInstance {
     GpuCompositeInstance {
+        slot: 0,
         rect: ndc_placement(target, parent, scale),
         uv: [0., 0., 1., 1.],
         alpha: [normalize_opacity(alpha), 0., 0., 0.],
@@ -1685,6 +1725,7 @@ pub(crate) fn blend_instance(
     mode: BlendMode,
 ) -> GpuCompositeInstance {
     GpuCompositeInstance {
+        slot: 0,
         rect: ndc_placement(target, parent, scale),
         uv: [0., 0., 1., 1.],
         alpha: [1., 0., 0., 0.],

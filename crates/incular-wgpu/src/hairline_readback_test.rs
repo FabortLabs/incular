@@ -1,11 +1,12 @@
 use super::*;
 use crate::{
+    built_in_shaders::{PATH_SHADER, decode},
     compositor::{
         commands_have_destination_blend, destination_composition_scope,
         destination_hairline_fixture,
     },
     geometry::tessellate_hairline,
-    pipelines::{path_instance_layout, path_vertex_layout},
+    pipelines::{create_slot_buffer, path_instance_layout, path_vertex_layout},
 };
 use wgpu::util::DeviceExt;
 
@@ -35,7 +36,7 @@ fn hairline_path_shader_readback_keeps_the_same_single_pixel_coverage_under_scal
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("hairline production path shader"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/path_shader.wgsl").into()),
+        source: decode(PATH_SHADER),
     });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("hairline path readback"),
@@ -79,6 +80,15 @@ fn hairline_path_shader_readback_keeps_the_same_single_pixel_coverage_under_scal
         })
         .create_view(&Default::default());
     let sampler = device.create_sampler(&Default::default());
+    let slot_table = create_slot_buffer(&device);
+    let slots = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("slot table"),
+        layout: &pipeline.get_bind_group_layout(1),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 13,
+            resource: slot_table.as_entire_binding(),
+        }],
+    });
     let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout: &pipeline.get_bind_group_layout(0),
@@ -202,6 +212,7 @@ fn hairline_path_shader_readback_keeps_the_same_single_pixel_coverage_under_scal
             pass.set_viewport(0., 0., width as f32, height as f32, 0., 1.);
             pass.set_scissor_rect(0, 0, width, height);
             pass.set_bind_group(0, &bindings, &[]);
+            pass.set_bind_group(1, &slots, &[]);
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_vertex_buffer(1, instances.slice(..));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);

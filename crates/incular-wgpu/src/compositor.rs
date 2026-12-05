@@ -406,6 +406,9 @@ pub(crate) fn display_list_composition_bounds(
             PaintCommand::PushClip { .. }
             | PaintCommand::PushSurfacePartition { .. }
             | PaintCommand::PopSurfacePartition
+            // Frames that move slots never promote a destination group.
+            | PaintCommand::PushSlot { .. }
+            | PaintCommand::PopSlot
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipOval { .. }
             | PaintCommand::PushClipPath { .. }

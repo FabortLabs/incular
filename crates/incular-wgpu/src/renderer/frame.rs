@@ -669,8 +669,6 @@ impl WgpuRenderer {
         list: &DisplayList,
         scale_factor: f64,
     ) -> Result<FrameOutcome, RendererError> {
-        #[cfg(not(incular_d3d11))]
-        self.soft_clips.clear();
         // Includes source retirement for this scene in the frame's counters.
         let before = self.counters;
         self.release_opacity_sources(list.retired_opacity_sources());
@@ -690,10 +688,17 @@ impl WgpuRenderer {
         // lowering, uploads, encoding and presentation entirely. Retained
         // layer images can change pixels under one list, and a capture
         // needs a frame to read back, so both always render.
+        let slots = list.slot_table();
         let scene = list
             .revision()
             .filter(|_| !list.has_layer_images())
-            .map(|revision| (revision, scale));
+            .map(|revision| {
+                (
+                    revision,
+                    scale,
+                    slots.map(incular_painting::SlotTable::revision),
+                )
+            });
         if scene.is_some() && scene == self.presented_scene && !self.capture_requested {
             return Ok(FrameOutcome::Unchanged);
         }
@@ -709,21 +714,47 @@ impl WgpuRenderer {
         self.target_width = target_width;
         self.target_height = target_height;
         self.target_origin = target_origin;
-        self.offscreen_target_pool.begin_frame(
-            self.counters.frames,
-            self.config.width as usize * self.config.height as usize * 4,
-        );
-        self.begin_backdrop_frame();
         let prepare_started = incular_core::time::Instant::now();
-        if list.has_layer_images() {
-            self.prepare_retained_layer_images(list.commands())?;
-        }
-        let batches = self.lower_commands(
-            list.commands(),
+        // The scene only moved or faded slots since the last lowering: draw
+        // its batches again with a new slot table.
+        let lowered = LoweredScene {
+            revision: list.revision(),
             scale,
-            Transform::translation(Offset::new(-target_origin.x, -target_origin.y)),
-            ClipState::Unbounded,
-        )?;
+            width: self.config.width,
+            height: self.config.height,
+            textures: self.shared.texture_eviction_revision(),
+        };
+        let reuse = !self.capture_requested
+            && !promote_destination
+            && self.slots.key == Some(lowered)
+            && self.slots.prepare(slots, scale, prepare_started);
+        let batches = if reuse {
+            self.counters.slot_table_frames += 1;
+            std::mem::take(&mut self.slots.batches)
+        } else {
+            #[cfg(not(incular_d3d11))]
+            self.soft_clips.clear();
+            self.offscreen_target_pool.begin_frame(
+                self.counters.frames,
+                self.config.width as usize * self.config.height as usize * 4,
+            );
+            self.begin_backdrop_frame();
+            if list.has_layer_images() {
+                self.prepare_retained_layer_images(list.commands())?;
+            }
+            self.slots.begin_lowering(slots, prepare_started);
+            self.lowering_slot = 0;
+            let batches = self.lower_commands(
+                list.commands(),
+                scale,
+                Transform::translation(Offset::new(-target_origin.x, -target_origin.y)),
+                ClipState::Unbounded,
+            );
+            self.lowering_slot = 0;
+            self.slots.prepare_lowered(slots, scale, prepare_started);
+            batches?
+        };
+        self.counters.slot_table_upload_bytes += self.slots.write(&self.queue, &self.slot_buffer);
         let FrameTally {
             rectangles,
             glyphs,
@@ -908,7 +939,9 @@ impl WgpuRenderer {
                 native.surface.configure(&self.device, &self.config);
             }
         } else {
-            self.presented_scene = scene;
+            // A frame of a running slot animation is not the scene at rest.
+            self.presented_scene =
+                scene.filter(|_| !slots.is_some_and(|table| table.is_animating(prepare_started)));
         }
         #[cfg(feature = "gpu-profiling")]
         if self.gpu_timing_supported() {
@@ -927,26 +960,42 @@ impl WgpuRenderer {
         }
         let submit_us = us_since(encode_started);
         let encode_us = submit_us;
-        self.counters.frames += 1;
-        // Report this frame's image use to the shared owner (batched,
-        // generation-checked) and drop locally stale entries before the
-        // age-based eviction below. Submitted work stays valid through the
-        // wgpu lifetime contract.
-        self.sync_shared_textures();
-        // Frame-pinned atlas pages protected this frame's emitted batches
-        // from shared eviction; submission is done, so release the pins.
-        self.frame_pinned_glyph_pages.clear();
-        self.shared.release_glyph_frame_protection();
-        self.evict_unused_images();
-        self.evict_unused_path_meshes();
-        self.evict_unused_gradients();
-        self.evict_offscreen_cache();
-        self.offscreen_target_pool
-            .evict_unused(self.counters.frames, OFFSCREEN_POOL_MAX_UNUSED_FRAMES);
-        self.offscreen_stencils
-            .evict_unused(self.counters.frames, OFFSCREEN_STENCIL_MAX_UNUSED_FRAMES);
-        self.evict_unused_destination_targets();
-        self.trim_instance_staging();
+        // Keep the batches while a later frame could redraw them with only
+        // the slot table changed.
+        if scene.is_some()
+            && !has_destination_blend
+            && !reconfigure_after_present
+            && self.slots.lowered.len() > 1
+        {
+            self.slots.batches = batches;
+            self.slots.key = Some(lowered);
+        } else {
+            self.slots.key = None;
+        }
+        // A redrawn frame used no resource the lowered one did not: the
+        // resources age by lowered frames, so the kept batches stay valid.
+        if !reuse {
+            self.counters.frames += 1;
+            // Report this frame's image use to the shared owner (batched,
+            // generation-checked) and drop locally stale entries before the
+            // age-based eviction below. Submitted work stays valid through the
+            // wgpu lifetime contract.
+            self.sync_shared_textures();
+            // Frame-pinned atlas pages protected this frame's emitted batches
+            // from shared eviction; submission is done, so release the pins.
+            self.frame_pinned_glyph_pages.clear();
+            self.shared.release_glyph_frame_protection();
+            self.evict_unused_images();
+            self.evict_unused_path_meshes();
+            self.evict_unused_gradients();
+            self.evict_offscreen_cache();
+            self.offscreen_target_pool
+                .evict_unused(self.counters.frames, OFFSCREEN_POOL_MAX_UNUSED_FRAMES);
+            self.offscreen_stencils
+                .evict_unused(self.counters.frames, OFFSCREEN_STENCIL_MAX_UNUSED_FRAMES);
+            self.evict_unused_destination_targets();
+            self.trim_instance_staging();
+        }
         self.idle_trim_at = Some(Instant::now() + IDLE_TRIM_DELAY);
         self.counters.rectangle_instances += rectangles as u64;
         self.counters.glyph_instances += glyphs as u64;

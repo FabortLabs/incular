@@ -60,6 +60,8 @@ impl BatchPlan {
                 PaintCommand::Image { .. }
                 | PaintCommand::LayerImage { .. }
                 | PaintCommand::PushSurfacePartition { .. }
+                | PaintCommand::PushSlot { .. }
+                | PaintCommand::PopSlot
                 | PaintCommand::PopSurfacePartition
                 | PaintCommand::RRect { .. }
                 | PaintCommand::Border { .. }

@@ -282,12 +282,23 @@ impl WgpuRenderer {
     ) -> Result<OffscreenTarget, RendererError> {
         let (width, height) = scene.physical_size();
         let scale = scene.pixel_ratio() as f32;
+        // The image shows its slots where they are now; the window's slot
+        // table does not reach it.
+        let list = scene.display_list();
+        let window_slots = std::mem::replace(
+            &mut self.slots,
+            SlotFrame::baking(list.slot_table(), incular_core::time::Instant::now()),
+        );
+        let window_slot = std::mem::take(&mut self.lowering_slot);
         let batches = self.lower_commands(
-            scene.display_list().commands(),
+            list.commands(),
             scale,
             Transform::IDENTITY,
             ClipState::Unbounded,
-        )?;
+        );
+        self.slots = window_slots;
+        self.lowering_slot = window_slot;
+        let batches = batches?;
         let label = "incular retained boundary image";
         let output = self.create_offscreen_target(width, height, label);
         if !batches.iter().any(batch_reads_destination) {

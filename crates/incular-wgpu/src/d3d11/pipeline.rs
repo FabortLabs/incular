@@ -103,6 +103,7 @@ impl Device {
                         VertexFormat::Float32 => DXGI_FORMAT_R32_FLOAT,
                         VertexFormat::Float32x2 => DXGI_FORMAT_R32G32_FLOAT,
                         VertexFormat::Float32x4 => DXGI_FORMAT_R32G32B32A32_FLOAT,
+                        VertexFormat::Uint32 => DXGI_FORMAT_R32_UINT,
                         _ => unreachable!("renderer vertex format"),
                     },
                     InputSlot: slot as u32,

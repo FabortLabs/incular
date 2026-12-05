@@ -32,7 +32,11 @@ fn built_in_shaders_translate_to_webgl2_glsl() {
         let base = std::fs::read_to_string(&path).unwrap();
         let source = shader_source::with_soft_clip(
             stem,
-            shader_source::with_shared_functions(stem, base),
+            shader_source::with_slots(
+                stem,
+                shader_source::with_shared_functions(stem, base),
+                false,
+            ),
             false,
         );
         let module = naga::front::wgsl::parse_str(&source).unwrap();
