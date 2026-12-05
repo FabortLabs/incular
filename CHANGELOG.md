@@ -885,6 +885,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Baseline-aligned Table cells now use the table's configured text
+  baseline rather than always aligning on the alphabetic baseline.
+
 - Stack, IndexedStack, and Wrap calculate alphabetic and ideographic text
   alignment separately after placing their children.
 

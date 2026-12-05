@@ -500,7 +500,7 @@ impl WidgetTree {
                     let node = tree.render_live(child, "table child remains live");
                     let mut cell = incular_layout::TableChild::new(node.size)
                         .with_vertical_alignment(alignment(tree, child));
-                    cell.baseline = node.baseline;
+                    cell.baseline = text_baseline.and_then(|policy| node.selected_baseline(policy));
                     cell
                 };
                 if stretch {

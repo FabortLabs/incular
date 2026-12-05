@@ -675,6 +675,9 @@ impl WidgetTree {
             RenderKind::AnimationTicker { .. } => {
                 self.layout_baseline_proxy(id, children.first().copied(), constraints)?
             }
+            RenderKind::ProxyLayout { mode: ChildLayoutMode::TableCell(_) } => {
+                self.layout_baseline_proxy(id, children.first().copied(), constraints)?
+            }
             RenderKind::ProxyLayout { mode } => {
                 let Some(&child) = children.first() else {
                     self.render_live_mut(id, "childless layout proxy remains live")
@@ -747,8 +750,7 @@ impl WidgetTree {
                     }
                     ChildLayoutMode::MaxIntrinsicSize { .. }
                     | ChildLayoutMode::SemanticAnnotation
-                    | ChildLayoutMode::SemanticBlocker
-                    | ChildLayoutMode::TableCell(_) => {
+                    | ChildLayoutMode::SemanticBlocker => {
                         self.layout_render(child, constraints)?;
                         let child = self.render_live(child, "proxy child remains live");
                         let (size, baseline) = (child.size, child.baseline);
@@ -756,6 +758,7 @@ impl WidgetTree {
                             .baseline = baseline;
                         (size, ChildOffsets::One(Offset::ZERO))
                     }
+                    ChildLayoutMode::TableCell(_) => unreachable!("table cell layout is handled above"),
                     ChildLayoutMode::IgnoreBaseline => {
                         self.layout_render(child, constraints)?;
                         let size = self

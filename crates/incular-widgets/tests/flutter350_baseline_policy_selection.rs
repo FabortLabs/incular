@@ -471,3 +471,61 @@ fn stacks_and_wraps_choose_each_baseline_after_positioning() {
         }
     }
 }
+
+#[test]
+fn table_positions_baseline_cells_using_its_configured_policy() {
+    use incular_config::TextDirection;
+    use incular_widgets::{
+        ConstrainedBox, Table, TableCell, TableCellVerticalAlignment, TableColumnWidth,
+    };
+
+    let cell = |key: &'static str, alpha, ideo| {
+        Widget::from(ConstrainedBox::new(
+            Constraints::tight(Size::new(30., 40.)),
+            CustomSingleChildLayout::without_child(Metrics([alpha, ideo])),
+        ))
+        .with_key(key)
+    };
+    let scene = |policy, ai, bi| {
+        Table::new(
+            2,
+            [
+                Widget::from(
+                    TableCell::new(cell("A", Some(10.), ai))
+                        .vertical_alignment(TableCellVerticalAlignment::Baseline),
+                ),
+                cell("B", Some(35.), bi),
+            ],
+        )
+        .default_column_width(TableColumnWidth::Fixed(30.))
+        .default_vertical_alignment(TableCellVerticalAlignment::Baseline)
+        .text_direction(TextDirection::Ltr)
+        .text_baseline(policy)
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(Ideographic, Some(30.), Some(5.))).unwrap();
+    let id = tree.render_id(root).unwrap();
+    let bounds = Constraints::at_most(120., 150.);
+    for (policy, ai, bi, row, ay, by) in [
+        (Ideographic, Some(30.), Some(5.), Some(30.), 0., 25.),
+        (Alphabetic, Some(30.), Some(5.), Some(35.), 25., 0.),
+        (Ideographic, Some(30.), None, Some(30.), 0., 30.),
+        (Ideographic, None, None, None, 0., 0.),
+    ] {
+        tree.update(root, scene(policy, ai, bi)).unwrap();
+        tree.layout(bounds).unwrap();
+        assert_eq!(tree.render_id(root), Some(id));
+        for text in [Alphabetic, Ideographic] {
+            assert_eq!(tree.baseline_for(id, text), row, "{policy:?}");
+        }
+        for (key, expected_y) in [("A", ay), ("B", by)] {
+            let child = tree.element_with_key(&key.into()).unwrap();
+            assert_eq!(
+                tree.element_bounds(child).unwrap().origin.y,
+                expected_y,
+                "{policy:?} {key}"
+            );
+        }
+    }
+}

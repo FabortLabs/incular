@@ -406,4 +406,63 @@ void main() {
       ), expected);
     }
   });
+
+  testWidgets('table row placement uses the configured text baseline', (
+    tester,
+  ) async {
+    const cellA = ValueKey('A');
+    const cellB = ValueKey('B');
+    RenderTable? original;
+    for (final (policy, ai, bi, row, ay, by)
+        in <(TextBaseline, double?, double?, double?, double, double)>[
+          (TextBaseline.ideographic, 30, 5, 30, 0, 25),
+          (TextBaseline.alphabetic, 30, 5, 35, 25, 0),
+          (TextBaseline.ideographic, 30, null, 30, 0, 30),
+          (TextBaseline.ideographic, null, null, null, 0, 0),
+        ]) {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: _ActualBaselineProbe(
+              child: Table(
+                defaultColumnWidth: const FixedColumnWidth(30),
+                defaultVerticalAlignment: TableCellVerticalAlignment.baseline,
+                textBaseline: policy,
+                children: [
+                  TableRow(
+                    children: [
+                      TableCell(
+                        verticalAlignment: TableCellVerticalAlignment.baseline,
+                        child: SizedBox(
+                          key: cellA,
+                          height: 40,
+                          child: _TwoBaselines(alpha: 10, ideo: ai),
+                        ),
+                      ),
+                      SizedBox(
+                        key: cellB,
+                        height: 40,
+                        child: _TwoBaselines(alpha: 35, ideo: bi),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      final table = tester.renderObject<RenderTable>(find.byType(Table));
+      original ??= table;
+      expect(table, same(original));
+      final box = tester.renderObject<_ActualBaselineProbeBox>(
+        find.byType(_ActualBaselineProbe),
+      );
+      expect(box.measured, (row, row));
+      final top = tester.getTopLeft(find.byType(Table)).dy;
+      expect(tester.getTopLeft(find.byKey(cellA)).dy - top, ay);
+      expect(tester.getTopLeft(find.byKey(cellB)).dy - top, by);
+    }
+  });
 }

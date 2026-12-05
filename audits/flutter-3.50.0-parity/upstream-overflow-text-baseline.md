@@ -134,3 +134,21 @@ Live layout now selects each baseline after placement, including
 through positioned parent data. Dry and live queries agree with the
 reference. All six pinned fixture tests and 19 focused native tests
 passed. These are authored checks, not additional registrations.
+
+## Table uses its configured policy to place a baseline-aligned row
+
+In the mounted pinned fixture, the same Table switches from ideographic
+to alphabetic and back. With a 30 px common ideographic baseline the
+second cell sits 25 px lower; choosing alphabetic instead gives a 35 px
+baseline and moves the first cell down 25 px. Both live baseline queries
+return the row's chosen metric. A cell without a real metric in the
+chosen policy follows Flutter's zero-offset baseline input; if neither
+cell has it, the row has no real baseline. One cell supplies its
+alignment through a separate TableCell parent-data widget.
+
+Before the repair Incular returned the alphabetic 35 for the row even
+when configured for ideographic. The same retained table now queries
+the requested child metric for placement, including across TableCell.
+Seven pinned fixture tests and 22 focused native tests passed. This
+is a live layout comparison; it does not claim that baseline-aligned
+dry table size is available or add an original registration.
