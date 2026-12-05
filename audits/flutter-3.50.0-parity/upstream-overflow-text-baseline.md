@@ -173,3 +173,14 @@ measurements without that cache collision. Before the repair it
 returned no ListBody dry baseline at all. Eight pinned fixture and 19
 focused native tests passed. This authored evidence
 does not add an original registration.
+
+## OverflowBar selects both live policies after switching to a column
+
+The pinned retained fixture starts with a single row (baseline 10/20),
+overflows downward (44/20), and reverses the overflow upward (10/54).
+The earlier native code reported 10 for both policies in the row.
+The repaired render box independently finds the highest real baseline
+for each policy after placing the children. Flutter's separate dry
+overflow rule still takes the first eligible baseline in visual order,
+which yields 50/20 going down and 10/60 going up in this example.
+Nine pinned fixture and 25 focused native cases passed.

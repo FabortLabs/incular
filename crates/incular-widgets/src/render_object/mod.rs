@@ -571,6 +571,7 @@ impl RenderFeatureState {
             | RenderKind::IndexedStack { .. }
             | RenderKind::Wrap { .. }
             | RenderKind::ListBody { .. }
+            | RenderKind::OverflowBar { .. }
             | RenderKind::Align { .. }
             | RenderKind::Padding { .. }
             | RenderKind::Constrained { .. }

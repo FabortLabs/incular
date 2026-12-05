@@ -576,3 +576,56 @@ fn list_body_uses_actual_child_order_and_dry_axis_specific_order() {
         assert_eq!(tree.dry_layout_size(id, bounds), tree.render_size(id));
     }
 }
+
+#[test]
+fn overflow_bar_keeps_distinct_live_baselines_when_wrapping_or_reversing() {
+    use incular_config::{TextDirection, VerticalDirection};
+    use incular_widgets::{ConstrainedBox, Directionality, OverflowBar};
+
+    let scene = |direction| {
+        let child = |metrics| {
+            ConstrainedBox::new(
+                Constraints::tight(Size::new(40., 30.)),
+                CustomSingleChildLayout::without_child(Metrics(metrics)),
+            )
+        };
+        Directionality::new(
+            TextDirection::Ltr,
+            Widget::from(
+                OverflowBar::new([child([Some(50.), Some(20.)]), child([Some(10.), Some(60.)])])
+                    .overflow_spacing(4.)
+                    .overflow_direction(direction),
+            )
+            .with_key("bar"),
+        )
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(VerticalDirection::Down)).unwrap();
+    let mut original = None;
+    for (width, direction, actual, dry) in [
+        (100., VerticalDirection::Down, [10., 20.], [10., 20.]),
+        (60., VerticalDirection::Down, [44., 20.], [50., 20.]),
+        (60., VerticalDirection::Up, [10., 54.], [10., 60.]),
+    ] {
+        tree.update(root, scene(direction)).unwrap();
+        let bounds = Constraints::at_most(width, 150.);
+        tree.layout(bounds).unwrap();
+        let id = tree
+            .render_id(tree.element_with_key(&"bar".into()).unwrap())
+            .unwrap();
+        assert_eq!(id, *original.get_or_insert(id));
+        for (index, policy) in [Alphabetic, Ideographic].into_iter().enumerate() {
+            assert_eq!(
+                tree.baseline_for(id, policy),
+                Some(actual[index]),
+                "{policy:?}"
+            );
+            assert_eq!(
+                tree.dry_baseline(id, bounds, policy),
+                Some(dry[index]),
+                "{policy:?}"
+            );
+        }
+    }
+}

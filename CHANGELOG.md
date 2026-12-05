@@ -891,8 +891,8 @@ a version and date when publishing.
 - Baseline-aligned Table cells now use the table's configured text
   baseline rather than always aligning on the alphabetic baseline.
 
-- Stack, IndexedStack, and Wrap calculate alphabetic and ideographic text
-  alignment separately after placing their children.
+- Stack, IndexedStack, Wrap, and OverflowBar calculate alphabetic and
+  ideographic text alignment separately after placing their children.
 
 - Size-change notifications and animation wrappers no longer affect
   how their text child aligns to a baseline.

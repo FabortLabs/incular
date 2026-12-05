@@ -230,7 +230,7 @@ impl WidgetTree {
             } => {
                 if children.is_empty() {
                     self.render_live_mut(id, "overflow bar remains live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     return Ok((constraints.smallest(), ChildOffsets::default()));
                 }
 
@@ -250,14 +250,14 @@ impl WidgetTree {
                 let row_width = children_width + spacing * (count - 1.0);
                 let max_width = constraints.max_width();
                 let rtl = text_direction == TextDirection::Rtl;
-                let mut baseline = incular_layout::BaselineOffset::NO_BASELINE;
+                let mut alphabetic = incular_layout::BaselineOffset::NO_BASELINE;
+                let mut ideographic = incular_layout::BaselineOffset::NO_BASELINE;
                 let mut placement = |child: &RenderObjectId, position: Offset| {
-                    let child_baseline = self
+                    let (a, i) = self
                         .render_live(child, "overflow bar child remains live")
-                        .baseline;
-                    baseline = baseline.min_of(
-                        incular_layout::BaselineOffset::new(child_baseline) + position.y,
-                    );
+                        .shifted_baseline_metrics(position.y);
+                    alphabetic = alphabetic.min_of(incular_layout::BaselineOffset::new(a));
+                    ideographic = ideographic.min_of(incular_layout::BaselineOffset::new(i));
                     position
                 };
                 let (size, offsets) = if row_width > max_width {
@@ -356,7 +356,7 @@ impl WidgetTree {
                     (size, offsets)
                 };
                 self.render_live_mut(id, "overflow bar remains live")
-                    .baseline = baseline.offset();
+                    .set_baseline_metrics(alphabetic.offset(), ideographic.offset());
                 (size, offsets)
             }
             RenderKind::Wrap { wrap, .. } => {

@@ -528,4 +528,57 @@ void main() {
       }
     }
   });
+
+  testWidgets('OverflowBar selects each live baseline in both axes', (
+    tester,
+  ) async {
+    for (final (width, direction, actual, dry)
+        in <
+          (double, VerticalDirection, (double?, double?), (double?, double?))
+        >[
+          (100, VerticalDirection.down, (10, 20), (10, 20)),
+          (60, VerticalDirection.down, (44, 20), (50, 20)),
+          (60, VerticalDirection.up, (10, 54), (10, 60)),
+        ]) {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: width, maxHeight: 150),
+              child: _ActualBaselineProbe(
+                child: OverflowBar(
+                  overflowSpacing: 4,
+                  overflowDirection: direction,
+                  children: const [
+                    SizedBox(
+                      width: 40,
+                      height: 30,
+                      child: _TwoBaselines(alpha: 50, ideo: 20),
+                    ),
+                    SizedBox(
+                      width: 40,
+                      height: 30,
+                      child: _TwoBaselines(alpha: 10, ideo: 60),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final box = tester.renderObject<_ActualBaselineProbeBox>(
+        find.byType(_ActualBaselineProbe),
+      );
+      expect(box.measured, actual);
+      // A different height cap gives the dry query its own cache entry.
+      // The children are fixed at 30px, so their geometry is unchanged.
+      final bounds = BoxConstraints(maxWidth: width, maxHeight: 149);
+      expect((
+        box.child!.getDryBaseline(bounds, TextBaseline.alphabetic),
+        box.child!.getDryBaseline(bounds, TextBaseline.ideographic),
+      ), dry);
+    }
+  });
 }
