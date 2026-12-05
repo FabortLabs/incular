@@ -292,10 +292,12 @@ fn overflow_wrappers_offset_each_baseline_and_keep_missing_values_missing() {
 
 #[test]
 fn constraint_and_fit_wrappers_keep_both_baselines_in_layout_space() {
-    use incular_widgets::{Clip, ConstrainedBox, FittedBox, LimitedBox, UnconstrainedBox};
+    use incular_widgets::{
+        AspectRatio, Clip, ConstrainedBox, FittedBox, LimitedBox, UnconstrainedBox,
+    };
     type Wrap = fn(Widget) -> Widget;
     let bounds = Constraints::at_most(80., 70.);
-    let wrappers: [(Constraints, Size, f32, Wrap); 4] = [
+    let wrappers: [(Constraints, Size, f32, Wrap); 5] = [
         (bounds, Size::new(60., 30.), 0., |child| {
             ConstrainedBox::new(Constraints::tight(Size::new(60., 30.)), child).into()
         }),
@@ -307,6 +309,9 @@ fn constraint_and_fit_wrappers_keep_both_baselines_in_layout_space() {
         ),
         (bounds, Size::new(100., 100.), 0., |child| {
             FittedBox::new(child).into()
+        }),
+        (bounds, Size::new(80., 40.), 0., |child| {
+            AspectRatio::new(2., child).into()
         }),
         (bounds, Size::new(100., 100.), -15., |child| {
             UnconstrainedBox::new(child)

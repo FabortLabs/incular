@@ -819,12 +819,7 @@ impl WidgetTree {
                         "aspect ratio {ratio} has unbounded width and height; at least one axis needs a finite maximum"
                     ),
                 })?;
-                if let Some(&child) = children.first() {
-                    self.layout_render(child, Constraints::tight(size))?;
-                    (size, ChildOffsets::One(Offset::ZERO))
-                } else {
-                    (size, ChildOffsets::default())
-                }
+                self.layout_baseline_proxy(id, children.first().copied(), Constraints::tight(size))?
             }
             RenderKind::SizeObserver { ref observer } => {
                 // A proxy box: the child's constraints and size, reported.

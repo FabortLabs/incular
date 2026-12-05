@@ -244,6 +244,12 @@ void main() {
             ),
             (
               finite,
+              const Size(80, 40),
+              0,
+              (child) => AspectRatio(aspectRatio: 2, child: child),
+            ),
+            (
+              finite,
               const Size(100, 100),
               -15,
               (child) =>

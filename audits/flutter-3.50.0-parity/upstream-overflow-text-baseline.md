@@ -91,3 +91,9 @@ compares separate dry and live metrics across retained changes and
 checks each actual child’s size. Four pinned fixture tests and 17 focused
 native tests passed. This does not require a wgpu frame or
 credit another registration.
+
+The same retained comparison now includes AspectRatio. A 2:1 ratio
+gives the child 80 × 40, but the alphabetic and ideographic baselines
+remain 50 and 60. Incular had the correct dry values and layout size
+but returned no real baseline. The live aspect-ratio wrapper now
+forwards both child measurements at zero layout offset.

@@ -568,6 +568,7 @@ impl RenderFeatureState {
             | RenderKind::Limited { .. }
             | RenderKind::Unconstrained { .. }
             | RenderKind::FittedBox { .. }
+            | RenderKind::AspectRatio { .. }
             | RenderKind::Overflow { .. }
             | RenderKind::SizedOverflow { .. }
             | RenderKind::Fractional { .. }
