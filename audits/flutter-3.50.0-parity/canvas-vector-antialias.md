@@ -81,3 +81,25 @@ at 2×, each as image, rectangle, and path) passed on Vulkan and GL.
 The path checks also require no extra fill tessellations. The combined
 focused native targets passed all 20 tests on each backend. These
 authored checks add no original registration credit.
+
+## Opaque hard oval fills
+
+The pinned Canvas paints identical binary masks for `drawOval` and
+an equivalent oval path. Ordinary native hard tessellation differed
+at 26 pixels across the axis-aligned fractional oval, circle, rotate,
+shear, and rotated 2× draws, counting both constructors.
+
+An unfiltered opaque hard oval now reuses the existing exact oval
+clip scan as its fill coverage. A padded solid rectangle supplies the
+color under that binary coverage, without allocating an offscreen
+mask or tessellating the outline. A hard parent clip is still applied.
+The analytic branch recognizes only the exact closed quarter-conic
+oval; other curves, strokes, and gradient/filtered paints retain
+their current route.
+
+Vulkan and GL matched all pixels of twelve mounted captures, including
+a rotated oval that crosses a hard parent clip. To regenerate
+`flutter_canvas_hard_ovals.alpha8`, run `canvas_hard_oval_test.dart`
+with `INCULAR_HARD_OVAL_CROP_DIR`. Concatenate the complete masks in
+this order: axis, circle, rotation, shear, rotation-2x, clipped.
+These are authored comparisons, not additional original registrations.

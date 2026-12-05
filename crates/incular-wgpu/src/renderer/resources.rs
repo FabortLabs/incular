@@ -119,16 +119,40 @@ impl WgpuRenderer {
         }
         if !is_anti_alias
             && let (PathMeshKind::Fill(_), Brush::Solid(color)) = (kind, brush)
-            && let Some(instance) = crate::render_plan::hard_convex_path_instance(
-                path,
-                *color,
-                placement,
-                [self.target_width as f32, self.target_height as f32],
-                clip,
-            )
-            && self.append_convex_path(batches, clip, instance)
         {
-            return;
+            let surface = [self.target_width as f32, self.target_height as f32];
+            if let Some(instance) =
+                crate::render_plan::hard_convex_path_instance(path, *color, placement, surface, clip)
+                && self.append_convex_path(batches, clip, instance)
+            {
+                return;
+            }
+            #[cfg(not(incular_d3d11))]
+            if color.alpha == 255
+                && let Some(oval) = path.axis_aligned_oval_bounds()
+                && let Some(bounds) = placement.transform.try_transform_rect_bbox(oval)
+                && let Some(clip) = self.push_hard_oval_clip(
+                    clip,
+                    oval,
+                    placement.transform,
+                    placement.scale,
+                )
+            {
+                // The existing binary oval scan supplies all coverage. A
+                // padded color field supplies only source ink, as for a
+                // clipped solid rectangle, without an offscreen mask.
+                if clip != ClipState::Empty {
+                    append_rectangle(
+                        batches,
+                        clip,
+                        RectangleInstance {
+                            rect: crate::compositor::uniform_outset(bounds, 1. / placement.scale),
+                            color: *color,
+                        },
+                    );
+                }
+                return;
+            }
         }
         let kind = match kind {
             PathMeshKind::Fill(rule) => crate::render_plan::fill_mesh_kind(rule, placement),

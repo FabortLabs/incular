@@ -742,7 +742,7 @@ impl WgpuRenderer {
     }
 
     #[cfg(not(incular_d3d11))]
-    fn push_hard_oval_clip(
+    pub(super) fn push_hard_oval_clip(
         &mut self,
         parent: ClipState,
         local: Rect,
