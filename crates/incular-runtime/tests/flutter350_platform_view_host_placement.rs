@@ -269,7 +269,9 @@ fn changing_the_embedded_id_updates_only_the_existing_transparent_semantic_leaf(
     let first = leaf(&runtime, &original);
     assert!(projection.sync(runtime.tree().semantics()).is_some());
     let native_id = projection.native_node_id(first).unwrap();
-    runtime.tree_mut().mark_platform_view_semantics(original.id());
+    runtime
+        .tree_mut()
+        .mark_platform_view_semantics(original.id());
     runtime.request_frame();
     frame(&mut runtime);
     assert!(projection.sync(runtime.tree().semantics()).is_none());
@@ -448,10 +450,7 @@ fn mounted_android_view_resizes_through_host_placement_without_recreating() {
 
 #[test]
 fn android_view_sends_a_shrink_to_the_host_without_a_texture_acknowledgment() {
-    check_mounted_android_resize(
-        rect(300., 300., 200., 100.),
-        &[rect(350., 325., 100., 50.)],
-    );
+    check_mounted_android_resize(rect(300., 300., 200., 100.), &[rect(350., 325., 100., 50.)]);
 }
 
 fn check_mounted_android_resize(initial_bounds: Rect, resized_bounds: &[Rect]) {
@@ -491,9 +490,7 @@ fn check_mounted_android_resize(initial_bounds: Rect, resized_bounds: &[Rect]) {
     let initial = snapshot(&mut runtime);
     let [
         PlatformViewCommand::Create {
-            id,
-            initial_layout,
-            ..
+            id, initial_layout, ..
         },
         PlatformViewCommand::Place {
             id: placed,
@@ -533,4 +530,111 @@ fn check_mounted_android_resize(initial_bounds: Rect, resized_bounds: &[Rect]) {
         assert!(snapshot(&mut runtime).is_empty());
         assert_eq!(created.borrow().as_slice(), [id]);
     }
+}
+
+#[test]
+fn flutter_engine_add_remove_and_cancel_packets_keep_a_platform_view_usable() {
+    use incular_core::{PointerDeviceKind, PointerPhase, time::Instant};
+    use incular_widgets::{
+        GestureRecognizerFactoryWithHandlers, PlatformViewHitTestBehavior,
+        VerticalDragGestureRecognizer,
+        internal::{ConvertedPointerKind, PointerData, PointerDataChange as Data},
+    };
+    use std::{convert::Infallible, time::Duration};
+
+    let view = PlatformViewController::new("webview", vec![], TextDirection::Rtl);
+    let recognizer =
+        GestureRecognizerFactoryWithHandlers::<VerticalDragGestureRecognizer>::with_initializer(
+            |_| {},
+        );
+    let surface = PlatformViewSurface::new(view.clone())
+        .hit_test_behavior(PlatformViewHitTestBehavior::Opaque)
+        .gesture_recognizers([recognizer]);
+    let mut runtime = Runtime::new(surface.into()).unwrap();
+    frame(&mut runtime);
+    Host::default().process(&mut runtime);
+    assert!(view.is_created());
+
+    const VIEW: u64 = 0;
+    const DPR: f64 = 2.5;
+    let start = Instant::now();
+    let make = |change, pointer, logical: Offset, ms| PointerData {
+        view_id: VIEW,
+        device: 0,
+        pointer,
+        embedder_id: pointer,
+        kind: PointerDeviceKind::Touch,
+        physical_position: Offset::new(logical.x * DPR as f32, logical.y * DPR as f32),
+        ..PointerData::new(change, start + Duration::from_millis(ms))
+    };
+    let p1 = Offset::new(10., 10.);
+    let p2 = Offset::new(20., 10.);
+
+    // Exact ordering from the untranslated engine records in the pinned
+    // rendering original, including Remove without Up and a later Move
+    // after re-adding the first pointer without another Down.
+    let mut identities = Vec::new();
+    for packet in [
+        [
+            make(Data::Add, 1, Offset::ZERO, 0),
+            make(Data::Down, 1, p1, 1),
+            make(Data::Remove, 1, p1, 2),
+        ],
+        [
+            make(Data::Add, 2, Offset::ZERO, 3),
+            make(Data::Down, 2, p2, 4),
+            make(Data::Cancel, 2, p2, 5),
+        ],
+        [
+            make(Data::Add, 1, Offset::ZERO, 6),
+            make(Data::Move, 1, p1, 7),
+            make(Data::Remove, 1, p1, 8),
+        ],
+    ] {
+        runtime
+            .handle_pointer_data_packet_checked(VIEW, DPR, packet, |record| {
+                assert_eq!(record.view_id, VIEW);
+                assert!(matches!(record.kind, ConvertedPointerKind::Contact { .. }));
+                identities.push(record.embedder_id);
+                Ok::<(), Infallible>(())
+            })
+            .unwrap();
+    }
+    assert_eq!(identities, [1, 1, 1, 2, 2, 2, 1, 1, 1]);
+    assert!(view.is_created());
+    let _ = runtime.take_platform_view_commands();
+
+    // Extra recovery control: the same mounted view must still receive a
+    // complete fresh touch on the original device with its exact identity.
+    let end = Offset::new(30., 55.);
+    runtime.handle_pointer_data_packet(
+        VIEW,
+        DPR,
+        [
+            make(Data::Add, 3, Offset::ZERO, 12),
+            make(Data::Down, 3, Offset::new(30., 15.), 13),
+            make(Data::Move, 3, end, 14),
+            make(Data::Up, 3, end, 15),
+            make(Data::Remove, 3, end, 16),
+        ],
+    );
+    let received: Vec<_> = runtime
+        .take_platform_view_commands()
+        .into_iter()
+        .filter_map(|command| match command {
+            PlatformViewCommand::Pointer { id, event } => {
+                assert_eq!(id, view.id());
+                Some((event.pointer, event.phase, event.local_position))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        received,
+        [
+            (3, PointerPhase::Down, Offset::new(30., 15.)),
+            (3, PointerPhase::Move, end),
+            (3, PointerPhase::Up, end),
+        ],
+    );
 }

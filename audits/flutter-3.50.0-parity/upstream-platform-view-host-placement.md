@@ -55,10 +55,10 @@ The four Darwin before/after layout registrations are partial.
 An unlaid or zero-sized mounted view gets no framework pointer;
 the same ID gets Down and Up in its local coordinates once laid
 out. Flutter's positive assertion uses a Darwin reject callback,
-not the portable raw Pointer command. The multi-finger registration
-is also partial: normalized native events preserve the first
-finger's full translated stream after cancelling the second, but the
-test does not replay Flutter's raw engine add/remove packet format.
+not the portable raw Pointer command. Normalized native events also
+preserve the first finger’s full translated stream after cancelling
+the second. The separate raw-packet comparison below pairs the
+original multi-finger registration.
 
 The three explicit rejectGesture registrations (:635, :666, :707)
 passed unchanged upstream and now pair at the typed host boundary.
@@ -164,3 +164,23 @@ by the same ID, skips duplicates, and sends nothing for uncreated or
 disposed IDs. All 15 focused native transport tests and the authored
 Flutter probe passed. This does not add a registration or claim
 stock Android compositor or IME support.
+
+
+## Original multi-finger device packets
+
+The unchanged pinned rendering original at :121 passed again.
+The retained test now sends the same three engine-style packets,
+rather than starting from already-converted pointer events. They
+add, press and remove pointer 1 without Up; add, press and cancel
+pointer 2; then add, move and remove pointer 1 without another
+Down. Both contacts use the same device identity and the records
+carry the original opaque embedder IDs.
+
+All nine records reach Incular's mounted input pipeline without a
+crash. A following fresh contact on the same device reaches the
+same view as exact Down, Move and Up commands, at the expected local
+positions and with the new pointer ID. This extra recovery control
+is separate from the original's no-crash assertion. All 22 focused
+host placement and packet delivery tests passed. The original
+now pairs at the mounted framework boundary; actual Android
+MotionEvent delivery and composition are not claimed.

@@ -6085,7 +6085,7 @@ packages/flutter/test/services/platform_views_test.dart	433	doesn't set Android 
 packages/flutter/test/services/platform_views_test.dart	604	create iOS views	paired-match	upstream-platform-view-host-placement.md
 packages/flutter/test/services/platform_views_test.dart	642	dispose iOS view	paired-match	upstream-platform-view-host-placement.md
 packages/flutter/test/rendering/platform_view_test.dart	52	send semantics update if id is changed	paired-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
-packages/flutter/test/rendering/platform_view_test.dart	121	multi-finger touch test	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
+packages/flutter/test/rendering/platform_view_test.dart	121	multi-finger touch test	paired-match	upstream-platform-view-host-placement.md#original-multi-finger-device-packets
 packages/flutter/test/rendering/platform_view_test.dart	477	RenderUiKitView does not handle pointer events when not laid out	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
 packages/flutter/test/rendering/platform_view_test.dart	509	RenderUiKitView handles pointer events when laid out	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
 packages/flutter/test/rendering/platform_view_test.dart	548	RenderAppKitView does not handle pointer events when not laid out	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
