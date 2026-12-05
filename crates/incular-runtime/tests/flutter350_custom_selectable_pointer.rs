@@ -1105,3 +1105,53 @@ fn the_second_touch_handle_waits_on_ios_and_moves_concurrently_on_android() {
         assert_eq!(m.controller.selected_text(), "word");
     }
 }
+
+#[test]
+fn stylus_updates_rebase_to_the_live_selection_endpoint() {
+    use PointerDeviceKind::{Stylus, Touch};
+    use incular_core::Color;
+    use incular_widgets::Center;
+
+    let mut m = Mounted::with_layout(100., |surface| {
+        Center::new(SizedBox::new().width(160.).height(100.).child(
+            surface.selection_handle_builder(|_, _| {
+                Widget::box_(Size::new(22., 22.), Color::rgba(11, 23, 37, 255))
+            }),
+        ))
+        .into()
+    });
+    m.spy.keep_handle_geometry.set(true);
+    m.spy.endpoints.set([
+        Some(SelectionPoint {
+            local_position: Offset::new(0., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Left,
+        }),
+        Some(SelectionPoint {
+            local_position: Offset::new(160., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Right,
+        }),
+    ]);
+    let word = Offset::new(380., 285.);
+    m.event(Touch, PointerPhase::Down, word, 1);
+    m.frame(502);
+    m.event(Touch, PointerPhase::Up, word, 503);
+    m.frame(720);
+    m.take();
+
+    m.event(Stylus, PointerPhase::Down, Offset::new(306., 360.), 1000);
+    m.frame(1008);
+    m.event(Stylus, PointerPhase::Move, Offset::new(314., 362.), 1016);
+    m.event(Stylus, PointerPhase::Move, Offset::new(325., 365.), 1024);
+    assert_eq!(
+        m.take(),
+        [
+            edge(Offset::new(328., 345.), false),
+            edge(Offset::new(331., 346.), false),
+        ]
+    );
+    m.event(Stylus, PointerPhase::Up, Offset::new(325., 365.), 1032);
+    assert!(m.take().is_empty());
+    assert_eq!(m.controller.selected_text(), "word");
+}

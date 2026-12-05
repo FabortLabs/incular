@@ -851,4 +851,45 @@ void main() {
       TargetPlatform.iOS,
     }),
   );
+  testWidgets(
+    'Stylus handle motion rebases to a fixed endpoint on each sample',
+    (tester) async {
+      final events = <SelectionEvent>[];
+      await tester.pumpWidget(
+        _content(
+          Center(
+            child: SizedBox(
+              width: 160,
+              height: 100,
+              child: SelectableRegion(
+                selectionControls: _VisibleHandles(),
+                child: _Target(events, selectOnWord: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.longPressAt(const Offset(380, 285));
+      await tester.pumpAndSettle();
+      events.clear();
+      final pen = await tester.startGesture(
+        const Offset(306, 360),
+        kind: PointerDeviceKind.stylus,
+      );
+      addTearDown(pen.removePointer);
+      await tester.pump();
+      await pen.moveBy(const Offset(8, 2));
+      await pen.moveBy(const Offset(11, 3));
+      final edges = events.cast<SelectionEdgeUpdateEvent>();
+      expect(edges.map((event) => event.type), [
+        SelectionEventType.startEdgeUpdate,
+        SelectionEventType.startEdgeUpdate,
+      ]);
+      expect(edges.map((event) => event.globalPosition), [
+        const Offset(328, 345),
+        const Offset(331, 346),
+      ]);
+      await pen.up();
+    },
+  );
 }

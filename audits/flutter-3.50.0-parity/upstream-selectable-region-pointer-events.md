@@ -428,3 +428,14 @@ builds and retains both grips on Android. The Android and iOS
 reference variants, 12 pinned authored runs in total, and 51 focused
 native tests passed. Browser and macOS input have not been run for
 this custom fixture; no additional original registration is counted.
+
+### A stylus re-reads the live endpoint for each update
+
+With a fixed line tip, the pinned custom pen gesture sends its first
+edge at (328, 345) then a second at (331, 346). It uses each new
+sample's movement from the reported tip rather than accumulating
+earlier pen deltas like a touch grip. Incular had sent (339, 348) on
+the second sample. The native handler now rebases non-touch grips
+without dropping an outstanding edge retry or changing touch
+behavior. Thirteen pinned authored runs and 53 focused Rust checks
+passed. No original registration is added.

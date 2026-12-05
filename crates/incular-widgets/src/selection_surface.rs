@@ -311,6 +311,21 @@ impl SurfaceHandles {
         self.active_grips.set(grips);
     }
 
+    fn rebase_non_touch_grip(&self, endpoint: usize) {
+        // Pan updates for a non-touch handle are initialized from the
+        // current endpoint each time in Flutter. This is not a new contact:
+        // leave any scheduled edge retry in the same generation.
+        let Some(position) = self.grip_anchor(endpoint) else {
+            self.end_drag(endpoint);
+            return;
+        };
+        let mut grips = self.active_grips.get();
+        if let Some(grip) = &mut grips[endpoint] {
+            grip.position = position;
+        }
+        self.active_grips.set(grips);
+    }
+
     fn move_drag(&self, endpoint: usize, delta: Offset) -> Option<Offset> {
         let mut grips = self.active_grips.get();
         let grip = grips[endpoint].as_mut()?;
@@ -611,6 +626,8 @@ impl Participant {
                         handles.grip_anchor(endpoint),
                         details.kind == PointerDeviceKind::Touch,
                     );
+                } else if details.kind != PointerDeviceKind::Touch {
+                    handles.rebase_non_touch_grip(endpoint);
                 }
                 let (Some(point), Some(position)) = (
                     handles.endpoints.get()[endpoint],
