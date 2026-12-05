@@ -58,3 +58,9 @@ UiKitView, not a substitute recognizer on a bare controller.
   produce no rejection. Non-UIKit hosts do not run this interceptor
   rule. The frame-space behavior is checked through actual typed
   packets, not an iOS-device assertion.
+
+
+The [direct global-router comparison](upstream-platform-view-host-placement.md#original-darwin-global-touch-rejection)
+separately verifies the four rendering layout originals and the
+view-ID-only Darwin wire call. It is not a rerun of the skipped
+AppKit widget tests.

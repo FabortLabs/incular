@@ -1452,8 +1452,8 @@ impl WidgetTree {
         })
     }
 
-    /// UIKit's interceptor receives a native down even when another
-    /// framework surface covers the view. Decline that addressed contact
+    /// The Darwin interceptor receives a native down even when another
+    /// framework surface covers the view. Decline that current contact
     /// before it can reach the native gesture recognizer behind the cover.
     #[doc(hidden)]
     pub fn reject_unrouted_platform_view_touches(
@@ -1463,7 +1463,6 @@ impl WidgetTree {
     ) {
         if event.phase != incular_core::PointerPhase::Down
             || event.kind != incular_core::PointerDeviceKind::Touch
-            || event.embedder_id == 0
         {
             return;
         }
@@ -1502,7 +1501,7 @@ impl WidgetTree {
                     half_open_hit(render.size, Offset::new(local.x as f32, local.y as f32))
                 })
             {
-                marker.controller.reject_gesture(event.embedder_id);
+                marker.controller.reject_intercepted_darwin_touch(event.embedder_id);
             }
         }
     }

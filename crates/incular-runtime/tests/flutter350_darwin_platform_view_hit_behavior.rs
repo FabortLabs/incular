@@ -176,7 +176,7 @@ fn mounted_apple_views_route_taps_with_each_hit_test_policy() {
                     [PointerPhase::Down, PointerPhase::Up],
                     "{target:?} {policy:?}"
                 );
-            } else if target == TargetPlatform::Ios {
+            } else {
                 assert_eq!(
                     commands,
                     [PlatformViewCommand::RejectGesture {
@@ -184,8 +184,6 @@ fn mounted_apple_views_route_taps_with_each_hit_test_policy() {
                         embedder_id: EMBEDDER_DOWN,
                     }]
                 );
-            } else {
-                assert!(commands.is_empty(), "{target:?} {policy:?}: {commands:?}");
             }
         }
     }
@@ -502,9 +500,150 @@ fn siblings_block_uikit_before_its_native_arena_joins() {
 
         fixture.send_at(PointerDataChange::Down, point, Offset::ZERO, 0);
         fixture.send_at(PointerDataChange::Up, point, Offset::ZERO, 65);
+        assert_eq!(
+            fixture.take(),
+            [PlatformViewCommand::RejectCurrentDarwinGesture { id: fixture.native }],
+            "Darwin rejects the current touch even without an Android-style gesture ID",
+        );
+    }
+}
+
+#[test]
+fn darwin_global_pointer_rejection_requires_a_laid_out_surface() {
+    use std::{
+        future::Future,
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+
+    fn finish<T>(future: impl Future<Output = T>) -> T {
+        match pin!(future)
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+        {
+            Poll::Ready(result) => result,
+            Poll::Pending => panic!("the mock Darwin transport completes immediately"),
+        }
+    }
+    use incular_core::PointerDeviceKind;
+    use incular_platform::{
+        FlutterDarwinViewGestures, FlutterMockHandler, FlutterMockMessenger,
+        message_codecs::{MessageValue, MethodCall, StandardMethodCodec},
+    };
+    use incular_widgets::{
+        RawPointerEvent,
+        internal::{PointerHitTest, WidgetTree},
+    };
+
+    for target in [TargetPlatform::Ios, TargetPlatform::MacOs] {
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(native_view(target, None)).unwrap();
+        tree.layout(Constraints::tight(Size::ZERO)).unwrap();
+        let placements = tree.platform_view_placements();
+        let [placement] = placements.as_slice() else {
+            panic!("the mounted Darwin view queues layoutless creation");
+        };
+        let controller = placement.controller.clone();
+        assert!(matches!(
+            controller.take_commands().as_slice(),
+            [PlatformViewCommand::Create {
+                initial_layout: None,
+                ..
+            }]
+        ));
+        controller.acknowledge_creation();
+        tree.update(root, native_view(target, None)).unwrap();
+        assert!(controller.is_created());
+        let render = tree
+            .render_id(root)
+            .expect("the acknowledged surface mounted");
+        assert_eq!(tree.render_needs_layout(render), Some(true), "{target:?}");
+
+        let down = |point| {
+            RawPointerEvent::new(
+                0,
+                0,
+                PointerDeviceKind::Touch,
+                0,
+                point,
+                PointerPhase::Down,
+                Instant::now(),
+            )
+        };
+        let point = Offset::new(10., 10.);
+        // The Flutter rendering originals call the global router directly,
+        // so no render object received this contact through normal hit testing.
+        let no_hit = PointerHitTest::default();
+        tree.reject_unrouted_platform_view_touches(&no_hit, down(point));
         assert!(
-            fixture.take().is_empty(),
-            "zero is not an addressable native touch"
+            controller.take_commands().is_empty(),
+            "no laid-out surface: {target:?}"
+        );
+
+        tree.layout(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+        assert_eq!(tree.render_needs_layout(render), Some(false), "{target:?}");
+        let placed = tree.platform_view_placements();
+        assert_eq!(placed.len(), 1);
+        assert_eq!(placed[0].controller.id(), controller.id());
+        assert_eq!(placed[0].bounds.size, Size::new(100., 100.));
+        tree.reject_unrouted_platform_view_touches(&no_hit, down(point));
+        let commands = controller.take_commands();
+        assert_eq!(
+            commands,
+            [PlatformViewCommand::RejectCurrentDarwinGesture {
+                id: controller.id()
+            }],
+            "the Darwin host rejects its current touch even when the default event has no ID: {target:?}",
+        );
+
+        let calls = Rc::new(Cell::new(0));
+        let counted = calls.clone();
+        let mut messenger = FlutterMockMessenger::default();
+        let id = i64::try_from(controller.id().0).unwrap();
+        messenger.set_mock_message_handler(
+            "flutter/platform_views",
+            Some(FlutterMockHandler::binary(move |payload| {
+                assert_eq!(
+                    StandardMethodCodec::decode_method_call(&payload.unwrap()).unwrap(),
+                    MethodCall {
+                        method: "rejectGesture".into(),
+                        arguments: MessageValue::Map(vec![(
+                            MessageValue::String("id".into()),
+                            MessageValue::Int(id)
+                        ),]),
+                    },
+                );
+                counted.set(counted.get() + 1);
+                std::future::ready(Some(
+                    StandardMethodCodec::encode_success_envelope(&MessageValue::Null).unwrap(),
+                ))
+            })),
+        );
+        let mut host = FlutterDarwinViewGestures::new(messenger);
+        assert!(finish(host.dispatch_rejection(&commands[0])).unwrap());
+        assert_eq!(calls.get(), 1);
+        assert!(
+            finish(
+                host.dispatch_rejection(&PlatformViewCommand::RejectGesture {
+                    id: controller.id(),
+                    embedder_id: EMBEDDER_DOWN,
+                })
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            calls.get(),
+            2,
+            "Darwin never encodes an Android-style gestureId"
+        );
+
+        let hit = tree.pointer_hit_test(point);
+        tree.reject_unrouted_platform_view_touches(&hit, down(point));
+        tree.reject_unrouted_platform_view_touches(&no_hit, down(Offset::new(100., 10.)));
+        assert!(
+            controller.take_commands().is_empty(),
+            "routed and exterior controls: {target:?}"
         );
     }
 }

@@ -348,6 +348,17 @@ impl PlatformViewController {
         self.state.intercepts_native_touches.get() && self.is_created()
     }
 
+    pub(crate) fn reject_intercepted_darwin_touch(&self, embedder_id: u64) {
+        debug_assert!(self.intercepts_native_touches());
+        // The Darwin interceptor rejects its current gesture. Flutter's
+        // global route can do this even for a down with no embedder ID.
+        if embedder_id == 0 {
+            self.queue(PlatformViewCommand::RejectCurrentDarwinGesture { id: self.id() });
+        } else {
+            self.reject_gesture(embedder_id);
+        }
+    }
+
     /// Rejects a host gesture whose Down packet supplied a nonzero embedder
     /// identity. An unknown identity cannot address a native contact.
     pub fn reject_gesture(&self, embedder_id: u64) {
@@ -933,7 +944,7 @@ impl OwnedPlatformView {
                         value.creation_params.clone(),
                         direction,
                     );
-                    controller.state.intercepts_native_touches.set(KIND == UIKIT_VIEW);
+                    controller.state.intercepts_native_touches.set(KIND != ANDROID_VIEW);
                     let on_created = value.on_platform_view_created.clone();
                     if let Some(changed) = mounted.creation_changed.clone() {
                         controller.state.focus_protocol.set(PlatformFocusProtocol::Darwin);

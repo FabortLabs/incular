@@ -51,11 +51,11 @@ settled frame, sends exactly one changed leaf with its existing
 accessibility identity and no removal or parent update. This does
 not graft a real operating-system view's accessibility children.
 
-The four Darwin before/after layout registrations are partial.
 An unlaid or zero-sized mounted view gets no framework pointer;
 the same ID gets Down and Up in its local coordinates once laid
-out. Flutter's positive assertion uses a Darwin reject callback,
-not the portable raw Pointer command. Normalized native events also
+out. The four Darwin originals instead exercise a global reject
+callback; the direct comparison below supersedes the partial
+normalized-pointer evidence. Normalized native events also
 preserve the first finger’s full translated stream after cancelling
 the second. The separate raw-packet comparison below pairs the
 original multi-finger registration.
@@ -184,3 +184,32 @@ is separate from the original's no-crash assertion. All 22 focused
 host placement and packet delivery tests passed. The original
 now pairs at the mounted framework boundary; actual Android
 MotionEvent delivery and composition are not claimed.
+
+
+## Original Darwin global touch rejection
+
+All four unchanged pinned originals at :477, :509, :548 and :580
+passed. They send a default in-bounds Down directly through the
+global router, so the embedded view is not in the normal hit
+path. UIKit and AppKit count zero rejection calls before layout
+and one after layout for that same embedded view.
+
+The mounted native fixture acknowledges creation, checks that the
+render object needs layout, and sends the same missed Down through
+the global fallback. It receives no command. After real layout the
+same render and view produce one current-Darwin-gesture rejection;
+application hit delivery and a point exactly on the exterior edge
+produce none. The binary mock decodes the actual
+`flutter/platform_views` `rejectGesture` call and requires the
+map to contain only the view `id`, even when a retained command
+also carries a nonzero embedder ID. The fallback now applies to
+both Apple view kinds. The Android addressed-contact path still
+does not send a rejection when it lacks a native Down identity.
+
+These are four paired matches at the framework and mock-service
+boundary. The new codec adapter does not claim stock UIKit or AppKit
+integration, real native compositing, or a different renderer.
+
+All 25 focused runtime tests and three Android codec-isolation tests
+passed, including the existing rule that an unaddressed Android packet
+cannot enqueue a contact rejection.
