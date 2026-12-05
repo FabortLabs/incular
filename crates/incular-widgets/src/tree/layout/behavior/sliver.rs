@@ -147,6 +147,25 @@ impl WidgetTree {
         Ok(())
     }
 
+    /// Find the first live row in the old cache, without treating a parked
+    /// keep-alive as Flutter's attached leading child.
+    fn fixed_sliver_leading_child(
+        &self,
+        viewport: ElementId,
+    ) -> Option<crate::scrolling::SliverChildId> {
+        let viewport = self.elements.get(viewport.0)?;
+        viewport
+            .sliver_child_ids()
+            .iter()
+            .copied()
+            .zip(viewport.children.iter().copied())
+            .find_map(|(id, element)| {
+                let element = self.elements.get(element.0)?;
+                let render = self.renders.get(element.render.0)?;
+                (id.item_index().is_some() && !render.parked).then_some(id)
+            })
+    }
+
     /// Measures materialized sliver children. Returns `(pass_changed,
     /// mapping_changed)`: whether any measurement changed, and whether
     /// any element moved index this pass (which suppresses that pass's
@@ -157,6 +176,7 @@ impl WidgetTree {
         config: &crate::scrolling::SliverViewportConfig,
         sliver_layout: &crate::scrolling::SliverViewportLayout,
         record_measurements: bool,
+        previous_leading_child: Option<crate::scrolling::SliverChildId>,
     ) -> Result<(bool, bool), TreeError> {
         let mapping_changed = self.reconcile_sliver_children(id, config, sliver_layout)?;
         let child_count = self
@@ -175,7 +195,25 @@ impl WidgetTree {
             viewport + config.cache_extent.resolve(viewport),
         );
         config.retained_scroll_origin.set(origin);
-        for index in 0..child_count {
+        // A fixed sliver with an overlapping cache inserts new leading
+        // rows from the retained child backwards. Builder callbacks in
+        // Incular run during layout, so reverse just this measurement
+        // prefix, not the retained child order or the paint order.
+        let prepend = previous_leading_child.and_then(|anchor| {
+            let children = &sliver_layout.children[..child_count];
+            let live = |child: &crate::scrolling::SliverChildLayout| {
+                child.id.item_index().is_some() && !child.placement.is_hidden()
+            };
+            let start = children.iter().position(live)?;
+            let end = children
+                .iter()
+                .position(|child| child.id == anchor && live(child))?;
+            (end > start + 1 && children[start..end].iter().all(live)).then_some(start..end)
+        });
+        for index in (0..child_count).map(|index| match &prepend {
+            Some(range) if range.contains(&index) => range.end - 1 - (index - range.start),
+            _ => index,
+        }) {
             let child = self
                 .render_live(id, "sliver viewport render must remain live")
                 .children[index];
@@ -405,10 +443,17 @@ impl WidgetTree {
                 // viewport's lease, including the bounded-fallback
                 // republish, which restates identical values.
                 let viewport_element = self.element_for_render(id);
-                let externally_scrolled = viewport_element
+                let previous_offset = viewport_element
                     .and_then(|element| self.elements.get(element.0)?.scrolling_state.as_ref())
-                    .and_then(|state| state.sliver_layout_offset)
-                    .is_some_and(|previous| previous != config.controller.offset());
+                    .and_then(|state| state.sliver_layout_offset);
+                let externally_scrolled =
+                    previous_offset.is_some_and(|previous| previous != config.controller.offset());
+                let previous_leading_child = viewport_element
+                    .filter(|_| {
+                        previous_offset.is_some_and(|previous| previous > config.controller.offset())
+                            && config.delegate.single_sliver_mounts_prepended_children_in_reverse()
+                    })
+                    .and_then(|viewport| self.fixed_sliver_leading_child(viewport));
                 // Flutter retains the PagePosition on controller replacement
                 // and reapplies the new controller's fraction to that page.
                 // Read the old lease before claiming; a failed claim must not
@@ -496,7 +541,13 @@ impl WidgetTree {
                         // end before a provisional clamp loses the old
                         // pixels, then lay out again at the measured range.
                         let probe = perform_layout(estimated_end, viewport)?;
-                        let (_, mapping) = tree.measure_sliver_children(id, config, &probe, true)?;
+                        let (_, mapping) = tree.measure_sliver_children(
+                            id,
+                            config,
+                            &probe,
+                            true,
+                            previous_leading_child,
+                        )?;
                         structural_probe.set(structural_probe.get() || mapping);
                         tree.publish_sliver_attempt(
                             viewport_element,
@@ -520,7 +571,13 @@ impl WidgetTree {
                     // a deep saved position. A uniform range can then seek
                     // without enumerating the skipped prefix.
                     let leading = perform_layout(0., viewport_extent)?;
-                    self.measure_sliver_children(id, config, &leading, true)?;
+                    self.measure_sliver_children(
+                        id,
+                        config,
+                        &leading,
+                        true,
+                        previous_leading_child,
+                    )?;
                 }
                 // A retained pixel position is already known, so do not
                 // materialize a throwaway window at the new handle's initial
@@ -544,7 +601,13 @@ impl WidgetTree {
                     // fallback estimate, even in an already-mounted viewport
                     // with a replacement controller. Measure the leading cache
                     // before metrics consume and clamp its pending initial pixels.
-                    self.measure_sliver_children(id, config, &initial_layout, true)?;
+                    self.measure_sliver_children(
+                        id,
+                        config,
+                        &initial_layout,
+                        true,
+                        previous_leading_child,
+                    )?;
                     initial_layout = perform_layout(initial_pixels, viewport_extent)?;
                 }
                 let initial_layout = if handoff.is_none() {
@@ -636,7 +699,13 @@ impl WidgetTree {
                         .then(|| sliver_anchor(&sliver_layout, offset_before))
                         .flatten();
                     let (pass_changed, mapping_changed) =
-                        self.measure_sliver_children(id, config, &sliver_layout, true)?;
+                        self.measure_sliver_children(
+                            id,
+                            config,
+                            &sliver_layout,
+                            true,
+                            previous_leading_child,
+                        )?;
                     structural |= mapping_changed;
                     // Shrink-wrapping viewports derive size from content, so a
                     // layout whose content no longer matches the size must
@@ -800,12 +869,24 @@ impl WidgetTree {
                         .with_open_leading_extent(snapshot.open_leading_extent)
                         .with_open_trailing_extent(snapshot.open_trailing_extent),
                     );
-                    let _ = self.measure_sliver_children(id, config, &snapshot.layout, false)?;
+                    let _ = self.measure_sliver_children(
+                        id,
+                        config,
+                        &snapshot.layout,
+                        false,
+                        previous_leading_child,
+                    )?;
                     size = snapshot.size;
                     &snapshot.layout
                 } else {
                     if !config.shrink_wrap && !converged {
-                        let _ = self.measure_sliver_children(id, config, &sliver_layout, false)?;
+                        let _ = self.measure_sliver_children(
+                            id,
+                            config,
+                            &sliver_layout,
+                            false,
+                            previous_leading_child,
+                        )?;
                     }
                     &sliver_layout
                 };

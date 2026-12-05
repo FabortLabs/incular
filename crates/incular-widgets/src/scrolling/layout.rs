@@ -416,6 +416,10 @@ impl FixedExtentRenderSliver {
 }
 
 impl RenderSliver for FixedExtentRenderSliver {
+    fn mounts_prepended_children_in_reverse(&self) -> bool {
+        true
+    }
+
     fn update_child_retention(
         &mut self,
         child: SliverChildId,
@@ -3947,6 +3951,10 @@ pub(super) struct PaddingRenderSliver {
 }
 
 impl RenderSliver for PaddingRenderSliver {
+    fn mounts_prepended_children_in_reverse(&self) -> bool {
+        self.inner.borrow().mounts_prepended_children_in_reverse()
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         self.inner.borrow().has_open_trailing_extent()
     }
@@ -6456,6 +6464,14 @@ impl SequenceViewportDelegate {
 }
 
 impl SliverViewportDelegate for SequenceViewportDelegate {
+    fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {
+        let sequence = self.sequence.borrow();
+        let [child] = sequence.children.as_slice() else {
+            return false;
+        };
+        child.borrow().mounts_prepended_children_in_reverse()
+    }
+
     fn diagnostic_center(&self) -> (Option<usize>, f32) {
         let nonempty = !self.sequence.borrow().children.is_empty();
         (nonempty.then_some(self.center.index), self.center.anchor)

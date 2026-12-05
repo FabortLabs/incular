@@ -142,9 +142,19 @@ fn distant_fixed_extent_jumps_build_only_the_new_cache_window_on_layout() {
     controller.jump_to(975.);
     assert!(log.borrow().is_empty());
     frame(&mut tree, at + Duration::from_millis(32));
-    // Native reconciliation creates the same five elements in logical
-    // order; Flutter creates them in reverse when walking cache backwards.
-    assert_eq!(std::mem::take(&mut *log.borrow_mut()), [3, 4, 5, 6, 7]);
+    assert_eq!(std::mem::take(&mut *log.borrow_mut()), [7, 6, 5, 4, 3]);
+
+    controller.jump_to(3200.);
+    assert!(log.borrow().is_empty());
+    frame(&mut tree, at + Duration::from_millis(48));
+    assert_eq!(std::mem::take(&mut *log.borrow_mut()), [14, 15, 16, 17, 18, 19]);
+
+    // Without a retained child to prepend to, even a backward jump
+    // starts at the first index and builds forwards.
+    controller.jump_to(75.);
+    assert!(log.borrow().is_empty());
+    frame(&mut tree, at + Duration::from_millis(64));
+    assert_eq!(std::mem::take(&mut *log.borrow_mut()), [0, 1, 2, 3, 4]);
 }
 
 #[test]

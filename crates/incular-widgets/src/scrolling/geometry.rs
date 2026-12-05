@@ -271,6 +271,13 @@ pub struct SliverPaddingExtents {
 pub trait RenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout;
 
+    /// Whether mounted children are inserted backwards before a retained
+    /// leading child, independently of the final layout order.
+    #[doc(hidden)]
+    fn mounts_prepended_children_in_reverse(&self) -> bool {
+        false
+    }
+
     /// Whether the latest layout has yet to discover the trailing extent.
     #[doc(hidden)]
     fn has_open_trailing_extent(&self) -> bool {
@@ -507,6 +514,10 @@ impl SliverRevealGeometry {
 
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
+    fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {
+        false
+    }
+
     /// The active center slot and anchor for retained diagnostics.
     fn diagnostic_center(&self) -> (Option<usize>, f32) {
         (None, 0.)
