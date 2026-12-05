@@ -10,6 +10,89 @@ use incular_widgets::{
 };
 
 #[test]
+fn backdrop_scaling_widens_each_local_gaussian_axis_on_both_lowerings() {
+    use incular_config::Alignment;
+    use incular_rendering::{BlendMode, GaussianBlur, TileMode};
+    use incular_widgets::Transform;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let extent = Size::new(64., 64.);
+    let mut tree = WidgetTree::new();
+    let mut root = None;
+    let mut profile = |scale, sigma, configured, vertical| {
+        let (scale_x, scale_y, sigma_x, sigma_y) = if vertical {
+            (1., scale, 0., sigma)
+        } else {
+            (scale, 1., sigma, 0.)
+        };
+        let empty = SizedBox::expand();
+        let filter = if configured {
+            BackdropFilter::image_filter(
+                ImageFilter::blur_with_tile_mode(sigma_x, sigma_y, TileMode::Decal),
+                empty,
+            )
+            .unwrap()
+        } else {
+            BackdropFilter::new(GaussianBlur::new(sigma_x, sigma_y), empty)
+        }
+        .blend_mode(BlendMode::Src);
+        let transformed =
+            Transform::scale_non_uniform(scale_x, scale_y, filter).alignment(Alignment::TOP_LEFT);
+        let red = Positioned::new(Widget::box_(extent, Color::from_argb32(0xffff0000)))
+            .left(0.)
+            .top(0.);
+        let red = if vertical {
+            red.right(0.).height(32.)
+        } else {
+            red.bottom(0.).width(32.)
+        };
+        let scene = Stack::new([
+            Widget::box_(extent, Color::from_argb32(0xff0000ff)),
+            red.into(),
+            ClipRect::new(transformed).into(),
+        ])
+        .fit(StackFit::Expand);
+        let scene = RepaintBoundary::new(scene).into();
+        let boundary = if let Some(boundary) = root {
+            tree.update(boundary, scene).unwrap();
+            boundary
+        } else {
+            let boundary = tree.mount(scene).unwrap();
+            root = Some(boundary);
+            boundary
+        };
+        tree.layout(Constraints::tight(extent)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let snapshot = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&snapshot).unwrap();
+        (22..42)
+            .map(|i| {
+                let (x, y) = if vertical { (20, i) } else { (i, 20) };
+                frame.rgba8[(y * 64 + x) * 4]
+            })
+            .collect::<Vec<_>>()
+    };
+    for configured in [false, true] {
+        for vertical in [false, true] {
+            let base = profile(1., 2., configured, vertical);
+            let explicit = profile(1., 4., configured, vertical);
+            assert_ne!(base, explicit, "the control blur widths must differ");
+            let scaled = profile(2., 2., configured, vertical);
+            assert_eq!(
+                scaled, explicit,
+                "configured={configured}, vertical={vertical}"
+            );
+        }
+    }
+}
+
+#[test]
 fn backdrop_morphology_samples_the_backdrop_then_clips_the_new_result() {
     let io = tokio::runtime::Builder::new_current_thread()
         .build()

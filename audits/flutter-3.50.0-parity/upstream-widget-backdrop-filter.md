@@ -48,3 +48,21 @@ Vulkan wgpu produces red 120 with one shared key, but 60 when the
 keys are distinct. Use distinct keys when the overlap is meant to
 receive both effects. The fixture records the difference without
 changing the renderer or adding an upstream registration.
+
+## The backdrop Gaussian follows axis-aligned scale
+
+The pinned `scaled_backdrop_kernel_test.dart` keeps an opaque red/blue
+background and receiving clip fixed. Scaling just the backdrop stage
+2× horizontally or vertically makes its local sigma 2 produce the
+same red-channel profile as explicit sigma 4 at unit scale. An unscaled
+sigma 2 produces a narrower edge. The retained native fixture exercises
+both axes and both the optimized Gaussian and configured blur paths.
+
+Previously, wgpu applied only device pixel ratio. The flattened fast
+path now carries the linear placement, and both lowerings map each local
+sigma before computing capture margins and running the GPU filter. Pure
+translations still create no placement record for the fast path.
+The pinned probe and all eight focused Vulkan tests passed. The native
+pair compares complete 20-pixel red-channel profiles within each
+backend's own renderer, not Flutter versus wgpu channel for channel.
+Rotated and sheared Gaussian kernels are outside this comparison.

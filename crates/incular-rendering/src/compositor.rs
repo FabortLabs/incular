@@ -3817,9 +3817,13 @@ impl LayerTree {
                 let bounds = self
                     .subtree_bounds(id, world_transform)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
-                let stage = (world_transform != Transform::IDENTITY
-                    && (matrix.is_some() || image_filter.is_some()))
-                .then(|| self.matrix_stage(id, world_transform));
+                // A Gaussian needs the linear placement even when it takes
+                // the optimized blur-only path. Pure offsets do not change
+                // its kernel; matrix and configured filters can use them.
+                let uses_placement =
+                    !world_transform.is_translation() || matrix.is_some() || image_filter.is_some();
+                let stage = (uses_placement && world_transform != Transform::IDENTITY)
+                    .then(|| self.matrix_stage(id, world_transform));
                 out.push(PaintCommand::PushBackdropFilter {
                     layer: id,
                     blur,

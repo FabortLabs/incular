@@ -15,6 +15,20 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 
+fn backdrop_gaussian_for_placement(blur: GaussianBlur, transform: Transform) -> GaussianBlur {
+    let [scale_x, skew_y, skew_x, scale_y, _, _] = transform.coefficients();
+    if skew_x == 0. && skew_y == 0. && (scale_x != 1. || scale_y != 1.) {
+        // The separable target-space passes can express these axes exactly.
+        // DPR is applied later; don't include it in this placement scale.
+        GaussianBlur::new(
+            (f64::from(blur.sigma_x) * scale_x.abs()) as f32,
+            (f64::from(blur.sigma_y) * scale_y.abs()) as f32,
+        )
+    } else {
+        blur
+    }
+}
+
 impl WgpuRenderer {
     /// Starts a frame: forgets the previous frame's captures and returns
     /// their textures to the pool.
@@ -80,7 +94,7 @@ impl WgpuRenderer {
                 for stage in filter.stages() {
                     stages.push(match stage {
                         incular_painting::ImageFilter::Blur(blur) => BackdropStage::Blur {
-                            blur,
+                            blur: backdrop_gaussian_for_placement(blur, transform),
                             tile_mode: incular_painting::TileMode::Decal,
                             bounds: None,
                         },
@@ -102,7 +116,7 @@ impl WgpuRenderer {
                                 None => None,
                             };
                             BackdropStage::Blur {
-                                blur: sampled.blur,
+                                blur: backdrop_gaussian_for_placement(sampled.blur, transform),
                                 tile_mode: sampled.tile_mode,
                                 bounds,
                             }
@@ -166,6 +180,7 @@ impl WgpuRenderer {
                 )
             }
             (None, None) => {
+                let blur = backdrop_gaussian_for_placement(blur, transform);
                 let sigma_x = normalize_sigma(blur.sigma_x * scale);
                 let sigma_y = normalize_sigma(blur.sigma_y * scale);
                 let factor = choose_blur_downsample_factor(sigma_x.max(sigma_y));
