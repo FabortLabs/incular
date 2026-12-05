@@ -581,3 +581,40 @@ fn canvas_affine_methods_paint_at_the_queried_coordinates_without_leaking_after_
         assert_eq!(premultiplied(&frame, x, y), [0; 4]);
     }
 }
+
+#[test]
+fn conservative_difference_clip_bounds_admit_the_wgpu_antialiased_edge() {
+    use incular_rendering::ClipOp;
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No WGPU renderer for Canvas clip bounds readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    let bounds = rect(0., 0., 20., 20.);
+    for (edge, expected) in [(5.25, 191_u8), (5.75, 64_u8)] {
+        let mut canvas = Canvas::with_cull_rect(bounds);
+        canvas.clip_rect(rect(-2., -2., edge + 2., 24.), ClipOp::Difference, true);
+        let admitted = canvas.destination_clip_bounds();
+        assert_eq!(admitted, rect(5., 0., 15., 20.));
+        canvas.draw_color(Color::WHITE, BlendMode::Src);
+
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let layer = tree.create_picture(canvas.finish(), bounds);
+        tree.set_children(root, vec![layer]);
+        tree.set_root(root);
+        let scene = tree
+            .record_offset_layer_for_image(root, bounds, 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&scene).unwrap();
+        assert_eq!(premultiplied(&frame, 4, 10), [0; 4]);
+        let fringe = premultiplied(&frame, 5, 10);
+        assert!(fringe[3].abs_diff(expected) <= 1, "edge {edge}: {fringe:?}");
+        assert_eq!(premultiplied(&frame, 6, 10), [255; 4]);
+    }
+}

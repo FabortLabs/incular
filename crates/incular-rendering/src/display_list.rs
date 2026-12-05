@@ -1104,6 +1104,7 @@ pub enum PointMode {
 #[derive(Default)]
 pub struct Canvas {
     list: DisplayList,
+    cull_rect: Option<Rect>,
     saves: Vec<CanvasStateEntry>,
     save_depth: usize,
 }
@@ -1218,6 +1219,43 @@ fn sorted_canvas_rect(rect: Rect) -> Option<Rect> {
 }
 
 impl Canvas {
+    /// Begins a recording with a destination-space culling hint.
+    /// It seeds the clip estimates without recording a physical clip.
+    #[must_use]
+    pub fn with_cull_rect(rect: Rect) -> Self {
+        Self {
+            cull_rect: Some(sorted_canvas_rect(rect).unwrap_or_default()),
+            ..Self::default()
+        }
+    }
+
+    fn inspected_clip(&self) -> (Rect, Transform) {
+        crate::canvas_clip_bounds::inspect(
+            self.list.commands(),
+            self.cull_rect.unwrap_or(crate::canvas_clip_bounds::LARGEST_CLIP),
+        )
+    }
+
+    /// Returns a conservative bound on the active clip in destination space.
+    /// A nonempty result does not imply that any pixels survive a complex clip.
+    #[must_use]
+    pub fn destination_clip_bounds(&self) -> Rect {
+        self.inspected_clip().0
+    }
+
+    /// Returns the destination clip estimate mapped back to the current
+    /// local coordinate system. A singular transform has no local estimate.
+    #[must_use]
+    pub fn local_clip_bounds(&self) -> Rect {
+        let (bounds, transform) = self.inspected_clip();
+        if !crate::canvas_clip_bounds::nonempty(bounds) {
+            return Rect::default();
+        }
+        transform.inverse()
+            .and_then(|inverse| inverse.try_transform_rect_bbox(bounds))
+            .unwrap_or_default()
+    }
+
     /// Paints the current clip with a uniform color, ignoring the current
     /// transform. The transform still applies when establishing the clip.
     pub fn draw_color(&mut self, color: Color, blend_mode: BlendMode) {
@@ -2163,7 +2201,20 @@ impl Canvas {
         self.save_clip_rrect_with_coverage(rrect, ClipCoverage::AntiAlias);
     }
     pub fn save_clip_rrect_with_coverage(&mut self, rrect: RRect, coverage: ClipCoverage) {
-        self.push_canvas_state(SaveKind::Clip, true);
+        self.record_clip_rrect(rrect, coverage, true);
+    }
+
+    /// Intersects the current scope with a rounded rectangle without saving.
+    pub fn clip_rrect(&mut self, rrect: RRect, is_anti_alias: bool) {
+        self.record_clip_rrect(
+            rrect,
+            if is_anti_alias { ClipCoverage::AntiAlias } else { ClipCoverage::HardEdge },
+            false,
+        );
+    }
+
+    fn record_clip_rrect(&mut self, rrect: RRect, coverage: ClipCoverage, is_save: bool) {
+        self.push_canvas_state(SaveKind::Clip, is_save);
         self.list.push(PaintCommand::PushClipRRect {
             rrect,
             coverage,
@@ -2219,7 +2270,29 @@ impl Canvas {
         fill_rule: FillRule,
         coverage: ClipCoverage,
     ) {
-        self.push_canvas_state(SaveKind::Clip, true);
+        self.record_clip_path(path, fill_rule, coverage, true);
+    }
+
+    /// Intersects the current scope with a path using its stored fill rule.
+    /// This does not create a separate save level.
+    pub fn clip_path(&mut self, path: Arc<Path>, is_anti_alias: bool) {
+        let fill_rule = path.fill_rule();
+        self.record_clip_path(
+            path,
+            fill_rule,
+            if is_anti_alias { ClipCoverage::AntiAlias } else { ClipCoverage::HardEdge },
+            false,
+        );
+    }
+
+    fn record_clip_path(
+        &mut self,
+        path: Arc<Path>,
+        fill_rule: FillRule,
+        coverage: ClipCoverage,
+        is_save: bool,
+    ) {
+        self.push_canvas_state(SaveKind::Clip, is_save);
         self.list.push(PaintCommand::PushClipPath {
             path,
             fill_rule,

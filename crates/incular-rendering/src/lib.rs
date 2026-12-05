@@ -6,6 +6,7 @@ mod color_space;
 mod composition_callbacks;
 mod compositor;
 mod debug_paint;
+mod canvas_clip_bounds;
 mod display_list;
 mod effects;
 mod geometry;
