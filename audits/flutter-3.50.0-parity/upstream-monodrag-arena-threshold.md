@@ -129,3 +129,28 @@ erases a scrolling contestant before its terminal event. The paired credit
 is for this descendant raw recognizer and ancestor scrollable; arbitrary raw
 and ordinary ancestor order or multi-button raw recognizers were not
 exercised by this pair.
+
+
+### A raw factory drag wins by default
+
+The authored `raw_axis_default_acceptance_test.dart` checks the actual
+Flutter RawGestureDetector with a factory-owned pan. An uncontested
+press reports its start without crossing slop, and the first 1 × 2 px
+movement reports its full delta. With a tap competing, the pan wins
+when the tap withdraws after 25 px, still below pan slop. Start policy
+uses the latest point and emits no earlier delta; Down policy uses the
+initial point and emits all 25 px. An explicit threshold policy still
+holds callbacks after the arena is won.
+
+Incular previously allowed default wins for mounted drags and raw
+taps, but its factory-owned drag did not implement that arena path.
+Raw pan and axis drags now resolve through the existing deferred
+default winner hook, and forward the pending first update only for
+Down policy. A rejected arena entry clears only the named contact.
+A translucent raw detector still receives its own arena entry but no
+longer replaces the ordinary hit when none of its children were hit.
+This lets the underlying route-barrier tap compete on the enlarged
+unpainted margin, while pressing painted artwork needs no competing
+tap. The custom handle probes exercise both routes. These comparisons
+are authored; previously paired originals are unchanged, and no new
+registration is credited.

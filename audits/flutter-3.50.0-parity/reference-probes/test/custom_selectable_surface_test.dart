@@ -374,22 +374,42 @@ void main() {
 
     Future<TestGesture> dragHandle(
       Offset grip,
-      Offset win,
-      Offset delta,
-    ) async {
+      Offset firstMove,
+      Offset firstEdge,
+      Offset crossingMove, {
+      bool overBarrier = false,
+    }) async {
       final drag = await tester.startGesture(grip);
       addTearDown(drag.removePointer);
-      await drag.moveBy(win);
-      expect(events, isEmpty, reason: 'accepting slop is not an edge sample');
-      await drag.moveBy(delta);
+      await tester.pump();
+      expect(events, isEmpty, reason: 'press is not an edge sample');
+      if (overBarrier) {
+        // The unpainted grip is translucent. The route's barrier tap
+        // stays in the arena until touch slop, but loses before pan slop.
+        await drag.moveBy(const Offset(1, 2));
+        expect(events, isEmpty);
+        await drag.moveBy(const Offset(26, -2));
+        await tester.pump();
+        expect(events, isEmpty);
+      }
+      await drag.moveBy(firstMove);
+      expect(
+        (events.single as SelectionEdgeUpdateEvent).globalPosition,
+        firstEdge,
+      );
+      events.clear();
+      await tester.pump();
+      await drag.moveBy(crossingMove);
       expect(events, hasLength(1));
       return drag;
     }
 
     final start = await dragHandle(
       const Offset(287, 364),
-      const Offset(50, 0),
-      const Offset(175, 12),
+      const Offset(1, 2),
+      const Offset(321, 345),
+      const Offset(174, 10),
+      overBarrier: true,
     );
     final startEvent = events.single as SelectionEdgeUpdateEvent;
     expect(startEvent.type, SelectionEventType.startEdgeUpdate);
@@ -400,9 +420,10 @@ void main() {
     events.clear();
 
     final end = await dragHandle(
-      const Offset(508, 364),
-      const Offset(-50, 0),
-      const Offset(-175, -12),
+      const Offset(492, 364),
+      const Offset(-1, -2),
+      const Offset(479, 341),
+      const Offset(-174, -10),
     );
     final endEvent = events.single as SelectionEdgeUpdateEvent;
     expect(endEvent.type, SelectionEventType.endEdgeUpdate);

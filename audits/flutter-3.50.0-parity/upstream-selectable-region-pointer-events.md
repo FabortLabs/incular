@@ -324,6 +324,10 @@ The mounted native test keeps the logical endpoint through the cross,
 changes the controller to Changing only on an update, finalizes on Up
 or Cancel, and retains both links and the custom content. This authors
 coverage for custom geometry, not additional Flutter registration
-credit. These samples cross pan slop; drag default acceptance below
-slop and transformed grip deltas are separate checks. Magnification,
-toolbar and traversal across custom children are not claimed here.
+credit. The painted handle responds to the first 1 × 2 movement. On the
+unpainted grip, the translucent overlay allows a tap contender from the
+route barrier. The handle wins when that tap rejects at 27 px, below
+the pan's own 36 px threshold; only subsequent movement updates the
+selection. Both hit routes preserve the original logical endpoint.
+Transformed grip deltas, magnification, toolbars and traversal across
+custom children are separate checks.

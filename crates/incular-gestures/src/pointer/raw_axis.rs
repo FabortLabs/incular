@@ -40,6 +40,7 @@ macro_rules! drag_recognizer {
                     $cancel: callbacks.$cancel,
                     supported_devices: callbacks.supported_devices,
                     drag_start_behavior: callbacks.drag_start_behavior,
+                    only_accept_drag_on_threshold: callbacks.only_accept_drag_on_threshold,
                     ..Default::default()
                 }
             }
@@ -51,15 +52,67 @@ macro_rules! drag_recognizer {
             }
 
             fn observe_raw(&mut self, event: RawPointerEvent) -> GestureDecision {
-                self.0.observe_raw(event)
+                let decision = self.0.observe_raw(event);
+                if event.phase == incular_core::PointerPhase::Down
+                    && !matches!(decision, GestureDecision::Reject | GestureDecision::Cancelled)
+                {
+                    // Flutter's DragStartDetails only has a source timestamp
+                    // when a movement preceded recognition.
+                    self.0.drag.pending_time = None;
+                }
+                decision
+            }
+
+            fn can_win_uncontested(&self, pointer: u64) -> bool {
+                self.0.down.is_some_and(|down| down.pointer == pointer)
+                    && self.0.can_accept_on_press()
+                    && !self.0.pan_started
+                    && !self.0.drag_rejected
             }
 
             fn dispatch(&mut self, action: GestureAction) {
+                let action = match action {
+                    GestureAction::ArenaAccepted { pointer } => {
+                        // A sole raw drag wins after the packet has reached
+                        // other contenders, just as a mounted drag does.
+                        let Some(down) = self.0.down.filter(|down| down.pointer == pointer) else {
+                            return;
+                        };
+                        let start = if let Some(time) = self.0.drag.pending_time {
+                            self.0.accept_drag_after_competitors_leave(&PointerEvent {
+                                phase: incular_core::PointerPhase::Move,
+                                time,
+                                position: self.0.drag.last_position,
+                                ..down
+                            })
+                        } else {
+                            self.0.accept_on_press()
+                        };
+                        let Some(start) = start else { return };
+                        start
+                    }
+                    action => action,
+                };
                 self.0.dispatch(action);
+                if let Some(update) = self.0.take_start_update() {
+                    self.0.dispatch(update);
+                }
             }
 
             fn cancel(&mut self) {
                 self.0.cancel();
+                self.0.down = None;
+                self.0.down_buttons = None;
+            }
+
+            fn cancel_pointer(&mut self, pointer: u64) {
+                if self.0.down.is_some_and(|down| down.pointer == pointer) {
+                    self.cancel();
+                }
+            }
+
+            fn reject_pointer(&mut self, pointer: u64) {
+                self.cancel_pointer(pointer);
             }
 
             fn enable_platform_view_claims(&mut self) {

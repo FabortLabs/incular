@@ -516,16 +516,28 @@ fn a_touch_hold_publishes_both_boundary_links_and_paints_their_followers() {
 }
 
 #[test]
-fn expanded_grips_pan_their_original_endpoint_after_slop_even_when_they_cross() {
+fn expanded_grips_pan_their_original_endpoint_even_when_they_cross() {
     use incular_core::Color;
-    use incular_widgets::{Center, SelectableRegionSelectionStatus};
+    use incular_widgets::{
+        Center, GestureDetector, HitTestBehavior, SelectableRegionSelectionStatus, Stack,
+    };
 
     let mut mounted = Mounted::with_layout(100., |surface| {
-        Center::new(SizedBox::new().width(160.).height(100.).child(
-            surface.selection_handle_builder(|_, _| {
-                Widget::box_(Size::new(22., 22.), Color::rgba(11, 23, 37, 255))
-            }),
-        ))
+        // The Flutter fixture has a route-barrier tap below the handles.
+        Stack::new([
+            Widget::from(
+                GestureDetector::new(SizedBox::new().width(800.).height(600.))
+                    .behavior(HitTestBehavior::Opaque)
+                    .on_tap(|| {}),
+            )
+            .with_key("handle background tap"),
+            Center::new(SizedBox::new().width(160.).height(100.).child(
+                surface.selection_handle_builder(|_, _| {
+                    Widget::box_(Size::new(22., 22.), Color::rgba(11, 23, 37, 255))
+                }),
+            ))
+            .into(),
+        ])
         .into()
     });
     mounted.spy.keep_handle_geometry.set(true);
@@ -555,19 +567,30 @@ fn expanded_grips_pan_their_original_endpoint_after_slop_even_when_they_cross() 
     let links = mounted.spy.links.borrow().clone();
     let status = mounted.controller.selection_status_notifier();
     assert_eq!(status.value(), SelectableRegionSelectionStatus::Finalized);
+    let tree = mounted.runtime.tree();
+    let miss_art = Offset::new(287., 364.);
+    let barrier = tree
+        .element_with_key(&"handle background tap".into())
+        .unwrap();
+    assert_eq!(
+        tree.pointer_hit_test(miss_art).target(),
+        tree.render_id(barrier)
+    );
 
-    for (i, (grip, acceptance, update, expected, terminal)) in [
+    for (i, (grip, first, first_expected, cross, crossed_expected, terminal)) in [
         (
             Offset::new(287., 364.),
-            Offset::new(337., 364.),
-            Offset::new(512., 376.),
+            Offset::new(315., 366.),
+            edge(Offset::new(321., 345.), false),
+            Offset::new(489., 376.),
             edge(Offset::new(495., 355.), false),
             PointerPhase::Up,
         ),
         (
-            Offset::new(508., 364.),
-            Offset::new(458., 364.),
-            Offset::new(283., 352.),
+            Offset::new(492., 364.),
+            Offset::new(491., 362.),
+            edge(Offset::new(479., 341.), true),
+            Offset::new(317., 352.),
             edge(Offset::new(305., 331.), true),
             PointerPhase::Cancel,
         ),
@@ -577,17 +600,40 @@ fn expanded_grips_pan_their_original_endpoint_after_slop_even_when_they_cross() 
     {
         let millis = 1000 + 400 * i as u64;
         mounted.event(Touch, PointerPhase::Down, grip, millis);
-        mounted.event(Touch, PointerPhase::Move, acceptance, millis + 16);
-        assert!(
-            mounted.take().is_empty(),
-            "acceptance must not dispatch an edge"
-        );
+        mounted.frame(millis + 8);
+        assert!(mounted.take().is_empty(), "press must not dispatch an edge");
         assert_eq!(status.value(), SelectableRegionSelectionStatus::Finalized);
-        mounted.frame(millis + 24);
-        mounted.event(Touch, PointerPhase::Move, update, millis + 32);
-        assert_eq!(mounted.take(), [expected], "logical handle {i}");
+        if i == 0 {
+            mounted.event(
+                Touch,
+                PointerPhase::Move,
+                grip + Offset::new(1., 2.),
+                millis + 10,
+            );
+            assert!(
+                mounted.take().is_empty(),
+                "barrier tap is still in the arena"
+            );
+            mounted.event(
+                Touch,
+                PointerPhase::Move,
+                grip + Offset::new(27., 0.),
+                millis + 12,
+            );
+            mounted.frame(millis + 14);
+            assert!(
+                mounted.take().is_empty(),
+                "winning with Start does not dispatch the pre-win motion"
+            );
+        }
+        mounted.event(Touch, PointerPhase::Move, first, millis + 16);
+        assert_eq!(mounted.take(), [first_expected], "sub-slop sample");
         assert_eq!(status.value(), SelectableRegionSelectionStatus::Changing);
-        mounted.event(Touch, terminal, update, millis + 48);
+        mounted.frame(millis + 24);
+        mounted.event(Touch, PointerPhase::Move, cross, millis + 32);
+        assert_eq!(mounted.take(), [crossed_expected], "logical handle {i}");
+        assert_eq!(status.value(), SelectableRegionSelectionStatus::Changing);
+        mounted.event(Touch, terminal, cross, millis + 48);
         mounted.frame(millis + 64);
         assert!(mounted.take().is_empty(), "release/cancel is not an edge");
         assert_eq!(status.value(), SelectableRegionSelectionStatus::Finalized);

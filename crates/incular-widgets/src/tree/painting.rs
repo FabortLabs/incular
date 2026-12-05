@@ -3756,6 +3756,12 @@ fn retained_self_hit(kind: Option<&WidgetKind>) -> bool {
             // no hit child, must not intercept the retained tap target.
             match kind.mouse_region_opaque() {
                 Some(opaque) => opaque && kind.hit_test_behavior() == Opaque,
+                // A translucent RawGestureDetector still gets its raw
+                // entry, but with no hit child it does not block a painted
+                // sibling's ordinary gesture (e.g. the route barrier).
+                None if matches!(kind.as_ref(), RawInputKind::RawGestureDetector { .. }) => {
+                    kind.hit_test_behavior() == Opaque
+                }
                 None => kind.hit_test_behavior() != DeferToChild,
             }
         }
