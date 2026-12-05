@@ -340,3 +340,24 @@ height 40 at width 80, and width 25 with an unbounded height.
 This also makes an intrinsic FittedBox reject a LayoutBuilder before
 running its callback, instead of laying it out to guess a size.
 All four authored Flutter checks and 23 focused native cases passed.
+
+## FittedBox clips its hit area separately from its paint
+
+Three authored pinned fixtures use real Listener events in a stack.
+An 80 × 40 child cover-fitted into a 40 × 40 box may paint beyond it
+with no clip, but all input outside the fitted box goes to the
+listener behind it. The leading edge is included and the trailing
+edge is excluded for both Clip.none and Clip.hardEdge.
+
+A containment fit leaves space around a narrow child. An inner
+Transform translates that child into the space, so two points inside
+the fitted box but outside the child's untransformed rectangle must
+still hit. The callbacks receive local x positions 0 and 3. The former
+native code did the opposite in these cases: it allowed cover-fit
+overflow to steal taps and rejected the inner translated listener.
+
+Both native retained hit paths now enforce the fitted box bounds and
+then defer to the child's own transformed hit. The native fixtures
+dispatch actual raw pointer events and assert listener order and local
+coordinates, not just paint bounds. The three pinned and eight focused native tests passed. The existing paint clipping path
+is unchanged. The authored cases add no original registration credit.

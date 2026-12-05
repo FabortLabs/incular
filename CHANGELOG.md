@@ -885,6 +885,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- FittedBox no longer takes pointer input outside its layout bounds,
+  even when it paints there. Transformed content inside still receives
+  events at its correct local coordinates.
+
 - Intrinsic-size and accessibility wrappers preserve both text
   baselines without changing size. IgnoreBaseline still hides them.
 

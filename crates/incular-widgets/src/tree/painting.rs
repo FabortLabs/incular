@@ -3158,7 +3158,8 @@ impl WidgetTree {
             }
         }
         if matches!(node.object.kind(), RenderKind::Positioned { .. })
-            || delegates_transformed_hits(node.object.kind())
+            || (delegates_transformed_hits(node.object.kind())
+                && !matches!(node.object.kind(), RenderKind::FittedBox { .. }))
         {
             return false;
         }
@@ -3231,6 +3232,13 @@ impl WidgetTree {
         // render objects keep their explicit box/overflow policy.
         if matches!(kind, RenderKind::Transform { .. }) {
             return Some((local, false));
+        }
+        if matches!(kind, RenderKind::FittedBox { .. }) {
+            let child = self.renders.get(node.children.first()?.0)?;
+            // FittedBox first gates on its own layout rectangle, then lets
+            // the child decide the hit in mapped coordinates. The child
+            // can itself transform content beyond its ordinary rectangle.
+            return (child.size.width > 0. && child.size.height > 0.).then_some((local, false));
         }
         let child_size = node
             .children
