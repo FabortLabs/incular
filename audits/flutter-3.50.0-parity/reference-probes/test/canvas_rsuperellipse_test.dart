@@ -146,23 +146,35 @@ void main() {
   test(
     'a typed clip stays in the existing save frame with default antialias',
     () async {
-      Future<Uint8List> draw(bool? soft) async {
+      Future<Uint8List> draw(
+        bool? soft, {
+        double ratio = 1,
+        bool rotated = false,
+      }) async {
         final recorder = ui.PictureRecorder();
-        final canvas = ui.Canvas(recorder)..save();
+        final canvas = ui.Canvas(recorder)
+          ..scale(ratio)
+          ..save();
         canvas.clipRect(
           const ui.Rect.fromLTRB(8, 0, 48, 36),
           doAntiAlias: false,
         );
+        if (rotated) {
+          canvas.translate(9, 0);
+          canvas.rotate(0.18);
+        }
         if (soft == null) {
           canvas.clipRSuperellipse(shape);
         } else {
           canvas.clipRSuperellipse(shape, doAntiAlias: soft);
         }
         expect(canvas.getSaveCount(), 2);
-        expect(
-          canvas.getDestinationClipBounds(),
-          const ui.Rect.fromLTRB(8, 5, 44, 33),
-        );
+        if (ratio == 1 && !rotated) {
+          expect(
+            canvas.getDestinationClipBounds(),
+            const ui.Rect.fromLTRB(8, 5, 44, 33),
+          );
+        }
         canvas.drawColor(color, ui.BlendMode.src);
         canvas.restore();
         canvas.drawRect(
@@ -170,7 +182,10 @@ void main() {
           ui.Paint()..color = const ui.Color(0xff00ff00),
         );
         final picture = recorder.endRecording();
-        final image = picture.toImageSync(48, 38);
+        final image = picture.toImageSync(
+          (48 * ratio).round(),
+          (38 * ratio).round(),
+        );
         try {
           return (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!
               .buffer
@@ -193,6 +208,43 @@ void main() {
         expect(pixel(24, 18), 0x2176e2ff);
       }
       expect(implicit, isNot(hard));
+
+      for (final ratio in [1.5, 2.0, 3.0]) {
+        final width = (48 * ratio).round();
+        for (final rotated in [false, true]) {
+          final soft = await draw(null, ratio: ratio, rotated: rotated);
+          final hard = await draw(false, ratio: ratio, rotated: rotated);
+          bool hasFringe(Uint8List data) {
+            for (
+              var i = 4 * width * (4 * ratio).floor() + 3;
+              i < data.length;
+              i += 4
+            ) {
+              if (data[i] > 0 && data[i] < 255) return true;
+            }
+            return false;
+          }
+
+          expect(
+            hasFringe(soft),
+            isTrue,
+            reason: 'ratio $ratio, rotated=$rotated',
+          );
+          expect(
+            hasFringe(hard),
+            isFalse,
+            reason: 'ratio $ratio, rotated=$rotated',
+          );
+          for (final data in [soft, hard]) {
+            int at(double x, double y) => ByteData.sublistView(data).getUint32(
+              4 * ((y * ratio).floor() * width + (x * ratio).floor()),
+            );
+            expect(at(1.75, 1.75), 0x00ff00ff);
+            expect(at(7, 20), 0);
+            expect(at(30, 20), 0x2176e2ff);
+          }
+        }
+      }
     },
   );
 }

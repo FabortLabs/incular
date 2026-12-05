@@ -60,6 +60,10 @@ fn draw(renderer: &mut WgpuRenderer, mode: usize, typed: bool) -> CapturedFrame 
 }
 
 fn capture(renderer: &mut WgpuRenderer, canvas: Canvas) -> CapturedFrame {
+    capture_at_ratio(renderer, canvas, 1.)
+}
+
+fn capture_at_ratio(renderer: &mut WgpuRenderer, canvas: Canvas, ratio: f64) -> CapturedFrame {
     let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(48., 38.));
     let mut tree = LayerTree::new();
     let root = tree.create_transform(Transform::IDENTITY);
@@ -67,7 +71,7 @@ fn capture(renderer: &mut WgpuRenderer, canvas: Canvas) -> CapturedFrame {
     tree.set_children(root, vec![picture]);
     tree.set_root(root);
     let scene = tree
-        .record_offset_layer_for_image(root, bounds, 1.)
+        .record_offset_layer_for_image(root, bounds, ratio)
         .unwrap();
     renderer.capture_layer_image(&scene).unwrap()
 }
@@ -203,17 +207,23 @@ fn a_typed_rsuperellipse_clip_does_not_require_its_own_restore_or_leak() {
             Size::ZERO,
         ],
     );
-    let scene = |coverage| {
+    let scene = |coverage, rotated| {
         let mut canvas = Canvas::default();
         canvas.save();
         canvas.clip_rect(rect(8., 0., 40., 36.), ClipOp::Intersect, false);
+        if rotated {
+            canvas.translate(9., 0.);
+            canvas.rotate(0.18);
+        }
         if let Some(coverage) = coverage {
             canvas.clip_rsuperellipse_with_coverage(shape, coverage);
         } else {
             canvas.clip_rsuperellipse(shape);
         }
         assert_eq!(canvas.save_count(), 2);
-        assert_eq!(canvas.destination_clip_bounds(), rect(8., 5., 36., 28.));
+        if !rotated {
+            assert_eq!(canvas.destination_clip_bounds(), rect(8., 5., 36., 28.));
+        }
         canvas.draw_color(COLOR, BlendMode::Src);
         canvas.restore();
         canvas.draw_rect(
@@ -223,16 +233,23 @@ fn a_typed_rsuperellipse_clip_does_not_require_its_own_restore_or_leak() {
         canvas
     };
 
-    let default = capture(&mut renderer, scene(None));
-    let soft = capture(&mut renderer, scene(Some(ClipCoverage::AntiAlias)));
-    let hard = capture(&mut renderer, scene(Some(ClipCoverage::HardEdge)));
+    let default = capture(&mut renderer, scene(None, false));
+    let soft = capture(&mut renderer, scene(Some(ClipCoverage::AntiAlias), false));
+    let hard = capture(&mut renderer, scene(Some(ClipCoverage::HardEdge), false));
     assert_eq!(default.rgba8, soft.rgba8);
     assert!(
-        default.rgba8.chunks_exact(4).any(|pixel| pixel[3] != 0 && pixel[3] != 255),
+        default
+            .rgba8
+            .chunks_exact(4)
+            .any(|pixel| pixel[3] != 0 && pixel[3] != 255),
         "{} path commands; soft clip had no fractional coverage",
         shape.to_path().bez_path().elements().len(),
     );
-    assert!(hard.rgba8.chunks_exact(4).all(|pixel| matches!(pixel[3], 0 | 255)));
+    assert!(
+        hard.rgba8
+            .chunks_exact(4)
+            .all(|pixel| matches!(pixel[3], 0 | 255))
+    );
     for frame in [soft, hard] {
         let at = |x, y| {
             let i = 4 * (y * frame.width as usize + x);
@@ -242,5 +259,41 @@ fn a_typed_rsuperellipse_clip_does_not_require_its_own_restore_or_leak() {
         assert_eq!(at(7, 20), [0; 4]);
         assert_eq!(at(8, 20), [33, 118, 226, 255]);
         assert_eq!(at(24, 18), [33, 118, 226, 255]);
+    }
+    for ratio in [1.5, 2., 3.] {
+        for rotated in [false, true] {
+            let soft = capture_at_ratio(&mut renderer, scene(None, rotated), ratio);
+            let hard = capture_at_ratio(
+                &mut renderer,
+                scene(Some(ClipCoverage::HardEdge), rotated),
+                ratio,
+            );
+            // The green rectangle after restore is antialiased at fractional
+            // display scales independently of the rounded clip above it.
+            let first_clip_row = 4 * soft.width as usize * (4. * ratio) as usize;
+            let has_fringe = |frame: &CapturedFrame| {
+                frame.rgba8[first_clip_row..]
+                    .chunks_exact(4)
+                    .any(|pixel| pixel[3] != 0 && pixel[3] != 255)
+            };
+            assert!(
+                has_fringe(&soft),
+                "ratio {ratio}, rotated={rotated}: soft rounded clip had no fractional coverage"
+            );
+            assert!(
+                !has_fringe(&hard),
+                "ratio {ratio}, rotated={rotated}: hard rounded clip had fractional coverage"
+            );
+            for frame in [soft, hard] {
+                let at = |x: f64, y: f64| {
+                    let i =
+                        4 * ((y * ratio) as usize * frame.width as usize + (x * ratio) as usize);
+                    &frame.rgba8[i..i + 4]
+                };
+                assert_eq!(at(1.75, 1.75), [0, 255, 0, 255]);
+                assert_eq!(at(7., 20.), [0; 4]);
+                assert_eq!(at(30., 20.), [33, 118, 226, 255]);
+            }
+        }
     }
 }

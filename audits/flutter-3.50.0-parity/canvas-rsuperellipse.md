@@ -61,3 +61,12 @@ assert whole-frame equivalence with Flutter's Skia fallback.
 Seven pinned probes, five focused rendering tests, and 23 required wgpu
 Vulkan tests passed, including the adjacent convex, elliptical, and
 difference clip cases.
+
+The grouped clip also keeps its antialiased edge at 1.5×, 2× and 3×,
+with and without a 0.18-radian rotation. In the pinned and native
+captures, the hard-edge version has no fractional alpha in the
+clipped region, the soft version does, the enclosing hard rectangle
+stays fixed, and the green rectangle after restore is fully visible.
+The fixture ignores the green rectangle's own antialiasing when
+counting clip fringe pixels. This does not claim that Flutter's
+rounded-rect fallback and the native contour have identical fringes.
