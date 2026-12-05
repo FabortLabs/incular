@@ -430,3 +430,34 @@ gone and the maximum alpha delta is 2, 3, 5 and 3 respectively. The
 GPU regression asserts the pinned alpha at four faint pixels that the
 old mesh omitted. This first step does not change compound strokes or
 claim the four original image-filter goldens match.
+
+### Separate stroke contours are not separate convex draws
+
+The authored `compound_diagonal_stroke_test.dart` draws two opaque
+butt-capped diagonals as a single path and as two calls. Even with
+empty device rows between the contours, pinned Flutter gives 273
+different alpha samples. A parallel pair that shares rows differs
+at 443 samples. Rendering the convex strokes independently is not
+an equivalent way to paint a compound path.
+
+The pinned [general scan walker](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L1311)
+retains the finer horizontal phase and visits a three-quarter strip
+in two steps. Its [two-cell triangle calculation](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L495-L511)
+also drops low bits before squaring. These rules matter away from
+path crossings as well as at the caps.
+
+Incular now reuses its analytic quad pipeline for up to four
+wide-band diagonal stroke contours that share no device row.
+The quads keep the generic scan's phase and strip subdivision but
+are submitted together in one batched draw, without tessellating
+the strokes. The separated control improves from 390 alpha
+differences (18 with wrong pixel support) to an exact full mask.
+Shared rows or overlapping contours stay on the union mesh.
+The Placeholder and its four original filter frames therefore
+remain open.
+
+To regenerate `flutter_compound_diagonals_160x144.alpha8`, run
+the probe with `INCULAR_COMPOUND_STROKE_DIR` set and concatenate
+the alpha channels of the complete 160 × 144 compound captures
+in order: separated, parallel, crossing. This authored comparison
+adds no credit to the original-registration tally.

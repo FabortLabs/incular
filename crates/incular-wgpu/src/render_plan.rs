@@ -1228,13 +1228,22 @@ pub(crate) fn diagonal_stroke_corners(
     cap: incular_painting::LineCap,
 ) -> Option<[kurbo::Point; 4]> {
     use kurbo::PathEl;
-    if !width.is_finite() || width <= 0. || cap != incular_painting::LineCap::Butt {
-        return None;
-    }
     let [PathEl::MoveTo(start), PathEl::LineTo(end)] = path.bez_path().elements() else {
         return None;
     };
-    let delta = *end - *start;
+    diagonal_segment_corners(*start, *end, width, cap)
+}
+
+fn diagonal_segment_corners(
+    start: kurbo::Point,
+    end: kurbo::Point,
+    width: f32,
+    cap: incular_painting::LineCap,
+) -> Option<[kurbo::Point; 4]> {
+    if !width.is_finite() || width <= 0. || cap != incular_painting::LineCap::Butt {
+        return None;
+    }
+    let delta = end - start;
     if !delta.is_finite() || delta.x == 0. || delta.y == 0. {
         return None;
     }
@@ -1243,7 +1252,71 @@ pub(crate) fn diagonal_stroke_corners(
         return None;
     }
     let normal = kurbo::Vec2::new(-delta.y, delta.x) * (f64::from(width) / (2. * length));
-    Some([*start + normal, *end + normal, *end - normal, *start - normal])
+    Some([start + normal, end + normal, end - normal, start - normal])
+}
+
+/// A short set of butt-capped diagonal subpaths can keep the generic
+/// multi-contour row phase when no scan row belongs to two contours.
+/// Crossing, shared rows, and clipped outlines stay on the union mesh.
+pub(crate) fn row_disjoint_stroke_instances(
+    path: &Path,
+    width: f32,
+    cap: incular_painting::LineCap,
+    color: Color,
+    placement: PathPlacement,
+    surface: [f32; 2],
+    clip: ClipState,
+) -> Option<[Option<GpuPathInstance>; 4]> {
+    use kurbo::PathEl;
+    let elements = path.bez_path().elements();
+    if !matches!(elements.len(), 4 | 6 | 8) || color.alpha != 255 {
+        return None;
+    }
+    let scale = f64::from(placement.scale);
+    let transform = placement.transform.to_kurbo();
+    let mut device = [0., 0., f64::from(surface[0]), f64::from(surface[1])];
+    match clip {
+        ClipState::Unbounded => {}
+        ClipState::Rect(ClipRect { rect, soft: 0 }) => {
+            let x = f64::from(rect.origin.x) * scale;
+            let y = f64::from(rect.origin.y) * scale;
+            device[0] = device[0].max(x);
+            device[1] = device[1].max(y);
+            device[2] = device[2].min(x + f64::from(rect.size.width) * scale);
+            device[3] = device[3].min(y + f64::from(rect.size.height) * scale);
+        }
+        _ => return None,
+    }
+    let [left, top, right, bottom] = device;
+    let mut rows: [(f64, f64); 4] = [(0., 0.); 4];
+    let mut instances = [None; 4];
+    for (index, contour) in elements.chunks_exact(2).enumerate() {
+        let [PathEl::MoveTo(start), PathEl::LineTo(end)] = contour else { return None };
+        let polygon = diagonal_segment_corners(*start, *end, width, cap)?
+            .map(|p| canvas_scan_point(p, transform, scale));
+        if polygon.iter().any(|p| {
+            !p.is_finite() || p.x < left || p.x > right || p.y < top || p.y > bottom
+                || p.x.abs() > 16384. || p.y.abs() > 16384.
+        }) {
+            return None;
+        }
+        let y0 = polygon.iter().map(|p| p.y).fold(f64::INFINITY, f64::min).floor();
+        let y1 = polygon.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max).ceil();
+        if rows[..index].iter().any(|&(old_y0, old_y1)| y0 < old_y1 && y1 > old_y0) {
+            return None;
+        }
+        rows[index] = (y0, y1);
+        let mut instance = convex_solid_instance(polygon, 4, color, surface)?;
+        let scan = instance.options[2] as u32;
+        if scan & 8 == 0 {
+            // Small contours can select a different mask writer when
+            // submitted independently. Leave them on the union route.
+            return None;
+        }
+        instance.options[2] = (scan | (1 << 21)) as f32;
+        instances[index] = Some(instance);
+    }
+    Some(instances)
 }
 
 pub(crate) fn convex_solid_instance(

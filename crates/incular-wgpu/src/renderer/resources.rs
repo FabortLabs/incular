@@ -32,6 +32,17 @@ impl WgpuRenderer {
             return;
         }
         let surface = [self.target_width as f32, self.target_height as f32];
+        if let (
+            PathMeshKind::Stroke { width, cap, device_linear: None, .. },
+            Brush::Solid(color),
+        ) = (kind, brush)
+            && let Some(instances) = crate::render_plan::row_disjoint_stroke_instances(
+                path, f32::from_bits(width), cap, *color, placement, surface, clip,
+            )
+            && self.append_convex_paths(batches, clip, instances.into_iter().flatten())
+        {
+            return;
+        }
         let convex = match (kind, brush) {
             (PathMeshKind::Fill(_), Brush::Solid(color)) => {
                 convex_path_instance(path, *color, placement, surface, clip)
@@ -336,6 +347,15 @@ impl WgpuRenderer {
         clip: ClipState,
         instance: GpuPathInstance,
     ) -> bool {
+        self.append_convex_paths(batches, clip, [instance])
+    }
+
+    fn append_convex_paths(
+        &mut self,
+        batches: &mut Vec<DrawBatch>,
+        clip: ClipState,
+        instances: impl IntoIterator<Item = GpuPathInstance>,
+    ) -> bool {
         let unit = self.shape_path(false, Size::new(1., 1.));
         let key = PathMeshKey {
             path: unit.id(),
@@ -344,13 +364,13 @@ impl WgpuRenderer {
         if !self.ensure_path_mesh(key, &unit) {
             return false;
         }
-        batches.push(DrawBatch::Path {
+        batches.extend(instances.into_iter().map(|instance| DrawBatch::Path {
             clip,
             key,
             gradient: None,
             instance,
             filter: None,
-        });
+        }));
         true
     }
 

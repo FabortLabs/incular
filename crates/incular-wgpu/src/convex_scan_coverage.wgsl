@@ -125,7 +125,10 @@ fn strip_side_byte(crossings: vec2<f32>, slope: f32, edge: u32, shape: u32, heig
     let inverse = reciprocal_for_edge(slope, edge, shape);
     let middle = first + 1.;
     let second = first < 0.;
-    let width = select(middle - low, high - middle, second);
+    let span_width = select(middle - low, high - middle, second);
+    // The fixed-point triangle blit drops the low eleven bits
+    // before squaring. Snapped convex crossings already satisfy it.
+    let width = floor(span_width * 32.) / 32.;
     let triangle = min(i32(width * width * inverse * 128.), height);
     return select(triangle, height - triangle, second == is_left);
   }
@@ -201,6 +204,11 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: ConvexScanVertices, shape: 
         vertex = i;
       }
     }
+    // The general edge walker advances by powers of two. A remaining
+    // three-quarter strip is visited as a quarter and then a half.
+    if (shape & (1u << 21u)) != 0u && bottom - top == 0.75 {
+      bottom = top + 0.25;
+    }
     let middle = (top + bottom) * 0.5;
     if ((shape & (1u << 20u)) != 0u && vertex < count && can_continue_edge_in_row(corners, slopes, count, vertex)) {
       bottom = 1.;
@@ -215,7 +223,13 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: ConvexScanVertices, shape: 
       if (middle > min(start.y, end.y) && middle < max(start.y, end.y)) {
         let anchor = select(end, start, start.y < end.y);
         let x = anchor.x + (vec2(top, bottom) - anchor.y) * slopes[i];
-        let snapped = floor(x * 16. + 0.5) / 16.;
+        // A generic multi-contour row keeps its finer 16.16 phase.
+        // The convex walker alone snaps the crossings to 1/16 pixel.
+        let snapped = select(
+            floor(x * 16. + 0.5) / 16.,
+            floor(x * 65536.) / 65536.,
+            (shape & (1u << 21u)) != 0u,
+        );
         if (snapped.x + snapped.y < left.x + left.y) {
           left = snapped;
           left_edge = i;

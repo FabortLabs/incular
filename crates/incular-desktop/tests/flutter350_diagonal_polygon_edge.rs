@@ -95,10 +95,8 @@ fn diagonal_polygon_edge_coverage() {
         "scale, fraction, observed, pinned: {mismatches:?}"
     );
     let counters = renderer.counters();
-    assert!(
-        counters.path_draw_calls >= 24,
-        "both captures draw the twelve polygons"
-    );
+    assert_eq!(counters.path_draw_calls, 2, "one batched draw per capture");
+    assert_eq!(counters.path_triangles, 48, "both captures draw twelve quads");
     assert_eq!(counters.path_fill_tessellations, 0);
     assert_eq!(
         counters.path_gpu_uploads, 1,
@@ -261,6 +259,95 @@ fn diagonal_edge_keeps_the_finer_horizontal_scanline_step() {
             });
             let actual = xs.map(|x| image.rgba8[((14 * i + 6) * width + 24 * column + x) * 4 + 3]);
             assert_eq!(actual, pinned, "subpixel phase ({phase_x}, {phase_y})");
+        }
+    }
+}
+
+#[test]
+fn compound_diagonal_strokes_keep_their_scan_phase_and_crossing_union() {
+    use incular_rendering::Stroke;
+    use std::sync::Arc;
+    const PINNED: &[u8; 3 * 160 * 144] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_compound_diagonals_160x144.alpha8"
+    );
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(_) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => return,
+        Err(error) => panic!("Required WGPU renderer unavailable: {error}"),
+    };
+    let color = Color::from_argb32(0xff455a64);
+    let a = (Offset::new(16.25, 16.25), Offset::new(112.25, 88.25));
+    for (index, (name, segments)) in [
+        (
+            "separated",
+            [
+                (Offset::new(10.5, 12.5), Offset::new(74.5, 60.5)),
+                (Offset::new(76.25, 125.25), Offset::new(140.25, 77.25)),
+            ],
+        ),
+        (
+            "parallel",
+            [a, (Offset::new(16.25, 40.25), Offset::new(112.25, 112.25))],
+        ),
+        (
+            "crossing",
+            [a, (Offset::new(16.25, 88.25), Offset::new(112.25, 16.25))],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut canvas = Canvas::default();
+        let mut path = PathBuilder::default();
+        for (a, b) in segments {
+            path.move_to(a).line_to(b);
+        }
+        canvas.stroke_path(
+            Arc::new(path.build()),
+            color,
+            Stroke {
+                width: 2.,
+                ..Stroke::default()
+            },
+        );
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(160., 144.));
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let picture = tree.create_picture(canvas.finish(), bounds);
+        tree.set_root(root);
+        tree.set_children(root, vec![picture]);
+        let scene = tree
+            .record_offset_layer_for_image(root, bounds, 1.)
+            .unwrap();
+        let strokes = renderer.counters().path_stroke_tessellations;
+        let draws = renderer.counters().path_draw_calls;
+        let image = renderer.capture_layer_image(&scene).unwrap();
+        assert_eq!((image.width, image.height), (160, 144));
+        let mask = &PINNED[index * 160 * 144..(index + 1) * 160 * 144];
+        if name == "separated" {
+            let mismatch = image
+                .rgba8
+                .chunks_exact(4)
+                .zip(mask)
+                .position(|(pixel, &alpha)| pixel[3] != alpha);
+            assert_eq!(mismatch, None, "pinned disconnected coverage");
+            assert_eq!(renderer.counters().path_stroke_tessellations, strokes);
+            assert_eq!(renderer.counters().path_draw_calls - draws, 1);
+        } else {
+            // Shared rows keep the existing nonzero mesh. In particular,
+            // crossed strokes must not be drawn as two overlaid AA quads.
+            assert_eq!(
+                renderer.counters().path_stroke_tessellations - strokes,
+                1,
+                "{name}"
+            );
+            let center = if name == "parallel" {
+                64 + 64 * 160
+            } else {
+                64 + 52 * 160
+            };
+            assert_eq!(image.rgba8[4 * center + 3], mask[center], "{name}");
+            assert_eq!(image.rgba8[3], 0);
         }
     }
 }
