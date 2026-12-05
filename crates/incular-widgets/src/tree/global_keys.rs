@@ -147,6 +147,17 @@ impl WidgetTree {
         result
     }
 
+    /// A viewport rebuilds its old cache and then reconciles its new
+    /// layout window. The same live element can be updated in both phases.
+    /// Validate each phase's claims independently, keeping outer claims
+    /// and the live registry intact.
+    pub(super) fn with_pre_layout_key_claims<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> R {
+        let outer_claims = self.global_keys.claimed.clone();
+        let result = run(self);
+        self.global_keys.claimed = outer_claims;
+        result
+    }
+
     /// Claims `widget`'s global key for the running reconciliation.
     pub(super) fn claim_global_key(&mut self, widget: &Widget) -> Result<(), TreeError> {
         let Some(key) = global_key(widget) else {
@@ -384,6 +395,26 @@ impl WidgetTree {
         widget: &Widget,
         reactivated: bool,
     ) -> Result<(), TreeError> {
+        self.link_detached_element(id, parent, widget, reactivated, true)
+    }
+
+    pub(super) fn adopt_grid_cell_in_same_environment(
+        &mut self,
+        id: ElementId,
+        parent: ElementId,
+        widget: &Widget,
+    ) -> Result<(), TreeError> {
+        self.link_detached_element(id, parent, widget, false, false)
+    }
+
+    fn link_detached_element(
+        &mut self,
+        id: ElementId,
+        parent: ElementId,
+        widget: &Widget,
+        reactivated: bool,
+        rebind_grid_scope: bool,
+    ) -> Result<(), TreeError> {
         self.element_live_mut(id, "retaken element must remain live")
             .parent = Some(parent);
         #[cfg(debug_assertions)]
@@ -393,7 +424,7 @@ impl WidgetTree {
         // parent changes are the only moves that are not reactivations.
         if reactivated {
             self.rebind_inherited_subtree(id, true);
-        } else {
+        } else if rebind_grid_scope {
             self.rebind_inherited_grid_tile(id);
         }
         let render = self

@@ -777,6 +777,8 @@ pub(super) struct GridRenderSliver {
     pub(super) widgets: HashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
     pub(super) layout_keyed_tiles: bool,
+    pub(super) explicit_children: Option<Rc<Vec<Widget>>>,
+    pending_child_rebuilds: RefCell<Vec<(usize, Widget)>>,
     packing_identity: u64,
     columns: usize,
 }
@@ -797,6 +799,8 @@ impl GridRenderSliver {
             widgets: HashMap::new(),
             find_child_index: None,
             layout_keyed_tiles: false,
+            explicit_children: None,
+            pending_child_rebuilds: RefCell::new(Vec::new()),
             packing_identity: incular_core::UniqueKey::new().id(),
             columns: 0,
         }
@@ -811,10 +815,15 @@ impl GridRenderSliver {
 }
 
 impl RenderSliver for GridRenderSliver {
-    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         if self.columns != 0 {
             let packed_columns = if self.layout_keyed_tiles { 0 } else { self.columns };
-            out.push((SliverChildId(0), self.packing_identity, packed_columns));
+            out.push(super::PackedGridReport {
+                path: SliverChildId(0),
+                identity: self.packing_identity,
+                columns: packed_columns,
+                rebuilds: self.pending_child_rebuilds.take(),
+            });
         }
     }
 
@@ -3966,7 +3975,7 @@ pub(super) struct PaddingRenderSliver {
 }
 
 impl RenderSliver for PaddingRenderSliver {
-    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.inner.borrow().packed_grids(out);
     }
 
@@ -4259,7 +4268,7 @@ impl ConstrainedCrossAxisRenderSliver {
 }
 
 impl RenderSliver for ConstrainedCrossAxisRenderSliver {
-    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.inner.borrow().packed_grids(out);
     }
 
@@ -4577,7 +4586,7 @@ impl NestedLayoutBuilderRenderSliver {
 }
 
 impl RenderSliver for NestedLayoutBuilderRenderSliver {
-    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.inner.packed_grids(out);
     }
 
@@ -4745,7 +4754,7 @@ pub(super) struct OverlapAbsorberRenderSliver {
 }
 
 impl RenderSliver for OverlapAbsorberRenderSliver {
-    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.inner.borrow().packed_grids(out);
     }
 
@@ -5417,7 +5426,7 @@ impl SequenceRenderSliver {
 }
 
 impl RenderSliver for SequenceRenderSliver {
-    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         for (scope, child) in self.children.iter().enumerate() {
             super::geometry::append_scoped_packed_grids(&**child.borrow(), scope, out);
         }
@@ -5875,6 +5884,26 @@ fn adopt_indexed_keep_alives(
             fresh.find_child_index.as_ref(),
             probes,
         );
+        // An explicit list replacement updates the children that were
+        // mounted at the start of this rebuild, before the new layout
+        // discards cache entries. Do not queue unmaterialized slots, or
+        // claim a different identity before normal keyed reconciliation.
+        if !fresh.layout_keyed_tiles && !retained.layout_keyed_tiles
+            && let (Some(next), Some(previous)) = (&fresh.explicit_children, &retained.explicit_children)
+            && !Rc::ptr_eq(next, previous)
+        {
+            let mut changed: Vec<_> = retained.widgets.keys().copied()
+                .filter(|&index| previous.get(index).zip(next.get(index))
+                    .is_some_and(|(old, new)| old.key() == new.key() && !old.ptr_eq(new)))
+                .collect();
+            changed.sort_unstable();
+            let pending = fresh.pending_child_rebuilds.get_mut();
+            for index in changed {
+                let widget = fresh.widgets.entry(index)
+                    .or_insert_with(|| fresh.builder.required(index));
+                pending.push((index, widget.clone()));
+            }
+        }
         return true;
     }
     if let (Some(fresh), Some(retained)) = (
@@ -6502,9 +6531,9 @@ impl SequenceViewportDelegate {
 }
 
 impl SliverViewportDelegate for SequenceViewportDelegate {
-    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.sequence.borrow().packed_grids(out);
-        out.sort_unstable_by_key(|(path, _, _)| path.scope_path());
+        out.sort_unstable_by_key(|grid| grid.path.scope_path());
     }
 
     fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {

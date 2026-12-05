@@ -2849,7 +2849,7 @@ impl CrossAxisGroupRenderSliver {
 }
 
 impl RenderSliver for CrossAxisGroupRenderSliver {
-    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         for (lane, (sliver, _)) in self.children.iter().enumerate() {
             super::geometry::append_scoped_packed_grids(&**sliver, lane, out);
         }

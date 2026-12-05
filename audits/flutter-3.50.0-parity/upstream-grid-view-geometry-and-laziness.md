@@ -1,8 +1,8 @@
 # GridView lazy layout, paint, and rebuilding
 
-Eleven unchanged GridView registrations pass on the pinned Flutter
-revision. Nine match Incular; the two remaining builder-sequence differences are recorded below. The mounted Incular comparisons observe actual render bounds,
-display-list rectangles, builder calls, and a touch drag at the real
+All eleven unchanged GridView registrations covered here match the pinned
+Flutter revision. The mounted Incular comparisons observe actual render
+bounds, display-list rectangles, builder calls, and touch dragging at the
 retained input boundary.
 
 - **Empty grid (:49), one-line paint (:445).** The empty grid mounts
@@ -16,9 +16,9 @@ retained input boundary.
   frameworks initially build the same first 20 items, show the first
   12, and size tile 4 at 200 × 200. After widening from two hundred
   to four hundred per column, both size tile 3 at 400 × 400 and hide
-  tile 4. Flutter calls all 20 previous builders again. Incular
-  calls only the six tiles left in the new cache range. The observed
-  call sequence differs, even with matching visible geometry.
+  tile 4. Both call all 20 previously mounted builders in ascending order
+  before the new cache retains just six entries. Incular previously ran
+  only the six survivors, even though the visible geometry matched.
 - **Discovering the last row (:918).** The mounted position initially
   reports positive infinity, rather than the finite indexing bound
   used internally by the native grid. A 1,300-pixel touch path at
@@ -37,27 +37,26 @@ retained input boundary.
   ranges as Flutter. A position jump itself builds nothing; the next
   frame builds only the destination cache range.
 
-## Reusing the child descriptors does not rerun their Builders
+## Replacing child descriptors before cache eviction
 
 The pinned `grid_child_list_rebuild_order_test.dart` separates a new
-child list from a change in column geometry alone. The same Flutter
-list and the same Incular descriptor handles now run zero extra
-ordinary builders when the grid goes from four columns to two. A
-replacement list still runs all twenty mounted callbacks in Flutter
-and only six in Incular; the original registrations remain paired
-mismatches. The native fix preserves unaffected builder caches during
-internal row migration, but still rebinds inherited readers and
-honors actual constraint changes. Both sides also keep the same
-mounted children as text direction changes and a LayoutBuilder
-receives widths of 200 and 400. Three pinned probes and 57 focused
-Rust tests passed.
+child list from a change in column geometry alone. Reusing the same
+Flutter list or the same Incular descriptor handles runs zero extra
+ordinary builders. A fully replaced list runs the previous twenty
+callbacks before eviction. Replacing index 19 and never-materialized
+index 39 calls precisely builder 19, and both tiles are absent after
+the frame. No extra child enters the new cache.
 
-A narrower probe changes just one descriptor at index 19 and reuses
-all others. Flutter calls precisely builder 19 before removing that
-cache entry; the final tree no longer contains it. The focused Rust
-regression confirms that Incular currently removes the same entry
-without the callback. A fix must update only changed mounted
-descriptors and must not leave a new off-cache element behind.
+The packed grid refreshes the actually mounted old slots in ascending
+order, retaining inherited subscriptions across synthetic row moves
+when the scope is unchanged. A replacement stateful child initializes,
+builds, and disposes, whereas an outgoing LayoutBuilder does not
+receive a layout callback. An inherited reader rebuilds once and
+continues to receive provider changes. A changed child with a global
+key keeps its element when it moves to a new row. Seven authored
+Flutter probes and 69 focused Rust tests passed. The two unchanged
+official registrations now match; the authored controls add no
+registration credit.
 
 ## Keyed tile relocation (:15)
 
@@ -144,12 +143,6 @@ on the same workload and retained the same peak element count.
 These timings are local CPU observations, not release or GPU
 benchmarks; they motivate keeping the dense packed path.
 
-The exact :273 and :372 results remain paired differences: Flutter
-reevaluates builders from the larger outgoing cache before evicting
-them, while Incular only builds the new smaller window. The new
-probe verifies state and focus for a tile which actually survives
-the change, not callback ordering for evicted tiles.
-
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh
 bash "$r" upstream widgets/grid_view_test.dart \
@@ -162,6 +155,7 @@ bash "$r" upstream widgets/grid_view_test.dart \
   'GridView.builder respects findChildIndexCallback' \
   'GridView.count control test' 'GridView.extent control test' 'GridView large scroll jump'
 bash "$r" probe grid_keyed_reorder_test.dart
+bash "$r" probe grid_child_list_rebuild_order_test.dart
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_grid_view_geometry_and_laziness --test flutter350_grid_extents \
   --test flutter350_grid_view_cache --test flutter350_local_keep_alive -- --test-threads=1

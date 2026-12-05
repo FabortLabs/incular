@@ -173,7 +173,7 @@ impl OpacityRenderSliver {
 }
 
 impl RenderSliver for OpacityRenderSliver {
-    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.inner.borrow().packed_grids(out);
     }
 

@@ -1878,7 +1878,8 @@ fn grid_view_widget(value: GridView) -> Widget {
         }) {
             GridViewStrategy::Count { delegate, children } => {
                 let children = Rc::new(children);
-                GridRenderSliver::from_builder(
+                let explicit_children = children.clone();
+                let mut sliver = GridRenderSliver::from_builder(
                     children.len(),
                     delegate,
                     LazyBoxBuilder::Required(Rc::new(move |index| children[index].clone()))
@@ -1886,7 +1887,9 @@ fn grid_view_widget(value: GridView) -> Widget {
                         .with_repaint_boundaries(repaint_boundaries)
                         .with_automatic_semantic_indexes(semantic_indexes),
                     value.scroll_direction,
-                )
+                );
+                sliver.explicit_children = Some(explicit_children);
+                sliver
             }
             GridViewStrategy::Builder {
                 item_count,

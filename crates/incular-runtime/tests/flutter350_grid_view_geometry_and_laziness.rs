@@ -247,11 +247,20 @@ fn changing_grid_delegate(before: SliverGridDelegate, after: SliverGridDelegate)
         .unwrap();
     p.frame();
     assert_eq!(p.bounds(3).unwrap().size, Size::new(400., 400.));
-    assert!(!p.visible(4));
+    assert_eq!(
+        (0..40).filter(|i| p.visible(*i)).collect::<Vec<_>>(),
+        (0..4).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        (0..40)
+            .filter(|i| p.bounds(*i).is_some())
+            .collect::<Vec<_>>(),
+        (0..6).collect::<Vec<_>>()
+    );
     assert_eq!(
         *built.borrow(),
-        (0..6).collect::<Vec<_>>(),
-        "native rebuild skips the old, newly excluded cache entries"
+        (0..20).collect::<Vec<_>>(),
+        "replacement rebuilds the old cache before layout evicts slots"
     );
 }
 
@@ -327,6 +336,7 @@ fn a_replaced_outgoing_grid_child_builds_before_cache_eviction() {
     assert_eq!(*built.borrow(), (0..20).collect::<Vec<_>>());
     built.borrow_mut().clear();
     children[19] = build_tile(19);
+    children[39] = build_tile(39);
     let root = probe.runtime.tree().root().unwrap();
     probe
         .runtime
@@ -335,6 +345,112 @@ fn a_replaced_outgoing_grid_child_builds_before_cache_eviction() {
     probe.frame();
     assert!(probe.bounds(19).is_none());
     assert_eq!(*built.borrow(), [19]);
+}
+
+#[test]
+fn an_outgoing_grid_child_rebuilds_real_state_without_running_layout() {
+    use incular_widgets::LayoutBuilder;
+
+    struct Lifetime(Rc<RefCell<Vec<&'static str>>>);
+    impl Drop for Lifetime {
+        fn drop(&mut self) {
+            self.0.borrow_mut().push("dispose");
+        }
+    }
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut children = (0..40)
+        .map(|index| {
+            if matches!(index, 18 | 19) {
+                Widget::box_(Size::new(100., 100.), MARK)
+            } else {
+                tile(index)
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut probe = Probe::new(GridView::count(4, children.iter().cloned()));
+    probe.frame();
+    let lifetime = events.clone();
+    children[18] = Widget::with_mounted_value(
+        move || {
+            lifetime.borrow_mut().push("init");
+            Lifetime(lifetime.clone())
+        },
+        |state, _| {
+            state.0.borrow_mut().push("build");
+            tile(18)
+        },
+    );
+    let layout_events = events.clone();
+    children[19] = LayoutBuilder::new(move |_, _| {
+        layout_events.borrow_mut().push("layout");
+        tile(19)
+    })
+    .into();
+    let root = probe.runtime.tree().root().unwrap();
+    probe
+        .runtime
+        .schedule_update(root, scene(GridView::count(2, children)))
+        .unwrap();
+    probe.frame();
+    assert_eq!(*events.borrow(), ["init", "build", "dispose"]);
+    assert!(probe.bounds(18).is_none());
+    assert!(probe.bounds(19).is_none());
+}
+
+#[test]
+fn a_replaced_grid_child_with_an_inherited_dependency_builds_once() {
+    let built = Rc::new(RefCell::new(Vec::new()));
+    let grid = |columns| {
+        let built = built.clone();
+        GridView::count(
+            columns,
+            (0..40).map(move |index| {
+                let built = built.clone();
+                Widget::from(Builder::new(move |context| {
+                    assert_eq!(context.text_direction(), Some(TextDirection::Ltr));
+                    built.borrow_mut().push(index);
+                    tile(index)
+                }))
+            }),
+        )
+    };
+    let mut probe = Probe::new(grid(4));
+    probe.frame();
+    assert_eq!(*built.borrow(), (0..20).collect::<Vec<_>>());
+    built.borrow_mut().clear();
+    let root = probe.runtime.tree().root().unwrap();
+    probe.runtime.schedule_update(root, scene(grid(2))).unwrap();
+    probe.frame();
+    assert_eq!(*built.borrow(), (0..20).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_replaced_grid_child_keeps_its_global_key_during_an_internal_move() {
+    use incular_widgets::{GlobalKey, internal::Key};
+    let key = Key::Global(GlobalKey::new());
+    let grid = |columns| {
+        let key = key.clone();
+        GridView::count(
+            columns,
+            (0..40).map(move |index| {
+                if index == 5 {
+                    Widget::from(Builder::new(move |_| tile(index))).with_key(key.clone())
+                } else {
+                    tile(index)
+                }
+            }),
+        )
+    };
+    let mut probe = Probe::new(grid(4));
+    probe.frame();
+    let tree = probe.runtime.tree();
+    let root = tree.root().unwrap();
+    let original = tree.element_with_key(&key).unwrap();
+    probe.runtime.schedule_update(root, scene(grid(2))).unwrap();
+    probe.frame();
+    assert_eq!(probe.runtime.tree().element_with_key(&key), Some(original));
+    assert_eq!(probe.bounds(5).unwrap().origin, Offset::new(400., 800.));
 }
 
 #[test]
@@ -392,6 +508,13 @@ fn grid_reflow_refreshes_real_inherited_and_constraint_dependencies() {
     );
     assert_eq!(directions.borrow().first(), Some(&TextDirection::Ltr));
     assert_eq!(directions.borrow().last(), Some(&TextDirection::Rtl));
+    assert_eq!(*widths.borrow(), [200., 400.]);
+    probe
+        .runtime
+        .schedule_update(root, scene(grid(2, TextDirection::Ltr)))
+        .unwrap();
+    probe.frame();
+    assert_eq!(directions.borrow().last(), Some(&TextDirection::Ltr));
     assert_eq!(*widths.borrow(), [200., 400.]);
 }
 

@@ -140,7 +140,7 @@ mod sliver_lists;
 mod sliver_semantics;
 
 #[doc(hidden)]
-pub use geometry::SliverKeepAliveSource;
+pub use geometry::{PackedGridReport, SliverKeepAliveSource};
 pub use grid_geometry::{SliverGridGeometry, SliverGridLayout, SliverGridRegularTileLayout};
 pub use geometry::{
     RenderSliver, ScrollCacheExtent, SliverChildId, SliverChildLayout, SliverChildPlacement,

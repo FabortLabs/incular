@@ -269,6 +269,15 @@ pub struct SliverPaddingExtents {
     pub after: f32,
 }
 
+/// Grid-specific reconciliation data, scoped like its real sliver children.
+#[doc(hidden)]
+pub struct PackedGridReport {
+    pub(crate) path: SliverChildId,
+    pub(crate) identity: u64,
+    pub(crate) columns: usize,
+    pub(crate) rebuilds: Vec<(usize, Widget)>,
+}
+
 /// Retained sliver protocol. Implementations receive viewport constraints and
 /// return geometry plus only the children needed for the current paint/cache
 /// interval. This is the analogue of Flutter's `RenderSliver` contract.
@@ -279,7 +288,7 @@ pub trait RenderSliver {
     /// same nesting as child IDs, without the leaf row number. A packing
     /// width of zero denotes independently owned tiles.
     #[doc(hidden)]
-    fn packed_grids(&self, _out: &mut Vec<(SliverChildId, u64, usize)>) {}
+    fn packed_grids(&self, _out: &mut Vec<super::PackedGridReport>) {}
 
     /// Whether mounted children are inserted backwards before a retained
     /// leading child, independently of the final layout order.
@@ -526,19 +535,19 @@ impl SliverRevealGeometry {
 pub(super) fn append_scoped_packed_grids(
     sliver: &dyn RenderSliver,
     scope: usize,
-    out: &mut Vec<(SliverChildId, u64, usize)>,
+    out: &mut Vec<super::PackedGridReport>,
 ) {
     let start = out.len();
     sliver.packed_grids(out);
-    for (path, _, _) in &mut out[start..] {
-        *path = SliverChildId::scoped(scope, *path);
+    for grid in &mut out[start..] {
+        grid.path = SliverChildId::scoped(scope, grid.path);
     }
 }
 
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
     /// Regular grid paths, identities and packing widths in scope-path order.
-    fn packed_grids(&self, _out: &mut Vec<(SliverChildId, u64, usize)>) {}
+    fn packed_grids(&self, _out: &mut Vec<super::PackedGridReport>) {}
 
     fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {
         false

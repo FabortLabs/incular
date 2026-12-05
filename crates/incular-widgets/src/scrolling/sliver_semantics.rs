@@ -142,7 +142,7 @@ impl super::layout::SingleInnerSliver for SemanticsRenderSliver {
 }
 
 impl RenderSliver for SemanticsRenderSliver {
-    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.inner.borrow().packed_grids(out);
     }
 

@@ -518,8 +518,8 @@ struct ElementScrollingState {
 /// both buffers so ordinary scrolling does not allocate a reflow journal.
 #[derive(Default)]
 struct PackedGridColumns {
-    last: Vec<(SliverChildId, u64, usize)>,
-    scratch: Vec<(SliverChildId, u64, usize)>,
+    last: Vec<crate::scrolling::PackedGridReport>,
+    scratch: Vec<crate::scrolling::PackedGridReport>,
 }
 
 /// Owns only the binding installed by this viewport, not one supplied by a
