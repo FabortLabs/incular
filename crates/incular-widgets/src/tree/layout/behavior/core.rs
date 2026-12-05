@@ -465,14 +465,15 @@ impl WidgetTree {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, child_constraints)?;
                     let child = self.render_live(child, "retained render must remain live");
-                    let (size, baseline) = (child.size, child.baseline);
+                    let size = child.size;
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(0.);
                     // RenderConstrainedBox proxies its child without a placement offset.
                     self.render_live_mut(id, "constrained render must remain live")
-                        .baseline = baseline;
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (constraints.constrain(size), ChildOffsets::One(Offset::ZERO))
                 } else {
                     self.render_live_mut(id, "constrained render must remain live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     (child_constraints.constrain(Size::ZERO), ChildOffsets::default())
                 }
             }
@@ -483,11 +484,15 @@ impl WidgetTree {
                 let child_constraints = limited_child_constraints(constraints, max_width, max_height);
                 if let Some(&child) = children.first() {
                     self.layout_render(child, child_constraints)?;
-                    let size = self
-                        .render_live(child, "retained render must remain live")
-                        .size;
+                    let child = self.render_live(child, "limited child must remain live");
+                    let size = child.size;
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(0.);
+                    self.render_live_mut(id, "limited render must remain live")
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (constraints.constrain(size), ChildOffsets::One(Offset::ZERO))
                 } else {
+                    self.render_live_mut(id, "limited render must remain live")
+                        .set_baseline_metrics(None, None);
                     (
                         child_constraints.constrain(Size::ZERO),
                         ChildOffsets::default(),
@@ -576,19 +581,19 @@ impl WidgetTree {
                     ).map_err(invalid_constraint_transform)?;
                     self.layout_render(child, child_constraints)?;
                     let child = self.render_live(child, "retained render must remain live");
-                    Some((child.size, child.baseline))
+                    let size = constraints.constrain(child.size);
+                    let offset = aligned_child_offset(alignment, size, child.size);
+                    Some((size, child.size, offset, child.shifted_baseline_metrics(offset.y)))
                 } else {
                     None
                 };
                 let node = self.render_live_mut(id, "overflow proxy must remain live");
-                if let Some((child_size, baseline)) = measured {
-                    let size = constraints.constrain(child_size);
-                    let offset = aligned_child_offset(alignment, size, child_size);
+                if let Some((size, child_size, offset, (alphabetic, ideographic))) = measured {
                     let overflows = offset.x < 0.
                         || offset.y < 0.
                         || offset.x + child_size.width > size.width
                         || offset.y + child_size.height > size.height;
-                    node.baseline = baseline.map(|baseline| baseline + offset.y);
+                    node.set_baseline_metrics(alphabetic, ideographic);
                     node.object.layers.set_layout_overflow(overflows);
                     if overflows
                         && clip_behavior == Clip::None
@@ -599,7 +604,7 @@ impl WidgetTree {
                     }
                     (size, ChildOffsets::One(offset))
                 } else {
-                    node.baseline = None;
+                    node.set_baseline_metrics(None, None);
                     node.object.layers.set_layout_overflow(false);
                     (constraints.constrain(Size::ZERO), ChildOffsets::default())
                 }

@@ -211,4 +211,87 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'constraint and fit wrappers keep real baselines in layout space',
+    (tester) async {
+      const finite = BoxConstraints(maxWidth: 80, maxHeight: 70);
+      for (final (bounds, size, dy, wrap)
+          in <(BoxConstraints, Size, double, Widget Function(Widget))>[
+            (
+              finite,
+              const Size(60, 30),
+              0,
+              (child) => ConstrainedBox(
+                constraints: const BoxConstraints.tightFor(
+                  width: 60,
+                  height: 30,
+                ),
+                child: child,
+              ),
+            ),
+            (
+              const BoxConstraints(maxWidth: 80),
+              const Size(80, 40),
+              0,
+              (child) => LimitedBox(maxHeight: 40, child: child),
+            ),
+            (
+              finite,
+              const Size(100, 100),
+              0,
+              (child) => FittedBox(child: child),
+            ),
+            (
+              finite,
+              const Size(100, 100),
+              -15,
+              (child) =>
+                  UnconstrainedBox(clipBehavior: Clip.hardEdge, child: child),
+            ),
+          ]) {
+        for (final (alpha, ideo) in <(double?, double?)>[
+          (50, 60),
+          (null, 60),
+          (50, null),
+        ]) {
+          await tester.pumpWidget(
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Column(
+                children: [
+                  ConstrainedBox(
+                    constraints: bounds,
+                    child: _ActualBaselineProbe(
+                      child: wrap(_TwoBaselines(alpha: alpha, ideo: ideo)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+          final box = tester.renderObject<_ActualBaselineProbeBox>(
+            find.byType(_ActualBaselineProbe),
+          );
+          final expected = (
+            alpha == null ? null : alpha + dy,
+            ideo == null ? null : ideo + dy,
+          );
+          expect(box.measured, expected);
+          expect((
+            box.child!.getDryBaseline(bounds, TextBaseline.alphabetic),
+            box.child!.getDryBaseline(bounds, TextBaseline.ideographic),
+          ), expected);
+          expect(tester.getSize(find.byType(_TwoBaselines)), size);
+          if (dy != 0) {
+            expect(
+              tester.getTopLeft(find.byType(_TwoBaselines)).dy -
+                  tester.getTopLeft(find.byType(_ActualBaselineProbe)).dy,
+              dy,
+            );
+          }
+        }
+      }
+    },
+  );
 }

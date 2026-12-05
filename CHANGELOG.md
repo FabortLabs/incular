@@ -893,6 +893,9 @@ a version and date when publishing.
   and fractional boxes account for both axis factors. Overflow placement
   preserves the child's separate alphabetic and ideographic baselines.
 
+- Constraint and fit wrappers keep both text baselines in layout
+  coordinates instead of dropping one or substituting the other.
+
 - Left and Right keys sent by an Android input method now reach the app's
   shortcuts before moving the caret or selection.
 

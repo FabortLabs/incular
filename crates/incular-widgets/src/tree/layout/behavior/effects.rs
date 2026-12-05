@@ -44,16 +44,17 @@ impl WidgetTree {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, Constraints::unbounded())?;
                     let child = self.render_live(child, "retained render must remain live");
-                    let (child_size, baseline) = (child.size, child.baseline);
+                    let child_size = child.size;
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(0.);
                     // Flutter asks the unconstrained child for its real
                     // baseline; the paint fit does not change this metric.
                     self.render_live_mut(id, "fitted render must remain live")
-                        .baseline = baseline;
+                        .set_baseline_metrics(alphabetic, ideographic);
                     let size = fitted_box_layout_size(fit, constraints, child_size);
                     (size, ChildOffsets::One(Offset::ZERO))
                 } else {
                     self.render_live_mut(id, "fitted render must remain live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     (constraints.constrain(Size::ZERO), ChildOffsets::default())
                 }
             }

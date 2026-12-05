@@ -149,6 +149,9 @@ impl WidgetTree {
                 *bounds,
                 *fill_axes,
             )),
+            RenderKind::Limited { max_width, max_height } => {
+                child(limited_child_constraints(constraints, *max_width, *max_height))
+            }
             RenderKind::Flex {
                 flex,
                 text_baseline,

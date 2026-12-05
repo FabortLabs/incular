@@ -564,6 +564,10 @@ impl RenderFeatureState {
             | RenderKind::Flex { .. }
             | RenderKind::Align { .. }
             | RenderKind::Padding { .. }
+            | RenderKind::Constrained { .. }
+            | RenderKind::Limited { .. }
+            | RenderKind::Unconstrained { .. }
+            | RenderKind::FittedBox { .. }
             | RenderKind::Overflow { .. }
             | RenderKind::SizedOverflow { .. }
             | RenderKind::Fractional { .. }

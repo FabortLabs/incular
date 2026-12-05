@@ -228,25 +228,25 @@ fn shifted_wrappers_forward_each_real_baseline_with_their_own_offsets() {
     }
 }
 
+struct Metrics([Option<f32>; 2]);
+impl SingleChildLayoutDelegate for Metrics {
+    fn get_size(&self, constraints: Constraints) -> Size {
+        constraints.constrain(Size::new(100., 100.))
+    }
+    fn get_dry_size(&self, constraints: Constraints) -> Option<Size> {
+        Some(self.get_size(constraints))
+    }
+    fn baseline_for_size(&self, _: Size, policy: TextBaseline) -> Option<f32> {
+        self.0[usize::from(policy == Ideographic)]
+    }
+    fn should_relayout(&self, old: &Self) -> bool {
+        self.0 != old.0
+    }
+}
+
 #[test]
 fn overflow_wrappers_offset_each_baseline_and_keep_missing_values_missing() {
     use incular_widgets::{FractionallySizedBox, OverflowBox, SizedOverflowBox};
-
-    struct Metrics([Option<f32>; 2]);
-    impl SingleChildLayoutDelegate for Metrics {
-        fn get_size(&self, constraints: Constraints) -> Size {
-            constraints.constrain(Size::new(100., 100.))
-        }
-        fn get_dry_size(&self, constraints: Constraints) -> Option<Size> {
-            Some(self.get_size(constraints))
-        }
-        fn baseline_for_size(&self, _: Size, policy: TextBaseline) -> Option<f32> {
-            self.0[usize::from(policy == Ideographic)]
-        }
-        fn should_relayout(&self, old: &Self) -> bool {
-            self.0 != old.0
-        }
-    }
 
     type Wrap = fn(Widget) -> Widget;
     let wrappers: [(f32, Wrap); 3] = [
@@ -285,6 +285,69 @@ fn overflow_wrappers_offset_each_baseline_and_keep_missing_values_missing() {
                 let expected = value.map(|local| local + dy);
                 assert_eq!(tree.dry_baseline(render, bounds, policy), expected, "{dy}");
                 assert_eq!(tree.baseline_for(render, policy), expected, "{dy}");
+            }
+        }
+    }
+}
+
+#[test]
+fn constraint_and_fit_wrappers_keep_both_baselines_in_layout_space() {
+    use incular_widgets::{Clip, ConstrainedBox, FittedBox, LimitedBox, UnconstrainedBox};
+    type Wrap = fn(Widget) -> Widget;
+    let bounds = Constraints::at_most(80., 70.);
+    let wrappers: [(Constraints, Size, f32, Wrap); 4] = [
+        (bounds, Size::new(60., 30.), 0., |child| {
+            ConstrainedBox::new(Constraints::tight(Size::new(60., 30.)), child).into()
+        }),
+        (
+            Constraints::at_most(80., f32::INFINITY),
+            Size::new(80., 40.),
+            0.,
+            |child| LimitedBox::new(child).max_height(40.).into(),
+        ),
+        (bounds, Size::new(100., 100.), 0., |child| {
+            FittedBox::new(child).into()
+        }),
+        (bounds, Size::new(100., 100.), -15., |child| {
+            UnconstrainedBox::new(child)
+                .clip_behavior(Clip::HardEdge)
+                .into()
+        }),
+    ];
+    for (bounds, child_size, dy, wrap) in wrappers {
+        let scene = |metrics| {
+            wrap(
+                Widget::from(CustomSingleChildLayout::without_child(Metrics(metrics)))
+                    .with_key("constraint child"),
+            )
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene([Some(50.), Some(60.)])).unwrap();
+        let render = tree.render_id(root).unwrap();
+        let child = tree.element_with_key(&"constraint child".into()).unwrap();
+        for metrics in [[Some(50.), Some(60.)], [None, Some(60.)], [Some(50.), None]] {
+            tree.update(root, scene(metrics)).unwrap();
+            tree.layout(bounds).unwrap();
+            assert_eq!(tree.render_id(root), Some(render));
+            let rect = tree.element_bounds(child).unwrap();
+            // FittedBox applies a paint transform, so read the retained size
+            // and compare baselines in the wrapper's untransformed coordinates.
+            assert_eq!(tree.element_layout_size(child), Some(child_size));
+            if dy != 0. {
+                assert_eq!(rect.origin.y, dy);
+            }
+            for (policy, value) in [Alphabetic, Ideographic].into_iter().zip(metrics) {
+                let expected = value.map(|local| local + dy);
+                assert_eq!(
+                    tree.dry_baseline(render, bounds, policy),
+                    expected,
+                    "{child_size:?}"
+                );
+                assert_eq!(
+                    tree.baseline_for(render, policy),
+                    expected,
+                    "{child_size:?}"
+                );
             }
         }
     }

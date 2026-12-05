@@ -74,3 +74,20 @@ existing placement, and reset both when there is no child. The retained
 native test changes the child metrics without remounting or moving it.
 All three pinned fixture tests and ten focused native tests passed. No
 upstream registration credit was added.
+
+## Constraint and fit wrappers keep baselines in layout coordinates
+
+Another authored pinned case compares ConstrainedBox, LimitedBox,
+FittedBox, and UnconstrainedBox with the same independent child metrics.
+The first two may cap the child to 60 × 30 or 80 × 40, but that does not
+clamp its baseline. FittedBox lays out the natural 100 × 100 child without
+scaling its text baseline with the paint transform. An UnconstrainedBox
+centered in a 70 px slot moves both baselines 15 px up. Each case also
+leaves an omitted metric absent, even when the other metric exists.
+
+Before this repair a tight ConstrainedBox returned 50 for the ideographic
+query after layout, rather than the child's 60. The native counterpart
+compares separate dry and live metrics across retained changes and
+checks each actual child’s size. Four pinned fixture tests and 17 focused
+native tests passed. This does not require a wgpu frame or
+credit another registration.
