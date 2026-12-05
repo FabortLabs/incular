@@ -3,6 +3,43 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Custom ListView announces a count only when supplied', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      for (final count in <int?>[null, 2, null]) {
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: ListView.custom(
+              itemExtent: 20,
+              semanticChildCount: count,
+              childrenDelegate: SliverChildListDelegate(
+                List<Widget>.generate(3, (index) => Text('row $index')),
+              ),
+            ),
+          ),
+        );
+        final owners = <SemanticsData>[];
+        void visit(SemanticsNode node) {
+          final data = node.getSemanticsData();
+          if (data.scrollPosition != null) owners.add(data);
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+
+        visit(tester.getSemantics(find.byType(Scrollable)));
+        expect(owners.single.scrollChildCount, count);
+        expect(owners.single.scrollIndex, 0);
+      }
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   testWidgets('Page delegate controls the scroll index after a jump', (
     tester,
   ) async {

@@ -92,6 +92,13 @@ Toggling the setting on a mounted grid clears and then restores its
 scroll index (0 → none → 0). Both backends retain the same scroll owner,
 its three-item total, and all three labels across the toggle.
 
+The same probe distinguishes known tile geometry from an announced count.
+A built-in grid with three declared tiles announces three by default.
+Custom and uncounted-builder grids leave the count unset; supplying
+`semantic_child_count(2)` announces two without changing the first visible
+index. Incular previously announced a custom delegate's actual count
+even when its caller had not requested it.
+
 ## Tile repaint boundaries
 
 In the pinned `grid_repaint_boundaries_test.dart` fixture, default and

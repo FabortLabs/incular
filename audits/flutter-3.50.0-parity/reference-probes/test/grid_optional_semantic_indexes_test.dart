@@ -3,6 +3,78 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Grid scroll owner announces only the configured child count', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    try {
+      const grid = SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2);
+      final children = List<Widget>.generate(3, (index) => Text('tile $index'));
+      for (final (view, expected) in [
+        (GridView.count(crossAxisCount: 2, children: children), 3),
+        (
+          GridView.count(
+            crossAxisCount: 2,
+            children: children,
+            semanticChildCount: 2,
+          ),
+          2,
+        ),
+        (
+          GridView.custom(
+            gridDelegate: grid,
+            childrenDelegate: SliverChildListDelegate(children),
+          ),
+          null,
+        ),
+        (
+          GridView.custom(
+            gridDelegate: grid,
+            semanticChildCount: 2,
+            childrenDelegate: SliverChildListDelegate(children),
+          ),
+          2,
+        ),
+        (
+          GridView.builder(
+            gridDelegate: grid,
+            itemBuilder: (_, index) =>
+                index < children.length ? children[index] : null,
+          ),
+          null,
+        ),
+        (
+          GridView.builder(
+            gridDelegate: grid,
+            semanticChildCount: 2,
+            itemBuilder: (_, index) =>
+                index < children.length ? children[index] : null,
+          ),
+          2,
+        ),
+      ]) {
+        await tester.pumpWidget(
+          Directionality(textDirection: TextDirection.ltr, child: view),
+        );
+        final owners = <SemanticsData>[];
+        void visit(SemanticsNode node) {
+          final data = node.getSemanticsData();
+          if (data.scrollPosition != null) owners.add(data);
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+
+        visit(tester.getSemantics(find.byType(Scrollable)));
+        expect(owners.single.scrollChildCount, expected);
+        expect(owners.single.scrollIndex, 0);
+      }
+    } finally {
+      handle.dispose();
+    }
+  });
+
   testWidgets('Mounted GridView clears and restores the scroll index', (
     tester,
   ) async {

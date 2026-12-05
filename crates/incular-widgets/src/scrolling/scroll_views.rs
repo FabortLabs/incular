@@ -956,6 +956,7 @@ impl ListView {
     }
 
     /// Overrides the number of logical items announced by accessibility.
+    /// A custom delegate does not announce a total unless it is supplied here.
     ///
     /// The count cannot be negative.
     /// ```compile_fail
@@ -1246,7 +1247,7 @@ fn list_view_widget(value: ListView) -> Widget {
         debug_padding: None,
     });
     let semantic_child_count = value.semantic_child_count.or_else(|| {
-        if unbounded {
+        if unbounded || layout_observer.is_some() {
             None
         } else {
             sliver.child_count().map(|slots| {
@@ -1417,6 +1418,8 @@ pub struct GridView {
     #[builder(default, setter(strip_option, into))]
     cache_extent: Option<ScrollCacheExtent>,
     #[builder(default, setter(strip_option))]
+    semantic_child_count: Option<usize>,
+    #[builder(default, setter(strip_option))]
     physics: Option<ScrollPhysics>,
     /// Flutter `clipBehavior`; defaults to `Clip.hardEdge`.
     #[builder(default = WidgetDefaults::DEFAULT.scroll_clip_behavior)]
@@ -1473,6 +1476,7 @@ impl GridView {
             primary: None,
             padding: None,
             cache_extent: None,
+            semantic_child_count: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
@@ -1584,6 +1588,7 @@ impl GridView {
             primary: None,
             padding: None,
             cache_extent: None,
+            semantic_child_count: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
@@ -1663,6 +1668,15 @@ impl GridView {
     #[must_use]
     pub fn add_repaint_boundaries(mut self, enabled: bool) -> Self {
         self.add_repaint_boundaries = enabled;
+        self
+    }
+
+    /// Overrides the count published on the accessibility scroll owner.
+    /// Built-in views default to their declared tile count; custom views
+    /// omit the count unless the caller supplies one.
+    #[must_use]
+    pub fn semantic_child_count(mut self, count: usize) -> Self {
+        self.semantic_child_count = Some(count);
         self
     }
 
@@ -1853,6 +1867,10 @@ fn grid_view_widget(value: GridView) -> Widget {
     let automatic = value.add_automatic_keep_alives;
     let semantic_indexes = value.add_semantic_indexes;
     let repaint_boundaries = value.add_repaint_boundaries;
+    let custom_delegate = matches!(
+        &value.strategy,
+        Some(GridViewStrategy::Builder { custom_delegate: true, .. })
+    );
     let mut grid =
         match value.strategy.unwrap_or_else(|| GridViewStrategy::Count {
             delegate: value.grid_delegate,
@@ -1907,7 +1925,9 @@ fn grid_view_widget(value: GridView) -> Widget {
             debug_padding: None,
         });
     }
-    let semantic_child_count = sliver.child_count();
+    let semantic_child_count = value
+        .semantic_child_count
+        .or_else(|| if custom_delegate { None } else { sliver.child_count() });
     single_sliver_viewport_with_options(
         SliverViewportOptions {
             controller,

@@ -39,3 +39,10 @@ Incular also checks optional builders and the typed builder entry point.
 The original underflow comparison still differs in default repaint
 ownership and renderer diagnostic shape; the semantic option alone
 does not change its disposition.
+
+`ListView.custom` does not infer the scroll owner's announced count
+from a counted delegate. A mounted Flutter probe clears, supplies,
+and clears the count again (none → 2 → none), keeping the first
+visible index at 0. The native baseline announced all three rows in
+the omitted case; it now leaves the total unset unless explicitly
+provided. A built-in list still announces its declared count.

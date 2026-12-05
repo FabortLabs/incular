@@ -305,3 +305,67 @@ fn page_delegate_controls_the_scroll_index_through_real_page_changes() {
         assert_eq!(visible, [format!("row {page}").as_str()]);
     }
 }
+
+fn scroll_metadata(view: impl Into<Widget>) -> (Option<usize>, Option<usize>) {
+    let mut tree = WidgetTree::new();
+    tree.mount(view.into()).unwrap();
+    tree.layout(Constraints::tight(Size::new(100., 100.)))
+        .unwrap();
+    tree.update_semantics();
+    let metrics = tree
+        .semantics()
+        .iter()
+        .find_map(|(_, node)| node.state.scroll_metrics)
+        .expect("scroll metadata");
+    (metrics.child_count, metrics.first_visible_index)
+}
+
+#[test]
+fn custom_grid_does_not_announce_an_implicit_child_count() {
+    let grid = GridView::custom(
+        SliverGridDelegate::fixed_cross_axis_count(2),
+        SliverChildListDelegate::new((0..3).map(row)),
+    );
+    assert_eq!(scroll_metadata(grid), (None, Some(0)));
+}
+
+#[test]
+fn grid_scroll_owner_honors_explicit_and_constructor_default_counts() {
+    let delegate = || SliverGridDelegate::fixed_cross_axis_count(2);
+    let custom = || GridView::custom(delegate(), SliverChildListDelegate::new((0..3).map(row)));
+    let unbounded =
+        || GridView::builder_unbounded(delegate(), |index| (index < 3).then(|| row(index)));
+    for (view, count) in [
+        (GridView::count(2, (0..3).map(row)), Some(3)),
+        (
+            GridView::count(2, (0..3).map(row)).semantic_child_count(2),
+            Some(2),
+        ),
+        (custom().semantic_child_count(2), Some(2)),
+        (unbounded(), None),
+        (unbounded().semantic_child_count(2), Some(2)),
+        (
+            GridView::typed_builder()
+                .children((0..3).map(row))
+                .semantic_child_count(2)
+                .build(),
+            Some(2),
+        ),
+    ] {
+        assert_eq!(scroll_metadata(view), (count, Some(0)));
+    }
+}
+
+#[test]
+fn custom_list_scroll_owner_announces_only_an_explicit_count() {
+    let scene = || ListView::custom(SliverChildListDelegate::new((0..3).map(row))).item_extent(20.);
+    assert_eq!(scroll_metadata(scene()), (None, Some(0)));
+    assert_eq!(
+        scroll_metadata(scene().semantic_child_count(2)),
+        (Some(2), Some(0))
+    );
+    assert_eq!(
+        scroll_metadata(ListView::new((0..3).map(row))),
+        (Some(3), Some(0))
+    );
+}
