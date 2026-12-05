@@ -538,11 +538,21 @@ the resizing header; both are then excluded. The resizing header
 keeps the exact 800×300 rectangle throughout, and the labeled node
 retains its identity on both implementations.
 
-The authored Flutter trace confirms that the two framework tags
-are on a separate semantic parent of the visible label. Incular
-attaches both tags directly to the projected header and moves it
-from the scrolling pane to the fixed outer pane only past the
-threshold. In either case the header stays visible and stops being
-part of scrolling content. The unchanged originals now have paired
-comparisons with that explicit structural difference. Both authored
-Flutter tests and all 23 selected native header and tag tests passed.
+Both renderers now put the two framework tags on a separate
+semantic parent of the visible label. In native layout that parent
+is a transparent, stable boundary; its label child does not receive
+the exclusion tag. The parent moves from the scrolling pane to the
+fixed outer pane only past the threshold. Both identities remain
+the same, and the header stays visible.
+
+A paint-only header still contributes one unlabeled tagged
+structural node after pinning, with no child and no action. The
+separate Flutter and native controls verify that this node is not
+omitted or confused with a user-facing control.
+
+A native-only control also changes a static resizing header between
+pinned, ordinary scrolling, and floating modes without replacing its
+element, label, or semantic parent. The two unchanged Flutter
+registrations now match the mounted Incular behavior for geometry
+and the tagged-parent relationship. Both originals, four authored
+pinned Flutter cases, and 31 focused native checks passed.

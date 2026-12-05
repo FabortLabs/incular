@@ -76,9 +76,18 @@ impl BoxRenderSliver {
     pub(super) fn pinned(child: Widget) -> Self {
         Self {
             pinned: true,
-            ..Self::new(child)
+            ..Self::new(sliver_header_semantic_parent(child))
         }
     }
+}
+
+/// Keeps the routing tags on a stable parent rather than rewriting a
+/// header's spoken child when its paint first outlives its layout extent.
+pub(super) fn sliver_header_semantic_parent(child: Widget) -> Widget {
+    crate::Semantics::new(child)
+        .container(true)
+        .explicit_child_nodes(true)
+        .into()
 }
 
 impl RenderSliver for BoxRenderSliver {

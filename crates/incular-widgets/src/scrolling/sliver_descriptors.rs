@@ -4400,7 +4400,13 @@ impl Sliver for SliverResizingHeader {
             self.delegate.is_some(),
         );
         Box::new(ResizingHeaderRenderSliver {
-            child: self.child.clone(),
+            // Keep the semantic parent stable even when a static
+            // header changes its scroll mode.
+            child: if self.delegate.is_none() {
+                super::layout::sliver_header_semantic_parent(self.child.clone())
+            } else {
+                self.child.clone()
+            },
             delegate: self.delegate.clone(),
             delegate_sample: None,
             delegate_presentation: None,

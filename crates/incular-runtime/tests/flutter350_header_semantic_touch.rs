@@ -3,7 +3,8 @@ use std::time::Duration;
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::{
-    Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, Rect, Size, time::Instant,
+    Color, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, Rect, Size,
+    time::Instant,
 };
 use incular_runtime::Runtime;
 use incular_widgets::{
@@ -134,13 +135,17 @@ fn verify(resizing: bool) {
             .unwrap();
         assert_eq!(header.bounds, header_rect);
         assert!(!header.state.hidden);
-        // Incular tags the projected header; the Flutter original tags the
-        // separate render wrapper above the label.
-        assert!(header.is_tagged(use_two_panes));
-        assert_eq!(header.is_tagged(exclude_from_scrolling), pinned);
-        assert_eq!(header.tags().len(), if pinned { 2 } else { 1 });
-        assert_eq!(outer.children.contains(&header.id), pinned);
-        assert_eq!(pane.children.contains(&header.id), !pinned);
+        let parent = tree
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.children.contains(&header.id))
+            .expect("the header label has its own tagged parent");
+        assert!(parent.is_tagged(use_two_panes));
+        assert_eq!(parent.is_tagged(exclude_from_scrolling), pinned);
+        assert!(!header.is_tagged(exclude_from_scrolling));
+        assert_eq!(parent.tags().len(), if pinned { 2 } else { 1 });
+        assert_eq!(outer.children.contains(&parent.id), pinned);
+        assert_eq!(pane.children.contains(&parent.id), !pinned);
         assert_eq!(
             tree.iter()
                 .filter(|(_, node)| node.is_tagged(exclude_from_scrolling))
@@ -151,7 +156,7 @@ fn verify(resizing: bool) {
             pane.state.scroll_metrics.unwrap().offset,
             f64::from(expected_offset)
         );
-        let ids = (header.id, outer.id, pane.id);
+        let ids = (header.id, parent.id, outer.id, pane.id);
         assert_eq!(*stable_ids.get_or_insert(ids), ids);
     }
 }
@@ -164,4 +169,105 @@ fn pinned_header_moves_out_of_scrolling_semantics_only_after_touch_crosses_bound
 #[test]
 fn resizing_header_at_its_minimum_tracks_the_same_touch_threshold() {
     verify(true);
+}
+
+#[test]
+fn paint_only_headers_keep_an_unlabeled_structural_semantics_node() {
+    for resizing in [false, true] {
+        let controller = ScrollController::new();
+        let paint = Widget::box_(Size::new(800., 100.), Color::rgba(0, 0, 255, 255));
+        let header: Box<dyn Sliver> = if resizing {
+            Box::new(SliverResizingHeader::from_prototypes(
+                paint,
+                Some(SizedBox::new().height(100.).into()),
+                None,
+            ))
+        } else {
+            Box::new(PinnedHeaderSliver::new(paint))
+        };
+        let content: [Box<dyn Sliver>; 3] = [
+            Box::new(SliverToBoxAdapter::new(SizedBox::new().height(100.))),
+            header,
+            Box::new(SliverToBoxAdapter::new(
+                SizedBox::new().height(1200.).child(Text::new("Body")),
+            )),
+        ];
+        let mut runtime = Runtime::new(
+            Directionality::new(
+                TextDirection::Ltr,
+                CustomScrollView::new(content).controller(controller.clone()),
+            )
+            .into(),
+        )
+        .unwrap();
+        let viewport = Constraints::tight(SURFACE);
+        let exclude = Viewport::exclude_from_scrolling_tag();
+        let panes = Viewport::use_two_pane_semantics_tag();
+        for (offset, expected) in [(0., 0), (120., 1)] {
+            if offset != 0. {
+                assert!(controller.jump_to(offset));
+            }
+            runtime.run_frame(viewport).unwrap();
+            let tree = runtime.tree().semantics();
+            let tagged: Vec<_> = tree
+                .iter()
+                .map(|(_, node)| node)
+                .filter(|node| node.is_tagged(exclude))
+                .collect();
+            assert_eq!(tagged.len(), expected);
+            if let Some(node) = tagged.first() {
+                assert_eq!(node.tags().len(), 2);
+                assert!(node.is_tagged(panes));
+                assert!(node.label.is_none());
+                assert!(node.children.is_empty());
+                assert!(node.actions.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_static_resizing_header_keeps_its_semantic_parent_when_the_scroll_mode_changes() {
+    use incular_widgets::SliverHeaderScrollBehavior;
+
+    let controller = ScrollController::new();
+    let scene = |behavior| -> Widget {
+        let label = Widget::from(Text::new("mode header")).with_key("mode header");
+        let header = SliverResizingHeader::new(100., 100., label).scroll_behavior(behavior);
+        let children: [Box<dyn Sliver>; 2] = [
+            Box::new(header),
+            Box::new(SliverToBoxAdapter::new(SizedBox::new().height(1200.))),
+        ];
+        Directionality::new(
+            TextDirection::Ltr,
+            CustomScrollView::new(children).controller(controller.clone()),
+        )
+        .into()
+    };
+    let bounds = Constraints::tight(SURFACE);
+    let mut runtime = Runtime::new(scene(SliverHeaderScrollBehavior::Pinned)).unwrap();
+    runtime.run_frame(bounds).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let ids = |runtime: &Runtime| {
+        let tree = runtime.tree();
+        let element = tree.element_with_key(&"mode header".into()).unwrap();
+        let semantic = tree.semantic_node_for_element(element).unwrap();
+        let parent = tree
+            .semantics()
+            .iter()
+            .find(|(_, node)| node.children.contains(&semantic))
+            .unwrap()
+            .0;
+        (element, semantic, parent)
+    };
+    let original = ids(&runtime);
+    for behavior in [
+        SliverHeaderScrollBehavior::Scroll,
+        SliverHeaderScrollBehavior::Floating,
+        SliverHeaderScrollBehavior::Pinned,
+    ] {
+        runtime.schedule_update(root, scene(behavior)).unwrap();
+        runtime.run_frame(bounds).unwrap();
+        assert_eq!(ids(&runtime), original);
+    }
 }
