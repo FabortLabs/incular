@@ -47,6 +47,36 @@ class _CounterTileState extends State<_CounterTile>
 }
 
 void main() {
+  testWidgets('Grid reflow keeps a tile beside other slivers', (tester) async {
+    Widget scene(int columns) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: CustomScrollView(
+        slivers: [
+          const SliverToBoxAdapter(child: SizedBox(height: 40)),
+          SliverGrid(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              mainAxisExtent: 55,
+            ),
+            delegate: SliverChildListDelegate(
+              List<Widget>.generate(12, (index) => _CounterTile(index: index)),
+            ),
+          ),
+          const SliverToBoxAdapter(child: SizedBox(height: 140)),
+        ],
+      ),
+    );
+    await tester.pumpWidget(scene(4));
+    expect(tester.getTopLeft(find.text('tile 5: 0')), const Offset(200, 95));
+    await tester.tap(find.text('tile 5: 0'));
+    await tester.pump();
+    final selected = find.text('tile 5: 1');
+    final element = tester.element(selected);
+    await tester.pumpWidget(scene(2));
+    expect(tester.element(selected), same(element));
+    expect(tester.getTopLeft(selected), const Offset(400, 150));
+  });
+
   testWidgets('A parked tile keeps state through column reflow', (
     tester,
   ) async {

@@ -468,6 +468,47 @@ fn parked_grid_tile_keeps_its_state_until_revealed_after_reflow() {
     assert_eq!(mounted.get(), 1);
 }
 
+#[test]
+fn grid_reflow_retains_a_tile_beside_other_slivers() {
+    use incular_widgets::{CustomScrollView, Sliver, SliverGrid, SliverToBoxAdapter};
+    use std::cell::Cell;
+
+    let mounted = Rc::new(Cell::new(0));
+    let scene_grid = |columns| {
+        let slivers: [Box<dyn Sliver>; 3] = [
+            Box::new(SliverToBoxAdapter::new(SizedBox::new().height(40.))),
+            Box::new(SliverGrid::list(
+                SliverGridDelegate::fixed_cross_axis_count(columns).main_axis_extent(55.),
+                (0..12).map(|index| {
+                    if index != 5 {
+                        return tile(index);
+                    }
+                    let mounted = mounted.clone();
+                    Widget::with_mounted_value(
+                        move || mounted.set(mounted.get() + 1),
+                        |_, _| tile(55),
+                    )
+                    .with_key(5_u64)
+                }),
+            )),
+            Box::new(SliverToBoxAdapter::new(SizedBox::new().height(140.))),
+        ];
+        CustomScrollView::new(slivers)
+    };
+    let mut p = Probe::new(scene_grid(4));
+    p.frame();
+    let id = p.runtime.tree().element_with_key(&5_u64.into()).unwrap();
+    assert_eq!(p.bounds(5).unwrap().origin, Offset::new(200., 95.));
+    let root = p.runtime.tree().root().unwrap();
+    p.runtime
+        .schedule_update(root, scene(scene_grid(2)))
+        .unwrap();
+    p.frame();
+    assert_eq!(p.bounds(5).unwrap().origin, Offset::new(400., 150.));
+    assert_eq!(p.runtime.tree().element_with_key(&5_u64.into()), Some(id));
+    assert_eq!(mounted.get(), 1);
+}
+
 fn moved_tile(index: usize, swapped: bool) -> usize {
     match (index, swapped) {
         (0, true) => 5,

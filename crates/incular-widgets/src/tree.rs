@@ -505,8 +505,8 @@ struct ElementScrollingState {
     advanced_child_keys: Vec<AdvancedChildKey>,
     sliver_delegate_revision: u64,
     sliver_scroll_revision: u64,
-    /// Last physical column count of an immediately contained packed grid.
-    packed_grid_columns: usize,
+    /// Last scope and physical column count of an immediately contained packed grid.
+    packed_grid: Option<(usize, usize)>,
     /// Offset used by the last completed sliver layout.
     sliver_layout_offset: Option<f32>,
     scoped_media_rows: Option<Box<SliverScopedMediaRows>>,

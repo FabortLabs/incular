@@ -6471,12 +6471,13 @@ impl SequenceViewportDelegate {
 }
 
 impl SliverViewportDelegate for SequenceViewportDelegate {
-    fn single_packed_grid_columns(&self) -> Option<usize> {
+    fn single_packed_grid(&self) -> Option<(usize, usize)> {
         let sequence = self.sequence.borrow();
-        let [child] = sequence.children.as_slice() else {
-            return None;
-        };
-        child.borrow().packed_grid_columns()
+        let mut grids = sequence.children.iter().enumerate().filter_map(|(scope, child)| {
+            child.borrow().packed_grid_columns().map(|columns| (scope, columns))
+        });
+        let grid = grids.next()?;
+        grids.next().is_none().then_some(grid)
     }
 
     fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {

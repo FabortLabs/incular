@@ -73,12 +73,24 @@ kept it. A viewport containing one packed grid now reuses surviving
 tiles across its internal row parents only when the column count
 changes. It does not expose an artificial deactivate/activate pair,
 restart the text input client, or materialize otherwise excluded
-tiles. The ordinary packed scroll path remains in use. Grouped
-multi-sliver reflows were not part of this probe.
+tiles. The ordinary packed scroll path remains in use. A separate
+test puts the grid between a 40-pixel header and a footer; reflow
+keeps the same tile when its origin moves from (200,95) to (400,150).
+The adoption is limited to the changed grid's sliver scope. A
+viewport with multiple packed grids or a nested sliver group is
+not covered by this change.
 
 A keep-alive tile is also scrolled beyond the cache before changing
 columns. It stays absent from visible semantics while parked, then
 returns at (400,110) with its original state after scrolling back.
+
+An exploratory 800×600 debug workload with 20,000 declared tiles
+and repeated 240-pixel jumps measured 75.3 ms/frame at 40 columns
+for row packing versus 96.4 ms for independently owned tiles.
+After the initial reflow fix, packed scrolling measured 73.9 ms
+on the same workload and retained the same peak element count.
+These timings are local CPU observations, not release or GPU
+benchmarks; they motivate keeping the dense packed path.
 
 The exact :273 and :372 results remain paired differences: Flutter
 reevaluates builders from the larger outgoing cache before evicting

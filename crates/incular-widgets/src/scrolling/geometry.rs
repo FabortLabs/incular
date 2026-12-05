@@ -520,7 +520,7 @@ impl SliverRevealGeometry {
 
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
-    fn single_packed_grid_columns(&self) -> Option<usize> {
+    fn single_packed_grid(&self) -> Option<(usize, usize)> {
         None
     }
 
