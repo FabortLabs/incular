@@ -56,3 +56,21 @@ All three pinned Flutter probes and 16 focused native tests passed. Before this 
 returned no answer for the first intrinsic width query of all three
 wrappers. These are authored intrinsic and retained-geometry checks and
 do not add an original registration.
+
+## Both baseline policies follow the laid-out child
+
+The authored pinned `flex_dry_baseline_policy_test.dart` uses an actual
+parent that reads both baselines during layout. The centered child sits
+30 px down in an OverflowBox, 15 px up in a clamped SizedOverflowBox,
+and 10 px down in a FractionallySizedBox whose parent minimum exceeds
+the child's fractional height. The probes test both child metrics
+present, only alphabetic, and only ideographic. A missing baseline
+stays missing, and dry and live queries agree in all nine combinations.
+
+Before the repair Incular's dry query returned 90 for the ideographic
+baseline in the OverflowBox, but live layout returned the alphabetic
+80. The three wrappers now store both results after applying their
+existing placement, and reset both when there is no child. The retained
+native test changes the child metrics without remounting or moving it.
+All three pinned fixture tests and ten focused native tests passed. No
+upstream registration credit was added.

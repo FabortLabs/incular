@@ -536,13 +536,13 @@ impl WidgetTree {
                     let child_size = child.size;
                     let size = fit_size(child_size);
                     let offset = aligned_child_offset(alignment, size, child_size);
-                    let baseline = child.baseline.map(|local| offset.y + local);
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(offset.y);
                     self.render_live_mut(id, "overflow render must remain live")
-                        .baseline = baseline;
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (size, ChildOffsets::One(offset))
                 } else {
                     self.render_live_mut(id, "overflow render must remain live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     (fit_size(Size::ZERO), ChildOffsets::default())
                 }
             }
@@ -554,13 +554,13 @@ impl WidgetTree {
                     self.layout_render(child, constraints)?;
                     let child = self.render_live(child, "sized overflow child must remain live");
                     let offset = aligned_child_offset(alignment, size, child.size);
-                    let baseline = child.baseline.map(|local| offset.y + local);
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(offset.y);
                     self.render_live_mut(id, "sized overflow render must remain live")
-                        .baseline = baseline;
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (size, ChildOffsets::One(offset))
                 } else {
                     self.render_live_mut(id, "sized overflow render must remain live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     (size, ChildOffsets::default())
                 }
             }
@@ -614,17 +614,18 @@ impl WidgetTree {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, child_constraints)?;
                     let child = self.render_live(child, "fractional child must remain live");
-                    let (child_size, child_baseline) = (child.size, child.baseline);
+                    let child_size = child.size;
                     // `RenderFractionallySizedOverflowBox`: the box takes the
                     // constrained child size and `alignChild` places the child.
                     let size = constraints.constrain(child_size);
                     let offset = aligned_child_offset(alignment, size, child_size);
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(offset.y);
                     self.render_live_mut(id, "fractional render must remain live")
-                        .baseline = child_baseline.map(|local| local + offset.y);
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (size, ChildOffsets::One(offset))
                 } else {
                     self.render_live_mut(id, "fractional render must remain live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     (
                         constraints.constrain(child_constraints.smallest()),
                         ChildOffsets::default(),

@@ -155,4 +155,60 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'overflow boxes shift both real baseline policies independently',
+    (tester) async {
+      const bounds = BoxConstraints(
+        maxWidth: 120,
+        minHeight: 70,
+        maxHeight: 100,
+      );
+      for (final (dy, wrap) in <(double, Widget Function(Widget))>[
+        (30, (child) => OverflowBox(minHeight: 0, maxHeight: 40, child: child)),
+        (
+          -15,
+          (child) => SizedOverflowBox(size: const Size(50, 40), child: child),
+        ),
+        (10, (child) => FractionallySizedBox(heightFactor: 0.5, child: child)),
+      ]) {
+        for (final (alpha, ideo) in <(double?, double?)>[
+          (50, 60),
+          (null, 60),
+          (50, null),
+        ]) {
+          await tester.pumpWidget(
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: bounds,
+                  child: _ActualBaselineProbe(
+                    child: wrap(_TwoBaselines(alpha: alpha, ideo: ideo)),
+                  ),
+                ),
+              ),
+            ),
+          );
+          final box = tester.renderObject<_ActualBaselineProbeBox>(
+            find.byType(_ActualBaselineProbe),
+          );
+          final expected = (
+            alpha == null ? null : alpha + dy,
+            ideo == null ? null : ideo + dy,
+          );
+          expect(box.measured, expected);
+          expect((
+            box.child!.getDryBaseline(bounds, TextBaseline.alphabetic),
+            box.child!.getDryBaseline(bounds, TextBaseline.ideographic),
+          ), expected);
+          expect(
+            tester.getTopLeft(find.byType(_TwoBaselines)).dy -
+                tester.getTopLeft(find.byType(_ActualBaselineProbe)).dy,
+            dy,
+          );
+        }
+      }
+    },
+  );
 }

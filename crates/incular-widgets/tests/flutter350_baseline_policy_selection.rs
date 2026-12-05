@@ -227,3 +227,65 @@ fn shifted_wrappers_forward_each_real_baseline_with_their_own_offsets() {
         }
     }
 }
+
+#[test]
+fn overflow_wrappers_offset_each_baseline_and_keep_missing_values_missing() {
+    use incular_widgets::{FractionallySizedBox, OverflowBox, SizedOverflowBox};
+
+    struct Metrics([Option<f32>; 2]);
+    impl SingleChildLayoutDelegate for Metrics {
+        fn get_size(&self, constraints: Constraints) -> Size {
+            constraints.constrain(Size::new(100., 100.))
+        }
+        fn get_dry_size(&self, constraints: Constraints) -> Option<Size> {
+            Some(self.get_size(constraints))
+        }
+        fn baseline_for_size(&self, _: Size, policy: TextBaseline) -> Option<f32> {
+            self.0[usize::from(policy == Ideographic)]
+        }
+        fn should_relayout(&self, old: &Self) -> bool {
+            self.0 != old.0
+        }
+    }
+
+    type Wrap = fn(Widget) -> Widget;
+    let wrappers: [(f32, Wrap); 3] = [
+        (30., |child| {
+            OverflowBox::new(child)
+                .min_height(0.)
+                .max_height(40.)
+                .into()
+        }),
+        (-15., |child| {
+            SizedOverflowBox::new(Size::new(50., 40.), child).into()
+        }),
+        (10., |child| {
+            FractionallySizedBox::new(child).height_factor(0.5).into()
+        }),
+    ];
+    let bounds = Constraints::new(0., 120., 70., 100.);
+    for (dy, wrap) in wrappers {
+        let scene = |metrics| {
+            wrap(
+                Widget::from(CustomSingleChildLayout::without_child(Metrics(metrics)))
+                    .with_key("overflow child"),
+            )
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene([Some(50.), Some(60.)])).unwrap();
+        let render = tree.render_id(root).unwrap();
+        let child = tree.element_with_key(&"overflow child".into()).unwrap();
+        for metrics in [[Some(50.), Some(60.)], [None, Some(60.)], [Some(50.), None]] {
+            tree.update(root, scene(metrics)).unwrap();
+            tree.layout(bounds).unwrap();
+            assert_eq!(tree.render_id(root), Some(render));
+            assert_eq!(tree.element_with_key(&"overflow child".into()), Some(child));
+            assert_eq!(tree.element_bounds(child).unwrap().origin.y, dy);
+            for (policy, value) in [Alphabetic, Ideographic].into_iter().zip(metrics) {
+                let expected = value.map(|local| local + dy);
+                assert_eq!(tree.dry_baseline(render, bounds, policy), expected, "{dy}");
+                assert_eq!(tree.baseline_for(render, policy), expected, "{dy}");
+            }
+        }
+    }
+}

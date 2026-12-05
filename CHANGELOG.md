@@ -890,7 +890,8 @@ a version and date when publishing.
 
 - Overflow boxes now report intrinsic dimensions separately from their
   actual layout. Fixed-size overflow boxes report their requested size,
-  and fractional boxes account for both axis factors.
+  and fractional boxes account for both axis factors. Overflow placement
+  preserves the child's separate alphabetic and ideographic baselines.
 
 - Left and Right keys sent by an Android input method now reach the app's
   shortcuts before moving the caret or selection.

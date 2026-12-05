@@ -564,6 +564,9 @@ impl RenderFeatureState {
             | RenderKind::Flex { .. }
             | RenderKind::Align { .. }
             | RenderKind::Padding { .. }
+            | RenderKind::Overflow { .. }
+            | RenderKind::SizedOverflow { .. }
+            | RenderKind::Fractional { .. }
             | RenderKind::Visibility { .. }
             | RenderKind::ClipRect { .. }
             | RenderKind::ClipRRect { .. }
