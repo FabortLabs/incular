@@ -65,4 +65,76 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'Updating lookup keeps the focused editor while it is offscreen',
+    (tester) async {
+      final controller = ScrollController();
+      final editor = TextEditingController();
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(editor.dispose);
+      addTearDown(focus.dispose);
+      const editorKey = ValueKey<int>(5);
+      Widget scene(bool lookup, int columns) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: CustomScrollView(
+          cacheExtent: 0,
+          controller: controller,
+          slivers: [
+            SliverGrid(
+              delegate: SliverChildBuilderDelegate(
+                (_, index) => index == 5
+                    ? EditableText(
+                        key: editorKey,
+                        controller: editor,
+                        focusNode: focus,
+                        style: const TextStyle(color: Color(0xff000000)),
+                        cursorColor: const Color(0xff000000),
+                        backgroundCursorColor: const Color(0xffffffff),
+                      )
+                    : SizedBox(key: ValueKey<int>(index)),
+                childCount: 120,
+                findChildIndexCallback: lookup ? (_) => null : null,
+              ),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columns,
+                mainAxisExtent: 55,
+              ),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpWidget(scene(false, 4));
+      final finder = find.byKey(editorKey);
+      await tester.showKeyboard(finder);
+      final original = tester.element(finder);
+      expect(focus.hasPrimaryFocus, isTrue);
+      tester.testTextInput.log.clear();
+      for (final (lookup, columns, origin, input) in [
+        (true, 2, const Offset(400, 110), 'x'),
+        (false, 4, const Offset(200, 55), 'xy'),
+      ]) {
+        controller.jumpTo(900);
+        await tester.pump();
+        expect(focus.hasPrimaryFocus, isTrue);
+        await tester.pumpWidget(scene(lookup, columns));
+        expect(focus.hasPrimaryFocus, isTrue);
+        expect(tester.testTextInput.isVisible, isTrue);
+        controller.jumpTo(0);
+        await tester.pump();
+        expect(tester.element(finder), same(original));
+        expect(tester.getTopLeft(finder), origin);
+        tester.testTextInput.enterText(input);
+        await tester.pump();
+        expect(editor.text, input);
+      }
+      expect(
+        tester.testTextInput.log.where(
+          (method) => method.method == 'TextInput.setClient',
+        ),
+        isEmpty,
+      );
+    },
+  );
 }

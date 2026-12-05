@@ -417,6 +417,128 @@ fn toggling_a_grid_index_lookup_keeps_the_same_mounted_tile() {
 }
 
 #[test]
+fn a_user_row_is_not_confused_with_the_generated_grid_row() {
+    use incular_widgets::Row;
+
+    let grid = |lookup| {
+        let mut grid = GridView::builder(
+            6,
+            SliverGridDelegate::fixed_cross_axis_count(2).main_axis_extent(55.),
+            move |index| {
+                if index == 0 {
+                    Row::new([tile(100)]).into()
+                } else {
+                    tile(index)
+                }
+            },
+        );
+        if lookup {
+            grid = grid.find_child_index_callback(|_| None);
+        }
+        grid
+    };
+
+    let mut probe = Probe::new(grid(false));
+    probe.frame();
+    let root = probe.runtime.tree().root().unwrap();
+    let marker = probe
+        .runtime
+        .tree()
+        .element_with_key(&100_u64.into())
+        .unwrap();
+    let user_row = probe.runtime.tree().parent(marker).unwrap();
+    for lookup in [true, false] {
+        probe
+            .runtime
+            .schedule_update(root, scene(grid(lookup)))
+            .unwrap();
+        probe.frame();
+        assert_eq!(
+            probe.runtime.tree().element_with_key(&100_u64.into()),
+            Some(marker)
+        );
+        assert_eq!(probe.runtime.tree().parent(marker), Some(user_row));
+        assert_eq!(probe.bounds(100).unwrap().origin, Offset::ZERO);
+    }
+}
+
+#[test]
+fn a_grid_index_lookup_change_keeps_a_focused_and_parked_editor() {
+    use incular_text::TextEditingController;
+    use incular_widgets::{EditableText, FocusNode};
+
+    let controller = ScrollController::new();
+    let focus = FocusNode::new();
+    let text = TextEditingController::new();
+    let grid = |lookup, columns| {
+        let focus = focus.clone();
+        let text = text.clone();
+        let mut grid = GridView::builder(
+            120,
+            SliverGridDelegate::fixed_cross_axis_count(columns).main_axis_extent(55.),
+            move |index| {
+                if index == 5 {
+                    Widget::from(
+                        EditableText::new(text.clone())
+                            .focus_node(focus.clone())
+                            .text_direction(TextDirection::Ltr),
+                    )
+                    .with_key(5_u64)
+                } else {
+                    tile(index)
+                }
+            },
+        )
+        .cache_extent(0.)
+        .controller(controller.clone());
+        if lookup {
+            grid = grid.find_child_index_callback(|_| None);
+        }
+        grid
+    };
+
+    let mut probe = Probe::new(grid(false, 4));
+    probe.frame();
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let _ = probe.runtime.handle_input(InputEvent::Pointer {
+            phase,
+            position: Offset::new(210., 65.),
+        });
+    }
+    probe.frame();
+    let editor = probe.runtime.focused_element().unwrap();
+    let client = probe.runtime.flutter_text_input_configuration().unwrap().0;
+    let root = probe.runtime.tree().root().unwrap();
+    assert!(controller.jump_to(900.));
+    probe.frame();
+    assert!(!probe.visible(5));
+
+    for (lookup, columns, expected, input) in [
+        (true, 2, Offset::new(400., 110.), "x"),
+        (false, 4, Offset::new(200., 55.), "y"),
+    ] {
+        probe
+            .runtime
+            .schedule_update(root, scene(grid(lookup, columns)))
+            .unwrap();
+        probe.frame();
+        assert!(!probe.visible(5));
+        assert_eq!(probe.runtime.focused_element(), Some(editor));
+        assert_eq!(
+            probe.runtime.flutter_text_input_configuration().unwrap().0,
+            client
+        );
+        assert!(controller.jump_to(0.));
+        probe.frame();
+        assert_eq!(probe.bounds(5).unwrap().origin, expected);
+        let _ = probe.runtime.handle_input(InputEvent::Text(input.into()));
+        assert!(controller.jump_to(900.));
+        probe.frame();
+    }
+    assert_eq!(text.text(), "xy");
+}
+
+#[test]
 fn regular_grid_reflow_preserves_editor_focus_and_text_input_client() {
     use incular_text::TextEditingController;
     use incular_widgets::{EditableText, FocusNode};

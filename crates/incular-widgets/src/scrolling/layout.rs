@@ -812,8 +812,9 @@ impl GridRenderSliver {
 
 impl RenderSliver for GridRenderSliver {
     fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
-        if !self.layout_keyed_tiles && self.columns != 0 {
-            out.push((SliverChildId(0), self.packing_identity, self.columns));
+        if self.columns != 0 {
+            let packed_columns = if self.layout_keyed_tiles { 0 } else { self.columns };
+            out.push((SliverChildId(0), self.packing_identity, packed_columns));
         }
     }
 

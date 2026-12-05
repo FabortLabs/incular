@@ -95,20 +95,20 @@ and the state of its visible tiles across a column-count change. The
 pinned Flutter probe and the native geometry and semantics suites
 verify this supplementary case; it adds no upstream registration credit.
 
-Aseparatedelegate-updateprobetogglesthechild-indexlookuponan
-alreadymountedgridwhilechangingthecolumncount.Flutterretains
-thetappedtileandmovesittotheexpectedorigininbothdirections.
-Incular matches the new geometry but remounts the tile when the
-lookup is added. The focused regression is intentionally red pending
-a transfer between packed-row and independent-tile ownership; this
-supplementary test does not change the upstream count.
+A delegate-update probe toggles the child-index lookup on an already
+mounted grid while changing the column count. Flutter retains the tapped
+tile and moves it to the expected origin in both directions. Incular
+previously matched the geometry but remounted the tile. It now transfers
+the logical tile between packed-row and independent-tile ownership without
+reusing a generated row as a user widget. The focused offscreen editor
+also retains its input session and accepts text on reveal. Three pinned
+Flutter probes and 61 focused Rust tests passed. These supplementary
+comparisons do not change the upstream registration count.
 
 A `SliverLayoutBuilder` control changes the physical viewport width
 from 800 to 400. The generated grid goes from four columns to two,
 and tile 5 keeps its mounted state as its origin moves from
 (200,30) to (200,60). The builder still receives the new constraints.
-Changes between packed and independently owned layouts remain a
-separate case.
 
 A keep-alive tile is also scrolled beyond the cache before changing
 columns. It stays absent from visible semantics while parked, then

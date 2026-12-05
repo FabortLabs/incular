@@ -275,8 +275,9 @@ pub struct SliverPaddingExtents {
 pub trait RenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout;
 
-    /// Packed grid paths, identities and columns. Paths use the same
-    /// nesting as child IDs, without the leaf row number.
+    /// Regular grid paths, identities and packing widths. Paths use the
+    /// same nesting as child IDs, without the leaf row number. A packing
+    /// width of zero denotes independently owned tiles.
     #[doc(hidden)]
     fn packed_grids(&self, _out: &mut Vec<(SliverChildId, u64, usize)>) {}
 
@@ -536,7 +537,7 @@ pub(super) fn append_scoped_packed_grids(
 
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
-    /// Packed grid paths, identities and columns, ordered by full scope path.
+    /// Regular grid paths, identities and packing widths in scope-path order.
     fn packed_grids(&self, _out: &mut Vec<(SliverChildId, u64, usize)>) {}
 
     fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {
