@@ -2,7 +2,7 @@ use crate::compositor::LayerId;
 use crate::effects::{
     BlendMode, BlurProfile, ColorFilter, DropShadowEffect, GaussianBlur, ImageFilter, Morphology,
 };
-use crate::geometry::RRect;
+use crate::geometry::{RRect, RSuperellipse};
 use crate::glyphs::GlyphRun;
 use crate::gradients::Brush;
 use crate::paint::{Border, FillRule, LineCap, Paint, PaintStyle, Stroke};
@@ -1538,6 +1538,11 @@ impl Canvas {
         self.draw_path(Arc::new(path.build()), paint, FillRule::EvenOdd);
     }
 
+    /// Fills or strokes a rounded superellipse with independent corner radii.
+    pub fn draw_rsuperellipse(&mut self, shape: RSuperellipse, paint: &Paint) {
+        self.draw_path(Arc::new(shape.to_path()), paint, FillRule::NonZero);
+    }
+
     /// Draws a complete oval. Reversed input sides are sorted before
     /// painting. A single collapsed axis can still produce a stroke.
     pub fn draw_oval(&mut self, oval: Rect, paint: &Paint) {
@@ -2077,6 +2082,19 @@ impl Canvas {
             coverage,
             isolation: None,
         });
+    }
+    /// Saves an antialiased rounded-superellipse clip, as Flutter does by default.
+    pub fn save_clip_rsuperellipse(&mut self, shape: RSuperellipse) {
+        self.save_clip_rsuperellipse_with_coverage(shape, ClipCoverage::AntiAlias);
+    }
+
+    /// Saves a rounded-superellipse clip with explicit edge coverage.
+    pub fn save_clip_rsuperellipse_with_coverage(
+        &mut self,
+        shape: RSuperellipse,
+        coverage: ClipCoverage,
+    ) {
+        self.save_clip_path_with_coverage(Arc::new(shape.to_path()), FillRule::NonZero, coverage);
     }
     pub fn save_clip_oval(&mut self, rect: Rect) {
         self.save_clip_oval_with_coverage(rect, ClipCoverage::HardEdge);

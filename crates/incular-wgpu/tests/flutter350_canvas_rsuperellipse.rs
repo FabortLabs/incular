@@ -1,0 +1,100 @@
+#![cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
+
+use std::sync::Arc;
+
+use incular_core::{Color, Offset, Rect, Size, Transform};
+use incular_rendering::{
+    BlendMode, Canvas, ClipCoverage, FillRule, LayerTree, Paint, Path, RSuperellipse,
+};
+use incular_wgpu::{CapturedFrame, WgpuRenderer};
+
+const COLOR: Color = Color::rgba(33, 118, 226, 255);
+
+fn draw(renderer: &mut WgpuRenderer, mode: usize, typed: bool) -> CapturedFrame {
+    let mut canvas = Canvas::default();
+    let shape = RSuperellipse::new(
+        Rect::from_origin_size(Offset::new(4., 5.), Size::new(40., 28.)),
+        [
+            Size::new(16., 12.),
+            Size::new(3., 6.),
+            Size::new(13., 10.),
+            Size::ZERO,
+        ],
+    );
+    let generic = || {
+        let mut path = Path::builder();
+        path.add_rsuperellipse(shape);
+        Arc::new(path.build())
+    };
+    if mode < 2 {
+        let paint = Paint::new().color(COLOR);
+        let paint = if mode == 1 {
+            paint.stroke().stroke_width(2.)
+        } else {
+            paint
+        };
+        if typed {
+            canvas.draw_rsuperellipse(shape, &paint);
+        } else {
+            canvas.draw_path(generic(), &paint, FillRule::NonZero);
+        }
+    } else {
+        let coverage = if mode == 2 {
+            ClipCoverage::AntiAlias
+        } else {
+            ClipCoverage::HardEdge
+        };
+        if typed && mode == 2 {
+            canvas.save_clip_rsuperellipse(shape);
+        } else if typed {
+            canvas.save_clip_rsuperellipse_with_coverage(shape, coverage);
+        } else {
+            canvas.save_clip_path_with_coverage(generic(), FillRule::NonZero, coverage);
+        }
+        canvas.save_transform(Transform::translation(Offset::new(999., 999.)));
+        canvas.draw_color(COLOR, BlendMode::Src);
+        canvas.restore();
+        canvas.restore();
+    }
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(48., 38.));
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let picture = tree.create_picture(canvas.finish(), bounds);
+    tree.set_children(root, vec![picture]);
+    tree.set_root(root);
+    let scene = tree
+        .record_offset_layer_for_image(root, bounds, 1.)
+        .unwrap();
+    renderer.capture_layer_image(&scene).unwrap()
+}
+
+#[test]
+fn typed_canvas_rsuperellipse_uses_the_same_contour_for_fill_stroke_and_clip() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No WGPU renderer for rounded superellipse readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    for mode in 0..4 {
+        let frame = draw(&mut renderer, mode, true);
+        let path = draw(&mut renderer, mode, false);
+        assert_eq!((frame.width, frame.height), (48, 38));
+        assert_eq!(frame.rgba8, path.rgba8, "typed vs path in mode {mode}");
+        let at = |x: usize, y: usize| {
+            let i = 4 * (y * frame.width as usize + x);
+            &frame.rgba8[i..i + 4]
+        };
+        assert_eq!(at(1, 1), [0, 0, 0, 0]);
+        assert_eq!(at(5, 6), [0, 0, 0, 0]);
+        if mode == 1 {
+            assert_eq!(at(24, 5), [33, 118, 226, 255]);
+            assert_eq!(at(24, 18), [0, 0, 0, 0]);
+        } else {
+            assert_eq!(at(5, 31), [33, 118, 226, 255]);
+            assert_eq!(at(24, 18), [33, 118, 226, 255]);
+        }
+    }
+}

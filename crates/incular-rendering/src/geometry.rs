@@ -123,7 +123,7 @@ impl RSuperellipse {
     #[must_use]
     pub fn to_path(self) -> crate::Path {
         let mut builder = crate::Path::builder();
-        builder.rounded_superellipse_elliptical(self.rect, self.radii);
+        builder.add_rsuperellipse(self);
         builder.build()
     }
 }

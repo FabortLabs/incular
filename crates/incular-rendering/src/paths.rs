@@ -1,4 +1,4 @@
-use crate::geometry::CornerRadii;
+use crate::geometry::{CornerRadii, RSuperellipse};
 use crate::paint::FillRule;
 use incular_core::{IdGenerator, Offset, Rect, Size, Transform};
 use kurbo::{BezPath, Line, PathEl, PathSeg, Point, RoundedRect, RoundedRectRadii, Shape};
@@ -1273,6 +1273,11 @@ impl PathBuilder {
     ) -> &mut Self {
         crate::rsuperellipse::rounded_superellipse_elliptical(self, rect, radii);
         self
+    }
+
+    /// Adds the closed contour of a typed rounded superellipse.
+    pub fn add_rsuperellipse(&mut self, shape: RSuperellipse) -> &mut Self {
+        self.rounded_superellipse_elliptical(shape.rect, shape.radii)
     }
 
     /// Adds every contour of `path`, as Flutter `Path.addPath` with no
