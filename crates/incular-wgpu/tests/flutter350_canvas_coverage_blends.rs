@@ -88,6 +88,79 @@ fn canvas_color_fills_the_destination_clip_without_following_the_draw_transform(
 }
 
 #[test]
+fn reused_canvas_picture_draws_into_the_callers_destination_without_isolation() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No WGPU renderer for Canvas picture readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    let mut inner = Canvas::default();
+    inner.save_clip(rect(1., 1., 4., 4.));
+    inner.draw_color(Color::WHITE, BlendMode::Clear);
+    inner.restore();
+    inner.draw_rect(
+        rect(0., 0., 2., 2.),
+        &Paint::new().color(Color::rgba(204, 34, 0, 255)),
+    );
+    let picture = inner.try_finish().unwrap();
+
+    let mut outer = Canvas::default();
+    outer.draw_color(Color::rgba(0, 51, 102, 255), BlendMode::Src);
+    outer.save_clip(rect(3., 2., 12., 9.));
+    for (dx, dy) in [(4., 2.), (10., 6.)] {
+        outer.save_transform(Transform::translation(Offset::new(dx, dy)));
+        let depth = outer.save_depth();
+        outer.draw_picture(&picture);
+        assert_eq!(outer.save_depth(), depth);
+        outer.restore();
+    }
+    outer.restore();
+    outer.draw_rect(
+        rect(1., 1., 1., 1.),
+        &Paint::new().color(Color::rgba(34, 153, 68, 255)),
+    );
+    drop(picture);
+    let bounds = rect(0., 0., 16., 12.);
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let layer = tree.create_picture(outer.try_finish().unwrap(), bounds);
+    tree.set_children(root, vec![layer]);
+    tree.set_root(root);
+    let scene = tree
+        .record_offset_layer_for_image(root, bounds, 1.)
+        .unwrap();
+    let frame = renderer.capture_layer_image(&scene).unwrap();
+    for y in 0..12i32 {
+        for x in 0..16i32 {
+            let mut expected = [0, 51, 102, 255];
+            if (3..15).contains(&x) && (2..11).contains(&y) {
+                for (dx, dy) in [(4, 2), (10, 6)] {
+                    let (local_x, local_y) = (x - dx, y - dy);
+                    if (1..5).contains(&local_x) && (1..5).contains(&local_y) {
+                        expected = [0, 0, 0, 0];
+                    }
+                    if (0..2).contains(&local_x) && (0..2).contains(&local_y) {
+                        expected = [204, 34, 0, 255];
+                    }
+                }
+            }
+            if (x, y) == (1, 1) {
+                expected = [34, 153, 68, 255];
+            }
+            assert_eq!(
+                premultiplied(&frame, x as u32, y as u32),
+                expected,
+                "({x},{y})"
+            );
+        }
+    }
+}
+
+#[test]
 fn canvas_paint_fills_the_clip_but_transforms_the_shader_coordinates() {
     use incular_rendering::{ColorFilter, GradientStops, LinearGradient};
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {

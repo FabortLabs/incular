@@ -1241,6 +1241,13 @@ impl Canvas {
         }
     }
 
+    /// Replays a picture recorded by another balanced Canvas in the
+    /// current transform and clip. It shares the current destination:
+    /// drawing a picture does not implicitly save an isolated layer.
+    pub fn draw_picture(&mut self, picture: &DisplayList) {
+        self.list.extend_from(picture);
+    }
+
     pub fn rect(&mut self, rect: Rect, color: Color) {
         self.list.push(PaintCommand::Rect { rect, color });
     }
