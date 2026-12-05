@@ -250,10 +250,13 @@ fn paint_transforms_preserve_the_untransformed_baseline() {
 
 #[test]
 fn nested_visual_proxies_preserve_distinct_or_missing_baseline_policies() {
+    use incular_core::{Color, Offset};
+    use incular_rendering::{Brush, LayerLink};
     use incular_text::TextBaseline;
     use incular_widgets::{
-        ClipRect, CustomSingleChildLayout, Offstage, Opacity, RepaintBoundary,
-        SingleChildLayoutDelegate, Transform,
+        AnnotatedRegion, ClipRect, CompositedTransformFollower, CompositedTransformTarget,
+        CustomSingleChildLayout, FractionalTranslation, Offstage, Opacity, RepaintBoundary,
+        ShaderMask, SingleChildLayoutDelegate, Transform,
     };
 
     struct Metrics(Option<f32>);
@@ -279,9 +282,16 @@ fn nested_visual_proxies_preserve_distinct_or_missing_baseline_policies() {
         }
     }
 
+    let link = LayerLink::new();
     let scene = |ideographic| {
         let child = CustomSingleChildLayout::without_child(Metrics(ideographic));
-        let protected = RepaintBoundary::new(child);
+        let translated = FractionalTranslation::new(Offset::new(0.25, 0.75), child);
+        let annotated = AnnotatedRegion::new(7, translated);
+        let masked = ShaderMask::new(|_| Brush::Solid(Color::WHITE), annotated);
+        let follower = CompositedTransformFollower::new(link.clone(), masked)
+            .show_when_unlinked(false);
+        let leader = CompositedTransformTarget::new(link.clone(), follower);
+        let protected = RepaintBoundary::new(leader);
         let faded = Opacity::new(0., protected);
         let transformed = Transform::scale(2., faded);
         let clipped = ClipRect::new(transformed);

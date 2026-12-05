@@ -573,6 +573,11 @@ impl RenderFeatureState {
             | RenderKind::RepaintBoundary
             | RenderKind::ConditionalRepaintBoundary { .. }
             | RenderKind::Opacity { .. }
+            | RenderKind::ShaderMask { .. }
+            | RenderKind::AnnotatedRegion { .. }
+            | RenderKind::Leader { .. }
+            | RenderKind::Follower { .. }
+            | RenderKind::Translate { .. }
             | RenderKind::Transform { .. }
             | RenderKind::Scale { .. }
             | RenderKind::Affine { .. }

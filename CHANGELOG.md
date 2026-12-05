@@ -885,6 +885,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Shader masks, fractional translations, annotations, and linked layer
+  widgets no longer lose their child's intrinsic size or text baseline.
+
 - Overflow boxes now report intrinsic dimensions separately from their
   actual layout. Fixed-size overflow boxes report their requested size,
   and fractional boxes account for both axis factors.

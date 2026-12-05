@@ -9,19 +9,8 @@ impl WidgetTree {
         constraints: Constraints,
     ) -> Result<(Size, ChildOffsets), TreeError> {
         Ok(match *kind {
-            RenderKind::Translate { .. } => {
-                if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints)?;
-                    let size = constraints.constrain(
-                        self.render_live(child, "retained render must remain live")
-                            .size,
-                    );
-                    (size, ChildOffsets::One(Offset::ZERO))
-                } else {
-                    (constraints.constrain(Size::ZERO), ChildOffsets::default())
-                }
-            }
-            RenderKind::Transform { .. }
+            RenderKind::Translate { .. }
+            | RenderKind::Transform { .. }
             | RenderKind::Scale { .. }
             | RenderKind::Affine { .. }
             | RenderKind::Rotation { .. }
@@ -29,7 +18,11 @@ impl WidgetTree {
             | RenderKind::Blur { .. }
             | RenderKind::ImageFilterChain { .. }
             | RenderKind::ColorFiltered { .. }
-            | RenderKind::BackdropFilter { .. } => {
+            | RenderKind::BackdropFilter { .. }
+            | RenderKind::ShaderMask { .. }
+            | RenderKind::AnnotatedRegion { .. }
+            | RenderKind::Leader { .. }
+            | RenderKind::Follower { .. } => {
                 self.layout_baseline_proxy(id, children.first().copied(), constraints)?
             }
             RenderKind::InlineScale { scale } => {
@@ -80,12 +73,7 @@ impl WidgetTree {
                 }
                 (size, offsets)
             }
-            RenderKind::DropShadow { .. }
-            | RenderKind::Blend { .. }
-            | RenderKind::ShaderMask { .. }
-            | RenderKind::AnnotatedRegion { .. }
-            | RenderKind::Leader { .. }
-            | RenderKind::Follower { .. } => {
+            RenderKind::DropShadow { .. } | RenderKind::Blend { .. } => {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, constraints)?;
                     let size = constraints.constrain(

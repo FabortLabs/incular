@@ -53,6 +53,11 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
             | RenderKind::Blur { .. }
             | RenderKind::ImageFilterChain { .. }
             | RenderKind::ColorFiltered { .. }
+            | RenderKind::ShaderMask { .. }
+            | RenderKind::AnnotatedRegion { .. }
+            | RenderKind::Leader { .. }
+            | RenderKind::Follower { .. }
+            | RenderKind::Translate { .. }
             | RenderKind::Transform { .. }
             | RenderKind::Scale { .. }
             | RenderKind::Affine { .. }
