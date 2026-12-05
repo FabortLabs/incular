@@ -104,6 +104,83 @@ fn backdrop_gaussian_follows_scale_and_quarter_turns_on_both_lowerings() {
 }
 
 #[test]
+fn omitted_backdrop_blur_mirrors_at_the_target_edge() {
+    use incular_rendering::{BlendMode, GaussianBlur, ImageFilterConfig, TileMode};
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let extent = Size::new(24., 16.);
+    let mut tree = WidgetTree::new();
+    let mut root = None;
+    let mut capture = |tile_mode, configured| {
+        let child = SizedBox::expand();
+        let filter = match (tile_mode, configured) {
+            (Some(mode), _) => {
+                BackdropFilter::image_filter(ImageFilter::blur_with_tile_mode(4., 0., mode), child)
+                    .unwrap()
+            }
+            (None, true) => BackdropFilter::filter_config(
+                ImageFilterConfig::new(ImageFilter::blur(4., 0.)),
+                child,
+            )
+            .unwrap(),
+            (None, false) => BackdropFilter::new(GaussianBlur::new(4., 0.), child),
+        }
+        .blend_mode(BlendMode::Src);
+        let scene = RepaintBoundary::new(
+            Stack::new([
+                Widget::box_(extent, Color::from_argb32(0xff0000ff)),
+                Positioned::new(Widget::box_(extent, Color::from_argb32(0xffff0000)))
+                    .left(0.)
+                    .top(0.)
+                    .bottom(0.)
+                    .width(3.)
+                    .into(),
+                ClipRect::new(filter).into(),
+            ])
+            .fit(StackFit::Expand),
+        )
+        .into();
+        let boundary = if let Some(existing) = root {
+            tree.update(existing, scene).unwrap();
+            existing
+        } else {
+            let fresh = tree.mount(scene).unwrap();
+            root = Some(fresh);
+            fresh
+        };
+        tree.layout(Constraints::tight(extent)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let snapshot = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        renderer.capture_layer_image(&snapshot).unwrap().rgba8
+    };
+    let mirror = capture(Some(TileMode::Mirror), true);
+    let decal = capture(Some(TileMode::Decal), true);
+    let clamp = capture(Some(TileMode::Clamp), true);
+    let edge = 8 * 24 * 4;
+    assert_eq!(mirror[edge + 3], 255);
+    assert!(decal[edge + 3] < 255);
+    assert_ne!(&mirror[edge..edge + 4], &clamp[edge..edge + 4]);
+    for configured in [false, true] {
+        let omitted = capture(None, configured);
+        assert_eq!(
+            &omitted[edge..edge + 4],
+            &mirror[edge..edge + 4],
+            "configured={configured}"
+        );
+        assert!(
+            omitted == mirror,
+            "outside the first edge pixel for configured={configured}"
+        );
+    }
+}
+
+#[test]
 fn backdrop_morphology_samples_the_backdrop_then_clips_the_new_result() {
     let io = tokio::runtime::Builder::new_current_thread()
         .build()

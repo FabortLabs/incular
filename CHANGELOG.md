@@ -890,6 +890,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- A lone backdrop Gaussian now mirrors at the target edge when tile mode
+  is omitted. Explicit tile modes and subtree blur defaults are unchanged.
+
 - Backdrop blur now scales its horizontal and vertical kernels with an
   axis-aligned widget transform and swaps those axes at quarter turns.
 

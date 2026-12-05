@@ -15,6 +15,9 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 
+// A lone backdrop Gaussian defaults to Mirror, unlike a subtree image filter.
+const BACKDROP_GAUSSIAN_TILE: incular_painting::TileMode = incular_painting::TileMode::Mirror;
+
 fn backdrop_gaussian_for_placement(blur: GaussianBlur, transform: Transform) -> GaussianBlur {
     let [xx, yx, xy, yy, _, _] = transform.coefficients();
     let (sigma_x, sigma_y) = if xy == 0. && yx == 0. && (xx != 1. || yy != 1.) {
@@ -92,12 +95,17 @@ impl WgpuRenderer {
             // A general filter runs each stage over the whole target, so
             // every stage reads and writes the same frame of pixels.
             (Some(filter), _) => {
+                let implicit_tile = if matches!(filter, incular_painting::ImageFilter::Blur(_)) {
+                    BACKDROP_GAUSSIAN_TILE
+                } else {
+                    incular_painting::TileMode::Decal
+                };
                 let mut stages = Vec::new();
                 for stage in filter.stages() {
                     stages.push(match stage {
                         incular_painting::ImageFilter::Blur(blur) => BackdropStage::Blur {
                             blur: backdrop_gaussian_for_placement(blur, transform),
-                            tile_mode: incular_painting::TileMode::Decal,
+                            tile_mode: implicit_tile,
                             bounds: None,
                         },
                         incular_painting::ImageFilter::SampledBlur(sampled) => {
@@ -499,7 +507,7 @@ impl WgpuRenderer {
                     input: region.input,
                     output: region.output,
                     sigma,
-                    tile_mode: incular_painting::TileMode::Decal,
+                    tile_mode: BACKDROP_GAUSSIAN_TILE,
                     opaque_normalization: false,
                     downsample_factor,
                 };

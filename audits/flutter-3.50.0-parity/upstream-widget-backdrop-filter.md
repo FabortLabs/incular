@@ -77,3 +77,23 @@ of each placement coefficient before capture and filtering. The
 updated Vulkan probe compares both rotation signs, both output axes,
 and the optimized and configured paths; its scale controls still pass.
 This does not claim arbitrary-angle or sheared Gaussian parity.
+
+## A lone backdrop Gaussian defaults to Mirror
+
+The pinned `backdrop_default_tile_mode_test.dart` uses a 24×16 opaque
+red/blue scene and Source restore. Omission and explicit Mirror match
+across the sampled row. The first pixel is (130,0,125,255); explicit
+Decal gives (123,0,132,139), and Clamp gives (183,0,72,255). The distinct
+explicit controls distinguish mirroring from both transparent and
+edge-color extension.
+
+The old native shortcut produced alpha 140 at the first pixel instead
+of matching explicit Mirror's 255. The optimized Gaussian and a
+configured lone Gaussian now both match the complete explicit-Mirror
+Vulkan frame byte for byte. Explicit Decal and Clamp remain distinct.
+Flutter and Vulkan differ in absolute RGB at some points, so this is
+a default-policy comparison, not a cross-renderer golden match.
+An exploratory composition could not distinguish the explicit tile
+modes at the edge; composed and bounded filter behavior is not changed.
+The pinned probe and all nine focused Vulkan backdrop checks passed.
+No original registration was added.
