@@ -1431,3 +1431,68 @@ fn layout_built_grid_preserves_the_tile_when_viewport_width_changes() {
             .any(|samples| samples == [800., 400.])
     );
 }
+
+#[test]
+fn an_explicit_grid_moves_keyed_state_to_a_new_row_without_a_callback() {
+    use incular_widgets::KeepAlive;
+    use std::cell::Cell;
+
+    for parked in [false, true] {
+        let controller = ScrollController::new();
+        let mounts = Rc::new(Cell::new(0));
+        let grid = |swapped| {
+            let mounts = mounts.clone();
+            GridView::count(
+                4,
+                (0..120).map(move |slot| {
+                    let index = moved_tile(slot, swapped);
+                    if !matches!(index, 0 | 5) {
+                        return tile(index);
+                    }
+                    let mounts = mounts.clone();
+                    let inner = Widget::with_mounted_value(
+                        move || mounts.set(mounts.get() + 1),
+                        move |_, _| Widget::box_(Size::new(100., 55.), MARK),
+                    );
+                    Widget::from(KeepAlive::new(true, inner)).with_key(index as u64)
+                }),
+            )
+            .main_axis_extent(55.)
+            .cache_extent(0.)
+            .controller(controller.clone())
+        };
+
+        let mut probe = Probe::new(grid(false));
+        probe.frame();
+        let ids = |probe: &Probe| {
+            [0_u64, 5].map(|key| probe.runtime.tree().element_with_key(&key.into()).unwrap())
+        };
+        let before = ids(&probe);
+        let positions = [0, 5].map(|key| probe.bounds(key).unwrap().origin);
+        if parked {
+            assert!(controller.jump_to(1000.));
+            probe.frame();
+            assert_eq!(ids(&probe), before);
+            assert!(!probe.visible(0));
+            assert!(!probe.visible(5));
+        }
+        let root = probe.runtime.tree().root().unwrap();
+        probe
+            .runtime
+            .schedule_update(root, scene(grid(true)))
+            .unwrap();
+        probe.frame();
+        assert_eq!(ids(&probe), before, "parked={parked}");
+        if parked {
+            assert!(!probe.visible(0));
+            assert!(!probe.visible(5));
+            assert!(controller.jump_to(0.));
+            probe.frame();
+        }
+        assert_eq!(
+            [0, 5].map(|id| probe.bounds(id).unwrap().origin),
+            [positions[1], positions[0]]
+        );
+        assert_eq!(mounts.get(), 2);
+    }
+}
