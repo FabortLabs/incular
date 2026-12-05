@@ -300,4 +300,56 @@ void main() {
       }
     },
   );
+
+  testWidgets('size notification and ticker mode preserve child baselines', (
+    tester,
+  ) async {
+    const bounds = BoxConstraints(maxWidth: 120, maxHeight: 100);
+    var notifications = 0;
+    for (final (height, alpha, ideo, reports)
+        in <(double, double?, double?, int)>[
+          (30, 50, 60, 0),
+          (30, null, 60, 0),
+          (45, 50, null, 1),
+          (45, 50, 60, 1),
+        ]) {
+      await tester.pumpWidget(
+        Center(
+          child: ConstrainedBox(
+            constraints: bounds,
+            child: _ActualBaselineProbe(
+              child: NotificationListener<SizeChangedLayoutNotification>(
+                onNotification: (_) {
+                  notifications++;
+                  return true;
+                },
+                child: SizeChangedLayoutNotifier(
+                  child: TickerMode(
+                    enabled: false,
+                    child: SizedBox(
+                      width: 80,
+                      height: height,
+                      child: _TwoBaselines(alpha: alpha, ideo: ideo),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final box = tester.renderObject<_ActualBaselineProbeBox>(
+        find.byType(_ActualBaselineProbe),
+      );
+      expect(box.measured, (alpha, ideo));
+      expect(
+        (
+          box.child!.getDryBaseline(bounds, TextBaseline.alphabetic),
+          box.child!.getDryBaseline(bounds, TextBaseline.ideographic),
+        ),
+        (alpha, ideo),
+      );
+      expect(notifications, reports);
+    }
+  });
 }

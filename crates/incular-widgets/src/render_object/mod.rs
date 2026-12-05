@@ -569,6 +569,9 @@ impl RenderFeatureState {
             | RenderKind::Unconstrained { .. }
             | RenderKind::FittedBox { .. }
             | RenderKind::AspectRatio { .. }
+            | RenderKind::SizeObserver { .. }
+            | RenderKind::AnimationTicker { .. }
+            | RenderKind::LayoutBuilder
             | RenderKind::Overflow { .. }
             | RenderKind::SizedOverflow { .. }
             | RenderKind::Fractional { .. }

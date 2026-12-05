@@ -97,3 +97,22 @@ gives the child 80 × 40, but the alphabetic and ideographic baselines
 remain 50 and 60. Incular had the correct dry values and layout size
 but returned no real baseline. The live aspect-ratio wrapper now
 forwards both child measurements at zero layout offset.
+
+## Size notifications and muted animations do not change measurement
+
+The pinned authored fixture mounts a SizeChangedLayoutNotifier around a
+disabled TickerMode. A real parent reads the child's two baseline policies
+while layout changes the height from 30 to 45 px. The first layout and
+updates limited to baseline metrics send no size notification; resizing
+sends exactly one. Independently missing baselines remain missing.
+
+The native counterpart covers the ticker with and without the notifier.
+Before the fix the bare ticker returned the alphabetic 50 for both
+policies instead of returning its child's ideographic 60. The retained
+size observer, animation ticker and builder nodes now forward baseline
+metrics through their existing child layout. Dry queries do not fire the
+resize callback, and actual size notifications keep the same behavior.
+All five pinned fixture tests and nine focused baseline and layout
+notification tests passed. Two older ticker reparenting assertions also
+failed on the prior commit; those assertions are independent of this fix.
+This is authored evidence and adds no original registration credit.

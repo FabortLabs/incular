@@ -763,18 +763,11 @@ impl WidgetTree {
             }
             RenderKind::LayoutBuilder => {
                 if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints)?;
-                    let child = self.render_live(child, "retained render must remain live");
-                    let (size, baseline) = (child.size, child.baseline);
-                    // LayoutBuilder is transparent to the child's actual
-                    // baseline; without one its parent decides the fallback.
-                    self.render_live_mut(id, "retained render must remain live")
-                        .baseline = baseline;
-                    (constraints.constrain(size), ChildOffsets::One(Offset::ZERO))
+                    self.layout_baseline_proxy(id, Some(child), constraints)?
                 } else {
                     // layout_builder.dart performLayout: no child sizes to biggest.
                     self.render_live_mut(id, "retained render must remain live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     (constraints.biggest(), ChildOffsets::default())
                 }
             }
@@ -822,16 +815,10 @@ impl WidgetTree {
                 self.layout_baseline_proxy(id, children.first().copied(), Constraints::tight(size))?
             }
             RenderKind::SizeObserver { ref observer } => {
-                // A proxy box: the child's constraints and size, reported.
-                let size = if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints)?;
-                    self.render_live(child, "retained render must remain live")
-                        .size
-                } else {
-                    constraints.constrain(Size::ZERO)
-                };
+                let (size, offsets) =
+                    self.layout_baseline_proxy(id, children.first().copied(), constraints)?;
                 (observer.0)(size);
-                (size, ChildOffsets::One(Offset::ZERO))
+                (size, offsets)
             }
             _ => unreachable!("container layout received a non-container render kind"),
         })

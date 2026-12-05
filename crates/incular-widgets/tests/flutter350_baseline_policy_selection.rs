@@ -357,3 +357,66 @@ fn constraint_and_fit_wrappers_keep_both_baselines_in_layout_space() {
         }
     }
 }
+
+#[test]
+fn size_observer_and_ticker_keep_child_baselines_and_real_resize_notifications() {
+    use incular_animation::AnimationController;
+    use incular_widgets::{ConstrainedBox, SizeChangedLayoutNotifier, TickerMode};
+
+    let bounds = Constraints::at_most(120., 100.);
+    for with_notifier in [false, true] {
+        let reports = Rc::new(Cell::new(0));
+        let controller = AnimationController::new(std::time::Duration::from_millis(100));
+        let scene = |height, metrics| {
+            let child = ConstrainedBox::new(
+                Constraints::tight(Size::new(80., height)),
+                CustomSingleChildLayout::without_child(Metrics(metrics)),
+            );
+            let ticker =
+                TickerMode::new(false, Widget::animation_ticker(controller.clone(), child));
+            if with_notifier {
+                SizeChangedLayoutNotifier::new(
+                    {
+                        let reports = reports.clone();
+                        move |size| {
+                            assert_eq!(size, Size::new(80., 45.));
+                            reports.set(reports.get() + 1);
+                        }
+                    },
+                    ticker,
+                )
+                .into()
+            } else {
+                ticker.into()
+            }
+        };
+
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene(30., [Some(50.), Some(60.)])).unwrap();
+        let render = tree.render_id(root).unwrap();
+        for (height, metrics, notifications) in [
+            (30., [Some(50.), Some(60.)], 0),
+            (30., [None, Some(60.)], 0),
+            (45., [Some(50.), None], 1),
+            (45., [Some(50.), Some(60.)], 1),
+        ] {
+            tree.update(root, scene(height, metrics)).unwrap();
+            tree.layout(bounds).unwrap();
+            assert_eq!(tree.render_id(root), Some(render));
+            assert_eq!(tree.root_layout_size(), Some(Size::new(80., height)));
+            for (policy, expected) in [Alphabetic, Ideographic].into_iter().zip(metrics) {
+                assert_eq!(
+                    tree.dry_baseline(render, bounds, policy),
+                    expected,
+                    "{with_notifier} {policy:?}"
+                );
+                assert_eq!(
+                    tree.baseline_for(render, policy),
+                    expected,
+                    "{with_notifier} {policy:?}"
+                );
+            }
+            assert_eq!(reports.get(), if with_notifier { notifications } else { 0 });
+        }
+    }
+}

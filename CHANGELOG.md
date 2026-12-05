@@ -885,6 +885,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Size-change notifications and animation wrappers no longer affect
+  how their text child aligns to a baseline.
+
 - Shader masks, fractional translations, annotations, and linked layer
   widgets no longer lose their child's intrinsic size or text baseline.
 
