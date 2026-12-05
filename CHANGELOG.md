@@ -885,6 +885,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- CompositedTransformFollower now delivers pointer input to nested
+  transformed content even when that content leaves its layout box.
+
 - FittedBox no longer takes pointer input outside its layout bounds,
   even when it paints there. Transformed content inside still receives
   events at its correct local coordinates.

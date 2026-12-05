@@ -3226,11 +3226,10 @@ impl WidgetTree {
         } else {
             local
         };
-        // Flutter RenderTransform forwards the hit without testing its
-        // own box, even when transformHitTests is false. A child Transform
-        // can move its real target outside that box. Other specialized
-        // render objects keep their explicit box/overflow policy.
-        if matches!(kind, RenderKind::Transform { .. }) {
+        // Flutter's RenderTransform and RenderFollowerLayer delegate the
+        // hit to the child without imposing a layout rectangle. A nested
+        // transform can move its actual target outside that rectangle.
+        if matches!(kind, RenderKind::Transform { .. } | RenderKind::Follower { .. }) {
             return Some((local, false));
         }
         if matches!(kind, RenderKind::FittedBox { .. }) {

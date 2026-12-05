@@ -73,11 +73,16 @@ pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
             PaintCommand::PopTransform => {
                 transforms.pop();
             }
-            PaintCommand::Rect { rect, .. } | PaintCommand::HardEdgeRect { rect, .. } => {
+            PaintCommand::Rect { rect, .. }
+            | PaintCommand::CanvasRect { rect, .. }
+            | PaintCommand::HardEdgeRect { rect, .. } => {
                 origins.push(rect.origin + *transforms.last().unwrap());
             }
             PaintCommand::GlyphRun { .. }
             | PaintCommand::ClearGlyphRun { .. }
+            | PaintCommand::CanvasColor { .. }
+            | PaintCommand::CanvasShader { .. }
+            | PaintCommand::ClipBacking { .. }
             | PaintCommand::PushSurfacePartition { .. }
             | PaintCommand::PopSurfacePartition
             | PaintCommand::Image { .. }
@@ -133,7 +138,11 @@ pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
                 origins.push(run.origin + *transforms.last().unwrap());
             }
             PaintCommand::Rect { .. }
+            | PaintCommand::CanvasRect { .. }
+            | PaintCommand::CanvasColor { .. }
+            | PaintCommand::CanvasShader { .. }
             | PaintCommand::HardEdgeRect { .. }
+            | PaintCommand::ClipBacking { .. }
             | PaintCommand::PushSurfacePartition { .. }
             | PaintCommand::PopSurfacePartition
             | PaintCommand::Image { .. }
