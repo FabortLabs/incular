@@ -146,6 +146,8 @@ pub struct ClipRSuperellipse {
     pub(super) radius: f32,
     #[builder(default, setter(strip_option, into))]
     border_radius: Option<BorderRadiusGeometry>,
+    #[builder(default, setter(strip_option))]
+    clipper: Option<ClipDelegate>,
     #[builder(default = Clip::AntiAlias)]
     pub(super) clip_behavior: Clip,
     #[builder(setter(into))]
@@ -158,6 +160,7 @@ impl ClipRSuperellipse {
         Self {
             radius: radius.max(0.0),
             border_radius: None,
+            clipper: None,
             clip_behavior: Clip::AntiAlias,
             child: child.into(),
         }
@@ -169,6 +172,21 @@ impl ClipRSuperellipse {
     pub fn border_radius(mut self, radius: impl Into<BorderRadiusGeometry>) -> Self {
         self.border_radius = Some(radius.into());
         self
+    }
+
+    /// Uses a custom rounded superellipse in place of the default corners.
+    /// The delegate should return [`ClipShape::RSuperellipse`]. Pointer input
+    /// is limited to its outer rectangle, even when painted clipping is off.
+    #[must_use]
+    pub fn clipper(mut self, clipper: ClipDelegate) -> Self {
+        self.clipper = Some(clipper);
+        self
+    }
+
+    /// Uses a concrete custom clipper without constructing a delegate first.
+    #[must_use]
+    pub fn custom_clipper(self, clipper: impl CustomClipper) -> Self {
+        self.clipper(ClipDelegate::new(clipper))
     }
 
     #[must_use]
@@ -198,14 +216,17 @@ impl From<ClipRSuperellipse> for Widget {
     fn from(value: ClipRSuperellipse) -> Self {
         let radius = value.border_radius
             .unwrap_or_else(|| BorderRadiusGeometry::circular(value.radius));
+        let custom = value.clipper.map(ClipDelegate::with_outer_rect_hit_testing);
         crate::Builder::new(move |context| {
-            let direction = match radius {
-                BorderRadiusGeometry::Physical(_) => TextDirection::Ltr,
-                _ => context.text_direction().unwrap_or(TextDirection::Ltr),
-            };
-            // The default clip changes painted corners, not the box hit area.
-            let clipper = crate::layout::ClipDelegate::new(SuperellipseClipper(radius.resolve(direction)))
-                .with_hit_testing(false);
+            let clipper = custom.clone().unwrap_or_else(|| {
+                let direction = match radius {
+                    BorderRadiusGeometry::Physical(_) => TextDirection::Ltr,
+                    _ => context.text_direction().unwrap_or(TextDirection::Ltr),
+                };
+                // The default clip changes painted corners, not the box hit area.
+                ClipDelegate::new(SuperellipseClipper(radius.resolve(direction)))
+                    .with_hit_testing(false)
+            });
             ClipPath::builder().clipper(clipper).clip_behavior(value.clip_behavior)
                 .child(value.child.clone()).build().into()
         }).into()

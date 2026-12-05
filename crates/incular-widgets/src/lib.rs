@@ -418,7 +418,7 @@ pub use inherited_data::{
 };
 pub use interactive_viewer::{InteractiveViewer, InteractiveViewerViewport, PanAxis, TransformationController};
 pub use layout::{
-    Align, AspectRatio, Baseline, Builder, Center, ClipOval, ClipPath, ClipRRect, ClipReclip,
+    Align, AspectRatio, Baseline, Builder, Center, ClipDelegate, ClipOval, ClipPath, ClipRRect, ClipReclip,
     ClipRect, ClipShape, ColoredBox, Column, ConstrainedBox, ConstraintsTransformBox, ConstraintsTransformPreset, Container,
     CustomClipper, CustomPaint, CustomPaintCacheHintError, Expanded, FittedBox, Flex, Flexible, FractionalTranslation,
     FractionallySizedBox, IndexedStack, IntrinsicHeight, IntrinsicWidth, KeyedSubtree,

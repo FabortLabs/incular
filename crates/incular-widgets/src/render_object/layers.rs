@@ -2096,13 +2096,21 @@ enum ClipGeometry {
 }
 
 impl ClipGeometry {
-    fn accepts_hit(&self, point: Offset) -> bool {
+    fn accepts_hit(&self, point: Offset, outer_rect_only: bool) -> bool {
         let contains_rect = |rect: Rect| {
             point.x >= rect.origin.x
                 && point.y >= rect.origin.y
                 && point.x < rect.origin.x + rect.size.width
                 && point.y < rect.origin.y + rect.size.height
         };
+        if outer_rect_only {
+            return match self {
+                Self::Rect(rect) | Self::Oval(rect) => contains_rect(*rect),
+                Self::RRect(rrect) => contains_rect(rrect.rect),
+                Self::RSuperellipse(shape) => contains_rect(shape.rect),
+                Self::Path(path) => path.bounds().is_some_and(contains_rect),
+            };
+        }
         match self {
             Self::Rect(rect) => contains_rect(*rect),
             Self::RRect(rrect) => contains_rect(rrect.rect) && rrect.contains(point),
@@ -2270,7 +2278,8 @@ fn cached_clip<'a>(
 
 impl RenderLayers {
     pub(crate) fn accepts_clip_hit(&self, kind: &RenderKind, size: Size, local: Offset) -> bool {
-        if clip_delegate(kind).is_some_and(|delegate| !delegate.clips_hit_tests()) {
+        let delegate = clip_delegate(kind);
+        if delegate.is_some_and(|delegate| !delegate.clips_hit_tests()) {
             return true;
         }
         // RenderClipRect and RenderClipRRect only narrow their normal box
@@ -2293,9 +2302,10 @@ impl RenderLayers {
         ) {
             return true;
         }
+        let outer_rect_only = delegate.is_some_and(ClipDelegate::clips_hit_tests_to_outer_rect);
         self.clip_geometry.as_ref().is_none_or(|cache| {
             cached_clip(&mut cache.borrow_mut(), kind, size)
-                .is_none_or(|geometry| geometry.accepts_hit(local))
+                .is_none_or(|geometry| geometry.accepts_hit(local, outer_rect_only))
         })
     }
 

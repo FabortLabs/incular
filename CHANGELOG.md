@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `ClipRSuperellipse` accepts a custom clipper with live geometry updates.
+  Painting uses the rounded shape; pointer input uses its outer rectangle.
+
 - Canvas draws indexed or unindexed triangle meshes without double-blending
   shared edges, with uniform paint, interpolated colors, or a
   gradient shader with optional texture coordinates. Exhaustive `PaintCommand`
