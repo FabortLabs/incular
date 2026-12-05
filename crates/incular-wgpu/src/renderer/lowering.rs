@@ -934,6 +934,40 @@ impl WgpuRenderer {
             let translation = transform.translation_offset();
             match command {
                 PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition => {}
+                PaintCommand::CanvasColor { color, blend_mode } => {
+                    if clip != ClipState::Empty && *blend_mode != BlendMode::Dst {
+                        // The current clip is already in target coordinates.
+                        // No arbitrary local rectangle or transform is involved.
+                        let rect = Rect::from_origin_size(
+                            Offset::ZERO,
+                            Size::new(
+                                self.target_width as f32 / scale,
+                                self.target_height as f32 / scale,
+                            ),
+                        );
+                        if crate::compositor::canvas_color_needs_layer(*color, *blend_mode) {
+                            if let Some(batch) = self.lower_canvas_layer(
+                                &[PaintCommand::HardEdgeRect { rect, color: *color }],
+                                Transform::IDENTITY,
+                                clip,
+                                scale,
+                                None,
+                                incular_painting::CanvasLayerPaint {
+                                    blend_mode: *blend_mode,
+                                    ..Default::default()
+                                },
+                            )? {
+                                batches.push(batch);
+                            }
+                        } else if color.alpha != 0 {
+                            append_rectangle(
+                                batches,
+                                clip,
+                                RectangleInstance { rect, color: *color },
+                            );
+                        }
+                    }
+                }
                 PaintCommand::Rect { rect, color }
                 | PaintCommand::CanvasRect { rect, color } => {
                     if transform.is_translation()

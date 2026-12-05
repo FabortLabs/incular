@@ -210,8 +210,14 @@ pub(crate) fn commands_have_effects(commands: &[PaintCommand]) -> bool {
                 | PaintCommand::PushBackdropFilter { .. }
                 | PaintCommand::PushMatrixFilter { .. }
                 | PaintCommand::PushProjectiveTransform { .. }
-        )
+        ) || matches!(command, PaintCommand::CanvasColor { color, blend_mode }
+            if canvas_color_needs_layer(*color, *blend_mode))
     })
+}
+
+pub(crate) fn canvas_color_needs_layer(color: Color, blend_mode: BlendMode) -> bool {
+    !matches!(blend_mode, BlendMode::SrcOver | BlendMode::Dst)
+        && !(blend_mode == BlendMode::Src && color.alpha == u8::MAX)
 }
 
 /// Whether painting `commands` reads what is already painted: a blend
@@ -219,6 +225,10 @@ pub(crate) fn commands_have_effects(commands: &[PaintCommand]) -> bool {
 pub(crate) fn commands_have_destination_blend(commands: &[PaintCommand]) -> bool {
     commands.iter().any(|command| match command {
         PaintCommand::PushBlend { mode, .. } => mode.requires_destination_read(),
+        // Source and Clear may still read the destination under a soft clip.
+        PaintCommand::CanvasColor { color, blend_mode } => {
+            canvas_color_needs_layer(*color, *blend_mode)
+        }
         PaintCommand::PushBackdropFilter {
             blur,
             enabled,
@@ -403,6 +413,7 @@ fn composition_bounds(
             }
         }
         match command {
+            PaintCommand::CanvasColor { .. } => return None,
             PaintCommand::Rect { rect, .. } | PaintCommand::CanvasRect { rect, .. } => {
                 let world = transform.transform_rect_bbox(*rect);
                 let candidate = if !transform.is_translation() {

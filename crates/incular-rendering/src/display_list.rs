@@ -145,6 +145,11 @@ pub enum PaintCommand {
         rect: Rect,
         color: Color,
     },
+    /// A solid source over the current target and clip, with no local geometry.
+    CanvasColor {
+        color: Color,
+        blend_mode: BlendMode,
+    },
     /// A solid rectangle rasterized without fractional edge coverage.
     HardEdgeRect {
         rect: Rect,
@@ -1219,6 +1224,17 @@ fn sorted_canvas_rect(rect: Rect) -> Option<Rect> {
 }
 
 impl Canvas {
+    /// Paints the current clip with a uniform color, ignoring the current
+    /// transform. The transform still applies when establishing the clip.
+    pub fn draw_color(&mut self, color: Color, blend_mode: BlendMode) {
+        if blend_mode != BlendMode::Dst && (blend_mode != BlendMode::SrcOver || color.alpha != 0) {
+            self.list.push(PaintCommand::CanvasColor {
+                color,
+                blend_mode,
+            });
+        }
+    }
+
     pub fn rect(&mut self, rect: Rect, color: Color) {
         self.list.push(PaintCommand::Rect { rect, color });
     }

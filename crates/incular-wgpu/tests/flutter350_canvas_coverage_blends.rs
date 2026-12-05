@@ -5,6 +5,88 @@ use incular_rendering::{BlendMode, Canvas, FillRule, LayerTree, Paint, Path, RRe
 use incular_wgpu::{CapturedFrame, WgpuRenderer};
 use std::sync::Arc;
 
+#[test]
+fn canvas_color_fills_the_destination_clip_without_following_the_draw_transform() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No WGPU renderer for Canvas color readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    let blue = Color::rgba(0, 51, 102, 255);
+    let red = Color::rgba(204, 34, 0, 255);
+    let green = Color::rgba(34, 153, 68, 255);
+
+    for sample in 0..4 {
+        let mut canvas = Canvas::default();
+        canvas.draw_color(blue, BlendMode::Src);
+        match sample {
+            0 => {}
+            1 => {
+                canvas.save_transform(Transform::translation(Offset::new(3., 2.)));
+                canvas.save_clip(rect(1., 1., 8., 6.));
+                canvas.save_transform(Transform::translation(Offset::new(999., 999.)));
+                canvas.draw_color(red, BlendMode::Src);
+                canvas.restore();
+                canvas.restore();
+                canvas.restore();
+                canvas.draw_rect(rect(14., 10., 2., 2.), &Paint::new().brush(green));
+            }
+            2 => {
+                canvas.save_clip(rect(1., 1., 4., 3.));
+                canvas.draw_color(Color::rgba(255, 0, 0, 0), BlendMode::Src);
+                canvas.restore();
+                canvas.save_clip(rect(8., 6., 4., 3.));
+                canvas.draw_color(red, BlendMode::Clear);
+                canvas.restore();
+            }
+            _ => {
+                canvas.save_clip_rect(
+                    rect(4.5, 0., 7.5, 12.),
+                    incular_rendering::ClipOp::Intersect,
+                    true,
+                );
+                canvas.draw_color(red, BlendMode::Clear);
+                canvas.restore();
+            }
+        }
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let picture = tree.create_picture(canvas.finish(), rect(4., 3., 8., 6.));
+        tree.set_children(root, vec![picture]);
+        tree.set_root(root);
+        let scene = tree
+            .record_offset_layer_for_image(root, rect(0., 0., 16., 12.), 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&scene).unwrap();
+        assert_eq!((frame.width, frame.height), (16, 12));
+        for y in 0..12 {
+            for x in 0..16 {
+                let want = match sample {
+                    1 if x >= 14 && y >= 10 => [34, 153, 68, 255],
+                    1 if (4..12).contains(&x) && (3..9).contains(&y) => [204, 34, 0, 255],
+                    2 if ((1..5).contains(&x) && (1..4).contains(&y))
+                        || ((8..12).contains(&x) && (6..9).contains(&y)) =>
+                    {
+                        [0, 0, 0, 0]
+                    }
+                    3 if x == 4 => [0, 25, 51, 127],
+                    3 if (5..12).contains(&x) => [0, 0, 0, 0],
+                    _ => [0, 51, 102, 255],
+                };
+                assert_eq!(
+                    premultiplied(&frame, x, y),
+                    want,
+                    "sample {sample} at ({x},{y})"
+                );
+            }
+        }
+    }
+}
+
 fn read(
     renderer: &mut WgpuRenderer,
     mode: BlendMode,
