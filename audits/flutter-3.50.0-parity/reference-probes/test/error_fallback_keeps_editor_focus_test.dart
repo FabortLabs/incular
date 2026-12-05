@@ -208,4 +208,53 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'a failed primary-focus manager listener still reports the settled focus',
+    (tester) async {
+      final manager = FocusManager.instance;
+      final focus = FocusNode();
+      final text = TextEditingController(text: 'draft');
+      addTearDown(focus.dispose);
+      addTearDown(text.dispose);
+      await tester.pumpWidget(
+        TestWidgetsApp(
+          home: EditableText(
+            controller: text,
+            focusNode: focus,
+            style: const TextStyle(color: Color(0xff000000)),
+            cursorColor: const Color(0xff000000),
+            backgroundCursorColor: const Color(0xff888888),
+          ),
+        ),
+      );
+      void bad() {
+        if (manager.primaryFocus == focus)
+          throw StateError('manager listener failed');
+      }
+
+      final observed = <FocusNode?>[];
+      void good() => observed.add(manager.primaryFocus);
+      manager.addListener(bad);
+      manager.addListener(good);
+      addTearDown(() {
+        manager.removeListener(bad);
+        manager.removeListener(good);
+      });
+
+      await tester.tap(find.byType(EditableText));
+      await tester.pump();
+      final error = tester.takeException();
+      expect(
+        error,
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          'manager listener failed',
+        ),
+      );
+      expect(manager.primaryFocus, same(focus));
+      expect(observed, contains(focus));
+      expect(tester.testTextInput.hasAnyClients, true);
+    },
+  );
 }

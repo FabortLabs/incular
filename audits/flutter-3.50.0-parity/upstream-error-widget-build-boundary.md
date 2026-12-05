@@ -104,3 +104,11 @@ authored coverage, not a new original registration.
 Three pinned probes and all 15 focused native runtime and focus-scope
 checks passed. Native scope coverage also verifies that a failed
 listener neither blocks a later listener nor undoes a settled focus.
+
+An additional pinned probe uses a window-level primary focus listener.
+It verifies that a later healthy listener observes the settled focus
+and that the keyboard connection stays live even when the first
+callback throws. Incular now reports that same failure through the
+framework handler instead of only logging it. Four pinned probes and
+nine focused native runtime checks passed; the original tally is
+unchanged.

@@ -4833,7 +4833,14 @@ impl Runtime {
                 .copied()
                 .or_else(|| failure.downcast_ref::<String>().map(String::as_str))
                 .unwrap_or("non-string primary focus listener panic");
-            tracing::error!(%message, "primary focus listener failed");
+            use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
+            FlutterError::report_error(
+                &FlutterErrorDetails::new(message)
+                    .library("foundation library")
+                    .context(ErrorDescription::new(
+                        "while dispatching notifications for FocusManager",
+                    )),
+            );
         }
     }
 
