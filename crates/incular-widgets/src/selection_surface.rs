@@ -290,6 +290,20 @@ impl SurfaceHandles {
         }
     }
 
+    fn grip_anchor(&self, endpoint: usize) -> Option<Offset> {
+        self.links[endpoint]
+            .leader_transform()
+            .map(|transform| transform.transform_point(Offset::ZERO))
+            .filter(|point| point.x.is_finite() && point.y.is_finite())
+    }
+
+    fn permits_grip(&self, endpoint: usize, platform: TargetPlatform) -> bool {
+        let serial = cfg!(target_arch = "wasm32")
+            || matches!(platform, TargetPlatform::Ios | TargetPlatform::MacOs);
+        self.shown.get()
+            && (!serial || !self.active_grips.get()[1 - endpoint].is_some_and(|grip| grip.is_touch))
+    }
+
     fn begin_drag(&self, endpoint: usize, anchor: Option<Offset>, is_touch: bool) {
         self.end_drag(endpoint);
         let mut grips = self.active_grips.get();
@@ -547,6 +561,20 @@ impl Participant {
         }
     }
 
+    fn finish_handle_gesture(&self, endpoint: usize) {
+        let handles = self.handles.as_ref().unwrap();
+        let was_permitted = handles.permits_grip(endpoint, self.platform);
+        handles.end_drag(endpoint);
+        if was_permitted {
+            // Ending an admitted grip stops continuous updates on both
+            // edges, but does not release an independently held contact.
+            for edge in &handles.drag_edges {
+                edge.clear();
+            }
+            self.finish();
+        }
+    }
+
     fn handle_pan(&self, endpoint: usize) -> GestureCallbacks {
         let handles = self
             .handles
@@ -554,25 +582,36 @@ impl Participant {
             .expect("handle pan needs its mounted anchors");
         let start = handles.clone();
         let update = self.clone();
-        let end = handles.clone();
+        let end = self.clone();
         let cancel = handles.clone();
+        let platform = self.platform;
         let mut callbacks = GestureCallbacks {
             drag_start_behavior: DragStartBehavior::Start,
             on_pan_start: Some(Rc::new(move |details| {
-                // The drag moves the line endpoint, not the finger's grip in
-                // the enlarged hit box. Use the leader's current view position.
-                let anchor = start.links[endpoint]
-                    .leader_transform()
-                    .map(|transform| transform.transform_point(Offset::ZERO))
-                    .filter(|point| point.x.is_finite() && point.y.is_finite());
-                start.begin_drag(
-                    endpoint,
-                    anchor,
-                    details.kind == Some(PointerDeviceKind::Touch),
-                );
+                if start.permits_grip(endpoint, platform) {
+                    // The drag moves the line endpoint, not the finger's
+                    // grip in the enlarged hit box.
+                    start.begin_drag(
+                        endpoint,
+                        start.grip_anchor(endpoint),
+                        details.kind == Some(PointerDeviceKind::Touch),
+                    );
+                }
             })),
             on_pan_update: Some(Rc::new(move |details| {
                 let handles = update.handles.as_ref().unwrap();
+                if !handles.permits_grip(endpoint, platform) {
+                    return;
+                }
+                if handles.active_grips.get()[endpoint].is_none() {
+                    // A contact that was blocked by the opposite grip
+                    // starts at the current tip, ignoring blocked motion.
+                    handles.begin_drag(
+                        endpoint,
+                        handles.grip_anchor(endpoint),
+                        details.kind == PointerDeviceKind::Touch,
+                    );
+                }
                 let (Some(point), Some(position)) = (
                     handles.endpoints.get()[endpoint],
                     handles.move_drag(endpoint, details.delta),
@@ -593,7 +632,7 @@ impl Participant {
                     update.begin();
                 }
             })),
-            on_pan_end: Some(Rc::new(move |_| end.end_drag(endpoint))),
+            on_pan_end: Some(Rc::new(move |_| end.finish_handle_gesture(endpoint))),
             on_pan_cancel: Some(Rc::new(move || cancel.end_drag(endpoint))),
             ..GestureCallbacks::default()
         };

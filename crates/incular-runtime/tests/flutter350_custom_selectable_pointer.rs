@@ -159,9 +159,20 @@ impl Mounted {
         position: Offset,
         millis: u64,
     ) {
+        self.contact(1, kind, phase, position, millis);
+    }
+
+    fn contact(
+        &mut self,
+        pointer: u64,
+        kind: PointerDeviceKind,
+        phase: PointerPhase,
+        position: Offset,
+        millis: u64,
+    ) {
         self.runtime.handle_input_at(
             InputEvent::PointerWithMetadata {
-                pointer: 1,
+                pointer,
                 device: 1,
                 kind,
                 phase,
@@ -1013,4 +1024,84 @@ fn active_sibling_focus_clears_the_custom_receiver_but_desktop_inactivity_parks_
     assert!(m.focus.has_primary_focus());
     assert_eq!(m.controller.selected_text(), "word");
     assert!(m.take().is_empty());
+}
+
+#[test]
+fn the_second_touch_handle_waits_on_ios_and_moves_concurrently_on_android() {
+    use PointerDeviceKind::Touch;
+    use incular_core::Color;
+    use incular_widgets::Center;
+
+    for platform in [TargetPlatform::Android, TargetPlatform::Ios] {
+        let mut m = Mounted::with_layout(100., |surface| {
+            Center::new(SizedBox::new().width(160.).height(100.).child(
+                surface.platform(platform).selection_handle_builder(|_, _| {
+                    Widget::box_(Size::new(22., 22.), Color::rgba(11, 23, 37, 255))
+                }),
+            ))
+            .into()
+        });
+        m.runtime.set_text_target_platform(platform);
+        m.spy.keep_handle_geometry.set(true);
+        m.spy.endpoints.set([
+            Some(SelectionPoint {
+                local_position: Offset::new(0., 100.),
+                line_height: 14.,
+                handle_type: SelectionHandleType::Left,
+            }),
+            Some(SelectionPoint {
+                local_position: Offset::new(160., 100.),
+                line_height: 14.,
+                handle_type: SelectionHandleType::Right,
+            }),
+        ]);
+        let word = Offset::new(380., 285.);
+        m.event(Touch, PointerPhase::Down, word, 1);
+        m.frame(502);
+        m.event(Touch, PointerPhase::Up, word, 503);
+        m.frame(720);
+        m.take();
+
+        let start = Offset::new(306., 360.);
+        m.contact(11, Touch, PointerPhase::Down, start, 1000);
+        m.frame(1008);
+        let start = start + Offset::new(10., 2.);
+        m.contact(11, Touch, PointerPhase::Move, start, 1016);
+        assert_eq!(
+            m.take(),
+            [edge(Offset::new(330., 345.), false)],
+            "{platform:?}"
+        );
+
+        let end = Offset::new(491., 360.);
+        m.contact(12, Touch, PointerPhase::Down, end, 1020);
+        m.frame(1024);
+        m.spy.pending_edges.set(1);
+        let end = end + Offset::new(-7., 4.);
+        m.contact(12, Touch, PointerPhase::Move, end, 1032);
+        let parallel = platform == TargetPlatform::Android;
+        let first_end = if parallel {
+            vec![edge(Offset::new(473., 347.), true)]
+        } else {
+            vec![]
+        };
+        assert_eq!(m.take(), first_end, "{platform:?}");
+
+        m.contact(11, Touch, PointerPhase::Up, start, 1036);
+        m.frame(1040);
+        assert!(m.take().is_empty(), "the other grip's old retry must stop");
+        m.spy.pending_edges.set(0);
+        let end = end + Offset::new(-11., -3.);
+        m.contact(12, Touch, PointerPhase::Move, end, 1048);
+        let resumed = if parallel {
+            Offset::new(462., 344.)
+        } else {
+            Offset::new(469., 340.)
+        };
+        assert_eq!(m.take(), [edge(resumed, true)], "{platform:?}");
+        m.contact(12, Touch, PointerPhase::Up, end, 1056);
+        m.frame(1064);
+        assert!(m.take().is_empty());
+        assert_eq!(m.controller.selected_text(), "word");
+    }
 }

@@ -411,3 +411,20 @@ before changing the focused node, so deactivation does not clear
 the selection. Ten pinned authored runs and 99 focused native checks
 passed. The original ordinary-paragraph lifecycle registration is
 already paired; the custom case is additional evidence.
+
+### Android can move two custom touch handles; iOS serializes them
+
+The pinned two-contact fixture drags the start handle while another
+finger takes the end handle. Android reports both edges as they move.
+On iOS the second finger is tracked but cannot move its edge until
+the first releases; the next sample starts from the live endpoint and
+does not apply the blocked motion. Ending the permitted first drag
+also retires an outstanding retry without discarding the other
+pointer's ongoing drag.
+
+The native iOS baseline delivered the blocked movement. The custom
+overlay now applies Flutter's one-touch-grip policy on Apple and web
+builds and retains both grips on Android. The Android and iOS
+reference variants, 12 pinned authored runs in total, and 51 focused
+native tests passed. Browser and macOS input have not been run for
+this custom fixture; no additional original registration is counted.

@@ -783,4 +783,72 @@ void main() {
     },
     variant: const TargetPlatformVariant({TargetPlatform.linux}),
   );
+  testWidgets(
+    'A second handle waits on iOS but moves in parallel on Android',
+    (tester) async {
+      final events = <SelectionEvent>[];
+      await tester.pumpWidget(
+        _content(
+          Center(
+            child: SizedBox(
+              width: 160,
+              height: 100,
+              child: SelectableRegion(
+                selectionControls: _VisibleHandles(),
+                child: _Target(events, selectOnWord: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.longPressAt(const Offset(380, 285));
+      await tester.pumpAndSettle();
+      events.clear();
+
+      final start = await tester.startGesture(const Offset(306, 360));
+      addTearDown(start.removePointer);
+      await tester.pump();
+      await start.moveBy(const Offset(10, 2));
+      final startEdge = events.single as SelectionEdgeUpdateEvent;
+      expect(startEdge.type, SelectionEventType.startEdgeUpdate);
+      expect(startEdge.globalPosition, const Offset(330, 345));
+      events.clear();
+
+      final end = await tester.startGesture(const Offset(491, 360));
+      addTearDown(end.removePointer);
+      await tester.pump();
+      final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+      target.pendingEdgeReplies = 1;
+      await end.moveBy(const Offset(-7, 4));
+      final parallel = defaultTargetPlatform == TargetPlatform.android;
+      if (parallel) {
+        final endEdge = events.single as SelectionEdgeUpdateEvent;
+        expect(endEdge.type, SelectionEventType.endEdgeUpdate);
+        expect(endEdge.globalPosition, const Offset(473, 347));
+      } else {
+        expect(events, isEmpty);
+      }
+      events.clear();
+
+      await start.up();
+      tester.binding.scheduleFrame();
+      await tester.pump();
+      expect(events, isEmpty);
+      target.pendingEdgeReplies = 0;
+      await end.moveBy(const Offset(-11, -3));
+      final resumed = events.single as SelectionEdgeUpdateEvent;
+      expect(resumed.type, SelectionEventType.endEdgeUpdate);
+      expect(
+        resumed.globalPosition,
+        parallel ? const Offset(462, 344) : const Offset(469, 340),
+      );
+      await end.up();
+      await tester.pumpAndSettle();
+      expect(events, [same(resumed)]);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
 }
