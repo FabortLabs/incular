@@ -23,9 +23,9 @@ use crate::{
     Focus, FocusNode, GestureDetector, HitTestBehavior, IgnorePointer, MagnifierInfo,
     OverlayPortal, Positioned, RawGestureDetector, SelectableRegionSelectionStatusNotifier,
     SelectedContent, SelectionAreaController, SelectionDetails, SelectionEvent, SelectionPoint,
-    SelectionResult, SizedBox, Stack, TextMagnifierConfiguration, TextSelectionHandle,
-    TextSelectionHandleBuilder, TextSelectionHandleLayout, TextSelectionToolbarAnchors,
-    TransientDismissPolicy, TransientRole, Widget,
+    SelectionResult, SizedBox, Stack, TextGranularity, TextMagnifierConfiguration,
+    TextSelectionHandle, TextSelectionHandleBuilder, TextSelectionHandleLayout,
+    TextSelectionToolbarAnchors, TransientDismissPolicy, TransientRole, Widget,
 };
 
 type SecondaryMenuBuilder = Rc<
@@ -163,6 +163,7 @@ impl DeferredEdge {
 #[derive(Default)]
 struct SurfacePointer {
     edge: DeferredEdge,
+    keyboard_end: Cell<Option<bool>>,
     selectable: RefCell<Option<Weak<dyn Selectable>>>,
     status: RefCell<Option<SelectableRegionSelectionStatusNotifier>>,
 }
@@ -188,6 +189,7 @@ impl SurfacePointer {
 
     fn detach(&self) {
         self.edge.clear();
+        self.keyboard_end.set(None);
         let status = self.status.borrow_mut().take();
         if let Some(status) = status {
             status.finalize();
@@ -632,6 +634,34 @@ impl CustomSelectionKeyboard {
     pub(crate) fn selected_content(&self) -> Option<SelectedContent> {
         self.0.selectable.selected_content()
     }
+
+    pub(crate) fn extend(&self, forward: bool, granularity: TextGranularity) {
+        let geometry = self.0.controller.selection_geometry();
+        if !geometry.has_selection() {
+            return;
+        }
+        let (Some(start), Some(end)) =
+            (geometry.start_selection_point, geometry.end_selection_point)
+        else {
+            return;
+        };
+        let start = start.local_position;
+        let end = end.local_position;
+        let edge = &self.0.pointer.keyboard_end;
+        let is_end = edge.get().unwrap_or_else(|| {
+            let reversed = start.y > end.y || (start.y == end.y && start.x > end.x);
+            let is_end = forward != reversed;
+            edge.set(Some(is_end));
+            is_end
+        });
+        self.0.event(SelectionEvent::GranularlyExtend {
+            forward,
+            is_end,
+            granularity,
+        });
+        self.0.begin();
+        self.0.finish();
+    }
 }
 
 impl Participant {
@@ -651,6 +681,7 @@ impl Participant {
             handles.set_shown(false);
         }
         if event == SelectionEvent::Clear {
+            self.pointer.keyboard_end.set(None);
             self.menu.hide();
         }
         let result = self.selectable.dispatch_selection_event(event);

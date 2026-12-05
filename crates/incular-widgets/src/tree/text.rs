@@ -2573,6 +2573,25 @@ impl WidgetTree {
             .map(|surface| surface.selected_content().map(|selected| selected.plain_text))
     }
 
+    /// A plain caret movement is consumed by the custom selection boundary
+    /// without collapsing its selection; only extending commands move an edge.
+    #[doc(hidden)]
+    pub fn extend_selection_in_custom_surface(
+        &self,
+        target: ElementId,
+        forward: bool,
+        collapse: bool,
+        granularity: crate::TextGranularity,
+    ) -> bool {
+        let Some(surface) = self.custom_selection_keyboard(target) else {
+            return false;
+        };
+        if !collapse {
+            surface.extend(forward, granularity);
+        }
+        true
+    }
+
     /// Extends one selection edge across the region's ordered fragments.
     /// Returns the edge used, so successive keys keep the same edge after
     /// a reversal. A document move can traverse all remaining fragments.

@@ -12,6 +12,29 @@ use incular_core::Modifiers;
 use incular_platform::TransferFormat;
 use incular_text::{SelectionChangedCause, TextAffinity, TextBoundaryKind};
 
+fn selectable_keyboard_extension(
+    intent: TextIntent,
+) -> Option<(bool, bool, Option<incular_widgets::TextGranularity>)> {
+    use incular_widgets::TextGranularity as Unit;
+    use TextIntent::{
+        ExpandToDocumentBoundary, ExpandToLineBreak, ExtendByCharacter, ExtendToDocumentBoundary,
+        ExtendToLineBreak, ExtendToNextWordBoundary, ExtendToNextWordBoundaryOrCaretLocation,
+        ExtendVerticallyToAdjacentLine,
+    };
+
+    Some(match intent {
+        ExtendByCharacter { forward, collapse } => (forward, collapse, Some(Unit::Character)),
+        ExtendToNextWordBoundary { forward, collapse } => (forward, collapse, Some(Unit::Word)),
+        ExtendToNextWordBoundaryOrCaretLocation { forward } => (forward, false, Some(Unit::Word)),
+        ExtendToLineBreak { forward, collapse, .. } => (forward, collapse, Some(Unit::Line)),
+        ExpandToLineBreak { forward } => (forward, false, Some(Unit::Line)),
+        ExtendToDocumentBoundary { forward, collapse } => (forward, collapse, Some(Unit::Document)),
+        ExpandToDocumentBoundary { forward } => (forward, false, Some(Unit::Document)),
+        ExtendVerticallyToAdjacentLine { forward, collapse } => (forward, collapse, None),
+        _ => return None,
+    })
+}
+
 pub(super) struct PendingEditorPaste {
     id: u64,
     field: ElementId,
@@ -1037,30 +1060,25 @@ impl Runtime {
         }
     }
 
+    pub(super) fn run_custom_selectable_extension(
+        &self,
+        target: ElementId,
+        intent: TextIntent,
+    ) -> bool {
+        let Some((forward, collapse, Some(unit))) = selectable_keyboard_extension(intent) else {
+            return false;
+        };
+        self.tree
+            .extend_selection_in_custom_surface(target, forward, collapse, unit)
+    }
+
     pub(super) fn run_selectable_region_keyboard_intent(
         &mut self,
         target: ElementId,
         intent: TextIntent,
     ) -> Option<bool> {
-        use incular_widgets::TextGranularity as Unit;
-        use TextIntent::{
-            ExpandToDocumentBoundary, ExpandToLineBreak, ExtendByCharacter, ExtendToDocumentBoundary,
-            ExtendToLineBreak, ExtendToNextWordBoundary, ExtendToNextWordBoundaryOrCaretLocation,
-            ExtendVerticallyToAdjacentLine,
-        };
-
         let area = self.tree.selectable_keyboard_region(target)?;
-        let (forward, collapse, unit) = match intent {
-            ExtendByCharacter { forward, collapse } => (forward, collapse, Some(Unit::Character)),
-            ExtendToNextWordBoundary { forward, collapse } => (forward, collapse, Some(Unit::Word)),
-            ExtendToNextWordBoundaryOrCaretLocation { forward } => (forward, false, Some(Unit::Word)),
-            ExtendToLineBreak { forward, collapse, .. } => (forward, collapse, Some(Unit::Line)),
-            ExpandToLineBreak { forward } => (forward, false, Some(Unit::Line)),
-            ExtendToDocumentBoundary { forward, collapse } => (forward, collapse, Some(Unit::Document)),
-            ExpandToDocumentBoundary { forward } => (forward, false, Some(Unit::Document)),
-            ExtendVerticallyToAdjacentLine { forward, collapse } => (forward, collapse, None),
-            _ => return None,
-        };
+        let (forward, collapse, unit) = selectable_keyboard_extension(intent)?;
         // Unlike an EditableText, a SelectableRegion does not collapse on
         // these plain arrows. Its Actions still consume the shortcut.
         if !collapse {

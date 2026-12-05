@@ -1719,3 +1719,80 @@ fn focused_custom_surface_copies_the_exact_payload_and_selects_all_by_key() {
         assert!(sibling.has_primary_focus());
     }
 }
+
+#[test]
+fn keyboard_expansion_keeps_the_custom_edge_when_the_direction_reverses() {
+    use incular_core::{Code, KeyState, KeyboardEvent, KeyboardKey, Modifiers, NamedKey};
+    use incular_widgets::TextGranularity;
+
+    let mut m = Mounted::with_layout(100., |surface| {
+        surface.platform(TargetPlatform::Linux).into()
+    });
+    m.runtime.set_text_target_platform(TargetPlatform::Linux);
+    m.spy.endpoints.set([
+        Some(SelectionPoint {
+            local_position: Offset::new(120., 70.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Right,
+        }),
+        Some(SelectionPoint {
+            local_position: Offset::new(25., 20.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Left,
+        }),
+    ]);
+    m.focus.request_focus();
+    m.frame(12);
+    let key = |m: &mut Mounted, code, modifiers, millis: u64| {
+        let mut event = KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::Unidentified), code);
+        event.modifiers = modifiers;
+        let mut up = event.clone();
+        up.state = KeyState::Up;
+        m.runtime
+            .handle_input_at(InputEvent::Key(event), m.at + Duration::from_millis(millis));
+        m.runtime.handle_input_at(
+            InputEvent::Key(up),
+            m.at + Duration::from_millis(millis + 1),
+        );
+        m.frame(millis + 2);
+    };
+
+    key(&mut m, Code::ArrowRight, Modifiers::SHIFT, 20);
+    assert!(m.take().is_empty());
+    key(&mut m, Code::KeyA, Modifiers::CONTROL, 40);
+    assert_eq!(m.take(), [SelectionEvent::Clear, SelectionEvent::SelectAll]);
+    key(&mut m, Code::ArrowRight, Modifiers::SHIFT, 60);
+    key(&mut m, Code::ArrowLeft, Modifiers::SHIFT, 80);
+    key(&mut m, Code::ArrowRight, Modifiers::empty(), 100);
+    key(
+        &mut m,
+        Code::ArrowRight,
+        Modifiers::SHIFT | Modifiers::CONTROL,
+        120,
+    );
+    key(
+        &mut m,
+        Code::End,
+        Modifiers::SHIFT | Modifiers::CONTROL,
+        140,
+    );
+    let event = |forward, is_end, granularity| SelectionEvent::GranularlyExtend {
+        forward,
+        is_end,
+        granularity,
+    };
+    assert_eq!(
+        m.take(),
+        [
+            event(true, false, TextGranularity::Character),
+            event(false, false, TextGranularity::Character),
+            event(true, false, TextGranularity::Word),
+            event(true, false, TextGranularity::Document),
+        ]
+    );
+    assert!(m.focus.has_primary_focus());
+    key(&mut m, Code::KeyA, Modifiers::CONTROL, 160);
+    m.take();
+    key(&mut m, Code::ArrowLeft, Modifiers::SHIFT, 180);
+    assert_eq!(m.take(), [event(false, true, TextGranularity::Character)]);
+}

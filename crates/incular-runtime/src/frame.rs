@@ -6362,6 +6362,10 @@ impl Runtime {
                 }
             }
             if !self.tree.is_text_field(focused) {
+                if self.run_custom_selectable_extension(focused, intent) {
+                    self.frame_requested = true;
+                    return true;
+                }
                 match intent {
                     TextIntent::SelectAll if self.tree.select_all_in_custom_surface(focused) => {
                         self.frame_requested = true;

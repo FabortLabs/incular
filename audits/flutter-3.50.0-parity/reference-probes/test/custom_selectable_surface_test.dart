@@ -64,6 +64,8 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
   Rect? selectionRectOverride;
   String? alternatePayload;
   bool answerSelectAll = false;
+  SelectionPoint? keyboardStart;
+  SelectionPoint? keyboardEnd;
 
   @override
   void performLayout() => size = constraints.biggest;
@@ -89,16 +91,20 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
         selectionRects: [
           selectionRectOverride ?? const Rect.fromLTWH(0, 0, 160, 100),
         ],
-        startSelectionPoint: const SelectionPoint(
-          localPosition: Offset(0, 100),
-          lineHeight: 14,
-          handleType: TextSelectionHandleType.left,
-        ),
-        endSelectionPoint: const SelectionPoint(
-          localPosition: Offset(160, 100),
-          lineHeight: 14,
-          handleType: TextSelectionHandleType.right,
-        ),
+        startSelectionPoint:
+            keyboardStart ??
+            const SelectionPoint(
+              localPosition: Offset(0, 100),
+              lineHeight: 14,
+              handleType: TextSelectionHandleType.left,
+            ),
+        endSelectionPoint:
+            keyboardEnd ??
+            const SelectionPoint(
+              localPosition: Offset(160, 100),
+              lineHeight: 14,
+              handleType: TextSelectionHandleType.right,
+            ),
       );
       _notifier.notifyListeners();
     }
@@ -1692,5 +1698,91 @@ void main() {
       TargetPlatform.linux,
       TargetPlatform.macOS,
     }),
+  );
+  testWidgets(
+    'Keyboard expansion keeps the same custom boundary through reversal',
+    (tester) async {
+      final events = <SelectionEvent>[];
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      await tester.pumpWidget(
+        _content(
+          Center(
+            child: SizedBox(
+              width: 160,
+              height: 100,
+              child: SelectableRegion(
+                focusNode: focus,
+                selectionControls: _VisibleHandles(),
+                child: _Target(events, selectOnWord: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+      target.answerSelectAll = true;
+      target.clearGeometryOnClear = true;
+      target.keyboardStart = const SelectionPoint(
+        localPosition: Offset(120, 70),
+        lineHeight: 14,
+        handleType: TextSelectionHandleType.right,
+      );
+      target.keyboardEnd = const SelectionPoint(
+        localPosition: Offset(25, 20),
+        lineHeight: 14,
+        handleType: TextSelectionHandleType.left,
+      );
+      focus.requestFocus();
+      await tester.pump();
+
+      Future<void> shortcut(
+        LogicalKeyboardKey key, {
+        bool control = false,
+        bool shift = false,
+      }) async {
+        if (control)
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(key);
+        if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        if (control)
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+      }
+
+      await shortcut(LogicalKeyboardKey.arrowRight, shift: true);
+      expect(events, isEmpty, reason: 'an absent selection cannot extend');
+      await shortcut(LogicalKeyboardKey.keyA, control: true);
+      events.clear();
+      await shortcut(LogicalKeyboardKey.arrowRight, shift: true);
+      await shortcut(LogicalKeyboardKey.arrowLeft, shift: true);
+      await shortcut(LogicalKeyboardKey.arrowRight);
+      await shortcut(LogicalKeyboardKey.arrowRight, shift: true, control: true);
+      await shortcut(LogicalKeyboardKey.end, shift: true, control: true);
+      expect(events, everyElement(isA<GranularlyExtendSelectionEvent>()));
+      expect(
+        events.cast<GranularlyExtendSelectionEvent>().map(
+          (event) => (event.forward, event.isEnd, event.granularity),
+        ),
+        [
+          (true, false, TextGranularity.character),
+          (false, false, TextGranularity.character),
+          (true, false, TextGranularity.word),
+          (true, false, TextGranularity.document),
+        ],
+      );
+      expect(focus.hasPrimaryFocus, isTrue);
+
+      await shortcut(LogicalKeyboardKey.keyA, control: true);
+      events.clear();
+      await shortcut(LogicalKeyboardKey.arrowLeft, shift: true);
+      final first = events.single as GranularlyExtendSelectionEvent;
+      expect(
+        (first.forward, first.isEnd, first.granularity),
+        (false, true, TextGranularity.character),
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
 }
