@@ -1034,3 +1034,121 @@ async fn live_previews_follow_declared_files_outside_regular_source_directories(
     assert!(fs::read_to_string(&registry).unwrap().contains("Restored"));
     expect_reload(&mut execution).await;
 }
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn a_repaired_source_retries_a_failed_custom_library_move_without_editing_cargo_again() {
+    use std::time::Duration;
+
+    use incular_devtools::{
+        preview_changes::PreviewChange,
+        preview_execution::{PreviewExecution, PreviewExecutionKind},
+        preview_reload::{PreviewReload, PreviewReloadCoordinator, PreviewReloadError},
+        preview_source_scaffold::PreviewSourceReloadHost,
+        preview_watcher::{PreviewWatchUpdate, PreviewWatcher},
+    };
+    use tokio::time::timeout;
+
+    async fn await_update(watcher: &mut PreviewWatcher, expected: &PreviewWatchUpdate) {
+        timeout(Duration::from_secs(3), async {
+            loop {
+                if watcher.next_update().await.unwrap().as_ref() == Some(expected) {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("expected native filesystem update");
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let manifest = root.join("Cargo.toml");
+    let old = root.join("before/lib.rs");
+    let replacement = root.join("after/lib.rs");
+    let cargo = |folder| {
+        format!(
+            "[package]\nname='repair-moved-preview'\nversion='0.1.0'\n[lib]\npath='{folder}/lib.rs'\n"
+        )
+    };
+    put(&root, "Cargo.toml", &cargo("before"));
+    put(
+        &root,
+        "before/lib.rs",
+        "incular::widget_preview! { pub fn before() { todo!() } }",
+    );
+    put(&root, "after/lib.rs", "pub fn syntactically_broken( {");
+
+    let project = PreviewProject::locate(&root, &[]).unwrap();
+    let (host, startup) = PreviewSourceReloadHost::prepare(project, "sdk", HOST).unwrap();
+    let registry = startup.registry_path;
+    let original = fs::read_to_string(&registry).unwrap();
+    assert!(original.contains("::before"));
+
+    let router = host.change_router().unwrap();
+    let mut watcher = PreviewWatcher::start(router.clone()).unwrap();
+    let mut execution = PreviewExecution::new();
+    let requests = execution.requests();
+    assert!(requests.connected());
+    let coordinator =
+        PreviewReloadCoordinator::new(router.clone(), host).with_execution_requests(requests);
+    let manifest_change = PreviewWatchUpdate::Change(PreviewChange::Manifest(manifest.clone()));
+
+    put(&root, "Cargo.toml", &cargo("after"));
+    await_update(&mut watcher, &manifest_change).await;
+    assert!(matches!(
+        coordinator.handle(&manifest).await,
+        Err(PreviewReloadError::Manifest(_))
+    ));
+    assert_eq!(fs::read_to_string(&registry).unwrap(), original);
+    assert_eq!(router.route(&old), Some(PreviewChange::Source(old.clone())));
+    assert_eq!(
+        router.route(&replacement),
+        Some(PreviewChange::Manifest(manifest.clone())),
+        "the failed replacement needs to retry metadata when its source is repaired",
+    );
+    assert!(
+        timeout(
+            Duration::from_millis(75),
+            execution.perform_next(std::future::ready)
+        )
+        .await
+        .is_err()
+    );
+    await_update(&mut watcher, &PreviewWatchUpdate::RescanRequired).await;
+    while let Ok(update) = timeout(Duration::from_millis(50), watcher.next_update()).await {
+        assert!(update.unwrap().is_some());
+    }
+
+    put(
+        &root,
+        "after/lib.rs",
+        "incular::widget_preview! { pub fn recovered() { todo!() } }",
+    );
+    await_update(&mut watcher, &manifest_change).await;
+    assert_eq!(
+        coordinator.handle(&replacement).await.unwrap(),
+        PreviewReload::ManifestRefreshed(manifest.clone()),
+    );
+    assert_eq!(
+        timeout(
+            Duration::from_secs(2),
+            execution.perform_next(std::future::ready)
+        )
+        .await
+        .unwrap(),
+        Some(PreviewExecutionKind::HotRestart),
+    );
+    assert_ne!(fs::read_to_string(&registry).unwrap(), original);
+    assert!(
+        fs::read_to_string(&registry)
+            .unwrap()
+            .contains("::recovered")
+    );
+    assert_eq!(router.route(&old), None);
+    assert_eq!(
+        router.route(&replacement),
+        Some(PreviewChange::Source(replacement.clone()))
+    );
+    assert_eq!(fs::read_to_string(manifest).unwrap(), cargo("after"));
+}

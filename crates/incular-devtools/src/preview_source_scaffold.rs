@@ -280,11 +280,13 @@ impl PreviewSourceReloadHost {
         manifest_changed: bool,
     ) -> Result<PreviewSourcePreparation, PreviewSourceScaffoldError> {
         if manifest_changed {
-            let inputs = self.project.source_inputs(&self.sdk_version)?;
-            let router = inputs.change_router(self.extra_exclusion.as_deref())?;
-            let mut attempted = BTreeSet::new();
-            let registry =
-                self.keep_failed_scan(inputs.registry_tracking(&mut attempted), attempted)?;
+            let candidate = Self::scan_manifest_candidate(
+                &self.project,
+                &self.sdk_version,
+                self.extra_exclusion.as_deref(),
+            );
+            let (inputs, router, registry) =
+                self.keep_failed_manifest_scan(self.project.root_manifest(), candidate)?;
             let prepared = inputs.prepare(&self.host_cargo_template, &registry, true)?;
             self.inputs = inputs;
             self.published_sources = registry.sources;
@@ -316,6 +318,38 @@ impl PreviewSourceReloadHost {
             );
         }
         result
+    }
+
+    fn scan_manifest_candidate(
+        project: &PreviewProject,
+        sdk_version: &str,
+        extra_exclusion: Option<&Path>,
+    ) -> Result<
+        (SourceInputs, PreviewChangeRouter, PreviewRegistrySnapshot),
+        PreviewSourceScaffoldError,
+    > {
+        let inputs = project.source_inputs(sdk_version)?;
+        let router = inputs.change_router(extra_exclusion)?;
+        let registry = inputs.registry()?;
+        Ok((inputs, router, registry))
+    }
+
+    fn keep_failed_manifest_scan<T>(
+        &self,
+        manifest: &Path,
+        candidate: Result<T, PreviewSourceScaffoldError>,
+    ) -> Result<T, PreviewSourceScaffoldError> {
+        if let Err(error) = &candidate {
+            let source = match error {
+                PreviewSourceScaffoldError::Discovery(
+                    PreviewDiscoveryError::Read { path, .. }
+                    | PreviewDiscoveryError::Syntax { path, .. },
+                ) => Some(path.as_path()),
+                _ => None,
+            };
+            self.router.publish_manifest_retry(manifest, source);
+        }
+        candidate
     }
 
     fn commit_source_paths(&mut self, registry: &PreviewRegistrySnapshot) {
@@ -364,17 +398,15 @@ impl PreviewReloadHost for PreviewSourceReloadHost {
         Ok(())
     }
 
-    async fn refresh_manifest(&mut self, _manifest: &Path) -> Result<(), Self::Error> {
+    async fn refresh_manifest(&mut self, manifest: &Path) -> Result<(), Self::Error> {
         let project = self.project.clone();
         let sdk_version = self.sdk_version.clone();
         let extra_exclusion = self.extra_exclusion.clone();
-        let (inputs, router, registry) = tokio::task::spawn_blocking(move || {
-            let inputs = project.source_inputs(sdk_version)?;
-            let router = inputs.change_router(extra_exclusion.as_deref())?;
-            let registry = inputs.registry()?;
-            Ok::<_, PreviewSourceScaffoldError>((inputs, router, registry))
+        let candidate = tokio::task::spawn_blocking(move || {
+            Self::scan_manifest_candidate(&project, &sdk_version, extra_exclusion.as_deref())
         })
-        .await??;
+        .await?;
+        let (inputs, router, registry) = self.keep_failed_manifest_scan(manifest, candidate)?;
         inputs.prepare(&self.host_cargo_template, &registry, false)?;
         self.inputs = inputs;
         self.published_sources = registry.sources;

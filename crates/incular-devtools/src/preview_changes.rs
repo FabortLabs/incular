@@ -37,6 +37,7 @@ pub(crate) struct PreviewChangeScope {
     manifests: BTreeSet<PathBuf>,
     sources: BTreeSet<PathBuf>,
     discovered_sources: BTreeSet<PathBuf>,
+    failed_manifest_source: Option<(PathBuf, PathBuf)>,
     source_dirs: BTreeSet<PathBuf>,
     excluded: BTreeSet<PathBuf>,
     #[cfg(feature = "preview-watch")]
@@ -84,6 +85,30 @@ impl PreviewChangeRouter {
                 return false;
             }
             *current = next;
+            true
+        });
+    }
+
+    // Keep the last good scope, but watch the one source that prevented
+    // scanning the replacement manifest. Repairing it must retry metadata
+    // and restart, rather than just reloading the old registry.
+    #[cfg(feature = "preview-discovery")]
+    pub(crate) fn publish_manifest_retry(&self, manifest: &Path, source: Option<&Path>) {
+        self.scope.send_if_modified(|scope| {
+            let next = source
+                .and_then(|source| PreviewChangeScope::absolute(&scope.root, source).ok())
+                .filter(|source| !scope.excluded.iter().any(|dir| source.starts_with(dir)))
+                .and_then(|source| {
+                    let manifest = PreviewChangeScope::absolute(&scope.root, manifest).ok()?;
+                    scope
+                        .manifests
+                        .contains(&manifest)
+                        .then_some((source, manifest))
+                });
+            if scope.failed_manifest_source == next {
+                return false;
+            }
+            Arc::make_mut(scope).failed_manifest_source = next;
             true
         });
     }
@@ -195,6 +220,7 @@ impl PreviewChangeScope {
             manifests: BTreeSet::new(),
             sources: BTreeSet::new(),
             discovered_sources: BTreeSet::new(),
+            failed_manifest_source: None,
             source_dirs: BTreeSet::new(),
             excluded: BTreeSet::from([Self::absolute(&cwd, scaffold)?]),
             #[cfg(feature = "preview-watch")]
@@ -231,6 +257,11 @@ impl PreviewChangeScope {
         }
         if self.manifests.contains(&path) {
             return Some(PreviewChange::Manifest(path));
+        }
+        if let Some((source, manifest)) = &self.failed_manifest_source
+            && source == &path
+        {
+            return Some(PreviewChange::Manifest(manifest.clone()));
         }
         if self.discovered_sources.contains(&path) || self.is_regular_source(&path) {
             return Some(PreviewChange::Source(path));
@@ -405,6 +436,7 @@ impl PreviewChangeScope {
         let discovered = self
             .discovered_sources
             .iter()
+            .chain(self.failed_manifest_source.iter().map(|(source, _)| source))
             .filter(|path| !self.has_link_in_workspace_path(path));
         for file in self.manifests.iter().chain(&self.sources).chain(discovered) {
             if !self

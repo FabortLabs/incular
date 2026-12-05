@@ -203,3 +203,25 @@ Daemon. Incular only discovers public modules reachable from the Cargo
 library and watches files directly. Removing a Rust file while keeping
 its now-invalid module declaration is not equivalent to a successful
 preview removal; a failed build retains the last good browser bundle.
+
+## Repairing a moved library after a parse error
+
+The native watcher fixture changes Cargo's custom library path from
+`before/lib.rs` to `after/lib.rs`, which initially has malformed Rust.
+The failed scan preserves the previous registry and sends no restart.
+Before the fix the new file was outside the last-good watch scope,
+so saving a syntactically valid replacement could not trigger recovery.
+
+A failed manifest scan now adds just its unreadable or unparseable
+source as a temporary recovery watch. The previous source routes
+remain in place. A real filesystem edit to the replacement retries
+Cargo metadata, publishes the new factory, and requests one hot
+restart without another manifest edit. The recovered scope replaces
+the temporary watch and releases the retired directory. Typed source
+errors still surface; the change does not treat invalid content as a
+successful rebuild.
+
+All 19 focused Rust discovery, change routing, and native watcher
+tests passed. The fixture uses Cargo and a native filesystem watcher;
+it does not claim equivalence to a Dart manifest or a browser render,
+and adds no original Flutter registration credit.
