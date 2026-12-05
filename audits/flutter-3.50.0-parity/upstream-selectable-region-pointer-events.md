@@ -458,3 +458,20 @@ the magnifier or opening the menu over another held grip. Fifteen
 pinned authored runs and 53 focused native tests passed. This checks
 read-only paragraph selection, not two-grip behavior in an editor;
 no new original registration is counted.
+
+### Editable text captures both handles without losing keyboard focus
+
+A neutral EditableText with an active 4 → 7 selection follows both
+physical contacts on Android. On iOS the end waits until the first
+finger lifts. The resumed editor uses absolute horizontal pointer
+position, unlike read-only selection's follower-local deltas, so the
+final sorted range is 3 → 9 on both platforms. Focus stays in the
+same editor throughout.
+
+The runtime previously filtered the second contact through its legacy
+single-pointer path. It now captures the editable grips independently,
+honors the iOS touch restriction, and keeps the existing magnifier
+and toolbar ownership until the last grip ends. The retained-field,
+magnifier, scroll, and handle cases run with the pinned Ahem font
+available. Seventeen pinned authored runs and 57 focused native
+checks passed. No additional original test registration is counted.

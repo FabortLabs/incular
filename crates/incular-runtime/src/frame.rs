@@ -430,7 +430,7 @@ pub struct Runtime {
     /// A held text press that may become a long press (`kLongPressTimeout`).
     pub(crate) text_long_press: Option<text_gestures::TextLongPress>,
     /// A press on the focused field's selection handles, until it lifts.
-    pub(crate) text_handle_drag: Option<text_gestures::TextHandleDrag>,
+    pub(crate) text_handle_drags: Vec<text_gestures::TextHandleDrag>,
     editable_scroll_drag: Option<text_gestures::EditableScrollDrag>,
     editable_scroll_fling: Option<text_gestures::EditableScrollFling>,
     editable_toolbar_restore: Option<text_gestures::EditableToolbarRestore>,
@@ -866,7 +866,7 @@ impl Runtime {
             last_selectable_secondary: None,
             text_taps: None,
             text_long_press: None,
-            text_handle_drag: None,
+            text_handle_drags: Vec::new(),
             editable_scroll_drag: None,
             editable_scroll_fling: None,
             editable_toolbar_restore: None,
@@ -4025,6 +4025,10 @@ impl Runtime {
             self.release_legacy_pointer(device, pointer, phase, primary_changed);
             return Some(EventTarget { element, action: None });
         }
+        if let Some(field) = self.route_captured_text_handle(raw_event) {
+            self.release_legacy_pointer(device, pointer, phase, primary_changed);
+            return Some(EventTarget { element: field, action: None });
+        }
         let now = self.input_now();
         if legacy_pointer
             && self.tree.explicit_scrollbar_pointer_with_hit(
@@ -4124,9 +4128,17 @@ impl Runtime {
                 action: None,
             });
         }
-        // Legacy controls and scrollbars admit just the primary contact.
-        // Additional contacts remain available to retained gesture regions.
+        // Editable selection handles can claim a second contact without
+        // giving it ownership of the legacy editor or scrollbar stream.
         if !legacy_pointer {
+            if phase == PointerPhase::Down
+                && primary_changed
+                && !self.tree.hits_text_toolbar(&hit)
+                && let Some(field) = self.text_handle_press(stream, position, kind)
+            {
+                self.frame_requested = true;
+                return Some(EventTarget { element: field, action: None });
+            }
             return None;
         }
         if self.tree.automatic_scrollbar_pointer_with_hit(phase, position, kind, &hit) {
@@ -4150,7 +4162,6 @@ impl Runtime {
                 if self.move_editable_scroll_drag(position) {
                     return None;
                 }
-                self.text_handle_drag_move(position);
                 if let Some(press) = self.pending_mobile_text_touch
                     && !press.within_slop(position)
                 {
@@ -4219,7 +4230,7 @@ impl Runtime {
                 );
                 // A touch on a visible selection handle drags it instead of
                 // pressing the field: no focus change, no long press.
-                if let Some(field) = self.text_handle_press(position, kind) {
+                if let Some(field) = self.text_handle_press(stream, position, kind) {
                     self.frame_requested = true;
                     return Some(EventTarget {
                         element: field,
@@ -4442,7 +4453,6 @@ impl Runtime {
                         self.cancel_pending_mobile_text_touch();
                     }
                 }
-                self.text_handle_drag_end(position);
                 let was_long_press = self.text_long_press.as_ref().is_some_and(|press| press.started);
                 let pending_label_tap = self.text_long_press.is_some_and(|press| {
                     !press.started && press.word_probe.is_none()
@@ -4492,7 +4502,6 @@ impl Runtime {
                 self.pending_selectable_span_press = None;
                 self.captured_text_field = None;
                 self.cancel_text_long_press();
-                self.cancel_text_handle_drag();
                 self.finish_editable_scroll_drag(false);
                 self.captured_selectable_text = None;
                 self.finalize_selectable_gesture();

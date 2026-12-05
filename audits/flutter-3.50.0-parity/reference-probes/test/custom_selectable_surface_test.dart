@@ -966,4 +966,84 @@ void main() {
       TargetPlatform.iOS,
     }),
   );
+  testWidgets(
+    'Editable text keeps each handle on its own touch contact',
+    (tester) async {
+      const text = 'How are you?';
+      final controller = TextEditingController(text: text);
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      await tester.pumpWidget(
+        _content(
+          Center(
+            child: SizedBox(
+              width: 300,
+              child: EditableText(
+                controller: controller,
+                focusNode: focus,
+                showSelectionHandles: true,
+                selectionControls: _VisibleHandles(),
+                style: const TextStyle(
+                  fontFamily: 'Ahem',
+                  fontSize: 20,
+                  height: 1,
+                ),
+                cursorColor: const Color(0xff000000),
+                backgroundCursorColor: const Color(0xff000000),
+              ),
+            ),
+          ),
+        ),
+      );
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      final editor = tester.state<EditableTextState>(find.byType(EditableText));
+      editor.userUpdateTextEditingValue(
+        controller.value.copyWith(
+          selection: const TextSelection(baseOffset: 4, extentOffset: 7),
+        ),
+        SelectionChangedCause.longPress,
+      );
+      await tester.pumpAndSettle();
+      expect(controller.selection.start, 4);
+      expect(controller.selection.end, 7);
+
+      final start = await tester.startGesture(
+        tester.getTopRight(
+              find.byKey(const ValueKey(TextSelectionHandleType.left)),
+            ) +
+            const Offset(-2, 5),
+      );
+      addTearDown(start.removePointer);
+      await tester.pump();
+      await start.moveBy(const Offset(-20, 0));
+      expect(controller.selection.start, 3);
+      expect(controller.selection.end, 7);
+
+      final end = await tester.startGesture(
+        tester.getTopLeft(
+              find.byKey(const ValueKey(TextSelectionHandleType.right)),
+            ) +
+            const Offset(2, 5),
+      );
+      addTearDown(end.removePointer);
+      await tester.pump();
+      await end.moveBy(const Offset(20, 0));
+      final parallel = defaultTargetPlatform == TargetPlatform.android;
+      expect(controller.selection.start, 3);
+      expect(controller.selection.end, parallel ? 8 : 7);
+      await start.up();
+      await tester.pump();
+      await end.moveBy(const Offset(20, 0));
+      expect(controller.selection.start, 3);
+      expect(controller.selection.end, 9);
+      await end.up();
+      expect(focus.hasPrimaryFocus, isTrue);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
 }

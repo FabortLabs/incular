@@ -1539,13 +1539,13 @@ impl Runtime {
         Some((region, endpoint))
     }
 
+    fn serialize_touch_handle_grips(&self) -> bool {
+        cfg!(target_arch = "wasm32")
+            || matches!(self.text_target_platform, TargetPlatform::Ios | TargetPlatform::MacOs)
+    }
+
     fn selectable_grip_permitted(&self, stream: (u64, u64)) -> bool {
-        let serial = cfg!(target_arch = "wasm32")
-            || matches!(
-                self.text_target_platform,
-                TargetPlatform::Ios | TargetPlatform::MacOs
-            );
-        !serial
+        !self.serialize_touch_handle_grips()
             || !self.selectable_region_handle_drags.iter().any(|drag| {
                 drag.stream != stream && drag.admitted && drag.kind == PointerDeviceKind::Touch
             })
@@ -3606,9 +3606,7 @@ impl Runtime {
         let restore = self
             .editable_toolbar_restore
             .is_some_and(|restore| invalid(restore.field));
-        let handle = self
-            .text_handle_drag
-            .is_some_and(|drag| invalid(drag.field));
+        let handle = self.text_handle_drags.iter().any(|drag| invalid(drag.field));
         let secondary = self
             .secondary_text_press
             .is_some_and(|press| invalid(press.field));
@@ -3994,7 +3992,10 @@ impl Runtime {
 /// `TextSelectionHandleControls` calling `onSelectionHandleTapped`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TextHandleDrag {
+    stream: (u64, u64),
     field: ElementId,
+    kind: PointerDeviceKind,
+    admitted: bool,
     /// Which selection boundary is pressed, independently of its artwork.
     handle: TextSelectionHandleEndpoint,
     down_position: Offset,
@@ -4039,15 +4040,59 @@ impl Runtime {
         Some((field, state.hit_test_endpoint(position)?))
     }
 
+    fn editable_grip_permitted(&self, stream: (u64, u64)) -> bool {
+        !self.serialize_touch_handle_grips()
+            || !self.text_handle_drags.iter().any(|drag| {
+                drag.stream != stream
+                    && drag.admitted
+                    && drag.started
+                    && drag.kind == PointerDeviceKind::Touch
+            })
+    }
+
+    pub(super) fn route_captured_text_handle(
+        &mut self,
+        event: incular_gestures::RawPointerEvent,
+    ) -> Option<ElementId> {
+        let stream = (event.device, event.pointer);
+        let index = self
+            .text_handle_drags
+            .iter()
+            .position(|drag| drag.stream == stream)?;
+        let field = self.text_handle_drags[index].field;
+        match event.phase {
+            PointerPhase::Move => self.text_handle_drag_move(index, event.position),
+            PointerPhase::Up if event.buttons & incular_core::PRIMARY_POINTER_BUTTON == 0 => {
+                self.text_handle_drag_end(index, event.position);
+            }
+            PointerPhase::Cancel => {
+                self.text_handle_drags.remove(index);
+                if self.text_handle_drags.is_empty() {
+                    self.frame_requested |= self.tree.hide_text_field_magnifier(field);
+                }
+            }
+            _ => return None,
+        }
+        Some(field)
+    }
+
     /// Starts a handle drag when a touch or stylus press lands on a visible
     /// handle of the focused field. Flutter's handle hit area wins over the
     /// field, so the press neither moves focus nor starts a long press.
     pub(super) fn text_handle_press(
         &mut self,
+        stream: (u64, u64),
         position: Offset,
         kind: PointerDeviceKind,
     ) -> Option<ElementId> {
         let (field, handle) = self.text_handle_under(position, kind)?;
+        if self
+            .text_handle_drags
+            .iter()
+            .any(|drag| drag.stream == stream || (drag.field == field && drag.handle == handle))
+        {
+            return Some(field);
+        }
         let handles_state = self.tree.text_field_selection_handles(field)?;
         let geometry = handles_state.handles()?.endpoint(handle)?;
         // `_handleSelectionEndHandleDragStart`: aim at the centre of the line
@@ -4062,12 +4107,16 @@ impl Runtime {
         let on_knob = handles_state.knob_contains(handle, position);
         // The padded handle region is drag-only: the drag can accept
         // immediately when there is no competing tap on the visible knob.
-        let started = !on_knob && self.tree.text_field_has_magnifier(field);
+        let admitted = self.editable_grip_permitted(stream);
+        let started = admitted && !on_knob && self.tree.text_field_has_magnifier(field);
         if started {
             self.start_text_handle_magnifier(field, position, centre);
         }
-        self.text_handle_drag = Some(TextHandleDrag {
+        self.text_handle_drags.push(TextHandleDrag {
+            stream,
             field,
+            kind,
+            admitted,
             handle,
             down_position: position,
             on_knob,
@@ -4081,18 +4130,43 @@ impl Runtime {
 
     /// Advances a handle drag on pointer move. Movement inside touch slop is
     /// not yet a drag, so a tap on the handle can still be recognised.
-    pub(super) fn text_handle_drag_move(&mut self, position: Offset) {
-        let Some(mut drag) = self.text_handle_drag.take() else {
+    fn text_handle_drag_move(&mut self, index: usize, position: Offset) {
+        let mut drag = self.text_handle_drags[index];
+        if !self.editable_grip_permitted(drag.stream) {
             return;
-        };
+        }
+        if !drag.admitted {
+            let Some(geometry) = self
+                .tree
+                .text_field_selection_handles(drag.field)
+                .and_then(|state| state.handles())
+                .and_then(|handles| handles.endpoint(drag.handle))
+            else {
+                self.text_handle_drags.remove(index);
+                return;
+            };
+            // The editable engine uses absolute X and a line-relative Y.
+            // A waiting grip starts against the newly current selection.
+            drag.admitted = true;
+            drag.started = true;
+            drag.start_selection = self
+                .tree
+                .text_controller(drag.field)
+                .map_or(TextSelection::collapsed(0), |controller| {
+                    controller.selection()
+                });
+            drag.drag_y = position.y;
+            drag.target = geometry.anchor.y - geometry.line_height * 0.5 - position.y;
+            self.start_text_handle_magnifier(drag.field, position, drag.drag_y + drag.target);
+        }
         if !drag.started {
             let delta = position - drag.down_position;
             if delta.x.hypot(delta.y) <= TOUCH_SLOP {
-                self.text_handle_drag = Some(drag);
                 return;
             }
             drag.started = true;
-            if self.tree.editable_drag_start_behavior(drag.field) == Some(DragStartBehavior::Start) {
+            if self.tree.editable_drag_start_behavior(drag.field) == Some(DragStartBehavior::Start)
+            {
                 let center = drag.drag_y + drag.target;
                 drag.drag_y = position.y;
                 drag.target = center - position.y;
@@ -4101,13 +4175,18 @@ impl Runtime {
             // the handle moves; `_handleAnyDragEnd` shows it again.
             self.start_text_handle_magnifier(drag.field, position, drag.drag_y + drag.target);
         }
-        if let Some(next_y) = self.tree.editable_handle_drag_y(drag.field, position, drag.drag_y) {
+        if let Some(next_y) = self
+            .tree
+            .editable_handle_drag_y(drag.field, position, drag.drag_y)
+        {
             drag.drag_y = next_y;
             let target = Offset::new(position.x, drag.drag_y + drag.target);
             self.text_handle_select(&drag, target, self.input_now());
-            self.frame_requested |= self.tree.update_text_field_magnifier(drag.field, position, target);
+            self.frame_requested |= self
+                .tree
+                .update_text_field_magnifier(drag.field, position, target);
         }
-        self.text_handle_drag = Some(drag);
+        self.text_handle_drags[index] = drag;
         self.frame_requested = true;
     }
 
@@ -4123,7 +4202,7 @@ impl Runtime {
     }
 
     pub(super) fn cancel_text_handle_drag(&mut self) {
-        if let Some(drag) = self.text_handle_drag.take() {
+        for drag in self.text_handle_drags.drain(..) {
             self.frame_requested |= self.tree.hide_text_field_magnifier(drag.field);
         }
     }
@@ -4193,10 +4272,11 @@ impl Runtime {
     /// Ends a handle press. A tap on any knob reaches the app callback.
     /// Without one, a collapsed handle toggles the touch toolbar; a drag
     /// shows it again when the selection is not collapsed.
-    pub(super) fn text_handle_drag_end(&mut self, position: Offset) {
-        let Some(drag) = self.text_handle_drag.take() else {
+    fn text_handle_drag_end(&mut self, index: usize, position: Offset) {
+        let drag = self.text_handle_drags.remove(index);
+        if !drag.admitted || !self.text_handle_drags.is_empty() {
             return;
-        };
+        }
         let _ = self.tree.hide_text_field_magnifier(drag.field);
         self.frame_requested = true;
         if !drag.started {
