@@ -225,3 +225,18 @@ All 19 focused Rust discovery, change routing, and native watcher
 tests passed. The fixture uses Cargo and a native filesystem watcher;
 it does not claim equivalence to a Dart manifest or a browser render,
 and adds no original Flutter registration credit.
+
+### Recovery when the directory does not exist yet
+
+The second filesystem case initially has no destination directory.
+It moves a fully populated directory into that position in one rename.
+The watcher detects the watch-plan change and requests a rescan,
+which the preview loop treats as a metadata refresh. No standalone
+event for the file or further manifest write is necessary. Only the
+recovered metadata requests a restart.
+
+The temporary retry admits source files inside the workspace and
+outside the generated scaffold. A focused routing test rejects both
+an outside path and a generated path before checking the valid source.
+All 20 focused watcher and source integration tests and the additional
+scope test passed.

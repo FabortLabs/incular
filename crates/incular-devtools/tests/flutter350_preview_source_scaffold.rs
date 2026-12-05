@@ -1038,6 +1038,17 @@ async fn live_previews_follow_declared_files_outside_regular_source_directories(
 #[cfg(feature = "preview-watch")]
 #[tokio::test]
 async fn a_repaired_source_retries_a_failed_custom_library_move_without_editing_cargo_again() {
+    verify_moved_source_recovery(false).await;
+}
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn a_moved_library_recovers_when_its_missing_directory_appears_atomically() {
+    verify_moved_source_recovery(true).await;
+}
+
+#[cfg(feature = "preview-watch")]
+async fn verify_moved_source_recovery(missing_directory: bool) {
     use std::time::Duration;
 
     use incular_devtools::{
@@ -1077,7 +1088,9 @@ async fn a_repaired_source_retries_a_failed_custom_library_move_without_editing_
         "before/lib.rs",
         "incular::widget_preview! { pub fn before() { todo!() } }",
     );
-    put(&root, "after/lib.rs", "pub fn syntactically_broken( {");
+    if !missing_directory {
+        put(&root, "after/lib.rs", "pub fn syntactically_broken( {");
+    }
 
     let project = PreviewProject::locate(&root, &[]).unwrap();
     let (host, startup) = PreviewSourceReloadHost::prepare(project, "sdk", HOST).unwrap();
@@ -1120,14 +1133,22 @@ async fn a_repaired_source_retries_a_failed_custom_library_move_without_editing_
         assert!(update.unwrap().is_some());
     }
 
-    put(
-        &root,
-        "after/lib.rs",
-        "incular::widget_preview! { pub fn recovered() { todo!() } }",
-    );
-    await_update(&mut watcher, &manifest_change).await;
+    let recovered = "incular::widget_preview! { pub fn recovered() { todo!() } }";
+    let invalidation = if missing_directory {
+        let staged = tempfile::tempdir().unwrap();
+        put(staged.path(), "lib.rs", recovered);
+        fs::rename(staged.path(), root.join("after")).unwrap();
+        // A populated directory may arrive atomically with no separate
+        // event for lib.rs. The CLI treats a rescan as a metadata refresh.
+        await_update(&mut watcher, &PreviewWatchUpdate::RescanRequired).await;
+        &manifest
+    } else {
+        put(&root, "after/lib.rs", recovered);
+        await_update(&mut watcher, &manifest_change).await;
+        &replacement
+    };
     assert_eq!(
-        coordinator.handle(&replacement).await.unwrap(),
+        coordinator.handle(invalidation).await.unwrap(),
         PreviewReload::ManifestRefreshed(manifest.clone()),
     );
     assert_eq!(
