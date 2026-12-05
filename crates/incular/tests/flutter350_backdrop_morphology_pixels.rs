@@ -10,7 +10,7 @@ use incular_widgets::{
 };
 
 #[test]
-fn backdrop_scaling_widens_each_local_gaussian_axis_on_both_lowerings() {
+fn backdrop_gaussian_follows_scale_and_quarter_turns_on_both_lowerings() {
     use incular_config::Alignment;
     use incular_rendering::{BlendMode, GaussianBlur, TileMode};
     use incular_widgets::Transform;
@@ -22,11 +22,12 @@ fn backdrop_scaling_widens_each_local_gaussian_axis_on_both_lowerings() {
     let extent = Size::new(64., 64.);
     let mut tree = WidgetTree::new();
     let mut root = None;
-    let mut profile = |scale, sigma, configured, vertical| {
-        let (scale_x, scale_y, sigma_x, sigma_y) = if vertical {
-            (1., scale, 0., sigma)
+    let mut profile = |scale, sigma, configured, vertical, quarter: i8| {
+        let (scale_x, scale_y) = if vertical { (1., scale) } else { (scale, 1.) };
+        let (sigma_x, sigma_y) = if vertical != (quarter != 0) {
+            (0., sigma)
         } else {
-            (scale, 1., sigma, 0.)
+            (sigma, 0.)
         };
         let empty = SizedBox::expand();
         let filter = if configured {
@@ -39,8 +40,11 @@ fn backdrop_scaling_widens_each_local_gaussian_axis_on_both_lowerings() {
             BackdropFilter::new(GaussianBlur::new(sigma_x, sigma_y), empty)
         }
         .blend_mode(BlendMode::Src);
-        let transformed =
-            Transform::scale_non_uniform(scale_x, scale_y, filter).alignment(Alignment::TOP_LEFT);
+        let transformed = if quarter == 0 {
+            Transform::scale_non_uniform(scale_x, scale_y, filter).alignment(Alignment::TOP_LEFT)
+        } else {
+            Transform::rotation(f32::from(quarter) * std::f32::consts::FRAC_PI_2, filter)
+        };
         let red = Positioned::new(Widget::box_(extent, Color::from_argb32(0xffff0000)))
             .left(0.)
             .top(0.);
@@ -80,14 +84,21 @@ fn backdrop_scaling_widens_each_local_gaussian_axis_on_both_lowerings() {
     };
     for configured in [false, true] {
         for vertical in [false, true] {
-            let base = profile(1., 2., configured, vertical);
-            let explicit = profile(1., 4., configured, vertical);
+            let base = profile(1., 2., configured, vertical, 0);
+            let explicit = profile(1., 4., configured, vertical, 0);
             assert_ne!(base, explicit, "the control blur widths must differ");
-            let scaled = profile(2., 2., configured, vertical);
+            let scaled = profile(2., 2., configured, vertical, 0);
             assert_eq!(
                 scaled, explicit,
                 "configured={configured}, vertical={vertical}"
             );
+            for quarter in [1, -1] {
+                let rotated = profile(1., 4., configured, vertical, quarter);
+                assert_eq!(
+                    rotated, explicit,
+                    "configured={configured}, vertical={vertical}, quarter={quarter}"
+                );
+            }
         }
     }
 }

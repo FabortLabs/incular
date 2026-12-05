@@ -891,7 +891,7 @@ a version and date when publishing.
 ### Fixed
 
 - Backdrop blur now scales its horizontal and vertical kernels with an
-  axis-aligned widget transform instead of keeping the unscaled width.
+  axis-aligned widget transform and swaps those axes at quarter turns.
 
 - Switching between the static blur shortcut and an explicit Gaussian
   filter now keeps the same retained image-filter layer.

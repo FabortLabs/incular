@@ -65,4 +65,15 @@ translations still create no placement record for the fast path.
 The pinned probe and all eight focused Vulkan tests passed. The native
 pair compares complete 20-pixel red-channel profiles within each
 backend's own renderer, not Flutter versus wgpu channel for channel.
-Rotated and sheared Gaussian kernels are outside this comparison.
+
+### Quarter turns swap the Gaussian axes
+
+The extended fixture rotates the filter 90° in both directions while
+leaving the red/blue background in place. The pinned Flutter profile
+matches an explicit blur on the corresponding unrotated output axis.
+The native baseline missed the perpendicular edge entirely. An exact
+axis permutation now swaps the local sigmas and applies the magnitude
+of each placement coefficient before capture and filtering. The
+updated Vulkan probe compares both rotation signs, both output axes,
+and the optimized and configured paths; its scale controls still pass.
+This does not claim arbitrary-angle or sheared Gaussian parity.

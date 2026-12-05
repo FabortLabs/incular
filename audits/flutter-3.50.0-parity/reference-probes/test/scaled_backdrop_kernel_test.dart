@@ -5,11 +5,28 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('BackdropFilter Gaussian axes follow independent scaling', (
+  testWidgets('BackdropFilter Gaussian axes follow scales and quarter turns', (
     tester,
   ) async {
     const key = ValueKey('capture');
-    Future<List<int>> profile(double scale, double sigma, bool vertical) async {
+    Future<List<int>> profile(
+      double scale,
+      double sigma,
+      bool vertical, {
+      int quarter = 0,
+    }) async {
+      final localVertical = vertical != (quarter != 0);
+      final placement = quarter == 0
+          ? Matrix4.diagonal3Values(
+              vertical ? 1 : scale,
+              vertical ? scale : 1,
+              1,
+            )
+          : (Matrix4.identity()
+              ..setEntry(0, 0, 0)
+              ..setEntry(1, 1, 0)
+              ..setEntry(0, 1, -quarter.toDouble())
+              ..setEntry(1, 0, quarter.toDouble()));
       await tester.pumpWidget(
         Align(
           alignment: Alignment.topLeft,
@@ -34,14 +51,15 @@ void main() {
                       child: const ColoredBox(color: Color(0xffff0000)),
                     ),
                     ClipRect(
-                      child: Transform.scale(
-                        scaleX: vertical ? 1 : scale,
-                        scaleY: vertical ? scale : 1,
-                        alignment: Alignment.topLeft,
+                      child: Transform(
+                        transform: placement,
+                        alignment: quarter == 0
+                            ? Alignment.topLeft
+                            : Alignment.center,
                         child: BackdropFilter(
                           filter: ui.ImageFilter.blur(
-                            sigmaX: vertical ? 0 : sigma,
-                            sigmaY: vertical ? sigma : 0,
+                            sigmaX: localVertical ? 0 : sigma,
+                            sigmaY: localVertical ? sigma : 0,
                           ),
                           blendMode: BlendMode.src,
                           child: const SizedBox.expand(),
@@ -83,6 +101,9 @@ void main() {
       final transformed = await profile(2, 2, vertical);
       expect(transformed, explicit);
       expect(base, isNot(explicit));
+      for (final quarter in [1, -1]) {
+        expect(await profile(1, 4, vertical, quarter: quarter), explicit);
+      }
     }
   });
 }

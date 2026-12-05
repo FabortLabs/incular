@@ -16,17 +16,19 @@ use super::*;
 use crate::d3d11 as wgpu;
 
 fn backdrop_gaussian_for_placement(blur: GaussianBlur, transform: Transform) -> GaussianBlur {
-    let [scale_x, skew_y, skew_x, scale_y, _, _] = transform.coefficients();
-    if skew_x == 0. && skew_y == 0. && (scale_x != 1. || scale_y != 1.) {
-        // The separable target-space passes can express these axes exactly.
-        // DPR is applied later; don't include it in this placement scale.
-        GaussianBlur::new(
-            (f64::from(blur.sigma_x) * scale_x.abs()) as f32,
-            (f64::from(blur.sigma_y) * scale_y.abs()) as f32,
-        )
+    let [xx, yx, xy, yy, _, _] = transform.coefficients();
+    let (sigma_x, sigma_y) = if xy == 0. && yx == 0. && (xx != 1. || yy != 1.) {
+        (f64::from(blur.sigma_x) * xx.abs(), f64::from(blur.sigma_y) * yy.abs())
+    } else if xx == 0. && yy == 0. {
+        // A quarter turn permutes the two axes. The signs don't affect
+        // the width of a symmetric kernel.
+        (f64::from(blur.sigma_y) * xy.abs(), f64::from(blur.sigma_x) * yx.abs())
     } else {
-        blur
-    }
+        return blur;
+    };
+    // The separable target-space passes can express these axes exactly.
+    // DPR is applied later; don't include it in this placement scale.
+    GaussianBlur::new(sigma_x as f32, sigma_y as f32)
 }
 
 impl WgpuRenderer {
