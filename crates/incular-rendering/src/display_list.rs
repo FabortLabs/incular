@@ -2088,6 +2088,46 @@ impl Canvas {
         self.transform_affine(Transform::translation(Offset::new(dx, dy)));
     }
 
+    /// Scales both axes in the current local coordinate system.
+    pub fn scale(&mut self, factor: f32) {
+        self.transform_affine(Transform::scale(factor));
+    }
+
+    /// Scales the horizontal and vertical axes independently.
+    pub fn scale_non_uniform(&mut self, x: f32, y: f32) {
+        self.transform_affine(Transform::scale_non_uniform(x, y));
+    }
+
+    /// Rotates clockwise about the current local origin, in radians.
+    pub fn rotate(&mut self, radians: f32) {
+        self.transform_affine(Transform::rotation(radians));
+    }
+
+    /// Skews in local coordinates by horizontal and vertical factors.
+    pub fn skew(&mut self, x: f32, y: f32) {
+        self.transform_affine(Transform::skew(x, y));
+    }
+
+    /// Returns the affine transform active at this point in the recording.
+    /// Restored scopes and the internal transforms of a balanced picture
+    /// do not affect the result.
+    #[must_use]
+    pub fn current_transform(&self) -> Transform {
+        // Query on demand so ordinary recording does not duplicate the
+        // transform stack. Reading backward also avoids temporary storage.
+        let mut closed = 0_usize;
+        let mut current = Transform::IDENTITY;
+        for command in self.list.commands().iter().rev() {
+            match command {
+                PaintCommand::PopTransform => closed += 1,
+                PaintCommand::PushTransform { .. } if closed != 0 => closed -= 1,
+                PaintCommand::PushTransform { transform } => current = transform.then(current),
+                _ => {}
+            }
+        }
+        current
+    }
+
     /// Changes the current rectangular clip without adding a save.
     pub fn clip_rect(&mut self, rect: Rect, op: ClipOp, is_anti_alias: bool) {
         self.record_clip_rect(rect, op, is_anti_alias, false);

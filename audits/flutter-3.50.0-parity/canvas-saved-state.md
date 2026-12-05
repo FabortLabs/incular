@@ -48,3 +48,19 @@ The exact premultiplied RGBA values are asserted for all 48 configurations
 on each backend. The change follows overlap, not leaked save state or
 clip motion. Incular keeps its stable wgpu blend rather than making one
 pixel depend on whether other draws overlap elsewhere in the layer.
+
+## Local affine operations and transform inspection
+
+Three authored pinned Flutter probes check clockwise rotation, uniform
+and independent scale, skew factors (not angles), matrix order, a
+singular scale, clips, a bounded save layer, and a replayed picture.
+The current affine remains singular until its layer is restored; the
+initial negative scale survives restore-to-count. Rust compares the
+same coefficients with fold-on-query inspection, not an extra tracked
+transform stack. The methods emit the existing retained transform
+commands. Ten focused Rust rendering tests and eight required wgpu
+Vulkan coverage tests passed. The Vulkan and Flutter captures agree on
+the transformed interior, the restored green rect, and three untouched
+pixels. This is affine coverage only, not a claim of 4×4 perspective
+support or whole-frame antialias equality. No original registrations
+were added.

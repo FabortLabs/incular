@@ -533,3 +533,51 @@ fn covered_canvas_porter_duff_blends_keep_translucent_backdrop_geometry() {
         }
     }
 }
+
+#[test]
+fn canvas_affine_methods_paint_at_the_queried_coordinates_without_leaking_after_restore() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No WGPU renderer for Canvas transform readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    let bounds = rect(0., 0., 28., 38.);
+    let mut canvas = Canvas::default();
+    canvas.save();
+    canvas.translate(10., 20.);
+    canvas.scale_non_uniform(2., 3.);
+    canvas.rotate(std::f32::consts::FRAC_PI_2);
+    canvas.skew(0.25, -0.5);
+    let center = canvas
+        .current_transform()
+        .transform_point(Offset::new(2., 2.));
+    assert!((center.x - 8.).abs() < 0.00001 && (center.y - 27.5).abs() < 0.00001);
+    canvas.draw_rect(
+        rect(0., 0., 4., 4.),
+        &Paint::new().color(Color::rgba(255, 0, 0, 255)),
+    );
+    canvas.restore();
+    canvas.draw_rect(
+        rect(1., 1., 2., 2.),
+        &Paint::new().color(Color::rgba(0, 255, 0, 255)),
+    );
+
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let layer = tree.create_picture(canvas.finish(), bounds);
+    tree.set_children(root, vec![layer]);
+    tree.set_root(root);
+    let scene = tree
+        .record_offset_layer_for_image(root, bounds, 1.)
+        .unwrap();
+    let frame = renderer.capture_layer_image(&scene).unwrap();
+    assert_eq!(premultiplied(&frame, 8, 26), [255, 0, 0, 255]);
+    assert_eq!(premultiplied(&frame, 1, 1), [0, 255, 0, 255]);
+    for (x, y) in [(17, 26), (8, 19), (0, 26)] {
+        assert_eq!(premultiplied(&frame, x, y), [0; 4]);
+    }
+}
