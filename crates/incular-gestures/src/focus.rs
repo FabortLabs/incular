@@ -2,7 +2,10 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
-use incular_core::{Matrix4, Offset, Point64, Rect, Size, Transform};
+use incular_core::{
+    ErrorDescription, FlutterError, FlutterErrorDetails, Matrix4, Offset, Point64, Rect, Size,
+    Transform, reactivity::DependencySource,
+};
 
 use crate::details::PointerDeviceKind;
 
@@ -288,7 +291,12 @@ impl FocusState {
                 .checked_add(1)
                 .expect("revision exhausted"),
         );
-        self.changes.notify();
+        let kind = if self.scope_owner.is_some() {
+            "FocusScopeNode"
+        } else {
+            "FocusNode"
+        };
+        notify_focus_listeners(&self.changes, kind);
     }
 
     fn set_focused_silent(&self, focused: bool) -> bool {
@@ -304,6 +312,28 @@ impl FocusState {
             self.notify();
         }
     }
+}
+
+fn notify_focus_listeners(changes: &DependencySource, kind: &'static str) {
+    for failure in changes.notify_collecting_panics() {
+        report_focus_listener_failure(failure.as_ref(), kind);
+    }
+}
+
+#[cold]
+fn report_focus_listener_failure(payload: &(dyn std::any::Any + Send), kind: &'static str) {
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string focus listener panic");
+    FlutterError::report_error(
+        &FlutterErrorDetails::new(message)
+            .library("foundation library")
+            .context(ErrorDescription::new(format!(
+                "while dispatching notifications for {kind}"
+            ))),
+    );
 }
 
 impl Default for FocusNode {
@@ -2268,7 +2298,7 @@ impl FocusScopeState {
                 .checked_add(1)
                 .expect("revision exhausted"),
         );
-        self.changes.notify();
+        notify_focus_listeners(&self.changes, "FocusScopeNode");
     }
 }
 

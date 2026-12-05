@@ -159,4 +159,53 @@ void main() {
       expect(text.text, 'draft');
     },
   );
+  testWidgets(
+    'a failed focus listener does not interrupt the next listener or the keyboard',
+    (tester) async {
+      final scope = FocusNode();
+      final field = FocusNode();
+      final text = TextEditingController(text: 'draft');
+      addTearDown(scope.dispose);
+      addTearDown(field.dispose);
+      addTearDown(text.dispose);
+      await tester.pumpWidget(
+        TestWidgetsApp(
+          home: Focus(
+            focusNode: scope,
+            onFocusChange: (focused) {
+              if (focused) throw StateError('focus listener failed');
+            },
+            child: EditableText(
+              controller: text,
+              focusNode: field,
+              style: const TextStyle(color: Color(0xff000000)),
+              cursorColor: const Color(0xff000000),
+              backgroundCursorColor: const Color(0xff888888),
+            ),
+          ),
+        ),
+      );
+      final later = <bool>[];
+      scope.addListener(() => later.add(scope.hasFocus));
+      await tester.tap(find.byType(EditableText));
+      await tester.pump();
+      final error = tester.takeException();
+      expect(
+        error,
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          'focus listener failed',
+        ),
+      );
+      expect(later, contains(true));
+      expect(field.hasPrimaryFocus, true);
+      expect(scope.hasFocus, true);
+      expect(tester.testTextInput.hasAnyClients, true);
+      tester.testTextInput.enterText('draft!');
+      await tester.pump();
+      expect(text.text, 'draft!');
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

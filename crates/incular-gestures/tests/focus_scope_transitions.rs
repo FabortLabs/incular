@@ -182,3 +182,35 @@ fn first_focus_without_a_manager_keeps_history_but_never_grants_primary_focus() 
         Some(&second.scope_focus_node())
     );
 }
+
+#[test]
+fn a_failing_scope_observer_does_not_prevent_later_observers_or_retire_the_focus() {
+    use incular_core::FlutterError;
+
+    let scope = FocusScopeNode::new();
+    let target = FocusNode::new();
+    scope.register(&target);
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let calls = Rc::new(Cell::new(0));
+    let _broken = scope.observe(|| panic!("scope listener failed"));
+    let _next = scope.observe({
+        let calls = calls.clone();
+        move || calls.set(calls.get() + 1)
+    });
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || {
+            assert!(scope.request_focus(&target));
+            assert_eq!(scope.focused(), Some(target));
+            assert_eq!(calls.get(), 1);
+            assert_eq!(reports.borrow().as_slice(), ["scope listener failed"]);
+        },
+    );
+}

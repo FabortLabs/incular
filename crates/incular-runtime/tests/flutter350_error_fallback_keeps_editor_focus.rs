@@ -229,3 +229,80 @@ fn a_failed_builder_retires_its_own_editors_client_before_the_replacement_can_fo
         },
     );
 }
+
+#[test]
+fn a_failing_focus_listener_does_not_interrupt_the_new_editors_keyboard_attachment() {
+    use incular_platform::TextInputCommand;
+    use incular_widgets::Focus;
+
+    let scope = FocusNode::new();
+    let focus = FocusNode::new();
+    let text = TextEditingController::with_text("draft");
+    let view = Constraints::tight(Size::new(300., 100.));
+    let widget = Focus::new(
+        EditableText::new(text.clone())
+            .focus_node(focus.clone())
+            .text_direction(TextDirection::Ltr),
+    )
+    .node(scope.clone())
+    .on_focus_change(|focused| {
+        if focused {
+            panic!("focus listener failed");
+        }
+    });
+    let mut runtime = Runtime::new(widget.into()).unwrap();
+    runtime.run_frame(view).unwrap();
+    let listeners = Rc::new(RefCell::new(Vec::new()));
+    let _next_listener = scope.observe({
+        let scope = scope.clone();
+        let listeners = listeners.clone();
+        move || listeners.borrow_mut().push(scope.has_focus())
+    });
+    let faults = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let faults = faults.clone();
+            move |details| faults.borrow_mut().push(details.clone())
+        },
+        || {
+            for phase in [PointerPhase::Down, PointerPhase::Up] {
+                let _ = runtime.handle_input(InputEvent::Pointer {
+                    phase,
+                    position: Offset::new(20., 15.),
+                });
+            }
+            runtime.run_frame(view).unwrap();
+            assert!(focus.has_primary_focus());
+            assert!(scope.has_focus());
+            assert!(listeners.borrow().contains(&true));
+            assert_eq!(faults.borrow().len(), 1);
+            let reports = faults.borrow();
+            assert_eq!(reports[0].summary().as_str(), "focus listener failed");
+            assert_eq!(
+                reports[0].to_string_short(),
+                "Exception caught by foundation library"
+            );
+            let report = reports[0].to_diagnostics_node();
+            assert!(
+                report.properties()[0]
+                    .to_string_deep(incular_core::DiagnosticLevel::Info)
+                    .contains("while dispatching notifications")
+            );
+            drop(reports);
+
+            let client = runtime.flutter_text_input_configuration().unwrap().0;
+            assert!(
+                runtime
+                    .take_text_input_commands()
+                    .iter()
+                    .any(|command| matches!(
+                        command, TextInputCommand::SetClient { configuration, .. }
+                            if configuration.client == client
+                    ))
+            );
+            let _ = runtime.handle_input(InputEvent::Text("!".into()));
+            assert!(text.text().contains('!'));
+            runtime.tree().verify_invariants().unwrap();
+        },
+    );
+}

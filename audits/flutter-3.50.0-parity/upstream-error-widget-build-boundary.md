@@ -87,3 +87,20 @@ cannot change the draft, either while the fallback is visible or
 after tapping the rebuilt editor. The replacement receives a fresh
 client ID. Both focused Flutter and both focused Rust tests passed;
 this authored scenario does not add an original registration.
+
+## A failed focus notification does not strand keyboard input
+
+The pinned probe installs a throwing ancestor focus callback and a
+healthy listener on the same node. Both listeners run, the error is
+reported, and the focused editable can still receive text from the
+connected input client. The native mounted baseline unwound on the
+pointer event before finishing the focus transaction or queuing the
+client attachment. FocusNode and FocusScopeNode now isolate individual
+listener failures and report them to the framework error handler.
+The native test checks the foundation diagnostic, subsequent listener,
+primary focus, the actual SetClient command, and typed text. This is
+authored coverage, not a new original registration.
+
+Three pinned probes and all 15 focused native runtime and focus-scope
+checks passed. Native scope coverage also verifies that a failed
+listener neither blocks a later listener nor undoes a settled focus.
