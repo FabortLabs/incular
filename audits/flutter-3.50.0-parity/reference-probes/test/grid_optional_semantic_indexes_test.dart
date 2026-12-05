@@ -3,6 +3,57 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Mounted GridView clears and restores the scroll index', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    try {
+      int? ownerId;
+      for (final enabled in [true, false, true]) {
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: GridView.count(
+              crossAxisCount: 2,
+              addSemanticIndexes: enabled,
+              children: List<Widget>.generate(3, (index) {
+                return Semantics(
+                  container: true,
+                  label: 'tile $index',
+                  child: const SizedBox(),
+                );
+              }),
+            ),
+          ),
+        );
+        final labels = <String>{};
+        final owners = <SemanticsNode>[];
+        void visit(SemanticsNode node) {
+          final data = node.getSemanticsData();
+          if (data.scrollChildCount == 3) {
+            owners.add(node);
+          }
+          if (data.label.startsWith('tile ')) {
+            labels.add(data.label);
+          }
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+
+        visit(tester.getSemantics(find.byType(Scrollable)));
+        expect(labels, {'tile 0', 'tile 1', 'tile 2'});
+        final owner = owners.single;
+        ownerId ??= owner.id;
+        expect(owner.id, ownerId);
+        expect(owner.getSemanticsData().scrollIndex, enabled ? 0 : null);
+      }
+    } finally {
+      handle.dispose();
+    }
+  });
+
   testWidgets('Grid tile indexes respect built-in and delegate opt-outs', (
     tester,
   ) async {

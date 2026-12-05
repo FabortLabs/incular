@@ -87,3 +87,7 @@ starts at offset 7 publishes [7, none, 8]. Incular's row-packed path
 previously substituted its own absolute index for the skipped middle tile.
 The paired native checks cover both row-packed and independently owned
 tiles. This supplementary comparison does not add an original registration.
+
+Toggling the setting on a mounted grid clears and then restores its
+scroll index (0 → none → 0). Both backends retain the same scroll owner,
+its three-item total, and all three labels across the toggle.

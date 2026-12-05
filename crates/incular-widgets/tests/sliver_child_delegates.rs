@@ -209,3 +209,46 @@ fn builtin_grids_disable_only_generated_tile_indexes() {
         [Some(0), Some(1), Some(2)]
     );
 }
+
+#[test]
+fn mounted_grid_clears_and_restores_scroll_index_on_the_same_owner() {
+    let mut tree = WidgetTree::new();
+    let scene = |enabled| {
+        GridView::count(2, (0..3).map(row))
+            .add_semantic_indexes(enabled)
+            .into()
+    };
+    let root = tree.mount(scene(true)).unwrap();
+    let check = |tree: &mut WidgetTree, expected| {
+        tree.layout(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+        tree.update_semantics();
+        let mut owners = tree.semantics().iter().filter_map(|(id, node)| {
+            (node.role == SemanticRole::ScrollView)
+                .then(|| {
+                    node.state
+                        .scroll_metrics
+                        .as_ref()
+                        .map(|metrics| (id, metrics))
+                })
+                .flatten()
+        });
+        let (id, metrics) = owners.next().expect("grid scroll owner");
+        assert!(owners.next().is_none());
+        assert_eq!(metrics.child_count, Some(3));
+        assert_eq!(metrics.first_visible_index, expected);
+        assert_eq!(
+            tree.semantics()
+                .iter()
+                .filter(|(_, node)| node.role == SemanticRole::ListItem)
+                .count(),
+            3
+        );
+        id
+    };
+    let owner = check(&mut tree, Some(0));
+    tree.update(root, scene(false)).unwrap();
+    assert_eq!(check(&mut tree, None), owner);
+    tree.update(root, scene(true)).unwrap();
+    assert_eq!(check(&mut tree, Some(0)), owner);
+}
