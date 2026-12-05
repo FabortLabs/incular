@@ -420,3 +420,54 @@ fn size_observer_and_ticker_keep_child_baselines_and_real_resize_notifications()
         }
     }
 }
+
+#[test]
+fn stacks_and_wraps_choose_each_baseline_after_positioning() {
+    use incular_config::{Alignment, TextDirection};
+    use incular_widgets::{ConstrainedBox, Directionality, IndexedStack, Positioned, Stack, Wrap};
+
+    let first = || CustomSingleChildLayout::without_child(Metrics([Some(50.), Some(20.)]));
+    let second = || CustomSingleChildLayout::without_child(Metrics([Some(10.), Some(60.)]));
+    let fixed = |child| ConstrainedBox::new(Constraints::tight(Size::new(40., 30.)), child);
+    let bounds = Constraints::at_most(70., 150.);
+    let cases: [(Widget, [Option<f32>; 2]); 4] = [
+        (
+            Stack::new([
+                Widget::from(first()),
+                Positioned::new(second()).top(12.).into(),
+            ])
+            .alignment(Alignment::TOP_LEFT)
+            .into(),
+            [Some(22.), Some(20.)],
+        ),
+        (
+            IndexedStack::new([first(), second()]).index(1).into(),
+            [Some(10.), Some(60.)],
+        ),
+        (
+            IndexedStack::new([first(), second()])
+                .index(None::<usize>)
+                .into(),
+            [None, None],
+        ),
+        (
+            Wrap::new([fixed(first()), fixed(second())])
+                .run_spacing(4.)
+                .into(),
+            [Some(44.), Some(20.)],
+        ),
+    ];
+    for (scene, metrics) in cases {
+        let scene = Directionality::new(TextDirection::Ltr, scene.with_key("aggregate"));
+        let mut tree = WidgetTree::new();
+        tree.mount(scene.into()).unwrap();
+        tree.layout(bounds).unwrap();
+        let id = tree
+            .render_id(tree.element_with_key(&"aggregate".into()).unwrap())
+            .unwrap();
+        for (policy, value) in [Alphabetic, Ideographic].into_iter().zip(metrics) {
+            assert_eq!(tree.dry_baseline(id, bounds, policy), value, "{policy:?}");
+            assert_eq!(tree.baseline_for(id, policy), value, "{policy:?}");
+        }
+    }
+}

@@ -117,3 +117,20 @@ notification tests passed. Two older ticker reparenting assertions also
 failed on the prior commit, independently of this measurement fix; see
 [the corrected ticker expectations](upstream-ticker-mode-retention.md).
 This is authored evidence and adds no original registration credit.
+
+## Stacks and wrapping runs select each baseline separately
+
+A pinned mounted fixture compares ordinary Stack, IndexedStack, and
+a multi-run Wrap. The first Stack child contributes the highest real
+ideographic baseline (20), while the positioned child contributes
+the highest alphabetic baseline (22 after its 12 px offset).
+IndexedStack only considers its selected child; a null selection
+reports neither metric. In Wrap, the second run starts at 34 px,
+so its alphabetic result is 44 while the first run supplies 20
+for ideographic alignment.
+
+Before the repair the native Stack returned 22 for both policies.
+Live layout now selects each baseline after placement, including
+through positioned parent data. Dry and live queries agree with the
+reference. All six pinned fixture tests and 19 focused native tests
+passed. These are authored checks, not additional registrations.

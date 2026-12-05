@@ -352,4 +352,58 @@ void main() {
       expect(notifications, reports);
     }
   });
+
+  testWidgets('stacks and wraps select each real baseline independently', (
+    tester,
+  ) async {
+    const first = _TwoBaselines(alpha: 50, ideo: 20);
+    const second = _TwoBaselines(alpha: 10, ideo: 60);
+    const bounds = BoxConstraints(maxWidth: 70, maxHeight: 150);
+    for (final (child, expected) in <(Widget, (double?, double?))>[
+      (
+        const Stack(
+          children: [
+            first,
+            Positioned(top: 12, child: second),
+          ],
+        ),
+        (22.0, 20.0),
+      ),
+      (const IndexedStack(index: 1, children: [first, second]), (10.0, 60.0)),
+      (
+        const IndexedStack(index: null, children: [first, second]),
+        (null, null),
+      ),
+      (
+        const Wrap(
+          runSpacing: 4,
+          children: [
+            SizedBox(width: 40, height: 30, child: first),
+            SizedBox(width: 40, height: 30, child: second),
+          ],
+        ),
+        (44.0, 20.0),
+      ),
+    ]) {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: bounds,
+              child: _ActualBaselineProbe(child: child),
+            ),
+          ),
+        ),
+      );
+      final box = tester.renderObject<_ActualBaselineProbeBox>(
+        find.byType(_ActualBaselineProbe),
+      );
+      expect(box.measured, expected);
+      expect((
+        box.child!.getDryBaseline(bounds, TextBaseline.alphabetic),
+        box.child!.getDryBaseline(bounds, TextBaseline.ideographic),
+      ), expected);
+    }
+  });
 }

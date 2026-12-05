@@ -156,31 +156,17 @@ impl WidgetTree {
             RenderKind::CustomLayout { ref delegate } => {
                 self.layout_custom(id, delegate, children, constraints)?
             }
-            RenderKind::Flexible { .. }
-            | RenderKind::Positioned { .. }
-            | RenderKind::LayoutId { .. } => {
-                // Flutter's Flexible and Positioned are parent-data widgets;
-                // neither adds a render box that could hide a real baseline.
-                let forwards_baseline = matches!(
-                    kind,
-                    RenderKind::Flexible { .. } | RenderKind::Positioned { .. }
-                );
+            RenderKind::Flexible { .. } | RenderKind::Positioned { .. } => {
+                // Flutter's parent-data widgets do not add a render box.
+                self.layout_baseline_proxy(id, children.first().copied(), constraints)?
+            }
+            RenderKind::LayoutId { .. } => {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, constraints)?;
-                    let child = self.render_live(child, "retained render must remain live");
-                    let size = child.size;
-                    if forwards_baseline {
-                        let baseline = child.baseline;
-                        self.render_live_mut(id, "retained render must remain live")
-                            .baseline = baseline;
-                    }
+                    let size = self.render_live(child, "layout ID child remains live").size;
                     (constraints.constrain(size), ChildOffsets::One(Offset::ZERO))
                 } else {
-                    if forwards_baseline {
-                        self.render_live_mut(id, "retained render must remain live")
-                            .baseline = None;
-                    }
-                    (constraints.constrain(Size::ZERO), ChildOffsets::default())
+                    (constraints.smallest(), ChildOffsets::default())
                 }
             }
             RenderKind::ListBody { direction } => {
@@ -398,16 +384,16 @@ impl WidgetTree {
                 let (result, overflows) =
                     incular_layout::layout_wrap_with_overflow(constraints, &wrap_children, wrap);
                 self.set_layout_overflow(id, overflows);
-                let baseline = children
-                    .iter()
-                    .zip(&result.children)
-                    .filter_map(|(child, placement)| {
-                        self.render_live(child, "wrapped child remains live")
-                            .baseline
-                            .map(|local| local + placement.offset.y)
-                    })
-                    .reduce(f32::min);
-                self.render_live_mut(id, "wrap remains live").baseline = baseline;
+                let mut alphabetic = incular_layout::BaselineOffset::NO_BASELINE;
+                let mut ideographic = incular_layout::BaselineOffset::NO_BASELINE;
+                for (&child, placement) in children.iter().zip(&result.children) {
+                    let (a, i) = self.render_live(child, "wrapped child remains live")
+                        .shifted_baseline_metrics(placement.offset.y);
+                    alphabetic = alphabetic.min_of(incular_layout::BaselineOffset::new(a));
+                    ideographic = ideographic.min_of(incular_layout::BaselineOffset::new(i));
+                }
+                self.render_live_mut(id, "wrap remains live")
+                    .set_baseline_metrics(alphabetic.offset(), ideographic.offset());
                 (
                     result.size,
                     result.children.into_iter().map(|c| c.offset).collect(),
@@ -696,7 +682,8 @@ impl WidgetTree {
 
                 let mut offsets = ChildOffsets::default();
                 let mut has_visual_overflow = false;
-                let mut baseline = incular_layout::BaselineOffset::NO_BASELINE;
+                let mut alphabetic = incular_layout::BaselineOffset::NO_BASELINE;
+                let mut ideographic = incular_layout::BaselineOffset::NO_BASELINE;
                 for child in children {
                     let position = self.stack_positioned(*child, constraints)?;
                     if let Some(pos) = position {
@@ -738,9 +725,9 @@ impl WidgetTree {
                     let (_, offset) =
                         incular_layout::stack_child_geometry(final_size, &stack, size, position);
                     if !indexed || active_child == Some(*child) {
-                        baseline = baseline.min_of(
-                            incular_layout::BaselineOffset::new(child_node.baseline) + offset.y,
-                        );
+                        let (a, i) = child_node.shifted_baseline_metrics(offset.y);
+                        alphabetic = alphabetic.min_of(incular_layout::BaselineOffset::new(a));
+                        ideographic = ideographic.min_of(incular_layout::BaselineOffset::new(i));
                     }
                     if matches!(position, incular_layout::StackPosition::Positioned(_)) {
                         has_visual_overflow |= offset.x < 0.0
@@ -751,7 +738,7 @@ impl WidgetTree {
                     offsets.push(offset);
                 }
                 self.render_live_mut(id, "retained render must remain live")
-                    .baseline = baseline.offset();
+                    .set_baseline_metrics(alphabetic.offset(), ideographic.offset());
                 self.set_layout_overflow(id, has_visual_overflow);
                 (final_size, offsets)
             }

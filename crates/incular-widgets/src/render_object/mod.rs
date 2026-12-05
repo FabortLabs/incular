@@ -562,6 +562,11 @@ impl RenderFeatureState {
             } => FeatureClass::Slotted,
             RenderKind::Baseline { .. }
             | RenderKind::Flex { .. }
+            | RenderKind::Flexible { .. }
+            | RenderKind::Positioned { .. }
+            | RenderKind::Stack { .. }
+            | RenderKind::IndexedStack { .. }
+            | RenderKind::Wrap { .. }
             | RenderKind::Align { .. }
             | RenderKind::Padding { .. }
             | RenderKind::Constrained { .. }
