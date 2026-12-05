@@ -22,6 +22,7 @@ mod flutter_inspector_selection;
 mod flutter_app_exit;
 mod flutter_key_transit;
 mod flutter_navigation;
+mod flutter_sensitive_content;
 pub use flutter_navigation::{
     FlutterNavigationTask, FlutterRouteMessageError, FlutterRouteObservers, FlutterRouteSubscription,
 };

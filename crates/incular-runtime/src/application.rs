@@ -2297,6 +2297,7 @@ impl Application {
     ) -> bool {
         let Some(retired) = self.with_window_mut(window_id, |record| {
             record.fallback_content_sensitivity = sensitivity;
+            record.unknown_native_content_sensitivity = false;
             record.requested_content_sensitivity = Some(sensitivity);
             record.applied_content_sensitivity = Some(sensitivity);
             let retired = record.pending_content_sensitivity.take();
@@ -2474,6 +2475,8 @@ impl Application {
                                     .map(|_| record.fallback_content_sensitivity)
                             });
                             if let Some(sensitivity) = desired
+                                && (!record.unknown_native_content_sensitivity
+                                    || sensitivity == incular_config::ContentSensitivity::Sensitive)
                                 && record.requested_content_sensitivity != Some(sensitivity)
                                 && record.pending_content_sensitivity.is_none()
                             {
@@ -3205,6 +3208,7 @@ impl Application {
                                     tracks_content_sensitivity = true;
                                 } else if scoped.is_none() {
                                     record.fallback_content_sensitivity = *sensitivity;
+                                    record.unknown_native_content_sensitivity = false;
                                 }
                                 record.requested_content_sensitivity = Some(*sensitivity);
                             }
@@ -3700,6 +3704,7 @@ impl Application {
                 Ok(()) => {
                     if request.sets_fallback {
                         record.fallback_content_sensitivity = request.policy;
+                        record.unknown_native_content_sensitivity = false;
                     }
                     Some(request.policy)
                 }

@@ -79,6 +79,7 @@ mod spell_check;
 mod system_chrome;
 mod system_context_menu;
 mod system_environment;
+mod sensitive_content_service;
 mod system_navigator;
 mod system_sound;
 mod system_ui_overlay_style;
@@ -234,6 +235,7 @@ pub use system_environment::{
     MemorySystemEnvironmentProvider, SystemEnvironmentPreferences, SystemEnvironmentProvider,
     canonicalize_system_locales,
 };
+pub use sensitive_content_service::{SensitiveContentService, SensitiveContentServiceError};
 pub use system_navigator::{RouteInformationUpdate, SystemNavigator};
 pub use system_sound::{SystemSound, SystemSoundType};
 pub use system_ui_overlay_style::SystemUiOverlayStyle;

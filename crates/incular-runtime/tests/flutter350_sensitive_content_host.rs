@@ -73,6 +73,190 @@ fn baseline(application: &mut Application) -> MemoryContentSensitivityBackend {
     backend
 }
 
+mod flutter_service {
+    use super::*;
+    use incular_config::TargetPlatform;
+    use incular_core::FlutterError;
+    use incular_platform::{
+        FlutterPlatformMessenger, SensitiveContentService, SensitiveContentServiceError,
+        message_codecs::{MessageValue, MethodCall, StandardMethodCodec},
+    };
+    use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+
+    type Calls = Rc<RefCell<Vec<MethodCall<MessageValue>>>>;
+    struct Messenger {
+        calls: Calls,
+        replies: VecDeque<MessageValue>,
+    }
+
+    impl FlutterPlatformMessenger for Messenger {
+        type Error = &'static str;
+
+        async fn send_platform_message(
+            &mut self,
+            channel: &'static str,
+            payload: Option<Vec<u8>>,
+        ) -> Result<Option<Vec<u8>>, Self::Error> {
+            assert_eq!(channel, "flutter/sensitivecontent");
+            self.calls
+                .borrow_mut()
+                .push(StandardMethodCodec::decode_method_call(&payload.unwrap()).unwrap());
+            let reply = self.replies.pop_front().expect("unexpected native call");
+            Ok(Some(
+                StandardMethodCodec::encode_success_envelope(&reply).unwrap(),
+            ))
+        }
+    }
+
+    /// widgets/sensitive_content_unknown_test.dart:11.
+    #[test]
+    fn unknown_native_value_reports_one_error_and_keeps_the_neutral_fallback() {
+        let changes = Signal::new(vec![(1, N)]);
+        let mut application = scene(changes.clone());
+        let window = application.primary_window();
+        let calls = Calls::default();
+        let mut service = SensitiveContentService::new(Messenger {
+            calls: calls.clone(),
+            replies: VecDeque::from([MessageValue::Bool(true), MessageValue::Int(3)]),
+        });
+        let reports = Rc::new(RefCell::new(Vec::new()));
+        FlutterError::with_error_handler(
+            {
+                let reports = reports.clone();
+                move |details| {
+                    reports.borrow_mut().push(
+                        details
+                            .flutter_error()
+                            .expect("typed FlutterError")
+                            .to_string(),
+                    );
+                }
+            },
+            || {
+                assert_eq!(
+                    pollster::block_on(application.initialize_flutter_content_sensitivity(
+                        window,
+                        &mut service,
+                        TargetPlatform::Android,
+                    ))
+                    .unwrap(),
+                    Some(N),
+                );
+                assert!(pump(&mut application).is_empty());
+                assert_eq!(
+                    application
+                        .window_diagnostics(window)
+                        .unwrap()
+                        .content_sensitivity,
+                    N
+                );
+                assert_eq!(
+                    pollster::block_on(application.initialize_flutter_content_sensitivity(
+                        window,
+                        &mut service,
+                        TargetPlatform::Android,
+                    ))
+                    .unwrap(),
+                    Some(N),
+                    "the unknown embedding result is not queried or reported a second time"
+                );
+                changes.set(vec![(1, S)]);
+                assert_eq!(pump(&mut application), [S]);
+                changes.set(Vec::new());
+                assert!(
+                    pump(&mut application).is_empty(),
+                    "removing a protective scope must not send an unconfirmed weaker fallback"
+                );
+                changes.set(vec![(1, N)]);
+                assert!(pump(&mut application).is_empty());
+            },
+        );
+        assert_eq!(
+            application
+                .into_runtime()
+                .tree()
+                .calculated_content_sensitivity(),
+            Some(N)
+        );
+        assert_eq!(reports.borrow().len(), 1);
+        assert!(
+            reports.borrow()[0]
+                .contains("Unknown content sensitivity set in the Android embedding or by default")
+        );
+        assert_eq!(
+            calls.borrow().as_slice(),
+            &[
+                MethodCall {
+                    method: "SensitiveContent.isSupported".into(),
+                    arguments: MessageValue::Null
+                },
+                MethodCall {
+                    method: "SensitiveContent.getContentSensitivity".into(),
+                    arguments: MessageValue::Null
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn wire_indices_are_not_priority_ordinals_and_unverified_values_cannot_weaken_known_policy() {
+        let calls = Calls::default();
+        let mut service = SensitiveContentService::new(Messenger {
+            calls: calls.clone(),
+            replies: VecDeque::from([
+                MessageValue::Int(0),
+                MessageValue::Int(1),
+                MessageValue::Int(2),
+                MessageValue::Int(23),
+                MessageValue::Null,
+                MessageValue::Null,
+                MessageValue::Null,
+            ]),
+        });
+        assert!(!pollster::block_on(service.is_supported_for(TargetPlatform::Linux)).unwrap());
+        for policy in [A, S, N] {
+            assert_eq!(
+                pollster::block_on(service.get_content_sensitivity()).unwrap(),
+                policy
+            );
+        }
+        assert!(matches!(
+            pollster::block_on(service.get_content_sensitivity()),
+            Err(SensitiveContentServiceError::UnexpectedReply(_)),
+        ));
+        for policy in [A, S, N] {
+            pollster::block_on(service.set_content_sensitivity(policy)).unwrap();
+        }
+        let calls_snapshot = calls.borrow();
+        for (wire, call) in calls_snapshot[4..].iter().enumerate() {
+            assert_eq!(call.method, "SensitiveContent.setContentSensitivity");
+            assert_eq!(call.arguments, MessageValue::Int(wire as i64));
+        }
+        drop(calls_snapshot);
+        let mut application = scene(Signal::new(vec![(1, S)]));
+        let window = application.primary_window();
+        assert!(application.record_native_content_sensitivity(window, S));
+        assert_eq!(
+            pollster::block_on(application.initialize_flutter_content_sensitivity(
+                window,
+                &mut service,
+                TargetPlatform::Android,
+            ))
+            .unwrap(),
+            Some(S),
+        );
+        assert!(pump(&mut application).is_empty());
+        assert_eq!(
+            application
+                .window_diagnostics(window)
+                .unwrap()
+                .content_sensitivity,
+            S
+        );
+        assert_eq!(calls.borrow().len(), 7);
+    }
+}
+
 fn assert_frame(
     application: &mut Application,
     backend: &mut MemoryContentSensitivityBackend,
