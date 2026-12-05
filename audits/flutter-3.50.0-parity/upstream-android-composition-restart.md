@@ -32,3 +32,22 @@ shell against Android API 35 and passed the three focused JVM suites.
 The pinned engine was inspected, not run on this host. The JVM harness uses
 recorded notifications and a test buffer, not the Android framework's
 `Editable`, a device, or a physical keyboard.
+
+## Horizontal key routing is a separate contract
+
+The authored pinned `android_editor_horizontal_key_route_test.dart` passed.
+When the app handles a left arrow, the mounted Android-policy editor keeps
+its 4→10 selection. If the app ignores that key, Flutter's framework
+shortcuts collapse the selection to offset 4.
+
+The Android engine's `InputConnectionAdaptor.sendKeyEvent` offers a key to
+the framework first. Its own fallback, tested by
+`testSendKeyEvent_leftKeyExtendsSelectionLeft` and
+`testSendKeyEvent_rightKeyExtendsSelectionRight`, instead moves the active
+end while retaining the anchor. The two paths are not interchangeable.
+The Flutter widget probe covers the first path, not Android's fallback or
+JNI. Incular's Kotlin input connection currently handles horizontal arrows
+before its Rust app sees them. A native comparison must preserve both
+framework precedence and fallback semantics; simply changing Kotlin's
+unconditional arrow handling would risk changing normal editor behavior.
+No native comparison or extra registration credit is claimed yet.
