@@ -371,6 +371,12 @@ pub struct GpuResourceSummary {
     /// Backdrop filter stages the queried window drew from their retained
     /// result because nothing they read had changed (cumulative).
     pub backdrop_filters_reused: u64,
+    /// Frames the queried window drew from the batches of an earlier frame
+    /// because the scene only moved or faded slots (cumulative).
+    pub slot_table_frames: u64,
+    /// Instances the queried window left undrawn because the slot table
+    /// kept them outside their clip (cumulative).
+    pub slot_instances_skipped: u64,
 }
 
 /// Optional non-blocking GPU timing sample forwarded by the adapter.

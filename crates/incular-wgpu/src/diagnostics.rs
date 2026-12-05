@@ -170,6 +170,9 @@ pub struct GpuCounters {
     pub slot_table_frames: u64,
     /// Bytes written to the GPU slot table.
     pub slot_table_upload_bytes: u64,
+    /// Instances left undrawn at either end of a batch because the slot
+    /// table kept them outside the batch's clip this frame.
+    pub slot_instances_skipped: u64,
     /// Pictures drawn from the batches an earlier frame lowered them to:
     /// the scene changed, but not the picture or where it is drawn.
     pub pictures_reused: u64,

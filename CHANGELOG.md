@@ -35,9 +35,22 @@ a version and date when publishing.
   the 16 KiB slot table. Struct literals of `GpuCounters` need the new
   fields (or `..Default::default()`). Scrolling a 400-row `ScrollView`
   every frame, 116 of 120 frames are table-only and frame prepare drops
-  from about 107 µs to 31 µs on D3D11 (92 µs to 19 µs on Vulkan). The
-  GPU side of such a frame still costs more: an unpaced Vulkan window
-  presents about 800 instead of 930 frames per second.
+  from about 107 µs to 31 µs on D3D11 (92 µs to 19 µs on Vulkan).
+
+- **Breaking (`wgpu`, `runtime`):** `GpuCounters::slot_instances_skipped`,
+  and `GpuResourceSummary` reports it with `slot_table_frames`. A slot's
+  content is recorded half a clip past its clip so it can move without a
+  new recording, and every instance drawn costs vertex work even where it
+  shows nothing. The renderer now leaves the glyph and rectangle instances
+  at either end of a batch undrawn while the slot table keeps them outside
+  the batch's clip. Scrolling a 400-row `ScrollView` every frame on a small
+  integrated GPU (Radeon 610M, Vulkan), a table-only frame's main pass
+  drops from about 770 µs to 560 µs, the same as a frame lowered without
+  slots, and an unpaced window presents about 950 instead of 800 frames
+  per second. Struct literals of either type need the new fields. A frame
+  captured with `WgpuRenderer::request_capture` is now drawn the way the
+  window presents it, from the slot table too, instead of being lowered
+  again.
 
 - A scroll view's overlay scrollbar thumb is a layer of its own, so a
   scroll step moves it instead of repainting the view. Views with an

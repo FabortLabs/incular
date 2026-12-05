@@ -118,6 +118,8 @@ pub fn gpu_resource_summary(
         glyphs_rasterized: counters.glyphs_rasterized,
         backdrop_filters_rendered: counters.backdrop_results_rendered,
         backdrop_filters_reused: counters.backdrop_results_reused,
+        slot_table_frames: counters.slot_table_frames,
+        slot_instances_skipped: counters.slot_instances_skipped,
         local_image_entries: counters.local_image_entries,
         local_gradient_entries: counters.local_gradient_entries,
         local_glyph_pages: counters.local_glyph_page_bindings,

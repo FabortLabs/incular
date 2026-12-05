@@ -194,6 +194,53 @@ impl SlotFrame {
         }
     }
 
+    /// The instances of a batch drawn under `scissor` that can cover any
+    /// of its pixels with the table prepared for this frame.
+    ///
+    /// Content of a translation slot is recorded past its clip, so it can
+    /// move without a new recording: most of it lies outside the scissor
+    /// at any one time. Those instances draw nothing, yet each still runs
+    /// the vertex shader, which a small GPU pays for in full. Instances in
+    /// paint order mostly follow the content's layout, so trimming the
+    /// runs outside the scissor at either end of a batch skips nearly all
+    /// of them, at a cost of one bounds test per skipped instance.
+    pub(super) fn reaching<T: SlotPlaced>(
+        &self,
+        instances: &[T],
+        scissor: [u32; 4],
+    ) -> std::ops::Range<u32> {
+        let [x, y, width, height] = scissor.map(|value| value as f32);
+        let reaches = |instance: &T| {
+            let Some(slot) = self.next.get(instance.slot() as usize) else {
+                return true;
+            };
+            // An animating slot moves along its curve on the GPU.
+            if slot.now[3] != 0. {
+                return true;
+            }
+            let Some(bounds @ [left, top, right, bottom]) = instance.device_bounds() else {
+                return true;
+            };
+            if !bounds.iter().all(|value| value.is_finite()) {
+                return true;
+            }
+            let [dx, dy] = [slot.now[0], slot.now[1]];
+            left + dx < x + width + REACH_MARGIN
+                && right + dx > x - REACH_MARGIN
+                && top + dy < y + height + REACH_MARGIN
+                && bottom + dy > y - REACH_MARGIN
+        };
+        let start = instances
+            .iter()
+            .position(reaches)
+            .unwrap_or(instances.len());
+        let end = instances[start..]
+            .iter()
+            .rposition(reaches)
+            .map_or(start, |last| start + last + 1);
+        start as u32..end as u32
+    }
+
     /// Writes the frame time into slot zero while some slot animates.
     fn stamp_time(&mut self, now: Instant) {
         if let (Some(epoch), Some(scene)) = (self.epoch, self.next.first_mut()) {
@@ -332,6 +379,89 @@ pub(super) fn slot_holds_still(command: &PaintCommand) -> bool {
             | PaintCommand::PushBackdropFilter { .. }
             | PaintCommand::PushMatrixFilter { .. }
             | PaintCommand::PushProjectiveTransform { .. }
+    )
+}
+
+/// Device pixels an instance may cover past the bounds
+/// [`SlotPlaced::device_bounds`] gives: the antialiasing fringe, a snapped
+/// glyph's rounded baseline, and rounding between the CPU and the GPU.
+const REACH_MARGIN: f32 = 2.;
+
+/// A draw instance the slot table may move.
+pub(super) trait SlotPlaced {
+    fn slot(&self) -> u32;
+    /// Device-space `[left, top, right, bottom]` of the quad the vertex
+    /// shader emits where lowering placed it, within [`REACH_MARGIN`];
+    /// `None` when that is not cheap to bound.
+    fn device_bounds(&self) -> Option<[f32; 4]>;
+}
+
+impl SlotPlaced for crate::pipelines::GpuGlyphInstance {
+    fn slot(&self) -> u32 {
+        self.slot
+    }
+
+    fn device_bounds(&self) -> Option<[f32; 4]> {
+        let [x, y, width, height] = self.rect;
+        Some(affine_bounds(
+            self.affine,
+            self.translation,
+            [x, y, x + width, y + height],
+        ))
+    }
+}
+
+impl SlotPlaced for crate::pipelines::GpuRRectInstance {
+    fn slot(&self) -> u32 {
+        self.slot
+    }
+
+    fn device_bounds(&self) -> Option<[f32; 4]> {
+        let [x, y, width, height] = self.rect;
+        let [_, b, c, _] = self.affine;
+        // The square-rect shader widens a sheared or shrunk exact-coverage
+        // quad by the inverse image of a device pixel.
+        if self.surface[3] == 3. && (b != 0. || c != 0.) {
+            return None;
+        }
+        // Both shaders widen the quad by a device pixel's local size, the
+        // square one by up to half a device pixel more.
+        let device = [self.options[2], self.options[3]];
+        let pad = |extent: f32, device: f32| {
+            if device > 0. {
+                2. * extent / device.max(1e-6)
+            } else {
+                0.
+            }
+        };
+        let (pad_x, pad_y) = (pad(width, device[0]), pad(height, device[1]));
+        Some(affine_bounds(
+            self.affine,
+            [self.translation[0], self.translation[1]],
+            [x - pad_x, y - pad_y, x + width + pad_x, y + height + pad_y],
+        ))
+    }
+}
+
+/// Bounds of `rect` (`[left, top, right, bottom]`) mapped by the shaders'
+/// `[a, b, c, d]` linear part and `translation`.
+fn affine_bounds(affine: [f32; 4], translation: [f32; 2], rect: [f32; 4]) -> [f32; 4] {
+    let [a, b, c, d] = affine;
+    let [left, top, right, bottom] = rect;
+    let corners = [(left, top), (right, top), (left, bottom), (right, bottom)].map(|(x, y)| {
+        (
+            a * x + c * y + translation[0],
+            b * x + d * y + translation[1],
+        )
+    });
+    corners.iter().fold(
+        [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ],
+        |[l, t, r, bt], &(x, y)| [l.min(x), t.min(y), r.max(x), bt.max(y)],
     )
 }
 

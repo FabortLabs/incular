@@ -327,6 +327,17 @@ images hold still, so moving their slot lowers the scene again; pixel-snapped
 glyphs move only by whole device pixels horizontally, and opacity group
 composites only fade. Batch reordering and glyph merging never cross slots.
 
+A translation slot's content is recorded half a clip past its clip, so most
+of it lies outside the clip at any moment. Every instance drawn still runs
+the vertex shader, which costs a small GPU as much as drawing it: a Radeon
+610M pays about 250 ns per glyph instance, seen or not. Each frame therefore
+trims a glyph or rectangle batch to the instances between the first and the
+last that the table places within the batch's scissor
+(`GpuCounters::slot_instances_skipped` counts the rest). Instances follow
+the content's layout, so the trimmed ends are nearly everything outside the
+clip, and finding them tests only the instances skipped. Instances of a
+slot that animates on the GPU are always drawn.
+
 A slot animation (`incular_rendering::SlotAnimation`) is written once: both
 ends, start, duration and curve. Each frame then only writes the frame time,
 and the vertex shader evaluates Flutter's linear or cubic `Curve.transform`.

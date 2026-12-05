@@ -447,6 +447,11 @@ impl WgpuRenderer {
                     let start = glyph_offset;
                     glyph_offset +=
                         (instances.len() * std::mem::size_of::<GpuGlyphInstance>()) as u64;
+                    let drawn = self.slots.reaching(instances, scissor);
+                    self.counters.slot_instances_skipped += (instances.len() - drawn.len()) as u64;
+                    if drawn.is_empty() {
+                        continue;
+                    }
                     let Some(atlas_page) = self.atlas_pages.get(*page) else {
                         continue;
                     };
@@ -457,7 +462,7 @@ impl WgpuRenderer {
                         pass.set_vertex_buffer(0, self.mesh.slice(..));
                     }
                     pass.set_vertex_buffer(1, self.glyph_instances.slice(start..glyph_offset));
-                    pass.draw(0..6, 0..instances.len() as u32);
+                    pass.draw(0..6, drawn);
                     draw_calls += 1;
                     text_draw_calls += 1;
                 }
@@ -498,6 +503,11 @@ impl WgpuRenderer {
                     let start = rounded_offset;
                     rounded_offset +=
                         (instances.len() * std::mem::size_of::<GpuRRectInstance>()) as u64;
+                    let drawn = self.slots.reaching(instances, scissor);
+                    self.counters.slot_instances_skipped += (instances.len() - drawn.len()) as u64;
+                    if drawn.is_empty() {
+                        continue;
+                    }
                     pass.set_bind_group(0, self.gradient_bind_group(*gradient), &[]);
                     if !quad_bound {
                         quad_bound = true;
@@ -509,11 +519,11 @@ impl WgpuRenderer {
                     );
                     // Square instances skip the rounded distance fields: each
                     // run of one kind is a draw, in painter order.
-                    let mut run_start = 0_usize;
-                    while run_start < instances.len() {
+                    let mut run_start = drawn.start as usize;
+                    while run_start < drawn.end as usize {
                         let square = is_square_rect(&instances[run_start]);
                         let run_end = run_start
-                            + instances[run_start..]
+                            + instances[run_start..drawn.end as usize]
                                 .iter()
                                 .take_while(|instance| is_square_rect(instance) == square)
                                 .count();

@@ -724,8 +724,7 @@ impl WgpuRenderer {
             height: self.config.height,
             textures: self.shared.texture_eviction_revision(),
         };
-        let reuse = !self.capture_requested
-            && !promote_destination
+        let reuse = !promote_destination
             && self.slots.key == Some(lowered)
             && self.slots.prepare(slots, scale, prepare_started);
         let batches = if reuse {
