@@ -183,6 +183,17 @@ def rect(a, b, c, d):
     return [(a, b), (c, b), (c, d), (a, d)]
 
 
+def placeholder_outline(stroke, offset):
+    radius = stroke / 2
+    right, bottom = offset + 800, offset + 600
+    return [
+        rect(offset - radius, offset - radius, right + radius, bottom + radius),
+        rect(offset + radius, offset + radius, right - radius, bottom - radius)[::-1],
+        polygon((offset, offset), (right, bottom), stroke),
+        polygon((right, offset), (offset, bottom), stroke),
+    ]
+
+
 def read_alpha(path, width, height):
     rgba = path.read_bytes()
     if len(rgba) != width * height * 4:
@@ -252,6 +263,18 @@ def compare_frozen(directory):
             if margin == 1:
                 assert result == expected, f"{kind}: one-pixel source padding changed"
 
+        width, height = 802, 602
+        outline = placeholder_outline(2 if kind == "dilate" else 4, 1)
+        modeled = draw([clip_rect(shape, width, height) for shape in outline], width, height)
+        pinned = read_alpha(directory / f"{kind}_padded_1.rgba", width, height)
+        summarize(f"Padded {kind} source, model", modeled, pinned, width)
+        modeled_filter = Image.frombytes("L", (width, height), modeled)
+        modeled_filter = modeled_filter.filter(operation).crop((1, 1, 801, 601)).tobytes()
+        live = read_alpha(directory / f"{kind}_live.rgba", 800, 600)
+        summarize(f"Live {kind}, padded scan model with full output", modeled_filter, live, 800)
+        if kind == "dilate":
+            assert modeled == pinned and modeled_filter == live, "dilation scan model drift"
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compound-dir", required=True, type=Path)
@@ -282,14 +305,7 @@ def main():
     if args.placeholder_dir is None:
         return
     for name, width, offset in (("thin", 2, 0), ("thick", 4, 0), ("offset", 2, 50)):
-        radius = width / 2
-        right, bottom = offset + 800, offset + 600
-        shapes = [
-            rect(offset - radius, offset - radius, right + radius, bottom + radius),
-            rect(offset + radius, offset + radius, right - radius, bottom - radius)[::-1],
-            polygon((offset, offset), (right, bottom), width),
-            polygon((right, offset), (offset, bottom), width),
-        ]
+        shapes = placeholder_outline(width, offset)
         expected = read_alpha(args.placeholder_dir / f"flutter_{name}.rgba", 800, 600)
         modeled = draw([clip_rect(shape, 800, 600) for shape in shapes], 800, 600)
         summarize(f"Placeholder {name}, model", modeled, expected, 800)

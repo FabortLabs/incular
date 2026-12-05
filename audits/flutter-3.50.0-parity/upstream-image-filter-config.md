@@ -521,16 +521,25 @@ inputs use conservative stroke bounds rather than the extent
 requested by the filter or the tight outline of the stroke.
 
 The Vulkan test
-`frozen_padded_flutter_source_matches_live_morphology_interior_alpha`
+`frozen_padded_flutter_source_matches_live_morphology_pixels`
 also takes the one-pixel padded files from that Flutter probe,
 uploads them as real unfiltered image textures, applies the two
 mounted Incular filters, and reads the results back. Set
 `INCULAR_FROZEN_MORPHOLOGY_DIR` to the same probe output directory
 when running the focused `flutter350_image_filter_original_pixels`
-target. It compares all 452,400 dilation and 477,204 erosion
-interior alpha samples directly to the live pinned captures. This
+target. With the uploaded Flutter source both filtered outputs
+match every straight RGBA channel of all 480,000 pixels per
+frame, including the outer rows, directly against the live
+pinned captures. This
 checks the native filter with identical source pixels, not the
 native vector raster or the original full frame.
+
+The padded straight-edge scan model also exactly reproduces all
+482,804 alpha samples of the pinned thin dilation source and all
+480,000 output alpha samples after extrema. The thicker erosion
+outline still differs at 1,140 source and 1,154 output alpha
+samples. The exact dilation result identifies a route to the
+vector-raster fix, but the model is not on the rendering path.
 
 ### Bound axis-aligned morphology input to its sampling reach
 

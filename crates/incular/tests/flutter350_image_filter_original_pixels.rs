@@ -55,7 +55,7 @@ fn capture_original_blur_and_morphology_scenes() {
 }
 
 #[test]
-fn frozen_padded_flutter_source_matches_live_morphology_interior_alpha() {
+fn frozen_padded_flutter_source_matches_live_morphology_pixels() {
     use incular_image::ImageHandle;
     use incular_rendering::FilterQuality;
     use incular_widgets::RawImage;
@@ -73,9 +73,9 @@ fn frozen_padded_flutter_source_matches_live_morphology_interior_alpha() {
         .build()
         .unwrap();
     let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
-    for (name, filter, radius) in [
-        ("dilate", ImageFilter::dilate(10., 10.), 10),
-        ("erode", ImageFilter::erode(1., 1.), 1),
+    for (name, filter) in [
+        ("dilate", ImageFilter::dilate(10., 10.)),
+        ("erode", ImageFilter::erode(1., 1.)),
     ] {
         let source = std::fs::read(directory.join(format!("{name}_padded_1.rgba"))).unwrap();
         let live = std::fs::read(directory.join(format!("{name}_live.rgba"))).unwrap();
@@ -104,11 +104,15 @@ fn frozen_padded_flutter_source_matches_live_morphology_interior_alpha() {
             (frame.width, frame.height),
             (PADDED_WIDTH as u32, PADDED_HEIGHT as u32),
         );
-        for y in radius..HEIGHT - radius {
-            for x in radius..WIDTH - radius {
-                let filtered_alpha = frame.rgba8[((y + 1) * PADDED_WIDTH + x + 1) * 4 + 3];
-                let live_alpha = live[(y * WIDTH + x) * 4 + 3];
-                assert_eq!(filtered_alpha, live_alpha, "{name} ({x}, {y})");
+        for y in 0..HEIGHT {
+            for x in 0..WIDTH {
+                let actual = ((y + 1) * PADDED_WIDTH + x + 1) * 4;
+                let expected = (y * WIDTH + x) * 4;
+                assert_eq!(
+                    frame.rgba8[actual..actual + 4],
+                    live[expected..expected + 4],
+                    "{name} ({x}, {y})",
+                );
             }
         }
     }
