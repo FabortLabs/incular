@@ -490,3 +490,22 @@ selection without producing a touch-haptic click. The native ordinary
 case uses painted handle artwork and a real text layout. All four
 pinned device variants and 53 focused native checks passed (21
 authored pinned runs in total); no original registration is added.
+
+### A custom magnifier follows the handle and the selectable, separately
+
+The configured Flutter lens appears at drag start, not at the
+word hold. It receives the physical grip (306, 360), the actual
+custom surface bounds (320, 250, 160, 100), and caret geometry
+(320, 336, 0, 14). When the recipient moves the endpoint locally,
+the grip reports (314, 364) and the caret moves to x=332; the two
+coordinates are not interchangeable. The same lens follows the
+gesture with a 25 px vertical offset, and cancellation removes its
+overlay without clearing the word.
+
+The custom Incular surface now accepts the neutral
+TextMagnifierConfiguration. It supplies measured view geometry with
+live selection points, retains the mounted lens through movement,
+and removes it on cancellation, clearing or unmount. Without the
+optional builder it creates no lens. Twenty-two pinned authored
+runs and 57 focused native checks passed. No original registration
+is added.

@@ -1155,3 +1155,101 @@ fn stylus_updates_rebase_to_the_live_selection_endpoint() {
     assert!(m.take().is_empty());
     assert_eq!(m.controller.selected_text(), "word");
 }
+
+#[test]
+fn a_custom_handle_lens_tracks_the_latest_caret_and_leaves_on_cancel() {
+    use PointerDeviceKind::Touch;
+    use incular_core::{Color, Rect};
+    use incular_widgets::{Center, MagnifierInfo, Positioned, TextMagnifierConfiguration};
+
+    const LENS: &str = "custom handle lens";
+    let infos = Rc::new(RefCell::new(Vec::<MagnifierInfo>::new()));
+    let captured = infos.clone();
+    let mut m = Mounted::with_layout(100., |surface| {
+        let lens = TextMagnifierConfiguration::new(move |info| {
+            captured.borrow_mut().push(info);
+            let at = info.global_gesture_position - Offset::new(0., 25.);
+            Some(
+                Positioned::builder()
+                    .left(at.x)
+                    .top(at.y)
+                    .width(14.)
+                    .height(12.)
+                    .child(
+                        Widget::box_(Size::new(14., 12.), Color::rgba(210, 30, 90, 255))
+                            .with_key(LENS),
+                    )
+                    .build()
+                    .into(),
+            )
+        })
+        .should_display_handles_in_magnifier(false);
+        Center::new(
+            SizedBox::new().width(160.).height(100.).child(
+                surface
+                    .magnifier_configuration(lens)
+                    .selection_handle_builder(|_, _| {
+                        Widget::box_(Size::new(22., 22.), Color::rgba(11, 23, 37, 255))
+                    }),
+            ),
+        )
+        .into()
+    });
+    m.spy.keep_handle_geometry.set(true);
+    m.spy.endpoints.set([
+        Some(SelectionPoint {
+            local_position: Offset::new(0., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Left,
+        }),
+        Some(SelectionPoint {
+            local_position: Offset::new(160., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Right,
+        }),
+    ]);
+    let word = Offset::new(380., 285.);
+    m.event(Touch, PointerPhase::Down, word, 1);
+    m.frame(502);
+    m.event(Touch, PointerPhase::Up, word, 503);
+    m.frame(720);
+    assert!(infos.borrow().is_empty());
+    assert!(m.runtime.tree().element_with_key(&LENS.into()).is_none());
+
+    let frame_info = |gesture, local_x| {
+        let field = Rect::from_origin_size(Offset::new(320., 250.), Size::new(160., 100.));
+        MagnifierInfo {
+            global_gesture_position: gesture,
+            current_line_boundaries: field,
+            caret_rect: Rect::from_origin_size(Offset::new(local_x, 336.), Size::new(0., 14.)),
+            field_bounds: field,
+        }
+    };
+    let down = Offset::new(306., 360.);
+    m.event(Touch, PointerPhase::Down, down, 1000);
+    m.frame(1008);
+    assert_eq!(infos.borrow().last(), Some(&frame_info(down, 320.)));
+    let marker = m.runtime.tree().element_with_key(&LENS.into()).unwrap();
+    assert_eq!(
+        m.runtime.tree().element_bounds(marker).unwrap().origin,
+        Offset::new(306., 335.)
+    );
+
+    m.spy.next_start_point.set(Some(Offset::new(12., 100.)));
+    let moved = Offset::new(314., 364.);
+    m.event(Touch, PointerPhase::Move, moved, 1016);
+    m.frame(1024);
+    assert_eq!(infos.borrow().last(), Some(&frame_info(moved, 332.)));
+    assert_eq!(
+        m.runtime.tree().element_with_key(&LENS.into()),
+        Some(marker)
+    );
+    assert_eq!(
+        m.runtime.tree().element_bounds(marker).unwrap().origin,
+        Offset::new(314., 339.)
+    );
+    m.event(Touch, PointerPhase::Cancel, moved, 1032);
+    m.frame(1040);
+    assert!(m.runtime.tree().element_with_key(&LENS.into()).is_none());
+    assert_eq!(m.controller.selected_text(), "word");
+}

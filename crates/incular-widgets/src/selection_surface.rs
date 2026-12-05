@@ -7,7 +7,8 @@ use std::{
 
 use incular_config::{Clip, StackFit, TargetPlatform};
 use incular_core::{
-    DragStartBehavior, Offset, PointerDeviceKind, TextDirection, reactivity::DependencySource,
+    DragStartBehavior, Offset, PointerDeviceKind, Rect, Size, TextDirection,
+    reactivity::DependencySource,
 };
 use incular_gestures::{
     ArenaGestureRecognizer, GestureCallbacks, GestureRecognizerFactoryWithHandlers,
@@ -19,11 +20,11 @@ use incular_rendering::LayerLink;
 
 use crate::{
     Builder, Center, CompositedTransformFollower, CompositedTransformTarget, Focus, FocusNode,
-    HitTestBehavior, OverlayPortal, Positioned, RawGestureDetector,
+    HitTestBehavior, IgnorePointer, MagnifierInfo, OverlayPortal, Positioned, RawGestureDetector,
     SelectableRegionSelectionStatusNotifier, SelectedContent, SelectionAreaController,
     SelectionDetails, SelectionEvent, SelectionPoint, SelectionResult, SizedBox, Stack,
-    TextSelectionHandle, TextSelectionHandleBuilder, TextSelectionHandleLayout,
-    TransientDismissPolicy, TransientRole, Widget,
+    TextMagnifierConfiguration, TextSelectionHandle, TextSelectionHandleBuilder,
+    TextSelectionHandleLayout, TransientDismissPolicy, TransientRole, Widget,
 };
 
 /// An application-defined selectable. Event positions are in view coordinates;
@@ -55,6 +56,7 @@ pub struct SelectableSurface {
     focus_node: FocusNode,
     platform: TargetPlatform,
     handle_builder: Option<TextSelectionHandleBuilder>,
+    magnifier: TextMagnifierConfiguration,
 }
 
 impl SelectableSurface {
@@ -67,6 +69,7 @@ impl SelectableSurface {
             focus_node: FocusNode::new(),
             platform: TargetPlatform::current(),
             handle_builder: None,
+            magnifier: TextMagnifierConfiguration::disabled(),
         }
     }
 
@@ -95,6 +98,14 @@ impl SelectableSurface {
         builder: impl for<'a> Fn(&crate::BuildContext<'a>, &TextSelectionHandle) -> Widget + 'static,
     ) -> Self {
         self.handle_builder = Some(Rc::new(builder));
+        self
+    }
+
+    /// Configures the view-space lens for an active handle drag.
+    /// No magnifier is built unless the caller supplies a builder.
+    #[must_use]
+    pub fn magnifier_configuration(mut self, configuration: TextMagnifierConfiguration) -> Self {
+        self.magnifier = configuration;
         self
     }
 
@@ -181,6 +192,7 @@ struct SurfaceHandles {
     shown: Cell<bool>,
     active_grips: Cell<[Option<ActiveGrip>; 2]>,
     drag_edges: [DeferredEdge; 2],
+    lens_gesture: Cell<Option<(usize, Offset)>>,
     status: RefCell<Option<SelectableRegionSelectionStatusNotifier>>,
     links: [LayerLink; 2],
     changes: DependencySource,
@@ -260,6 +272,7 @@ impl SurfaceHandles {
     }
 
     fn clear_drags(&self) {
+        self.update_lens(None);
         for edge in &self.drag_edges {
             edge.clear();
         }
@@ -286,6 +299,7 @@ impl SurfaceHandles {
         let was_dragging = positions[endpoint].take().is_some();
         self.active_grips.set(positions);
         if was_dragging && positions.iter().all(Option::is_none) {
+            self.update_lens(None);
             self.finalize_drag_status();
         }
     }
@@ -360,10 +374,17 @@ impl SurfaceHandles {
         })
     }
 
+    fn update_lens(&self, gesture: Option<(usize, Offset)>) {
+        if self.lens_gesture.replace(gesture) != gesture {
+            self.changes.notify();
+        }
+    }
+
     fn host(
         self: &Rc<Self>,
         child: Widget,
         build: TextSelectionHandleBuilder,
+        magnifier: TextMagnifierConfiguration,
         participant: Participant,
     ) -> Widget {
         let handles = self.clone();
@@ -392,6 +413,8 @@ impl SurfaceHandles {
             let direction = context.text_direction().unwrap_or(TextDirection::Ltr);
             let links = handles.links.clone();
             let build = build.clone();
+            let magnifier = magnifier.clone();
+            let lens_gesture = handles.lens_gesture.get();
             let participant = participant.clone();
             OverlayPortal::new(content)
                 .role(TransientRole::ContextMenu)
@@ -409,57 +432,95 @@ impl SurfaceHandles {
                     let overlay_to_view = geometry
                         .view_to_overlay
                         .and_then(|transform| transform.inverse());
-                    let followers = points.into_iter().enumerate().filter_map(|(index, point)| {
-                        let point = point?;
-                        let overlay_anchor = geometry
-                            .anchor_transform
-                            .transform_point(point.local_position);
-                        let anchor = overlay_to_view.map_or(overlay_anchor, |transform| {
-                            transform.transform_point(overlay_anchor)
-                        });
-                        let handle = TextSelectionHandle {
-                            handle_type: point.handle_type,
-                            anchor,
-                            line_height: point.line_height,
-                            direction,
-                        };
-                        let layout = TextSelectionHandleLayout::standard(handle.handle_type);
-                        let interactive = layout.interactive_rect(Offset::ZERO);
-                        let artwork = Center::new(
-                            SizedBox::new()
-                                .width(layout.size.width)
-                                .height(layout.size.height)
-                                .child(build(context, &handle)),
-                        );
-                        let callbacks = participant.handle_pan(index);
-                        let gesture = RawGestureDetector::new(artwork)
-                            .behavior(HitTestBehavior::Translucent)
-                            .exclude_from_semantics(true)
-                            .gesture(GestureRecognizerFactoryWithHandlers::new(
-                                PanGestureRecognizer::default,
-                                move |recognizer| recognizer.set_callbacks(callbacks.clone()),
-                            ));
-                        let follower =
-                            CompositedTransformFollower::new(links[index].clone(), gesture)
-                                .show_when_unlinked(false)
-                                .offset(interactive.origin);
-                        Some(
-                            Widget::from(
-                                Positioned::builder()
-                                    .left(0.)
-                                    .top(0.)
-                                    .width(interactive.size.width)
-                                    .height(interactive.size.height)
-                                    .child(follower)
-                                    .build(),
+                    let mut followers: Vec<Widget> = points
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(index, point)| {
+                            let point = point?;
+                            let overlay_anchor = geometry
+                                .anchor_transform
+                                .transform_point(point.local_position);
+                            let anchor = overlay_to_view.map_or(overlay_anchor, |transform| {
+                                transform.transform_point(overlay_anchor)
+                            });
+                            let handle = TextSelectionHandle {
+                                handle_type: point.handle_type,
+                                anchor,
+                                line_height: point.line_height,
+                                direction,
+                            };
+                            let layout = TextSelectionHandleLayout::standard(handle.handle_type);
+                            let interactive = layout.interactive_rect(Offset::ZERO);
+                            let artwork = Center::new(
+                                SizedBox::new()
+                                    .width(layout.size.width)
+                                    .height(layout.size.height)
+                                    .child(build(context, &handle)),
+                            );
+                            let callbacks = participant.handle_pan(index);
+                            let gesture = RawGestureDetector::new(artwork)
+                                .behavior(HitTestBehavior::Translucent)
+                                .exclude_from_semantics(true)
+                                .gesture(GestureRecognizerFactoryWithHandlers::new(
+                                    PanGestureRecognizer::default,
+                                    move |recognizer| recognizer.set_callbacks(callbacks.clone()),
+                                ));
+                            let follower =
+                                CompositedTransformFollower::new(links[index].clone(), gesture)
+                                    .show_when_unlinked(false)
+                                    .offset(interactive.origin);
+                            Some(
+                                Widget::from(
+                                    Positioned::builder()
+                                        .left(0.)
+                                        .top(0.)
+                                        .width(interactive.size.width)
+                                        .height(interactive.size.height)
+                                        .child(follower)
+                                        .build(),
+                                )
+                                .with_key(if index == 0 {
+                                    "start handle"
+                                } else {
+                                    "end handle"
+                                }),
                             )
-                            .with_key(if index == 0 {
-                                "start handle"
+                        })
+                        .collect();
+                    if let Some((endpoint, gesture)) = lens_gesture
+                        && let Some(point) = points[endpoint]
+                    {
+                        let overlay_origin =
+                            geometry.anchor_transform.transform_point(Offset::ZERO);
+                        let field_origin = overlay_to_view.map_or(overlay_origin, |transform| {
+                            transform.transform_point(overlay_origin)
+                        });
+                        let field_bounds =
+                            Rect::from_origin_size(field_origin, geometry.info.child_size);
+                        let caret_rect = Rect::from_origin_size(
+                            field_origin + point.local_position
+                                - Offset::new(0., point.line_height),
+                            Size::new(0., point.line_height),
+                        );
+                        if let Some(lens) = magnifier.build(MagnifierInfo {
+                            global_gesture_position: gesture,
+                            current_line_boundaries: field_bounds,
+                            caret_rect,
+                            field_bounds,
+                        }) {
+                            let lens = Widget::from(IgnorePointer::new(
+                                Stack::new([lens])
+                                    .fit(StackFit::Expand)
+                                    .clip_behavior(Clip::None),
+                            ))
+                            .with_key("custom selection magnifier");
+                            if magnifier.displays_handles_in_magnifier() {
+                                followers.push(lens);
                             } else {
-                                "end handle"
-                            }),
-                        )
-                    });
+                                followers.insert(0, lens);
+                            }
+                        }
+                    }
                     Stack::new(followers)
                         .fit(StackFit::Expand)
                         .clip_behavior(Clip::None)
@@ -480,6 +541,7 @@ struct Participant {
     pointer: Rc<SurfacePointer>,
     handles: Option<Rc<SurfaceHandles>>,
     haptics: Option<crate::tree::HapticFeedbackSink>,
+    magnifier_enabled: bool,
 }
 
 impl Participant {
@@ -600,17 +662,22 @@ impl Participant {
         let end = self.clone();
         let cancel = handles.clone();
         let platform = self.platform;
+        let magnifier_enabled = self.magnifier_enabled;
         let mut callbacks = GestureCallbacks {
             drag_start_behavior: DragStartBehavior::Start,
             on_pan_start: Some(Rc::new(move |details| {
                 if start.permits_grip(endpoint, platform) {
                     // The drag moves the line endpoint, not the finger's
                     // grip in the enlarged hit box.
+                    let grip = start.grip_anchor(endpoint);
                     start.begin_drag(
                         endpoint,
-                        start.grip_anchor(endpoint),
+                        grip,
                         details.kind == Some(PointerDeviceKind::Touch),
                     );
+                    if magnifier_enabled && grip.is_some() {
+                        start.update_lens(Some((endpoint, details.global_position)));
+                    }
                 }
             })),
             on_pan_update: Some(Rc::new(move |details| {
@@ -646,6 +713,9 @@ impl Participant {
                 // Dispatch may clear the geometry. Do not reenter the
                 // changing state for a retired drag.
                 if handles.drag_edges[endpoint].generation.get() == generation {
+                    if magnifier_enabled {
+                        handles.update_lens(Some((endpoint, details.global_position)));
+                    }
                     update.begin();
                 }
             })),
@@ -868,6 +938,7 @@ impl SelectableSurface {
             pointer: mounted.pointer.clone(),
             handles: handles.clone(),
             haptics: context.haptic_feedback(),
+            magnifier_enabled: self.magnifier.has_builder(),
         };
         let touch_callbacks = participant.tap_and_drag(false);
         let long_press = participant.long_press();
@@ -943,7 +1014,9 @@ impl SelectableSurface {
                 }),
         );
         match (handles, self.handle_builder.clone()) {
-            (Some(handles), Some(builder)) => handles.host(child, builder, participant),
+            (Some(handles), Some(builder)) => {
+                handles.host(child, builder, self.magnifier.clone(), participant)
+            }
             _ => child,
         }
     }

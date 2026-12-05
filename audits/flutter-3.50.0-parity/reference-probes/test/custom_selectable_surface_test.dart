@@ -1148,4 +1148,71 @@ void main() {
       });
     }
   }
+  testWidgets(
+    'A custom handle lens follows live geometry and leaves on cancel',
+    (tester) async {
+      final events = <SelectionEvent>[];
+      ValueNotifier<MagnifierInfo>? lens;
+      const lensKey = Key('custom handle lens');
+      await tester.pumpWidget(
+        _content(
+          Center(
+            child: SizedBox(
+              width: 160,
+              height: 100,
+              child: SelectableRegion(
+                selectionControls: _VisibleHandles(),
+                magnifierConfiguration: TextMagnifierConfiguration(
+                  shouldDisplayHandlesInMagnifier: false,
+                  magnifierBuilder: (context, controller, information) {
+                    lens = information;
+                    return ValueListenableBuilder<MagnifierInfo>(
+                      valueListenable: information,
+                      builder: (_, info, _) => Positioned(
+                        left: info.globalGesturePosition.dx,
+                        top: info.globalGesturePosition.dy - 25,
+                        child: const SizedBox(
+                          key: lensKey,
+                          width: 14,
+                          height: 12,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                child: _Target(events, selectOnWord: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.longPressAt(const Offset(380, 285));
+      await tester.pumpAndSettle();
+      expect(find.byKey(lensKey), findsNothing);
+
+      final drag = await tester.startGesture(const Offset(306, 360));
+      addTearDown(drag.removePointer);
+      await tester.pump();
+      expect(find.byKey(lensKey), findsOneWidget);
+      const field = Rect.fromLTWH(320, 250, 160, 100);
+      expect(lens!.value.globalGesturePosition, const Offset(306, 360));
+      expect(lens!.value.fieldBounds, field);
+      expect(lens!.value.currentLineBoundaries, field);
+      expect(lens!.value.caretRect, const Rect.fromLTWH(320, 336, 0, 14));
+      expect(tester.getTopLeft(find.byKey(lensKey)), const Offset(306, 335));
+
+      final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+      target.nextStartPoint = const Offset(12, 100);
+      await drag.moveBy(const Offset(8, 4));
+      await tester.pump();
+      expect(lens!.value.globalGesturePosition, const Offset(314, 364));
+      expect(lens!.value.caretRect, const Rect.fromLTWH(332, 336, 0, 14));
+      expect(tester.getTopLeft(find.byKey(lensKey)), const Offset(314, 339));
+
+      await drag.cancel();
+      await tester.pumpAndSettle();
+      expect(find.byKey(lensKey), findsNothing);
+      expect(target.getSelectedContent()?.plainText, 'word');
+    },
+  );
 }
