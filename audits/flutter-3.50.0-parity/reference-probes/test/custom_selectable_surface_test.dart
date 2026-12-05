@@ -1454,4 +1454,68 @@ void main() {
       TargetPlatform.macOS,
     }),
   );
+  for (final mapHits in [true, false]) {
+    testWidgets(
+      'Secondary selection uses painted bounds, transformHitTests=$mapHits',
+      (tester) async {
+        final events = <SelectionEvent>[];
+        await tester.pumpWidget(
+          _content(
+            Center(
+              child: Transform.rotate(
+                angle: 0.7853981633974483,
+                transformHitTests: mapHits,
+                child: SizedBox(
+                  width: 160,
+                  height: 100,
+                  child: SelectableRegion(
+                    selectionControls: _VisibleHandles(),
+                    child: _Target(events, selectOnWord: true),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+        target.selectionRectOverride = const Rect.fromLTWH(25, 10, 35, 30);
+        await tester.longPressAt(const Offset(391, 256));
+        await tester.pumpAndSettle();
+        expect(target.value.hasSelection, isTrue);
+        events.clear();
+
+        Future<void> rightClick(Offset point) async {
+          final gesture = await tester.startGesture(
+            point,
+            kind: PointerDeviceKind.mouse,
+            buttons: kSecondaryMouseButton,
+          );
+          addTearDown(gesture.removePointer);
+          await tester.pump();
+          await gesture.up();
+          await tester.pumpAndSettle();
+        }
+
+        // Inside the world bounding box but outside the local rectangle.
+        const nearCorner = Offset(411, 270);
+        final localRect = target.selectionRectOverride!;
+        expect(localRect.contains(target.globalToLocal(nearCorner)), isFalse);
+        expect(
+          MatrixUtils.transformRect(
+            target.getTransformTo(null),
+            localRect,
+          ).contains(nearCorner),
+          isTrue,
+        );
+        await rightClick(nearCorner);
+        expect(events, isEmpty);
+        await rightClick(const Offset(430, 270));
+        expect(events.map((e) => e.type), [
+          SelectionEventType.startEdgeUpdate,
+          SelectionEventType.endEdgeUpdate,
+        ]);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+  }
 }

@@ -3600,8 +3600,29 @@ impl WidgetTree {
     }
 
     pub(super) fn gesture_callbacks(&self, element: ElementId) -> Option<GestureCallbacks> {
-        match self.elements.get(element.0)?.widget.kind() {
-            WidgetKind::Gesture { callbacks, .. } => Some((**callbacks).clone()),
+        let node = self.elements.get(element.0)?;
+        match node.widget.kind() {
+            WidgetKind::Gesture { callbacks, .. } => {
+                let mut callbacks = (**callbacks).clone();
+                if callbacks.secondary.on_tap_down.is_some()
+                    && let Some(target) = node
+                        .parent
+                        .and_then(|parent| self.elements.get(parent.0))
+                        .and_then(|parent| {
+                            parent
+                                .widget
+                                .environment_value::<crate::gestures::SecondaryTapPaintTarget>()
+                        })
+                {
+                    // The selected bounds follow the paint transform even
+                    // when Transform does not transform its pointer hits.
+                    let transform = self.element_paint_matrix_to(element, None).ok();
+                    let handler = target.0.clone();
+                    callbacks.secondary.on_tap_down =
+                        Some(Rc::new(move |details| handler(details, transform)));
+                }
+                Some(callbacks)
+            }
             WidgetKind::Draggable { source, .. } => {
                 // Flutter `_DraggableState.build`: no recognizer once
                 // `maxSimultaneousDrags` drags are active.

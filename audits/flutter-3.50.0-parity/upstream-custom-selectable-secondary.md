@@ -19,8 +19,8 @@ coordinates and selected text. Existing primary tap, drag, handle and
 editor-menu tests cover the neighboring input paths. All 30 expanded
 Flutter probes and 36 focused Rust tests passed.
 
-This selection-event comparison covers a translated surface. Rotated or
-projected selection bounds are not compared here.
+This selection-event comparison first covers a translated surface.
+The rotated case is checked separately below.
 It does not add an original Flutter registration to the coverage ledger.
 
 ## Optional custom menu
@@ -50,3 +50,25 @@ offset, and toggling the menu restores the exact empty frame. The
 neighboring handle/magnifier and border-free editor focus captures pass
 unchanged. The optional builder only opens on secondary click; automatic
 touch toolbars and operating-system menus are outside this comparison.
+
+## Rotated selection bounds
+
+The pinned target rotates 45° around its center. At (411, 270), the
+pointer is outside the original local selection rectangle but inside its
+transformed screen-space bounding rectangle. Flutter preserves the range
+without sending either edge event. At (430, 270), both endpoints instead
+move to that position. This holds with `transformHitTests` true or false.
+
+The previous native test at (411, 270) collapsed the range into a new
+caret. The custom detector now checks the mounted paint transform, rather
+than using a pointer's hit-test transform as a proxy for paint. The
+translated and half-open edge controls remain unchanged. The reference
+exercises two rotated policy variants; all 34 authored Flutter probes
+and all 77 focused Rust checks passed. The adjacent long lazy selection
+case retained 18, 64, 18 and 18 mounted rows through extension,
+contraction and clear. No device timing conclusion is drawn from it.
+This result does not compare a changing transform during tap arbitration
+or add an original Flutter registration.
+Four required headless Vulkan checks also passed after the gesture change:
+custom menu paint and cleanup, exact handle and magnifier coverage, and
+empty-editor click focus without an extra border.

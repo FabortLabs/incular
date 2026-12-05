@@ -7,8 +7,8 @@ use std::{
 
 use incular_config::{Clip, StackFit, TargetPlatform};
 use incular_core::{
-    DragStartBehavior, Offset, PointerDeviceKind, Rect, Size, TextDirection,
-    reactivity::DependencySource,
+    DragStartBehavior, Matrix4, Offset, Point64, PointerDeviceKind, Rect, Rect64, Size,
+    TextDirection, reactivity::DependencySource,
 };
 use incular_gestures::{
     ArenaGestureRecognizer, GestureCallbacks, GestureRecognizerFactoryWithHandlers,
@@ -841,7 +841,7 @@ impl Participant {
         self.controller.selection_status_notifier().finalize();
     }
 
-    fn secondary_press(&self, details: TapDownDetails) {
+    fn secondary_press(&self, details: TapDownDetails, paint_transform: Option<Matrix4>) {
         self.focus_node.request_focus();
         let position = details.global_position;
         if self.menu.host.is_shown()
@@ -858,17 +858,25 @@ impl Participant {
         if matches!(self.platform, TargetPlatform::Ios | TargetPlatform::MacOs) {
             self.event(SelectionEvent::SelectWord { position });
         } else {
-            let point = details.local_position;
             let inside = self
                 .controller
                 .selection_geometry()
                 .selection_rects
                 .iter()
                 .any(|rect| {
-                    point.x >= rect.origin.x
-                        && point.x < rect.origin.x + rect.size.width
-                        && point.y >= rect.origin.y
-                        && point.y < rect.origin.y + rect.size.height
+                    let x = f64::from(rect.origin.x);
+                    let y = f64::from(rect.origin.y);
+                    let rect = Rect64::new(
+                        x,
+                        y,
+                        x + f64::from(rect.size.width),
+                        y + f64::from(rect.size.height),
+                    );
+                    let (rect, point) = match paint_transform {
+                        Some(transform) => (transform.transform_rect(rect), position),
+                        None => (rect, details.local_position),
+                    };
+                    rect.contains(Point64::new(f64::from(point.x), f64::from(point.y)))
                 });
             if inside && self.platform != TargetPlatform::Linux {
                 self.show_handles();
@@ -1130,10 +1138,17 @@ impl SelectableSurface {
                 },
             ));
         let secondary = participant.clone();
-        let mouse = GestureDetector::new(mouse)
-            .behavior(HitTestBehavior::Translucent)
-            .exclude_from_semantics(true)
-            .on_secondary_tap_down(move |details| secondary.secondary_press(details));
+        let unprojected = participant.clone();
+        let mouse = Widget::environment_scope(
+            crate::gestures::SecondaryTapPaintTarget(Rc::new(move |details, transform| {
+                secondary.secondary_press(details, transform);
+            })),
+            GestureDetector::new(mouse)
+                .behavior(HitTestBehavior::Translucent)
+                .exclude_from_semantics(true)
+                .on_secondary_tap_down(move |details| unprojected.secondary_press(details, None))
+                .into(),
+        );
         let activity = context.find::<crate::tree::SelectionFocusActivity>();
         let selection = participant.clone();
         let child = Widget::from(

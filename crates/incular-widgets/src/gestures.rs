@@ -22,6 +22,11 @@ pub use incular_gestures::{
 
 use crate::{Widget, WidgetKind, macros::widget_from_kind};
 
+pub(crate) type PaintedSecondaryTap =
+    Rc<dyn Fn(TapDownDetails, Option<incular_core::Matrix4>)>;
+
+pub(crate) struct SecondaryTapPaintTarget(pub PaintedSecondaryTap);
+
 /// How a gesture detector behaves during hit testing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum HitTestBehavior {

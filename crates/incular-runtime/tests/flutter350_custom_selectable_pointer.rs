@@ -1486,3 +1486,46 @@ fn custom_secondary_menu_uses_live_selection_and_platform_toggle_rules() {
         );
     }
 }
+
+#[test]
+fn rotated_custom_surface_right_click_uses_painted_bounds_not_the_hit_map() {
+    use incular_widgets::{Center, Transform};
+    for transform_hit_tests in [true, false] {
+        let mut m = Mounted::with_layout(100., |surface| {
+            Center::new(
+                Transform::rotation(
+                    std::f32::consts::FRAC_PI_4,
+                    SizedBox::new()
+                        .width(160.)
+                        .height(100.)
+                        .child(surface.platform(TargetPlatform::Linux)),
+                )
+                .transform_hit_tests(transform_hit_tests),
+            )
+            .into()
+        });
+        m.runtime.set_text_target_platform(TargetPlatform::Linux);
+        m.spy
+            .selection_rect_override
+            .set(Some(Rect::from_origin_size(
+                Offset::new(25., 10.),
+                Size::new(35., 30.),
+            )));
+        let word = Offset::new(391., 256.);
+        m.event(PointerDeviceKind::Touch, PointerPhase::Down, word, 1);
+        m.frame(502);
+        m.event(PointerDeviceKind::Touch, PointerPhase::Up, word, 503);
+        m.frame(520);
+        assert_eq!(m.controller.selected_text(), "word");
+        m.take();
+
+        m.secondary_click(Offset::new(411., 270.), 1000);
+        assert_eq!(m.take(), [], "transform_hit_tests={transform_hit_tests}");
+        assert_eq!(m.controller.selected_text(), "word");
+        let outside = Offset::new(430., 270.);
+        m.secondary_click(outside, 1600);
+        assert_eq!(m.take(), [edge(outside, false), edge(outside, true)]);
+        assert!(m.controller.selected_text().is_empty());
+        assert!(m.focus.has_primary_focus());
+    }
+}
