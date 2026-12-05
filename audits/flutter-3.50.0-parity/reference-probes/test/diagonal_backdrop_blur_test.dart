@@ -1,0 +1,115 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  testWidgets('A diagonal backdrop blur follows the filter axes', (
+    tester,
+  ) async {
+    const key = ValueKey('capture');
+    Future<List<int>> capture(
+      double angle, {
+      double sigmaX = 4,
+      double sigmaY = 0,
+      bool clipped = false,
+    }) async {
+      final effect = ClipRect(
+        child: Transform.rotate(
+          angle: angle,
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: sigmaX, sigmaY: sigmaY),
+            blendMode: BlendMode.src,
+            child: const SizedBox.expand(),
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        Align(
+          alignment: Alignment.topLeft,
+          child: RepaintBoundary(
+            key: key,
+            child: SizedBox.square(
+              dimension: 48,
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    const ColoredBox(color: Color(0xff000000)),
+                    const Positioned(
+                      left: 22,
+                      top: 22,
+                      width: 4,
+                      height: 4,
+                      child: ColoredBox(color: Color(0xffff0000)),
+                    ),
+                    if (clipped)
+                      Positioned(
+                        left: 26,
+                        top: 26,
+                        width: 8,
+                        height: 8,
+                        child: effect,
+                      )
+                    else
+                      effect,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(key),
+      );
+      return (await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        final data = (await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        ))!;
+        final samples =
+            [
+                  (23, 23),
+                  (19, 19),
+                  (28, 28),
+                  (19, 28),
+                  (28, 19),
+                  (19, 23),
+                  (28, 23),
+                  (21, 26),
+                ]
+                .map(
+                  (point) =>
+                      data.getUint8((point.$2 * image.width + point.$1) * 4),
+                )
+                .toList();
+        image.dispose();
+        return samples;
+      }))!;
+    }
+
+    final flat = await capture(0);
+    final diagonal = await capture(math.pi / 4);
+    expect(flat[1], 0);
+    expect(flat[2], 0);
+    expect(diagonal[1], greaterThan(0));
+    expect(diagonal[2], greaterThan(0));
+    expect(diagonal[3], 0);
+    expect(diagonal[4], 0);
+    final reversed = await capture(-math.pi / 4);
+    final localY = await capture(math.pi / 4, sigmaX: 0, sigmaY: 4);
+    expect(reversed, localY);
+    expect(reversed[1], 0);
+    expect(reversed[3], greaterThan(0));
+    final dual = await capture(math.pi / 4, sigmaY: 2);
+    expect(dual[7], greaterThan(diagonal[7]));
+    expect(dual[1], greaterThan(15));
+    final clipped = await capture(math.pi / 4, clipped: true);
+    expect(clipped[0], 255);
+    expect(clipped[2], 39);
+  });
+}

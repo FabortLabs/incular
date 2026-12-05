@@ -213,7 +213,7 @@ pub(crate) struct BackdropRegion {
 #[derive(Clone, Debug)]
 pub(crate) enum BackdropOp {
     /// A Gaussian blur, sigma in logical pixels.
-    Blur(GaussianBlur),
+    Blur(BackdropGaussian),
     /// `ImageFilter.matrix`: each output device pixel shows the backdrop at
     /// this transform of its position.
     Matrix(Transform, ImageSampling),
@@ -223,12 +223,25 @@ pub(crate) enum BackdropOp {
     Chain(std::sync::Arc<[BackdropStage]>),
 }
 
+/// The target-space Gaussian, optionally with a rotated orthogonal basis.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BackdropGaussian {
+    pub(crate) blur: GaussianBlur,
+    pub(crate) axes: Option<[[f32; 2]; 2]>,
+}
+
+impl BackdropGaussian {
+    pub(crate) fn physical_sigma(self, scale: f32) -> [f32; 2] {
+        [self.blur.sigma_x, self.blur.sigma_y].map(|sigma| normalize_sigma(sigma * scale))
+    }
+}
+
 /// One stage of a [`BackdropOp::Chain`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum BackdropStage {
     /// A Gaussian blur, sigma in logical pixels.
     Blur {
-        blur: GaussianBlur,
+        blur: BackdropGaussian,
         tile_mode: incular_painting::TileMode,
         bounds: Option<BlurMaskBounds>,
     },
@@ -652,6 +665,18 @@ pub(crate) fn blur_read_margin(sigma_physical: f32, downsample_factor: u32) -> u
     } else {
         margin.max(1)
     }
+}
+
+/// Full-resolution support of a directional pass, including bilinear taps.
+pub(crate) fn directional_blur_margin(sigma: f32, axis: [f32; 2]) -> [u32; 2] {
+    let radius = blur_read_margin(sigma, 1);
+    axis.map(|component| {
+        if radius == 0 || component == 0. {
+            0
+        } else {
+            (component.abs() * radius as f32).ceil() as u32 + 1
+        }
+    })
 }
 
 /// A rectangle of device pixels in a render target.

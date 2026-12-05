@@ -34,12 +34,31 @@ fn inside(px: vec2<f32>) -> bool {
 fn fetch(px: vec2<f32>) -> vec4<f32> {
   return textureSampleLevel(source, source_sampler, (px + vec2<f32>(0.5)) / params.source_size, 0.);
 }
+fn decal_texel(px: vec2<i32>) -> vec4<f32> {
+  if (any(px < vec2<i32>(0)) || any(px >= vec2<i32>(params.source_size))) {
+    return vec4<f32>(0.);
+  }
+  return textureLoad(source, px, 0);
+}
+fn fetch_diagonal(px: vec2<f32>) -> vec4<f32> {
+  if (params.sampling_mode != 0u) { return fetch(px); }
+  let lower = vec2<i32>(floor(px));
+  let f = fract(px);
+  let top = mix(decal_texel(lower), decal_texel(lower + vec2<i32>(1, 0)), f.x);
+  let bottom = mix(decal_texel(lower + vec2<i32>(0, 1)), decal_texel(lower + vec2<i32>(1, 1)), f.x);
+  return mix(top, bottom, f.y);
+}
 // Taps k and k + 1 on one side (`side` = +1 or -1) of `base`. One linear
 // fetch between them when both lie in the source; otherwise only the one
 // inside, at its own centre, so a decal edge preserves its transparent tap.
 fn pair(base: vec2<f32>, tap: vec4<f32>, side: f32) -> vec4<f32> {
   let first = base + params.direction * (side * tap.x);
   let second = base + params.direction * (side * (tap.x + 1.));
+  // One weighted-position fetch is equivalent to two taps only on a
+  // texture axis. A diagonal crosses the bilinear interpolation grid.
+  if (params.direction.x != 0. && params.direction.y != 0.) {
+    return fetch_diagonal(first) * tap.z + fetch_diagonal(second) * tap.w;
+  }
   let first_in = inside(first);
   let second_in = tap.w == 0. || inside(second);
   if (first_in && second_in) {
@@ -110,7 +129,7 @@ fn exact_coverage(position: vec2<f32>) -> vec4<f32> {
   // ends lie inside it every tap between them does too: interior pixels,
   // nearly all of them, take the same fetches without the per-tap edge tests.
   let reach = params.direction * (params.weights[params.radius].x + 1.);
-  if (params.radius > 0u && inside(base - reach) && inside(base + reach)) {
+  if (params.radius > 0u && (params.direction.x == 0. || params.direction.y == 0.) && inside(base - reach) && inside(base + reach)) {
     // One reciprocal serves the whole kernel: each tap is the centre's
     // coordinate moved along the pass direction, a multiply-add per fetch
     // instead of a division.

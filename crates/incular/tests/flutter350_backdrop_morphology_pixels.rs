@@ -104,6 +104,105 @@ fn backdrop_gaussian_follows_scale_and_quarter_turns_on_both_lowerings() {
 }
 
 #[test]
+fn diagonal_backdrop_blur_follows_the_filter_axis() {
+    use incular_rendering::{BlendMode, GaussianBlur, TileMode};
+    use incular_widgets::Transform;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let extent = Size::new(48., 48.);
+    let mut tree = WidgetTree::new();
+    let mut retained = None;
+    let mut capture = |angle, sigma_x, sigma_y, configured, clipped| {
+        let filter = if configured {
+            BackdropFilter::image_filter(
+                ImageFilter::blur_with_tile_mode(sigma_x, sigma_y, TileMode::Decal),
+                SizedBox::expand(),
+            )
+            .unwrap()
+        } else {
+            BackdropFilter::new(GaussianBlur::new(sigma_x, sigma_y), SizedBox::expand())
+        }
+        .blend_mode(BlendMode::Src);
+        let effect = ClipRect::new(Transform::rotation(angle, filter));
+        let effect = if clipped {
+            Positioned::new(effect)
+                .left(26.)
+                .top(26.)
+                .width(8.)
+                .height(8.)
+                .into()
+        } else {
+            effect.into()
+        };
+        let scene = RepaintBoundary::new(
+            Stack::new([
+                Widget::box_(extent, Color::BLACK),
+                Positioned::new(Widget::box_(
+                    Size::new(4., 4.),
+                    Color::from_argb32(0xffff0000),
+                ))
+                .left(22.)
+                .top(22.)
+                .width(4.)
+                .height(4.)
+                .into(),
+                effect,
+            ])
+            .fit(StackFit::Expand),
+        )
+        .into();
+        let root = if let Some(root) = retained {
+            tree.update(root, scene).unwrap();
+            root
+        } else {
+            let root = tree.mount(scene).unwrap();
+            retained = Some(root);
+            root
+        };
+        tree.layout(Constraints::tight(extent)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let snapshot = tree.record_repaint_boundary_for_image(root, 1.).unwrap();
+        let frame = renderer.capture_layer_image(&snapshot).unwrap();
+        [
+            (23, 23),
+            (19, 19),
+            (28, 28),
+            (19, 28),
+            (28, 19),
+            (19, 23),
+            (28, 23),
+            (21, 26),
+        ]
+        .map(|(x, y)| frame.rgba8[(y * 48 + x) * 4])
+    };
+    let angle = std::f32::consts::FRAC_PI_4;
+    for configured in [false, true] {
+        let flat = capture(0., 4., 0., configured, false);
+        assert_eq!(&flat[1..5], &[0, 0, 0, 0]);
+        let diagonal = capture(angle, 4., 0., configured, false);
+        assert!(diagonal[1] >= 25 && diagonal[2] >= 25, "{diagonal:?}");
+        assert_eq!(&diagonal[3..5], &[0, 0]);
+        let reversed = capture(-angle, 4., 0., configured, false);
+        let local_y = capture(angle, 0., 4., configured, false);
+        assert_eq!(reversed, local_y);
+        assert_eq!(reversed[1], 0);
+        assert!(reversed[3] >= 25, "{reversed:?}");
+        let dual = capture(angle, 4., 2., configured, false);
+        assert!(dual[7] > diagonal[7] && dual[1] > 15, "{dual:?}");
+        let clipped = capture(angle, 4., 0., configured, true);
+        assert_eq!(clipped[0], 255);
+        assert!(
+            clipped[2] >= 25 && clipped[2].abs_diff(diagonal[2]) <= 12,
+            "{clipped:?}"
+        );
+    }
+}
+
+#[test]
 fn omitted_backdrop_blur_mirrors_at_the_target_edge() {
     use incular_rendering::{BlendMode, GaussianBlur, ImageFilterConfig, TileMode};
 

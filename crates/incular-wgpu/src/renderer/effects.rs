@@ -927,6 +927,84 @@ impl WgpuRenderer {
         self.add_effect_cache_bytes(bytes);
     }
 
+    /// Blurs along the projected local axes, without downsampling the scene
+    /// lattice. Only the second pass's support needs intermediate pixels.
+    pub(super) fn encode_directional_blur(
+        &mut self,
+        passes: &mut EffectPasses,
+        job: &BlurJob<'_>,
+        axes: [[f32; 2]; 2],
+        viewport: [u32; 2],
+    ) -> Result<(OffscreenTarget, Vec<OffscreenTarget>), RendererError> {
+        let mut pass = |renderer: &mut Self,
+                        source: &wgpu::TextureView,
+                        origin: [f32; 2],
+                        size: [f32; 2],
+                        output: PixelRect,
+                        index: usize,
+                        normalize: bool| {
+            let kernel = renderer.blur_kernel(job.sigma[index], 1, job.profile);
+            let target = renderer.take_effect_temp(output.width, output.height);
+            renderer.record_effect_pass(
+                passes,
+                source,
+                &target.color_view,
+                &blur_params(
+                    [origin[0] - output.x as f32, origin[1] - output.y as f32],
+                    size,
+                    [output.width as f32, output.height as f32],
+                    axes[index],
+                    &kernel,
+                    sampling_code(job.tile_mode),
+                    normalize,
+                ),
+                true,
+            )?;
+            if index == 0 {
+                renderer.counters.blur_horizontal_passes += 1;
+            } else {
+                renderer.counters.blur_vertical_passes += 1;
+            }
+            Ok::<_, RendererError>(target)
+        };
+
+        self.counters.blur_output_texels += job.output.area();
+        if job.sigma.iter().any(|sigma| *sigma <= f32::EPSILON) {
+            let index = usize::from(job.sigma[0] <= f32::EPSILON);
+            let output = pass(
+                self,
+                job.source,
+                job.source_origin,
+                job.source_size,
+                job.output,
+                index,
+                job.opaque_normalization,
+            )?;
+            return Ok((output, Vec::new()));
+        }
+        let [x, y] = directional_blur_margin(job.sigma[1], axes[1]);
+        let mid = job.output.expanded(x, y, 1, viewport[0], viewport[1]);
+        let intermediate = pass(
+            self,
+            job.source,
+            job.source_origin,
+            job.source_size,
+            mid,
+            0,
+            false,
+        )?;
+        let output = pass(
+            self,
+            &intermediate.color_view,
+            [mid.x as f32, mid.y as f32],
+            [mid.width as f32, mid.height as f32],
+            job.output,
+            1,
+            job.opaque_normalization,
+        )?;
+        Ok((output, vec![intermediate]))
+    }
+
     /// Records the passes of `job` into `passes`: at full resolution a
     /// horizontal pass over the output columns and every input row, then a
     /// vertical pass into the output; downsampled, a box downsample of the

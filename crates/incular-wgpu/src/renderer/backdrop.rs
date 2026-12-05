@@ -18,20 +18,58 @@ use crate::d3d11 as wgpu;
 // A lone backdrop Gaussian defaults to Mirror, unlike a subtree image filter.
 const BACKDROP_GAUSSIAN_TILE: incular_painting::TileMode = incular_painting::TileMode::Mirror;
 
-fn backdrop_gaussian_for_placement(blur: GaussianBlur, transform: Transform) -> GaussianBlur {
+fn backdrop_gaussian_for_placement(
+    blur: GaussianBlur,
+    transform: Transform,
+    oriented_scale: Option<f32>,
+) -> BackdropGaussian {
+    let fallback = BackdropGaussian { blur, axes: None };
     let [xx, yx, xy, yy, _, _] = transform.coefficients();
-    let (sigma_x, sigma_y) = if xy == 0. && yx == 0. && (xx != 1. || yy != 1.) {
-        (f64::from(blur.sigma_x) * xx.abs(), f64::from(blur.sigma_y) * yy.abs())
+    let with_axes = |sigma_x: f64, sigma_y: f64, axes| BackdropGaussian {
+        blur: GaussianBlur::new(sigma_x as f32, sigma_y as f32),
+        axes,
+    };
+    let [x, y] = [f64::from(blur.sigma_x), f64::from(blur.sigma_y)];
+    if xy == 0. && yx == 0. {
+        return if xx == 1. && yy == 1. {
+            fallback
+        } else {
+            with_axes(x * xx.abs(), y * yy.abs(), None)
+        };
     } else if xx == 0. && yy == 0. {
         // A quarter turn permutes the two axes. The signs don't affect
         // the width of a symmetric kernel.
-        (f64::from(blur.sigma_y) * xy.abs(), f64::from(blur.sigma_x) * yx.abs())
-    } else {
-        return blur;
+        return with_axes(y * xy.abs(), x * yx.abs(), None);
+    }
+    let Some(dpr) = oriented_scale else {
+        return fallback;
     };
-    // The separable target-space passes can express these axes exactly.
-    // DPR is applied later; don't include it in this placement scale.
-    GaussianBlur::new(sigma_x as f32, sigma_y as f32)
+    let width = xx.hypot(yx);
+    let height = xy.hypot(yy);
+    let dot = xx * xy + yx * yy;
+    if !width.is_finite()
+        || !height.is_finite()
+        || width == 0.
+        || height == 0.
+        || dot.abs() > 1.0e-6 * width * height
+    {
+        return fallback;
+    }
+    let rotated = with_axes(
+        x * width,
+        y * height,
+        Some([
+            [(xx / width) as f32, (yx / width) as f32],
+            [(xy / height) as f32, (yy / height) as f32],
+        ]),
+    );
+    let [sigma_x, sigma_y] = rotated.physical_sigma(dpr);
+    if choose_blur_downsample_factor(sigma_x.max(sigma_y)) == 1 {
+        rotated
+    } else {
+        // Rotating an anisotropic downsample grid is a different path.
+        fallback
+    }
 }
 
 impl WgpuRenderer {
@@ -104,7 +142,7 @@ impl WgpuRenderer {
                 for stage in filter.stages() {
                     stages.push(match stage {
                         incular_painting::ImageFilter::Blur(blur) => BackdropStage::Blur {
-                            blur: backdrop_gaussian_for_placement(blur, transform),
+                            blur: backdrop_gaussian_for_placement(blur, transform, Some(scale)),
                             tile_mode: implicit_tile,
                             bounds: None,
                         },
@@ -126,7 +164,9 @@ impl WgpuRenderer {
                                 None => None,
                             };
                             BackdropStage::Blur {
-                                blur: backdrop_gaussian_for_placement(sampled.blur, transform),
+                                blur: backdrop_gaussian_for_placement(
+                                    sampled.blur, transform, bounds.is_none().then_some(scale),
+                                ),
                                 tile_mode: sampled.tile_mode,
                                 bounds,
                             }
@@ -190,17 +230,17 @@ impl WgpuRenderer {
                 )
             }
             (None, None) => {
-                let blur = backdrop_gaussian_for_placement(blur, transform);
-                let sigma_x = normalize_sigma(blur.sigma_x * scale);
-                let sigma_y = normalize_sigma(blur.sigma_y * scale);
+                let blur = backdrop_gaussian_for_placement(blur, transform, Some(scale));
+                let [sigma_x, sigma_y] = blur.physical_sigma(scale);
                 let factor = choose_blur_downsample_factor(sigma_x.max(sigma_y));
-                let input = visible.expanded(
-                    blur_read_margin(sigma_x, factor),
-                    blur_read_margin(sigma_y, factor),
-                    factor,
-                    width,
-                    height,
-                );
+                let [margin_x, margin_y] = if let Some([x_axis, y_axis]) = blur.axes {
+                    let [xx, yx] = directional_blur_margin(sigma_x, x_axis);
+                    let [xy, yy] = directional_blur_margin(sigma_y, y_axis);
+                    [xx + xy, yx + yy]
+                } else {
+                    [blur_read_margin(sigma_x, factor), blur_read_margin(sigma_y, factor)]
+                };
+                let input = visible.expanded(margin_x, margin_y, factor, width, height);
                 (
                     BackdropOp::Blur(blur),
                     BackdropRegion {
@@ -492,10 +532,7 @@ impl WgpuRenderer {
         let generation = u64::MAX - self.counters.frames;
         match op {
             BackdropOp::Blur(blur) => {
-                let sigma = [
-                    normalize_sigma(blur.sigma_x * scale),
-                    normalize_sigma(blur.sigma_y * scale),
-                ];
+                let sigma = blur.physical_sigma(scale);
                 let downsample_factor = choose_blur_downsample_factor(sigma[0].max(sigma[1]));
                 // Target pixels are the common frame; the capture holds
                 // `covered` of them.
@@ -511,7 +548,10 @@ impl WgpuRenderer {
                     opaque_normalization: false,
                     downsample_factor,
                 };
-                let blurred = self.encode_blur(&mut passes, &job);
+                let blurred = match blur.axes {
+                    Some(axes) => self.encode_directional_blur(&mut passes, &job, axes, [width, height]),
+                    None => self.encode_blur(&mut passes, &job),
+                };
                 self.submit_effect_passes(passes);
                 let (target, temps) = blurred?;
                 for temp in temps {
@@ -547,10 +587,7 @@ impl WgpuRenderer {
                             tile_mode,
                             bounds,
                         } => {
-                            let sigma = [
-                                normalize_sigma(blur.sigma_x * scale),
-                                normalize_sigma(blur.sigma_y * scale),
-                            ];
+                            let sigma = blur.physical_sigma(scale);
                             let mut blur_passes =
                                 self.begin_effect_passes("incular backdrop chain");
                             // Exact zero sigma returns the unmodified source, even for a
@@ -600,7 +637,10 @@ impl WgpuRenderer {
                                     sigma[0].max(sigma[1]),
                                 ),
                             };
-                            let blurred = self.encode_blur(&mut blur_passes, &job);
+                            let blurred = match blur.axes {
+                                Some(axes) => self.encode_directional_blur(&mut blur_passes, &job, axes, [width, height]),
+                                None => self.encode_blur(&mut blur_passes, &job),
+                            };
                             self.submit_effect_passes(blur_passes);
                             if let Some(masked) = masked {
                                 self.recycle_effect_temp(masked);

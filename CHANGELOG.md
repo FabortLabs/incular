@@ -895,6 +895,7 @@ a version and date when publishing.
 
 - Backdrop blur now scales its horizontal and vertical kernels with an
   axis-aligned widget transform and swaps those axes at quarter turns.
+  Full-resolution Gaussian blurs also follow rotated orthogonal axes.
 
 - Switching between the static blur shortcut and an explicit Gaussian
   filter now keeps the same retained image-filter layer.

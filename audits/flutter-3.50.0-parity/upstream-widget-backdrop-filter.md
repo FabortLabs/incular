@@ -76,7 +76,30 @@ axis permutation now swaps the local sigmas and applies the magnitude
 of each placement coefficient before capture and filtering. The
 updated Vulkan probe compares both rotation signs, both output axes,
 and the optimized and configured paths; its scale controls still pass.
-This does not claim arbitrary-angle or sheared Gaussian parity.
+
+### Full-resolution rotated Gaussian passes
+
+The pinned `diagonal_backdrop_blur_test.dart` uses a 4×4 red source on
+black, then rotates an anisotropic backdrop filter around the unchanged
+source. Along the 45° blur axis Flutter reads red 42 at (19,19) and
+(28,28), with zero at the perpendicular controls. The native baseline
+read zero on all four diagonal controls and still blurred horizontally.
+
+For orthogonal placements at full source resolution, wgpu now filters
+along the projected local axes. The capture grows by the combined
+directional support, the intermediate region grows only by the second
+pass's support, and a zero-sigma axis needs no pass. Diagonal taps are
+sampled separately, because the weighted-tap shortcut is exact only
+along a texture axis. Decal reads transparent texels outside its source.
+
+The pinned probe and required Vulkan capture compare both rotation
+directions, the X-only and Y-only equivalents, a blur with both sigmas
+nonzero, and a small receiving clip whose red source lies outside it.
+The clipped control preserves the incoming blur without changing an
+outside pixel. These are directional/coverage comparisons, not an exact
+cross-renderer golden. This does not cover shear, rotated downsampling,
+or bounded diagonal filtering, and adds no original registration.
+The pinned probe and ten focused Vulkan backdrop checks passed.
 
 ## A lone backdrop Gaussian defaults to Mirror
 
