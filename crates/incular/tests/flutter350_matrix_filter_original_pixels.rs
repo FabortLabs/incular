@@ -358,6 +358,82 @@ fn half_scale_mip_rounds_byte_samples_like_flutter() {
 }
 
 #[test]
+fn half_scale_oval_ink_does_not_leave_a_mip_tail_below_the_shape() {
+    use incular_core::Rect;
+    use incular_rendering::{Canvas, CornerRadii, Paint, RRect};
+    use incular_widgets::CustomPaint;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let size = Size::new(20., 16.);
+    let blue = Color::rgba(0, 0, 255, 255);
+    let red = Color::rgba(255, 0, 0, 255);
+    for (radius, red_edge, red_body) in [
+        (2., [0; 5], [255, 255, 255, 233, 26]),
+        (3., [10, 10, 10, 8, 2], [223, 223, 223, 206, 20]),
+        (4., [0; 5], [255, 255, 255, 233, 26]),
+    ] {
+        let center = Offset::new(8., 14. - radius);
+        for rounded in [false, true] {
+            let mut canvas = Canvas::default();
+            if rounded {
+                canvas.rrect(
+                    RRect {
+                        rect: Rect::from_origin_size(
+                            center - Offset::new(radius, radius),
+                            Size::new(radius * 2., radius * 2.),
+                        ),
+                        radii: CornerRadii::uniform(radius),
+                    },
+                    blue,
+                );
+            } else {
+                canvas.draw_circle(center, radius, &Paint::new().color(blue));
+            }
+            canvas.draw_rect(
+                Rect::from_origin_size(Offset::new(18., -3.), Size::new(2., 11.)),
+                &Paint::new().color(red),
+            );
+            let root = ImageFiltered::new(
+                ImageFilter::matrix(Affine::scale(0.5)),
+                CustomPaint::new(size, canvas.finish()),
+            )
+            .unwrap();
+            let frame = capture_sized(&mut renderer, root.into(), size);
+            // The source circle ends at y=14; its scaled output is
+            // transparent from y=7. Check the ink above it so dropping
+            // the whole draw cannot pass the vacated-row assertion.
+            assert!(frame.rgba8[7 * 20 * 4..].iter().all(|&byte| byte == 0));
+            let last_row_ink = (6 * 20 + 4) * 4;
+            assert_eq!(&frame.rgba8[last_row_ink..last_row_ink + 3], &[0, 0, 255]);
+            assert!(frame.rgba8[last_row_ink + 3] >= 198);
+            for y in 0..7 {
+                for x in 7..20 {
+                    let alpha = match x {
+                        8 if y < 5 => red_edge[y],
+                        9 if y < 5 => red_body[y],
+                        _ => 0,
+                    };
+                    let expected = if alpha == 0 {
+                        [0; 4]
+                    } else {
+                        [255, 0, 0, alpha]
+                    };
+                    let at = (y * 20 + x) * 4;
+                    assert_eq!(
+                        &frame.rgba8[at..at + 4],
+                        &expected,
+                        "radius {radius}, rounded {rounded}, at ({x},{y})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn nearest_matrix_filters_cull_remote_ink_without_cutting_visible_pixels() {
     use incular_core::Rect;
     use incular_rendering::{Canvas, FilterQuality, Paint};

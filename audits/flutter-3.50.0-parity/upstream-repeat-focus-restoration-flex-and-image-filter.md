@@ -532,3 +532,27 @@ pixels. The mounted scale original has 478,264 exact pixels and
 1,617 visible differences above one premultiplied level; its extra
 bottom row remains. The rotated original and shared bitmap have
 unchanged results. No original registration changed disposition.
+
+### A rounded source must not add an empty row to the mip grid
+
+The pinned `matrix_half_scale_oval_extent_test.dart` uses circles with
+radii 2, 3 and 4, all ending at physical y=14, and a red rectangle
+overflowing the top. It checks both a circle and an equivalent solid
+rounded rectangle. Every half-scale result is transparent from y=7.
+Before the fix, both native drawing paths added blue at y=7; alpha
+reached 27. The odd-width input with radius 3 also changed distant
+red pixels, for example returning alpha 255 instead of 223.
+
+The same tight-source path used for simple half-scale rectangle groups
+now accepts solid rounded rectangles and recognized closed ovals whose
+translated bounds align to the active device pixel grid. It uses the
+actual source bounds for mip allocation and limits the filtered result
+to the transformed occupied extent. Fractional bounds and nontranslation
+placements keep the general path. An arbitrary path is not inferred
+from its bounding box.
+
+Both native lowering paths now match the complete transparent tail
+and the overflow rectangle in all six checks. The circle interior
+still paints, and its antialiased fringe is not a byte-exact match.
+All eleven focused Vulkan tests passed; the original text-containing
+frames and shared bitmap controls have unchanged outcomes.

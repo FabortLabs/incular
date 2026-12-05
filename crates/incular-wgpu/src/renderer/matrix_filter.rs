@@ -45,9 +45,11 @@ impl WgpuRenderer {
         let [a, b, c, d, ..] = filter.matrix.coefficients();
         if matrix_mode(filter.sampling) == 6
             && [a, b, c, d] == [0.5, 0., 0., 0.5]
-            && let Some(ink) = rectangle_source_ink(
+            && let Some(ink) = simple_shape_source_ink(
                 group.commands,
                 Transform::translation(self.target_origin + group.translation),
+                self.target_origin,
+                scale,
             )
         {
             let Some(request) = filter
@@ -61,7 +63,10 @@ impl WgpuRenderer {
             let pad = scale.recip();
             let request = Rect::from_origin_size(
                 request.origin - Offset::new(pad, pad),
-                Size::new(request.size.width + 2. * pad, request.size.height + 2. * pad),
+                Size::new(
+                    request.size.width + 2. * pad,
+                    request.size.height + 2. * pad,
+                ),
             );
             let Some(source_bounds) = ink
                 .intersection(group.bounds)
@@ -400,10 +405,15 @@ impl WgpuRenderer {
     }
 }
 
-/// Some retained pictures specify layout bounds beyond their rectangle ink.
+/// Some retained pictures specify layout bounds beyond their shape ink.
 /// Do not include that transparent padding in the half-scale mip grid. An
 /// unsupported command keeps the general retained source bounds.
-fn rectangle_source_ink(commands: &[PaintCommand], initial: Transform) -> Option<Rect> {
+fn simple_shape_source_ink(
+    commands: &[PaintCommand],
+    initial: Transform,
+    target_origin: Offset,
+    scale: f32,
+) -> Option<Rect> {
     const MAX_DEPTH: usize = 8;
     let mut world = [initial; MAX_DEPTH];
     let mut depth = 0;
@@ -425,10 +435,62 @@ fn rectangle_source_ink(commands: &[PaintCommand], initial: Transform) -> Option
                     add_composition_bounds(&mut ink, rect);
                 }
             }
+            PaintCommand::RRect {
+                rrect,
+                brush: Brush::Solid(color),
+            } => {
+                if color.alpha != 0 {
+                    let rect =
+                        aligned_closed_shape_ink(rrect.rect, world[depth], target_origin, scale)?;
+                    add_composition_bounds(&mut ink, rect);
+                }
+            }
+            PaintCommand::FillPath {
+                ref path,
+                brush: Brush::Solid(color),
+                ..
+            } => {
+                if color.alpha != 0 {
+                    let rect = aligned_closed_shape_ink(
+                        path.axis_aligned_oval_bounds()?,
+                        world[depth],
+                        target_origin,
+                        scale,
+                    )?;
+                    add_composition_bounds(&mut ink, rect);
+                }
+            }
             _ => return None,
         }
     }
     if depth == 0 { ink } else { None }
+}
+
+/// A translated oval or rounded rectangle on whole pixel boundaries has
+/// no coverage in the adjacent pixel row. Fractional bounds and other
+/// placements keep their general paint extent and reconstruction path.
+fn aligned_closed_shape_ink(
+    rect: Rect,
+    world: Transform,
+    target_origin: Offset,
+    scale: f32,
+) -> Option<Rect> {
+    if !world.is_translation() || rect.size.width <= 0. || rect.size.height <= 0. {
+        return None;
+    }
+    let bounds = world.try_transform_rect_bbox(rect)?;
+    let at = bounds.origin - target_origin;
+    let edges = [
+        at.x,
+        at.y,
+        at.x + bounds.size.width,
+        at.y + bounds.size.height,
+    ];
+    edges
+        .into_iter()
+        .map(|edge| edge * scale)
+        .all(|edge| edge.is_finite() && edge.fract() == 0.)
+        .then_some(bounds)
 }
 
 /// A rigid rotation at Medium quality preserves the source pixels'
@@ -534,8 +596,29 @@ struct MatrixResample {
 
 #[cfg(test)]
 mod tests {
-    use super::clip_rotated_quad;
+    use super::{Offset, Rect, Size, Transform, aligned_closed_shape_ink, clip_rotated_quad};
     use kurbo::Point;
+
+    #[test]
+    fn rounded_source_bounds_must_align_to_the_active_device_grid() {
+        let rect = Rect::from_origin_size(Offset::new(0.5, 1.), Size::new(4., 6.));
+        assert_eq!(
+            aligned_closed_shape_ink(rect, Transform::IDENTITY, Offset::ZERO, 2.),
+            Some(rect)
+        );
+        assert_eq!(
+            aligned_closed_shape_ink(rect, Transform::IDENTITY, Offset::ZERO, 1.),
+            None
+        );
+        assert_eq!(
+            aligned_closed_shape_ink(rect, Transform::IDENTITY, Offset::new(0.5, 0.), 1.),
+            Some(rect)
+        );
+        assert_eq!(
+            aligned_closed_shape_ink(rect, Transform::rotation(0.25), Offset::ZERO, 2.),
+            None
+        );
+    }
 
     #[test]
     fn clipping_a_centered_diamond_keeps_all_eight_vertices() {
