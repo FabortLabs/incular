@@ -1173,3 +1173,112 @@ async fn verify_moved_source_recovery(missing_directory: bool) {
     );
     assert_eq!(fs::read_to_string(manifest).unwrap(), cargo("after"));
 }
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn removing_either_ambiguous_module_candidate_recovers_a_moved_library() {
+    use incular_devtools::{
+        preview_changes::PreviewChange,
+        preview_execution::{PreviewExecution, PreviewExecutionKind},
+        preview_reload::{PreviewReload, PreviewReloadCoordinator, PreviewReloadError},
+        preview_source_scaffold::PreviewSourceReloadHost,
+        preview_watcher::{PreviewWatchUpdate, PreviewWatcher},
+    };
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    for remove_nested in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        project(&root, "ambiguous-module-repair", "old_preview");
+        let manifest = root.join("Cargo.toml");
+        put(&root, "after/lib.rs", "pub mod cards;");
+        put(
+            &root,
+            "after/cards.rs",
+            "incular::widget_preview! { pub fn flat_preview() { todo!() } }",
+        );
+        put(
+            &root,
+            "after/cards/mod.rs",
+            "incular::widget_preview! { pub fn nested_preview() { todo!() } }",
+        );
+
+        let project = PreviewProject::locate(&root, &[]).unwrap();
+        let (host, startup) = PreviewSourceReloadHost::prepare(project, "sdk", HOST).unwrap();
+        let original = fs::read_to_string(&startup.registry_path).unwrap();
+        let router = host.change_router().unwrap();
+        let mut watcher = PreviewWatcher::start(router.clone()).unwrap();
+        let mut execution = PreviewExecution::new();
+        let requests = execution.requests();
+        assert!(requests.connected());
+        let coordinator =
+            PreviewReloadCoordinator::new(router.clone(), host).with_execution_requests(requests);
+        put(
+            &root,
+            "Cargo.toml",
+            "[package]\nname='ambiguous-module-repair'\nversion='0.1.0'\n[lib]\npath='after/lib.rs'\n",
+        );
+        // Drain the manifest edit before checking the recovery notification.
+        let reload = PreviewWatchUpdate::Change(PreviewChange::Manifest(manifest.clone()));
+        timeout(Duration::from_secs(3), async {
+            while watcher.next_update().await.unwrap() != Some(reload.clone()) {}
+        })
+        .await
+        .unwrap();
+
+        assert!(matches!(
+            coordinator.handle(&manifest).await,
+            Err(PreviewReloadError::Manifest(_))
+        ));
+        assert_eq!(
+            fs::read_to_string(&startup.registry_path).unwrap(),
+            original
+        );
+        let flat = root.join("after/cards.rs");
+        let nested = root.join("after/cards/mod.rs");
+        for candidate in [&flat, &nested] {
+            assert_eq!(
+                router.route(candidate),
+                Some(PreviewChange::Manifest(manifest.clone()))
+            );
+        }
+        timeout(Duration::from_secs(3), async {
+            while watcher.next_update().await.unwrap() != Some(PreviewWatchUpdate::RescanRequired) {
+            }
+        })
+        .await
+        .unwrap();
+        while let Ok(update) = timeout(Duration::from_millis(50), watcher.next_update()).await {
+            assert!(update.unwrap().is_some());
+        }
+        let removal = if remove_nested { &nested } else { &flat };
+        fs::remove_file(removal).unwrap();
+        timeout(Duration::from_secs(3), async {
+            while watcher.next_update().await.unwrap() != Some(reload.clone()) {}
+        })
+        .await
+        .expect("removing either conflicting source retries metadata");
+
+        assert_eq!(
+            coordinator.handle(removal).await.unwrap(),
+            PreviewReload::ManifestRefreshed(manifest.clone())
+        );
+        assert_eq!(
+            timeout(
+                Duration::from_secs(1),
+                execution.perform_next(std::future::ready)
+            )
+            .await
+            .unwrap(),
+            Some(PreviewExecutionKind::HotRestart)
+        );
+        let registry = fs::read_to_string(startup.registry_path).unwrap();
+        assert!(registry.contains(if remove_nested {
+            "::flat_preview"
+        } else {
+            "::nested_preview"
+        }));
+        assert!(!registry.contains("::old_preview"));
+    }
+}

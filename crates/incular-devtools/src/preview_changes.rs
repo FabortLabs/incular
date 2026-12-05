@@ -37,11 +37,17 @@ pub(crate) struct PreviewChangeScope {
     manifests: BTreeSet<PathBuf>,
     sources: BTreeSet<PathBuf>,
     discovered_sources: BTreeSet<PathBuf>,
-    failed_manifest_source: Option<(PathBuf, PathBuf)>,
+    manifest_source_retry: Option<ManifestSourceRetry>,
     source_dirs: BTreeSet<PathBuf>,
     excluded: BTreeSet<PathBuf>,
     #[cfg(feature = "preview-watch")]
     workspace_topology: WorkspaceTopology,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ManifestSourceRetry {
+    manifest: PathBuf,
+    sources: BTreeSet<PathBuf>,
 }
 
 impl PreviewChangeRouter {
@@ -89,29 +95,32 @@ impl PreviewChangeRouter {
         });
     }
 
-    // Keep the last good scope, but watch the one source that prevented
+    // Keep the last good scope, but watch the sources that blocked
     // scanning the replacement manifest. Repairing it must retry metadata
     // and restart, rather than just reloading the old registry.
     #[cfg(feature = "preview-discovery")]
-    pub(crate) fn publish_manifest_retry(&self, manifest: &Path, source: Option<&Path>) {
+    pub(crate) fn publish_manifest_retry<'a>(
+        &self,
+        manifest: &Path,
+        sources: impl IntoIterator<Item = &'a Path>,
+    ) {
         self.scope.send_if_modified(|scope| {
-            let next = source
-                .and_then(|source| PreviewChangeScope::absolute(&scope.root, source).ok())
+            let sources = sources
+                .into_iter()
+                .filter_map(|source| PreviewChangeScope::absolute(&scope.root, source).ok())
                 .filter(|source| {
                     source.starts_with(&scope.root)
                         && !scope.excluded.iter().any(|dir| source.starts_with(dir))
                 })
-                .and_then(|source| {
-                    let manifest = PreviewChangeScope::absolute(&scope.root, manifest).ok()?;
-                    scope
-                        .manifests
-                        .contains(&manifest)
-                        .then_some((source, manifest))
-                });
-            if scope.failed_manifest_source == next {
+                .collect::<BTreeSet<_>>();
+            let next = PreviewChangeScope::absolute(&scope.root, manifest)
+                .ok()
+                .filter(|manifest| scope.manifests.contains(manifest) && !sources.is_empty())
+                .map(|manifest| ManifestSourceRetry { manifest, sources });
+            if scope.manifest_source_retry == next {
                 return false;
             }
-            Arc::make_mut(scope).failed_manifest_source = next;
+            Arc::make_mut(scope).manifest_source_retry = next;
             true
         });
     }
@@ -223,7 +232,7 @@ impl PreviewChangeScope {
             manifests: BTreeSet::new(),
             sources: BTreeSet::new(),
             discovered_sources: BTreeSet::new(),
-            failed_manifest_source: None,
+            manifest_source_retry: None,
             source_dirs: BTreeSet::new(),
             excluded: BTreeSet::from([Self::absolute(&cwd, scaffold)?]),
             #[cfg(feature = "preview-watch")]
@@ -261,10 +270,10 @@ impl PreviewChangeScope {
         if self.manifests.contains(&path) {
             return Some(PreviewChange::Manifest(path));
         }
-        if let Some((source, manifest)) = &self.failed_manifest_source
-            && source == &path
+        if let Some(retry) = &self.manifest_source_retry
+            && retry.sources.contains(&path)
         {
-            return Some(PreviewChange::Manifest(manifest.clone()));
+            return Some(PreviewChange::Manifest(retry.manifest.clone()));
         }
         if self.discovered_sources.contains(&path) || self.is_regular_source(&path) {
             return Some(PreviewChange::Source(path));
@@ -439,7 +448,11 @@ impl PreviewChangeScope {
         let discovered = self
             .discovered_sources
             .iter()
-            .chain(self.failed_manifest_source.iter().map(|(source, _)| source))
+            .chain(
+                self.manifest_source_retry
+                    .iter()
+                    .flat_map(|retry| &retry.sources),
+            )
             .filter(|path| !self.has_link_in_workspace_path(path));
         for file in self.manifests.iter().chain(&self.sources).chain(discovered) {
             if !self
@@ -575,15 +588,15 @@ mod manifest_retry_tests {
         let router = PreviewChangeRouter::for_workspace(&scaffold, &manifest, &[]).unwrap();
 
         let outside = sandbox.path().join("other/missing.rs");
-        router.publish_manifest_retry(&manifest, Some(&outside));
+        router.publish_manifest_retry(&manifest, Some(outside.as_path()));
         assert_eq!(router.route(&outside), None);
 
         let generated = scaffold.join("src/missing.rs");
-        router.publish_manifest_retry(&manifest, Some(&generated));
+        router.publish_manifest_retry(&manifest, Some(generated.as_path()));
         assert_eq!(router.route(&generated), None);
 
         let project = root.join("declared/missing.rs");
-        router.publish_manifest_retry(&manifest, Some(&project));
+        router.publish_manifest_retry(&manifest, Some(project.as_path()));
         assert_eq!(
             router.route(&project),
             Some(PreviewChange::Manifest(manifest))

@@ -240,3 +240,17 @@ outside the generated scaffold. A focused routing test rejects both
 an outside path and a generated path before checking the valid source.
 All 20 focused watcher and source integration tests and the additional
 scope test passed.
+
+### Recovery from two conventional module candidates
+
+The moved library may temporarily contain both `cards.rs` and
+`cards/mod.rs`. The scanner still reports that ambiguity and keeps
+the last-good preview. Previously neither deletion could trigger
+another manifest scan once the root had moved. The recovery watch
+now includes both conflicting files, not the entire new directory.
+Removing either candidate is observed by the real watcher; the
+remaining module produces the registry and one hot restart.
+
+All 21 focused integration tests and the separate watch-scope test
+passed. No original Flutter registration is added by this Rust
+module-resolution control.

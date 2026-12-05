@@ -340,14 +340,24 @@ impl PreviewSourceReloadHost {
         candidate: Result<T, PreviewSourceScaffoldError>,
     ) -> Result<T, PreviewSourceScaffoldError> {
         if let Err(error) = &candidate {
-            let source = match error {
+            let nested;
+            let sources = match error {
                 PreviewSourceScaffoldError::Discovery(
                     PreviewDiscoveryError::Read { path, .. }
                     | PreviewDiscoveryError::Syntax { path, .. },
-                ) => Some(path.as_path()),
-                _ => None,
+                ) => [Some(path.as_path()), None],
+                PreviewSourceScaffoldError::Discovery(PreviewDiscoveryError::AmbiguousModule(
+                    flat,
+                )) => {
+                    // Discovery found both name.rs and name/mod.rs. Removing
+                    // either one can make this manifest transaction valid.
+                    nested = flat.with_extension("").join("mod.rs");
+                    [Some(flat.as_path()), Some(nested.as_path())]
+                }
+                _ => [None, None],
             };
-            self.router.publish_manifest_retry(manifest, source);
+            self.router
+                .publish_manifest_retry(manifest, sources.into_iter().flatten());
         }
         candidate
     }
