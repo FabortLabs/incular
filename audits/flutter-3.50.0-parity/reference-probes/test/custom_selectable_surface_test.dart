@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -166,6 +168,7 @@ class _VisibleHandles extends _NoHandles {
 }
 
 Widget _content(Widget child) => WidgetsApp(
+  debugShowCheckedModeBanner: false,
   color: const Color(0xffffffff),
   onGenerateRoute: (_) =>
       PageRouteBuilder<void>(pageBuilder: (_, _, _) => child),
@@ -248,19 +251,24 @@ void main() {
       final events = <SelectionEvent>[];
       final alignment = ValueNotifier(Alignment.center);
       addTearDown(alignment.dispose);
+      final boundaryKey = GlobalKey();
       await tester.pumpWidget(
-        _content(
-          ValueListenableBuilder<Alignment>(
-            valueListenable: alignment,
-            child: SizedBox(
-              width: 160,
-              height: 100,
-              child: SelectableRegion(
-                selectionControls: _VisibleHandles(),
-                child: _Target(events, selectOnWord: true),
+        RepaintBoundary(
+          key: boundaryKey,
+          child: _content(
+            ValueListenableBuilder<Alignment>(
+              valueListenable: alignment,
+              child: SizedBox(
+                width: 160,
+                height: 100,
+                child: SelectableRegion(
+                  selectionControls: _VisibleHandles(),
+                  child: _Target(events, selectOnWord: true),
+                ),
               ),
+              builder: (_, value, child) =>
+                  Align(alignment: value, child: child),
             ),
-            builder: (_, value, child) => Align(alignment: value, child: child),
           ),
         ),
       );
@@ -294,6 +302,32 @@ void main() {
         ),
         const Offset(480, 350),
       );
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(boundaryKey),
+      );
+      final image = (await tester.runAsync(boundary.toImage))!;
+      addTearDown(image.dispose);
+      expect(
+        Size(image.width.toDouble(), image.height.toDouble()),
+        const Size(800, 600),
+      );
+      final bytes = (await tester.runAsync(
+        () => image.toByteData(format: ui.ImageByteFormat.rawStraightRgba),
+      ))!;
+      for (int y = 0; y < 600; y++) {
+        for (int x = 0; x < 800; x++) {
+          final isHandle =
+              y >= 350 &&
+              y < 372 &&
+              ((x >= 298 && x < 320) || (x >= 480 && x < 502));
+          final offset = (y * 800 + x) * 4;
+          final pixel = bytes.getUint32(offset);
+          final expected = isHandle ? 0x0b1725ff : 0;
+          if (pixel != expected) {
+            fail('Unexpected pixel at ($x, $y): ${pixel.toRadixString(16)}');
+          }
+        }
+      }
       final start = target.startHandle;
       final end = target.endHandle;
       alignment.value = const Alignment(0.25, 0.2);

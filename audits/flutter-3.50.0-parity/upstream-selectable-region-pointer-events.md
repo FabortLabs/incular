@@ -299,3 +299,10 @@ does not claim a WGPU image comparison or custom handle drag behavior.
 
 The original Flutter case, the authored handle probe, and 55 focused
 Rust selection and layer follower checks passed.
+
+A separate required Vulkan wgpu readback and the pinned Flutter
+reference now agree on every pixel of the 800 × 600 visible-handle
+frame. Only the two expected 22 × 22 rectangles are opaque; there is
+no added border or background. The native capture also checks that the
+whole frame is transparent before release and after the selection
+collapses. This is an authored pixel control, not another registration.
