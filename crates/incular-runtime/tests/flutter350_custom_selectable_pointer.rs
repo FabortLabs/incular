@@ -35,6 +35,7 @@ struct Spy {
     pending_end_edges_only: Cell<bool>,
     next_start_point: Cell<Option<Offset>>,
     selection_rect_override: Cell<Option<Rect>>,
+    selected_payload: RefCell<Option<String>>,
     endpoints: Cell<[Option<SelectionPoint>; 2]>,
     links: RefCell<[Option<LayerLink>; 2]>,
 }
@@ -106,7 +107,9 @@ impl Selectable for Spy {
         match self.status.get() {
             SelectionStatus::None => None,
             SelectionStatus::Collapsed => Some(SelectedContent::new("")),
-            SelectionStatus::Uncollapsed => Some(SelectedContent::new("word")),
+            SelectionStatus::Uncollapsed => Some(SelectedContent::new(
+                self.selected_payload.borrow().as_deref().unwrap_or("word"),
+            )),
         }
     }
     fn push_handle_layers(&self, start: Option<LayerLink>, end: Option<LayerLink>) {
@@ -1631,5 +1634,88 @@ fn delayed_custom_secondary_press_checks_the_current_paint_transform() {
             2,
             "the tap-down was delivered exactly once"
         );
+    }
+}
+
+#[test]
+fn focused_custom_surface_copies_the_exact_payload_and_selects_all_by_key() {
+    use incular_core::{Code, KeyboardEvent, KeyboardKey, Modifiers, NamedKey};
+    use incular_platform::TransferReadRequest;
+    use incular_widgets::{Center, Focus, Stack};
+    const PAYLOAD: &str = "  café 💡\nsecond  ";
+
+    for platform in [TargetPlatform::Linux, TargetPlatform::MacOs] {
+        let sibling = FocusNode::new();
+        let other = sibling.clone();
+        let mut m = Mounted::with_layout(100., |surface| {
+            let target = Widget::from(Center::new(
+                SizedBox::new()
+                    .width(160.)
+                    .height(100.)
+                    .child(surface.platform(platform)),
+            ));
+            Stack::new([
+                target,
+                Widget::from(Focus::new(SizedBox::shrink()).node(other)),
+            ])
+            .into()
+        });
+        m.runtime.set_text_target_platform(platform);
+        m.spy.selected_payload.replace(Some(PAYLOAD.to_owned()));
+        m.focus.request_focus();
+        m.frame(16);
+        assert!(m.focus.has_primary_focus());
+        m.runtime.set_clipboard_text("previous");
+        let modifier = if platform == TargetPlatform::MacOs {
+            Modifiers::META
+        } else {
+            Modifiers::CONTROL
+        };
+        let key = |m: &mut Mounted, code, millis| {
+            let mut event =
+                KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::Unidentified), code);
+            event.modifiers = modifier;
+            let mut up = event.clone();
+            up.state = incular_core::KeyState::Up;
+            m.runtime
+                .handle_input_at(InputEvent::Key(event), m.at + Duration::from_millis(millis));
+            m.runtime.handle_input_at(
+                InputEvent::Key(up),
+                m.at + Duration::from_millis(millis + 1),
+            );
+            m.frame(millis + 2);
+        };
+        let clipboard = |m: &mut Mounted| {
+            m.runtime
+                .read_clipboard(TransferReadRequest::all())
+                .unwrap()
+                .plain_text_value()
+                .unwrap()
+                .unwrap()
+                .to_string()
+        };
+        key(&mut m, Code::KeyC, 40);
+        assert_eq!(clipboard(&mut m), "previous");
+        assert!(m.take().is_empty());
+        key(&mut m, Code::KeyA, 80);
+        assert_eq!(
+            m.take(),
+            [SelectionEvent::Clear, SelectionEvent::SelectAll],
+            "{platform:?}"
+        );
+        assert_eq!(m.controller.selected_text(), PAYLOAD);
+        assert!(m.focus.has_primary_focus());
+        key(&mut m, Code::KeyC, 120);
+        assert_eq!(clipboard(&mut m), PAYLOAD);
+        assert!(m.take().is_empty());
+
+        sibling.request_focus();
+        m.frame(162);
+        assert_eq!(m.take(), [SelectionEvent::Clear]);
+        assert!(m.controller.selected_text().is_empty());
+        m.runtime.set_clipboard_text("untouched");
+        key(&mut m, Code::KeyC, 200);
+        assert_eq!(clipboard(&mut m), "untouched");
+        assert!(sibling.has_primary_focus());
     }
 }

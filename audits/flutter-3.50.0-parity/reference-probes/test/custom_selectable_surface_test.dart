@@ -62,6 +62,8 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
   Offset? nextStartPoint;
   bool clearGeometryOnClear = false;
   Rect? selectionRectOverride;
+  String? alternatePayload;
+  bool answerSelectAll = false;
 
   @override
   void performLayout() => size = constraints.biggest;
@@ -79,7 +81,8 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
       pendingEdgeReplies -= 1;
       return SelectionResult.pending;
     }
-    if (selectOnWord && event is SelectWordSelectionEvent) {
+    if ((selectOnWord && event is SelectWordSelectionEvent) ||
+        (answerSelectAll && event is SelectAllSelectionEvent)) {
       value = SelectionGeometry(
         hasContent: true,
         status: SelectionStatus.uncollapsed,
@@ -132,8 +135,9 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
   int get contentLength => 1;
 
   @override
-  SelectedContent? getSelectedContent() =>
-      value.hasSelection ? const SelectedContent(plainText: 'word') : null;
+  SelectedContent? getSelectedContent() => value.hasSelection
+      ? SelectedContent(plainText: alternatePayload ?? 'word')
+      : null;
 
   @override
   SelectedContentRange? getSelection() => null;
@@ -1591,4 +1595,102 @@ void main() {
       variant: TargetPlatformVariant.only(TargetPlatform.linux),
     );
   }
+  testWidgets(
+    'Copy and Select All use the focused custom selectable',
+    (tester) async {
+      const payload = '  café 💡\nsecond  ';
+      final events = <SelectionEvent>[];
+      final writes = <String>[];
+      final focus = FocusNode();
+      final sibling = FocusNode();
+      addTearDown(focus.dispose);
+      addTearDown(sibling.dispose);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          writes.add(
+            (call.arguments as Map<dynamic, dynamic>)['text'] as String,
+          );
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.pumpWidget(
+        _content(
+          Stack(
+            children: [
+              Center(
+                child: SizedBox(
+                  width: 160,
+                  height: 100,
+                  child: SelectableRegion(
+                    focusNode: focus,
+                    selectionControls: _VisibleHandles(),
+                    child: _Target(events, selectOnWord: true),
+                  ),
+                ),
+              ),
+              Focus(focusNode: sibling, child: const SizedBox.shrink()),
+            ],
+          ),
+        ),
+      );
+      final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+      target.clearGeometryOnClear = true;
+      target.answerSelectAll = true;
+      target.alternatePayload = payload;
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter/lifecycle',
+        const StringCodec().encodeMessage(AppLifecycleState.resumed.toString()),
+        (_) {},
+      );
+      focus.requestFocus();
+      await tester.pump();
+
+      final modifier = defaultTargetPlatform == TargetPlatform.macOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      Future<void> shortcut(LogicalKeyboardKey key) async {
+        await tester.sendKeyDownEvent(modifier);
+        await tester.sendKeyEvent(key);
+        await tester.sendKeyUpEvent(modifier);
+        await tester.pump();
+      }
+
+      await shortcut(LogicalKeyboardKey.keyC);
+      expect(writes, isEmpty);
+      expect(events, isEmpty);
+
+      await shortcut(LogicalKeyboardKey.keyA);
+      expect(events.map((event) => event.type), [
+        SelectionEventType.clear,
+        SelectionEventType.selectAll,
+      ]);
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(target.value.hasSelection, isTrue);
+      expect(
+        find.byKey(const ValueKey(TextSelectionHandleType.left)),
+        findsNothing,
+      );
+      events.clear();
+      await shortcut(LogicalKeyboardKey.keyC);
+      expect(writes, [payload]);
+      expect(events, isEmpty);
+
+      sibling.requestFocus();
+      await tester.pump();
+      expect(events.single.type, SelectionEventType.clear);
+      expect(target.value.hasSelection, isFalse);
+      await shortcut(LogicalKeyboardKey.keyC);
+      expect(writes, [payload]);
+      expect(sibling.hasPrimaryFocus, isTrue);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.linux,
+      TargetPlatform.macOS,
+    }),
+  );
 }

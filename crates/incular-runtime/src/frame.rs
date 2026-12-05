@@ -6361,6 +6361,23 @@ impl Runtime {
                     KeyEventResult::Ignored => {}
                 }
             }
+            if !self.tree.is_text_field(focused) {
+                match intent {
+                    TextIntent::SelectAll if self.tree.select_all_in_custom_surface(focused) => {
+                        self.frame_requested = true;
+                        return true;
+                    }
+                    TextIntent::Copy => {
+                        if let Some(selected) = self.tree.copy_from_custom_surface(focused) {
+                            if let Some(text) = selected {
+                                self.set_clipboard_text(text);
+                            }
+                            return true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
             if self.tree.is_selectable_region_focus(focused) {
                 if let Some(handled) = self.run_selectable_region_keyboard_intent(focused, intent) {
                     self.frame_requested |= handled;

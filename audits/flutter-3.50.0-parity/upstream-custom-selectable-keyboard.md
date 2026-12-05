@@ -1,0 +1,28 @@
+# Copy and Select All on a focused custom selectable
+
+The neutral pinned probe mounts an application-defined render selectable
+in a SelectableRegion. Linux uses Ctrl and macOS uses Command. Copy with
+no selection does not write to the mocked clipboard. Select All sends
+Clear followed by SelectAll, keeps primary focus, and does not open
+touch handles. The subsequent Copy writes exactly the selectable's
+payload, including leading and trailing spaces, a newline, an accented
+letter, and an emoji. It does not send another selection event.
+
+Moving focus to a sibling while the app is resumed clears the custom
+selection. Copy there does not reuse the earlier surface's content.
+The pinned fixture sets lifecycle state explicitly because desktop loss
+of application focus intentionally retains the selected range instead.
+
+Incular previously sent neither custom selection event on Select All.
+The focused custom boundary now receives the default text shortcuts
+after application actions get their normal opportunity. Its copy reads
+the live selectable's payload, not a layout fallback or an adjacent
+region's snapshot. EditableText and nested ordinary selection boundaries
+still own their own commands. This is not a browser clipboard or device
+integration result.
+
+All 38 expanded authored Flutter probes and 53 targeted Rust tests
+passed, including ordinary copy, read-only editor behavior, and
+toolbar commands. No upstream registration credit is added.
+Four required headless Vulkan checks also passed for the adjacent handles,
+magnifier, secondary menu, and undecorated editor-focus frames.

@@ -619,6 +619,21 @@ struct Participant {
     menu: Rc<SurfaceMenu>,
 }
 
+pub(crate) struct CustomSelectionKeyboard(Participant);
+
+impl CustomSelectionKeyboard {
+    pub(crate) fn select_all(&self) {
+        self.0.event(SelectionEvent::Clear);
+        self.0.event(SelectionEvent::SelectAll);
+        self.0.begin();
+        self.0.finish();
+    }
+
+    pub(crate) fn selected_content(&self) -> Option<SelectedContent> {
+        self.0.selectable.selected_content()
+    }
+}
+
 impl Participant {
     fn event(&self, event: SelectionEvent) -> SelectionResult {
         if matches!(
@@ -1165,6 +1180,7 @@ impl SelectableSurface {
                     }
                 }),
         );
+        let child = Widget::environment_scope(CustomSelectionKeyboard(participant.clone()), child);
         let child = match (handles, self.handle_builder.clone()) {
             (Some(handles), Some(builder)) => {
                 handles.host(child, builder, self.magnifier.clone(), participant)

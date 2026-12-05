@@ -2536,6 +2536,43 @@ impl WidgetTree {
             .then_some(area)
     }
 
+    fn custom_selection_keyboard(
+        &self,
+        target: ElementId,
+    ) -> Option<&crate::selection_surface::CustomSelectionKeyboard> {
+        let mut element = Some(target);
+        while let Some(id) = element {
+            let node = self.elements.get(id.0)?;
+            if let Some(surface) = node.widget.environment_value() {
+                return Some(surface);
+            }
+            if matches!(node.widget.kind(), WidgetKind::SelectionArea { .. }) {
+                // A nested ordinary region owns its own keyboard actions.
+                return None;
+            }
+            element = node.parent;
+        }
+        None
+    }
+
+    /// Dispatches Select All to the custom selectable containing focus.
+    #[doc(hidden)]
+    pub fn select_all_in_custom_surface(&self, target: ElementId) -> bool {
+        let Some(surface) = self.custom_selection_keyboard(target) else {
+            return false;
+        };
+        surface.select_all();
+        true
+    }
+
+    /// The outer option denotes a focused custom selectable. The inner one
+    /// is its live payload, which may be absent without ignoring Copy.
+    #[doc(hidden)]
+    pub fn copy_from_custom_surface(&self, target: ElementId) -> Option<Option<String>> {
+        self.custom_selection_keyboard(target)
+            .map(|surface| surface.selected_content().map(|selected| selected.plain_text))
+    }
+
     /// Extends one selection edge across the region's ordered fragments.
     /// Returns the edge used, so successive keys keep the same edge after
     /// a reversal. A document move can traverse all remaining fragments.
