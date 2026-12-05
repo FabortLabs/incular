@@ -446,7 +446,15 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
   }
   let level = select(0., params.weights[1].z, params.mode == 6u);
   if (params.sampling_mode == 0u && params.mode == 6u) {
-    return matrix_decal_mipmap(px, level);
+    let color = matrix_decal_mipmap(px, level);
+    if (level > 0. && params._padding != 0u) {
+      // Pack the reconstructed byte sample with the reference's half-up
+      // rule instead of relying on the texture attachment's rounding mode.
+      // The tiny sub-byte guard covers float error from normalized taps
+      // just below a true half, e.g. 2.499999 instead of 2.5.
+      return floor(color * 255. + 0.5001) * (1. / 255.);
+    }
+    return color;
   }
   if (params.sampling_mode == 0u && params.mode == 2u) {
     return matrix_decal_bilinear(px);

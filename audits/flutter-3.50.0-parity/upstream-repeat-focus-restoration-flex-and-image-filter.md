@@ -514,3 +514,21 @@ its bounds and visible-difference count are unchanged. The two
 shared-bitmap differences are still at most one level and inside the
 covered image. This is an input-fixture correction, not a new
 sampling path or an original registration match.
+
+### Fractional byte samples on the half-scale mip path
+
+The pinned painted-extent probe also moves the overflow rectangle by
+±0.25, ±0.5 and ±0.75 pixels. At three fringe pixels the interpolated
+premultiplied alpha is half a byte step: 2.5 or 17.5. Flutter stores
+3 or 18; the native Vulkan capture previously stored 2 or 17.
+Deliberately rounding after interpolation on byte-unorm targets now
+matches all six 320-pixel RGBA frames. This does not change mip-level
+construction, add texture reads, or quantize floating-point or sRGB
+targets. The aligned integer box still truncates its four source bytes.
+
+Both pinned painted-extent tests and all ten focused Vulkan matrix
+tests passed. The aligned shared bitmap still matches all 480,000
+pixels. The mounted scale original has 478,264 exact pixels and
+1,617 visible differences above one premultiplied level; its extra
+bottom row remains. The rotated original and shared bitmap have
+unchanged results. No original registration changed disposition.

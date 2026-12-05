@@ -259,6 +259,105 @@ fn half_scale_uses_ink_and_sampling_bounds_without_cutting_overflow() {
 }
 
 #[test]
+fn half_scale_mip_rounds_byte_samples_like_flutter() {
+    use incular_core::Rect;
+    use incular_rendering::{Canvas, Paint};
+    use incular_widgets::CustomPaint;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let size = Size::new(20., 16.);
+    for (shift, red) in [
+        (
+            -0.75,
+            [
+                [96, 159, 0],
+                [96, 159, 0],
+                [93, 155, 0],
+                [61, 100, 0],
+                [3, 4, 0],
+            ],
+        ),
+        (
+            -0.5,
+            [
+                [64, 191, 0],
+                [64, 191, 0],
+                [63, 188, 0],
+                [46, 139, 0],
+                [3, 10, 0],
+            ],
+        ),
+        (
+            -0.25,
+            [
+                [32, 223, 0],
+                [32, 223, 0],
+                [32, 221, 0],
+                [26, 183, 0],
+                [3, 18, 0],
+            ],
+        ),
+        (
+            0.25,
+            [
+                [15, 176, 64],
+                [15, 176, 64],
+                [15, 176, 64],
+                [13, 166, 57],
+                [5, 34, 17],
+            ],
+        ),
+        (
+            0.5,
+            [
+                [10, 156, 80],
+                [10, 156, 80],
+                [10, 156, 80],
+                [9, 149, 74],
+                [4, 49, 28],
+            ],
+        ),
+        (
+            0.75,
+            [
+                [5, 137, 96],
+                [5, 137, 96],
+                [5, 137, 96],
+                [5, 132, 92],
+                [3, 60, 43],
+            ],
+        ),
+    ] {
+        let mut canvas = Canvas::default();
+        canvas.draw_rect(
+            Rect::from_origin_size(Offset::new(4., 10.), Size::new(8., 4.)),
+            &Paint::new().color(Color::rgba(0, 0, 255, 255)),
+        );
+        canvas.draw_rect(
+            Rect::from_origin_size(Offset::new(18. + shift, -3. + shift), Size::new(2., 11.)),
+            &Paint::new().color(Color::rgba(255, 0, 0, 255)),
+        );
+        let child = CustomPaint::new(size, canvas.finish());
+        let root = ImageFiltered::new(ImageFilter::matrix(Affine::scale(0.5)), child).unwrap();
+        let frame = capture_sized(&mut renderer, root.into(), size);
+        for (index, pixel) in frame.rgba8.chunks_exact(4).enumerate() {
+            let (x, y) = (index % 20, index / 20);
+            let expected = match (x, y) {
+                (8..=10, 0..=4) if red[y][x - 8] != 0 => [255, 0, 0, red[y][x - 8]],
+                (2..=5, 4..=6) if shift < 0. || x <= 4 => [0, 0, 255, [16, 226, 255][y - 4]],
+                (5, 4..=6) => [0, 0, 255, [13, 207, 230][y - 4]],
+                (6, 4..=6) if shift > 0. => [0, 0, 255, [3, 20, 25][y - 4]],
+                _ => [0; 4],
+            };
+            assert_eq!(pixel, expected, "shift {shift} at ({x},{y})");
+        }
+    }
+}
+
+#[test]
 fn nearest_matrix_filters_cull_remote_ink_without_cutting_visible_pixels() {
     use incular_core::Rect;
     use incular_rendering::{Canvas, FilterQuality, Paint};

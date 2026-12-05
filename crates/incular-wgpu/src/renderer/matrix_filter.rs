@@ -309,7 +309,10 @@ impl WgpuRenderer {
             radius: 0,
             mode,
             sampling_mode: 0,
-            _padding: 0,
+            _padding: u32::from(matches!(
+                target.format,
+                wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+            )),
             weights,
         };
         self.record_effect_pass(
