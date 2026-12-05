@@ -37,6 +37,21 @@ retained input boundary.
   ranges as Flutter. A position jump itself builds nothing; the next
   frame builds only the destination cache range.
 
+## Reusing the child descriptors does not rerun their Builders
+
+The pinned `grid_child_list_rebuild_order_test.dart` separates a new
+child list from a change in column geometry alone. The same Flutter
+list and the same Incular descriptor handles now run zero extra
+ordinary builders when the grid goes from four columns to two. A
+replacement list still runs all twenty mounted callbacks in Flutter
+and only six in Incular; the original registrations remain paired
+mismatches. The native fix preserves unaffected builder caches during
+internal row migration, but still rebinds inherited readers and
+honors actual constraint changes. Both sides also keep the same
+mounted children as text direction changes and a LayoutBuilder
+receives widths of 200 and 400. Three pinned probes and 57 focused
+Rust tests passed.
+
 ## Keyed tile relocation (:15)
 
 The original asserts that changing a builder's item count calls

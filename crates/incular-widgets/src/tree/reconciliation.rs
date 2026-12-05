@@ -810,6 +810,21 @@ impl WidgetTree {
     /// Ordinary value updates never walk the subtree; they invalidate exact
     /// subscribers through the retained dependency tracker.
     pub(super) fn rebind_inherited_subtree(&mut self, root: ElementId, reactivated: bool) {
+        self.rebind_inherited_subtree_inner(root, reactivated, false);
+    }
+
+    pub(super) fn rebind_inherited_grid_tile(&mut self, root: ElementId) {
+        // Moving between synthetic grid parents is not a logical rebuild.
+        // Rebind real inherited readers, but keep unaffected builder caches.
+        self.rebind_inherited_subtree_inner(root, false, true);
+    }
+
+    fn rebind_inherited_subtree_inner(
+        &mut self,
+        root: ElementId,
+        reactivated: bool,
+        preserve_unaffected_builds: bool,
+    ) {
         let mut work = vec![root];
         while let Some(id) = work.pop() {
             let Some(element) = self.elements.get(id.0) else {
@@ -901,7 +916,7 @@ impl WidgetTree {
                     && matches!(widget.kind(), WidgetKind::LayoutBuilder {
                         retained: Some(slot), ..
                     } if slot.rebuild_on_reactivation());
-                if !reactivated
+                if (!reactivated && !preserve_unaffected_builds)
                     || stateful_reactivation
                     || had_inherited_build_dependencies
                     || dependency_effect_pending

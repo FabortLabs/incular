@@ -389,8 +389,13 @@ impl WidgetTree {
         #[cfg(debug_assertions)]
         self.build_invalidation.set_parent(id, Some(parent));
         self.reparent_autofill_subtree(id);
-        // Inherited values resolve from the new position.
-        self.rebind_inherited_subtree(id, reactivated);
+        // Inherited values resolve from the new position. Internal grid
+        // parent changes are the only moves that are not reactivations.
+        if reactivated {
+            self.rebind_inherited_subtree(id, true);
+        } else {
+            self.rebind_inherited_grid_tile(id);
+        }
         let render = self
             .element_live(id, "retaken element must remain live")
             .render;

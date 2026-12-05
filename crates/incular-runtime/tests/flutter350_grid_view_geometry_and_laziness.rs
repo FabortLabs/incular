@@ -271,6 +271,104 @@ fn maximum_cross_axis_extent_relayout_updates_visible_and_cached_tiles() {
     );
 }
 
+#[test]
+fn a_grid_reuses_explicit_child_descriptors_when_only_layout_changes() {
+    for by_extent in [false, true] {
+        let built = Rc::new(RefCell::new(Vec::new()));
+        let children = (0..40)
+            .map(|index| {
+                let built = built.clone();
+                Widget::from(Builder::new(move |_| {
+                    built.borrow_mut().push(index);
+                    tile(index)
+                }))
+            })
+            .collect::<Vec<_>>();
+        let grid = |columns| {
+            let delegate = if by_extent {
+                SliverGridDelegate::max_cross_axis_extent(800. / columns as f32)
+            } else {
+                SliverGridDelegate::fixed_cross_axis_count(columns)
+            };
+            GridView::new(delegate, children.iter().cloned())
+        };
+        let mut probe = Probe::new(grid(4));
+        probe.frame();
+        assert_eq!(*built.borrow(), (0..20).collect::<Vec<_>>());
+        assert_eq!(probe.bounds(4).unwrap().size, Size::new(200., 200.));
+        built.borrow_mut().clear();
+        let root = probe.runtime.tree().root().unwrap();
+        probe.runtime.schedule_update(root, scene(grid(2))).unwrap();
+        probe.frame();
+        assert!(
+            built.borrow().is_empty(),
+            "unchanged child descriptors rebuilt: {:?}",
+            built.borrow()
+        );
+        assert_eq!(probe.bounds(3).unwrap().size, Size::new(400., 400.));
+        assert!(probe.bounds(5).is_some());
+        assert!(probe.bounds(6).is_none());
+    }
+}
+
+#[test]
+fn grid_reflow_refreshes_real_inherited_and_constraint_dependencies() {
+    use incular_widgets::LayoutBuilder;
+
+    let directions = Rc::new(RefCell::new(Vec::new()));
+    let widths = Rc::new(RefCell::new(Vec::new()));
+    let inherited = {
+        let directions = directions.clone();
+        Widget::from(Builder::new(move |context| {
+            directions
+                .borrow_mut()
+                .push(context.text_direction().unwrap());
+            tile(4)
+        }))
+    };
+    let layout = {
+        let widths = widths.clone();
+        Widget::from(LayoutBuilder::new(move |_, constraints| {
+            widths.borrow_mut().push(constraints.max_width());
+            tile(5)
+        }))
+    };
+    let children = (0..12)
+        .map(|index| match index {
+            4 => inherited.clone(),
+            5 => layout.clone(),
+            _ => tile(index),
+        })
+        .collect::<Vec<_>>();
+    let grid = |columns, direction| {
+        Directionality::new(
+            direction,
+            GridView::new(
+                SliverGridDelegate::fixed_cross_axis_count(columns).main_axis_extent(55.),
+                children.iter().cloned(),
+            ),
+        )
+    };
+    let mut probe = Probe::new(grid(4, TextDirection::Ltr));
+    probe.frame();
+    let tree = probe.runtime.tree();
+    let root = tree.root().unwrap();
+    let ids = [4_u64, 5_u64].map(|key| tree.element_with_key(&key.into()).unwrap());
+    probe
+        .runtime
+        .schedule_update(root, scene(grid(2, TextDirection::Rtl)))
+        .unwrap();
+    probe.frame();
+    let tree = probe.runtime.tree();
+    assert_eq!(
+        [4_u64, 5].map(|key| tree.element_with_key(&key.into()).unwrap()),
+        ids
+    );
+    assert_eq!(directions.borrow().first(), Some(&TextDirection::Ltr));
+    assert_eq!(directions.borrow().last(), Some(&TextDirection::Rtl));
+    assert_eq!(*widths.borrow(), [200., 400.]);
+}
+
 fn surviving_tile_state_across_column_change(independent: bool) {
     use incular_widgets::Semantics;
     use std::cell::Cell;
