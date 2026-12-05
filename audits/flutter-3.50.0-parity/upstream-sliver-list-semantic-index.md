@@ -23,5 +23,8 @@ produces 0, no index, and 1. Disabling generated indexes leaves the first
 two rows unindexed and keeps the third row's explicit index 42, for both
 builder and list delegates. Incular previously restored indices using the
 physical slot, creating a duplicate index 1 in the callback case. The
-native `sliver_child_delegates` checks cover these three sequences.
-This is supplemental evidence, not another original registration.
+native `sliver_child_delegates` checks cover these sequences. Both suites
+also exercise a custom ListView with 12 pixels of ambient MediaQuery
+padding: that padding must not cause the viewport to restore the skipped
+index through its internal per-row scope. This is supplemental evidence,
+not another original registration.

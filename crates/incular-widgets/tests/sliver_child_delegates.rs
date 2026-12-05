@@ -1,13 +1,13 @@
 //! Flutter's `SliverChildBuilderDelegate` and `SliverChildListDelegate`:
 //! child counts, and the semantic indexes their wrappers give children.
 
-use incular_config::Constraints;
+use incular_config::{Constraints, EdgeInsets};
 use incular_core::{Color, Size};
 use incular_semantics::SemanticRole;
 use incular_widgets::internal::WidgetTree;
 use incular_widgets::{
-    CustomScrollView, IndexedSemantics, Semantics, SliverChildBuilderDelegate, SliverChildDelegate,
-    SliverChildListDelegate, SliverList, Widget,
+    CustomScrollView, IndexedSemantics, ListView, MediaQuery, MediaQueryData, Semantics,
+    SliverChildBuilderDelegate, SliverChildDelegate, SliverChildListDelegate, SliverList, Widget,
 };
 
 fn row(index: usize) -> Widget {
@@ -37,11 +37,14 @@ fn a_list_delegate_counts_its_children() {
 
 /// The semantic item indexes of the rows laid out in a 100 px viewport.
 fn item_indexes(list: SliverList) -> Vec<Option<usize>> {
+    scene_indexes(CustomScrollView::new(vec![
+        Box::new(list) as Box<dyn incular_widgets::Sliver>
+    ]))
+}
+
+fn scene_indexes(scene: impl Into<Widget>) -> Vec<Option<usize>> {
     let mut tree = WidgetTree::new();
-    tree.mount(
-        CustomScrollView::new(vec![Box::new(list) as Box<dyn incular_widgets::Sliver>]).into(),
-    )
-    .expect("mount");
+    tree.mount(scene.into()).expect("mount");
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     tree.update_semantics();
@@ -103,4 +106,22 @@ fn disabling_generated_indexes_keeps_only_explicit_indexes() {
         SliverChildListDelegate::new((0..3).map(make)).add_semantic_indexes(false),
     );
     assert_eq!(item_indexes(list), [None, None, Some(42)]);
+}
+
+#[test]
+fn list_media_padding_does_not_restore_omitted_indexes() {
+    let list = ListView::custom(
+        SliverChildBuilderDelegate::new(|index| Some(row(index)))
+            .child_count(3)
+            .semantic_index_callback(|_, index| index.is_multiple_of(2).then_some(index / 2)),
+    )
+    .item_extent(20.);
+    let scene = MediaQuery::new(
+        MediaQueryData {
+            safe_insets: EdgeInsets::all(12.),
+            ..Default::default()
+        },
+        list,
+    );
+    assert_eq!(scene_indexes(scene), [Some(0), None, Some(1)]);
 }

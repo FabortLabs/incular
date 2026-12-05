@@ -1952,16 +1952,21 @@ impl WidgetTree {
             && let Some((parent, slot)) = direct_sliver
             && let WidgetKind::SliverViewport { config } = parent.widget.kind()
         {
-            let index = parent.sliver_child_semantic_indices().get(slot).copied().flatten();
-            let (item_index, set_size) = if entry.widget.semantic_properties().sliver_collection_index_excluded {
+            let recorded_index = parent.sliver_child_semantic_indices().get(slot).copied();
+            let (item_index, set_size) = if recorded_index == Some(None)
+                || entry.widget.semantic_properties().sliver_collection_index_excluded
+            {
+                // An explicit omission in the layout survives transparent
+                // viewport wrappers, including the per-row MediaQuery.
                 (None, None)
             } else if config.semantic_indices_skip_separators {
                 // The viewport explicitly left separators unindexed.
                 // Never restore their physical slot through the fallback.
+                let index = recorded_index.flatten();
                 (index, index.and(config.semantic_child_count))
             } else {
                 (
-                    index.or_else(|| {
+                    recorded_index.unwrap_or_else(|| {
                         parent
                             .sliver_child_ids()
                             .get(slot)

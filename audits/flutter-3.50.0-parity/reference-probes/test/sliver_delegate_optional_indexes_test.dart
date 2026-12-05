@@ -18,11 +18,22 @@ void main() {
           ? IndexedSemantics(index: 42, child: row(index))
           : row(index);
 
-      Future<Map<String, int?>> indexes(SliverChildDelegate delegate) async {
+      Future<Map<String, int?>> indexes(
+        SliverChildDelegate delegate, {
+        bool paddedList = false,
+      }) async {
         await tester.pumpWidget(
           Directionality(
             textDirection: TextDirection.ltr,
-            child: CustomScrollView(slivers: [SliverList(delegate: delegate)]),
+            child: paddedList
+                ? MediaQuery(
+                    data: const MediaQueryData(padding: EdgeInsets.all(12)),
+                    child: ListView.custom(
+                      itemExtent: 20,
+                      childrenDelegate: delegate,
+                    ),
+                  )
+                : CustomScrollView(slivers: [SliverList(delegate: delegate)]),
           ),
         );
         final named = <String, int?>{};
@@ -42,17 +53,21 @@ void main() {
         return named;
       }
 
-      expect(
-        await indexes(
-          SliverChildBuilderDelegate(
-            (_, index) => row(index),
-            childCount: 3,
-            semanticIndexCallback: (_, index) =>
-                index.isEven ? index ~/ 2 : null,
-          ),
-        ),
-        {'row 0': 0, 'row 1': null, 'row 2': 1},
+      SliverChildDelegate alternating() => SliverChildBuilderDelegate(
+        (_, index) => row(index),
+        childCount: 3,
+        semanticIndexCallback: (_, index) => index.isEven ? index ~/ 2 : null,
       );
+      expect(await indexes(alternating()), {
+        'row 0': 0,
+        'row 1': null,
+        'row 2': 1,
+      });
+      expect(await indexes(alternating(), paddedList: true), {
+        'row 0': 0,
+        'row 1': null,
+        'row 2': 1,
+      });
       const explicitOnly = {'row 0': null, 'row 1': null, 'row 2': 42};
       expect(
         await indexes(
