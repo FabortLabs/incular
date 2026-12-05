@@ -1604,6 +1604,7 @@ impl WidgetTree {
                 drag_refused: false,
                 quiet_taps: Vec::new(),
                 yields_taps: inner_button.is_some(),
+                projected_secondary_tap: false,
             };
             if primary && let Some(hit) = paragraph_gesture {
                 use incular_text::TextSpanGestureKind;
@@ -1769,6 +1770,12 @@ impl WidgetTree {
                     callbacks.on_tap_cancel = None;
                     callbacks.on_tap_move = None;
                     live_tap_buttons = None;
+                }
+                if callbacks.on_tap_down.is_some()
+                    && buttons == incular_core::SECONDARY_POINTER_BUTTON
+                    && self.projected_secondary_target(candidate).is_some()
+                {
+                    active.projected_secondary_tap = true;
                 }
                 if inner_button.is_some() {
                     callbacks.on_long_press_down = None;
@@ -2365,6 +2372,7 @@ impl WidgetTree {
             self.cancel_gesture_stream(key, true);
             return None;
         }
+        self.refresh_pending_projected_secondary_taps(key);
         let dispositions = self.input.gesture_arena.entries(key);
         // Flutter installs tap and monodrag as separate members. For a
         // single detector that stores both locally, a losing tap can leave
@@ -3507,6 +3515,7 @@ impl WidgetTree {
         let keys: Vec<GestureArenaKey> = self.input.active_gestures.keys().copied().collect();
         let mut pending = !self.input.deferred_single_taps.is_empty();
         for key in keys {
+            self.refresh_pending_projected_secondary_taps(key);
             let dispositions = self.input.gesture_arena.entries(key);
             let mut accepts = Vec::new();
             if let Some(active) = self.input.active_gestures.get_mut(&key) {
@@ -3599,20 +3608,56 @@ impl WidgetTree {
         }
     }
 
+    fn projected_secondary_target(
+        &self,
+        element: ElementId,
+    ) -> Option<&crate::gestures::SecondaryTapPaintTarget> {
+        let parent = self.elements.get(element.0)?.parent?;
+        self.elements.get(parent.0)?.widget.environment_value()
+    }
+
+    fn refresh_pending_projected_secondary_taps(&mut self, key: GestureArenaKey) {
+        let Some(active) = self.input.active_gestures.get(&key) else {
+            return;
+        };
+        if !active.projected_secondary_tap {
+            return;
+        }
+        let updates: Vec<_> = active
+            .members
+            .iter()
+            .enumerate()
+            .filter_map(|(index, candidate)| {
+                if !candidate.recognizer.as_ref()?.can_accept_tap_on_press() {
+                    return None;
+                }
+                self.projected_secondary_target(candidate.element)?;
+                let callbacks = self
+                    .gesture_callbacks(candidate.element)?
+                    .for_button_mask(incular_core::SECONDARY_POINTER_BUTTON)?;
+                Some((index, callbacks))
+            })
+            .collect();
+        if updates.is_empty() {
+            return;
+        }
+        let active = self.input.active_gestures.get_mut(&key).unwrap();
+        for (index, callbacks) in updates {
+            if let Some(recognizer) = &mut active.members[index].recognizer {
+                // Keep the arena and event coordinates from the original
+                // press, but query the mounted highlight when it is delivered.
+                recognizer.set_callbacks(callbacks);
+            }
+        }
+    }
+
     pub(super) fn gesture_callbacks(&self, element: ElementId) -> Option<GestureCallbacks> {
         let node = self.elements.get(element.0)?;
         match node.widget.kind() {
             WidgetKind::Gesture { callbacks, .. } => {
                 let mut callbacks = (**callbacks).clone();
                 if callbacks.secondary.on_tap_down.is_some()
-                    && let Some(target) = node
-                        .parent
-                        .and_then(|parent| self.elements.get(parent.0))
-                        .and_then(|parent| {
-                            parent
-                                .widget
-                                .environment_value::<crate::gestures::SecondaryTapPaintTarget>()
-                        })
+                    && let Some(target) = self.projected_secondary_target(element)
                 {
                     // The selected bounds follow the paint transform even
                     // when Transform does not transform its pointer hits.

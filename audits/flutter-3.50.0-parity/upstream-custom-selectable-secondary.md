@@ -72,3 +72,22 @@ or add an original Flutter registration.
 Four required headless Vulkan checks also passed after the gesture change:
 custom menu paint and cleanup, exact handle and magnifier coverage, and
 empty-editor click focus without an extra border.
+
+## A transform change while secondary tap-down waits
+
+A competing parent recognizer keeps the click at (411, 270) from being
+delivered at press time. The target rotates under the held pointer
+before delivery. Flutter uses the new paint bounds, re-shows the
+handles, and preserves the range in both cases: the pointer is held
+past the tap-down deadline or it is released before the deadline.
+
+The previous native recognizer used the paint transform captured at
+press time and collapsed the range. Its pending custom secondary
+handler now refreshes from the mounted paint geometry before timer or
+pointer delivery without restarting the arena. The original hardware
+position is retained. The focused test verifies one changing/finalized
+pair and no collapsed edge after either route. Ordinary taps skip the
+extra refresh work. All 36 authored Flutter cases and 78 targeted
+Rust checks passed; no upstream registration is added.
+Four required headless Vulkan captures passed again, including unchanged
+handle, magnifier, secondary-menu, and empty-editor focus pixels.

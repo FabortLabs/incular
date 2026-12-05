@@ -1661,6 +1661,7 @@ struct ActiveGesture {
     /// The press landed on a button below every detector on the route,
     /// so the detectors left their tap recognizers to the button.
     yields_taps: bool,
+    projected_secondary_tap: bool,
 }
 
 /// Flutter's tap recognizer has one primary contact per mounted detector,

@@ -1518,4 +1518,77 @@ void main() {
       variant: TargetPlatformVariant.only(TargetPlatform.linux),
     );
   }
+  for (final earlyRelease in [false, true]) {
+    testWidgets(
+      'A waiting secondary press uses current bounds, early release=$earlyRelease',
+      (tester) async {
+        final events = <SelectionEvent>[];
+        final angle = ValueNotifier<double>(0);
+        final key = GlobalKey<SelectableRegionState>();
+        const left = ValueKey(TextSelectionHandleType.left);
+        addTearDown(angle.dispose);
+        await tester.pumpWidget(
+          _content(
+            GestureDetector(
+              onSecondaryTap: () {},
+              child: Center(
+                child: ValueListenableBuilder<double>(
+                  valueListenable: angle,
+                  child: SizedBox(
+                    width: 160,
+                    height: 100,
+                    child: SelectableRegion(
+                      key: key,
+                      selectionControls: _VisibleHandles(),
+                      child: _Target(events, selectOnWord: true),
+                    ),
+                  ),
+                  builder: (_, value, child) =>
+                      Transform.rotate(angle: value, child: child),
+                ),
+              ),
+            ),
+          ),
+        );
+        final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+        target.selectionRectOverride = const Rect.fromLTWH(25, 10, 35, 30);
+        await tester.longPressAt(const Offset(354, 280));
+        await tester.pumpAndSettle();
+        key.currentState!.hideToolbar();
+        await tester.pumpAndSettle();
+        expect(find.byKey(left), findsNothing);
+        events.clear();
+
+        const at = Offset(411, 270);
+        final gesture = await tester.startGesture(
+          at,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        addTearDown(gesture.removePointer);
+        await tester.pump(const Duration(milliseconds: 30));
+        expect(events, isEmpty, reason: 'the outer recognizer delays tap-down');
+        angle.value = 0.7853981633974483;
+        await tester.pump(const Duration(milliseconds: 30));
+        expect(
+          MatrixUtils.transformRect(
+            target.getTransformTo(null),
+            target.selectionRectOverride!,
+          ).contains(at),
+          isTrue,
+        );
+        if (!earlyRelease) {
+          await tester.pump(const Duration(milliseconds: 60));
+          expect(events, isEmpty);
+          expect(find.byKey(left), findsOneWidget);
+        }
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(events, isEmpty);
+        expect(find.byKey(left), findsOneWidget);
+        expect(target.value.hasSelection, isTrue);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+  }
 }

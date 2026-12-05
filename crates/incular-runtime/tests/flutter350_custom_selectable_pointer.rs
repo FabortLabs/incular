@@ -1529,3 +1529,107 @@ fn rotated_custom_surface_right_click_uses_painted_bounds_not_the_hit_map() {
         assert!(m.focus.has_primary_focus());
     }
 }
+
+#[test]
+fn delayed_custom_secondary_press_checks_the_current_paint_transform() {
+    use incular_core::SECONDARY_POINTER_BUTTON;
+    use incular_widgets::{Center, GestureDetector, Transform};
+    for early_release in [false, true] {
+        let angle = Rc::new(Cell::new(0.));
+        let revision = Rc::new(Cell::new(0));
+        let current_angle = angle.clone();
+        let mut m = Mounted::with_layout(100., |surface| {
+            let surface = Widget::from(surface.platform(TargetPlatform::Linux));
+            let child = Widget::stateful_builder(revision.clone(), move |_| {
+                Center::new(Transform::rotation(
+                    current_angle.get(),
+                    SizedBox::new()
+                        .width(160.)
+                        .height(100.)
+                        .child(surface.clone()),
+                ))
+                .into()
+            });
+            GestureDetector::new(child).on_secondary_tap(|| {}).into()
+        });
+        m.runtime.set_text_target_platform(TargetPlatform::Linux);
+        m.spy
+            .selection_rect_override
+            .set(Some(Rect::from_origin_size(
+                Offset::new(25., 10.),
+                Size::new(35., 30.),
+            )));
+        let word = Offset::new(354., 280.);
+        m.event(PointerDeviceKind::Touch, PointerPhase::Down, word, 1);
+        m.frame(502);
+        m.event(PointerDeviceKind::Touch, PointerPhase::Up, word, 503);
+        m.frame(520);
+        assert_eq!(m.controller.selected_text(), "word");
+        m.take();
+        let notifications = Rc::new(Cell::new(0));
+        let count = notifications.clone();
+        let _subscription = m
+            .controller
+            .selection_status_notifier()
+            .add_listener(move || {
+                count.set(count.get() + 1);
+            });
+
+        let press = |m: &mut Mounted, phase, millis| {
+            m.runtime.handle_input_at(
+                InputEvent::PointerWithMetadata {
+                    pointer: 1,
+                    device: 1,
+                    kind: PointerDeviceKind::Mouse,
+                    phase,
+                    position: Offset::new(411., 270.),
+                    buttons: if phase == PointerPhase::Down {
+                        SECONDARY_POINTER_BUTTON
+                    } else {
+                        0
+                    },
+                    button: Some(SECONDARY_POINTER_BUTTON),
+                    sample: Default::default(),
+                },
+                m.at + Duration::from_millis(millis),
+            );
+        };
+        press(&mut m, PointerPhase::Down, 1000);
+        m.frame(1030);
+        assert!(
+            m.take().is_empty(),
+            "the outer tap delays secondary tap-down"
+        );
+        assert_eq!(notifications.get(), 0);
+        angle.set(std::f32::consts::FRAC_PI_4);
+        revision.set(1);
+        m.frame(1060);
+        if !early_release {
+            m.frame(1120);
+            assert!(
+                m.take().is_empty(),
+                "the timed tap-down is inside the new paint bounds"
+            );
+            assert_eq!(
+                notifications.get(),
+                2,
+                "changing and finalized at the deadline"
+            );
+        } else {
+            assert_eq!(notifications.get(), 0, "released before the deadline");
+        }
+        press(
+            &mut m,
+            PointerPhase::Up,
+            if early_release { 1061 } else { 1121 },
+        );
+        m.frame(1130);
+        assert!(m.take().is_empty());
+        assert_eq!(m.controller.selected_text(), "word");
+        assert_eq!(
+            notifications.get(),
+            2,
+            "the tap-down was delivered exactly once"
+        );
+    }
+}
