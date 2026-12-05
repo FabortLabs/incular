@@ -51,6 +51,14 @@ void main() {
         a,
         const (ui.Offset(16.25, 40.25), ui.Offset(112.25, 112.25)),
       ],
+      'parallel-reversed': [
+        const (ui.Offset(16.5, 88.5), ui.Offset(112.5, 16.5)),
+        const (ui.Offset(112.5, 42.5), ui.Offset(16.5, 114.5)),
+      ],
+      'near-parallel': [
+        a,
+        const (ui.Offset(16.25, 17.25), ui.Offset(112.25, 89.25)),
+      ],
       'crossing': [
         a,
         const (ui.Offset(16.25, 88.25), ui.Offset(112.25, 16.25)),

@@ -38,8 +38,16 @@ fn draw_color(i: Out) -> vec4<f32> {
   }
   let corners = ConvexScanVertices(i.first.xy, i.first.zw, i.last.xy, i.last.zw, vec2(0.), vec2(0.), vec2(0.), vec2(0.));
   let slopes = ConvexScanSlopes(i.slopes.x, i.slopes.y, i.slopes.z, i.slopes.w, 0., 0., 0., 0.);
-  let area = convex_pixel_coverage(i.position.xy, corners, i.shape, slopes, i.phase_margin);
   var color = i.color;
+  var breaks = vec2<u32>(0u);
+  var neighbor_terminal = 0.;
+  if (i.shape & (1u << 21u)) != 0u {
+    breaks = vec2<u32>(i.ramp_basis);
+    neighbor_terminal = color.a;
+    color.a = 1.;
+  }
+  let area = convex_pixel_coverage_with_breaks(i.position.xy, corners, i.shape, slopes,
+      i.phase_margin, breaks, neighbor_terminal, true);
   if ((i.shape & 7u) == 3u && i.last.w == 1.) {
     let t = clamp(dot(i.position.xy - i.first.xy, i.ramp_basis) + i.slopes.w, 0., 1.);
     color.a = mix(color.a, i.last.z, t);

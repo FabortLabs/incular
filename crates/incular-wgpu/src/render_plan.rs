@@ -1255,10 +1255,12 @@ fn diagonal_segment_corners(
     Some([start + normal, end + normal, end - normal, start - normal])
 }
 
-/// A short set of butt-capped diagonal subpaths can keep the generic
-/// multi-contour row phase when no scan row belongs to two contours.
-/// Crossing, shared rows, and clipped outlines stay on the union mesh.
-pub(crate) fn row_disjoint_stroke_instances(
+const COMPOUND_STROKE_SCAN: u32 = 1 << 21;
+const TERMINAL_QUARTER_WALK: u32 = 1 << 22;
+
+/// Analytic coverage for disjoint diagonal stroke contours. Crossings
+/// or clip boundaries that require a shared winding scan keep the mesh.
+pub(crate) fn disjoint_stroke_instances(
     path: &Path,
     width: f32,
     cap: incular_painting::LineCap,
@@ -1289,6 +1291,7 @@ pub(crate) fn row_disjoint_stroke_instances(
     }
     let [left, top, right, bottom] = device;
     let mut rows: [(f64, f64); 4] = [(0., 0.); 4];
+    let mut shares_rows = false;
     let mut instances = [None; 4];
     for (index, contour) in elements.chunks_exact(2).enumerate() {
         let [PathEl::MoveTo(start), PathEl::LineTo(end)] = contour else { return None };
@@ -1302,9 +1305,7 @@ pub(crate) fn row_disjoint_stroke_instances(
         }
         let y0 = polygon.iter().map(|p| p.y).fold(f64::INFINITY, f64::min).floor();
         let y1 = polygon.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max).ceil();
-        if rows[..index].iter().any(|&(old_y0, old_y1)| y0 < old_y1 && y1 > old_y0) {
-            return None;
-        }
+        shares_rows |= rows[..index].iter().any(|&(old_y0, old_y1)| y0 < old_y1 && y1 > old_y0);
         rows[index] = (y0, y1);
         let mut instance = convex_solid_instance(polygon, 4, color, surface)?;
         let scan = instance.options[2] as u32;
@@ -1313,10 +1314,137 @@ pub(crate) fn row_disjoint_stroke_instances(
             // submitted independently. Leave them on the union route.
             return None;
         }
-        instance.options[2] = (scan | (1 << 21)) as f32;
+        let terminal = if terminal_quarter_walk(instance) { TERMINAL_QUARTER_WALK } else { 0 };
+        instance.options[2] = (scan | COMPOUND_STROKE_SCAN | terminal) as f32;
+        // The compound shader is opaque and uses this otherwise fixed
+        // alpha word to carry an optional neighbor terminal row.
+        instance.color[3] = 0.;
         instances[index] = Some(instance);
     }
+    if shares_rows {
+        // Permit two parallel contours with separated conservative
+        // covers. Each edge walker still needs the other contour's
+        // fractional endpoints when choosing its next horizontal strip.
+        let [PathEl::MoveTo(a), PathEl::LineTo(b), PathEl::MoveTo(c), PathEl::LineTo(d)] =
+            elements
+        else {
+            return None;
+        };
+        if (*b - *a).cross(*d - *c) != 0. {
+            return None;
+        }
+        let direction = transform * *b - transform * *a;
+        // Keep the shared-row route to moderate slopes so the capped
+        // edges cannot forecast a crossing with the other contour.
+        let x = direction.x.abs();
+        let y = direction.y.abs();
+        if !(x.min(y) > 0. && x.max(y) <= 2. * x.min(y)) {
+            return None;
+        }
+        let inverse_len = direction.hypot().recip();
+        let normal = kurbo::Vec2::new(-direction.y, direction.x) * inverse_len;
+        let [Some(mut first), Some(mut second), None, None] = instances else {
+            return None;
+        };
+        let project_cover = |instance: GpuPathInstance| {
+            let [a, b, c, d] = instance.affine.map(f64::from);
+            let [x, y, ..] = instance.translation.map(f64::from);
+            let origin = normal.dot(kurbo::Vec2::new(x, y));
+            let u = normal.dot(kurbo::Vec2::new(a, b));
+            let v = normal.dot(kurbo::Vec2::new(c, d));
+            (origin + u.min(0.) + v.min(0.), origin + u.max(0.) + v.max(0.))
+        };
+        let (first_lo, first_hi) = project_cover(first);
+        let (second_lo, second_hi) = project_cover(second);
+        // A gap beyond both padded covers also excludes the neighbor's
+        // close-edge accumulation path.
+        if !(second_lo - first_hi > 2. || first_lo - second_hi > 2.) {
+            return None;
+        }
+        let other_breaks = |owner: GpuPathInstance, other: GpuPathInstance| {
+            let own = scan_corner_ys(owner);
+            let min = own.into_iter().fold(f32::INFINITY, f32::min);
+            let max = own.into_iter().fold(f32::NEG_INFINITY, f32::max);
+            let base = min.floor();
+            if (max - base) * 4. >= 4096. {
+                return None;
+            }
+            let [a, b, c, d] = scan_corner_ys(other).map(|y| {
+                if y > min && y < max && y.fract() != 0. {
+                    ((y - base) * 4.) as u32
+                } else {
+                    0
+                }
+            });
+            Some([(a | b << 12) as f32, (c | d << 12) as f32])
+        };
+        let neighbor_terminal = |owner: GpuPathInstance, other: GpuPathInstance| {
+            if other.options[2] as u32 & TERMINAL_QUARTER_WALK == 0 {
+                return 0.;
+            }
+            let own = scan_corner_ys(owner);
+            let base = own.into_iter().fold(f32::INFINITY, f32::min).floor();
+            let end = own.into_iter().fold(f32::NEG_INFINITY, f32::max).ceil();
+            let row = scan_corner_ys(other).into_iter().fold(f32::NEG_INFINITY, f32::max) - 1.;
+            if row >= base && row < end { row - base + 1. } else { 0. }
+        };
+        let first_terminal = neighbor_terminal(first, second);
+        let second_terminal = neighbor_terminal(second, first);
+        let first_breaks = other_breaks(first, second)?;
+        let second_breaks = other_breaks(second, first)?;
+        first.color[3] = first_terminal;
+        second.color[3] = second_terminal;
+        first.options[..2].copy_from_slice(&first_breaks);
+        second.options[..2].copy_from_slice(&second_breaks);
+        instances[0] = Some(first);
+        instances[1] = Some(second);
+    }
     Some(instances)
+}
+
+fn scan_corner_ys(instance: GpuPathInstance) -> [f32; 4] {
+    [
+        instance.gradient[1],
+        instance.gradient[3],
+        instance.gradient_ext[1],
+        instance.gradient_ext[3],
+    ]
+}
+
+/// A projected crossing in the last complete row makes the general
+/// walker schedule quarter-row intersection checks before the tip.
+fn terminal_quarter_walk(instance: GpuPathInstance) -> bool {
+    let corners = [
+        [instance.gradient[0], instance.gradient[1]],
+        [instance.gradient[2], instance.gradient[3]],
+        [instance.gradient_ext[0], instance.gradient_ext[1]],
+        [instance.gradient_ext[2], instance.gradient_ext[3]],
+    ];
+    let end = corners.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
+    if end.fract() != 0. {
+        return false;
+    }
+    let row = end - 1.;
+    let slopes = [instance.translation[2], instance.translation[3], instance.surface[2], instance.surface[3]];
+    let mut sides = [[0.; 2]; 2];
+    let mut count = 0;
+    for i in 0..4 {
+        let [mut a, mut b] = [corners[i], corners[(i + 1) % 4]];
+        if a[1] > b[1] { std::mem::swap(&mut a, &mut b); }
+        if a[1] <= row && b[1] >= end {
+            if count == 2 { return false; }
+            let slope = f64::from(slopes[i]);
+            let at = |y: f32| f64::from(a[0]) + (f64::from(y) - f64::from(a[1])) * slope;
+            sides[count] = [at(row), at(end)];
+            count += 1;
+        }
+    }
+    if count != 2 {
+        return false;
+    }
+    if sides[0][0] > sides[1][0] { sides.swap(0, 1); }
+    // Tiny differences at the 16.16 rounding boundary are ambiguous.
+    sides[0][1] - sides[1][1] > 2. / 65536.
 }
 
 pub(crate) fn convex_solid_instance(

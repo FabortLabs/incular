@@ -163,6 +163,11 @@ fn can_continue_edge_in_row(corners: ConvexScanVertices, slopes: ConvexScanSlope
 
 fn convex_pixel_coverage(center: vec2<f32>, corners: ConvexScanVertices, shape: u32,
     slopes: ConvexScanSlopes, phase_margin: f32) -> f32 {
+  return convex_pixel_coverage_with_breaks(center, corners, shape, slopes, phase_margin, vec2<u32>(0u), 0., false);
+}
+
+fn convex_pixel_coverage_with_breaks(center: vec2<f32>, corners: ConvexScanVertices, shape: u32,
+    slopes: ConvexScanSlopes, phase_margin: f32, breaks: vec2<u32>, neighbor_terminal: f32, allow_compound: bool) -> f32 {
   let count = convex_count(shape);
   // Two edges can cross after quantization at an isolated bottom tip.
   // Preserve the established triangle handling, and rule out flat
@@ -190,6 +195,13 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: ConvexScanVertices, shape: 
   // strip bounds, not the polygon vertices: a sloped scanline may use
   // a different subpixel phase from the edge's original endpoint.
   let origin = center - vec2(0.5);
+  let break_base = floor(min(min(corners[0].y, corners[1].y), min(corners[2].y, corners[3].y))) - origin.y;
+  let other_rows = array<u32, 4>(breaks.x & 4095u, breaks.x >> 12u,
+      breaks.y & 4095u, breaks.y >> 12u);
+  let compound = allow_compound && (shape & (1u << 21u)) != 0u;
+  let terminal_row = compound &&
+      (((shape & (1u << 22u)) != 0u && origin.y + 1. == tip_y) ||
+        (neighbor_terminal != 0. && break_base + neighbor_terminal == 1.));
   var area = 0.;
   var byte_coverage = 0;
   var partial_row = false;
@@ -204,9 +216,18 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: ConvexScanVertices, shape: 
         vertex = i;
       }
     }
+    if any(breaks != vec2<u32>(0u)) {
+      for (var i = 0u; i < 4u; i += 1u) {
+        let y = break_base + f32(other_rows[i]) * 0.25;
+        if other_rows[i] != 0u && y > top && y < bottom {
+          bottom = y;
+          vertex = count;
+        }
+      }
+    }
     // The general edge walker advances by powers of two. A remaining
     // three-quarter strip is visited as a quarter and then a half.
-    if (shape & (1u << 21u)) != 0u && bottom - top == 0.75 {
+    if compound && (bottom - top == 0.75 || (terminal_row && bottom - top > 0.25)) {
       bottom = top + 0.25;
     }
     let middle = (top + bottom) * 0.5;
@@ -223,12 +244,10 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: ConvexScanVertices, shape: 
       if (middle > min(start.y, end.y) && middle < max(start.y, end.y)) {
         let anchor = select(end, start, start.y < end.y);
         let x = anchor.x + (vec2(top, bottom) - anchor.y) * slopes[i];
-        // A generic multi-contour row keeps its finer 16.16 phase.
-        // The convex walker alone snaps the crossings to 1/16 pixel.
         let snapped = select(
             floor(x * 16. + 0.5) / 16.,
             floor(x * 65536.) / 65536.,
-            (shape & (1u << 21u)) != 0u,
+            compound,
         );
         if (snapped.x + snapped.y < left.x + left.y) {
           left = snapped;

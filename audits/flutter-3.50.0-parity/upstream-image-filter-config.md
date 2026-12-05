@@ -461,3 +461,22 @@ the probe with `INCULAR_COMPOUND_STROKE_DIR` set and concatenate
 the alpha channels of the complete 160 × 144 compound captures
 in order: separated, parallel, crossing. This authored comparison
 adds no credit to the original-registration tally.
+
+A follow-up admits two parallel contours whose padded covers are
+clearly apart even when they share device rows. The generic walk
+still splits a strip at the other contour's fractional endpoint.
+If the projected cap edges reverse order at the final integer
+boundary, the walk schedules quarter-row checks there, also on
+the other contour. Omitting that shared terminal row left nine
+different alpha samples in the parallel control.
+
+The native test compares complete masks for the original
+row-disjoint case, the parallel case, and an antiparallel
+endpoint-order control. Near-parallel strokes with overlapping
+coverage and actual crossings still use the union mesh.
+For the expanded fixture, concatenate separated, parallel,
+parallel-reversed, near-parallel, and crossing. No original
+registration changed disposition.
+
+All three disjoint coverage masks are exact and use one batched draw
+each on Vulkan and GL. All five focused native tests passed on each.

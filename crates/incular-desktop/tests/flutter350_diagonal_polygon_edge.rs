@@ -267,7 +267,7 @@ fn diagonal_edge_keeps_the_finer_horizontal_scanline_step() {
 fn compound_diagonal_strokes_keep_their_scan_phase_and_crossing_union() {
     use incular_rendering::Stroke;
     use std::sync::Arc;
-    const PINNED: &[u8; 3 * 160 * 144] = include_bytes!(
+    const PINNED: &[u8; 5 * 160 * 144] = include_bytes!(
         "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_compound_diagonals_160x144.alpha8"
     );
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
@@ -288,6 +288,17 @@ fn compound_diagonal_strokes_keep_their_scan_phase_and_crossing_union() {
         (
             "parallel",
             [a, (Offset::new(16.25, 40.25), Offset::new(112.25, 112.25))],
+        ),
+        (
+            "parallel-reversed",
+            [
+                (Offset::new(16.5, 88.5), Offset::new(112.5, 16.5)),
+                (Offset::new(112.5, 42.5), Offset::new(16.5, 114.5)),
+            ],
+        ),
+        (
+            "near-parallel",
+            [a, (Offset::new(16.25, 17.25), Offset::new(112.25, 89.25))],
         ),
         (
             "crossing",
@@ -324,28 +335,33 @@ fn compound_diagonal_strokes_keep_their_scan_phase_and_crossing_union() {
         let image = renderer.capture_layer_image(&scene).unwrap();
         assert_eq!((image.width, image.height), (160, 144));
         let mask = &PINNED[index * 160 * 144..(index + 1) * 160 * 144];
-        if name == "separated" {
-            let mismatch = image
+        if matches!(name, "separated" | "parallel" | "parallel-reversed") {
+            let mismatches = image
                 .rgba8
                 .chunks_exact(4)
                 .zip(mask)
-                .position(|(pixel, &alpha)| pixel[3] != alpha);
-            assert_eq!(mismatch, None, "pinned disconnected coverage");
+                .enumerate()
+                .filter_map(|(i, (pixel, &alpha))| {
+                    (pixel[3] != alpha).then_some((i % 160, i / 160, pixel[3], alpha))
+                })
+                .collect::<Vec<_>>();
+            assert!(
+                mismatches.is_empty(),
+                "{name}: {} mismatches, {:?}",
+                mismatches.len(),
+                &mismatches[..mismatches.len().min(24)]
+            );
             assert_eq!(renderer.counters().path_stroke_tessellations, strokes);
             assert_eq!(renderer.counters().path_draw_calls - draws, 1);
         } else {
-            // Shared rows keep the existing nonzero mesh. In particular,
-            // crossed strokes must not be drawn as two overlaid AA quads.
+            // Close parallel strokes and crossings keep the nonzero
+            // union mesh rather than overpainting the shared fringe.
             assert_eq!(
                 renderer.counters().path_stroke_tessellations - strokes,
                 1,
                 "{name}"
             );
-            let center = if name == "parallel" {
-                64 + 64 * 160
-            } else {
-                64 + 52 * 160
-            };
+            let center = 64 + 52 * 160;
             assert_eq!(image.rgba8[4 * center + 3], mask[center], "{name}");
             assert_eq!(image.rgba8[3], 0);
         }

@@ -36,7 +36,7 @@ impl WgpuRenderer {
             PathMeshKind::Stroke { width, cap, device_linear: None, .. },
             Brush::Solid(color),
         ) = (kind, brush)
-            && let Some(instances) = crate::render_plan::row_disjoint_stroke_instances(
+            && let Some(instances) = crate::render_plan::disjoint_stroke_instances(
                 path, f32::from_bits(width), cap, *color, placement, surface, clip,
             )
             && self.append_convex_paths(batches, clip, instances.into_iter().flatten())
