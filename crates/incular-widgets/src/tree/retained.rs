@@ -108,6 +108,7 @@ impl WidgetTree {
             content_sensitivity_host: SensitiveContentHost::new(),
             content_sensitivity_delivery: ContentSensitivityDelivery::Unmanaged,
             global_keys: super::global_keys::GlobalKeyRegistry::default(),
+            grid_tile_reflow: None,
             departures: super::departing::Departures::default(),
             view_transitions: Vec::new(),
             snapshot_boundaries: FastHashSet::default(),

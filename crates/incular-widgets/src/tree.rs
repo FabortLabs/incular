@@ -505,6 +505,8 @@ struct ElementScrollingState {
     advanced_child_keys: Vec<AdvancedChildKey>,
     sliver_delegate_revision: u64,
     sliver_scroll_revision: u64,
+    /// Last physical column count of an immediately contained packed grid.
+    packed_grid_columns: usize,
     /// Offset used by the last completed sliver layout.
     sliver_layout_offset: Option<f32>,
     scoped_media_rows: Option<Box<SliverScopedMediaRows>>,
@@ -2168,6 +2170,8 @@ pub struct WidgetTree {
     /// Live elements keyed by a [`GlobalKey`], those parked for a move,
     /// and the keys claimed by the running reconciliation.
     global_keys: global_keys::GlobalKeyRegistry,
+    /// Local tile adoptions, created only while reflowing a packed grid.
+    grid_tile_reflow: Option<Box<reconciliation::GridTileReflow>>,
     /// Removed elements kept mounted while their motion exit plays.
     departures: departing::Departures,
     /// Running `view_transition`s, painted above the scene.

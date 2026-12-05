@@ -271,6 +271,12 @@ pub struct SliverPaddingExtents {
 pub trait RenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout;
 
+    /// Columns per retained grid row, when this sliver packs tiles into rows.
+    #[doc(hidden)]
+    fn packed_grid_columns(&self) -> Option<usize> {
+        None
+    }
+
     /// Whether mounted children are inserted backwards before a retained
     /// leading child, independently of the final layout order.
     #[doc(hidden)]
@@ -514,6 +520,10 @@ impl SliverRevealGeometry {
 
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
+    fn single_packed_grid_columns(&self) -> Option<usize> {
+        None
+    }
+
     fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {
         false
     }

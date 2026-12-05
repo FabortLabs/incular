@@ -777,6 +777,7 @@ pub(super) struct GridRenderSliver {
     pub(super) widgets: HashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
     pub(super) layout_keyed_tiles: bool,
+    columns: usize,
 }
 
 impl GridRenderSliver {
@@ -795,6 +796,7 @@ impl GridRenderSliver {
             widgets: HashMap::new(),
             find_child_index: None,
             layout_keyed_tiles: false,
+            columns: 0,
         }
     }
 
@@ -807,6 +809,10 @@ impl GridRenderSliver {
 }
 
 impl RenderSliver for GridRenderSliver {
+    fn packed_grid_columns(&self) -> Option<usize> {
+        (!self.layout_keyed_tiles && self.columns != 0).then_some(self.columns)
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         self.open_end_lower_bound.is_some()
     }
@@ -835,6 +841,7 @@ impl RenderSliver for GridRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let layout = self.delegate.get_layout(constraints);
         let columns = layout.cross_axis_count();
+        self.columns = columns;
         let cross_spacing = self.delegate.resolved_cross_axis_spacing();
         let cell = layout.geometry_for_child_index(0);
         let main_extent = cell.main_axis_extent;
@@ -3947,6 +3954,10 @@ pub(super) struct PaddingRenderSliver {
 }
 
 impl RenderSliver for PaddingRenderSliver {
+    fn packed_grid_columns(&self) -> Option<usize> {
+        self.inner.borrow().packed_grid_columns()
+    }
+
     fn mounts_prepended_children_in_reverse(&self) -> bool {
         self.inner.borrow().mounts_prepended_children_in_reverse()
     }
@@ -6460,6 +6471,14 @@ impl SequenceViewportDelegate {
 }
 
 impl SliverViewportDelegate for SequenceViewportDelegate {
+    fn single_packed_grid_columns(&self) -> Option<usize> {
+        let sequence = self.sequence.borrow();
+        let [child] = sequence.children.as_slice() else {
+            return None;
+        };
+        child.borrow().packed_grid_columns()
+    }
+
     fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {
         let sequence = self.sequence.borrow();
         let [child] = sequence.children.as_slice() else {

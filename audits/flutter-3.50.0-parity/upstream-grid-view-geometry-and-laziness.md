@@ -59,6 +59,29 @@ Both authored probes (visible and parked) pass on the pinned
 Flutter revision. The focused native regression pack (grid geometry,
 extents, cache, and local keep-alive) passed 22 tests.
 
+## Column reflow retains surviving tiles
+
+In the pinned `grid_tile_state_after_column_change_test.dart`, a
+stateful tile stays mounted and keeps its tap count when switching
+from four to two columns, whether by changing the delegate or by
+resizing a maximum-width grid. A focused editor also retains focus
+and accepts text after it moves down a row.
+
+Incular's packed path previously recreated tile 5 when it moved
+from y=55 to y=110; the independently owned tile path already
+kept it. A viewport containing one packed grid now reuses surviving
+tiles across its internal row parents only when the column count
+changes. It does not expose an artificial deactivate/activate pair,
+restart the text input client, or materialize otherwise excluded
+tiles. The ordinary packed scroll path remains in use. Grouped
+multi-sliver reflows were not part of this probe.
+
+The exact :273 and :372 results remain paired differences: Flutter
+reevaluates builders from the larger outgoing cache before evicting
+them, while Incular only builds the new smaller window. The new
+probe verifies state and focus for a tile which actually survives
+the change, not callback ordering for evicted tiles.
+
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh
 bash "$r" upstream widgets/grid_view_test.dart \

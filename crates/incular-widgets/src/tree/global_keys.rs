@@ -199,11 +199,10 @@ impl WidgetTree {
         }
     }
 
-    /// Detaches `id` from its parent's element and render children.
-    fn detach_from_parent(&mut self, id: ElementId) {
+    /// Removes the physical parent link without ending the mounted lifetime.
+    pub(super) fn detach_element_parent_link(&mut self, id: ElementId) -> bool {
         let Some(parent) = self.elements.get(id.0).and_then(|element| element.parent) else {
-            self.global_keys.parked.retain(|parked| *parked != id);
-            return;
+            return false;
         };
         let parent_render = {
             let element = self.element_live_mut(parent, "global key parent must remain live");
@@ -233,6 +232,14 @@ impl WidgetTree {
             .parent = None;
         #[cfg(debug_assertions)]
         self.build_invalidation.set_parent(id, None);
+        true
+    }
+
+    fn detach_from_parent(&mut self, id: ElementId) {
+        if !self.detach_element_parent_link(id) {
+            self.global_keys.parked.retain(|parked| *parked != id);
+            return;
+        }
         self.report_global_key_lifecycle(id, GlobalKeyLifecyclePhase::Deactivated);
         // A moved global subtree detaches as a unit. A state that travels
         // inside the subtree observes the same temporary detachment.
@@ -251,7 +258,7 @@ impl WidgetTree {
         }
     }
 
-    fn clear_render_parent(&mut self, id: ElementId) {
+    pub(super) fn clear_render_parent(&mut self, id: ElementId) {
         let render = self
             .element_live(id, "global key element must remain live")
             .render;
@@ -365,21 +372,32 @@ impl WidgetTree {
         }
         self.detach_from_parent(id);
         self.clear_render_parent(id);
+        self.adopt_detached_element(id, parent, widget, true)?;
+        self.report_global_key_lifecycle(id, GlobalKeyLifecyclePhase::Adopted);
+        Ok(Some(id))
+    }
+
+    pub(super) fn adopt_detached_element(
+        &mut self,
+        id: ElementId,
+        parent: ElementId,
+        widget: &Widget,
+        reactivated: bool,
+    ) -> Result<(), TreeError> {
         self.element_live_mut(id, "retaken element must remain live")
             .parent = Some(parent);
         #[cfg(debug_assertions)]
         self.build_invalidation.set_parent(id, Some(parent));
         self.reparent_autofill_subtree(id);
         // Inherited values resolve from the new position.
-        self.rebind_inherited_subtree(id, true);
+        self.rebind_inherited_subtree(id, reactivated);
         let render = self
             .element_live(id, "retaken element must remain live")
             .render;
         self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
         self.update_existing(id, widget)?;
         self.diagnostics.elements_reused += 1;
-        self.report_global_key_lifecycle(id, GlobalKeyLifecyclePhase::Adopted);
-        Ok(Some(id))
+        Ok(())
     }
 
     /// Removes `id`, a child `owner` no longer wants. An element another

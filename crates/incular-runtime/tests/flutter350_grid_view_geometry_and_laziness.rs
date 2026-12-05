@@ -271,6 +271,139 @@ fn maximum_cross_axis_extent_relayout_updates_visible_and_cached_tiles() {
     );
 }
 
+fn surviving_tile_state_across_column_change(independent: bool) {
+    use incular_widgets::Semantics;
+    use std::cell::Cell;
+
+    for resize in [false, true] {
+        let mounted = Rc::new(Cell::new(0));
+        let attachments = Rc::new(RefCell::new(Vec::new()));
+        let grid = |after| {
+            let mounted = mounted.clone();
+            let delegate = if resize {
+                SliverGridDelegate::max_cross_axis_extent(200.)
+            } else {
+                SliverGridDelegate::fixed_cross_axis_count(if after { 2 } else { 4 })
+            };
+            let mut grid = GridView::new(
+                delegate,
+                (0..12).map(|index| {
+                    if index != 5 {
+                        return tile(index);
+                    }
+                    let mounted = mounted.clone();
+                    let attachments = attachments.clone();
+                    Widget::with_mounted_value_lifecycle(
+                        move || {
+                            let state = mounted.get();
+                            mounted.set(state + 1);
+                            (state, attachments.clone())
+                        },
+                        |(state, _), _| {
+                            Semantics::new(Widget::box_(Size::new(100., 55.), MARK))
+                                .label(format!("tile 5 state {state}"))
+                                .into()
+                        },
+                        |(_, attachments)| attachments.borrow_mut().push(false),
+                        |(_, attachments)| attachments.borrow_mut().push(true),
+                    )
+                    .with_key(5_u64)
+                }),
+            )
+            .main_axis_extent(55.);
+            if independent {
+                grid = grid.find_child_index_callback(|_| None);
+            }
+            grid
+        };
+        let mut p = Probe::new(grid(false));
+        p.frame();
+        let original = p.runtime.tree().element_with_key(&5_u64.into()).unwrap();
+        assert_eq!(p.bounds(5).unwrap().origin, Offset::new(200., 55.));
+        assert_eq!(mounted.get(), 1);
+
+        if resize {
+            p.runtime
+                .run_frame_at(Constraints::tight(Size::new(400., 600.)), p.now)
+                .unwrap();
+        } else {
+            let root = p.runtime.tree().root().unwrap();
+            p.runtime.schedule_update(root, scene(grid(true))).unwrap();
+            p.frame();
+        }
+        assert_eq!(
+            p.bounds(5).unwrap().origin,
+            Offset::new(if resize { 200. } else { 400. }, 110.)
+        );
+        assert_eq!(
+            p.runtime.tree().element_with_key(&5_u64.into()),
+            Some(original),
+            "surviving tile changed identity (resize={resize})"
+        );
+        assert_eq!(mounted.get(), 1, "tile state was recreated");
+        assert!(attachments.borrow().is_empty(), "logical tile was detached");
+    }
+}
+
+#[test]
+fn regular_grid_keeps_a_surviving_tiles_state_across_column_changes() {
+    surviving_tile_state_across_column_change(false);
+}
+
+#[test]
+fn independently_owned_grid_keeps_a_surviving_tiles_state_across_column_changes() {
+    surviving_tile_state_across_column_change(true);
+}
+
+#[test]
+fn regular_grid_reflow_preserves_editor_focus_and_text_input_client() {
+    use incular_text::TextEditingController;
+    use incular_widgets::{EditableText, FocusNode};
+
+    let focus = FocusNode::new();
+    let text = TextEditingController::new();
+    let grid = |columns| {
+        GridView::count(
+            columns,
+            (0..12).map(|index| {
+                if index == 5 {
+                    Widget::from(
+                        EditableText::new(text.clone())
+                            .focus_node(focus.clone())
+                            .text_direction(TextDirection::Ltr),
+                    )
+                    .with_key(5_u64)
+                } else {
+                    tile(index)
+                }
+            }),
+        )
+        .main_axis_extent(55.)
+    };
+    let mut p = Probe::new(grid(4));
+    p.frame();
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let _ = p.runtime.handle_input(InputEvent::Pointer {
+            phase,
+            position: Offset::new(210., 65.),
+        });
+    }
+    p.frame();
+    let editor = p.runtime.focused_element().unwrap();
+    let client = p.runtime.flutter_text_input_configuration().unwrap().0;
+    let root = p.runtime.tree().root().unwrap();
+    p.runtime.schedule_update(root, scene(grid(2))).unwrap();
+    p.frame();
+    assert_eq!(p.runtime.focused_element(), Some(editor));
+    assert!(focus.has_primary_focus());
+    assert_eq!(
+        p.runtime.flutter_text_input_configuration().unwrap().0,
+        client
+    );
+    let _ = p.runtime.handle_input(InputEvent::Text("x".into()));
+    assert_eq!(text.text(), "x");
+}
+
 fn moved_tile(index: usize, swapped: bool) -> usize {
     match (index, swapped) {
         (0, true) => 5,

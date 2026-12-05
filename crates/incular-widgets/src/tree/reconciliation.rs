@@ -374,6 +374,13 @@ struct DesiredDynamicChild<K> {
     widget: Widget,
 }
 
+/// Row packing is not a scope for GridView tile identity. During a column
+/// change, park only still-materialized tiles whose row parent is changing.
+pub(super) struct GridTileReflow {
+    owner: ElementId,
+    tiles: FastHashMap<usize, ElementId>,
+}
+
 struct DynamicChildResult<K> {
     keys: Vec<K>,
     children: Vec<ElementId>,
@@ -1143,10 +1150,10 @@ impl WidgetTree {
         while let Some(next) = work.pop() {
             match next {
                 MountWork::Create { parent, mut widget } => {
-                    // A global key already owned elsewhere moves that
-                    // element here instead of mounting a new one.
+                    // A retained tile or a global key can bring its element
+                    // from another parent instead of mounting a new one.
                     if let Some(owner) = parent
-                        && let Some(id) = self.retake_global_element(owner, &widget)?
+                        && let Some(id) = self.retake_moving_element(owner, &widget)?
                     {
                         if root.is_none() {
                             root = Some(id);
@@ -2523,10 +2530,15 @@ impl WidgetTree {
                 "sliver viewport render must have a live element owner",
             )
         });
-        let old_ids = {
+        let (old_ids, previous_columns) = {
             let element = self.element_live(element_id, "sliver viewport element must remain live");
-            element.sliver_child_ids().to_vec()
+            (
+                element.sliver_child_ids().to_vec(),
+                element.scrolling_state.as_ref().map_or(0, |state| state.packed_grid_columns),
+            )
         };
+        let columns = config.delegate.single_packed_grid_columns().unwrap_or(0);
+        let reflow = previous_columns != 0 && columns != 0 && previous_columns != columns;
         let mut scope = {
             let state = self.elements.get_mut(element_id.0).unwrap().scrolling_state_mut();
             if config.media_axis_padding == crate::scrolling::MediaAxisPadding::Scoped {
@@ -2563,10 +2575,31 @@ impl WidgetTree {
         if let Some(scope) = scope {
             scope.finish();
         }
-        let reconciled =
-            self.reconcile_dynamic_children(element_id, &old_ids, desired, true, |key| {
-                GeneratedChildIdentity::Sliver(format!("{key:?}"))
-            })?;
+        let identity = |key: &SliverChildId| GeneratedChildIdentity::Sliver(format!("{key:?}"));
+        let reconciled = if reflow {
+            let previous = self.grid_tile_reflow.take();
+            let result = self.with_global_key_transaction(|tree| {
+                tree.reconcile_dynamic_children_inner(
+                    element_id,
+                    &old_ids,
+                    desired,
+                    true,
+                    identity,
+                    |tree, desired| tree.park_reflowing_grid_tiles(element_id, &old_ids, desired),
+                )
+            });
+            let remaining = std::mem::replace(&mut self.grid_tile_reflow, previous);
+            if let Some(remaining) = remaining {
+                for id in remaining.tiles.into_values() {
+                    if self.elements.get(id.0).is_some_and(|entry| entry.parent.is_none()) {
+                        self.unmount_element(id);
+                    }
+                }
+            }
+            result?
+        } else {
+            self.reconcile_dynamic_children(element_id, &old_ids, desired, true, identity)?
+        };
         // Identity-established measurements: reused elements carry
         // their retained size into unseeded slots; fresh mounts demote
         // transferred guesses, fresh seeds always stand. Reports
@@ -2651,6 +2684,7 @@ impl WidgetTree {
         element.children = reconciled.children;
         let scrolling = element.scrolling_state_mut();
         scrolling.sliver_child_ids = reconciled.keys;
+        scrolling.packed_grid_columns = columns;
         // Refill the retained buffers so steady-state passes reuse capacity.
         scrolling.sliver_child_semantic_indices.clear();
         scrolling.sliver_overlay_ids.clear();
@@ -2683,6 +2717,61 @@ impl WidgetTree {
         scrolling.sliver_scroll_revision = config.controller.revision();
         self.sync_render_children_with_clip_phase(element_id, true);
         Ok(mapping_changed)
+    }
+
+    fn park_reflowing_grid_tiles(
+        &mut self,
+        owner: ElementId,
+        old_rows: &[SliverChildId],
+        desired: &[DesiredDynamicChild<SliverChildId>],
+    ) {
+        let mut destinations = FastHashMap::default();
+        for row in desired {
+            for cell in row.widget.children_refs() {
+                if let Some(Key::GridCell(index)) = cell.key() {
+                    destinations.insert(*index, row.key);
+                }
+            }
+        }
+        let mut tiles = FastHashMap::default();
+        let parent = self.element_live(owner, "grid viewport");
+        for (&outer, &row) in parent.children.iter().zip(old_rows) {
+            let outer = self.element_live(outer, "packed grid row");
+            for &tile in &outer.children {
+                let entry = self.element_live(tile, "packed grid tile");
+                if let Some(Key::GridCell(index)) = entry.widget.key()
+                    && destinations.get(index).is_some_and(|destination| *destination != row)
+                {
+                    tiles.insert(*index, tile);
+                }
+            }
+        }
+        if tiles.is_empty() {
+            return;
+        }
+        for &tile in tiles.values() {
+            self.detach_element_parent_link(tile);
+            self.clear_render_parent(tile);
+        }
+        self.grid_tile_reflow = Some(Box::new(GridTileReflow { owner, tiles }));
+    }
+
+    fn retake_moving_element(
+        &mut self,
+        parent: ElementId,
+        widget: &Widget,
+    ) -> Result<Option<ElementId>, TreeError> {
+        if let Some(Key::GridCell(index)) = widget.key()
+            && let Some(reflow) = self.grid_tile_reflow.as_ref()
+            && self.parent(parent) == Some(reflow.owner)
+            && let Some(&id) = reflow.tiles.get(index)
+        {
+            // A packed row is internal layout, not a logical widget detach.
+            self.adopt_detached_element(id, parent, widget, false)?;
+            self.grid_tile_reflow.as_mut().unwrap().tiles.remove(index);
+            return Ok(Some(id));
+        }
+        self.retake_global_element(parent, widget)
     }
 
     /// Reconciles children materialized by one of the renderer-independent
@@ -2774,7 +2863,9 @@ impl WidgetTree {
         K: Clone + Eq + std::hash::Hash,
     {
         self.with_global_key_transaction(|tree| {
-            tree.reconcile_dynamic_children_inner(owner, old_keys, desired, account_items, identity)
+            tree.reconcile_dynamic_children_inner(
+                owner, old_keys, desired, account_items, identity, |_, _| {},
+            )
         })
     }
 
@@ -2785,6 +2876,7 @@ impl WidgetTree {
         desired: Vec<DesiredDynamicChild<K>>,
         account_items: bool,
         identity: impl Fn(&K) -> GeneratedChildIdentity,
+        before_mutation: impl FnOnce(&mut Self, &[DesiredDynamicChild<K>]),
     ) -> Result<DynamicChildResult<K>, TreeError>
     where
         K: Clone + Eq + std::hash::Hash,
@@ -2836,6 +2928,7 @@ impl WidgetTree {
         // contract: duplicates fail here, before any mutation, rather
         // than aliasing one element twice or mounting silently.
         self.check_keys_borrowed(Some(owner), None, desired.iter().map(|child| &child.widget))?;
+        before_mutation(self, &desired);
         // Transaction-local keyed index over retained widget keys. Each
         // old element is filed once and keyed moves pop, so an old
         // element is handed out at most once without rescanning.
