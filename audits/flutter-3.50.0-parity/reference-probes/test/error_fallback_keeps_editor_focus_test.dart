@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -114,6 +116,15 @@ void main() {
       final original = tester.element(find.byKey(key));
       expect(focus.hasPrimaryFocus, true);
       final oldClient = client();
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'draftあ',
+          selection: TextSelection.collapsed(offset: 6),
+          composing: TextRange(start: 5, end: 6),
+        ),
+      );
+      await tester.pump();
+      expect(text.value.composing, const TextRange(start: 5, end: 6));
 
       Future<void> sendOldEdit() async {
         await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -145,7 +156,8 @@ void main() {
         true,
       );
       await sendOldEdit();
-      expect(text.text, 'draft');
+      expect(text.text, 'draftあ');
+      expect(text.value.composing, const TextRange(start: 5, end: 6));
 
       await tester.pumpWidget(scene(false));
       expect(find.byType(ErrorWidget), findsNothing);
@@ -156,8 +168,16 @@ void main() {
       expect(focus.hasPrimaryFocus, true);
       expect(client(), isNot(oldClient));
       await sendOldEdit();
-      expect(text.text, 'draft');
+      expect(text.text, 'draftあ');
+      expect(text.value.composing, const TextRange(start: 5, end: 6));
+      await tester.tapAt(
+        tester.getTopLeft(find.byKey(key)) + const Offset(20, 15),
+      );
+      await tester.pump();
+      expect(text.value.composing, TextRange.empty);
+      expect(text.text, 'draftあ');
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
   testWidgets(
     'a failed focus listener does not interrupt the next listener or the keyboard',

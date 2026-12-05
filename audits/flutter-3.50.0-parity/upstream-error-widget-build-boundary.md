@@ -112,3 +112,13 @@ callback throws. Incular now reports that same failure through the
 framework handler instead of only logging it. Four pinned probes and
 nine focused native runtime checks passed; the original tally is
 unchanged.
+
+With Android keyboard policy and an externally retained controller,
+both implementations keep the existing composing range while the
+failed editor is absent and when its replacement opens a fresh client
+by programmatic focus. The old client still cannot send edits. A
+subsequent tap outside that range ends composition but preserves
+the actual text, including the multibyte character. This distinguishes
+programmatic attachment from a pointer-driven caret move. All four
+pinned probes and three native tests passed; no original credit or
+device IME claim was added.

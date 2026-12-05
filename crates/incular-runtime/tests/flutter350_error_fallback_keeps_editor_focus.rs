@@ -138,6 +138,7 @@ fn a_failed_builder_retires_its_own_editors_client_before_the_replacement_can_fo
     };
     let bounds = Constraints::tight(Size::new(320., 100.));
     let mut runtime = Runtime::new(scene(false)).unwrap();
+    runtime.set_text_shortcut_platform(incular_runtime::TextShortcutPlatform::Android);
     let root = runtime.tree().root().unwrap();
     let tap = |runtime: &mut Runtime| {
         for phase in [PointerPhase::Down, PointerPhase::Up] {
@@ -154,6 +155,25 @@ fn a_failed_builder_retires_its_own_editors_client_before_the_replacement_can_fo
     assert_eq!(runtime.focused_element(), Some(mounted));
     assert!(focus.has_primary_focus());
     let old_client = runtime.flutter_text_input_configuration().unwrap().0;
+    let composing = serde_json::to_vec(&json!({
+        "method": "TextInputClient.updateEditingState",
+        "args": [old_client.get(), {
+            "text": "draftあ", "selectionBase": 6, "selectionExtent": 6,
+            "selectionAffinity": "TextAffinity.downstream", "selectionIsDirectional": false,
+            "composingBase": 5, "composingExtent": 6,
+        }],
+    }))
+    .unwrap();
+    assert_eq!(
+        runtime
+            .handle_flutter_text_input_editing_call(&composing)
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        controller.composing(),
+        Some(incular_text::TextRange::new(5, 8))
+    );
     let _ = runtime.take_text_input_commands();
     let reports = Rc::new(RefCell::new(Vec::new()));
     FlutterError::with_error_handler(
@@ -204,14 +224,19 @@ fn a_failed_builder_retires_its_own_editors_client_before_the_replacement_can_fo
                     .unwrap(),
                 Some(false)
             );
-            assert_eq!(controller.text(), "draft");
+            assert_eq!(controller.text(), "draftあ");
+            assert_eq!(
+                controller.composing(),
+                Some(incular_text::TextRange::new(5, 8))
+            );
 
             runtime.schedule_update(root, scene(false)).unwrap();
             runtime.run_frame(bounds).unwrap();
             let replacement = runtime.tree().element_with_key(&key).unwrap();
             assert_ne!(replacement, mounted);
             assert!(!focus.has_primary_focus());
-            tap(&mut runtime);
+            focus.request_focus();
+            runtime.run_frame(bounds).unwrap();
             assert!(focus.has_primary_focus());
             assert_eq!(runtime.focused_element(), Some(replacement));
             assert_ne!(
@@ -224,7 +249,14 @@ fn a_failed_builder_retires_its_own_editors_client_before_the_replacement_can_fo
                     .unwrap(),
                 Some(false)
             );
-            assert_eq!(controller.text(), "draft");
+            assert_eq!(controller.text(), "draftあ");
+            assert_eq!(
+                controller.composing(),
+                Some(incular_text::TextRange::new(5, 8))
+            );
+            tap(&mut runtime);
+            assert_eq!(controller.composing(), None);
+            assert_eq!(controller.text(), "draftあ");
             runtime.tree().verify_invariants().unwrap();
         },
     );
