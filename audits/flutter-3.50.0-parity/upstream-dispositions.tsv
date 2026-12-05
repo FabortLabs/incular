@@ -7917,7 +7917,7 @@ packages/flutter/test/widgets/selectable_region_test.dart	233	mouse selection si
 packages/flutter/test/widgets/selectable_region_test.dart	272	mouse double click sends select-word event	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable
 packages/flutter/test/widgets/selectable_region_test.dart	302	touch double click sends select-word event	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable
 packages/flutter/test/widgets/selectable_region_test.dart	329	Does not crash when using Navigator pages	paired-match	upstream-selectable-region-pointer-events.md
-packages/flutter/test/widgets/selectable_region_test.dart	356	can draw handles when they are at rect boundaries	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	356	can draw handles when they are at rect boundaries	paired-match	upstream-selectable-region-pointer-events.md#layer-links-at-a-custom-surfaces-physical-edges
 packages/flutter/test/widgets/selectable_region_test.dart	385	touch does not accept drag	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable
 packages/flutter/test/widgets/selectable_region_test.dart	715	mouse single-click selection collapses the selection	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable
 packages/flutter/test/widgets/selectable_region_test.dart	751	touch long press sends select-word event	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable

@@ -34,22 +34,26 @@ class _NoHandles extends TextSelectionControls {
 }
 
 class _Target extends LeafRenderObjectWidget {
-  const _Target(this.events);
+  const _Target(this.events, {this.selectOnWord = false});
 
   final List<SelectionEvent> events;
+  final bool selectOnWord;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderTarget(events, SelectionContainer.maybeOf(context));
+      _RenderTarget(events, SelectionContainer.maybeOf(context), selectOnWord);
 }
 
 class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
-  _RenderTarget(this.events, SelectionRegistrar? registrar) {
+  _RenderTarget(this.events, SelectionRegistrar? registrar, this.selectOnWord) {
     this.registrar = registrar;
   }
 
   final List<SelectionEvent> events;
+  final bool selectOnWord;
   final ChangeNotifier _notifier = ChangeNotifier();
+  LayerLink? startHandle;
+  LayerLink? endHandle;
 
   @override
   void performLayout() => size = constraints.biggest;
@@ -60,11 +64,29 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
   @override
   SelectionResult dispatchSelectionEvent(SelectionEvent event) {
     events.add(event);
+    if (selectOnWord && event is SelectWordSelectionEvent) {
+      value = const SelectionGeometry(
+        hasContent: true,
+        status: SelectionStatus.uncollapsed,
+        selectionRects: [Rect.fromLTWH(0, 0, 160, 100)],
+        startSelectionPoint: SelectionPoint(
+          localPosition: Offset(0, 100),
+          lineHeight: 14,
+          handleType: TextSelectionHandleType.left,
+        ),
+        endSelectionPoint: SelectionPoint(
+          localPosition: Offset(160, 100),
+          lineHeight: 14,
+          handleType: TextSelectionHandleType.right,
+        ),
+      );
+      _notifier.notifyListeners();
+    }
     return SelectionResult.end;
   }
 
   @override
-  final SelectionGeometry value = const SelectionGeometry(
+  SelectionGeometry value = const SelectionGeometry(
     hasContent: true,
     status: SelectionStatus.none,
   );
@@ -73,13 +95,39 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
   int get contentLength => 1;
 
   @override
-  SelectedContent? getSelectedContent() => null;
+  SelectedContent? getSelectedContent() =>
+      value.hasSelection ? const SelectedContent(plainText: 'word') : null;
 
   @override
   SelectedContentRange? getSelection() => null;
 
   @override
-  void pushHandleLayers(LayerLink? startHandle, LayerLink? endHandle) {}
+  void pushHandleLayers(LayerLink? startHandle, LayerLink? endHandle) {
+    if (this.startHandle != startHandle || this.endHandle != endHandle) {
+      this.startHandle = startHandle;
+      this.endHandle = endHandle;
+      if (attached) markNeedsPaint();
+    }
+  }
+
+  @override
+  bool get alwaysNeedsCompositing => true;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    for (final (link, point) in [
+      (startHandle, value.startSelectionPoint),
+      (endHandle, value.endSelectionPoint),
+    ]) {
+      if (link != null && point != null) {
+        context.pushLayer(
+          LeaderLayer(link: link, offset: offset + point.localPosition),
+          (_, _) {},
+          Offset.zero,
+        );
+      }
+    }
+  }
 
   @override
   void addListener(VoidCallback listener) => _notifier.addListener(listener);
@@ -94,6 +142,27 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
     _notifier.dispose();
     super.dispose();
   }
+}
+
+class _VisibleHandles extends _NoHandles {
+  @override
+  Offset getHandleAnchor(TextSelectionHandleType type, double lineHeight) =>
+      type == TextSelectionHandleType.left ? const Offset(22, 0) : Offset.zero;
+
+  @override
+  Size getHandleSize(double lineHeight) => const Size(22, 22);
+
+  @override
+  Widget buildHandle(
+    BuildContext context,
+    TextSelectionHandleType type,
+    double lineHeight, [
+    VoidCallback? onTap,
+  ]) => ColoredBox(
+    color: const Color(0xff0b1725),
+    key: ValueKey(type),
+    child: const SizedBox.square(dimension: 22),
+  );
 }
 
 Widget _content(Widget child) => WidgetsApp(
@@ -169,6 +238,79 @@ void main() {
           (event) => event.globalPosition == inside,
         ),
         isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'The linked handles paint at both custom surface edges after touch hold',
+    (tester) async {
+      final events = <SelectionEvent>[];
+      final alignment = ValueNotifier(Alignment.center);
+      addTearDown(alignment.dispose);
+      await tester.pumpWidget(
+        _content(
+          ValueListenableBuilder<Alignment>(
+            valueListenable: alignment,
+            child: SizedBox(
+              width: 160,
+              height: 100,
+              child: SelectableRegion(
+                selectionControls: _VisibleHandles(),
+                child: _Target(events, selectOnWord: true),
+              ),
+            ),
+            builder: (_, value, child) => Align(alignment: value, child: child),
+          ),
+        ),
+      );
+      final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+      final press = await tester.startGesture(const Offset(380, 285));
+      addTearDown(press.removePointer);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(target.startHandle?.leader, isNotNull);
+      expect(target.endHandle?.leader, isNotNull);
+      expect(
+        find.byKey(const ValueKey(TextSelectionHandleType.left)),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey(TextSelectionHandleType.right)),
+        findsNothing,
+      );
+      await press.up();
+      await tester.pumpAndSettle();
+      expect(target.startHandle?.leader, isNotNull);
+      expect(target.endHandle?.leader, isNotNull);
+      expect(
+        tester.getTopLeft(
+          find.byKey(const ValueKey(TextSelectionHandleType.left)),
+        ),
+        const Offset(298, 350),
+      );
+      expect(
+        tester.getTopLeft(
+          find.byKey(const ValueKey(TextSelectionHandleType.right)),
+        ),
+        const Offset(480, 350),
+      );
+      final start = target.startHandle;
+      final end = target.endHandle;
+      alignment.value = const Alignment(0.25, 0.2);
+      await tester.pump();
+      expect(target.startHandle, same(start));
+      expect(target.endHandle, same(end));
+      expect(
+        tester.getTopLeft(
+          find.byKey(const ValueKey(TextSelectionHandleType.left)),
+        ),
+        const Offset(378, 400),
+      );
+      expect(
+        tester.getTopLeft(
+          find.byKey(const ValueKey(TextSelectionHandleType.right)),
+        ),
+        const Offset(560, 400),
       );
     },
   );

@@ -10,11 +10,12 @@ use incular_core::{
     InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
     PointerSampleMetadata, Size, time::Instant,
 };
+use incular_rendering::LayerLink;
 use incular_runtime::Runtime;
 use incular_widgets::{
     FocusNode, Selectable, SelectableSurface, SelectedContent, SelectedContentRange,
-    SelectionAreaController, SelectionDetails, SelectionEvent, SelectionGeometry, SelectionResult,
-    SelectionStatus, SizedBox, Widget,
+    SelectionAreaController, SelectionDetails, SelectionEvent, SelectionGeometry,
+    SelectionHandleType, SelectionPoint, SelectionResult, SelectionStatus, SizedBox, Widget,
 };
 
 const SIZE: Size = Size {
@@ -29,6 +30,8 @@ const END: Offset = Offset::new(100., 100.);
 struct Spy {
     events: RefCell<Vec<SelectionEvent>>,
     status: Cell<SelectionStatus>,
+    endpoints: Cell<[Option<SelectionPoint>; 2]>,
+    links: RefCell<[Option<LayerLink>; 2]>,
 }
 
 impl Selectable for Spy {
@@ -54,6 +57,12 @@ impl Selectable for Spy {
             geometry: SelectionGeometry {
                 status,
                 has_content: true,
+                start_selection_point: (status == SelectionStatus::Uncollapsed)
+                    .then(|| self.endpoints.get()[0])
+                    .flatten(),
+                end_selection_point: (status == SelectionStatus::Uncollapsed)
+                    .then(|| self.endpoints.get()[1])
+                    .flatten(),
                 ..Default::default()
             },
         }
@@ -65,6 +74,9 @@ impl Selectable for Spy {
             SelectionStatus::Collapsed => Some(SelectedContent::new("")),
             SelectionStatus::Uncollapsed => Some(SelectedContent::new("word")),
         }
+    }
+    fn push_handle_layers(&self, start: Option<LayerLink>, end: Option<LayerLink>) {
+        self.links.replace([start, end]);
     }
 }
 
@@ -305,4 +317,196 @@ fn a_shifted_surface_receives_global_positions_only_for_inside_presses() {
     mounted.event(Mouse, PointerPhase::Down, DOWN, 480);
     mounted.event(Mouse, PointerPhase::Up, DOWN, 500);
     assert_eq!(mounted.take(), [edge(DOWN, false), edge(DOWN, true)]);
+}
+
+#[test]
+fn a_touch_hold_publishes_both_boundary_links_and_paints_their_followers() {
+    use incular_config::Alignment;
+    use incular_core::Color;
+    use incular_widgets::{Align, internal::Key};
+
+    const HANDLE_COLOR: Color = Color::rgba(11, 23, 37, 255);
+    let at = Instant::now();
+    let spy = Rc::new(Spy::default());
+    spy.endpoints.set([
+        Some(SelectionPoint {
+            local_position: Offset::new(0., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Left,
+        }),
+        Some(SelectionPoint {
+            local_position: Offset::new(160., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Right,
+        }),
+    ]);
+    let focus = FocusNode::new();
+    let builder_positions = Rc::new(RefCell::new(Vec::new()));
+    let controller = SelectionAreaController::new();
+    let build = || {
+        let positions = builder_positions.clone();
+        SelectableSurface::new(SizedBox::new().width(160.).height(100.), spy.clone())
+            .platform(TargetPlatform::Android)
+            .focus_node(focus.clone())
+            .with_controller(controller.clone())
+            .selection_handle_builder(move |_, handle| {
+                positions.borrow_mut().push(handle.anchor);
+                Widget::box_(Size::new(22., 22.), HANDLE_COLOR).with_key(match handle.handle_type {
+                    SelectionHandleType::Left => "start art",
+                    SelectionHandleType::Right => "end art",
+                    SelectionHandleType::Collapsed => "caret art",
+                })
+            })
+    };
+    let runtime = Runtime::new(Align::new(Alignment::CENTER, build()).into()).unwrap();
+    let mut mounted = Mounted {
+        runtime,
+        at,
+        spy: spy.clone(),
+        focus: focus.clone(),
+        controller: controller.clone(),
+    };
+    mounted.frame(0);
+    let touch_at = Offset::new(380., 285.);
+    mounted.event(PointerDeviceKind::Touch, PointerPhase::Down, touch_at, 1);
+    mounted.frame(502);
+    assert!(
+        spy.links
+            .borrow()
+            .iter()
+            .all(|link| link.as_ref().is_some_and(LayerLink::is_linked))
+    );
+    assert!(
+        mounted
+            .runtime
+            .tree()
+            .element_with_key(&Key::from("start art"))
+            .is_none()
+    );
+    assert!(
+        mounted
+            .runtime
+            .tree()
+            .element_with_key(&Key::from("end art"))
+            .is_none()
+    );
+    mounted.event(PointerDeviceKind::Touch, PointerPhase::Up, touch_at, 503);
+    let (paint, _) = mounted
+        .runtime
+        .run_frame_at(Constraints::tight(SIZE), at + Duration::from_millis(504))
+        .unwrap();
+    let links = spy.links.borrow();
+    let tree = mounted.runtime.tree();
+    for (link, key, anchor, position) in [
+        (
+            &links[0],
+            "start art",
+            Offset::new(320., 350.),
+            Offset::new(298., 350.),
+        ),
+        (
+            &links[1],
+            "end art",
+            Offset::new(480., 350.),
+            Offset::new(480., 350.),
+        ),
+    ] {
+        let link = link.as_ref().unwrap();
+        assert!(link.is_linked());
+        assert_eq!(
+            link.leader_transform()
+                .unwrap()
+                .transform_point(Offset::ZERO),
+            anchor
+        );
+        let marker = tree.element_with_key(&Key::from(key)).unwrap();
+        assert_eq!(tree.element_bounds(marker).unwrap().origin, position);
+    }
+    assert_eq!(paint.commands().iter().filter(|command| {
+        matches!(command, incular_rendering::PaintCommand::Rect { color, .. } if *color == HANDLE_COLOR)
+    }).count(), 2);
+    let positions = builder_positions.borrow();
+    assert!(positions.contains(&Offset::new(320., 350.)));
+    assert!(positions.contains(&Offset::new(480., 350.)));
+    drop(positions);
+    let retained_links = links.clone();
+    drop(links);
+    let root = mounted.runtime.tree().root().unwrap();
+    mounted
+        .runtime
+        .schedule_update(root, Align::new(Alignment::new(0.25, 0.2), build()).into())
+        .unwrap();
+    mounted.frame(600);
+    assert_eq!(*spy.links.borrow(), retained_links);
+    let tree = mounted.runtime.tree();
+    for (name, position) in [
+        ("start art", Offset::new(378., 400.)),
+        ("end art", Offset::new(560., 400.)),
+    ] {
+        let marker = tree.element_with_key(&Key::from(name)).unwrap();
+        assert_eq!(tree.element_bounds(marker).unwrap().origin, position);
+    }
+
+    let shifted_touch = Offset::new(480., 340.);
+    mounted.event(
+        PointerDeviceKind::Mouse,
+        PointerPhase::Down,
+        shifted_touch,
+        800,
+    );
+    mounted.event(
+        PointerDeviceKind::Mouse,
+        PointerPhase::Up,
+        shifted_touch,
+        801,
+    );
+    mounted.frame(802);
+    assert!(spy.links.borrow().iter().all(Option::is_none));
+    assert!(
+        retained_links
+            .iter()
+            .flatten()
+            .all(|link| !link.is_linked())
+    );
+    assert!(
+        mounted
+            .runtime
+            .tree()
+            .element_with_key(&Key::from("start art"))
+            .is_none()
+    );
+    assert!(
+        mounted
+            .runtime
+            .tree()
+            .element_with_key(&Key::from("end art"))
+            .is_none()
+    );
+
+    mounted.event(
+        PointerDeviceKind::Touch,
+        PointerPhase::Down,
+        shifted_touch,
+        1300,
+    );
+    mounted.frame(1802);
+    mounted.event(
+        PointerDeviceKind::Touch,
+        PointerPhase::Up,
+        shifted_touch,
+        1803,
+    );
+    mounted.frame(1804);
+    let old_links = spy.links.borrow().clone();
+    assert!(old_links.iter().flatten().all(LayerLink::is_linked));
+    mounted
+        .runtime
+        .schedule_update(
+            root,
+            Align::new(Alignment::CENTER, SizedBox::shrink()).into(),
+        )
+        .unwrap();
+    mounted.frame(1810);
+    assert!(spy.links.borrow().iter().all(Option::is_none));
+    assert!(old_links.iter().flatten().all(|link| !link.is_linked()));
 }

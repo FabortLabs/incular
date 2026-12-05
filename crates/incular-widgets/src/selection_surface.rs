@@ -1,17 +1,26 @@
 //! Selection gestures for one application-defined selectable surface.
 
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
+};
 
-use incular_config::TargetPlatform;
-use incular_core::{DragStartBehavior, Offset, PointerDeviceKind};
+use incular_config::{Clip, StackFit, TargetPlatform};
+use incular_core::{
+    DragStartBehavior, Offset, PointerDeviceKind, TextDirection, reactivity::DependencySource,
+};
 use incular_gestures::{
     ArenaGestureRecognizer, GestureCallbacks, GestureRecognizerFactoryWithHandlers,
     LongPressGestureRecognizer, TapAndDragCallbacks, TapAndDragGestureRecognizer,
 };
+use incular_rendering::LayerLink;
 
 use crate::{
-    Focus, FocusNode, HitTestBehavior, RawGestureDetector, SelectedContent,
-    SelectionAreaController, SelectionDetails, SelectionEvent, SelectionResult, Widget,
+    Builder, CompositedTransformFollower, CompositedTransformTarget, Focus, FocusNode,
+    HitTestBehavior, OverlayPortal, Positioned, RawGestureDetector, SelectedContent,
+    SelectionAreaController, SelectionDetails, SelectionEvent, SelectionPoint, SelectionResult,
+    SizedBox, Stack, TextSelectionHandle, TextSelectionHandleBuilder, TextSelectionHandleLayout,
+    TransientDismissPolicy, TransientRole, Widget,
 };
 
 /// An application-defined selectable. Event positions are in view coordinates;
@@ -20,6 +29,11 @@ pub trait Selectable {
     fn dispatch_selection_event(&self, event: SelectionEvent) -> SelectionResult;
     fn selection_details(&self) -> SelectionDetails;
     fn selected_content(&self) -> Option<SelectedContent>;
+
+    /// Observes the current composited endpoint anchors. An anchor may
+    /// be linked before its artwork becomes visible. A missing link
+    /// means the corresponding endpoint has no published anchor.
+    fn push_handle_layers(&self, _start: Option<LayerLink>, _end: Option<LayerLink>) {}
 }
 
 /// Routes selection gestures to a single custom selectable, which owns its
@@ -27,8 +41,9 @@ pub trait Selectable {
 /// boundary; ordinary paragraph selection still uses `SelectableRegion`.
 ///
 /// The supplied controller publishes the custom selection's geometry and
-/// text. Toolbars, handles and traversal across multiple selectable surfaces
-/// are not managed by this widget.
+/// text after dispatch. A caller may opt in to painted selection handles.
+/// Toolbars and traversal across multiple selectable surfaces are not managed
+/// by this widget.
 #[derive(Clone)]
 pub struct SelectableSurface {
     child: Widget,
@@ -36,6 +51,7 @@ pub struct SelectableSurface {
     controller: SelectionAreaController,
     focus_node: FocusNode,
     platform: TargetPlatform,
+    handle_builder: Option<TextSelectionHandleBuilder>,
 }
 
 impl SelectableSurface {
@@ -47,6 +63,7 @@ impl SelectableSurface {
             controller: SelectionAreaController::new(),
             focus_node: FocusNode::new(),
             platform: TargetPlatform::current(),
+            handle_builder: None,
         }
     }
 
@@ -67,10 +84,171 @@ impl SelectableSurface {
         self
     }
 
+    /// Supplies the handle artwork; the surface positions it over the
+    /// actual locally reported selection endpoints.
+    #[must_use]
+    pub fn selection_handle_builder(
+        mut self,
+        builder: impl for<'a> Fn(&crate::BuildContext<'a>, &TextSelectionHandle) -> Widget + 'static,
+    ) -> Self {
+        self.handle_builder = Some(Rc::new(builder));
+        self
+    }
+
     #[must_use]
     pub fn platform(mut self, platform: TargetPlatform) -> Self {
         self.platform = platform;
         self
+    }
+}
+
+#[derive(Default)]
+struct SurfaceHandles {
+    endpoints: Cell<[Option<SelectionPoint>; 2]>,
+    selectable: RefCell<Option<Weak<dyn Selectable>>>,
+    shown: Cell<bool>,
+    links: [LayerLink; 2],
+    changes: DependencySource,
+}
+
+impl SurfaceHandles {
+    fn bind(&self, selectable: &Rc<dyn Selectable>) {
+        let current = self.selectable.borrow().as_ref().and_then(Weak::upgrade);
+        if current
+            .as_ref()
+            .is_some_and(|old| Rc::ptr_eq(old, selectable))
+        {
+            return;
+        }
+        self.detach();
+        self.selectable.replace(Some(Rc::downgrade(selectable)));
+    }
+
+    fn detach(&self) {
+        self.set_shown(false);
+        if self
+            .endpoints
+            .replace([None, None])
+            .iter()
+            .any(Option::is_some)
+        {
+            let selectable = self.selectable.borrow().as_ref().and_then(Weak::upgrade);
+            if let Some(selectable) = selectable {
+                selectable.push_handle_layers(None, None);
+            }
+            self.changes.notify();
+        }
+    }
+
+    fn update(&self, selectable: &dyn Selectable, geometry: &crate::SelectionGeometry) {
+        let points = if geometry.has_selection() {
+            [geometry.start_selection_point, geometry.end_selection_point].map(|point| {
+                point.filter(|value| {
+                    value.local_position.x.is_finite() && value.local_position.y.is_finite()
+                })
+            })
+        } else {
+            [None, None]
+        };
+        let old = self.endpoints.replace(points);
+        if old.map(|point| point.is_some()) != points.map(|point| point.is_some()) {
+            selectable.push_handle_layers(
+                points[0].map(|_| self.links[0].clone()),
+                points[1].map(|_| self.links[1].clone()),
+            );
+        }
+        if old != points {
+            self.changes.notify();
+        }
+    }
+
+    fn set_shown(&self, shown: bool) {
+        if self.shown.replace(shown) != shown {
+            self.changes.notify();
+        }
+    }
+
+    fn host(self: &Rc<Self>, child: Widget, build: TextSelectionHandleBuilder) -> Widget {
+        let handles = self.clone();
+        Builder::new(move |context| {
+            let _ = handles.changes.track();
+            let points = handles.endpoints.get();
+            let mut children = vec![child.clone()];
+            for (index, point) in points.into_iter().enumerate() {
+                if let Some(point) = point {
+                    children.push(
+                        Positioned::builder()
+                            .left(point.local_position.x)
+                            .top(point.local_position.y)
+                            .child(CompositedTransformTarget::new(
+                                handles.links[index].clone(),
+                                SizedBox::shrink(),
+                            ))
+                            .build()
+                            .into(),
+                    );
+                }
+            }
+            let content = Stack::new(children)
+                .fit(StackFit::Passthrough)
+                .clip_behavior(Clip::None);
+            let direction = context.text_direction().unwrap_or(TextDirection::Ltr);
+            let links = handles.links.clone();
+            let build = build.clone();
+            OverlayPortal::new(content)
+                .role(TransientRole::ContextMenu)
+                .dismiss_policy(TransientDismissPolicy {
+                    outside_pointer: false,
+                    escape: false,
+                    focus_loss: false,
+                    parent_deactivation: true,
+                })
+                .show(handles.shown.get() && points.iter().any(Option::is_some))
+                .overlay_child_geometry_builder(move |context, geometry| {
+                    let Some(geometry) = geometry else {
+                        return SizedBox::shrink().into();
+                    };
+                    let overlay_to_view = geometry
+                        .view_to_overlay
+                        .and_then(|transform| transform.inverse());
+                    let followers = points.into_iter().enumerate().filter_map(|(index, point)| {
+                        let point = point?;
+                        let overlay_anchor = geometry
+                            .anchor_transform
+                            .transform_point(point.local_position);
+                        let anchor = overlay_to_view.map_or(overlay_anchor, |transform| {
+                            transform.transform_point(overlay_anchor)
+                        });
+                        let handle = TextSelectionHandle {
+                            handle_type: point.handle_type,
+                            anchor,
+                            line_height: point.line_height,
+                            direction,
+                        };
+                        let layout = TextSelectionHandleLayout::standard(handle.handle_type);
+                        let artwork = build(context, &handle);
+                        let follower =
+                            CompositedTransformFollower::new(links[index].clone(), artwork)
+                                .show_when_unlinked(false)
+                                .offset(Offset::ZERO - layout.anchor);
+                        Some(Widget::from(
+                            Positioned::builder()
+                                .left(0.)
+                                .top(0.)
+                                .width(layout.size.width)
+                                .height(layout.size.height)
+                                .child(follower)
+                                .build(),
+                        ))
+                    });
+                    Stack::new(followers)
+                        .fit(StackFit::Expand)
+                        .clip_behavior(Clip::None)
+                        .into()
+                })
+                .into()
+        })
+        .into()
     }
 }
 
@@ -80,13 +258,22 @@ struct Participant {
     controller: SelectionAreaController,
     focus_node: FocusNode,
     platform: TargetPlatform,
+    handles: Option<Rc<SurfaceHandles>>,
 }
 
 impl Participant {
     fn event(&self, event: SelectionEvent) {
+        if event == SelectionEvent::Clear
+            && let Some(handles) = &self.handles
+        {
+            handles.set_shown(false);
+        }
         let _ = self.selectable.dispatch_selection_event(event);
         let mut details = self.selectable.selection_details();
         details.geometry.status = details.status;
+        if let Some(handles) = &self.handles {
+            handles.update(&*self.selectable, &details.geometry);
+        }
         let content = self
             .selectable
             .selected_content()
@@ -98,6 +285,13 @@ impl Participant {
         );
     }
 
+    fn show_handles(&self) {
+        if let Some(handles) = &self.handles {
+            handles.set_shown(true);
+            handles.update(&*self.selectable, &self.controller.selection_geometry());
+        }
+    }
+
     fn edge(&self, position: Offset, is_end: bool, by_word: bool) {
         self.event(if by_word {
             SelectionEvent::WordEdgeUpdate { position, is_end }
@@ -107,6 +301,9 @@ impl Participant {
     }
 
     fn collapse(&self, position: Offset) {
+        if let Some(handles) = &self.handles {
+            handles.set_shown(false);
+        }
         self.edge(position, false, false);
         self.edge(position, true, false);
     }
@@ -153,6 +350,9 @@ impl Participant {
                             position: event.global_position,
                         });
                         down.begin();
+                        if !mouse && down.platform == TargetPlatform::Ios {
+                            down.show_handles();
+                        }
                     }
                     3 if mouse || down.platform.is_desktop() => {
                         down.event(SelectionEvent::SelectParagraph {
@@ -167,6 +367,12 @@ impl Participant {
             on_tap_up: Some(Rc::new(move |event| {
                 if !up.platform.is_desktop() && up.count(event.consecutive_tap_count, mouse) == 1 {
                     up.collapse(event.global_position);
+                }
+                if !mouse
+                    && up.count(event.consecutive_tap_count, false) == 2
+                    && !up.platform.is_desktop()
+                {
+                    up.show_handles();
                 }
                 up.finish();
             })),
@@ -205,12 +411,20 @@ impl Participant {
                     position: event.global_position,
                 });
                 start.begin();
+                if start.platform != TargetPlatform::Android {
+                    start.show_handles();
+                }
             })),
             on_long_press_move_update: Some(Rc::new(move |event| {
                 update.edge(event.global_position, true, true);
                 update.begin();
             })),
-            on_long_press_end: Some(Rc::new(move |_| end.finish())),
+            on_long_press_end: Some(Rc::new(move |_| {
+                if end.platform == TargetPlatform::Android {
+                    end.show_handles();
+                }
+                end.finish();
+            })),
             on_long_press_cancel: Some(Rc::new(move || cancel.finish())),
             ..GestureCallbacks::default()
         };
@@ -223,18 +437,22 @@ impl Participant {
     }
 }
 
-impl From<SelectableSurface> for Widget {
-    fn from(value: SelectableSurface) -> Self {
+impl SelectableSurface {
+    fn build(&self, handles: Option<Rc<SurfaceHandles>>) -> Widget {
+        if let Some(handles) = &handles {
+            handles.bind(&self.selectable);
+        }
         let participant = Participant {
-            selectable: value.selectable,
-            controller: value.controller,
-            focus_node: value.focus_node,
-            platform: value.platform,
+            selectable: self.selectable.clone(),
+            controller: self.controller.clone(),
+            focus_node: self.focus_node.clone(),
+            platform: self.platform,
+            handles: handles.clone(),
         };
         let touch_callbacks = participant.tap_and_drag(false);
         let long_press = participant.long_press();
         let eager_touch_drag = participant.platform != TargetPlatform::Ios;
-        let touch = RawGestureDetector::new(value.child)
+        let touch = RawGestureDetector::new(self.child.clone())
             .behavior(HitTestBehavior::Translucent)
             .exclude_from_semantics(true)
             .gesture(GestureRecognizerFactoryWithHandlers::new(
@@ -288,6 +506,24 @@ impl From<SelectableSurface> for Widget {
                         .set_callbacks(mouse_callbacks.clone())
                 },
             ));
-        Focus::new(mouse).node(participant.focus_node).into()
+        let child = Widget::from(Focus::new(mouse).node(participant.focus_node));
+        match (handles, self.handle_builder.clone()) {
+            (Some(handles), Some(builder)) => handles.host(child, builder),
+            _ => child,
+        }
+    }
+}
+
+impl From<SelectableSurface> for Widget {
+    fn from(value: SelectableSurface) -> Self {
+        if value.handle_builder.is_none() {
+            return value.build(None);
+        }
+        Widget::with_mounted_value_lifecycle(
+            || Rc::new(SurfaceHandles::default()),
+            move |handles, _| value.build(Some(handles.clone())),
+            |handles| handles.detach(),
+            |_| {},
+        )
     }
 }

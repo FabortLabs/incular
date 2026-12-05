@@ -19,9 +19,9 @@ All thirteen previously open cases in the original
   A zero-sized region mounts and lays out as zero (:989).
 
 The earlier native controls verified selected ranges and handles on a
-real paragraph. The custom-surface comparisons below now cover nine
-original event registrations with a real application-defined receiver;
-the arbitrary-selectable handle-link case remains partial.
+real paragraph. The custom-surface comparisons below cover nine
+original pointer-event registrations and the original boundary-handle
+case with a real application-defined receiver.
 
 The existing Android build-order :6768 also ran again. It found a
 native toolbar constructed before the two selection handles. Both
@@ -271,8 +271,31 @@ that arena entry before the remaining recognizers sweep. The authored
 comparisons also verify global coordinates through a displaced surface,
 no pointer reach outside it, and a vertical finger drag consumed by the
 actual parent scroll view. The dispatcher targets one custom selectable
-surface; this does not claim multi-child custom registration, automatic
-toolbar or layer-linked handle parity.
+surface. This pointer comparison does not claim multi-child custom
+registration or automatic toolbars. Handle-link behavior is checked
+separately below.
 
 All nine unchanged Flutter registrations, two authored reference
 controls, and 64 focused Rust checks passed.
+
+
+### Layer links at a custom surface's physical edges
+
+The unchanged :356 original and the authored custom-render probe pass.
+A touch hold on a leaf with anchors exactly at its left and right edges
+publishes two real leader layers. Android connects those anchors while
+the hold is active but does not show the artwork until release. The
+authored pinned panel's handles then paint at (298, 350) and (480, 350).
+Shifting the host moves the same linked handles to (378, 400) and
+(560, 400), without replacing either link.
+
+The opt-in native handle builder paints both real composited followers at
+those positions, supplies the builder with the actual anchor positions,
+and retains the links across a rebuilt and moved host. Collapsing the
+selection removes the old artworks and links, and unmounting a selected
+surface clears its links even if an observer retains the old handles.
+The mounted native recording contains two requested fill commands; this
+does not claim a WGPU image comparison or custom handle drag behavior.
+
+The original Flutter case, the authored handle probe, and 55 focused
+Rust selection and layer follower checks passed.
