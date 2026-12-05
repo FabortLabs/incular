@@ -111,3 +111,121 @@ fn a_default_fallback_does_not_steal_the_editors_focus_or_selection() {
         },
     );
 }
+
+#[test]
+fn a_failed_builder_retires_its_own_editors_client_before_the_replacement_can_focus() {
+    use incular_platform::TextInputCommand;
+    use serde_json::json;
+
+    let focus = FocusNode::new();
+    let controller = TextEditingController::with_text("draft");
+    let key = "editor inside fallible builder".into();
+    let scene = |failing: bool| {
+        Builder::new({
+            let focus = focus.clone();
+            let controller = controller.clone();
+            move |_| {
+                assert!(!failing, "editor builder failed");
+                Widget::from(
+                    EditableText::new(controller.clone())
+                        .focus_node(focus.clone())
+                        .text_direction(TextDirection::Ltr),
+                )
+                .with_key("editor inside fallible builder")
+            }
+        })
+        .into()
+    };
+    let bounds = Constraints::tight(Size::new(320., 100.));
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let tap = |runtime: &mut Runtime| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer {
+                phase,
+                position: Offset::new(20., 15.),
+            });
+        }
+        runtime.run_frame(bounds).unwrap();
+    };
+    runtime.run_frame(bounds).unwrap();
+    tap(&mut runtime);
+    let mounted = runtime.tree().element_with_key(&key).unwrap();
+    assert_eq!(runtime.focused_element(), Some(mounted));
+    assert!(focus.has_primary_focus());
+    let old_client = runtime.flutter_text_input_configuration().unwrap().0;
+    let _ = runtime.take_text_input_commands();
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || {
+            runtime.schedule_update(root, scene(true)).unwrap();
+            let (failed, _) = runtime.run_frame(bounds).unwrap();
+            let error_color = if cfg!(debug_assertions) {
+                Color::rgba(0x90, 0, 0, 0xf0)
+            } else {
+                Color::rgba(0xc0, 0xc0, 0xc0, 0xf0)
+            };
+            assert!(failed.commands().iter().any(|cmd| matches!(
+                cmd, PaintCommand::Rect { color, .. } if *color == error_color
+            )));
+            assert_eq!(reports.borrow().as_slice(), ["editor builder failed"]);
+            assert!(runtime.tree().element_with_key(&key).is_none());
+            assert_ne!(runtime.focused_element(), Some(mounted));
+            assert!(!focus.has_primary_focus());
+            assert!(runtime.flutter_text_input_configuration().is_none());
+            assert!(
+                runtime
+                    .take_text_input_commands()
+                    .iter()
+                    .any(|cmd| matches!(
+                        cmd, TextInputCommand::Clear { client } if *client == old_client
+                    ))
+            );
+            let old_message = serde_json::to_vec(&json!({
+                "method": "TextInputClient.updateEditingState",
+                "args": [old_client.get(), {
+                    "text": "stale", "selectionBase": 5, "selectionExtent": 5,
+                    "selectionAffinity": "TextAffinity.downstream", "selectionIsDirectional": false,
+                    "composingBase": -1, "composingExtent": -1,
+                }],
+            }))
+            .unwrap();
+            assert_eq!(
+                runtime
+                    .handle_flutter_text_input_editing_call(&old_message)
+                    .unwrap(),
+                Some(false)
+            );
+            assert_eq!(controller.text(), "draft");
+
+            runtime.schedule_update(root, scene(false)).unwrap();
+            runtime.run_frame(bounds).unwrap();
+            let replacement = runtime.tree().element_with_key(&key).unwrap();
+            assert_ne!(replacement, mounted);
+            assert!(!focus.has_primary_focus());
+            tap(&mut runtime);
+            assert!(focus.has_primary_focus());
+            assert_eq!(runtime.focused_element(), Some(replacement));
+            assert_ne!(
+                runtime.flutter_text_input_configuration().unwrap().0,
+                old_client
+            );
+            assert_eq!(
+                runtime
+                    .handle_flutter_text_input_editing_call(&old_message)
+                    .unwrap(),
+                Some(false)
+            );
+            assert_eq!(controller.text(), "draft");
+            runtime.tree().verify_invariants().unwrap();
+        },
+    );
+}

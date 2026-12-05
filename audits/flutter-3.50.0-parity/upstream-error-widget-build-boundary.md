@@ -76,3 +76,14 @@ exact construction line, and the unaffected sibling still paints.
 All 15 focused error recovery, builder and preview controls passed.
 This comparison is partial: native constructor attribution is not
 Flutter's compression of the original Dart call stack.
+
+## Failure inside the focused editor's own builder
+
+The pinned and native fixtures also fail the builder that actually
+owns the focused editor, rather than its neighbor. The error surface
+replaces the editor, its focus is cleared, and the old text-input
+client is disconnected. A late editing message for that old client
+cannot change the draft, either while the fallback is visible or
+after tapping the rebuilt editor. The replacement receives a fresh
+client ID. Both focused Flutter and both focused Rust tests passed;
+this authored scenario does not add an original registration.

@@ -77,4 +77,86 @@ void main() {
     expect(focus.hasPrimaryFocus, isTrue);
     expect(text.selection, const TextSelection.collapsed(offset: 1));
   });
+  testWidgets(
+    'an editor removed by its own builder failure retires the old text client',
+    (WidgetTester tester) async {
+      final focus = FocusNode();
+      final text = TextEditingController(text: 'draft');
+      addTearDown(focus.dispose);
+      addTearDown(text.dispose);
+      const key = ValueKey<String>('editor inside fallible builder');
+      Widget scene(bool failing) => TestWidgetsApp(
+        home: Builder(
+          builder: (_) {
+            if (failing) {
+              throw StateError('editor builder failed');
+            }
+            return EditableText(
+              key: key,
+              controller: text,
+              focusNode: focus,
+              style: const TextStyle(color: Color(0xff000000)),
+              cursorColor: const Color(0xff000000),
+              backgroundCursorColor: const Color(0xff888888),
+            );
+          },
+        ),
+      );
+      int client() =>
+          (tester.testTextInput.log
+                      .lastWhere((call) => call.method == 'TextInput.setClient')
+                      .arguments
+                  as List<Object?>)[0]!
+              as int;
+      await tester.pumpWidget(scene(false));
+      await tester.showKeyboard(find.byKey(key));
+      await tester.pump();
+      final original = tester.element(find.byKey(key));
+      expect(focus.hasPrimaryFocus, true);
+      final oldClient = client();
+
+      Future<void> sendOldEdit() async {
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+              SystemChannels.textInput.name,
+              const JSONMethodCodec().encodeMethodCall(
+                MethodCall('TextInputClient.updateEditingState', <Object?>[
+                  oldClient,
+                  const TextEditingValue(
+                    text: 'stale',
+                    selection: TextSelection.collapsed(offset: 5),
+                  ).toJSON(),
+                ]),
+              ),
+              (_) {},
+            );
+      }
+
+      await tester.pumpWidget(scene(true));
+      expect(tester.takeException(), isA<StateError>());
+      expect(find.byKey(key), findsNothing);
+      expect(find.byType(ErrorWidget), findsOneWidget);
+      expect(focus.hasPrimaryFocus, false);
+      expect(tester.testTextInput.hasAnyClients, false);
+      expect(
+        tester.testTextInput.log.any(
+          (call) => call.method == 'TextInput.clearClient',
+        ),
+        true,
+      );
+      await sendOldEdit();
+      expect(text.text, 'draft');
+
+      await tester.pumpWidget(scene(false));
+      expect(find.byType(ErrorWidget), findsNothing);
+      expect(tester.element(find.byKey(key)), isNot(same(original)));
+      expect(focus.hasPrimaryFocus, false);
+      await tester.showKeyboard(find.byKey(key));
+      await tester.pump();
+      expect(focus.hasPrimaryFocus, true);
+      expect(client(), isNot(oldClient));
+      await sendOldEdit();
+      expect(text.text, 'draft');
+    },
+  );
 }
