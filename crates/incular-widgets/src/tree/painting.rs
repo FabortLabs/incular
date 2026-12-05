@@ -1984,7 +1984,11 @@ impl WidgetTree {
                 effective_opacity(kind).is_some_and(incular_rendering::opacity_is_transparent)
             }
             RenderKind::FittedBox { .. } => !self.fitted_content_is_visible(id),
-            RenderKind::Transform { .. } => flow_child_hidden(kind) || self.hides_transform_paint(id),
+            RenderKind::Transform { .. } => {
+                flow_child_hidden(kind)
+                    || kind.collapses_source_matrix_paint()
+                    || self.hides_transform_paint(id)
+            }
             RenderKind::Affine { .. }
             | RenderKind::Scale { .. }
             | RenderKind::Rotation { .. } => self.hides_transform_paint(id),

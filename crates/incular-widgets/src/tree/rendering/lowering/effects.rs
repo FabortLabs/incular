@@ -19,6 +19,10 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
         } => RenderKind::Transform {
             transform: *transform,
             projection: source_matrix.as_ref().filter(|matrix| crate::tree::has_planar_perspective(matrix)).cloned(),
+            // RenderTransform skips unfiltered paint on a fully singular
+            // source matrix. Pointer hits invert just its XY projection.
+            collapse_source_paint: filter_quality.is_none()
+                && source_matrix.as_ref().is_some_and(|matrix| matrix.inverse().is_none()),
             origin: *origin,
             alignment: *alignment,
             fraction: *fraction,

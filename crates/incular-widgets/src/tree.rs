@@ -1219,6 +1219,7 @@ pub enum RenderKind {
     Transform {
         transform: CoreTransform,
         projection: Option<Rc<incular_core::Matrix4>>,
+        collapse_source_paint: bool,
         origin: Option<Offset>,
         alignment: Option<Alignment>,
         fraction: Option<Offset>,
@@ -1319,6 +1320,27 @@ pub(crate) fn has_planar_perspective(matrix: &incular_core::Matrix4) -> bool {
 }
 
 impl RenderKind {
+    pub(crate) fn collapses_source_matrix_paint(&self) -> bool {
+        matches!(self, Self::Transform { collapse_source_paint: true, .. })
+    }
+
+    pub(crate) fn paint_affine_content(&self, transform: CoreTransform) -> CoreTransform {
+        if self.collapses_source_matrix_paint() {
+            CoreTransform::scale(0.)
+        } else {
+            transform
+        }
+    }
+
+    pub(crate) fn paint_projective_content(&self, size: Size) -> Option<incular_core::Matrix4> {
+        let matrix = self.projective_content(size)?;
+        Some(if self.collapses_source_matrix_paint() {
+            incular_core::Matrix4::ZERO
+        } else {
+            matrix
+        })
+    }
+
     pub(crate) fn projective_content(&self, size: Size) -> Option<incular_core::Matrix4> {
         use incular_core::Matrix4;
         let Self::Transform { projection: Some(matrix), origin, alignment, .. } = self else {

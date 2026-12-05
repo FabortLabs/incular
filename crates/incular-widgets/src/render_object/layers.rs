@@ -1635,13 +1635,13 @@ impl RenderLayers {
                 );
             }
             (LayerAttachment::Projection { layer }, _) => {
-                if let Some(matrix) = kind.projective_content(size) {
+                if let Some(matrix) = kind.paint_projective_content(size) {
                     compositor.update_projective_transform(*layer, matrix);
                 }
             }
             (LayerAttachment::Transform { layer }, _) => {
                 if let Some(transform) = content_transform {
-                    compositor.update_transform(*layer, transform);
+                    compositor.update_transform(*layer, kind.paint_affine_content(transform));
                 }
                 // Flutter `Transform.filterQuality`. Scale and rotation
                 // transitions apply theirs only while animating, which the
@@ -1671,11 +1671,11 @@ impl RenderLayers {
         if let Some(content) = self.content()
             && let Some(transform) = content_transform
         {
-            compositor.update_transform(content, transform);
+            compositor.update_transform(content, kind.paint_affine_content(transform));
         }
         match (&self.attachment, kind) {
             (LayerAttachment::Projection { layer }, _) => {
-                if let Some(matrix) = kind.projective_content(size) {
+                if let Some(matrix) = kind.paint_projective_content(size) {
                     compositor.update_projective_transform(*layer, matrix);
                 }
             }

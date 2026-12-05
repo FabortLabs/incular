@@ -78,3 +78,20 @@ correct 30×20 source and 7.5×20 nonzero output, and correct invalidation
 when changing only the sampling option with an already cached clip.
 All 13 focused widget checks passed. This is distinct from original
 :471 (which had no filter quality) and adds no upstream count.
+
+## Collapsing depth while the XY plane remains invertible
+
+The pinned authored `transform_depth_collapse_test.dart` toggles the
+matrix's Z scale 0 → 1 → 0 → 1 on a retained child, with and without
+perspective. Flutter omits paint at zero depth: an interior capture pixel
+switches between alpha 0 and 255. It still routes real touch events to the
+same 20×30 listener with exact local coordinates, including when hidden.
+
+Incular previously painted in the collapsed state because it tested only
+the projected 2D matrix. It now preserves the full-matrix singularity for
+unfiltered paint and keeps the original projected matrix for hit testing.
+The native mounted test compares the submitted display list and identical
+local touch coordinates after each toggle, including a cold collapsed mount
+and a previously cached child. Both pinned variants and 37 focused native
+transform, sampling, and render-proxy checks passed. This supplements the
+original coverage tally; it is not a pixel-for-pixel native GPU comparison.
