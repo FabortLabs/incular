@@ -2,6 +2,22 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 
+fn paint_path_instance(
+    path: &Path,
+    brush: &Brush,
+    kind: PathMeshKind,
+    placement: PathPlacement,
+    surface: [f32; 2],
+    is_anti_alias: bool,
+) -> GpuPathInstance {
+    let instance = path_instance(brush, kind, placement, surface);
+    if is_anti_alias {
+        instance
+    } else {
+        instance.hard_edges(crate::render_plan::snap_hard_path(path, kind, placement))
+    }
+}
+
 impl WgpuRenderer {
     pub(super) fn append_path(
         &mut self,
@@ -113,20 +129,17 @@ impl WgpuRenderer {
             return;
         }
         let gradient_id = self.ensure_gradient(brush);
+        let surface = [self.target_width as f32, self.target_height as f32];
+        let instance = paint_path_instance(path, brush, kind, placement, surface, is_anti_alias);
         batches.push(DrawBatch::Path {
             clip,
             key,
             gradient: gradient_id,
             filter: None,
-            instance: path_instance(
-                brush,
-                kind,
-                placement,
-                [self.target_width as f32, self.target_height as f32],
-            )
-            .edge_antialias(is_anti_alias),
+            instance,
         });
     }
+
     pub(super) fn append_filtered_path(
         &mut self,
         batches: &mut Vec<DrawBatch>,
@@ -207,7 +220,7 @@ impl WgpuRenderer {
             })
         };
         let surface = [self.target_width as f32, self.target_height as f32];
-        let instance = path_instance(brush, kind, placement, surface).edge_antialias(is_anti_alias);
+        let instance = paint_path_instance(path, brush, kind, placement, surface, is_anti_alias);
         use incular_painting::PathCoverageBlend as Blend;
         let extra_filter = |params, coverage_blend, alpha_only| {
             Some(std::sync::Arc::new(SourcePaintFilter {

@@ -70,9 +70,9 @@ pub(crate) struct GpuPathInstance {
     pub(crate) gradient_ext: [f32; 4],
 }
 impl GpuPathInstance {
-    pub(crate) fn edge_antialias(mut self, enabled: bool) -> Self {
+    pub(crate) fn hard_edges(mut self, snap_device_coordinates: bool) -> Self {
         debug_assert!(self.options[1] >= 0.);
-        self.surface[2] = if enabled { 0. } else { 1. };
+        self.surface[2] = if snap_device_coordinates { 2. } else { 1. };
         self
     }
 }

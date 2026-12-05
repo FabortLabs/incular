@@ -28,3 +28,26 @@ All three pinned Dart probes passed. The new mounted test and sixteen
 adjacent Canvas/image cases passed on each of Vulkan and GL. The new
 hard-edge masks exercise quarter-pixel placement; exact half-pixel ties
 and arbitrary transformed curves are separate from this comparison.
+
+## Exact half-device-pixel boundaries
+
+A second pinned probe checks both 1× and 2× device scale, each with
+quarter-, half-, and three-quarter-pixel placement. For the rectangle,
+an even-odd path with a hole, and a flat line stroke, the pinned hard
+raster selects the higher-coordinate pixel at an exact half. The
+previous WGPU readback selected the lower one in all six tie cases
+(two device scales × three shapes). The quarter-pixel controls passed.
+
+Axis-preserving hard rectangle draws now snap in physical pixels before
+batching. Rectilinear hard path fills and single flat or square-capped
+axis-aligned strokes apply the same rule to their unextruded vertices.
+Path geometry classifies explicit and implicitly closed fill edges
+lazily; the renderer reuses the same mesh cache. Neither the source
+gradient's sampling coordinates nor the geometry of a tilted or curved
+path is snapped. This comparison does not establish the tie rule for
+those other shapes.
+
+The follow-up passes all 18 full-frame masks (three shapes × three
+placements × two device scales) on both Vulkan and GL.
+The sixteen adjacent Canvas/image cases were rerun on each backend and
+still pass. These are authored comparisons, not original ledger credit.

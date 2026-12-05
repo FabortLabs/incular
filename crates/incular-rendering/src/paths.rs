@@ -40,6 +40,7 @@ struct PathGeometry {
     implicit_fill_edges: Box<[Line]>,
     tight_bounds: Option<Rect>,
     control_bounds: OnceLock<Option<Rect>>,
+    rectilinear_fill: OnceLock<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,6 +137,7 @@ impl InternTable {
             tight_bounds: tight_path_bounds(&path),
             implicit_fill_edges: implicit_fill_edges(&path),
             control_bounds: OnceLock::new(),
+            rectilinear_fill: OnceLock::new(),
             path,
         });
         // A dead entry is replaced. So is a live one whose geometry merely
@@ -290,6 +292,18 @@ impl Path {
     #[must_use]
     pub fn compute_metrics(&self, force_closed: bool) -> PathMetrics {
         PathMetrics::new(self.clone(), force_closed)
+    }
+
+    /// Whether all explicit and implicit fill edges follow a local coordinate axis.
+    #[must_use]
+    pub fn is_rectilinear_fill(&self) -> bool {
+        *self.geometry.rectilinear_fill.get_or_init(|| {
+            let axis = |line: Line| line.p0.x == line.p1.x || line.p0.y == line.p1.y;
+            self.bez_path()
+                .segments()
+                .all(|segment| matches!(segment, kurbo::PathSeg::Line(line) if axis(line)))
+                && self.geometry.implicit_fill_edges.iter().copied().all(axis)
+        })
     }
 
     /// Flutter's `Path.getBounds`: encloses the endpoints and Bézier control

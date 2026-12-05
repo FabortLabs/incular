@@ -14,15 +14,21 @@ const SIZE: Size = Size {
 };
 const INK: Color = Color::rgba(19, 157, 225, 255);
 
-#[test]
-fn canvas_vector_antialias_is_retained_per_draw() {
-    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
-        Ok(renderer) => renderer,
+fn renderer() -> Option<WgpuRenderer> {
+    match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => Some(renderer),
         Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
             eprintln!("No renderer for Canvas vector readback: {error}");
-            return;
+            None
         }
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    }
+}
+
+#[test]
+fn canvas_vector_antialias_is_retained_per_draw() {
+    let Some(mut renderer) = renderer() else {
+        return;
     };
     let outer = Rect::from_origin_size(Offset::new(1.25, 2.25), Size::new(8., 8.));
     let hole = Rect::from_origin_size(Offset::new(3.25, 4.25), Size::new(4., 4.));
@@ -93,4 +99,83 @@ fn canvas_vector_antialias_is_retained_per_draw() {
         tree.update(node, scene(Some(true))).unwrap();
         assert_eq!(capture(&mut tree), ordinary, "restoring AA");
     }
+}
+
+#[test]
+fn hard_vector_device_ties_take_the_higher_coordinate() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let mut mismatches = Vec::new();
+    for scale in [1., 2.] {
+        let size = Size::new(16. / scale, 16. / scale);
+        for phase in [0.25, 0.5, 0.75] {
+            let rect = |x, y, extent| {
+                Rect::from_origin_size(
+                    Offset::new((x + phase) / scale, (y + phase) / scale),
+                    Size::new(extent / scale, extent / scale),
+                )
+            };
+            let outer = rect(2., 3., 8.);
+            let hole = rect(4., 5., 4.);
+            for shape in ["rect", "path", "line"] {
+                let mut canvas = Canvas::default();
+                let paint = Paint::new().color(INK).anti_alias(false);
+                match shape {
+                    "rect" => canvas.draw_rect(outer, &paint),
+                    "path" => {
+                        let mut path = Path::builder();
+                        path.add_rect(outer).add_rect(hole);
+                        canvas.draw_path(Arc::new(path.build()), &paint, FillRule::EvenOdd);
+                    }
+                    "line" => {
+                        let y = (6. + phase) / scale;
+                        canvas.draw_line(
+                            Offset::new(outer.origin.x, y),
+                            Offset::new(outer.origin.x + outer.size.width, y),
+                            &paint.stroke_width(2. / scale),
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+                let mut tree = WidgetTree::new();
+                let node = tree
+                    .mount(RepaintBoundary::new(CustomPaint::new(size, canvas.finish())).into())
+                    .unwrap();
+                tree.layout(Constraints::tight(size)).unwrap();
+                let _ = tree.paint();
+                let layer = tree
+                    .record_repaint_boundary_for_image(node, f64::from(scale))
+                    .unwrap();
+                let image = renderer.capture_layer_image(&layer).unwrap();
+                assert_eq!((image.width, image.height), (16, 16));
+                let shift = usize::from(phase >= 0.5);
+                let expected = |x, y| {
+                    let inside = (2 + shift..10 + shift).contains(&x)
+                        && if shape == "line" {
+                            (5 + shift..7 + shift).contains(&y)
+                        } else {
+                            (3 + shift..11 + shift).contains(&y)
+                                && (shape != "path"
+                                    || !(4 + shift..8 + shift).contains(&x)
+                                    || !(5 + shift..9 + shift).contains(&y))
+                        };
+                    if inside { [19, 157, 225, 255] } else { [0; 4] }
+                };
+                if let Some((i, pixel)) = image
+                    .rgba8
+                    .chunks_exact(4)
+                    .enumerate()
+                    .find(|(i, pixel)| *pixel != expected(i % 16, i / 16))
+                {
+                    let (x, y) = (i % 16, i / 16);
+                    mismatches.push((scale, phase, shape, x, y, pixel[3], expected(x, y)[3]));
+                }
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "(scale, phase, shape, x, y, actual, expected): {mismatches:?}"
+    );
 }

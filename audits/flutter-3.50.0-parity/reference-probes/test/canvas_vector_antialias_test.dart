@@ -104,4 +104,66 @@ void main() {
           outer.contains(ui.Offset(x + .5, y + .5)) ? 255 : 0,
     ]);
   });
+  test(
+    'whole-pixel ties for vector rects, path contours, and strokes',
+    () async {
+      for (final scale in [1.0, 2.0]) {
+        for (final delta in [.25, .5, .75]) {
+          final outer = ui.Rect.fromLTRB(
+            (2 + delta) / scale,
+            (3 + delta) / scale,
+            (10 + delta) / scale,
+            (11 + delta) / scale,
+          );
+          final hole = ui.Rect.fromLTRB(
+            (4 + delta) / scale,
+            (5 + delta) / scale,
+            (8 + delta) / scale,
+            (9 + delta) / scale,
+          );
+          for (final shape in ['rect', 'path', 'line']) {
+            final pixels = await mask((canvas, paint) {
+              canvas.scale(scale);
+              switch (shape) {
+                case 'rect':
+                  canvas.drawRect(outer, paint);
+                case 'path':
+                  canvas.drawPath(
+                    ui.Path()
+                      ..fillType = ui.PathFillType.evenOdd
+                      ..addRect(outer)
+                      ..addRect(hole),
+                    paint,
+                  );
+                case 'line':
+                  paint.strokeWidth = 2 / scale;
+                  canvas.drawLine(
+                    ui.Offset(outer.left, 6 / scale + delta / scale),
+                    ui.Offset(outer.right, 6 / scale + delta / scale),
+                    paint,
+                  );
+              }
+            }, antialias: false);
+            final shift = delta < .5 ? 0 : 1;
+            expect(pixels, [
+              for (var y = 0; y < 16; y++)
+                for (var x = 0; x < 16; x++)
+                  x >= 2 + shift &&
+                          x < 10 + shift &&
+                          (shape == 'line'
+                              ? y >= 5 + shift && y < 7 + shift
+                              : y >= 3 + shift && y < 11 + shift) &&
+                          !(shape == 'path' &&
+                              x >= 4 + shift &&
+                              x < 8 + shift &&
+                              y >= 5 + shift &&
+                              y < 9 + shift)
+                      ? 255
+                      : 0,
+            ], reason: '$scale device scale, $delta phase, $shape');
+          }
+        }
+      }
+    },
+  );
 }

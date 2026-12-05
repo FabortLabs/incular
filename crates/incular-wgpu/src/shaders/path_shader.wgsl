@@ -20,6 +20,10 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec3<f3
   // triangles collapse and only the original interior is rasterized.
   let hard_edge = options.y >= 0. && surface.z != 0.;
   var physical = select(numerator + reach * (0.5 / scale), numerator, hard_edge);
+  if hard_edge && surface.z == 2. {
+    let lower = floor(numerator);
+    physical = lower + step(vec2<f32>(0.5), numerator - lower);
+  }
   var w = 1.;
   if options.y < 0. {
     w = dot(translation.zw, local) + surface.z;

@@ -1009,15 +1009,17 @@ impl WgpuRenderer {
                     }
                 }
                 PaintCommand::HardEdgeRect { rect, color } => {
-                    if transform.is_translation() {
-                        append_rectangle(
-                            batches,
-                            clip,
-                            RectangleInstance {
-                                rect: translated_rect(*rect, translation),
-                                color: *color,
-                            },
-                        );
+                    if crate::render_plan::preserves_device_axes(transform) {
+                        let world = if transform.is_translation() {
+                            Some(translated_rect(*rect, translation))
+                        } else {
+                            transform.try_transform_rect_bbox(*rect)
+                        };
+                        if let Some(rect) =
+                            world.and_then(|rect| crate::render_plan::snap_hard_rect(rect, scale))
+                        {
+                            append_rectangle(batches, clip, RectangleInstance { rect, color: *color });
+                        }
                     } else {
                         let path = self.shape_path(false, rect.size);
                         self.append_path(

@@ -1504,6 +1504,47 @@ fn oriented_convex_cover(
     ))
 }
 
+pub(crate) fn preserves_device_axes(transform: Transform) -> bool {
+    let [a, b, c, d, ..] = transform.coefficients();
+    (b == 0. && c == 0.) || (a == 0. && d == 0.)
+}
+
+/// The hard rasterizer rounds from pixel centers toward the higher coordinate.
+pub(crate) fn snap_hard_rect(rect: Rect, scale: f32) -> Option<Rect> {
+    if !scale.is_finite() || scale <= 0. {
+        return None;
+    }
+    let snap = |value: f32| {
+        let scale = f64::from(scale);
+        ((f64::from(value) * scale + 0.5).floor() / scale) as f32
+    };
+    let left = snap(rect.origin.x);
+    let top = snap(rect.origin.y);
+    let right = snap(rect.origin.x + rect.size.width);
+    let bottom = snap(rect.origin.y + rect.size.height);
+    let size = Size::maybe_new(right - left, bottom - top)?;
+    (size.width > 0. && size.height > 0.).then(|| {
+        Rect::from_origin_size(Offset::new(left, top), size)
+    })
+}
+
+pub(crate) fn snap_hard_path(path: &Path, kind: PathMeshKind, placement: PathPlacement) -> bool {
+    if !preserves_device_axes(placement.transform) {
+        return false;
+    }
+    match kind {
+        PathMeshKind::Fill(_) | PathMeshKind::DetailedFill(_) => path.is_rectilinear_fill(),
+        PathMeshKind::Stroke {
+            cap: incular_painting::LineCap::Butt | incular_painting::LineCap::Square,
+            ..
+        } => matches!(
+            path.bez_path().elements(),
+            [kurbo::PathEl::MoveTo(a), kurbo::PathEl::LineTo(b)] if a.x == b.x || a.y == b.y
+        ),
+        _ => false,
+    }
+}
+
 pub(crate) fn path_instance(
     brush: &Brush,
     kind: PathMeshKind,
