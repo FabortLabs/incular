@@ -143,4 +143,56 @@ void main() {
       },
     );
   }
+  test(
+    'a typed clip stays in the existing save frame with default antialias',
+    () async {
+      Future<Uint8List> draw(bool? soft) async {
+        final recorder = ui.PictureRecorder();
+        final canvas = ui.Canvas(recorder)..save();
+        canvas.clipRect(
+          const ui.Rect.fromLTRB(8, 0, 48, 36),
+          doAntiAlias: false,
+        );
+        if (soft == null) {
+          canvas.clipRSuperellipse(shape);
+        } else {
+          canvas.clipRSuperellipse(shape, doAntiAlias: soft);
+        }
+        expect(canvas.getSaveCount(), 2);
+        expect(
+          canvas.getDestinationClipBounds(),
+          const ui.Rect.fromLTRB(8, 5, 44, 33),
+        );
+        canvas.drawColor(color, ui.BlendMode.src);
+        canvas.restore();
+        canvas.drawRect(
+          const ui.Rect.fromLTWH(1, 1, 2, 2),
+          ui.Paint()..color = const ui.Color(0xff00ff00),
+        );
+        final picture = recorder.endRecording();
+        final image = picture.toImageSync(48, 38);
+        try {
+          return (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!
+              .buffer
+              .asUint8List();
+        } finally {
+          image.dispose();
+          picture.dispose();
+        }
+      }
+
+      final implicit = await draw(null);
+      final hard = await draw(false);
+      expect(implicit, await draw(true));
+      for (final pixels in [implicit, hard]) {
+        int pixel(int x, int y) =>
+            ByteData.sublistView(pixels).getUint32((y * 48 + x) * 4);
+        expect(pixel(1, 1), 0x00ff00ff);
+        expect(pixel(7, 20), 0);
+        expect(pixel(8, 20), 0x2176e2ff);
+        expect(pixel(24, 18), 0x2176e2ff);
+      }
+      expect(implicit, isNot(hard));
+    },
+  );
 }

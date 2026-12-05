@@ -2221,7 +2221,7 @@ impl Canvas {
             isolation: None,
         });
     }
-    /// Saves an antialiased rounded-superellipse clip, as Flutter does by default.
+    /// Saves an antialiased rounded-superellipse clip.
     pub fn save_clip_rsuperellipse(&mut self, shape: RSuperellipse) {
         self.save_clip_rsuperellipse_with_coverage(shape, ClipCoverage::AntiAlias);
     }
@@ -2232,28 +2232,58 @@ impl Canvas {
         shape: RSuperellipse,
         coverage: ClipCoverage,
     ) {
+        self.record_clip_rsuperellipse(shape, coverage, true);
+    }
+
+    /// Clips the current frame to an antialiased rounded superellipse without saving.
+    pub fn clip_rsuperellipse(&mut self, shape: RSuperellipse) {
+        self.clip_rsuperellipse_with_coverage(shape, ClipCoverage::AntiAlias);
+    }
+
+    /// Clips the current frame without saving, with explicit edge coverage.
+    pub fn clip_rsuperellipse_with_coverage(
+        &mut self,
+        shape: RSuperellipse,
+        coverage: ClipCoverage,
+    ) {
+        self.record_clip_rsuperellipse(shape, coverage, false);
+    }
+
+    fn record_clip_rsuperellipse(
+        &mut self,
+        shape: RSuperellipse,
+        coverage: ClipCoverage,
+        is_save: bool,
+    ) {
         match shape.simple_primitive() {
             Some(RSuperellipsePrimitive::Rect) if coverage == ClipCoverage::HardEdge => {
-                self.save_clip(shape.rect);
+                self.record_clip_rect(shape.rect, ClipOp::Intersect, false, is_save);
             }
             Some(RSuperellipsePrimitive::Rect) => {
-                self.save_clip_rrect_with_coverage(RRect::uniform(shape.rect, 0.), coverage);
+                self.record_clip_rrect(RRect::uniform(shape.rect, 0.), coverage, is_save);
             }
             Some(RSuperellipsePrimitive::Oval) => {
-                self.save_clip_oval_with_coverage(shape.rect, coverage);
+                self.record_clip_oval(shape.rect, coverage, is_save);
             }
-            None => self.save_clip_path_with_coverage(
+            None => self.record_clip_path(
                 Arc::new(shape.to_path()),
                 FillRule::NonZero,
                 coverage,
+                is_save,
             ),
         }
     }
+
     pub fn save_clip_oval(&mut self, rect: Rect) {
         self.save_clip_oval_with_coverage(rect, ClipCoverage::HardEdge);
     }
+
     pub fn save_clip_oval_with_coverage(&mut self, rect: Rect, coverage: ClipCoverage) {
-        self.push_canvas_state(SaveKind::Clip, true);
+        self.record_clip_oval(rect, coverage, true);
+    }
+
+    fn record_clip_oval(&mut self, rect: Rect, coverage: ClipCoverage, is_save: bool) {
+        self.push_canvas_state(SaveKind::Clip, is_save);
         self.list.push(PaintCommand::PushClipOval {
             rect,
             coverage,

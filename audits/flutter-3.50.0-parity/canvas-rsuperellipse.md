@@ -35,3 +35,29 @@ oversized but proportional corners. In each, fill, stroke, the default
 soft clip, and an explicit hard clip match the ordinary rectangle or
 oval raster. Required Vulkan tests compare the same eight pairs and
 retain the true contour in the distinct asymmetric case.
+
+## A clip shares the existing saved frame
+
+The added Flutter fixture nests the typed clip under a hard rectangle,
+uses only the caller's save, and draws a green square after its single
+restore. It compares default and explicit antialiasing, a hard-edge
+control, bounds, and visible/clear pixels. The native direct method
+uses the same shape path as the existing save-and-clip API and does
+not add a save level.
+
+That test exposed an existing native coverage loss: the asymmetric
+superellipse expands to 59 path operations and exceeded both limits
+of the bounded convex-clip planner. A validated single curved contour
+can now use up to 64 operations and 96 flattened edges, retaining
+the existing flatness threshold. Short clips keep the old 64-edge
+budget; large straight contours, nonconvex or multi-contour inputs,
+and shapes beyond the new budget keep the existing fallbacks. The
+native default equals explicit soft coverage, with fractional alpha
+along the edge, while the hard fixture has only alpha 0 and 255. The
+rectangle and oval fast paths and the restored green pixel are intact.
+This authored case does not change original registration coverage or
+assert whole-frame equivalence with Flutter's Skia fallback.
+
+Seven pinned probes, five focused rendering tests, and 23 required wgpu
+Vulkan tests passed, including the adjacent convex, elliptical, and
+difference clip cases.

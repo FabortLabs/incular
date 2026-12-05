@@ -180,3 +180,67 @@ fn flat_or_saturated_superellipse_corners_use_the_existing_canvas_primitives() {
         }
     }
 }
+
+#[test]
+fn a_typed_rsuperellipse_clip_does_not_require_its_own_restore_or_leak() {
+    use incular_rendering::ClipOp;
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No WGPU renderer for grouped superellipse readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    let shape = RSuperellipse::new(
+        rect(4., 5., 40., 28.),
+        [
+            Size::new(16., 12.),
+            Size::new(3., 6.),
+            Size::new(13., 10.),
+            Size::ZERO,
+        ],
+    );
+    let scene = |coverage| {
+        let mut canvas = Canvas::default();
+        canvas.save();
+        canvas.clip_rect(rect(8., 0., 40., 36.), ClipOp::Intersect, false);
+        if let Some(coverage) = coverage {
+            canvas.clip_rsuperellipse_with_coverage(shape, coverage);
+        } else {
+            canvas.clip_rsuperellipse(shape);
+        }
+        assert_eq!(canvas.save_count(), 2);
+        assert_eq!(canvas.destination_clip_bounds(), rect(8., 5., 36., 28.));
+        canvas.draw_color(COLOR, BlendMode::Src);
+        canvas.restore();
+        canvas.draw_rect(
+            rect(1., 1., 2., 2.),
+            &Paint::new().color(Color::rgba(0, 255, 0, 255)),
+        );
+        canvas
+    };
+
+    let default = capture(&mut renderer, scene(None));
+    let soft = capture(&mut renderer, scene(Some(ClipCoverage::AntiAlias)));
+    let hard = capture(&mut renderer, scene(Some(ClipCoverage::HardEdge)));
+    assert_eq!(default.rgba8, soft.rgba8);
+    assert!(
+        default.rgba8.chunks_exact(4).any(|pixel| pixel[3] != 0 && pixel[3] != 255),
+        "{} path commands; soft clip had no fractional coverage",
+        shape.to_path().bez_path().elements().len(),
+    );
+    assert!(hard.rgba8.chunks_exact(4).all(|pixel| matches!(pixel[3], 0 | 255)));
+    for frame in [soft, hard] {
+        let at = |x, y| {
+            let i = 4 * (y * frame.width as usize + x);
+            &frame.rgba8[i..i + 4]
+        };
+        assert_eq!(at(1, 1), [0, 255, 0, 255]);
+        assert_eq!(at(7, 20), [0; 4]);
+        assert_eq!(at(8, 20), [33, 118, 226, 255]);
+        assert_eq!(at(24, 18), [33, 118, 226, 255]);
+    }
+}

@@ -104,3 +104,28 @@ fn path_and_round_rect_intersections_stay_conservative_and_restore_cleanly() {
     assert_eq!(canvas.destination_clip_bounds(), rect(10., 10., 100., 100.));
     assert_eq!(canvas.local_clip_bounds(), Rect::default());
 }
+
+#[test]
+fn a_direct_superellipse_keeps_the_rectangle_and_oval_clip_fast_paths() {
+    use incular_rendering::{ClipCoverage, RSuperellipse};
+
+    let bounds = rect(5., 7., 30., 32.);
+    for (oval, radii) in [(false, [Size::ZERO; 4]), (true, [Size::new(40., 40.); 4])] {
+        let shape = RSuperellipse::new(bounds, radii);
+        let mut canvas = Canvas::default();
+        canvas.save();
+        canvas.clip_rsuperellipse_with_coverage(shape, ClipCoverage::HardEdge);
+        assert_eq!(canvas.save_count(), 2);
+        assert_eq!(canvas.destination_clip_bounds(), bounds);
+        canvas.restore();
+        let list = canvas.finish();
+        let [clip, PaintCommand::PopClip] = list.commands() else {
+            panic!("expected a single retained clip");
+        };
+        if oval {
+            assert!(matches!(clip, PaintCommand::PushClipOval { rect, .. } if *rect == bounds));
+        } else {
+            assert!(matches!(clip, PaintCommand::PushClip { rect } if *rect == bounds));
+        }
+    }
+}

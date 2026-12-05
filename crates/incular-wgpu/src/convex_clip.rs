@@ -6,8 +6,14 @@ use incular_core::{Rect, Transform};
 use incular_rendering::Path;
 use kurbo::{PathEl, Point, Vec2};
 
-const MAX_EDGES: usize = 64;
-const MAX_COMMANDS: usize = 20;
+// A rounded-superellipse corner expands several short conics to cubic
+// spans. Keep that convex contour on the fractional path without loosening
+// flatness or admitting multi-contour paths. Both CPU work and the shader's
+// edge loop remain bounded; ordinary short clips emit only their own edges.
+const STANDARD_EDGES: usize = 64;
+const STANDARD_COMMANDS: usize = 20;
+const MAX_EDGES: usize = 96;
+const MAX_COMMANDS: usize = 64;
 const FLATNESS_PX: f64 = 0.125;
 const MAX_SUBDIVISION_DEPTH: u8 = 8;
 
@@ -34,9 +40,17 @@ impl ConvexClip {
             return None;
         }
         let elements = path.bez_path().elements();
-        if elements.len() > MAX_COMMANDS {
+        let edge_budget = if elements.len() <= STANDARD_COMMANDS {
+            STANDARD_EDGES
+        } else if elements.len() <= MAX_COMMANDS
+            && elements.iter().any(|element| {
+                matches!(element, PathEl::QuadTo(..) | PathEl::CurveTo(..))
+            })
+        {
+            MAX_EDGES
+        } else {
             return None;
-        }
+        };
         let affine = transform.to_kurbo();
         let scale_px = f64::from(scale);
         let physical = |point: Point| {
@@ -45,7 +59,7 @@ impl ConvexClip {
             // cannot resolve a subpixel must fall back to the hard mask.
             (p.is_finite() && p.x.abs().max(p.y.abs()) <= (1 << 20) as f64).then_some(p)
         };
-        let mut vertices = Vertices::new();
+        let mut vertices = Vertices::new(edge_budget);
         let mut closed = false;
         for (i, command) in elements.iter().enumerate() {
             match *command {
@@ -71,7 +85,7 @@ impl ConvexClip {
             vertices.len -= 1;
         }
         let count = vertices.len;
-        if !(3..=MAX_EDGES).contains(&count) {
+        if !(3..=edge_budget).contains(&count) {
             return None;
         }
         let vertices = &vertices.points[..count];
@@ -247,13 +261,15 @@ fn rectangle_device_points(rect: Rect, transform: Transform, scale: f32) -> [Poi
 struct Vertices {
     points: [Point; MAX_EDGES + 1],
     len: usize,
+    limit: usize,
 }
 
 impl Vertices {
-    const fn new() -> Self {
+    const fn new(edge_budget: usize) -> Self {
         Self {
             points: [Point::ZERO; MAX_EDGES + 1],
             len: 0,
+            limit: edge_budget + 1,
         }
     }
 
@@ -263,6 +279,9 @@ impl Vertices {
 
     fn push(&mut self, point: Point) -> Option<()> {
         if self.last() != Some(point) {
+            if self.len == self.limit {
+                return None;
+            }
             *self.points.get_mut(self.len)? = point;
             self.len += 1;
         }
