@@ -47,6 +47,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::{Rc, Weak},
+    sync::{Arc, Weak as SyncWeak, atomic::{AtomicBool, Ordering}},
 };
 
 use incular_animation::{AnimationController, Tween};
@@ -74,7 +75,7 @@ use super::{
     tasks::TaskScope,
 };
 use crate::{
-    RouteOutletObservers, RouteTaskBinding,
+    RouteOutletObservers, RouteTaskBinding, UiDispatcher,
     route_accessibility::{ANDROID_REFOCUS_DELAY, FocusDelivery, RouteAccessibility},
     route_focus::RouteFocusState,
 };
@@ -82,6 +83,65 @@ use crate::{
 /// Sequence numbering outlet key namespaces so sibling outlets sharing one
 /// tree never tag two routes alike.
 static OUTLET_SEQUENCE: IdGenerator = IdGenerator::new();
+
+type BarrierDriver = Rc<RefCell<Option<(SyncWeak<AtomicBool>, UiDispatcher)>>>;
+
+struct BarrierOwner(Arc<AtomicBool>);
+
+impl Drop for BarrierOwner {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn dismiss_outlet_barrier(
+    navigator: &Navigator,
+    namespace: u64,
+    route: RouteId,
+    driver: &BarrierDriver,
+    expected_driver: Option<&SyncWeak<AtomicBool>>,
+) -> bool {
+    if !navigator.current().is_some_and(|current| current.id == route) {
+        return false;
+    }
+    if navigator.has_mounted_will_pop_callbacks() {
+        let expected = expected_driver.and_then(SyncWeak::upgrade);
+        let dispatcher = driver.borrow().as_ref().and_then(|(owner, dispatcher)| {
+            let owner = owner.upgrade()?;
+            expected.as_ref()
+                .filter(|expected| Arc::ptr_eq(&owner, expected))
+                .filter(|expected| expected.load(Ordering::Acquire))
+                .map(|_| (owner, dispatcher.clone()))
+        });
+        let Some((owner, dispatcher)) = dispatcher else {
+            return false;
+        };
+        dispatcher.dispatch(move |runtime| {
+            if owner.load(Ordering::Acquire) {
+                runtime.dismiss_async_outlet_barrier(namespace, route);
+            }
+        });
+        return true;
+    }
+    !matches!(navigator.maybe_pop(), PopResult::Empty)
+}
+
+fn outlet_barrier_scope(
+    navigator: Navigator,
+    namespace: u64,
+    driver: BarrierDriver,
+    expected_driver: Option<SyncWeak<AtomicBool>>,
+) -> Rc<ModalBarrierDismissScope> {
+    ModalBarrierDismissScope::new(move || {
+        if (navigator.can_pop() || navigator.has_mounted_will_pop_callbacks())
+            && let Some(route) = navigator.current()
+        {
+            dismiss_outlet_barrier(
+                &navigator, namespace, route.id, &driver, expected_driver.as_ref(),
+            );
+        }
+    })
+}
 
 /// How the outlet presents one route, derived from its [`RoutePresentation`].
 ///
@@ -396,7 +456,9 @@ pub struct RouteOutlet {
     #[cfg(debug_assertions)]
     route_allocation_claims: HashMap<RouteId, Rc<incular_navigation::RouteAllocation>>,
     mounted_observers: Option<RouteOutletObservers>,
-    barrier_dismiss_scope: Rc<ModalBarrierDismissScope>,
+    barrier_dismiss_scope: RefCell<Rc<ModalBarrierDismissScope>>,
+    barrier_driver: BarrierDriver,
+    barrier_owner: RefCell<Option<BarrierOwner>>,
     focus: RouteFocusState,
     accessibility: Option<RouteAccessibility>,
     bindings: HashMap<RouteId, RouteTaskBinding>,
@@ -542,22 +604,22 @@ impl RouteOutlet {
             })
         });
         let namespace = OUTLET_SEQUENCE.next();
+        let barrier_driver: BarrierDriver = Rc::default();
+        let initial_barrier_owner = Arc::new(AtomicBool::new(false));
         Self {
             navigator: navigator.clone(),
             navigator_context: Rc::new(navigator.clone()),
             #[cfg(debug_assertions)]
             route_allocation_claims: HashMap::new(),
             mounted_observers: None,
-            barrier_dismiss_scope: ModalBarrierDismissScope::new({
-                let navigator = navigator.clone();
-                move || {
-                    // Flutter's initial route bubbles instead of dismissing
-                    // the only route in this navigator.
-                    if navigator.can_pop() {
-                        let _ = navigator.maybe_pop();
-                    }
-                }
-            }),
+            barrier_dismiss_scope: RefCell::new(outlet_barrier_scope(
+                navigator.clone(),
+                namespace,
+                barrier_driver.clone(),
+                Some(Arc::downgrade(&initial_barrier_owner)),
+            )),
+            barrier_driver,
+            barrier_owner: RefCell::new(Some(BarrierOwner(initial_barrier_owner))),
             focus,
             accessibility: None,
             bindings: HashMap::new(),
@@ -587,7 +649,7 @@ impl RouteOutlet {
             // NOTE: no separate drive counter — `revision` below advances
             // once per driven frame and serves as the drive count.
             tag_sequence: Cell::new(0),
-            root_key: Key::String(format!("route-outlet-root-{namespace}")),
+            root_key: Self::root_key_for(namespace),
             revision: Rc::new(Cell::new(0)),
             mount: Cell::new(None),
         }
@@ -662,6 +724,8 @@ impl RouteOutlet {
             if mine {
                 parent.take();
                 child.driver.borrow_mut().take();
+                child.barrier_owner.borrow_mut().take();
+                child.barrier_driver.borrow_mut().take();
             }
         }
         {
@@ -761,6 +825,31 @@ impl RouteOutlet {
     /// Claims this outlet for `runtime`, superseding a dead owner's
     /// leftover. Callers verify conflicts first.
     fn claim_driver(&self, runtime: &Runtime) {
+        if self.live_driver() != Some(runtime.id()) {
+            // First mounting may record callbacks before attach. Activate
+            // that lease in place; a different owner needs a fresh lease
+            // so a callback left in the old tree cannot target it.
+            let initial = self.barrier_driver.borrow().is_none()
+                .then(|| self.barrier_owner.borrow().as_ref().map(|lease| lease.0.clone()))
+                .flatten();
+            let weak = if let Some(initial) = initial {
+                initial.store(true, Ordering::Release);
+                Arc::downgrade(&initial)
+            } else {
+                let lease = Arc::new(AtomicBool::new(true));
+                let weak = Arc::downgrade(&lease);
+                let scope = outlet_barrier_scope(
+                    self.navigator.clone(),
+                    self.namespace,
+                    self.barrier_driver.clone(),
+                    Some(weak.clone()),
+                );
+                self.barrier_owner.replace(Some(BarrierOwner(lease)));
+                self.barrier_dismiss_scope.replace(scope);
+                weak
+            };
+            self.barrier_driver.replace(Some((weak, runtime.dispatcher())));
+        }
         *self.driver.borrow_mut() = Some((runtime.id(), runtime.driver_token()));
     }
 
@@ -1286,7 +1375,7 @@ impl RouteOutlet {
             // another Navigator.
             HeroControllerScope::none(stack).into()
         });
-        let root = self.barrier_dismiss_scope.wrap(stack);
+        let root = self.barrier_dismiss_scope.borrow().wrap(stack);
         let root = incular_widgets::internal::RouteInputFence::new({
             let navigator = self.navigator.clone();
             move || navigator.input_epoch() == input_epoch
@@ -1812,6 +1901,10 @@ impl RouteOutlet {
         Key::String(format!("route-veil-{}-{route:?}", self.namespace))
     }
 
+    pub(crate) fn root_key_for(namespace: u64) -> Key {
+        Key::String(format!("route-outlet-root-{namespace}"))
+    }
+
     /// Finds the mounted barrier for this route in this outlet only.
     /// Covered retained pages do not retain an active barrier.
     #[must_use]
@@ -1829,6 +1922,9 @@ impl RouteOutlet {
         route_barrier: bool,
     ) -> Widget {
         let navigator = self.navigator.clone();
+        let driver = self.barrier_driver.clone();
+        let expected_driver = self.barrier_owner.borrow().as_ref().map(|lease| Arc::downgrade(&lease.0));
+        let namespace = self.namespace;
         let barrier = barrier.clone();
         let widget = Widget::from(LayoutBuilder::new(move |context, constraints| {
             // Bounded hosts (windows, dialogs) size the veil to the outlet
@@ -1836,9 +1932,12 @@ impl RouteOutlet {
             // blocks its own content but cannot cover an unknown area.
             let size = constraints.biggest();
             let navigator = navigator.clone();
+            let driver = driver.clone();
+            let expected_driver = expected_driver.clone();
             let dismiss = move || {
-                navigator.current().is_some_and(|current| current.id == route)
-                    && !matches!(navigator.maybe_pop(), PopResult::Empty)
+                dismiss_outlet_barrier(
+                    &navigator, namespace, route, &driver, expected_driver.as_ref(),
+                )
             };
             let veiled: Widget = if let Some(animation) = &animation {
                 let mut veil = AnimatedModalBarrier::with_optional_color(animation.clone())

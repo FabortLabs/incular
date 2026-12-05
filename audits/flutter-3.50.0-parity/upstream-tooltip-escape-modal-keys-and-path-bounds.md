@@ -99,8 +99,10 @@ child-before-parent chain.
 
 Pinned :762/:808 and the native guard fixture call the pop guard
 once on release and respect both results. The reference guards
-resolve immediately; native uses its synchronous boolean decision
-and compares settled route/marker presence, not future scheduling.
+resolve immediately; the initial native control used a synchronous
+boolean decision and compared settled route/marker presence.
+The [legacy async follow-up](#legacy-async-vetoes-on-modal-dismissal)
+now checks the actual mounted WillPopScope.
 Pinned :854/:883 also pair: the supplied onDismiss runs once
 instead of popping the route. Eight modal tests and focused
 pointer, raw-arena, transformed-gesture and menu controls passed.
@@ -163,12 +165,33 @@ Pinned :55/:67/:91/:105/:132 and the native static veils cover rear and
 foreground taps and hover plus a 20 px translucent foreground drag.
 Pinned :191/:222/:258/:288/:334 and the mounted outlet agree on press
 versus release, drag competition, and honoring both guard results.
-The tested native guards decide synchronously; the pinned WillPopScope
-callbacks resolve immediately. No fixture handler stands in for the
-native static default. A nested-outlet test proves it addresses only
+The original native boolean controls remain; the async follow-up
+uses the real legacy registration. No fixture handler stands in for
+the native static default. A nested-outlet test proves it addresses only
 the nearest outlet and cannot pop that outlet's sole route or fall
 through to an enclosing outlet. Pinned :380/:429 pair with explicit
 callbacks, which bypass the default pop.
+
+### Legacy async vetoes on modal dismissal
+
+All four unchanged Flutter WillPopScope originals passed again
+(:288/:334 and :762/:808). Two authored pinned probes then delay the
+decision on both static and animated barriers. Pressing does not
+call the veto. Releasing calls it once and leaves the route present
+while waiting. A denial keeps the route; an approval dismisses it.
+
+The mounted native baseline never entered the callback for an
+actual legacy guard. The default barrier now submits an async
+dismissal to its own mounted outlet. The owning driver lease and
+outlet identity prevent the queued tap from reaching another
+navigator or a replacement route. Route-owned barriers and Escape
+also consult the callback, without turning modal dismissal into a
+request to exit the application.
+
+All 38 focused native modal, availability, and nested Back checks
+passed, plus a focused recheck including the Escape input. These
+originals were already paired; this strengthens the evidence without
+adding original registration credit.
 
 Pinned :456/:499 pair for a locked unlabeled barrier and for zero-area
 layout. :1009 now exercises the static public type over a Click region.

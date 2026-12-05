@@ -505,6 +505,218 @@ fn the_barrier_consults_the_pop_guard_on_release_and_respects_both_results() {
 }
 
 #[test]
+fn static_and_animated_barrier_taps_await_the_actual_legacy_veto() {
+    use incular_widgets::WillPopScope;
+    use std::task::{Poll, Waker};
+    for kind in [BarrierKind::Static, BarrierKind::Animated] {
+        let runtime_gate = Rc::new(RefCell::new((None::<bool>, None::<Waker>)));
+        let callbacks = Rc::new(Cell::new(0));
+        let mut runtime = Runtime::new(SizedBox::shrink().into()).unwrap();
+        let navigator = Navigator::new();
+        navigator.push(Route::new("home", SizedBox::shrink()));
+        let scope = WillPopScope::new(
+            {
+                let callbacks = callbacks.clone();
+                let gate = runtime_gate.clone();
+                move || {
+                    callbacks.set(callbacks.get() + 1);
+                    let gate = gate.clone();
+                    std::future::poll_fn(move |cx| {
+                        let mut state = gate.borrow_mut();
+                        if let Some(answer) = state.0.take() {
+                            Poll::Ready(answer)
+                        } else {
+                            state.1 = Some(cx.waker().clone());
+                            Poll::Pending
+                        }
+                    })
+                }
+            },
+            SizedBox::shrink(),
+        );
+        navigator.push(Route::new(
+            "modal",
+            Stack::new([kind.plain(true), scope.into()]),
+        ));
+        let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+            &navigator,
+            &runtime.spawner().scope(),
+        )));
+        runtime
+            .register_builder(runtime.tree().root().unwrap(), {
+                let outlet = outlet.clone();
+                move || {
+                    SizedBox::from_dimensions(
+                        Some(800.),
+                        Some(600.),
+                        Some(outlet.borrow().widget()),
+                    )
+                    .into()
+                }
+            })
+            .unwrap();
+        let now = Instant::now();
+        let at = |offset| now + Duration::from_millis(offset);
+        runtime.run_frame_at(bounds(), now).unwrap();
+        RouteOutlet::attach(&outlet, &mut runtime).unwrap();
+        RouteOutlet::present_frame_at(&outlet, &mut runtime, bounds(), at(1)).unwrap();
+
+        for (index, allow) in [false, true].into_iter().enumerate() {
+            let offset = 10 + index as u64 * 50;
+            let pointer = index as u64 + 1;
+            send_touch(
+                &mut runtime,
+                at(offset),
+                pointer,
+                PointerPhase::Down,
+                BARRIER_CENTER,
+                PRIMARY_POINTER_BUTTON,
+            );
+            assert_eq!(callbacks.get(), index);
+            send_touch(
+                &mut runtime,
+                at(offset + 10),
+                pointer,
+                PointerPhase::Up,
+                BARRIER_CENTER,
+                PRIMARY_POINTER_BUTTON,
+            );
+            RouteOutlet::present_frame_at(&outlet, &mut runtime, bounds(), at(offset + 11))
+                .unwrap();
+            assert_eq!(
+                callbacks.get(),
+                index + 1,
+                "barrier release must request the actual async veto"
+            );
+            assert_eq!(navigator.current().unwrap().name, "modal");
+            let wake = {
+                let mut gate = runtime_gate.borrow_mut();
+                gate.0 = Some(allow);
+                gate.1
+                    .take()
+                    .expect("the barrier is waiting for the decision")
+            };
+            wake.wake();
+            RouteOutlet::present_frame_at(&outlet, &mut runtime, bounds(), at(offset + 12))
+                .unwrap();
+            assert_eq!(
+                navigator.current().unwrap().name,
+                if allow { "home" } else { "modal" }
+            );
+            assert!(
+                !runtime.take_deferred_host_back(),
+                "a tap is not an app-exit request"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_route_owned_barrier_cannot_ask_for_dismissal_of_its_replacement() {
+    use incular_widgets::WillPopScope;
+    let calls = Rc::new(Cell::new(0));
+    let mut runtime = Runtime::new(SizedBox::shrink().into()).unwrap();
+    let navigator = Navigator::new();
+    navigator.push(Route::new("home", SizedBox::shrink()));
+    navigator.push(
+        Route::new(
+            "dialog",
+            WillPopScope::new(
+                {
+                    let calls = calls.clone();
+                    move || {
+                        calls.set(calls.get() + 1);
+                        std::future::ready(true)
+                    }
+                },
+                Align::new(Alignment::CENTER, SizedBox::from_size(Size::new(40., 30.))),
+            ),
+        )
+        .dialog(),
+    );
+    let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+        &navigator,
+        &runtime.spawner().scope(),
+    )));
+    runtime
+        .register_builder(runtime.tree().root().unwrap(), {
+            let outlet = outlet.clone();
+            move || {
+                SizedBox::from_dimensions(Some(800.), Some(600.), Some(outlet.borrow().widget()))
+                    .into()
+            }
+        })
+        .unwrap();
+    let now = Instant::now();
+    let at = |offset| now + Duration::from_millis(offset);
+    runtime.run_frame_at(bounds(), now).unwrap();
+    RouteOutlet::attach(&outlet, &mut runtime).unwrap();
+    RouteOutlet::present_frame_at(&outlet, &mut runtime, bounds(), at(1)).unwrap();
+    let tap = |runtime: &mut Runtime, pointer, offset| {
+        send_touch(
+            runtime,
+            at(offset),
+            pointer,
+            PointerPhase::Down,
+            ORIGIN_TARGET,
+            PRIMARY_POINTER_BUTTON,
+        );
+        send_touch(
+            runtime,
+            at(offset + 10),
+            pointer,
+            PointerPhase::Up,
+            ORIGIN_TARGET,
+            PRIMARY_POINTER_BUTTON,
+        );
+    };
+
+    tap(&mut runtime, 1, 10);
+    navigator.push(Route::new("replacement", SizedBox::shrink()));
+    RouteOutlet::present_frame_at(&outlet, &mut runtime, bounds(), at(21)).unwrap();
+    assert_eq!(navigator.current().unwrap().name, "replacement");
+    assert_eq!(calls.get(), 0);
+    navigator.pop().unwrap();
+    RouteOutlet::present_frame_at(&outlet, &mut runtime, bounds(), at(30)).unwrap();
+
+    tap(&mut runtime, 2, 40);
+    RouteOutlet::present_frame_at(&outlet, &mut runtime, bounds(), at(51)).unwrap();
+    assert_eq!(navigator.current().unwrap().name, "home");
+    assert_eq!(calls.get(), 1);
+    assert!(!runtime.take_deferred_host_back());
+
+    navigator.push(
+        Route::new(
+            "keyboard dialog",
+            WillPopScope::new(
+                {
+                    let calls = calls.clone();
+                    move || {
+                        calls.set(calls.get() + 1);
+                        std::future::ready(true)
+                    }
+                },
+                SizedBox::shrink(),
+            ),
+        )
+        .dialog(),
+    );
+    RouteOutlet::present_frame_at(&outlet, &mut runtime, bounds(), at(70)).unwrap();
+    let key = incular_core::KeyboardEvent::key_down(
+        incular_core::KeyboardKey::Named(incular_core::NamedKey::Escape),
+        incular_core::Code::Escape,
+    );
+    assert!(runtime.dispatch_keyboard_event(key));
+    RouteOutlet::present_frame_at(&outlet, &mut runtime, bounds(), at(80)).unwrap();
+    assert_eq!(navigator.current().unwrap().name, "home");
+    assert_eq!(calls.get(), 2);
+    assert!(
+        !runtime.take_deferred_host_back(),
+        "Escape must not exit the app"
+    );
+}
+
+#[test]
 fn an_override_receives_dismissal_instead_of_popping_the_route() {
     check_barrier(PRIMARY_POINTER_BUTTON, ModalScenario::Override);
 }

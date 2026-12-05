@@ -337,7 +337,45 @@ impl Runtime {
         }
     }
 
-    pub(super) fn dismiss_mounted_modal_on_escape(&self) -> bool {
+    pub(crate) fn dismiss_async_outlet_barrier(&mut self, namespace: u64, route: RouteId) {
+        let Some(root) = self.tree.element_with_key(&crate::RouteOutlet::root_key_for(namespace)) else {
+            return;
+        };
+        // Route IDs are local to a Navigator. Identify the owner by the
+        // mounted outlet first, not by matching another outlet's route ID.
+        let navigator = self.mounted_pop_routes().into_iter().rev().find_map(|(mount, candidate)| {
+            let MountedPopRoute::Animated(navigator) = candidate else { return None; };
+            let mut ancestor = Some(mount);
+            while let Some(id) = ancestor {
+                if id == root {
+                    return Some(navigator);
+                }
+                ancestor = self.tree.parent(id);
+            }
+            None
+        });
+        if let Some(navigator) = navigator
+            && navigator.current().is_some_and(|current| current.id == route)
+            && navigator.has_mounted_will_pop_callbacks()
+        {
+            self.defer_modal_dismissal(navigator);
+        }
+    }
+
+    fn defer_modal_dismissal(&mut self, navigator: Rc<Navigator>) {
+        self.start_deferred_back(Box::pin(async move {
+            let mut pending = Box::pin(navigator.maybe_pop_async());
+            poll_fn(|cx| {
+                run_mounted_back_callback(Notification::PopRoute, || pending.as_mut().poll(cx))
+                    .unwrap_or(Poll::Ready(PopResult::Blocked))
+            }).await;
+            // A modal tap or Escape may dismiss its route, never exit the app.
+            true
+        }));
+        self.request_frame();
+    }
+
+    pub(super) fn dismiss_mounted_modal_on_escape(&mut self) -> bool {
         let nearest = self
             .mounted_pop_routes()
             .into_iter()
@@ -366,6 +404,10 @@ impl Runtime {
         let Some((navigator, true)) = nearest else {
             return false;
         };
+        if navigator.has_mounted_will_pop_callbacks() {
+            self.defer_modal_dismissal(navigator);
+            return true;
+        }
         matches!(
             navigator.maybe_pop(),
             PopResult::Popped(_) | PopResult::HandledLocally | PopResult::Blocked
