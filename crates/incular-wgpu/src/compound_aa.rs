@@ -97,6 +97,12 @@ fn clip_line(a: [f32; 2], b: [f32; 2], width: i32, height: i32, out: &mut Vec<Ed
         ]
     };
     let (a, b) = (clip_y(a), clip_y(b));
+    // A segment wholly past the right clip cannot change visible winding.
+    // Do not introduce its Y events by projecting it onto the clip edge;
+    // span pairs that reach the boundary are closed there by the sweep.
+    if a[0].min(b[0]) >= width {
+        return;
+    }
     let emit = |out: &mut Vec<Edge>, mut a: [f32; 2], mut b: [f32; 2]| {
         a[0] = a[0].clamp(0., width);
         b[0] = b[0].clamp(0., width);
@@ -309,10 +315,18 @@ fn scan(segments: &[([f32; 2], [f32; 2])], width: i32, height: i32) -> Option<Ve
         return None;
     }
     let mut edges = Vec::with_capacity(segments.len());
+    let fully_inside = segments
+        .iter()
+        .flat_map(|(a, b)| [a, b])
+        .all(|&[x, y]| (0. ..=width as f32).contains(&x) && (0. ..=height as f32).contains(&y));
     for &(a, b) in segments {
-        clip_line(a, b, width, height, &mut edges);
+        if fully_inside {
+            edges.extend(Edge::new(a, b));
+        } else {
+            clip_line(a, b, width, height, &mut edges);
+        }
     }
-    edges.sort_by_key(|e| (e.y0, e.y1, e.x, e.dx, e.inverse, e.direction));
+    edges.sort_by_key(|e| (e.y0, e.x, e.dx));
     let mut active: Vec<Edge> = Vec::new();
     let mut pairs: Vec<(Edge, Edge)> = Vec::new();
     let mut waiting = edges.into_iter().peekable();
@@ -341,7 +355,9 @@ fn scan(segments: &[([f32; 2], [f32; 2])], width: i32, height: i32) -> Option<Ve
             }
             row = current_row;
         }
-        active.sort_by_key(|e| (e.x, e.dx));
+        // Once an edge is active, coincident X values retain the sweep
+        // order. Breaking a tie by slope can skip a quarter-row crossing.
+        active.sort_by_key(|e| e.x);
         let scan_end = active
             .iter()
             .map(|e| e.y1)
@@ -375,7 +391,17 @@ fn scan(segments: &[([f32; 2], [f32; 2])], width: i32, height: i32) -> Option<Ve
             }
         }
         if winding != 0 {
-            return None;
+            pairs.push((
+                left,
+                Edge {
+                    y0: y,
+                    y1: y + stride,
+                    x: i64::from(width) * PIXEL,
+                    dx: 0,
+                    inverse: 0,
+                    direction: 0,
+                },
+            ));
         }
         let mut prev_end = 0;
         for (index, &(left, right)) in pairs.iter().enumerate() {
@@ -591,5 +617,28 @@ mod tests {
             ],
         );
         assert!(scan(&edges, 16_385, 2).is_none());
+    }
+
+    #[test]
+    fn a_contour_crossing_the_right_clip_closes_at_the_viewport() {
+        let points = [[6., 0.], [40., 0.], [40., 2.], [6., 2.]];
+        let edges = std::array::from_fn::<_, 4, _>(|i| (points[i], points[(i + 1) % 4]));
+        assert_eq!(
+            scan(&edges, 16, 2).unwrap(),
+            [
+                Span {
+                    y: 0,
+                    x0: 6,
+                    x1: 16,
+                    alpha: 255
+                },
+                Span {
+                    y: 1,
+                    x0: 6,
+                    x1: 16,
+                    alpha: 255
+                },
+            ],
+        );
     }
 }

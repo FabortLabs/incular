@@ -621,3 +621,29 @@ original replay. The translated original at `:32` improved from
 466,119 to 479,993 exact pixels and still has seven differing pixels
 (maximum alpha delta one); it remains partial. Dilation and erosion
 remain exact. No GL run is claimed.
+
+### Original translated blur raster match
+
+The pinned `offset_blur_source_clip_test.dart` rasterizes the
+translated stroke with a right and bottom clip nine pixels beyond
+the 800 × 600 output. Drawing it with a tighter origin, the full
+device origin or the halo origin yields the same 760 × 560 source.
+Five antialias samples on the clipped scan rows explained all seven
+remaining filtered pixel differences.
+
+When an entire edge is to the right of the clip, the scan now
+excludes its Y events instead of projecting them to the clip. An
+open winding interval at the right boundary closes at the viewport.
+Once edges are active, equal X no longer reorders them by slope.
+This retains the fractional crossing step where the clipped
+diagonal enters the source and corrects the opposing diagonal on
+those same rows. The pinned
+[edge setup](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkEdgeBuilder.cpp#L324-L336)
+and [scan walk](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L1448-L1481)
+separate these conditions. Kernel and readback are unchanged here.
+
+All 480,000 straight RGBA pixels now match the unchanged
+`widgets/image_filter_test.dart:32` fixture on Vulkan. The replay
+requires full pixel identity for all four original blur and
+morphology images. The two original matrix-filter captures are
+separate cases and remain partial.
