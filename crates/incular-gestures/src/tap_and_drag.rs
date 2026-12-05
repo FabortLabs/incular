@@ -347,12 +347,19 @@ impl TapAndDragGestureRecognizer {
 
     /// Flutter `addPointer` for a press.
     pub fn add_pointer(&mut self, event: RawPointerEvent) {
-        self.kinds.insert(event.pointer, event.kind);
         if self.is_pointer_allowed(&event) {
+            self.kinds.insert(event.pointer, event.kind);
             self.add_allowed_pointer(event);
-        } else if event.buttons != PRIMARY_POINTER_BUTTON && !self.won_arena_for_primary_pointer {
-            // `handleNonAllowedPointer`.
-            self.resolve(GestureDisposition::Rejected);
+        } else {
+            // A RawGestureDetector offers the press to each retained
+            // factory. Ignoring an unsupported device without declining
+            // that entry would let it win the release sweep without
+            // actually tracking the pointer.
+            let _ = self.link.resolve(event.pointer, GestureDisposition::Rejected);
+            if event.buttons != PRIMARY_POINTER_BUTTON && !self.won_arena_for_primary_pointer {
+                // `handleNonAllowedPointer` also rejects earlier pending entries.
+                self.resolve(GestureDisposition::Rejected);
+            }
         }
     }
 

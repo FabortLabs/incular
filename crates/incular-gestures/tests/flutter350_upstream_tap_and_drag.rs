@@ -420,8 +420,44 @@ fn horizontal_and_pan_updates_keep_both_components_and_no_primary_delta() {
                 details.local_offset_from_origin,
                 transform.transform_vector(travel)
             );
-            assert_eq!(details.kind, PointerDeviceKind::Touch);
+            assert_eq!(details.kind, Some(PointerDeviceKind::Touch));
             assert_eq!(details.consecutive_tap_count, 1);
         }
     }
+}
+
+#[test]
+fn a_filtered_raw_recognizer_declines_the_contact_before_the_sweep() {
+    use incular_gestures::{ArenaGestureRecognizer, GestureDecision, GestureRecognizer};
+
+    let count = Rc::new(Cell::new(0));
+    let mut mouse = ArenaGestureRecognizer::new(
+        TapAndDragGestureRecognizer::pan()
+            .supported_devices([PointerDeviceKind::Mouse])
+            .on_tap_up({
+                let count = count.clone();
+                move |_| count.set(count.get() + 1)
+            }),
+    );
+    let at = Instant::now();
+    assert_eq!(
+        mouse.observe_raw(event(at, 1, 1, Down, A)),
+        GestureDecision::Reject
+    );
+    assert_eq!(
+        mouse.observe_raw(event(at, 20, 1, Up, A)),
+        GestureDecision::Pending
+    );
+    let report = |ms, phase| {
+        RawPointerEvent::new(
+            1, 0, PointerDeviceKind::Mouse, u32::from(phase == Down),
+            Offset::new(A.0, A.1), phase, at + Duration::from_millis(ms),
+        )
+    };
+    assert_eq!(mouse.observe_raw(report(30, Down)), GestureDecision::Pending);
+    let GestureDecision::Accept(action) = mouse.observe_raw(report(45, Up)) else {
+        panic!("the supported primary mouse press must remain eligible");
+    };
+    mouse.dispatch(action);
+    assert_eq!(count.get(), 1);
 }
