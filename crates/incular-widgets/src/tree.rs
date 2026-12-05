@@ -13,6 +13,16 @@ use std::{
     time::Duration,
 };
 
+/// The window-local lifecycle flag captured by focus callbacks.
+#[derive(Clone)]
+pub(crate) struct SelectionFocusActivity(pub(crate) Rc<Cell<bool>>);
+
+impl Default for SelectionFocusActivity {
+    fn default() -> Self {
+        Self(Rc::new(Cell::new(true)))
+    }
+}
+
 type HapticHandler = Rc<dyn Fn(incular_platform::HapticFeedbackType)>;
 
 /// A window-local handle stays current when the embedder replaces its sink.

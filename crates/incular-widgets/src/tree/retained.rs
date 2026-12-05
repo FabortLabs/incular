@@ -62,6 +62,7 @@ impl WidgetTree {
         }
         let haptic_feedback = HapticFeedbackSink::default();
         dependency_root.insert(haptic_feedback.clone());
+        dependency_root.insert(SelectionFocusActivity::default());
         let semantic_events = SemanticEventSink::default();
         dependency_root.insert(semantic_events.clone());
         let automatic_keep_alives = crate::advanced_slivers::AutomaticKeepAliveQueue::default();
@@ -248,6 +249,15 @@ impl WidgetTree {
         host: Option<Rc<dyn crate::AuxiliaryViewHost>>,
     ) -> bool {
         self.dependency_root.set(crate::app_shell::HostAuxiliaryViews(host))
+    }
+
+    /// Publishes whether selection should clear on a focus transfer.
+    /// The runtime updates this before focus observers hear a loss.
+    #[doc(hidden)]
+    pub fn set_selection_focus_active(&self, active: bool) {
+        if let Some(activity) = self.dependency_root.read::<SelectionFocusActivity>() {
+            activity.0.set(active);
+        }
     }
 
     /// Installs a window's platform sound service before mounting widgets.

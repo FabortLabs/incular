@@ -870,7 +870,22 @@ impl SelectableSurface {
                         .set_callbacks(mouse_callbacks.clone())
                 },
             ));
-        let child = Widget::from(Focus::new(mouse).node(participant.focus_node.clone()));
+        let activity = context.find::<crate::tree::SelectionFocusActivity>();
+        let selection = participant.clone();
+        let child = Widget::from(
+            Focus::new(mouse)
+                .node(participant.focus_node.clone())
+                .on_focus_change(move |focused| {
+                    if !focused && activity.as_ref().is_none_or(|activity| activity.0.get()) {
+                        // Let the receiver clear its own highlight first.
+                        // Resetting the published snapshot alone would leave
+                        // a custom render object's range intact.
+                        selection.event(SelectionEvent::Clear);
+                        selection.begin();
+                        selection.finish();
+                    }
+                }),
+        );
         match (handles, self.handle_builder.clone()) {
             (Some(handles), Some(builder)) => handles.host(child, builder, participant),
             _ => child,

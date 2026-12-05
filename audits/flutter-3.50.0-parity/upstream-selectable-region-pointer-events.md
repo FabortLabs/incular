@@ -392,3 +392,22 @@ not treat input motion, changing line height, or moving the entire view
 as changing the selection. Nine pinned authored runs and 46 focused
 Rust tests passed. The native checks observe the host command, not
 a physical haptic motor, and add no registration to the ledger.
+
+### Sibling focus clears selection; app deactivation does not
+
+A pinned Linux-policy custom selectable selects a word and starts
+a handle drag whose first edge returns Pending. A programmatic focus
+request for a sibling, with no outside press, delivers exactly one
+Clear. It removes the custom participant's content and its handles,
+and the old pending drag cannot restore them. Reselecting and then
+deactivating the application really removes focus but sends no Clear;
+the same selection survives when focus returns.
+
+Incular previously moved focus without informing the custom receiver.
+The mounted focus callback now dispatches the real Clear when the
+application is active, which also updates the published controller and
+retires the queued edge. The runtime publishes its focus activity
+before changing the focused node, so deactivation does not clear
+the selection. Ten pinned authored runs and 99 focused native checks
+passed. The original ordinary-paragraph lifecycle registration is
+already paired; the custom case is additional evidence.

@@ -60,6 +60,7 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
   int pendingEdgeReplies = 0;
   bool pendingEndEdgesOnly = false;
   Offset? nextStartPoint;
+  bool clearGeometryOnClear = false;
 
   @override
   void performLayout() => size = constraints.biggest;
@@ -92,6 +93,13 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
           lineHeight: 14,
           handleType: TextSelectionHandleType.right,
         ),
+      );
+      _notifier.notifyListeners();
+    }
+    if (event is ClearSelectionEvent && clearGeometryOnClear) {
+      value = const SelectionGeometry(
+        hasContent: true,
+        status: SelectionStatus.none,
       );
       _notifier.notifyListeners();
     }
@@ -675,5 +683,104 @@ void main() {
       TargetPlatform.android,
       TargetPlatform.iOS,
     }),
+  );
+  testWidgets(
+    'Sibling focus clears custom selection but desktop inactivity preserves it',
+    (tester) async {
+      final events = <SelectionEvent>[];
+      final selectionFocus = FocusNode();
+      final siblingFocus = FocusNode();
+      addTearDown(selectionFocus.dispose);
+      addTearDown(siblingFocus.dispose);
+
+      Future<void> lifecycle(AppLifecycleState state) =>
+          tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            'flutter/lifecycle',
+            const StringCodec().encodeMessage(state.toString()),
+            (_) {},
+          );
+
+      await tester.pumpWidget(
+        _content(
+          Stack(
+            children: [
+              Center(
+                child: SizedBox(
+                  width: 160,
+                  height: 100,
+                  child: SelectableRegion(
+                    focusNode: selectionFocus,
+                    selectionControls: _VisibleHandles(),
+                    child: _Target(events, selectOnWord: true),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                top: 0,
+                child: Focus(
+                  focusNode: siblingFocus,
+                  child: const SizedBox.square(dimension: 20),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await lifecycle(AppLifecycleState.resumed);
+      addTearDown(() => lifecycle(AppLifecycleState.resumed));
+      final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+      target.clearGeometryOnClear = true;
+      await tester.longPressAt(const Offset(380, 285));
+      await tester.pumpAndSettle();
+      expect(selectionFocus.hasPrimaryFocus, isTrue);
+      expect(target.getSelectedContent()?.plainText, 'word');
+      events.clear();
+
+      final grip = await tester.startGesture(const Offset(306, 360));
+      addTearDown(grip.removePointer);
+      await tester.pump();
+      target.pendingEdgeReplies = 1;
+      await grip.moveBy(const Offset(8, 4));
+      expect(events.single.type, SelectionEventType.startEdgeUpdate);
+      expect(target.pendingEdgeReplies, 0);
+      events.clear();
+
+      // No outside pointer: focus itself clears the participant, even
+      // while the old drag has a queued edge.
+      siblingFocus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(siblingFocus.hasPrimaryFocus, isTrue);
+      expect(selectionFocus.hasFocus, isFalse);
+      expect(events.single, isA<ClearSelectionEvent>());
+      expect(target.getSelectedContent(), isNull);
+      expect(
+        find.byKey(const ValueKey(TextSelectionHandleType.left)),
+        findsNothing,
+      );
+      await grip.up();
+      tester.binding.scheduleFrame();
+      await tester.pumpAndSettle();
+      expect(events.single, isA<ClearSelectionEvent>());
+
+      await tester.longPressAt(const Offset(380, 285));
+      await tester.pumpAndSettle();
+      expect(selectionFocus.hasPrimaryFocus, isTrue);
+      expect(target.getSelectedContent()?.plainText, 'word');
+      events.clear();
+
+      await lifecycle(AppLifecycleState.inactive);
+      await tester.pumpAndSettle();
+      expect(selectionFocus.hasFocus, isFalse);
+      expect(target.getSelectedContent()?.plainText, 'word');
+      expect(events, isEmpty);
+
+      await lifecycle(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(selectionFocus.hasPrimaryFocus, isTrue);
+      expect(target.getSelectedContent()?.plainText, 'word');
+      expect(events, isEmpty);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
   );
 }

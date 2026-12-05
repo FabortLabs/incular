@@ -628,6 +628,14 @@ fn host_view_id(window: WindowId) -> incular_widgets::ViewId {
     incular_widgets::ViewId::new((u64::from(window.generation()) << 32) | u64::from(window.index()))
 }
 
+fn selection_focus_is_active(
+    native: ApplicationLifecycle,
+    flutter: Option<AppLifecycleState>,
+) -> bool {
+    matches!(native, ApplicationLifecycle::Starting | ApplicationLifecycle::Active)
+        && matches!(flutter, None | Some(AppLifecycleState::Resumed))
+}
+
 fn flutter_lifecycle_allows_frames(state: Option<AppLifecycleState>) -> bool {
     matches!(
         state,
@@ -724,6 +732,7 @@ impl Runtime {
             |manager| manager.pending_platform_menu_intents.clone(),
         );
         let mut tree = WidgetTree::new();
+        tree.set_selection_focus_active(selection_focus_is_active(lifecycle, None));
         tree.install_platform_menu_intent_sink({
             let pending = Rc::downgrade(&pending_platform_menu_intents);
             let wake = scheduler.borrow().visual_update_notifier();
@@ -1896,6 +1905,10 @@ impl Runtime {
         }
         self.frame_availability
             .set_enabled(lifecycle.allows_frames() && self.flutter_lifecycle_allows_frames());
+        self.tree.set_selection_focus_active(selection_focus_is_active(
+            lifecycle,
+            self.flutter_lifecycle.state(),
+        ));
         self.update_focus_for_lifecycle(lifecycle);
         if lifecycle == ApplicationLifecycle::Active {
             self.invalidate_semantic_clipboard();
@@ -1918,10 +1931,16 @@ impl Runtime {
     pub fn handle_flutter_lifecycle_message(&mut self, payload: &[u8]) -> Result<(), AppLifecycleError> {
         use incular_animation::scheduler::schedule_frame;
 
-        let native_enabled = self.lifecycle.allows_frames();
+        let native_lifecycle = self.lifecycle;
+        let native_enabled = native_lifecycle.allows_frames();
+        let tree = &self.tree;
         let availability = &mut self.frame_availability;
         self.flutter_lifecycle
             .handle_platform_message_with(payload, |state| {
+                tree.set_selection_focus_active(selection_focus_is_active(
+                    native_lifecycle,
+                    Some(state),
+                ));
                 let was_enabled = availability.is_enabled();
                 let enabled = native_enabled && flutter_lifecycle_allows_frames(Some(state));
                 availability.set_enabled(enabled);
@@ -1960,6 +1979,8 @@ impl Runtime {
     /// without notifying observers, scheduling a frame, or changing native state.
     pub fn reset_flutter_lifecycle_state(&mut self) {
         self.flutter_lifecycle.reset_state();
+        self.tree
+            .set_selection_focus_active(selection_focus_is_active(self.lifecycle, None));
         self.frame_availability
             .set_enabled(self.lifecycle.allows_frames());
     }

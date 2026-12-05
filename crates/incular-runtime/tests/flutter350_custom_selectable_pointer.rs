@@ -905,3 +905,112 @@ fn custom_selection_feedback_tracks_handle_geometry_on_android_but_not_ios() {
         assert_eq!(&*effects.borrow(), expected, "end of drag: {platform:?}");
     }
 }
+
+#[test]
+fn active_sibling_focus_clears_the_custom_receiver_but_desktop_inactivity_parks_it() {
+    use PointerDeviceKind::Touch;
+    use incular_core::Color;
+    use incular_runtime::ApplicationLifecycle;
+    use incular_widgets::{Center, Focus, Positioned, Stack};
+
+    let sibling_focus = FocusNode::new();
+    let sibling = sibling_focus.clone();
+    let mut m = Mounted::with_layout(100., |surface| {
+        Stack::new([
+            Widget::from(Center::new(
+                SizedBox::new().width(160.).height(100.).child(
+                    surface
+                        .platform(TargetPlatform::Linux)
+                        .selection_handle_builder(|_, _| {
+                            Widget::box_(Size::new(22., 22.), Color::rgba(11, 23, 37, 255))
+                                .with_key("custom focus artwork")
+                        }),
+                ),
+            )),
+            Positioned::builder()
+                .left(0.)
+                .top(0.)
+                .child(Focus::new(SizedBox::square(20.)).node(sibling))
+                .build()
+                .into(),
+        ])
+        .into()
+    });
+    m.runtime.set_text_target_platform(TargetPlatform::Linux);
+    m.runtime.transition_lifecycle(ApplicationLifecycle::Active);
+    m.spy.keep_handle_geometry.set(true);
+    m.spy.endpoints.set([
+        Some(SelectionPoint {
+            local_position: Offset::new(0., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Left,
+        }),
+        Some(SelectionPoint {
+            local_position: Offset::new(160., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Right,
+        }),
+    ]);
+    let seed = |m: &mut Mounted, at| {
+        let contact = Offset::new(380., 285.);
+        m.event(Touch, PointerPhase::Down, contact, at);
+        m.frame(at + 501);
+        m.event(Touch, PointerPhase::Up, contact, at + 502);
+        m.frame(at + 504);
+        assert!(m.focus.has_primary_focus());
+        assert_eq!(m.controller.selected_text(), "word");
+        assert_eq!(m.spy.selected_content().unwrap().plain_text, "word");
+        assert!(
+            m.spy
+                .links
+                .borrow()
+                .iter()
+                .flatten()
+                .all(LayerLink::is_linked)
+        );
+        m.take();
+    };
+    seed(&mut m, 1);
+    let grip = Offset::new(306., 360.);
+    let at_edge = Offset::new(314., 364.);
+    m.event(Touch, PointerPhase::Down, grip, 1000);
+    m.frame(1008);
+    m.spy.pending_edges.set(1);
+    m.event(Touch, PointerPhase::Move, at_edge, 1016);
+    assert_eq!(m.take(), [edge(Offset::new(328., 347.), false)]);
+    assert_eq!(m.spy.pending_edges.get(), 0);
+    sibling_focus.request_focus();
+    m.frame(1020);
+    assert!(sibling_focus.has_primary_focus());
+    assert!(!m.focus.has_focus());
+    assert_eq!(m.take(), [SelectionEvent::Clear]);
+    assert_eq!(m.controller.selected_text(), "");
+    assert!(m.spy.selected_content().is_none());
+    assert!(m.spy.links.borrow().iter().all(Option::is_none));
+    assert!(
+        m.runtime
+            .tree()
+            .element_with_key(&"custom focus artwork".into())
+            .is_none()
+    );
+
+    seed(&mut m, 1000);
+    assert!(
+        m.runtime
+            .transition_lifecycle(ApplicationLifecycle::Inactive)
+    );
+    m.frame(1520);
+    assert!(
+        !m.focus.has_focus(),
+        "the lifecycle test must actually park focus"
+    );
+    assert_eq!(m.controller.selected_text(), "word");
+    assert_eq!(m.spy.selected_content().unwrap().plain_text, "word");
+    assert!(m.take().is_empty());
+
+    assert!(m.runtime.transition_lifecycle(ApplicationLifecycle::Active));
+    m.frame(2540);
+    assert!(m.focus.has_primary_focus());
+    assert_eq!(m.controller.selected_text(), "word");
+    assert!(m.take().is_empty());
+}
