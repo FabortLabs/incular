@@ -1090,6 +1090,56 @@ mod opacity_source_lifetime {
     use incular_rendering::LayerTree;
 
     #[test]
+    fn morphology_caches_follow_the_content_of_a_same_size_crop() {
+        use incular_rendering::MorphologyOp;
+
+        let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+            Ok(renderer) => renderer,
+            Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+                eprintln!("No GPU renderer for morphology cache check: {error}");
+                return;
+            }
+            Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+        };
+        renderer.target_width = 16;
+        renderer.target_height = 16;
+        let layer = LayerTree::new().create_transform(Transform::IDENTITY);
+        let tile = |x, y, width, height| {
+            Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
+        };
+        let commands = [PaintCommand::Rect {
+            rect: tile(3., 3., 4., 4.),
+            color: Color::WHITE,
+        }];
+        let render = |renderer: &mut WgpuRenderer, x| {
+            let group = LayerGroup {
+                commands: &commands,
+                scale: 1.,
+                layer,
+                generation: 42,
+                bounds: tile(-8. + x, -8., 32., 32.),
+                parent_clip: ClipState::Unbounded,
+                translation: Offset::new(x, 0.),
+            };
+            assert!(
+                renderer
+                    .lower_morphology_group(group, MorphologyOp::Dilate, [2, 2], None)
+                    .unwrap()
+                    .is_some()
+            );
+            let source = &renderer.offscreen_cache[&layer];
+            assert_eq!((source.width, source.height), (20, 20));
+            (source.revision, renderer.effect_cache[&layer].revision)
+        };
+        let first = render(&mut renderer, 0.);
+        assert_eq!(first, render(&mut renderer, 0.));
+        let moved = render(&mut renderer, 2.);
+        assert_ne!(first.0, moved.0);
+        assert_ne!(first.1, moved.1);
+        assert_eq!(moved, render(&mut renderer, 2.));
+    }
+
+    #[test]
     fn withdrawn_opacity_sources_leave_the_live_window_cache_on_the_next_render_attempt() {
         let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
             Ok(renderer) => renderer,

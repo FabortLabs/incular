@@ -115,6 +115,62 @@ fn frozen_padded_flutter_source_matches_live_morphology_interior_alpha() {
 }
 
 #[test]
+fn subtree_morphology_limits_remote_ink_but_keeps_pixels_reachable_from_the_output() {
+    use incular_core::Rect;
+    use incular_rendering::{Canvas, Paint};
+    use incular_widgets::CustomPaint;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let size = Size::new(20., 16.);
+    let color = Color::from_argb32(0xff508050);
+    for (right, dilate, covered) in [
+        (7., true, (0..9, 2..14)),
+        (7., false, (0..5, 6..10)),
+        (-3., true, (0..0, 0..0)),
+    ] {
+        let filter = if dilate {
+            ImageFilter::dilate(2., 2.)
+        } else {
+            ImageFilter::erode(2., 2.)
+        };
+        let mut canvas = Canvas::default();
+        canvas.draw_rect(
+            Rect::from_origin_size(Offset::new(-32_768., 4.), Size::new(right + 32_768., 8.)),
+            &Paint::new().color(color),
+        );
+        let painted = CustomPaint::new(size, canvas.finish());
+        let mut tree = WidgetTree::new();
+        let boundary = tree
+            .mount(RepaintBoundary::new(ImageFiltered::new(filter, painted).unwrap()).into())
+            .unwrap();
+        tree.layout(Constraints::tight(size)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        for scale in [1, 2] {
+            let capture = tree
+                .record_repaint_boundary_for_image(boundary, f64::from(scale))
+                .unwrap();
+            let frame = renderer.capture_layer_image(&capture).unwrap();
+            assert_eq!((frame.width, frame.height), (20 * scale, 16 * scale));
+            for (i, pixel) in frame.rgba8.chunks_exact(4).enumerate() {
+                let x = i as u32 % frame.width;
+                let y = i as u32 / frame.width;
+                let expected =
+                    if covered.0.contains(&(x / scale)) && covered.1.contains(&(y / scale)) {
+                        [0x50, 0x80, 0x50, 0xff]
+                    } else {
+                        [0; 4]
+                    };
+                assert_eq!(pixel, expected, "right={right} dilate={dilate} ({x},{y})");
+            }
+        }
+    }
+}
+
+#[test]
 fn mounted_morphology_matches_the_pinned_rectangular_device_footprint() {
     let io = tokio::runtime::Builder::new_current_thread()
         .build()

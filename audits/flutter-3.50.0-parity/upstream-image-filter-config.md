@@ -531,3 +531,29 @@ target. It compares all 452,400 dilation and 477,204 erosion
 interior alpha samples directly to the live pinned captures. This
 checks the native filter with identical source pixels, not the
 native vector raster or the original full frame.
+
+### Bound axis-aligned morphology input to its sampling reach
+
+The pinned `subtree_morphology_remote_ink_test.dart` paints a long
+bar with its left end 32,768 logical pixels outside a 20 × 16 capture.
+Pinned Flutter emits the expected left edge and right cutoff at
+both 1× and 2×: dilation grows the visible bar, and erosion does not
+mistake the capture edge for the start of the bar. A bar more than
+the kernel radius outside the output stays transparent. Before
+this fix, Incular tried to allocate a 32,788 × 16 source and failed
+on a device with an 8,192-pixel texture limit.
+
+Axis-aligned morphology now intersects the retained source bounds
+with the target expanded by the kernel radius on each axis. It
+retains outside texels that can contribute without storing remote
+ink. The projected and backdrop paths are unchanged. A same-size
+crop can change the child's texture-local placement, so the
+retained source tracks that placement and the morphology result
+tracks the source texture's revision. The three authored scenes
+do not change the original registration count.
+
+All ten focused Vulkan capture tests passed. Replaying the four
+original frames left the exact pixel counts unchanged: 378,755
+for blur, 466,119 for offset blur, 475,652 for dilation, and
+475,229 for erosion out of 480,000 pixels each. The input bound
+fix is not a fix for the original Placeholder raster differences.

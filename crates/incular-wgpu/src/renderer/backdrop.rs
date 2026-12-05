@@ -349,6 +349,7 @@ impl WgpuRenderer {
                     height,
                     scale_factor_bits: scale.to_bits(),
                     generation: 0,
+                    source_translation: None,
                     mask_placement: None,
                     device_generation: self.device_generation,
                     last_used_frame: self.counters.frames,

@@ -3258,6 +3258,7 @@ impl WgpuRenderer {
         let frame = self.counters.frames;
         if let Some(entry) = self.offscreen_cache.get_mut(&layer)
             && entry.generation == generation
+            && entry.source_translation == Some(local_translation)
             && entry.mask_placement == placed_mask.map(|(_, placement)| placement)
             && entry.width == width
             && entry.height == height
@@ -3360,6 +3361,7 @@ impl WgpuRenderer {
                 height,
                 scale_factor_bits: scale.to_bits(),
                 generation,
+                source_translation: Some(translation),
                 mask_placement: mask.map(|(_, placement)| placement),
                 device_generation: self.device_generation,
                 last_used_frame: self.counters.frames,
