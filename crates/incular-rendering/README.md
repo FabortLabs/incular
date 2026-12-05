@@ -56,6 +56,21 @@ that same world space before culling. `flattened_pictures()` provides the local
 bounds, world bounds, and active clip observed during the latest flattening for
 CPU regression tests; physical DPI conversion belongs exclusively to a backend.
 
+## Flattening only what changed
+
+`flatten` hands out the published list again while nothing changed. After a
+change it walks only the path from the root to the changed layers: a
+subtree that did not change and is drawn under the same world transform and
+clip is copied from the previous flatten, commands and picture placements
+alike (`CompositorDiagnostics::layers_reused` counts them). Every change
+marks its layer and the layer's ancestors, so a clean subtree is known
+without visiting it. Effect layers also keep their subtree generation and
+source bounds across flattens until something below them changes.
+
+Scenes holding slots, leaders or followers are walked whole, since their
+output depends on state outside the subtree being walked, as is content
+inside a projective transform or recorded in a rotated filter's raster axes.
+
 ## Retained opacity isolation
 
 `LayerTree` also retains an `Opacity` isolation layer. It owns only a

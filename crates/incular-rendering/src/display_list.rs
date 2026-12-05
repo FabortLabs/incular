@@ -677,6 +677,33 @@ impl DisplayList {
         self.commands_mut().extend(other.commands().iter().cloned());
     }
 
+    /// Appends `other`'s commands in `range`, returning false (and
+    /// appending nothing) when `range` is not inside `other`.
+    pub(crate) fn extend_from_range(
+        &mut self,
+        other: &Self,
+        range: std::ops::Range<usize>,
+    ) -> bool {
+        let Some(commands) = other.commands().get(range) else {
+            return false;
+        };
+        if commands.is_empty() {
+            return true;
+        }
+        for command in commands {
+            match command {
+                PaintCommand::LayerImage { .. } => self.has_layer_images = true,
+                PaintCommand::Picture { picture } => {
+                    self.has_pictures = true;
+                    self.has_layer_images |= picture.display_list().has_layer_images;
+                }
+                _ => {}
+            }
+        }
+        self.commands_mut().extend_from_slice(commands);
+        true
+    }
+
     /// Whether this list shares any picture ([`PaintCommand::Picture`]).
     #[must_use]
     pub fn has_pictures(&self) -> bool {

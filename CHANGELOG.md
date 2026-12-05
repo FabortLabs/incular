@@ -52,6 +52,16 @@ a version and date when publishing.
   80 µs to 33 µs and frame prepare from 90 µs to 45 µs on D3D11. Struct
   literals of `GpuCounters` need the new field.
 
+- **Breaking (`rendering`):** `CompositorDiagnostics::layers_reused`. A
+  `LayerTree::flatten` after a change walks only the layers on the path to
+  what changed: every other subtree drawn with the same world transform and
+  clip is copied from the previous flatten, and the subtree generations and
+  bounds of effect layers are kept until something below them changes.
+  Scenes holding slots, leaders or followers are still walked whole. Changing
+  one picture among 1,000 placed pictures flattens in 50 instead of 97 µs,
+  and one card among 1,000 cards under three opacity groups in 127 instead
+  of 574 µs. Struct literals of `CompositorDiagnostics` need the new field.
+
 - Glyph and rectangle instances are smaller: colors are uploaded as four
   bytes, and glyphs no longer carry two unused translation lanes. A glyph
   instance is 80 instead of 100 bytes and a rectangle 20 instead of 32.

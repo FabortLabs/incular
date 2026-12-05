@@ -435,6 +435,8 @@ impl LayerTree {
             *target = transform;
         }
         layer.generation = next_generation(&mut self.next_generation);
+        // A slot carries the change to the scene, but the layer changed.
+        self.note_change(id);
         if !self.slot_changed(id, SlotKind::Translation, Some((from, timing))) {
             self.scene_dirty = true;
         }
@@ -469,6 +471,8 @@ impl LayerTree {
         {
             *target = alpha;
         }
+        // A slot carries the change to the scene, but the layer changed.
+        self.note_change(id);
         if !self.slot_changed(id, SlotKind::Opacity, Some((from, timing))) {
             self.scene_dirty = true;
         }
