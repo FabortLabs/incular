@@ -56,6 +56,10 @@ fn draw(renderer: &mut WgpuRenderer, mode: usize, typed: bool) -> CapturedFrame 
         canvas.restore();
         canvas.restore();
     }
+    capture(renderer, canvas)
+}
+
+fn capture(renderer: &mut WgpuRenderer, canvas: Canvas) -> CapturedFrame {
     let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(48., 38.));
     let mut tree = LayerTree::new();
     let root = tree.create_transform(Transform::IDENTITY);
@@ -95,6 +99,84 @@ fn typed_canvas_rsuperellipse_uses_the_same_contour_for_fill_stroke_and_clip() {
         } else {
             assert_eq!(at(5, 31), [33, 118, 226, 255]);
             assert_eq!(at(24, 18), [33, 118, 226, 255]);
+        }
+    }
+}
+
+#[test]
+fn flat_or_saturated_superellipse_corners_use_the_existing_canvas_primitives() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No WGPU renderer for rounded superellipse primitive readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = Rect::from_origin_size(Offset::new(4., 5.), Size::new(40., 28.));
+    for (oval, radii) in [
+        (
+            false,
+            [
+                Size::new(40., 0.),
+                Size::ZERO,
+                Size::new(0., 28.),
+                Size::ZERO,
+            ],
+        ),
+        (true, [Size::new(40., 28.); 4]),
+    ] {
+        let shape = RSuperellipse::new(rect, radii);
+        for mode in 0..4 {
+            let draw = |typed| {
+                let mut canvas = Canvas::default();
+                match mode {
+                    0 | 1 => {
+                        let paint = Paint::new().color(COLOR);
+                        let paint = if mode == 1 {
+                            paint.stroke().stroke_width(2.)
+                        } else {
+                            paint
+                        };
+                        if typed {
+                            canvas.draw_rsuperellipse(shape, &paint);
+                        } else if oval {
+                            canvas.draw_oval(rect, &paint);
+                        } else {
+                            canvas.draw_rect(rect, &paint);
+                        }
+                    }
+                    _ => {
+                        let soft = mode == 2;
+                        let coverage = if soft {
+                            ClipCoverage::AntiAlias
+                        } else {
+                            ClipCoverage::HardEdge
+                        };
+                        if typed && soft {
+                            canvas.save_clip_rsuperellipse(shape);
+                        } else if typed {
+                            canvas.save_clip_rsuperellipse_with_coverage(shape, coverage);
+                        } else if oval {
+                            canvas.save_clip_oval_with_coverage(rect, coverage);
+                        } else {
+                            canvas.save_clip_rect(rect, incular_rendering::ClipOp::Intersect, soft);
+                        }
+                        canvas.draw_color(COLOR, BlendMode::Src);
+                        canvas.restore();
+                    }
+                }
+                canvas
+            };
+            let typed = capture(&mut renderer, draw(true));
+            let primitive = capture(&mut renderer, draw(false));
+            let differences = typed
+                .rgba8
+                .iter()
+                .zip(&primitive.rgba8)
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(differences, 0, "oval={oval}, mode={mode}");
         }
     }
 }

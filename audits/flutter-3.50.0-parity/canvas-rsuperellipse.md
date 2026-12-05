@@ -21,3 +21,17 @@ and verify the shared interior, exterior, stroke, and square-corner
 control samples. The native path is not a pixel replica of Flutter's
 rounded-rectangle fallback. Four authored pinned tests and four
 focused native tests passed; no original registration credit was added.
+
+## Rectangle and oval fast paths
+
+The pinned display list normalizes a flat corner to zero before
+fitting all radii, and recognizes a normalized oval using a 0.001
+radius tolerance. The Canvas path now keeps the corresponding
+rectangle or oval primitive instead of generating a superellipse path
+when rounded corners vanish or fill both axes uniformly.
+
+Two additional pinned fixtures use large flat corner axes or four
+oversized but proportional corners. In each, fill, stroke, the default
+soft clip, and an explicit hard clip match the ordinary rectangle or
+oval raster. Required Vulkan tests compare the same eight pairs and
+retain the true contour in the distinct asymmetric case.

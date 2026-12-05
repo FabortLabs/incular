@@ -2,7 +2,7 @@ use crate::compositor::LayerId;
 use crate::effects::{
     BlendMode, BlurProfile, ColorFilter, DropShadowEffect, GaussianBlur, ImageFilter, Morphology,
 };
-use crate::geometry::{RRect, RSuperellipse};
+use crate::geometry::{RRect, RSuperellipse, RSuperellipsePrimitive};
 use crate::glyphs::GlyphRun;
 use crate::gradients::Brush;
 use crate::paint::{Border, FillRule, LineCap, Paint, PaintStyle, Stroke};
@@ -1540,7 +1540,11 @@ impl Canvas {
 
     /// Fills or strokes a rounded superellipse with independent corner radii.
     pub fn draw_rsuperellipse(&mut self, shape: RSuperellipse, paint: &Paint) {
-        self.draw_path(Arc::new(shape.to_path()), paint, FillRule::NonZero);
+        match shape.simple_primitive() {
+            Some(RSuperellipsePrimitive::Rect) => self.draw_rect(shape.rect, paint),
+            Some(RSuperellipsePrimitive::Oval) => self.draw_oval(shape.rect, paint),
+            None => self.draw_path(Arc::new(shape.to_path()), paint, FillRule::NonZero),
+        }
     }
 
     /// Draws a complete oval. Reversed input sides are sorted before
@@ -2094,7 +2098,22 @@ impl Canvas {
         shape: RSuperellipse,
         coverage: ClipCoverage,
     ) {
-        self.save_clip_path_with_coverage(Arc::new(shape.to_path()), FillRule::NonZero, coverage);
+        match shape.simple_primitive() {
+            Some(RSuperellipsePrimitive::Rect) if coverage == ClipCoverage::HardEdge => {
+                self.save_clip(shape.rect);
+            }
+            Some(RSuperellipsePrimitive::Rect) => {
+                self.save_clip_rrect_with_coverage(RRect::uniform(shape.rect, 0.), coverage);
+            }
+            Some(RSuperellipsePrimitive::Oval) => {
+                self.save_clip_oval_with_coverage(shape.rect, coverage);
+            }
+            None => self.save_clip_path_with_coverage(
+                Arc::new(shape.to_path()),
+                FillRule::NonZero,
+                coverage,
+            ),
+        }
     }
     pub fn save_clip_oval(&mut self, rect: Rect) {
         self.save_clip_oval_with_coverage(rect, ClipCoverage::HardEdge);
