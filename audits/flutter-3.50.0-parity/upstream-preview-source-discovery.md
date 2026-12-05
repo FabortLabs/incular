@@ -254,3 +254,18 @@ remaining module produces the registry and one hot restart.
 All 21 focused integration tests and the separate watch-scope test
 passed. No original Flutter registration is added by this Rust
 module-resolution control.
+
+### Recovery when a missing module uses the other conventional filename
+
+The moved library declares `pub mod pages;` before either conventional
+source file exists. Creating `pages/mod.rs` instead of `pages.rs` now
+retries the pending manifest, registers the recovered nested factory,
+and requests a restart. The old scope originally subscribed only to
+the flat path named in the read error. The alternate comes from the
+actual module search; an explicit Cargo library path does not invent
+a second filename to watch.
+
+The authored native regression observes the filesystem event and
+checks the generated module import and recovered factory. All 22
+focused preview integration tests and the separate watch-scope test
+passed. This is native coverage, not a new Flutter registration.

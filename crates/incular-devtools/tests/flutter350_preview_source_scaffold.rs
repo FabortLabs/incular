@@ -1120,6 +1120,11 @@ async fn verify_moved_source_recovery(missing_directory: bool) {
         Some(PreviewChange::Manifest(manifest.clone())),
         "the failed replacement needs to retry metadata when its source is repaired",
     );
+    assert_eq!(
+        router.route(root.join("after/lib/mod.rs")),
+        None,
+        "an explicit Cargo library path has no conventional alternative",
+    );
     assert!(
         timeout(
             Duration::from_millis(75),
@@ -1281,4 +1286,109 @@ async fn removing_either_ambiguous_module_candidate_recovers_a_moved_library() {
         }));
         assert!(!registry.contains("::old_preview"));
     }
+}
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn a_moved_library_recovers_when_its_missing_module_uses_the_nested_form() {
+    use incular_devtools::{
+        preview_changes::PreviewChange,
+        preview_execution::{PreviewExecution, PreviewExecutionKind},
+        preview_reload::{PreviewReload, PreviewReloadCoordinator, PreviewReloadError},
+        preview_source_scaffold::PreviewSourceReloadHost,
+        preview_watcher::{PreviewWatchUpdate, PreviewWatcher},
+    };
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    async fn expect_update(watcher: &mut PreviewWatcher, expected: &PreviewWatchUpdate) {
+        timeout(Duration::from_secs(3), async {
+            loop {
+                let update = watcher
+                    .next_update()
+                    .await
+                    .unwrap()
+                    .expect("watcher stays open");
+                if &update == expected {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("native watcher delivers the matching invalidation");
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    project(&root, "nested-module-repair", "old_preview");
+    let manifest = root.join("Cargo.toml");
+    let replacement = root.join("after/pages/mod.rs");
+    put(&root, "after/lib.rs", "pub mod pages;");
+    fs::create_dir(root.join("after/pages")).unwrap();
+
+    let project = PreviewProject::locate(&root, &[]).unwrap();
+    let (host, startup) = PreviewSourceReloadHost::prepare(project, "sdk", HOST).unwrap();
+    let original = fs::read_to_string(&startup.registry_path).unwrap();
+    let router = host.change_router().unwrap();
+    let mut watcher = PreviewWatcher::start(router.clone()).unwrap();
+    let mut execution = PreviewExecution::new();
+    let requests = execution.requests();
+    assert!(requests.connected());
+    let coordinator =
+        PreviewReloadCoordinator::new(router.clone(), host).with_execution_requests(requests);
+
+    put(
+        &root,
+        "Cargo.toml",
+        "[package]\nname='nested-module-repair'\nversion='0.1.0'\n[lib]\npath='after/lib.rs'\n",
+    );
+    let refresh = PreviewWatchUpdate::Change(PreviewChange::Manifest(manifest.clone()));
+    expect_update(&mut watcher, &refresh).await;
+    assert!(matches!(
+        coordinator.handle(&manifest).await,
+        Err(PreviewReloadError::Manifest(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(&startup.registry_path).unwrap(),
+        original
+    );
+    assert_eq!(
+        router.route(root.join("after/pages.rs")),
+        Some(PreviewChange::Manifest(manifest.clone())),
+    );
+    assert_eq!(
+        router.route(&replacement),
+        Some(PreviewChange::Manifest(manifest.clone())),
+        "the rustc-style module search allows creating name/mod.rs instead of name.rs",
+    );
+    expect_update(&mut watcher, &PreviewWatchUpdate::RescanRequired).await;
+    while let Ok(update) = timeout(Duration::from_millis(50), watcher.next_update()).await {
+        assert!(update.unwrap().is_some());
+    }
+
+    put(
+        &root,
+        "after/pages/mod.rs",
+        "incular::widget_preview! { pub fn recovered_nested() { todo!() } }",
+    );
+    expect_update(&mut watcher, &refresh).await;
+    assert_eq!(
+        coordinator.handle(&replacement).await.unwrap(),
+        PreviewReload::ManifestRefreshed(manifest.clone()),
+    );
+    assert_eq!(
+        timeout(
+            Duration::from_secs(1),
+            execution.perform_next(std::future::ready)
+        )
+        .await
+        .unwrap(),
+        Some(PreviewExecutionKind::HotRestart),
+    );
+    let registry = fs::read_to_string(startup.registry_path).unwrap();
+    assert!(
+        registry.contains("::pages as ") && registry.contains("::recovered_nested"),
+        "{registry}",
+    );
+    assert!(!registry.contains("::old_preview"));
 }

@@ -280,13 +280,18 @@ impl PreviewSourceReloadHost {
         manifest_changed: bool,
     ) -> Result<PreviewSourcePreparation, PreviewSourceScaffoldError> {
         if manifest_changed {
+            let mut attempted = BTreeSet::new();
             let candidate = Self::scan_manifest_candidate(
                 &self.project,
                 &self.sdk_version,
                 self.extra_exclusion.as_deref(),
+                &mut attempted,
             );
-            let (inputs, router, registry) =
-                self.keep_failed_manifest_scan(self.project.root_manifest(), candidate)?;
+            let (inputs, router, registry) = self.keep_failed_manifest_scan(
+                self.project.root_manifest(),
+                candidate,
+                &attempted,
+            )?;
             let prepared = inputs.prepare(&self.host_cargo_template, &registry, true)?;
             self.inputs = inputs;
             self.published_sources = registry.sources;
@@ -324,13 +329,14 @@ impl PreviewSourceReloadHost {
         project: &PreviewProject,
         sdk_version: &str,
         extra_exclusion: Option<&Path>,
+        attempted: &mut BTreeSet<PathBuf>,
     ) -> Result<
         (SourceInputs, PreviewChangeRouter, PreviewRegistrySnapshot),
         PreviewSourceScaffoldError,
     > {
         let inputs = project.source_inputs(sdk_version)?;
         let router = inputs.change_router(extra_exclusion)?;
-        let registry = inputs.registry()?;
+        let registry = inputs.registry_tracking(attempted)?;
         Ok((inputs, router, registry))
     }
 
@@ -338,14 +344,27 @@ impl PreviewSourceReloadHost {
         &self,
         manifest: &Path,
         candidate: Result<T, PreviewSourceScaffoldError>,
+        attempted: &BTreeSet<PathBuf>,
     ) -> Result<T, PreviewSourceScaffoldError> {
         if let Err(error) = &candidate {
             let nested;
             let sources = match error {
-                PreviewSourceScaffoldError::Discovery(
-                    PreviewDiscoveryError::Read { path, .. }
-                    | PreviewDiscoveryError::Syntax { path, .. },
-                ) => [Some(path.as_path()), None],
+                PreviewSourceScaffoldError::Discovery(PreviewDiscoveryError::Read {
+                    path,
+                    source,
+                }) => {
+                    nested = path.with_extension("").join("mod.rs");
+                    // Only a conventional search records both missing
+                    // candidates. Explicit paths must not watch guesses.
+                    let alternative = (source.kind() == io::ErrorKind::NotFound
+                        && attempted.contains(&nested))
+                    .then_some(nested.as_path());
+                    [Some(path.as_path()), alternative]
+                }
+                PreviewSourceScaffoldError::Discovery(PreviewDiscoveryError::Syntax {
+                    path,
+                    ..
+                }) => [Some(path.as_path()), None],
                 PreviewSourceScaffoldError::Discovery(PreviewDiscoveryError::AmbiguousModule(
                     flat,
                 )) => {
@@ -412,11 +431,19 @@ impl PreviewReloadHost for PreviewSourceReloadHost {
         let project = self.project.clone();
         let sdk_version = self.sdk_version.clone();
         let extra_exclusion = self.extra_exclusion.clone();
-        let candidate = tokio::task::spawn_blocking(move || {
-            Self::scan_manifest_candidate(&project, &sdk_version, extra_exclusion.as_deref())
+        let (candidate, attempted) = tokio::task::spawn_blocking(move || {
+            let mut attempted = BTreeSet::new();
+            let candidate = Self::scan_manifest_candidate(
+                &project,
+                &sdk_version,
+                extra_exclusion.as_deref(),
+                &mut attempted,
+            );
+            (candidate, attempted)
         })
         .await?;
-        let (inputs, router, registry) = self.keep_failed_manifest_scan(manifest, candidate)?;
+        let (inputs, router, registry) =
+            self.keep_failed_manifest_scan(manifest, candidate, &attempted)?;
         inputs.prepare(&self.host_cargo_template, &registry, false)?;
         self.inputs = inputs;
         self.published_sources = registry.sources;
