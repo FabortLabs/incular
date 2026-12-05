@@ -92,76 +92,80 @@ class _RenderViewport extends RenderTwoDimensionalViewport {
 
 void main() {
   for (final initial in [false, true]) {
-    testWidgets(
-      'An explicit 2D keep-alive request parks and releases the same cell (initial: $initial)',
-      (tester) async {
-        final controller = ScrollController();
-        final keep = ValueNotifier(initial);
-        final key = GlobalKey();
-        final delegate = TwoDimensionalChildBuilderDelegate(
-          maxXIndex: 0,
-          maxYIndex: 5,
-          addAutomaticKeepAlives: false,
-          addRepaintBoundaries: false,
-          builder: (_, vicinity) => vicinity.yIndex == 0
-              ? ValueListenableBuilder<bool>(
-                  valueListenable: keep,
-                  builder: (_, alive, _) => KeepAlive(
-                    keepAlive: alive,
-                    child: SizedBox.expand(key: key),
-                  ),
-                )
-              : const SizedBox.expand(),
-        );
-        addTearDown(controller.dispose);
-        addTearDown(keep.dispose);
-        addTearDown(delegate.dispose);
-        await tester.pumpWidget(
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: Center(
-              child: SizedBox(
-                width: 200,
-                height: 600,
-                child: _Grid(
-                  delegate: delegate,
-                  verticalDetails: ScrollableDetails.vertical(
-                    controller: controller,
+    for (final boundary in [false, true]) {
+      testWidgets(
+        'An explicit 2D keep-alive request parks and releases the same cell (initial: $initial, paint boundary: $boundary)',
+        (tester) async {
+          final controller = ScrollController();
+          final keep = ValueNotifier(initial);
+          final key = GlobalKey();
+          final delegate = TwoDimensionalChildBuilderDelegate(
+            maxXIndex: 0,
+            maxYIndex: 5,
+            addAutomaticKeepAlives: false,
+            addRepaintBoundaries: false,
+            builder: (_, vicinity) => vicinity.yIndex == 0
+                ? ValueListenableBuilder<bool>(
+                    valueListenable: keep,
+                    builder: (_, alive, _) => KeepAlive(
+                      keepAlive: alive,
+                      child: boundary
+                          ? RepaintBoundary(child: SizedBox.expand(key: key))
+                          : SizedBox.expand(key: key),
+                    ),
+                  )
+                : const SizedBox.expand(),
+          );
+          addTearDown(controller.dispose);
+          addTearDown(keep.dispose);
+          addTearDown(delegate.dispose);
+          await tester.pumpWidget(
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Center(
+                child: SizedBox(
+                  width: 200,
+                  height: 600,
+                  child: _Grid(
+                    delegate: delegate,
+                    verticalDetails: ScrollableDetails.vertical(
+                      controller: controller,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
-        final first = key.currentContext;
-        expect(first, isNotNull);
-        final render = tester.renderObject<_RenderViewport>(
-          find.byType(_Viewport),
-        );
-        if (!initial) {
-          final count = render.layouts;
-          keep.value = true;
-          await tester.pump();
-          expect(
-            render.layouts,
-            count,
-            reason: 'enabling a live cell needs no layout',
           );
-        }
-        controller.jumpTo(600);
-        await tester.pump();
-        expect(key.currentContext, same(first));
-        controller.jumpTo(0);
-        await tester.pump();
-        expect(key.currentContext, same(first));
-        controller.jumpTo(600);
-        await tester.pump();
-        expect(key.currentContext, same(first));
-        keep.value = false;
-        await tester.pump();
-        expect(key.currentContext, isNull);
-        expect(controller.offset, 600);
-      },
-    );
+          final first = key.currentContext;
+          expect(first, isNotNull);
+          final render = tester.renderObject<_RenderViewport>(
+            find.byType(_Viewport),
+          );
+          if (!initial) {
+            final count = render.layouts;
+            keep.value = true;
+            await tester.pump();
+            expect(
+              render.layouts,
+              count,
+              reason: 'enabling a live cell needs no layout',
+            );
+          }
+          controller.jumpTo(600);
+          await tester.pump();
+          expect(key.currentContext, same(first));
+          controller.jumpTo(0);
+          await tester.pump();
+          expect(key.currentContext, same(first));
+          controller.jumpTo(600);
+          await tester.pump();
+          expect(key.currentContext, same(first));
+          keep.value = false;
+          await tester.pump();
+          expect(key.currentContext, isNull);
+          expect(controller.offset, 600);
+        },
+      );
+    }
   }
 }

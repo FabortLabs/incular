@@ -2195,6 +2195,53 @@ impl WidgetTree {
         parent.children.get(index).copied()
     }
 
+    /// Read the current direct parent data without materializing a cell.
+    /// A cell that is retained offscreen still has its data and keep-alive
+    /// request, but no offsets in the current layout.
+    #[must_use]
+    pub fn two_dimensional_cell_parent_data<T: 'static>(
+        &self,
+        viewport: ElementId,
+        vicinity: ChildVicinity,
+    ) -> Option<crate::TwoDimensionalCellParentData<'_, T>> {
+        use crate::advanced_scrolling::TwoDimensionalCellDataEntry;
+
+        let root = self.two_dimensional_child(viewport, vicinity)?;
+        let state = self.renders.get(self.render_id(viewport)?.0)?.two_dimensional_state()?;
+        let layout = state.layout.as_ref()?.child(vicinity).map_or(
+            crate::TwoDimensionalViewportParentData {
+                vicinity: Some(vicinity),
+                visible: Some(false),
+                ..Default::default()
+            },
+            |child| child.parent_data(),
+        );
+        let mut mounted = self.elements.get(root.0)?;
+        if state.viewport.as_ref()?.delegate().adds_repaint_boundaries()
+            && matches!(mounted.widget.kind(), WidgetKind::RepaintBoundary { .. })
+        {
+            // Only the delegate's own intervening boundary is transparent
+            // here. Do not find parent data on a nested layout's child.
+            mounted = self.elements.get(mounted.children.first()?.0)?;
+        }
+        let mut data = None;
+        while let Some(entry) = mounted.widget.environment_value::<TwoDimensionalCellDataEntry>() {
+            if let Some(value) = entry.0.downcast_ref::<T>() {
+                data = Some(value);
+                break;
+            }
+            let Some(next) = mounted.children.first().and_then(|id| self.elements.get(id.0)) else {
+                break;
+            };
+            mounted = next;
+        }
+        Some(crate::TwoDimensionalCellParentData {
+            layout,
+            keep_alive: state.keep_alive.contains_key(&root),
+            data,
+        })
+    }
+
     #[must_use]
     pub fn children(&self, id: ElementId) -> Option<&[ElementId]> {
         self.elements.get(id.0).map(|e| e.children.as_slice())

@@ -8,6 +8,7 @@
 //! use the same physical offsets as painting.
 
 use std::{
+    any::Any,
     collections::{BTreeMap, btree_map::Entry},
     ops::Range,
     rc::Rc,
@@ -286,6 +287,10 @@ impl<T> TwoDimensionalChildDelegate<T> {
     pub fn add_repaint_boundaries(mut self, enabled: bool) -> Self {
         self.add_repaint_boundaries = enabled;
         self
+    }
+
+    pub(crate) const fn adds_repaint_boundaries(&self) -> bool {
+        self.add_repaint_boundaries
     }
 
     /// Allows mounted cells to request that their state survive scrolling
@@ -910,6 +915,56 @@ impl<T> TwoDimensionalChildLayout<T> {
             visible: Some(self.visible),
         }
     }
+}
+
+/// Adds typed parent data to a direct child of a two-dimensional viewport.
+/// This data does not request keep-alive or affect the child's layout.
+/// The viewport reads it from the mounted cell, including while it is parked.
+pub struct TwoDimensionalCellData<T> {
+    value: T,
+    child: crate::Widget,
+}
+
+impl<T: 'static> TwoDimensionalCellData<T> {
+    #[must_use]
+    pub fn new(value: T, child: impl Into<crate::Widget>) -> Self {
+        Self {
+            value,
+            child: child.into(),
+        }
+    }
+}
+
+pub(crate) struct TwoDimensionalCellDataEntry(pub(crate) Box<dyn Any>);
+
+impl<T: 'static> From<TwoDimensionalCellData<T>> for crate::Widget {
+    fn from(cell: TwoDimensionalCellData<T>) -> Self {
+        // The declaration's local key identifies the cell. A global
+        // key remains solely on the original child.
+        let local_key = cell
+            .child
+            .key()
+            .filter(|key| key.global_identity().is_none())
+            .cloned();
+        let keep_alive = cell.child.explicit_keep_alive_request();
+        let mut widget = Self::environment_scope_with_notification(
+            TwoDimensionalCellDataEntry(Box::new(cell.value)),
+            cell.child,
+            |_, _| false,
+        )
+        .with_keep_alive_request(keep_alive);
+        widget.set_key(local_key);
+        widget
+    }
+}
+
+/// The direct parent data of an already mounted two-dimensional cell.
+/// Parked cells have no current layout offsets but retain their typed data.
+#[derive(Clone, Copy, Debug)]
+pub struct TwoDimensionalCellParentData<'a, T> {
+    pub layout: TwoDimensionalViewportParentData,
+    pub keep_alive: bool,
+    pub data: Option<&'a T>,
 }
 
 /// A two-dimensional viewport layout result.

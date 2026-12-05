@@ -12,7 +12,7 @@ viewport does not scroll again.
 | Line | Native result |
 | --- | --- |
 | 216 | A builder cell starts without retention, is removed when scrolled away, and remains mounted on a subsequent trip after requesting keep-alive. It returns with the same identity and no new builder call. |
-| 288 | Partial. A real tap toggles retention while a nested layout still consumes a separate `LayoutId(20)`. The original Dart custom field lives directly on the viewport's parent-data record; Incular's typed data is owned by the nested layout instead. |
+| 288 | A real tap toggles retention without changing the viewport's direct typed value 20. The visible, parked, and restored cell records agree with the original. |
 | 390 | The builder opt-out discards the scrolled-away cell even with an active client request; returning mounts a new element. |
 | 587 | An eager-list cell with an active request is retained by default and returns as the same element. Releasing the request while parked evicts it. |
 | 655 | Real Runtime mouse input enters the eager cell, retains the same element through the scroll-away frame, and then releases the offscreen cell after the mouse exits. The unhovered cell is removed on the first scroll, as in the upstream fixture. |
@@ -50,10 +50,18 @@ resolve child ID 20 and place the same 50 × 40 control at (20, 30).
 A touch at the former visible location cannot activate the parked
 control. All thirteen focused runtime retention tests passed.
 
-The viewport still does not support Flutter's user-defined extension
-of the direct child parent-data record. The alternate mounted layout
-verifies composability and lifecycle without claiming the same
-parent-data API or counting another fully paired registration.
+The public `TwoDimensionalCellData` wrapper adds a separate typed value
+to the viewport's direct cell record. For the unchanged :288 case, it
+reports 20 and no keep-alive request before the tap, no cell after an
+unretained trip, then 20 and an active request after the tap, while parked,
+and after return. The same retained control and nested layout still behave
+as before. The query does not build anything; parked offsets are absent
+instead of reporting stale geometry. A type annotation under an
+independent nested layout cannot be mistaken for the cell's parent data.
+This pairs the observed behavior without requiring the Dart subclass
+extension mechanism in Rust. The default delegate's repaint boundary
+does not hide live typed data, and a descriptor replacement changes the
+data without remounting its keyed contents.
 
 ## Explicit parent data without automatic wrapping
 
@@ -76,3 +84,12 @@ does not add to the original registration count.
 
 Both pinned variants and 29 focused native retention, layout, and
 repaint-boundary checks passed.
+
+Explicit retention also survives the native delegate's generated repaint
+boundary. Previously the boundary dropped the explicit request, even
+without custom cell data. Flutter's additional controls place a repaint
+boundary inside the explicit parent-data widget and check the same
+park-and-release sequence. The generated native boundary now forwards the
+direct request, both for plain cells and for cells with typed data, with
+automatic retention disabled. The exact :288 rerun, all four pinned
+explicit variants, and 32 focused Rust checks passed.

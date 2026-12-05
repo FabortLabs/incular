@@ -32,10 +32,12 @@ pub(crate) use raw_scrollbar::{
 };
 pub use two_dimensional::{
     CacheExtentStyle, ChildVicinity, DiagonalDragBehavior, InvalidChildVicinity, TwoDimensionalChildDelegate,
+    TwoDimensionalCellData, TwoDimensionalCellParentData,
     TwoDimensionalChildLayout, TwoDimensionalConfigError, TwoDimensionalConstraints,
     TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable, TwoDimensionalScrollableState,
     TwoDimensionalViewport, TwoDimensionalViewportLayout, TwoDimensionalViewportParentData,
 };
+pub(crate) use two_dimensional::TwoDimensionalCellDataEntry;
 pub use signed_wheel::{SignedWheelLayout, SignedWheelViewport};
 pub use wheel::{
     ChangeReportingBehavior, FixedExtentScrollController, ListWheelScrollView, ListWheelViewport,
