@@ -361,5 +361,19 @@ fn the_generated_repaint_boundary_preserves_explicit_cell_retention() {
         assert_eq!(data.data, annotated.then_some(&20));
         assert!(data.keep_alive);
         assert_eq!(data.layout.visible, Some(false));
+
+        let cell = tree.two_dimensional_child(root, first).unwrap();
+        let descriptor = tree.element_widget(cell).unwrap().clone();
+        runtime
+            .schedule_update(cell, KeepAlive::new(false, descriptor).into())
+            .unwrap();
+        render(&mut runtime, &mut now);
+        let tree = runtime.tree();
+        assert_eq!(vertical.offset(), 600.);
+        assert!(tree.element_with_key(&key.into()).is_none());
+        assert!(
+            tree.two_dimensional_cell_parent_data::<u32>(root, first)
+                .is_none()
+        );
     }
 }
