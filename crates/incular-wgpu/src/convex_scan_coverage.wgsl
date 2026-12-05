@@ -6,6 +6,32 @@ fn convex_count(shape: u32) -> u32 {
   return select(bits, 8u, bits == 0u);
 }
 
+// Hard coverage uses the rounded start/end of one horizontal row.
+// X starts at the row's midpoint in 26.6, then advances in 16.16.
+fn hard_convex_quad_coverage(position: vec2<f32>, head: vec4<f32>, tail: vec4<f32>,
+    slopes: vec4<f32>) -> f32 {
+    let point = vec2<i32>(floor(position));
+    var left = 2147483647;
+    var right = -2147483647;
+    let corners = array<vec2<f32>, 4>(head.xy, head.zw, tail.xy, tail.zw);
+    for (var i = 0u; i < 4u; i += 1u) {
+        let a = corners[i];
+        let b = corners[(i + 1u) % 4u];
+        let anchor = select(b, a, a.y < b.y);
+        let top = i32(floor(anchor.y + 0.5));
+        let bottom = i32(floor(max(a.y, b.y) + 0.5));
+        if point.y < top || point.y >= bottom { continue; }
+        let dy = (top << 6) + 32 - i32(anchor.y * 64.);
+        let slope = i32(slopes[i] * 65536.);
+        let step = (slope >> 16) * dy + (((slope & 65535) * dy) >> 16);
+        let start = (i32(anchor.x * 64.) + step) << 10;
+        let x = (start + slope * (point.y - top) + 32768) >> 16;
+        left = min(left, x);
+        right = max(right, x);
+    }
+    return select(0., 1., point.x >= left && point.x < right);
+}
+
 fn cross2(a: vec2<f32>, b: vec2<f32>) -> f32 {
   return a.x * b.y - a.y * b.x;
 }

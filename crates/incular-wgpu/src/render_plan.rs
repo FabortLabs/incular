@@ -1048,6 +1048,136 @@ pub(crate) fn convex_rectangle_instance(
     )
 }
 
+/// An opaque hard rectangle follows the same fixed-point row crossings
+/// as a hard image quad. Keep axis-aligned rectangles on their batch path.
+pub(crate) fn hard_convex_rectangle_instance(
+    rect: Rect,
+    color: Color,
+    placement: PathPlacement,
+    surface: [f32; 2],
+    clip: ClipState,
+) -> Option<GpuPathInstance> {
+    if rect.size.width <= 0. || rect.size.height <= 0. {
+        return None;
+    }
+    let left = f64::from(rect.origin.x);
+    let top = f64::from(rect.origin.y);
+    let right = left + f64::from(rect.size.width);
+    let bottom = top + f64::from(rect.size.height);
+    let corners = [
+        kurbo::Point::new(left, top),
+        kurbo::Point::new(right, top),
+        kurbo::Point::new(right, bottom),
+        kurbo::Point::new(left, bottom),
+    ];
+    hard_convex_quad_instance(corners, color, placement, surface, clip)
+}
+
+pub(crate) fn hard_convex_path_instance(
+    path: &Path,
+    color: Color,
+    placement: PathPlacement,
+    surface: [f32; 2],
+    clip: ClipState,
+) -> Option<GpuPathInstance> {
+    use kurbo::PathEl::{ClosePath, LineTo, MoveTo};
+    match path.bez_path().elements() {
+        [MoveTo(a), LineTo(b), LineTo(c), LineTo(d)]
+        | [MoveTo(a), LineTo(b), LineTo(c), LineTo(d), ClosePath] => {
+            hard_convex_quad_instance([*a, *b, *c, *d], color, placement, surface, clip)
+        }
+        _ => None,
+    }
+}
+
+fn hard_convex_quad_instance(
+    corners: [kurbo::Point; 4],
+    color: Color,
+    placement: PathPlacement,
+    surface: [f32; 2],
+    clip: ClipState,
+) -> Option<GpuPathInstance> {
+    if color.alpha != 255 || preserves_device_axes(placement.transform) {
+        return None;
+    }
+    let affine = placement.transform.to_kurbo();
+    let scale = f64::from(placement.scale);
+    let clip_rect = match clip {
+        ClipState::Unbounded => None,
+        ClipState::Rect(clip) | ClipState::Stencil { rect: Some(clip), .. } => Some(clip.rect),
+        ClipState::Stencil { rect: None, .. } => None,
+        ClipState::Empty => return None,
+    };
+    let mut corners = corners.map(|p| canvas_scan_point(p, affine, scale));
+    let mut lo = corners[0];
+    let mut hi = lo;
+    for point in &mut corners {
+        if !point.is_finite()
+            || point.x < 0.
+            || point.y < 0.
+            || point.x > f64::from(surface[0]).min(16384.)
+            || point.y > f64::from(surface[1]).min(16384.)
+        {
+            return None;
+        }
+        if let Some(rect) = clip_rect {
+            let left = f64::from(rect.origin.x) * scale;
+            let top = f64::from(rect.origin.y) * scale;
+            if point.x < left
+                || point.y < top
+                || point.x > left + f64::from(rect.size.width) * scale
+                || point.y > top + f64::from(rect.size.height) * scale
+            {
+                return None;
+            }
+        }
+        lo.x = lo.x.min(point.x);
+        lo.y = lo.y.min(point.y);
+        hi.x = hi.x.max(point.x);
+        hi.y = hi.y.max(point.y);
+        point.x = (point.x * 64.).trunc() / 64.;
+        point.y = (point.y * 64.).trunc() / 64.;
+    }
+    let bounds = kurbo::Vec2::new(hi.x.ceil() - lo.x.floor(), hi.y.ceil() - lo.y.floor());
+    if bounds.x > 480. || bounds.y > 480. {
+        return None;
+    }
+    let winding = (corners[1] - corners[0]).cross(corners[2] - corners[1]);
+    if winding < 0. {
+        corners.reverse();
+    }
+    let mut has_diagonal = false;
+    let mut slopes = [0.; 4];
+    for (i, slope) in slopes.iter_mut().enumerate() {
+        let edge = corners[(i + 1) % 4] - corners[i];
+        let next = corners[(i + 2) % 4] - corners[(i + 1) % 4];
+        if edge.cross(next) < 1. {
+            return None;
+        }
+        has_diagonal |= edge.x.abs() >= 0.25 && edge.y.abs() >= 0.25;
+        let delta = if edge.y < 0. { -edge } else { edge };
+        if delta.y > 0. {
+            let dx = (delta.x * 64.) as i64;
+            let dy = (delta.y * 64.) as i64;
+            *slope = ((dx << 16) / dy) as f32 / 65536.;
+        }
+    }
+    let [a, b, c, d] = corners;
+    let twice_area = (b - a).cross(c - a) + (c - a).cross(d - a);
+    if !has_diagonal || bounds.x * bounds.y > 2. * twice_area {
+        return None;
+    }
+    Some(GpuPathInstance {
+        affine: [bounds.x as f32, 0., 0., bounds.y as f32],
+        translation: [lo.x.floor() as f32, lo.y.floor() as f32, slopes[0], slopes[1]],
+        surface: [surface[0], surface[1], slopes[2], slopes[3]],
+        color: incular_painting::working_rgba(color),
+        gradient: [a.x as f32, a.y as f32, b.x as f32, b.y as f32],
+        options: [0., 0., 0x800000 as f32, 0.],
+        gradient_ext: [c.x as f32, c.y as f32, d.x as f32, d.y as f32],
+    })
+}
+
 /// A small convex solid polygon can cover a pixel analytically with a
 /// single conservative unit quad. Keep curves, self-intersections,
 /// nearly collapsed polygons and high-overdraw slivers on the mesh path.

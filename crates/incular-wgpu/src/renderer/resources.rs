@@ -117,6 +117,19 @@ impl WgpuRenderer {
         {
             return;
         }
+        if !is_anti_alias
+            && let (PathMeshKind::Fill(_), Brush::Solid(color)) = (kind, brush)
+            && let Some(instance) = crate::render_plan::hard_convex_path_instance(
+                path,
+                *color,
+                placement,
+                [self.target_width as f32, self.target_height as f32],
+                clip,
+            )
+            && self.append_convex_path(batches, clip, instance)
+        {
+            return;
+        }
         let kind = match kind {
             PathMeshKind::Fill(rule) => crate::render_plan::fill_mesh_kind(rule, placement),
             _ => crate::render_plan::stroke_fringe_for_placement(path, kind, placement),

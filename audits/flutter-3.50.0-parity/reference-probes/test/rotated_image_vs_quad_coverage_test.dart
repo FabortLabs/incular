@@ -96,6 +96,7 @@ void main() {
             (true, 1.0),
             (false, 1.0),
             if (side < 100) (true, 2.0),
+            if (side < 100) (false, 2.0),
           ]) {
             final image = await capture(
               side,
@@ -128,7 +129,8 @@ void main() {
               shiftY: y,
               shear: shear,
             );
-            final key = scale == 2 ? '$label-2x' : (aa ? label : '$label-hard');
+            final key =
+                '${aa ? label : '$label-hard'}${scale == 2 ? '-2x' : ''}';
             if (dir != null) {
               File('$dir/$key.alpha8').writeAsBytesSync(image);
             }

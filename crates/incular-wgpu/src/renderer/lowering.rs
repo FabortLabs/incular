@@ -1021,18 +1021,29 @@ impl WgpuRenderer {
                             append_rectangle(batches, clip, RectangleInstance { rect, color: *color });
                         }
                     } else {
-                        let path = self.shape_path(false, rect.size);
-                        self.append_path(
-                            batches,
+                        let placement = PathPlacement { transform, scale };
+                        let scanned = crate::render_plan::hard_convex_rectangle_instance(
+                            *rect,
+                            *color,
+                            placement,
+                            [self.target_width as f32, self.target_height as f32],
                             clip,
-                            &path,
-                            PathMeshKind::HardEdgeRect,
-                            &Brush::Solid(*color),
-                            PathPlacement {
-                                transform: transform.then(Transform::translation(rect.origin)),
-                                scale,
-                            },
-                        );
+                        )
+                        .is_some_and(|instance| self.append_convex_path(batches, clip, instance));
+                        if !scanned {
+                            let path = self.shape_path(false, rect.size);
+                            self.append_path(
+                                batches,
+                                clip,
+                                &path,
+                                PathMeshKind::HardEdgeRect,
+                                &Brush::Solid(*color),
+                                PathPlacement {
+                                    transform: transform.then(Transform::translation(rect.origin)),
+                                    scale,
+                                },
+                            );
+                        }
                     }
                 }
                 // Common solid rounded primitives retain painter order even on

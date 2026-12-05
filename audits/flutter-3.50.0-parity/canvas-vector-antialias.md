@@ -51,3 +51,33 @@ The follow-up passes all 18 full-frame masks (three shapes × three
 placements × two device scales) on both Vulkan and GL.
 The sixteen adjacent Canvas/image cases were rerun on each backend and
 still pass. These are authored comparisons, not original ledger credit.
+
+## Rotated and sheared opaque quads
+
+The pinned Canvas renders the same hard mask for a solid image,
+a rectangle, and an equivalent four-verb path. Vulkan's ordinary
+triangle fill differed at 26 pixels across the vector draws at 1×:
+three pixels per draw at 17° and five each per draw at +1° and −1°.
+The 45° and sheared controls already matched. The image route matched
+in every case.
+
+Contained, nondegenerate opaque hard quads now reuse the image scan's
+26.6 edge anchors and 16.16 row crossings. A conservative cover quad
+preserves painter order and avoids tessellating the outline. The
+optimization does not apply to curves, strokes, filtered/gradient
+paint, or polygons that overlap a clip edge. Excessive device bounds
+or cover overdraw also retain the previous mesh route.
+
+To regenerate the two fixtures, run
+`rotated_image_vs_quad_coverage_test.dart` with
+`INCULAR_IMAGE_QUAD_CROP_DIR` set. Crop rows and columns [20, 140)
+in each 160 × 160 `*-hard.alpha8` mask. Concatenate diagonal,
+shifted, sheared, shallow, and negative in that order. For the 2×
+fixture, crop [96, 224) from the 320 × 320 `*-hard-2x.alpha8`
+diagonal, shifted, and sheared masks in that order.
+
+All 24 full-frame hard-mask comparisons (five shapes at 1×, three
+at 2×, each as image, rectangle, and path) passed on Vulkan and GL.
+The path checks also require no extra fill tessellations. The combined
+focused native targets passed all 20 tests on each backend. These
+authored checks add no original registration credit.

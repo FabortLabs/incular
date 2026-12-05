@@ -318,32 +318,6 @@ fn mipmapped_image(uv: vec2<f32>, lod: f32) -> vec4<f32> {
     return vec4<f32>(0.);
 }
 
-// Hard coverage uses the rounded start/end of one horizontal row.
-// X starts at the row's midpoint in 26.6, then advances in 16.16.
-fn hard_image_scan(position: vec2<f32>, head: vec4<f32>, tail: vec4<f32>,
-    slopes: vec4<f32>) -> f32 {
-    let point = vec2<i32>(floor(position));
-    var left = 2147483647;
-    var right = -2147483647;
-    let corners = array<vec2<f32>, 4>(head.xy, head.zw, tail.xy, tail.zw);
-    for (var i = 0u; i < 4u; i += 1u) {
-        let a = corners[i];
-        let b = corners[(i + 1u) % 4u];
-        let anchor = select(b, a, a.y < b.y);
-        let top = i32(floor(anchor.y + 0.5));
-        let bottom = i32(floor(max(a.y, b.y) + 0.5));
-        if point.y < top || point.y >= bottom { continue; }
-        let dy = (top << 6) + 32 - i32(anchor.y * 64.);
-        let slope = i32(slopes[i] * 65536.);
-        let step = (slope >> 16) * dy + (((slope & 65535) * dy) >> 16);
-        let start = (i32(anchor.x * 64.) + step) << 10;
-        let x = (start + slope * (point.y - top) + 32768) >> 16;
-        left = min(left, x);
-        right = max(right, x);
-    }
-    return select(0., 1., point.x >= left && point.x < right);
-}
-
 // Both texture pipelines use identical sampling and geometric coverage.
 fn draw_color(input: Out) -> vec4<f32> {
     var uv = input.uv;
@@ -384,7 +358,7 @@ fn draw_color(input: Out) -> vec4<f32> {
         uv = mix(input.source_uv.xy, input.source_uv.zw, sample_point);
         let margin = vec2(input.scan_margin);
         if any(input.destination_uv <= margin) || any(input.destination_uv >= vec2(1.) - margin) {
-            coverage = hard_image_scan(input.position.xy, input.coverage_geometry, input.scan_tail,
+            coverage = hard_convex_quad_coverage(input.position.xy, input.coverage_geometry, input.scan_tail,
                 input.scan_slopes);
         }
     }

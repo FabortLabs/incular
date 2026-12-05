@@ -898,7 +898,7 @@ fn canvas_rect_matches_the_same_pinned_affine_coverage_as_a_solid_image() {
     const CROPS: &[u8; 6 * 64 * 64] = include_bytes!(
         "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_affine_image_quads_64x64.alpha8"
     );
-    check_canvas_quads(Size::new(800., 600.), 1., 64, CROPS);
+    check_canvas_quads(Size::new(800., 600.), 1., 64, CROPS, true, false);
 }
 
 #[test]
@@ -906,10 +906,33 @@ fn canvas_rect_paths_and_images_share_the_2x_device_scan() {
     const CROPS: &[u8; 3 * 128 * 128] = include_bytes!(
         "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_affine_canvas_quads_2x_128x128.alpha8"
     );
-    check_canvas_quads(Size::new(160., 160.), 2., 128, CROPS);
+    check_canvas_quads(Size::new(160., 160.), 2., 128, CROPS, true, false);
 }
 
-fn check_canvas_quads(logical: Size, scale: f32, crop_width: usize, crops: &[u8]) {
+#[test]
+fn hard_canvas_quads_match_pinned_rotated_and_sheared_edges() {
+    const CROPS: &[u8; 5 * 120 * 120] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_affine_hard_canvas_quads_120x120.alpha8"
+    );
+    check_canvas_quads(Size::new(160., 160.), 1., 120, CROPS, false, true);
+}
+
+#[test]
+fn hard_canvas_quads_match_pinned_edges_at_double_device_scale() {
+    const CROPS: &[u8; 3 * 128 * 128] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_affine_hard_canvas_quads_2x_128x128.alpha8"
+    );
+    check_canvas_quads(Size::new(160., 160.), 2., 128, CROPS, false, false);
+}
+
+fn check_canvas_quads(
+    logical: Size,
+    scale: f32,
+    crop_width: usize,
+    crops: &[u8],
+    antialias: bool,
+    include_shallow: bool,
+) {
     use incular_core::{Color, Offset, Rect, Transform as Affine};
     use incular_image::ImageHandle;
     use incular_rendering::{Canvas, CanvasImagePaint, FillRule, Paint, Path};
@@ -919,7 +942,9 @@ fn check_canvas_quads(logical: Size, scale: f32, crop_width: usize, crops: &[u8]
     let Some(mut renderer) = renderer() else {
         return;
     };
-    let paint = Paint::new().color(Color::rgba(0, 0, 255, 255));
+    let paint = Paint::new()
+        .color(Color::rgba(0, 0, 255, 255))
+        .anti_alias(antialias);
     let blue = ImageHandle::from_rgba8(100, 100, [0, 0, 255, 255].repeat(10_000)).unwrap();
     let src = Rect::from_origin_size(Offset::ZERO, Size::new(100., 100.));
     let w = (logical.width * scale) as usize;
@@ -928,13 +953,17 @@ fn check_canvas_quads(logical: Size, scale: f32, crop_width: usize, crops: &[u8]
     let y0 = (h - crop_width) / 2;
     let case_size = crop_width * crop_width;
     let mut differences = Vec::new();
-    for (index, (side, degrees, shift, skew)) in [
+    let cases = [
         (19., 45_f32, Offset::ZERO, 0.),
         (42., 17., Offset::new(0.25, 0.375), 0.),
         (28., 0., Offset::new(0.125, 0.625), -0.375),
-    ]
-    .into_iter()
-    .enumerate()
+        (100., 1., Offset::ZERO, 0.),
+        (100., -1., Offset::ZERO, 0.),
+    ];
+    for (index, &(side, degrees, shift, skew)) in cases
+        .iter()
+        .take(if include_shallow { 5 } else { 3 })
+        .enumerate()
     {
         let half = side / 2.;
         let rect = Rect::from_origin_size(Offset::new(-half, -half), Size::new(side, side));
@@ -956,13 +985,29 @@ fn check_canvas_quads(logical: Size, scale: f32, crop_width: usize, crops: &[u8]
             } else if kind == "rect" {
                 canvas.draw_rect(rect, &paint);
             } else {
-                canvas.draw_image_rect(blue.clone(), src, rect, CanvasImagePaint::default());
+                canvas.draw_image_rect(
+                    blue.clone(),
+                    src,
+                    rect,
+                    CanvasImagePaint {
+                        is_anti_alias: antialias,
+                        ..CanvasImagePaint::default()
+                    },
+                );
             }
             canvas.restore();
             let scene = RepaintBoundary::new(CustomPaint::new(logical, canvas.finish()));
             let mut tree = WidgetTree::new();
             let boundary = tree.mount(scene.into()).unwrap();
+            let tessellations = renderer.counters().path_fill_tessellations;
             let image = capture_at_scale(&mut renderer, &mut tree, boundary, logical, scale);
+            if !antialias && kind == "path" {
+                assert_eq!(
+                    renderer.counters().path_fill_tessellations,
+                    tessellations,
+                    "affine hard quad {index} should reuse the bounded scan"
+                );
+            }
             for (i, pixel) in image.chunks_exact(4).enumerate() {
                 let (x, y) = (i % w, i / w);
                 let alpha =
