@@ -29,5 +29,5 @@ PY
 )
 test -n "$binary"
 "$binary" --test-threads=1
-python3 "$audit/compare-original-subtree-filter-pixels.py" "$scratch"
+python3 "$audit/compare-original-subtree-filter-pixels.py" "$scratch" --require-exact dilate erode
 printf 'Reference PNGs and native captures: %s\n' "$scratch"

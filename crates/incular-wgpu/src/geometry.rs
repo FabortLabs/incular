@@ -434,7 +434,7 @@ fn lyon_point(at: Point) -> lyon_tessellation::math::Point {
 
 /// The filled outline a stroke covers, so strokes share the fill's
 /// antialiasing.
-fn stroke_outline(path: &BezPath, stroke: incular_painting::Stroke) -> Option<BezPath> {
+pub(crate) fn stroke_outline(path: &BezPath, stroke: incular_painting::Stroke) -> Option<BezPath> {
     if !(stroke.width.is_finite() && stroke.width > 0.) {
         return None;
     }

@@ -3171,10 +3171,22 @@ impl WgpuRenderer {
         &mut self,
         group: LayerGroup<'_>,
     ) -> Result<Option<CachedSource>, RendererError> {
+        self.lower_source_group_with_scan(group, None)
+    }
+
+    pub(super) fn lower_source_group_with_scan(
+        &mut self,
+        group: LayerGroup<'_>,
+        scan: Option<&crate::compound_aa::CompoundStrokeSource>,
+    ) -> Result<Option<CachedSource>, RendererError> {
         let base_source = !commands_have_effects(group.commands);
-        let Some((source, hit)) =
-            self.render_offscreen_group(group, "incular retained effect source", None, false)?
-        else {
+        let Some((source, hit)) = self.render_offscreen_group_prepared(
+            group,
+            "incular retained effect source",
+            None,
+            false,
+            scan,
+        )? else {
             return Ok(None);
         };
         match (base_source, hit) {
@@ -3202,6 +3214,17 @@ impl WgpuRenderer {
         label: &'static str,
         mask: Option<&ShaderMaskStage<'_>>,
         keep_transparent: bool,
+    ) -> Result<Option<(CachedSource, bool)>, RendererError> {
+        self.render_offscreen_group_prepared(group, label, mask, keep_transparent, None)
+    }
+
+    fn render_offscreen_group_prepared(
+        &mut self,
+        group: LayerGroup<'_>,
+        label: &'static str,
+        mask: Option<&ShaderMaskStage<'_>>,
+        keep_transparent: bool,
+        scan: Option<&crate::compound_aa::CompoundStrokeSource>,
     ) -> Result<Option<(CachedSource, bool)>, RendererError> {
         let LayerGroup {
             commands,
@@ -3299,6 +3322,7 @@ impl WgpuRenderer {
             label,
             placed_mask,
             keep_transparent,
+            scan,
         );
         self.target_width = saved_target.0;
         self.target_height = saved_target.1;
@@ -3325,13 +3349,28 @@ impl WgpuRenderer {
         label: &'static str,
         mask: Option<(&ShaderMaskStage<'_>, Transform)>,
         keep_transparent: bool,
+        scan: Option<&crate::compound_aa::CompoundStrokeSource>,
     ) -> Result<bool, RendererError> {
-        let mut batches = self.lower_commands(
-            commands,
-            scale,
-            Transform::translation(translation),
-            ClipState::Unbounded,
-        )?;
+        let mut batches = match scan.and_then(|scan| {
+            scan.instances(
+                self.target_origin,
+                self.target_width,
+                self.target_height,
+                scale,
+            )
+        }) {
+            Some(instances) if instances.is_empty() => Vec::new(),
+            Some(instances) => vec![DrawBatch::Rectangles {
+                clip: ClipState::Unbounded,
+                instances,
+            }],
+            None => self.lower_commands(
+                commands,
+                scale,
+                Transform::translation(translation),
+                ClipState::Unbounded,
+            )?,
+        };
         // Clip-only command streams (or an effect around no child) have no
         // pixels to isolate: allocate no target and submit no pass for them.
         if !keep_transparent && !batches_have_content(&batches) {

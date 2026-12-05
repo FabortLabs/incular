@@ -49,6 +49,7 @@ mod prelude {
 mod affine_oval;
 #[cfg(not(incular_d3d11))]
 mod hard_curve;
+mod compound_aa;
 #[cfg(not(incular_d3d11))]
 mod convex_clip;
 mod batching;

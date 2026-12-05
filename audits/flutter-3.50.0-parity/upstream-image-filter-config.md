@@ -571,3 +571,25 @@ original frames left the exact pixel counts unchanged: 378,755
 for blur, 466,119 for offset blur, 475,652 for dilation, and
 475,229 for erosion out of 480,000 pixels each. The input bound
 fix is not a fix for the original Placeholder raster differences.
+
+### Original dilation and erosion raster matches
+
+For a sole opaque straight compound stroke in an axis-aligned
+morphology source, wgpu now uses the actual stroke outline bounds
+and emits coverage spans from clipped fixed-point edges. The scan
+runs only on a retained source miss. Opaque span interiors use
+intervals, not a device-sized CPU image; wgpu batches the emitted
+spans into the source texture and runs the same extrema pipeline.
+Curved, translucent and unsupported or over-budget strokes keep
+the normal mesh path. Backdrop, blur and projected morphology do
+not change here.
+
+The unchanged Flutter 3.50.0 originals at
+`widgets/image_filter_test.dart:49` and `:61` now match all
+480,000 straight RGBA pixels each in the Linux Vulkan capture.
+The replay fails if either image changes by even one channel.
+Together with the separate identical-texture check, this covers
+the first and last pixels, the clipped outer rails, and crossing
+diagonals without adjusting the filter weights. The two original
+blur frames remain partial; their previous pixel counts are
+unchanged. This runtime comparison has not been repeated on GL.

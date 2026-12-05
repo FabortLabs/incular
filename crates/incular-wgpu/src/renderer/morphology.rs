@@ -66,12 +66,26 @@ impl WgpuRenderer {
                 let Some(bounds) = group.bounds.intersection(required) else {
                     return Ok(None);
                 };
+                let scan = crate::compound_aa::CompoundStrokeSource::from_commands(
+                    group.commands,
+                    Transform::translation(self.target_origin + group.translation),
+                    scale,
+                );
+                let bounds = match &scan {
+                    Some(scan) => {
+                        let Some(bounds) = bounds.intersection(scan.bounds) else {
+                            return Ok(None);
+                        };
+                        bounds
+                    }
+                    None => bounds,
+                };
                 group.bounds = bounds;
                 (
                     self.target_origin,
                     parent_rect,
                     None,
-                    self.lower_source_group(group)?,
+                    self.lower_source_group_with_scan(group, scan.as_ref())?,
                 )
             };
         let Some(source) = source else {
