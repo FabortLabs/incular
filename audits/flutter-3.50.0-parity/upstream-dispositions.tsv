@@ -8698,8 +8698,8 @@ packages/flutter/test/widgets/binding_first_frame_rasterized_test.dart	12	Deferr
 packages/flutter/test/widgets/framework_test.dart	2005	BuildScope segregates dirty elements	paired-mismatch	upstream-build-scope-lifecycle.md#independent-dirty-queues-and-keyed-layout-handoff
 packages/flutter/test/widgets/framework_test.dart	2052	reparenting Element to another BuildScope	paired-mismatch	upstream-build-scope-lifecycle.md#independent-dirty-queues-and-keyed-layout-handoff
 packages/flutter/test/widgets/framework_test.dart	2089	Calling scheduleBuildFor on an Element already in dirty list throws	paired-mismatch	upstream-build-scope-lifecycle.md#explicit-duplicate-scheduling-and-lifecycle-boundaries
-packages/flutter/test/widgets/framework_test.dart	2109	widget is not active if throw in deactivated	reference-ran-incular-open	upstream-build-scope-lifecycle.md#explicit-duplicate-scheduling-and-lifecycle-boundaries
-packages/flutter/test/widgets/framework_test.dart	2130	widget is not active if throw in activated	reference-ran-incular-open	upstream-build-scope-lifecycle.md#explicit-duplicate-scheduling-and-lifecycle-boundaries
+packages/flutter/test/widgets/framework_test.dart	2109	widget is not active if throw in deactivated	paired-mismatch	upstream-build-scope-lifecycle.md#retained-attachment-callbacks
+packages/flutter/test/widgets/framework_test.dart	2130	widget is not active if throw in activated	paired-mismatch	upstream-build-scope-lifecycle.md#retained-attachment-callbacks
 packages/flutter/test/widgets/multi_view_binding_test.dart	11	runApp uses deprecated pipelineOwner and renderView	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
 packages/flutter/test/widgets/multi_view_binding_test.dart	25	can manually attach RootWidget to build owner	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
 packages/flutter/test/widgets/multi_view_binding_test.dart	41	runApp throws if given a View	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root

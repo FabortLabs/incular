@@ -268,8 +268,13 @@ impl Widget {
 
 struct MountedValue<T> {
     value: T,
-    deactivate: Option<fn(&T)>,
+    hooks: Option<Rc<MountedValueHooks<T>>>,
     attached: Cell<bool>,
+}
+
+struct MountedValueHooks<T> {
+    deactivate: fn(&T),
+    activate: Option<fn(&T)>,
 }
 
 impl<T: 'static> RetainedState for MountedValue<T> {
@@ -279,11 +284,17 @@ impl<T: 'static> RetainedState for MountedValue<T> {
     fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
 
     fn attachment_changed(&self, attached: bool) {
-        if let Some(deactivate) = self.deactivate
-            && self.attached.replace(attached)
-            && !attached
+        if let Some(hooks) = &self.hooks
+            && self.attached.replace(attached) != attached
         {
-            deactivate(&self.value);
+            let callback = if attached {
+                hooks.activate
+            } else {
+                Some(hooks.deactivate)
+            };
+            if let Some(callback) = callback {
+                callback(&self.value);
+            }
         }
     }
 }
@@ -332,7 +343,7 @@ impl Widget {
         init: impl Fn() -> T + 'static,
         build: impl for<'a> Fn(&T, &BuildContext<'a>) -> Self + 'static,
     ) -> Self {
-        Self::mounted_value_builder(init, build, None)
+        Self::mounted_value_builder(init, build, None, None)
     }
 
     /// Allocates retained state and calls `deactivate` when its element
@@ -346,18 +357,37 @@ impl Widget {
         build: impl for<'a> Fn(&T, &BuildContext<'a>) -> Self + 'static,
         deactivate: fn(&T),
     ) -> Self {
-        Self::mounted_value_builder(init, build, Some(deactivate))
+        Self::mounted_value_builder(init, build, Some(deactivate), None)
+    }
+
+    /// Allocates a retained value with callbacks around attachment changes.
+    /// `activate` runs when the same element is adopted by a new parent, before
+    /// its next build. It does not run on first mount. `deactivate` runs both for
+    /// a move and for final detachment. Neither callback gets an ancestor
+    /// lookup context; do lookups in the builder after reattachment.
+    /// These callbacks belong to the mounted value and remain the same
+    /// when a compatible descriptor replaces its builder.
+    #[must_use]
+    pub fn with_mounted_value_lifecycle<T: 'static>(
+        init: impl Fn() -> T + 'static,
+        build: impl for<'a> Fn(&T, &BuildContext<'a>) -> Self + 'static,
+        deactivate: fn(&T),
+        activate: fn(&T),
+    ) -> Self {
+        Self::mounted_value_builder(init, build, Some(deactivate), Some(activate))
     }
 
     fn mounted_value_builder<T: 'static>(
         init: impl Fn() -> T + 'static,
         build: impl for<'a> Fn(&T, &BuildContext<'a>) -> Self + 'static,
         deactivate: Option<fn(&T)>,
+        activate: Option<fn(&T)>,
     ) -> Self {
+        let hooks = deactivate.map(|deactivate| Rc::new(MountedValueHooks { deactivate, activate }));
         Self::mount_scoped_builder(
             move |_| MountedValue {
                 value: init(),
-                deactivate,
+                hooks: hooks.clone(),
                 attached: Cell::new(true),
             },
             move |value, context| build(&value.value, context),

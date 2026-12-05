@@ -236,9 +236,11 @@ impl RetainedSlot {
             FlutterError::report_error(
                 &FlutterErrorDetails::new(message)
                     .library("widgets library")
-                    .context(ErrorDescription::new(
-                        "while deactivating mounted widget state",
-                    )),
+                    .context(ErrorDescription::new(if attached {
+                        "while activating mounted widget state"
+                    } else {
+                        "while deactivating mounted widget state"
+                    })),
             );
         }
     }

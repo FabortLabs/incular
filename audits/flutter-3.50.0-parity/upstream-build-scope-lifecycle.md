@@ -49,11 +49,10 @@ one insertion, one deduplication, one actual rebuild, and only the
 latest text becoming visible and accessible. The element and render
 remain the originals. This registration is a paired difference.
 
-:2005 and :2052 are now compared below against the native automatic
-layout scheduler. :2109 and :2130 remain reference-only because native
-mounted values do not expose Flutter's separate throwing
-deactivate/activate virtual hooks. Disposal failure is a different registration and
-already has a native retained-state comparison.
+:2005 and :2052 are compared below against the native automatic layout
+scheduler. :2109 and :2130 are compared separately in
+[retained attachment callbacks](#retained-attachment-callbacks).
+Disposal failure is a different registration with its own comparison.
 
 All nine selected native state and retained layout checks passed.
 
@@ -179,3 +178,23 @@ These are two paired scheduling differences, not equivalence with
 a user-created, manually flushed Dart BuildScope. Both originals
 and seven focused native layout-scope and keyed-reconciliation
 cases passed.
+
+## Retained attachment callbacks
+
+The authored `retained_activation_order_test.dart` compares two real
+retained stateful widgets in a moving keyed subtree. Pinned Flutter and
+Incular both deactivate the parent and then the child, activate them in
+the same order, and only then rebuild them. Initial mount and unchanged
+parent updates do not run attachment callbacks. Two successive moves
+preserve the original state; final removal only deactivates. The
+Incular callbacks take a borrowed live value; ancestor lookups still
+belong in the succeeding build.
+
+Both unchanged `framework_test.dart` originals (:2109 and :2130) passed.
+In Flutter, a throwing hook can leave its child inactive but not
+defunct. In Incular, each callback reports one framework error and
+reconciliation still finishes: final removal releases the original
+child and a move lays out the same child under its new parent. Idle
+frames do not deliver the error again. These are two paired mismatches
+for recovery, not a reason to reproduce the deliberately leaked state.
+The authored ordering probe adds no original-registration credit.
