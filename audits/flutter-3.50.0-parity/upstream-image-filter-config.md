@@ -480,3 +480,36 @@ registration changed disposition.
 
 All three disjoint coverage masks are exact and use one batched draw
 each on Vulkan and GL. All five focused native tests passed on each.
+
+### The morphology input clip changes coverage before filtering
+
+The source-only diagnostic `measure-compound-stroke-scan.py` walks
+the straight stroked outlines in fixed point and compares actual
+reference captures, without changing WGPU. Against the unfiltered
+thin, thick and translated Placeholder frames it misses only
+1, 40 and 1 alpha samples of 480,000 respectively, with identical
+ink support. The simple two-stroke crossing still differs at nine
+samples. This is a diagnostic model, not a runtime renderer fix.
+
+The pinned `subtree_morphology_frozen_source_test.dart` then filters a
+frozen copy of the exact unfiltered Flutter pixels and compares it
+with the live Flutter widget. The interior still differs at 4,348
+alpha samples for dilation and 2,198 for erosion. The difference
+does not require Incular or a different extrema kernel.
+
+Reapplying the same extrema footprint to pinned source captured
+with a one-pixel margin reproduces all 452,400 interior dilation
+alpha samples and all 477,204 interior erosion samples. A two-pixel
+source margin also matches dilation but changes 4,780 erosion
+samples. These are alpha-only results with kernel-radius borders
+excluded; no original goldens are claimed fixed. This identifies
+the source raster clip as part of the behavior to reproduce, not a
+reason to compensate in the filter weights.
+
+Run the compound probe with `INCULAR_COMPOUND_STROKE_DIR` and the
+morphology probe with `INCULAR_FROZEN_MORPHOLOGY_DIR` to collect
+the captures. Then run
+`python3 measure-compound-stroke-scan.py --compound-dir COMPOUND --frozen-dir FROZEN`
+from this audit directory. The optional `--placeholder-dir` and
+`--filter-dir` arguments accept the output directories from the
+two original-source replay helpers.
