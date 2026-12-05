@@ -1,7 +1,7 @@
 //! Tree-wide [`GlobalKey`] identity: moving a keyed element to a new parent.
 //!
-//! Flutter's `Element._retakeInactiveElement` vocabulary, without its
-//! lifecycle: a global-keyed element removed from one parent is parked
+//! Flutter's `Element._retakeInactiveElement` vocabulary: a global-keyed
+//! element removed from one parent is parked
 //! instead of unmounted, a mount of the same key under another parent takes
 //! the parked (or still attached) element over, and whatever is still
 //! parked when the layout pass ends is unmounted. Layout ends the window
@@ -234,6 +234,21 @@ impl WidgetTree {
         #[cfg(debug_assertions)]
         self.build_invalidation.set_parent(id, None);
         self.report_global_key_lifecycle(id, GlobalKeyLifecyclePhase::Deactivated);
+        // A moved global subtree detaches as a unit. A state that travels
+        // inside the subtree observes the same temporary detachment.
+        let mut work = vec![id];
+        while let Some(next) = work.pop() {
+            let Some(element) = self.elements.get(next.0) else {
+                continue;
+            };
+            if let WidgetKind::LayoutBuilder {
+                retained: Some(slot), ..
+            } = element.widget.kind()
+            {
+                slot.change_attachment(false);
+            }
+            work.extend(element.children.iter().rev().copied());
+        }
     }
 
     fn clear_render_parent(&mut self, id: ElementId) {

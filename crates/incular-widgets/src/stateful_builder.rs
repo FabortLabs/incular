@@ -266,12 +266,26 @@ impl Widget {
     }
 }
 
-struct MountedValue<T>(T);
+struct MountedValue<T> {
+    value: T,
+    deactivate: Option<fn(&T)>,
+    attached: Cell<bool>,
+}
 
 impl<T: 'static> RetainedState for MountedValue<T> {
+    const HAS_ATTACHMENT_HOOK: bool = true;
     const REBUILD_ON_REACTIVATION: bool = true;
 
     fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+
+    fn attachment_changed(&self, attached: bool) {
+        if let Some(deactivate) = self.deactivate
+            && self.attached.replace(attached)
+            && !attached
+        {
+            deactivate(&self.value);
+        }
+    }
 }
 
 /// A typed handle to one mounted widget's application-owned state.
@@ -288,7 +302,7 @@ impl<T> Clone for MountedState<T> {
 impl<T> MountedState<T> {
     #[must_use]
     pub fn value(&self) -> &T {
-        &self.0.0
+        &self.0.value
     }
 
     #[must_use]
@@ -318,9 +332,35 @@ impl Widget {
         init: impl Fn() -> T + 'static,
         build: impl for<'a> Fn(&T, &BuildContext<'a>) -> Self + 'static,
     ) -> Self {
+        Self::mounted_value_builder(init, build, None)
+    }
+
+    /// Allocates retained state and calls `deactivate` when its element
+    /// detaches, whether it is reparented in the same frame or removed.
+    /// The callback receives the live value, not an ancestor lookup
+    /// context. It can be called repeatedly across distinct attachments;
+    /// it is not a final destructor.
+    #[must_use]
+    pub fn with_mounted_value_and_deactivate<T: 'static>(
+        init: impl Fn() -> T + 'static,
+        build: impl for<'a> Fn(&T, &BuildContext<'a>) -> Self + 'static,
+        deactivate: fn(&T),
+    ) -> Self {
+        Self::mounted_value_builder(init, build, Some(deactivate))
+    }
+
+    fn mounted_value_builder<T: 'static>(
+        init: impl Fn() -> T + 'static,
+        build: impl for<'a> Fn(&T, &BuildContext<'a>) -> Self + 'static,
+        deactivate: Option<fn(&T)>,
+    ) -> Self {
         Self::mount_scoped_builder(
-            move |_| MountedValue(init()),
-            move |value, context| build(&value.0, context),
+            move |_| MountedValue {
+                value: init(),
+                deactivate,
+                attached: Cell::new(true),
+            },
+            move |value, context| build(&value.value, context),
         )
     }
 }

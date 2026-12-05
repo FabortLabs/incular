@@ -8165,7 +8165,7 @@ packages/flutter/test/widgets/reparent_state_test.dart	123	can reparent state wi
 packages/flutter/test/widgets/reparent_state_test.dart	182	can with scrollable list	paired-match	upstream-reparent-state.md
 packages/flutter/test/widgets/reparent_state_test.dart	215	Reparent during update children	paired-match	upstream-reparent-state.md
 packages/flutter/test/widgets/reparent_state_test.dart	258	Reparent to child during update children	paired-match	upstream-reparent-state.md
-packages/flutter/test/widgets/reparent_state_test.dart	330	Deactivate implies build	partial-match	upstream-reparent-state.md#simultaneous-moves-and-the-activation-rebuild
+packages/flutter/test/widgets/reparent_state_test.dart	330	Deactivate implies build	paired-match	upstream-reparent-state.md#simultaneous-moves-and-the-activation-rebuild
 packages/flutter/test/widgets/reparent_state_test.dart	348	Reparenting with multiple moves	paired-match	upstream-reparent-state.md#simultaneous-moves-and-the-activation-rebuild
 packages/flutter/test/widgets/scrollable_of_test.dart	127	Scrollable.of() dependent rebuilds when Scrollable position changes	paired-match	upstream-scrollable-axis-lookup.md
 packages/flutter/test/widgets/scrollable_of_test.dart	172	Scrollable.of() is possible using ScrollNotification context	paired-mismatch	upstream-scrollable-axis-lookup.md

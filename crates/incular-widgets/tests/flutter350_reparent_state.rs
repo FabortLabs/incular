@@ -233,14 +233,18 @@ fn adopting_a_reused_keyed_builder_rebuilds_once_and_then_stays_idle() {
     use incular_widgets::{GlobalKeyLifecyclePhase, UniqueKey};
 
     let key = GlobalKey::new();
-    let builds = Rc::new(Cell::new(0));
-    let logger = Widget::with_mounted_value(|| (), {
-        let builds = builds.clone();
-        move |_, _| {
-            builds.set(builds.get() + 1);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let logger = Widget::with_mounted_value_and_deactivate(
+        {
+            let log = log.clone();
+            move || log.clone()
+        },
+        |log, _| {
+            log.borrow_mut().push("build");
             gap()
-        }
-    })
+        },
+        |log| log.borrow_mut().push("deactivate"),
+    )
     .with_key(key);
     let parent = || {
         Widget::from(ColoredBox::new(Color::rgba(0, 255, 0, 255), logger.clone()))
@@ -250,7 +254,7 @@ fn adopting_a_reused_keyed_builder_rebuilds_once_and_then_stays_idle() {
     tree.set_global_key_lifecycle_tracing(true);
     let root = tree.mount(host(parent())).unwrap();
     frame(&mut tree);
-    assert_eq!(builds.get(), 1);
+    assert_eq!(&*log.borrow(), &["build"]);
     assert!(tree.take_global_key_lifecycle_trace().events.is_empty());
     let original = tree.element_with_key(&key.into()).unwrap();
 
@@ -265,10 +269,48 @@ fn adopting_a_reused_keyed_builder_rebuilds_once_and_then_stays_idle() {
             .collect::<Vec<_>>(),
         [(Deactivated, original), (Adopted, original)]
     );
-    assert_eq!(builds.get(), 2);
+    assert_eq!(&*log.borrow(), &["build", "deactivate", "build"]);
+    log.borrow_mut().clear();
     frame(&mut tree);
-    assert_eq!(builds.get(), 2);
+    assert!(log.borrow().is_empty());
     assert!(tree.take_global_key_lifecycle_trace().events.is_empty());
+}
+
+#[test]
+fn detach_notifies_the_moving_subtree_once_per_attachment() {
+    use incular_widgets::UniqueKey;
+
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let keyed_root = GlobalKey::new();
+    let logger = |label, child: Widget| {
+        let log = log.clone();
+        Widget::with_mounted_value_and_deactivate(
+            move || (label, log.clone()),
+            move |_, _| child.clone(),
+            |(label, log)| log.borrow_mut().push(*label),
+        )
+    };
+    let child = logger("inner", gap());
+    let subtree = logger("outer", child).with_key(keyed_root);
+    let parent =
+        || Widget::from(ColoredBox::new(Color::BLACK, subtree.clone())).with_key(UniqueKey::new());
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(host(parent())).unwrap();
+    frame(&mut tree);
+    let original = tree.element_with_key(&keyed_root.into()).unwrap();
+    assert!(log.borrow().is_empty());
+
+    for _ in 0..2 {
+        update(&mut tree, root, parent());
+        assert_eq!(&*log.borrow(), &["outer", "inner"]);
+        assert_eq!(tree.element_with_key(&keyed_root.into()), Some(original));
+        log.borrow_mut().clear();
+    }
+    // The abandoned key is first parked, then unmounted when layout
+    // finishes. Those two steps must not repeat the same detachment.
+    update(&mut tree, root, gap());
+    assert_eq!(&*log.borrow(), &["outer", "inner"]);
+    assert!(tree.element_with_key(&keyed_root.into()).is_none());
 }
 
 /// Flutter moves A and B during build, then moves C across the late layout

@@ -806,6 +806,13 @@ impl WidgetTree {
             let old_render = element.render_context.clone();
             let had_inherited_build_dependencies = old_build.dependency_count() != 0;
             let widget = element.widget.clone();
+            if reactivated
+                && let WidgetKind::LayoutBuilder {
+                    retained: Some(slot), ..
+                } = widget.kind()
+            {
+                slot.change_attachment(true);
+            }
             let render = element.render;
             let children = element.children.clone();
             old_build.clear_dependencies();
@@ -4537,6 +4544,7 @@ impl WidgetTree {
                         // other elements mounted on this tree.
                         #[cfg(debug_assertions)]
                         let _state_lock = self.build_invalidation.enter_disposal();
+                        slot.change_attachment(false);
                         slot.dispose();
                     }
                     super::editable_overlays::dispose(&element.widget);

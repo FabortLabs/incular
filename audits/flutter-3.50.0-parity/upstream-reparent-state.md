@@ -34,10 +34,19 @@ retained builder now invalidates its cached output at reactivation without
 replacing its state. A normal subsequent frame does not rebuild. Ordinary
 render and other retained consumers keep their existing dependency fast
 path. The native lifecycle trace observes deactivation and re-adoption
-of the same element. This is a partial match for :330: it does not add
-Flutter's app-overridable `State.deactivate` callback.
+of the same element.
 
-All seven reparenting tests and 17 adjacent global-key tests passed.
+The mounted-state constructor now accepts a deactivation callback.
+The pinned :330 test and its native pair both record exactly
+`build, deactivate, build` as the same keyed state moves, with no
+callback or rebuild on an idle frame. A nested unkeyed state also
+receives its hook when its outer subtree moves. Both hooks run once
+per attachment, including final removal after being parked. The native
+callback receives retained state without an ancestor-lookup context;
+the panic and activation-callback cases are separate.
+
+All nine focused native reparenting checks and ten adjacent
+global-key, typed-state and generated-layout handoff checks passed.
 
 ## A late LayoutBuilder adopts the earlier keyed state
 
