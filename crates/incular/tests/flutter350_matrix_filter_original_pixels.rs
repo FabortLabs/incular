@@ -185,7 +185,11 @@ fn capture_original_matrix_filter_scenes_for_pixel_comparison() {
     };
     let filtered = |child, rotated| {
         let matrix = if rotated {
-            Affine::rotation(std::f32::consts::PI / 18.)
+            // Flutter's Matrix4 computes the rotation in double
+            // precision, then ToDlMatrix narrows its coefficients.
+            let (sin, cos) = (std::f64::consts::PI / 18.).sin_cos();
+            let [cos, sin] = [cos, sin].map(|v| f64::from(v as f32));
+            Affine::from_coefficients([cos, sin, -sin, cos, 0., 0.])
         } else {
             Affine::scale(0.5)
         };

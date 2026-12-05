@@ -499,3 +499,18 @@ authored 320-pixel frames match in full RGBA. The actual original
 half-scale frame improves from 477,860 to 478,265 exact pixels
 out of 480,000, but its extra blue row remains; the original
 rotated frame remains at 478,259. No original disposition changed.
+
+### Use the exact pinned rotation coefficients
+
+The replay used to round the angle before evaluating its sine and
+cosine. Flutter constructs its Matrix4 in double precision and
+then narrows the individual coefficients in
+`engine/src/flutter/lib/ui/painting/matrix.cc::ToDlMatrix`.
+The native fixtures now supply that same narrowed transform.
+
+On Vulkan, the shared rotated bitmap moves from 479,995 to 479,998
+exact pixels out of 480,000. The mounted original reaches 478,261;
+its bounds and visible-difference count are unchanged. The two
+shared-bitmap differences are still at most one level and inside the
+covered image. This is an input-fixture correction, not a new
+sampling path or an original registration match.
