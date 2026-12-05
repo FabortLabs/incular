@@ -1495,6 +1495,40 @@ impl WidgetTree {
             .any(|child| visit(self, child, &mut count))
     }
 
+    /// An index is a semantic annotation even when the row has nothing
+    /// to say. Recognize paint-only boxes through their simple wrappers
+    /// without walking arbitrary builders, controls or merged content.
+    fn indexed_paint_only_item<'a>(&'a self, mut entry: &'a Element) -> bool {
+        loop {
+            let widget = &entry.widget;
+            let properties = widget.semantic_properties();
+            if properties.explicit.is_some()
+                || properties.label.is_some()
+                || properties.merge_descendants
+                || widget.excludes_semantics_subtree()
+                || properties.callbacks != SemanticCallbacks::default()
+            {
+                return false;
+            }
+            match widget.kind() {
+                WidgetKind::Box { .. } => return entry.children.is_empty(),
+                WidgetKind::Constrained { .. }
+                | WidgetKind::Colored { .. }
+                | WidgetKind::Decorated { .. } if entry.children.is_empty() => return true,
+                WidgetKind::Constrained { .. }
+                | WidgetKind::Colored { .. }
+                | WidgetKind::Decorated { .. }
+                | WidgetKind::RepaintBoundary { .. }
+                | WidgetKind::IndexedSemantics { .. } => {
+                    let [child] = entry.children.as_slice() else { return false };
+                    let Some(next) = self.elements.get(child.0) else { return false };
+                    entry = next;
+                }
+                _ => return false,
+            }
+        }
+    }
+
     /// Collects `visit.element`'s semantic node, if any, and queues its
     /// semantic children in reverse so they pop in logical order.
     fn collect_semantics_inner(
@@ -2565,6 +2599,13 @@ impl WidgetTree {
             if !group.label_attributes.is_empty() || state.text_attributes.is_some() {
                 Arc::make_mut(state.text_attributes.get_or_insert_with(Arc::default)).label = group.label_attributes;
             }
+        }
+        if role.is_none()
+            && collection.is_some_and(|context| context.item_index.is_some())
+            && (direct_sliver.is_some() || matches!(entry.widget.kind(), WidgetKind::IndexedSemantics { .. }))
+            && self.indexed_paint_only_item(entry)
+        {
+            role = Some(SemanticRole::GenericContainer);
         }
         if joins_text_merge || outside_semantic_scope || self.child_configuration_routes.omitted(element) {
             role = None;

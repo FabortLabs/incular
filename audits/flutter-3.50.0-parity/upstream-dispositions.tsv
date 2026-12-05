@@ -7396,7 +7396,7 @@ packages/flutter/test/widgets/list_view_test.dart	244	ListView large scroll jump
 packages/flutter/test/widgets/list_view_test.dart	371	ListView with shrink wrap in bounded context correctly uses cache extent	paired-match	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
 packages/flutter/test/widgets/list_view_test.dart	406	ListView hidden items should stay hidden if their semantics are updated	paired-match	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
 packages/flutter/test/widgets/list_view_test.dart	492	ListView automatically pad MediaQuery on axis	paired-match	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
-packages/flutter/test/widgets/list_view_test.dart	827	ListView.horizontal has implicit scrolling by default	paired-mismatch	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
+packages/flutter/test/widgets/list_view_test.dart	827	ListView.horizontal has implicit scrolling by default	paired-match	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
 packages/flutter/test/widgets/list_view_test.dart	547	ListView allows touch on children when reaching an edge and over-scrolling / settling	paired-match	upstream-list-view-input-and-extents.md
 packages/flutter/test/widgets/list_view_test.dart	640	ListView absorbs touch to stop scrolling when not at the edge	paired-match	upstream-list-view-input-and-extents.md
 packages/flutter/test/widgets/list_view_test.dart	706	Horizontal ListView, when over-scrolled at the end allows touches on children	paired-match	upstream-list-view-input-and-extents.md

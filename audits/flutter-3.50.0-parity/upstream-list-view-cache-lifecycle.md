@@ -53,10 +53,14 @@ The five further pinned cases passed on Flutter.
   untouched. Controls verify persistent view padding is unmodified,
   scoped updates preserve row identity, and scrolling does not
   rebuild unchanged cached rows to reapply the scope.
-- :827: both frameworks expose implicit scrolling for the short
-  horizontal list even with no scroll extent. Flutter matches a
-  nested three-node semantics shape. Incular presents the scroll
-  pane directly at the root, so this is a paired topology mismatch.
+- :827: a short horizontal list now exposes the same viewport,
+  implicit scroll owner, and anonymous indexed row beneath the
+  window. The owner reports index 0 and one child, without movement
+  actions while the list fits. In the pinned
+  `horizontal_list_indexed_blank_semantics_test.dart` control and
+  its native counterpart, the owner keeps its identity when the
+  list grows; movement actions remain on that owner only, and at
+  offset 400 its first visible index is 4.
 
 ## Custom delegate layout completion
 
