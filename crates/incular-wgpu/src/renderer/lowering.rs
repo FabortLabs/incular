@@ -968,6 +968,43 @@ impl WgpuRenderer {
                         }
                     }
                 }
+                PaintCommand::CanvasShader {
+                    brush,
+                    filter,
+                    blend_mode,
+                } => {
+                    if let Some(rrect) = self.canvas_shader_coverage(clip, transform, scale) {
+                        let brush = brush.clone().relative_to(rrect.rect.origin);
+                        if *blend_mode == BlendMode::SrcOver && filter.is_none() {
+                            append_rrect(
+                                batches,
+                                clip,
+                                self.ensure_gradient(&brush),
+                                rrect_instance(
+                                    rrect,
+                                    &brush,
+                                    transform,
+                                    scale,
+                                    self.target_width as f32,
+                                    self.target_height as f32,
+                                ),
+                            );
+                        } else if let Some(batch) = self.lower_canvas_layer(
+                            &[PaintCommand::RRect { rrect, brush }],
+                            transform,
+                            clip,
+                            scale,
+                            None,
+                            incular_painting::CanvasLayerPaint {
+                                color_filter: filter.as_deref().copied(),
+                                blend_mode: *blend_mode,
+                                ..Default::default()
+                            },
+                        )? {
+                            batches.push(batch);
+                        }
+                    }
+                }
                 PaintCommand::Rect { rect, color }
                 | PaintCommand::CanvasRect { rect, color } => {
                     if transform.is_translation()
@@ -2737,6 +2774,32 @@ impl WgpuRenderer {
         let index = self.canvas_group_count;
         self.canvas_group_count = index.checked_add(1).expect("Canvas group count exhausted");
         incular_painting::LayerId::canvas_group(index)
+    }
+
+    fn canvas_shader_coverage(
+        &self,
+        clip: ClipState,
+        transform: Transform,
+        scale: f32,
+    ) -> Option<RRect> {
+        let visible = clip_device_region(clip, scale, self.target_width, self.target_height)?;
+        let inverse = transform.inverse()?;
+        // Only the established clip should produce coverage. Enclose it in
+        // shader coordinates with a one-device-pixel guard so this quad's
+        // antialiasing stays offscreen or outside the clip.
+        let coverage = Rect::from_origin_size(
+            Offset::new(
+                (visible.x as f32 - 1.) / scale,
+                (visible.y as f32 - 1.) / scale,
+            ),
+            Size::new(
+                (visible.width as f32 + 2.) / scale,
+                (visible.height as f32 + 2.) / scale,
+            ),
+        );
+        inverse
+            .try_transform_rect_bbox(coverage)
+            .map(|bounds| RRect::new(bounds, incular_painting::CornerRadii::ZERO))
     }
 
     fn lower_canvas_layer(

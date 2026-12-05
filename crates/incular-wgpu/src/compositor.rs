@@ -212,6 +212,8 @@ pub(crate) fn commands_have_effects(commands: &[PaintCommand]) -> bool {
                 | PaintCommand::PushProjectiveTransform { .. }
         ) || matches!(command, PaintCommand::CanvasColor { color, blend_mode }
             if canvas_color_needs_layer(*color, *blend_mode))
+            || matches!(command, PaintCommand::CanvasShader { filter, blend_mode, .. }
+                if filter.is_some() || *blend_mode != BlendMode::SrcOver)
     })
 }
 
@@ -229,6 +231,7 @@ pub(crate) fn commands_have_destination_blend(commands: &[PaintCommand]) -> bool
         PaintCommand::CanvasColor { color, blend_mode } => {
             canvas_color_needs_layer(*color, *blend_mode)
         }
+        PaintCommand::CanvasShader { blend_mode, .. } => *blend_mode != BlendMode::SrcOver,
         PaintCommand::PushBackdropFilter {
             blur,
             enabled,
@@ -413,7 +416,7 @@ fn composition_bounds(
             }
         }
         match command {
-            PaintCommand::CanvasColor { .. } => return None,
+            PaintCommand::CanvasColor { .. } | PaintCommand::CanvasShader { .. } => return None,
             PaintCommand::Rect { rect, .. } | PaintCommand::CanvasRect { rect, .. } => {
                 let world = transform.transform_rect_bbox(*rect);
                 let candidate = if !transform.is_translation() {

@@ -150,6 +150,13 @@ pub enum PaintCommand {
         color: Color,
         blend_mode: BlendMode,
     },
+    /// A shader source over the active clip. The transform selects shader
+    /// coordinates, not the geometry that receives the paint.
+    CanvasShader {
+        brush: Brush,
+        filter: Option<Arc<ColorFilter>>,
+        blend_mode: BlendMode,
+    },
     /// A solid rectangle rasterized without fractional edge coverage.
     HardEdgeRect {
         rect: Rect,
@@ -1190,26 +1197,6 @@ fn canvas_needs_path_effect(paint: &Paint) -> bool {
         || canvas_shader_filter(paint).is_some()
 }
 
-fn canvas_brush_in_rect(mut brush: Brush, origin: Offset) -> Brush {
-    // Canvas shader positions are expressed in the canvas's local space.
-    // The analytic rectangle primitive instead samples relative to its box.
-    match &mut brush {
-        Brush::Solid(_) => {}
-        Brush::LinearGradient(gradient) => {
-            gradient.start = gradient.start - origin;
-            gradient.end = gradient.end - origin;
-        }
-        Brush::RadialGradient(gradient) => {
-            gradient.center = gradient.center - origin;
-            gradient.focal = gradient.focal.map(|focal| focal - origin);
-        }
-        Brush::SweepGradient(gradient) => {
-            gradient.center = gradient.center - origin;
-        }
-    }
-    brush
-}
-
 fn sorted_canvas_rect(rect: Rect) -> Option<Rect> {
     let a = rect.origin;
     let b = a + Offset::new(rect.size.width, rect.size.height);
@@ -1230,6 +1217,25 @@ impl Canvas {
         if blend_mode != BlendMode::Dst && (blend_mode != BlendMode::SrcOver || color.alpha != 0) {
             self.list.push(PaintCommand::CanvasColor {
                 color,
+                blend_mode,
+            });
+        }
+    }
+
+    /// Fills the active clip with the paint. Stroke settings do not apply.
+    /// The current transform maps the shader, without moving the clip.
+    pub fn draw_paint(&mut self, paint: &Paint) {
+        let blend_mode = paint.blend_mode_value();
+        if blend_mode == BlendMode::Dst {
+            return;
+        }
+        let brush = canvas_paint_brush(paint);
+        if let Brush::Solid(color) = brush.as_ref() {
+            self.draw_color(*color, blend_mode);
+        } else {
+            self.list.push(PaintCommand::CanvasShader {
+                brush: brush.into_owned(),
+                filter: canvas_shader_filter(paint).map(Arc::new),
                 blend_mode,
             });
         }
@@ -1439,7 +1445,7 @@ impl Canvas {
             if paint.is_anti_alias() {
                 self.rrect(
                     RRect::new(rect, crate::CornerRadii::ZERO),
-                    canvas_brush_in_rect(brush.into_owned(), rect.origin),
+                    brush.into_owned().relative_to(rect.origin),
                 );
                 return;
             }
@@ -1485,7 +1491,7 @@ impl Canvas {
         {
             self.rrect(
                 rounded,
-                canvas_brush_in_rect(canvas_paint_brush(paint).into_owned(), rounded.rect.origin),
+                canvas_paint_brush(paint).into_owned().relative_to(rounded.rect.origin),
             );
         } else if paint.style_value() == PaintStyle::Fill && !paint.is_anti_alias() {
             let radii = rounded.radii.normalized(rounded.rect.size);

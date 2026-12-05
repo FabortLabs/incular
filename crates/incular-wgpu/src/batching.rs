@@ -55,6 +55,7 @@ impl BatchPlan {
                 }
                 PaintCommand::Image { .. }
                 | PaintCommand::CanvasColor { .. }
+                | PaintCommand::CanvasShader { .. }
                 | PaintCommand::TintedAtlasSprite { .. }
                 | PaintCommand::LayerImage { .. }
                 | PaintCommand::ClipBacking { .. }

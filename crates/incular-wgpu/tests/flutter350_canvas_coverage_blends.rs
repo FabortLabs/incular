@@ -87,6 +87,89 @@ fn canvas_color_fills_the_destination_clip_without_following_the_draw_transform(
     }
 }
 
+#[test]
+fn canvas_paint_fills_the_clip_but_transforms_the_shader_coordinates() {
+    use incular_rendering::{ColorFilter, GradientStops, LinearGradient};
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No WGPU renderer for Canvas paint readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    let brush = LinearGradient::new(
+        Offset::ZERO,
+        Offset::new(8., 0.),
+        GradientStops::even(&[Color::BLACK, Color::WHITE]),
+    );
+    for sample in 0..4 {
+        let quarter_turn = sample == 1;
+        let filtered = sample == 2;
+        let collapsed = sample == 3;
+        let mut canvas = Canvas::default();
+        canvas.draw_color(Color::rgba(0, 32, 64, 255), BlendMode::Src);
+        canvas.save_clip(rect(2., 1., 12., 10.));
+        let translation = Transform::translation(Offset::new(4., 0.));
+        let transform = if collapsed {
+            Transform::scale_non_uniform(0., 1.)
+        } else if quarter_turn {
+            translation.then(Transform::rotation(std::f32::consts::FRAC_PI_2))
+        } else {
+            translation
+        };
+        canvas.save_transform(transform);
+        let mut paint = Paint::new().stroke().stroke_width(5.).brush(brush.clone());
+        if filtered {
+            paint = paint
+                .color_filter(ColorFilter::mode(
+                    Color::rgba(34, 153, 68, 255),
+                    BlendMode::SrcIn,
+                ))
+                .blend_mode(BlendMode::Src);
+        }
+        canvas.draw_paint(&paint);
+        canvas.restore();
+        canvas.restore();
+
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let bounds = rect(0., 0., 16., 12.);
+        let picture = tree.create_picture(canvas.finish(), bounds);
+        tree.set_children(root, vec![picture]);
+        tree.set_root(root);
+        let scene = tree
+            .record_offset_layer_for_image(root, bounds, 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&scene).unwrap();
+        for y in 0..12 {
+            for x in 0..16 {
+                let actual = premultiplied(&frame, x, y);
+                if !collapsed && (2..14).contains(&x) && (1..11).contains(&y) {
+                    if filtered {
+                        assert_eq!(actual, [34, 153, 68, 255], "filtered at ({x},{y})");
+                        continue;
+                    }
+                    let local_x = if quarter_turn {
+                        y as f32 + 0.5
+                    } else {
+                        x as f32 + 0.5 - 4.
+                    };
+                    let want = ((local_x / 8.).clamp(0., 1.) * 255.).round() as u8;
+                    assert_eq!(actual[3], 255, "sample {sample}, ({x},{y})");
+                    assert!(
+                        actual[..3].iter().all(|v| v.abs_diff(want) <= 1),
+                        "sample {sample}, ({x},{y}): {actual:?}, expected intensity {want}"
+                    );
+                } else {
+                    assert_eq!(actual, [0, 32, 64, 255], "sample {sample}, ({x},{y})");
+                }
+            }
+        }
+    }
+}
+
 fn read(
     renderer: &mut WgpuRenderer,
     mode: BlendMode,
