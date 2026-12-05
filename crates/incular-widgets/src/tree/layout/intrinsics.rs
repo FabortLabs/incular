@@ -396,6 +396,26 @@ impl WidgetTree {
             RenderKind::Box { desired, .. } | RenderKind::Shape { desired, .. } => {
                 Some(axis.main_extent(*desired))
             }
+            RenderKind::SizedOverflow { size, .. } => Some(axis.main_extent(*size)),
+            // Overflow limits apply when laying out the child, not when
+            // asking it for a natural extent.
+            RenderKind::Overflow { .. } => child_extent(cross),
+            RenderKind::Fractional {
+                width_factor,
+                height_factor,
+                ..
+            } => {
+                let (main_factor, cross_factor) = match axis {
+                    Axis::Horizontal => (width_factor, height_factor),
+                    Axis::Vertical => (height_factor, width_factor),
+                };
+                let main_factor = main_factor.unwrap_or(1.);
+                if main_factor == 0. {
+                    return None;
+                }
+                let extent = child_extent(cross * cross_factor.unwrap_or(1.))? / main_factor;
+                extent.is_finite().then_some(extent)
+            }
             RenderKind::Decorated { desired: None, has_content: false, .. } => Some(0.),
             RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Single(_)
