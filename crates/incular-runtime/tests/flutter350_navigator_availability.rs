@@ -141,6 +141,99 @@ fn initial_legacy_guard_reports_the_unguarded_then_guarded_root_in_one_frame() {
 }
 
 #[test]
+fn enabling_and_disabling_the_legacy_veto_keeps_the_child_mounted() {
+    let revision = Rc::new(Cell::new(0));
+    let calls = Rc::new(Cell::new(0));
+    let key = incular_widgets::internal::Key::String("same child".into());
+    let child = Widget::from(SizedBox::shrink()).with_key(key.clone());
+    let enabled = WillPopScope::new(
+        {
+            let calls = calls.clone();
+            move || {
+                calls.set(calls.get() + 1);
+                std::future::ready(false)
+            }
+        },
+        child.clone(),
+    );
+    let disabled = WillPopScope::without_veto(child);
+    let home = Widget::stateful_builder(revision.clone(), {
+        let revision = revision.clone();
+        move |_| {
+            if revision.get() == 1 {
+                disabled.clone().into()
+            } else {
+                enabled.clone().into()
+            }
+        }
+    });
+    let mut view = Mount::new(home, true);
+    view.draw(1);
+    let child_id = view.runtime.tree().element_with_key(&key).unwrap();
+    assert_eq!(
+        view.notices.borrow().as_slice(),
+        [("inner", false), ("inner", true)]
+    );
+    assert!(view.runtime.handle_back_button());
+
+    revision.set(1);
+    view.draw(2);
+    assert_eq!(view.runtime.tree().element_with_key(&key), Some(child_id));
+    assert!(!view.runtime.handle_back_button());
+
+    revision.set(2);
+    view.draw(3);
+    assert_eq!(view.runtime.tree().element_with_key(&key), Some(child_id));
+    assert!(view.runtime.handle_back_button());
+    assert_eq!(calls.get(), 2);
+    assert_eq!(
+        view.notices.borrow().as_slice(),
+        [
+            ("inner", false),
+            ("inner", true),
+            ("inner", false),
+            ("inner", true),
+        ]
+    );
+}
+
+#[test]
+fn rebuilding_an_existing_legacy_scope_keeps_its_callback_ahead_of_the_child() {
+    let revision = Rc::new(Cell::new(0));
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let inner = Widget::from(WillPopScope::new(
+        {
+            let calls = calls.clone();
+            move || {
+                calls.borrow_mut().push("inner");
+                std::future::ready(true)
+            }
+        },
+        SizedBox::shrink(),
+    ));
+    let outer = WillPopScope::new(
+        {
+            let calls = calls.clone();
+            move || {
+                calls.borrow_mut().push("outer");
+                std::future::ready(false)
+            }
+        },
+        inner.clone(),
+    );
+    let home = Widget::stateful_builder(revision.clone(), move |_| {
+        outer.clone().child(inner.clone()).into()
+    });
+    let mut view = Mount::new(home, true);
+    view.draw(1);
+    assert!(view.runtime.handle_back_button());
+    revision.set(1);
+    view.draw(2);
+    assert!(view.runtime.handle_back_button());
+    assert_eq!(calls.borrow().as_slice(), &["outer", "outer"]);
+}
+
+#[test]
 fn the_legacy_rejection_precedes_the_mounted_pop_scope_notification() {
     let allow_legacy = Rc::new(Cell::new(false));
     let reports = Rc::new(RefCell::new(Vec::new()));
@@ -250,24 +343,37 @@ fn mounted_legacy_vetoes_await_in_order_and_keep_the_owned_result_on_rejection()
 fn a_deferred_host_back_does_not_exit_early_or_pop_a_superseding_route() {
     use incular_widgets::BackButtonListener;
     use std::task::{Poll, Waker};
+    struct Retirement(Rc<Cell<usize>>);
+    impl Drop for Retirement {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
     let gate = Rc::new(RefCell::new((None::<bool>, None::<Waker>)));
     let calls = Rc::new(Cell::new(0));
+    let retired = Rc::new(Cell::new(0));
     let home = WillPopScope::new(
         {
             let gate = gate.clone();
             let calls = calls.clone();
+            let retired = retired.clone();
             move || {
                 calls.set(calls.get() + 1);
                 let gate = gate.clone();
-                std::future::poll_fn(move |cx| {
-                    let mut pending = gate.borrow_mut();
-                    if let Some(result) = pending.0.take() {
-                        Poll::Ready(result)
-                    } else {
-                        pending.1 = Some(cx.waker().clone());
-                        Poll::Pending
-                    }
-                })
+                let retirement = Retirement(retired.clone());
+                async move {
+                    let _retirement = retirement;
+                    std::future::poll_fn(move |cx| {
+                        let mut pending = gate.borrow_mut();
+                        if let Some(result) = pending.0.take() {
+                            Poll::Ready(result)
+                        } else {
+                            pending.1 = Some(cx.waker().clone());
+                            Poll::Pending
+                        }
+                    })
+                    .await
+                }
             }
         },
         SizedBox::shrink(),
@@ -304,10 +410,16 @@ fn a_deferred_host_back_does_not_exit_early_or_pop_a_superseding_route() {
     complete(false);
     view.draw(2);
     assert!(!view.runtime.take_deferred_host_back());
+    assert_eq!(retired.get(), 1);
 
     assert!(view.runtime.handle_back_button());
     view.nav.push(Route::new("/new", SizedBox::shrink()));
     view.draw(3);
+    assert_eq!(
+        retired.get(),
+        2,
+        "superseding the route releases the unanswered future"
+    );
     let replacement = view.nav.current().unwrap().id;
     complete(true);
     view.draw(4);
@@ -322,6 +434,7 @@ fn a_deferred_host_back_does_not_exit_early_or_pop_a_superseding_route() {
     assert_eq!(calls.get(), 3);
     complete(true);
     view.draw(6);
+    assert_eq!(retired.get(), 3);
     assert!(
         view.runtime.take_deferred_host_back(),
         "an allowed root bubbles back to the host"

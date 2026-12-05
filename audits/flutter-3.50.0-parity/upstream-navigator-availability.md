@@ -46,3 +46,17 @@ The unchanged original, three authored pinned probes, and 35 focused
 Rust tests passed. The Android Rust shell cross-checked for
 `aarch64-linux-android` with NDK r27c; the Kotlin shell compiled against
 API 35 and exposes the matching deferred-host callback descriptor.
+
+### Updating retained legacy scopes
+
+An authored pinned Flutter probe removes and reinstalls the veto
+while keeping the same child element. After the initial false/true
+pair, notifications report false when the callback is removed and
+true when it returns. Back only enters the callback when installed.
+
+The mounted native counterpart checks the same notification sequence,
+the same child element, and both Back outcomes. Rebuilding an
+existing scope with the same callback no longer moves it behind its
+child's callback in registration order. A superseding navigation
+also releases the old pending future without requiring it to wake.
+All 40 focused native tests passed; this adds no original credit.

@@ -32,7 +32,7 @@ type InstallBackRegistration = Rc<dyn Fn(&BackButtonDispatcher) -> Option<BackRe
 #[derive(Clone)]
 pub struct WillPopScope {
     child: Widget,
-    on_will_pop: WillPopCallback,
+    install: InstallBackRegistration,
 }
 
 impl WillPopScope {
@@ -41,19 +41,35 @@ impl WillPopScope {
     where
         F: Future<Output = bool> + 'static,
     {
+        let on_will_pop: WillPopCallback = Rc::new(move || Box::pin(on_will_pop()));
         Self {
             child: child.into(),
-            on_will_pop: Rc::new(move || Box::pin(on_will_pop())),
+            install: Rc::new(move |dispatcher| {
+                Some(dispatcher.register_will_pop(on_will_pop.clone()))
+            }),
         }
+    }
+
+    /// Retains the same scope widget without registering a veto.
+    #[must_use]
+    pub fn without_veto(child: impl Into<Widget>) -> Self {
+        Self {
+            child: child.into(),
+            install: Rc::new(|_| None),
+        }
+    }
+
+    /// Replaces the child without changing the callback registration.
+    #[must_use]
+    pub fn child(mut self, child: impl Into<Widget>) -> Self {
+        self.child = child.into();
+        self
     }
 }
 
 impl From<WillPopScope> for Widget {
     fn from(scope: WillPopScope) -> Self {
-        let install = Rc::new(move |dispatcher: &BackButtonDispatcher| {
-            Some(dispatcher.register_will_pop(scope.on_will_pop.clone()))
-        });
-        mount_back_registration(None, install, None, scope.child)
+        mount_back_registration(None, scope.install, None, scope.child)
     }
 }
 

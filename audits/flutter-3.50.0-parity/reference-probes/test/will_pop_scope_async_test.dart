@@ -24,6 +24,59 @@ Future<NavigatorState> mountNavigator(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('Adding and removing a legacy veto keeps the mounted child', (
+    tester,
+  ) async {
+    final navigator = GlobalKey<NavigatorState>();
+    final enabled = ValueNotifier(true);
+    addTearDown(enabled.dispose);
+    final notices = <bool>[];
+    var calls = 0;
+    Future<bool> veto() async {
+      calls++;
+      return false;
+    }
+
+    await tester.pumpWidget(
+      NotificationListener<NavigationNotification>(
+        onNotification: (notice) {
+          notices.add(notice.canHandlePop);
+          return true;
+        },
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: Navigator(
+            key: navigator,
+            onGenerateRoute: (_) => page<void>(
+              ValueListenableBuilder<bool>(
+                valueListenable: enabled,
+                builder: (_, active, child) => WillPopScope(
+                  onWillPop: active ? veto : null,
+                  child: child!,
+                ),
+                child: const Text('Same child'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(notices, [false, true]);
+    final mounted = tester.element(find.text('Same child'));
+    expect(await navigator.currentState!.maybePop<void>(), true);
+    enabled.value = false;
+    await tester.pumpAndSettle();
+    expect(notices, [false, true, false]);
+    expect(await navigator.currentState!.maybePop<void>(), false);
+    enabled.value = true;
+    await tester.pumpAndSettle();
+    expect(notices, [false, true, false, true]);
+    expect(await navigator.currentState!.maybePop<void>(), true);
+    expect(calls, 2);
+    expect(tester.element(find.text('Same child')), same(mounted));
+  });
+
   testWidgets('A legacy rejection does not notify the modern PopScope', (
     tester,
   ) async {
