@@ -307,6 +307,9 @@ pub enum PaintCommand {
         profile: BlurProfile,
         tile_mode: crate::TileMode,
         sample_bounds: Option<BlurSampleBounds>,
+        /// Local Gaussian axes for a directionally placed unbounded blur.
+        /// Otherwise `blur` is already in the target's logical axes.
+        placement: Option<Arc<Transform>>,
         generation: u64,
         bounds: Rect,
     },

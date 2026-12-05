@@ -18,41 +18,6 @@ use crate::d3d11 as wgpu;
 // A lone backdrop Gaussian defaults to Mirror, unlike a subtree image filter.
 const BACKDROP_GAUSSIAN_TILE: incular_painting::TileMode = incular_painting::TileMode::Mirror;
 
-fn backdrop_gaussian_for_placement(
-    blur: GaussianBlur,
-    transform: Transform,
-    allow_projected_axes: bool,
-) -> BackdropGaussian {
-    if let Some(blur) = blur.after_axis_aligned_placement(transform) {
-        return BackdropGaussian { blur, axes: None };
-    }
-    let fallback = BackdropGaussian { blur, axes: None };
-    let [xx, yx, xy, yy, _, _] = transform.coefficients();
-    let [x, y] = [f64::from(blur.sigma_x), f64::from(blur.sigma_y)];
-    if !allow_projected_axes {
-        return fallback;
-    }
-    let width = xx.hypot(yx);
-    let height = xy.hypot(yy);
-    if !width.is_finite()
-        || !height.is_finite()
-        || width == 0.
-        || height == 0.
-        || !transform.has_drawable_area()
-    {
-        return fallback;
-    }
-    // Each local Gaussian convolves along a projected basis vector. The
-    // two passes remain separable in those local axes under shear.
-    BackdropGaussian {
-        blur: GaussianBlur::new((x * width) as f32, (y * height) as f32),
-        axes: Some([
-            [(xx / width) as f32, (yx / width) as f32],
-            [(xy / height) as f32, (yy / height) as f32],
-        ]),
-    }
-}
-
 impl WgpuRenderer {
     /// Starts a frame: forgets the previous frame's captures and returns
     /// their textures to the pool.
@@ -123,7 +88,7 @@ impl WgpuRenderer {
                 for stage in filter.stages() {
                     stages.push(match stage {
                         incular_painting::ImageFilter::Blur(blur) => BackdropStage::Blur {
-                            blur: backdrop_gaussian_for_placement(blur, transform, true),
+                            blur: PlacedGaussian::for_placement(blur, transform, true),
                             tile_mode: implicit_tile,
                             bounds: None,
                         },
@@ -145,7 +110,7 @@ impl WgpuRenderer {
                                 None => None,
                             };
                             BackdropStage::Blur {
-                                blur: backdrop_gaussian_for_placement(
+                                blur: PlacedGaussian::for_placement(
                                     sampled.blur, transform, bounds.is_none(),
                                 ),
                                 tile_mode: sampled.tile_mode,
@@ -211,7 +176,7 @@ impl WgpuRenderer {
                 )
             }
             (None, None) => {
-                let blur = backdrop_gaussian_for_placement(blur, transform, true);
+                let blur = PlacedGaussian::for_placement(blur, transform, true);
                 let [sigma_x, sigma_y] = blur.physical_sigma(scale);
                 let factor = choose_blur_downsample_factor(sigma_x.max(sigma_y));
                 let ([margin_x, margin_y], align) = if let Some([x_axis, y_axis]) = blur.axes {

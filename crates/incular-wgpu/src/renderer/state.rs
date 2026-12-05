@@ -588,6 +588,7 @@ impl WgpuRenderer {
                     layer,
                     blur,
                     bounds,
+                    placement,
                     ..
                 } => {
                     let source_warm = self.offscreen_cache.contains_key(layer);
@@ -595,8 +596,10 @@ impl WgpuRenderer {
                     let physical = result
                         .map(|entry| (entry.width, entry.height))
                         .unwrap_or_else(|| {
+                            let support = placement.as_deref()
+                                .map_or(*blur, |p| blur.projected_support(*p));
                             physical_debug_size(
-                                blur_bounds(*bounds, blur.sigma_x, blur.sigma_y),
+                                blur_bounds(*bounds, support.sigma_x, support.sigma_y),
                                 scale,
                             )
                         });

@@ -213,7 +213,7 @@ pub(crate) struct BackdropRegion {
 #[derive(Clone, Debug)]
 pub(crate) enum BackdropOp {
     /// A Gaussian blur, sigma in logical pixels.
-    Blur(BackdropGaussian),
+    Blur(PlacedGaussian),
     /// `ImageFilter.matrix`: each output device pixel shows the backdrop at
     /// this transform of its position.
     Matrix(Transform, ImageSampling),
@@ -225,12 +225,47 @@ pub(crate) enum BackdropOp {
 
 /// The target-space Gaussian, optionally with projected pass directions.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BackdropGaussian {
+pub(crate) struct PlacedGaussian {
     pub(crate) blur: GaussianBlur,
     pub(crate) axes: Option<[[f32; 2]; 2]>,
 }
 
-impl BackdropGaussian {
+impl PlacedGaussian {
+    pub(crate) fn for_placement(
+        blur: GaussianBlur,
+        transform: Transform,
+        allow_projected_axes: bool,
+    ) -> Self {
+        if let Some(blur) = blur.after_axis_aligned_placement(transform) {
+            return PlacedGaussian { blur, axes: None };
+        }
+        let fallback = PlacedGaussian { blur, axes: None };
+        let [xx, yx, xy, yy, _, _] = transform.coefficients();
+        let [x, y] = [f64::from(blur.sigma_x), f64::from(blur.sigma_y)];
+        if !allow_projected_axes {
+            return fallback;
+        }
+        let width = xx.hypot(yx);
+        let height = xy.hypot(yy);
+        if !width.is_finite()
+            || !height.is_finite()
+            || width == 0.
+            || height == 0.
+            || !transform.has_drawable_area()
+        {
+            return fallback;
+        }
+        // Each local Gaussian convolves along a projected basis vector. The
+        // two passes remain separable in those local axes under shear.
+        PlacedGaussian {
+            blur: GaussianBlur::new((x * width) as f32, (y * height) as f32),
+            axes: Some([
+                [(xx / width) as f32, (yx / width) as f32],
+                [(xy / height) as f32, (yy / height) as f32],
+            ]),
+        }
+    }
+
     pub(crate) fn physical_sigma(self, scale: f32) -> [f32; 2] {
         [self.blur.sigma_x, self.blur.sigma_y].map(|sigma| normalize_sigma(sigma * scale))
     }
@@ -241,7 +276,7 @@ impl BackdropGaussian {
 pub(crate) enum BackdropStage {
     /// A Gaussian blur, sigma in logical pixels.
     Blur {
-        blur: BackdropGaussian,
+        blur: PlacedGaussian,
         tile_mode: incular_painting::TileMode,
         bounds: Option<BlurMaskBounds>,
     },

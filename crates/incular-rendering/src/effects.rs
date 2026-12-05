@@ -44,6 +44,15 @@ impl GaussianBlur {
             None
         }
     }
+
+    /// Target-space radii expressed as sigmas for a conservative support
+    /// rectangle. These are bounds, not the sigmas of a target-axis blur.
+    #[must_use]
+    pub fn projected_support(self, placement: Transform) -> Self {
+        let x = placement.transform_vector(Offset::new(self.sigma_x, 0.));
+        let y = placement.transform_vector(Offset::new(0., self.sigma_y));
+        Self::new(x.x.abs() + y.x.abs(), x.y.abs() + y.y.abs())
+    }
 }
 
 /// Per-channel extremum selected over a rectangular source neighborhood.

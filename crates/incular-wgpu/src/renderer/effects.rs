@@ -224,7 +224,12 @@ impl WgpuRenderer {
         profile: BlurProfile,
         tile_mode: incular_painting::TileMode,
         sample_bounds: Option<&incular_painting::BlurSampleBounds>,
+        placement: Option<Transform>,
     ) -> Result<Option<DrawBatch>, RendererError> {
+        let placed = placement.map(|transform| {
+            PlacedGaussian::for_placement(blur, transform, true)
+        }).unwrap_or(PlacedGaussian { blur, axes: None });
+        let blur = placed.blur;
         let LayerGroup {
             scale,
             layer,
@@ -234,6 +239,7 @@ impl WgpuRenderer {
         } = group;
         let exact_windows = if profile == BlurProfile::CoverageMask
             && sample_bounds.is_none()
+            && placed.axes.is_none()
             && tile_mode == incular_painting::TileMode::Decal
             && matches!(
                 self.config.format,
@@ -285,6 +291,7 @@ impl WgpuRenderer {
             tile_mode,
             sample_bounds,
             exact_windows.filter(|_| scan.is_some()),
+            placed.axes,
         )?
         else {
             return Ok(None);
@@ -575,6 +582,7 @@ impl WgpuRenderer {
                 incular_painting::TileMode::Decal,
                 None,
                 None,
+                None,
             )?
             else {
                 return Ok(Vec::new());
@@ -671,12 +679,21 @@ impl WgpuRenderer {
         tile_mode: incular_painting::TileMode,
         sample_bounds: Option<&incular_painting::BlurSampleBounds>,
         exact_windows: Option<[usize; 2]>,
+        axes: Option<[[f32; 2]; 2]>,
     ) -> Result<Option<CachedEffect>, RendererError> {
+        let support = if let Some([x, y]) = axes {
+            GaussianBlur::new(
+                blur.sigma_x * x[0].abs() + blur.sigma_y * y[0].abs(),
+                blur.sigma_x * x[1].abs() + blur.sigma_y * y[1].abs(),
+            )
+        } else {
+            blur
+        };
         let Some(CachedEffect {
             origin: effect_origin,
             width,
             height,
-        }) = self.blur_effect_placement(source_bounds, blur, scale)?
+        }) = self.blur_effect_placement(source_bounds, support, scale)?
         else {
             return Ok(None);
         };
@@ -753,12 +770,17 @@ impl WgpuRenderer {
                 (relative.y * scale).to_bits(),
             ]);
         }
+        if let Some(axes) = axes {
+            for (bits, coordinate) in matrix_bits[..4].iter_mut().zip(axes.into_iter().flatten()) {
+                *bits = coordinate.to_bits();
+            }
+        }
         let stage_bits = [
             tile_mode as u32,
             u32::from(bounded.is_some()),
             profile as u32,
             u32::from(exact_windows.is_some()),
-            0,
+            u32::from(axes.is_some()),
             0,
             0,
         ];
@@ -850,7 +872,9 @@ impl WgpuRenderer {
             opaque_normalization: masked.is_some(),
             downsample_factor,
         };
-        let blurred = if let Some(windows) = exact_windows {
+        let blurred = if let Some(axes) = axes {
+            self.encode_directional_blur(&mut passes, &job, axes, [width, height])
+        } else if let Some(windows) = exact_windows {
             self.encode_exact_coverage_blur(&mut passes, &job, windows)
         } else {
             self.encode_blur(&mut passes, &job)

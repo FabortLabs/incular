@@ -91,6 +91,63 @@ fn foreground_gaussian_follows_scale_and_quarter_turn_placement() {
 }
 
 #[test]
+fn foreground_gaussian_follows_diagonal_placement() {
+    use incular_widgets::{Center, Transform};
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let extent = Size::new(48., 48.);
+    let mut tree = WidgetTree::new();
+    let mut retained = None;
+    let mut capture = |angle, sigma_y, wrapped| {
+        let filter = ImageFiltered::new(
+            ImageFilter::blur(4., sigma_y),
+            Widget::box_(Size::new(4., 4.), Color::from_argb32(0xffff0000)),
+        )
+        .unwrap();
+        let placed = Widget::from(Transform::rotation(angle, filter));
+        let painted = if wrapped {
+            let blue = ColorFilter::mode(
+                Color::rgba(0, 0, 255, 255),
+                incular_rendering::BlendMode::SrcIn,
+            )
+            .unwrap();
+            Widget::from(ColorFiltered::new(blue, placed))
+        } else {
+            placed
+        };
+        let widget = RepaintBoundary::new(Center::new(painted)).into();
+        let root = if let Some(root) = retained {
+            tree.update(root, widget).unwrap();
+            root
+        } else {
+            let root = tree.mount(widget).unwrap();
+            retained = Some(root);
+            root
+        };
+        tree.layout(Constraints::tight(extent)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let snapshot = tree.record_repaint_boundary_for_image(root, 1.).unwrap();
+        let frame = renderer.capture_layer_image(&snapshot).unwrap();
+        [(19, 19), (28, 28), (19, 28), (28, 19), (21, 26)]
+            .map(|(x, y)| frame.rgba8[(y * 48 + x) * 4 + 3])
+    };
+
+    let flat = capture(0., 0., false);
+    assert_eq!(&flat[..4], &[0, 0, 0, 0]);
+    let angle = std::f32::consts::FRAC_PI_4;
+    let single = capture(angle, 0., false);
+    assert!(single[0] > 20 && single[1] > 20, "{single:?}");
+    assert_eq!(&single[2..4], &[0, 0]);
+    let dual = capture(angle, 2., false);
+    assert!(dual[4] > single[4], "single={single:?}, dual={dual:?}");
+    assert_eq!(capture(angle, 0., true), single);
+}
+
+#[test]
 fn an_enclosing_color_filter_does_not_crop_the_blurred_child() {
     let io = tokio::runtime::Builder::new_current_thread()
         .build()

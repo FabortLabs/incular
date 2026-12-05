@@ -3595,11 +3595,14 @@ impl LayerTree {
                 tile_mode,
                 sample_bounds,
             } => {
-                let blur = if sample_bounds.is_none() {
-                    blur.after_axis_aligned_placement(world_transform).unwrap_or(blur)
+                let mapped = if sample_bounds.is_none() {
+                    blur.after_axis_aligned_placement(world_transform)
                 } else {
-                    blur
+                    Some(blur)
                 };
+                let placement = (mapped.is_none() && tile_mode == crate::TileMode::Decal)
+                    .then(|| self.matrix_stage(id, world_transform));
+                let blur = mapped.unwrap_or(blur);
                 let bounds = self
                     .effect_source_bounds(id, world_transform)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
@@ -3614,13 +3617,21 @@ impl LayerTree {
                 } else {
                     profile.without_rectangle()
                 };
+                let generation = if world_transform.is_translation() {
+                    self.subtree_generation(id)
+                } else {
+                    let [a, b, c, d, _, _] = world_transform.coefficients();
+                    let linear = Transform::from_coefficients([a, b, c, d, 0., 0.]);
+                    self.subtree_generation(id) ^ transform_generation(linear)
+                };
                 out.push(PaintCommand::PushBlur {
                     layer: id,
                     blur,
                     profile,
                     tile_mode,
                     sample_bounds,
-                    generation: self.subtree_generation(id),
+                    placement,
+                    generation,
                     bounds,
                 });
                 // The clip applies after filtering. It cannot discard the
@@ -4510,9 +4521,11 @@ impl LayerTree {
             LayerKind::Leader { offset, .. } => {
                 child_bounds(leader_world_transform(world_transform, *offset))
             }
-            LayerKind::Blur { blur, sample_bounds, .. } => {
+            LayerKind::Blur { blur, sample_bounds, tile_mode, .. } => {
                 let blur = if sample_bounds.is_none() {
-                    blur.after_axis_aligned_placement(world_transform).unwrap_or(*blur)
+                    blur.after_axis_aligned_placement(world_transform).unwrap_or_else(|| {
+                        if *tile_mode == crate::TileMode::Decal { blur.projected_support(world_transform) } else { *blur }
+                    })
                 } else {
                     *blur
                 };

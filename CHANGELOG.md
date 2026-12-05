@@ -903,6 +903,8 @@ a version and date when publishing.
 
 - Foreground Gaussian filters now scale and swap their kernels with
   axis-aligned placement. Enclosing effects keep the enlarged halo.
+  Unbounded Decal blurs also follow diagonal placement. Exhaustive
+  `PaintCommand::PushBlur` patterns must account for `placement`.
 
 - Projective transforms now use either sign of a finite, nonzero
   homogeneous divisor for pointer input, while retaining separate

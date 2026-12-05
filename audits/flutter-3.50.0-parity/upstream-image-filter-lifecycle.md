@@ -125,3 +125,14 @@ profiles of their scaled, wrapped, and quarter-turn controls. Arbitrary
 foreground placement and bounded blur are outside this comparison; no
 original registration was added.
 The pinned probe and three focused Vulkan filter checks passed.
+
+### Diagonal foreground Gaussian placement
+
+The pinned foreground diagonal probe uses a 45-degree transform. It
+checks a one-axis halo, clear perpendicular controls, a second active
+axis, and preserving the halo inside an enclosing color filter. Vulkan
+previously left both requested diagonal samples clear. It now consumes
+the local blur placement, accounts for its projected paint support and
+uses directional sampling. The pinned probe and all three focused Vulkan
+foreground checks passed; this is not a cross-renderer golden. This
+comparison covers unbounded Decal blur and adds no original registration.

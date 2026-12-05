@@ -1640,6 +1640,7 @@ impl WgpuRenderer {
                     profile,
                     tile_mode,
                     sample_bounds,
+                    placement,
                     generation,
                     bounds,
                 } => {
@@ -1670,6 +1671,7 @@ impl WgpuRenderer {
                         *profile,
                         *tile_mode,
                         sample_bounds.as_ref(),
+                        placement.as_deref().copied(),
                     )? {
                         batches.push(batch);
                     }

@@ -516,8 +516,9 @@ fn composition_bounds(
                 add_composition_bounds(&mut bounds, *rect);
             }
             PaintCommand::PushBlur {
-                bounds: rect, blur, ..
+                bounds: rect, blur, placement, ..
             } => {
+                let blur = placement.as_deref().map_or(*blur, |p| blur.projected_support(*p));
                 add_composition_bounds(&mut bounds, blur_bounds(*rect, blur.sigma_x, blur.sigma_y))
             }
             PaintCommand::PushMorphology {
