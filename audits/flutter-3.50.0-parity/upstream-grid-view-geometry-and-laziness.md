@@ -142,6 +142,17 @@ also retains its input session and accepts text on reveal. Three pinned
 Flutter probes and 61 focused Rust tests passed. These supplementary
 comparisons do not change the upstream registration count.
 
+The pinned lookup-and-reorder control adds the application callback in
+the same update that swaps two keys. For a visible or parked local
+tile, the old state moves only when the callback returns its new
+index. A null result keeps the old index for reconciliation, so the
+key arriving at a different slot mounts fresh. Incular previously
+inferred the move from the final keys even after a null result. The
+ownership transition now uses the callback result already obtained
+for the active and parked cache, with one lookup per key. Four pinned
+variants and 46 focused Rust checks passed. This covers adding a
+lookup to a packed grid, not the already-independent reorder path.
+
 A `SliverLayoutBuilder` control changes the physical viewport width
 from 800 to 400. The generated grid goes from four columns to two,
 and tile 5 keeps its mounted state as its origin moves from

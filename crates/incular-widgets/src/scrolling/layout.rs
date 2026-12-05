@@ -779,7 +779,7 @@ pub(super) struct GridRenderSliver {
     pub(super) layout_keyed_tiles: bool,
     pub(super) explicit_children: Option<Rc<Vec<Widget>>>,
     pending_child_rebuilds: RefCell<Vec<(usize, Widget)>>,
-    pending_static_moves: RefCell<Vec<(usize, usize)>>,
+    pending_child_moves: RefCell<Vec<(usize, usize)>>,
     packing_identity: u64,
     columns: usize,
 }
@@ -802,7 +802,7 @@ impl GridRenderSliver {
             layout_keyed_tiles: false,
             explicit_children: None,
             pending_child_rebuilds: RefCell::new(Vec::new()),
-            pending_static_moves: RefCell::new(Vec::new()),
+            pending_child_moves: RefCell::new(Vec::new()),
             packing_identity: incular_core::UniqueKey::new().id(),
             columns: 0,
         }
@@ -825,7 +825,7 @@ impl RenderSliver for GridRenderSliver {
                 identity: self.packing_identity,
                 columns: packed_columns,
                 rebuilds: self.pending_child_rebuilds.take(),
-                moves: self.pending_static_moves.take(),
+                moves: self.pending_child_moves.take(),
             });
         }
     }
@@ -5880,14 +5880,19 @@ fn adopt_indexed_keep_alives(
     ) {
         fresh.packing_identity = retained.packing_identity;
         let static_lookup = explicit_grid_relocations(fresh, retained);
+        let promotion = observe_grid_promotion_lookup(fresh, retained);
         transfer_keep_alives(
             &retained.widgets,
             &mut fresh.widgets,
             fresh.item_count,
             |index| fresh.builder.build(index),
-            fresh.find_child_index.as_ref().or(static_lookup.as_ref()),
+            promotion.as_ref().map(|promotion| &promotion.lookup)
+                .or(fresh.find_child_index.as_ref()).or(static_lookup.as_ref()),
             probes,
         );
+        if let Some(promotion) = promotion {
+            *fresh.pending_child_moves.get_mut() = promotion.moves.take();
+        }
         // An explicit list replacement updates the children that were
         // mounted at the start of this rebuild, before the new layout
         // discards cache entries. Do not queue unmaterialized slots, or
@@ -5925,6 +5930,49 @@ fn adopt_indexed_keep_alives(
         return true;
     }
     false
+}
+
+struct GridPromotion {
+    lookup: ListIndexLookup,
+    moves: Rc<RefCell<Vec<(usize, usize)>>>,
+}
+
+/// Capture the destinations the new delegate actually returned when
+/// packing changes to independent tiles. Do not call the application a
+/// second time, or infer an index from a key the callback did not accept.
+fn observe_grid_promotion_lookup(
+    fresh: &GridRenderSliver,
+    retained: &GridRenderSliver,
+) -> Option<GridPromotion> {
+    if !fresh.layout_keyed_tiles || retained.layout_keyed_tiles {
+        return None;
+    }
+    let lookup = fresh.find_child_index.as_ref()?;
+    let callback = lookup.index.clone();
+    let old_slots: HashMap<_, _> = retained
+        .widgets
+        .iter()
+        .filter_map(|(&index, widget)| widget.key().map(|key| (key.clone(), index)))
+        .collect();
+    let moves = Rc::new(RefCell::new(Vec::new()));
+    let recorded = moves.clone();
+    let index = Rc::new(move |key: &WidgetKey| {
+        let destination = callback(key);
+        if let Some(new) = destination
+            && let Some(&old) = old_slots.get(key)
+            && old != new
+        {
+            recorded.borrow_mut().push((old, new));
+        }
+        destination
+    });
+    Some(GridPromotion {
+        lookup: ListIndexLookup {
+            index,
+            include_active: lookup.include_active,
+        },
+        moves,
+    })
 }
 
 /// Static children provide their own key-to-index mapping. Scan the new
@@ -5971,7 +6019,7 @@ fn explicit_grid_relocations(
     if moves.is_empty() {
         return None;
     }
-    *fresh.pending_static_moves.get_mut() = moves;
+    *fresh.pending_child_moves.get_mut() = moves;
     Some(ListIndexLookup {
         index: Rc::new(move |key| destinations.get(key).copied()),
         include_active: false,

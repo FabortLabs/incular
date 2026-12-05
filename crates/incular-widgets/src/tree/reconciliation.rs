@@ -2630,11 +2630,11 @@ impl WidgetTree {
                 grid.rebuilds.clear();
             }
         }
-        let mut static_moves = FastHashMap::default();
+        let mut grid_moves = FastHashMap::default();
         for grid in &mut packed_grids {
             let scope = grid.path.scope_path();
             if reflow.contains_key(&scope) {
-                static_moves.extend(grid.moves.drain(..).map(|(old, new)| ((scope, old), new)));
+                grid_moves.extend(grid.moves.drain(..).map(|(old, new)| ((scope, old), new)));
             } else {
                 grid.moves.clear();
             }
@@ -2656,7 +2656,7 @@ impl WidgetTree {
                             })?;
                         }
                         if !reflow.is_empty() {
-                            tree.park_reflowing_grid_tiles(element_id, &reflow, &static_moves, &old_ids, desired);
+                            tree.park_reflowing_grid_tiles(element_id, &reflow, &grid_moves, &old_ids, desired);
                         }
                         Ok(())
                     },
@@ -2874,13 +2874,12 @@ impl WidgetTree {
         &mut self,
         owner: ElementId,
         scopes: &FastHashMap<u32, (usize, usize)>,
-        static_moves: &FastHashMap<(u32, usize), usize>,
+        grid_moves: &FastHashMap<(u32, usize), usize>,
         old_rows: &[SliverChildId],
         desired: &[DesiredDynamicChild<SliverChildId>],
     ) {
         let mut packed_destinations = FastHashMap::default();
         let mut direct_destinations = FastHashMap::default();
-        let mut keyed_destinations = FastHashMap::default();
         for (position, new) in desired.iter().enumerate() {
             let scope = new.key.scope_path();
             let Some(&(_, new_columns)) = scopes.get(&scope) else {
@@ -2889,9 +2888,6 @@ impl WidgetTree {
             if new_columns == 0 {
                 if let Some(index) = new.key.item_index() {
                     direct_destinations.insert((scope, index), (position, &new.widget));
-                    if let Some(key) = new.widget.key() {
-                        keyed_destinations.insert((scope, key), (position, &new.widget));
-                    }
                 }
             } else {
                 for cell in new.widget.children_refs() {
@@ -2908,7 +2904,7 @@ impl WidgetTree {
             direct: FastHashMap::default(),
             replaced_roots: FastHashSet::default(),
         };
-        let move_destinations: FastHashSet<_> = static_moves
+        let move_destinations: FastHashSet<_> = grid_moves
             .iter()
             .map(|(&(scope, _), &to)| (scope, to))
             .collect();
@@ -2947,17 +2943,14 @@ impl WidgetTree {
                         continue;
                     };
                     let old_widget = &self.element_live(child, "grid cell contents").widget;
-                    let target = match old_widget.key() {
-                        Some(key) => keyed_destinations.get(&(scope, key)),
-                        None => direct_destinations.get(&(scope, *index)),
-                    };
-                    if let Some(&(position, widget)) = target
+                    let destination = grid_moves.get(&(scope, *index)).copied().unwrap_or(*index);
+                    if let Some(&(position, widget)) = direct_destinations.get(&(scope, destination))
                         && compatible(old_widget, widget)
                     {
                         reflow.direct.insert(position, child);
                     }
                 } else {
-                    let movement = static_moves.get(&(scope, *index)).copied();
+                    let movement = grid_moves.get(&(scope, *index)).copied();
                     if movement.is_none() && move_destinations.contains(&(scope, *index)) {
                         // The old occupant cannot claim the incoming tile's
                         // generated slot, even when its row also changes.

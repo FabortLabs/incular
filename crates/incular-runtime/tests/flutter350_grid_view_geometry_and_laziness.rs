@@ -1528,3 +1528,79 @@ fn a_moved_static_grid_key_displaces_the_old_occupant_during_reflow() {
     assert!(probe.bounds(0).is_none());
     assert_eq!(probe.bounds(40).unwrap().origin, Offset::new(400., 800.));
 }
+
+#[test]
+fn a_newly_enabled_grid_lookup_controls_a_keyed_move() {
+    use incular_widgets::{KeepAlive, internal::Key};
+    use std::cell::Cell;
+
+    for (remap, parked) in [(true, false), (false, false), (true, true), (false, true)] {
+        let controller = ScrollController::new();
+        let initialized = Rc::new(Cell::new(0));
+        let lookup_calls = Rc::new(Cell::new(0));
+        let grid = |swapped| {
+            let initialized = initialized.clone();
+            let mut grid = GridView::builder(
+                120,
+                SliverGridDelegate::fixed_cross_axis_count(4).main_axis_extent(55.),
+                move |slot| {
+                    let index = moved_tile(slot, swapped);
+                    if index == 5 {
+                        let initialized = initialized.clone();
+                        let editor = Widget::with_mounted_value(
+                            move || initialized.set(initialized.get() + 1),
+                            |_, _| Widget::box_(Size::new(200., 55.), MARK),
+                        );
+                        Widget::from(KeepAlive::new(true, editor)).with_key(5_u64)
+                    } else {
+                        tile(index)
+                    }
+                },
+            )
+            .controller(controller.clone())
+            .cache_extent(0.);
+            if swapped {
+                let lookup_calls = lookup_calls.clone();
+                grid = grid.find_child_index_callback(move |key| {
+                    if key == &Key::from(5_u64) {
+                        lookup_calls.set(lookup_calls.get() + 1);
+                    }
+                    match key {
+                        Key::Value(id) if remap => Some(moved_tile(*id as usize, true)),
+                        _ => None,
+                    }
+                });
+            }
+            grid
+        };
+        let mut probe = Probe::new(grid(false));
+        probe.frame();
+        let tree = probe.runtime.tree();
+        let root = tree.root().unwrap();
+        let before = tree.element_with_key(&5_u64.into()).unwrap();
+        if parked {
+            assert!(controller.jump_to(1000.));
+            probe.frame();
+            assert!(!probe.visible(5));
+        }
+        probe
+            .runtime
+            .schedule_update(root, scene(grid(true)))
+            .unwrap();
+        probe.frame();
+        if parked {
+            assert!(!probe.visible(5));
+            assert!(controller.jump_to(0.));
+            probe.frame();
+        }
+        assert_eq!(lookup_calls.get(), 1);
+        let after = probe
+            .runtime
+            .tree()
+            .element_with_key(&5_u64.into())
+            .unwrap();
+        assert_eq!(after == before, remap);
+        assert_eq!(initialized.get(), if remap { 1 } else { 2 });
+        assert_eq!(probe.bounds(5).unwrap().origin, Offset::ZERO);
+    }
+}
