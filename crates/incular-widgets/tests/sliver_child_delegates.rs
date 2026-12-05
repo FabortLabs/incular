@@ -6,9 +6,10 @@ use incular_core::{Color, Size};
 use incular_semantics::SemanticRole;
 use incular_widgets::internal::WidgetTree;
 use incular_widgets::{
-    CustomScrollView, GridView, IndexedSemantics, ListView, MediaQuery, MediaQueryData, Semantics,
-    SizedBox, SliverChildBuilderDelegate, SliverChildDelegate, SliverChildListDelegate,
-    SliverGridDelegate, SliverList, Widget,
+    CustomScrollView, Directionality, GridView, IndexedSemantics, ListView, MediaQuery,
+    MediaQueryData, PageController, PageView, Semantics, SizedBox, SliverChildBuilderDelegate,
+    SliverChildDelegate, SliverChildListDelegate, SliverGridDelegate, SliverList, TextDirection,
+    Widget,
 };
 
 fn row(index: usize) -> Widget {
@@ -251,4 +252,56 @@ fn mounted_grid_clears_and_restores_scroll_index_on_the_same_owner() {
     assert_eq!(check(&mut tree, None), owner);
     tree.update(root, scene(true)).unwrap();
     assert_eq!(check(&mut tree, Some(0)), owner);
+}
+
+#[test]
+fn page_delegate_controls_the_scroll_index_through_real_page_changes() {
+    let mut tree = WidgetTree::new();
+    let controller = PageController::new();
+    let delegate = SliverChildListDelegate::new([
+        row(0),
+        Widget::from(IndexedSemantics::new(42, row(1))),
+        row(2),
+    ])
+    .add_semantic_indexes(false);
+    tree.mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            PageView::custom(delegate)
+                .allow_implicit_scrolling(true)
+                .controller(controller.clone()),
+        )
+        .into(),
+    )
+    .unwrap();
+    for (page, expected) in [(0, None), (1, Some(42)), (2, None)] {
+        if page != 0 {
+            assert!(controller.jump_to_page(page));
+        }
+        tree.layout(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+        tree.update_semantics();
+        let scroll = tree
+            .semantics()
+            .iter()
+            .find_map(|(_, node)| {
+                (node.role == SemanticRole::ScrollView)
+                    .then_some(node.state.scroll_metrics.as_ref())
+                    .flatten()
+            })
+            .expect("page scroll owner");
+        assert_eq!(scroll.offset, page as f64 * 100.);
+        assert_eq!(scroll.child_count, None);
+        assert_eq!(scroll.first_visible_index, expected);
+        let visible: Vec<_> = tree
+            .semantics()
+            .iter()
+            .filter_map(|(_, node)| {
+                (node.role == SemanticRole::ListItem && !node.state.hidden)
+                    .then_some(node.label.as_deref())
+                    .flatten()
+            })
+            .collect();
+        assert_eq!(visible, [format!("row {page}").as_str()]);
+    }
 }

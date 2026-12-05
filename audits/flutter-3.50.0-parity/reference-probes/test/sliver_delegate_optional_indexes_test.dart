@@ -3,6 +3,71 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Page delegate controls the scroll index after a jump', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final controller = PageController();
+    addTearDown(controller.dispose);
+    try {
+      Widget page(int index) => Semantics(
+        container: true,
+        label: 'row $index',
+        child: const SizedBox.expand(),
+      );
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SizedBox.square(
+              dimension: 100,
+              child: PageView.custom(
+                controller: controller,
+                allowImplicitScrolling: true,
+                childrenDelegate: SliverChildListDelegate([
+                  page(0),
+                  IndexedSemantics(index: 42, child: page(1)),
+                  page(2),
+                ], addSemanticIndexes: false),
+              ),
+            ),
+          ),
+        ),
+      );
+      for (final (index, expected) in [(0, null), (1, 42), (2, null)]) {
+        if (index != 0) {
+          controller.jumpToPage(index);
+          await tester.pumpAndSettle();
+        }
+        final owners = <SemanticsData>[];
+        final visible = <String>[];
+        void visit(SemanticsNode node, [bool hidden = false]) {
+          final data = node.getSemanticsData();
+          if (data.scrollPosition != null) {
+            owners.add(data);
+          }
+          final invisible = hidden || data.hasFlag(SemanticsFlag.isHidden);
+          if (!invisible && data.label.startsWith('row ')) {
+            visible.add(data.label);
+          }
+          node.visitChildren((child) {
+            visit(child, invisible);
+            return true;
+          });
+        }
+
+        visit(tester.getSemantics(find.byType(Scrollable)));
+        final owner = owners.single;
+        expect(owner.scrollPosition, index * 100);
+        expect(owner.scrollChildCount, isNull);
+        expect(owner.scrollIndex, expected);
+        expect(visible, ['row $index']);
+      }
+    } finally {
+      handle.dispose();
+    }
+  });
+
   testWidgets('Sliver delegates do not restore skipped indexes', (
     tester,
   ) async {
