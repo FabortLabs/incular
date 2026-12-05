@@ -61,7 +61,47 @@ fn finish(color: vec4<f32>) -> vec4<f32> {
   }
   return color;
 }
+// High half of an unsigned product, using 16-bit limbs. This avoids
+// platform-dependent float rounding at exact byte boundaries.
+fn upper_product(value: vec4<u32>, factor: u32) -> vec4<u32> {
+  let lo = value & vec4<u32>(65535u);
+  let hi = value >> vec4<u32>(16u);
+  let factor_lo = factor & 65535u;
+  let factor_hi = factor >> 16u;
+  let middle = hi * factor_lo + ((lo * factor_lo) >> vec4<u32>(16u));
+  let carry = lo * factor_hi + (middle & vec4<u32>(65535u));
+  return hi * factor_hi + (middle >> vec4<u32>(16u)) + (carry >> vec4<u32>(16u));
+}
+fn exact_coverage(position: vec2<f32>) -> vec4<f32> {
+  let base = vec2<i32>(position) - vec2<i32>(round(params.source_origin));
+  let step = vec2<i32>(params.direction);
+  let dims = vec2<i32>(params.source_size);
+  let radius = i32(params.radius);
+  // Seed the sum with half the divisor. The impulse combines all three
+  // integer boxes before rounding this axis to bytes.
+  var sum = vec4<u32>(u32(params.weights[0].x));
+  let along_x = step.x != 0;
+  let cross = select(base.x, base.y, along_x);
+  let cross_limit = select(dims.x, dims.y, along_x);
+  if (cross < 0 || cross >= cross_limit) {
+    return vec4<f32>(0.);
+  }
+  let centre = select(base.y, base.x, along_x);
+  let limit = select(dims.y, dims.x, along_x);
+  let start = max(-radius, -centre);
+  let stop = min(radius + 1, limit - centre);
+  for (var i = start; i < stop; i++) {
+    let at = u32(i + radius);
+    let weight = u32(params.weights[1u + at / 4u][at % 4u]);
+    let bytes = vec4<u32>(round(textureLoad(source, base + step * i, 0) * 255.));
+    sum += bytes * weight;
+  }
+  return vec4<f32>(upper_product(sum, params._padding)) * (1. / 255.);
+}
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
+  if (params.mode == 12u) {
+    return exact_coverage(input.position.xy);
+  }
   // Interpolated UV addresses output pixel centres (j + 0.5). Floor to the
   // pixel index: subtracting 0.5 instead can land a hair below zero and
   // drop the first source row and column as out of range.

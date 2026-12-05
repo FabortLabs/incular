@@ -593,3 +593,31 @@ the first and last pixels, the clipped outer rails, and crossing
 diagonals without adjusting the filter weights. The two original
 blur frames remain partial; their previous pixel counts are
 unchanged. This runtime comparison has not been repeated on GL.
+
+### Original centered blur and clipped translated source
+
+The pinned Flutter reference blurs a one-pixel-padded frozen
+Placeholder bitmap with exactly the same centered sigma-10 alpha
+as the live widget. Doing the same under a (50, 50) translation
+with sigma 3 differs at 17,218 alpha samples, by at most three
+levels, even in Flutter. The two live captures match their original
+goldens. The translated blur's required input clip changes how the
+stroke is rasterized; a complete frozen bitmap can't reproduce it.
+
+For a sole opaque straight compound stroke and an ordinary decal
+coverage blur, wgpu uses the tight stroke outline intersected with
+the filter's conservative three-sigma input request. For moderate
+supported sigmas on byte-format targets, it evaluates the
+[three-box integer impulse](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkBlurEngine.cpp#L386-L445)
+and rounds premultiplied RGBA at the end of each separable axis,
+using the [pinned fixed reciprocal](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkVx.h#L790-L825).
+This is a bounded two-pass shader path. Ordinary Gaussian,
+bounded and tiled blurs, backdrops, drop shadows, higher sigma
+and other input shapes keep their existing routes.
+
+On Vulkan, the centered original at `widgets/image_filter_test.dart:20`
+matches every channel of all 480,000 pixels and is gated by the
+original replay. The translated original at `:32` improved from
+466,119 to 479,993 exact pixels and still has seven differing pixels
+(maximum alpha delta one); it remains partial. Dilation and erosion
+remain exact. No GL run is claimed.
