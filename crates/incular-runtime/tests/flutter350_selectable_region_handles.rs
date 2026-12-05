@@ -1593,3 +1593,62 @@ fn ordinary_text_admits_two_genuine_touch_grips_on_android_but_serializes_ios() 
         send(&mut scene, 12, PointerPhase::Up, end + next + further);
     }
 }
+
+#[test]
+fn the_ordinary_handle_accepts_unknown_but_not_an_inverted_stylus() {
+    for kind in [
+        PointerDeviceKind::Unknown,
+        PointerDeviceKind::InvertedStylus,
+    ] {
+        let text = Widget::from(
+            Text::new("How are you?")
+                .style(TextStyle::new().font_family("monospace").font_size(48.)),
+        )
+        .with_key("text");
+        let mut scene = Scene::mount_configured(
+            TargetPlatform::Android,
+            Align::new(Alignment::TOP_LEFT, text).into(),
+            "text",
+            |region| region,
+            |region| {
+                region.selection_handle_builder(|_, handle| {
+                    let rect = handle.rect();
+                    Positioned::new(Widget::box_(
+                        rect.size,
+                        incular_core::Color::rgba(11, 23, 37, 255),
+                    ))
+                    .left(rect.origin.x)
+                    .top(rect.origin.y)
+                    .into()
+                })
+            },
+        );
+        start_word_selection(&mut scene, 6);
+        assert_eq!(scene.selection(), TextSelection::new(4, 7));
+        let effects = Rc::new(RefCell::new(Vec::new()));
+        let record = effects.clone();
+        scene
+            .runtime
+            .set_haptic_feedback_handler(Some(Rc::new(move |effect| {
+                record.borrow_mut().push(effect);
+            })));
+        let start = scene.handles().handles().unwrap().start.anchor + Offset::new(-2., 5.);
+        let delta = scene.position(scene.label, 3, true) - scene.position(scene.label, 4, true);
+        scene.pointer_kind_at(PointerPhase::Down, start, kind);
+        scene.frame(16);
+        scene.pointer_kind_at(PointerPhase::Move, start + delta, kind);
+        scene.pointer_kind_at(PointerPhase::Up, start + delta, kind);
+        scene.frame(16);
+        let expected_start = if kind == PointerDeviceKind::Unknown {
+            3
+        } else {
+            4
+        };
+        assert_eq!(
+            scene.selection(),
+            TextSelection::new(expected_start, 7),
+            "{kind:?}"
+        );
+        assert!(effects.borrow().is_empty(), "{kind:?}");
+    }
+}

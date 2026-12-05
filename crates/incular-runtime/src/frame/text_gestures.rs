@@ -1506,6 +1506,12 @@ pub(super) struct SelectableRegionHandleDrag {
     moved: bool,
 }
 
+// Flutter's _SelectionHandleOverlay pan recognizes these devices,
+// independently of the wider device set used for text long presses.
+fn selection_handle_accepts_device(kind: PointerDeviceKind) -> bool {
+    matches!(kind, PointerDeviceKind::Touch | PointerDeviceKind::Stylus | PointerDeviceKind::Unknown)
+}
+
 impl Runtime {
     pub(super) fn notify_selectable_region_completed(&self, label: ElementId) {
         if let Some(notifier) = self.tree.selectable_region_status_notifier(label) {
@@ -1531,7 +1537,7 @@ impl Runtime {
         point: Offset,
         kind: PointerDeviceKind,
     ) -> Option<(ElementId, TextSelectionHandleEndpoint)> {
-        if !matches!(kind, PointerDeviceKind::Touch | PointerDeviceKind::Stylus | PointerDeviceKind::InvertedStylus) {
+        if !selection_handle_accepts_device(kind) {
             return None;
         }
         let region = self.active_selectable_handles?;
@@ -1670,7 +1676,12 @@ impl Runtime {
                         drag.moves_anchor,
                         target,
                     ) {
-                        if changed && self.text_target_platform == TargetPlatform::Android {
+                        if changed
+                            && self.text_target_platform == TargetPlatform::Android
+                            && self.selectable_region_handle_drags.iter().any(|other| {
+                                other.admitted && other.kind == PointerDeviceKind::Touch
+                            })
+                        {
                             self.tree.emit_haptic_feedback(
                                 incular_platform::HapticFeedbackType::SelectionClick,
                             );
@@ -4024,13 +4035,7 @@ impl Runtime {
         position: Offset,
         kind: PointerDeviceKind,
     ) -> Option<(ElementId, TextSelectionHandleEndpoint)> {
-        let touch = matches!(
-            kind,
-            PointerDeviceKind::Touch
-                | PointerDeviceKind::Stylus
-                | PointerDeviceKind::InvertedStylus
-        );
-        if !touch {
+        if !selection_handle_accepts_device(kind) {
             return None;
         }
         let field = self

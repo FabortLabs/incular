@@ -8,47 +8,62 @@ use incular_core::{
 };
 use incular_runtime::Runtime;
 use incular_text::{TextAffinity, TextEditingController, TextSelection, TextStyle};
-use incular_widgets::{Center, EditableText, FocusNode, SizedBox};
+use incular_widgets::{Center, EditableText, FocusNode, SizedBox, internal::ElementId};
+
+fn frame_editor(runtime: &mut Runtime, now: Instant, millis: u64) {
+    runtime
+        .run_frame_at(
+            Constraints::tight(Size::new(800., 600.)),
+            now + Duration::from_millis(millis),
+        )
+        .unwrap();
+}
+
+fn mount_editor(
+    platform: TargetPlatform,
+    height: f32,
+) -> (
+    Runtime,
+    TextEditingController,
+    FocusNode,
+    Instant,
+    ElementId,
+) {
+    let controller = TextEditingController::with_text("How are you?");
+    controller.set_selection(TextSelection::new(4, 7));
+    let focus = FocusNode::new();
+    let editor = EditableText::new(controller.clone())
+        .focus_node(focus.clone())
+        .text_direction(TextDirection::Ltr)
+        .style(TextStyle::new().font_family("monospace").font_size(96.))
+        .selection_handles_builder(|_, _| SizedBox::shrink().into());
+    let mut runtime =
+        Runtime::new(Center::new(SizedBox::new().width(720.).height(height).child(editor)).into())
+            .unwrap();
+    runtime.set_text_target_platform(platform);
+    let now = Instant::now();
+    frame_editor(&mut runtime, now, 0);
+    focus.request_focus();
+    frame_editor(&mut runtime, now, 1);
+    let field = runtime.focused_element().expect("editor focus");
+    let geometry = runtime
+        .tree()
+        .text_field_selection_handle_geometry(field)
+        .unwrap();
+    runtime
+        .tree()
+        .text_field_selection_handles(field)
+        .unwrap()
+        .show(geometry);
+    frame_editor(&mut runtime, now, 2);
+    (runtime, controller, focus, now, field)
+}
 
 #[test]
 fn two_touch_contacts_control_only_their_own_editable_handles() {
     for platform in [TargetPlatform::Android, TargetPlatform::Ios] {
-        let controller = TextEditingController::with_text("How are you?");
-        controller.set_selection(TextSelection::new(4, 7));
-        let focus = FocusNode::new();
-        let editor = EditableText::new(controller.clone())
-            .focus_node(focus.clone())
-            .text_direction(TextDirection::Ltr)
-            .style(TextStyle::new().font_family("monospace").font_size(96.))
-            .selection_handles_builder(|_, _| SizedBox::shrink().into());
-        let mut runtime = Runtime::new(
-            Center::new(SizedBox::new().width(720.).height(180.).child(editor)).into(),
-        )
-        .unwrap();
-        runtime.set_text_target_platform(platform);
-        let now = Instant::now();
-        let frame = |runtime: &mut Runtime, millis| {
-            runtime
-                .run_frame_at(
-                    Constraints::tight(Size::new(800., 600.)),
-                    now + Duration::from_millis(millis),
-                )
-                .unwrap();
-        };
-        frame(&mut runtime, 0);
-        focus.request_focus();
-        frame(&mut runtime, 1);
-        let field = runtime.focused_element().expect("editor focus");
-        let geometry = runtime
-            .tree()
-            .text_field_selection_handle_geometry(field)
-            .unwrap();
-        runtime
-            .tree()
-            .text_field_selection_handles(field)
-            .unwrap()
-            .show(geometry);
-        frame(&mut runtime, 2);
+        let (mut runtime, controller, focus, now, field) = mount_editor(platform, 180.);
+        let frame = |runtime: &mut Runtime, millis| frame_editor(runtime, now, millis);
         let bounds = runtime
             .tree()
             .text_field_selection_handles(field)
@@ -110,11 +125,7 @@ fn two_touch_contacts_control_only_their_own_editable_handles() {
             end + end_move + end_move,
             40,
         );
-        assert_eq!(
-            selected(),
-            (3, 9),
-            "{platform:?}"
-        );
+        assert_eq!(selected(), (3, 9), "{platform:?}");
         send(
             &mut runtime,
             12,
@@ -123,5 +134,70 @@ fn two_touch_contacts_control_only_their_own_editable_handles() {
             44,
         );
         assert!(focus.has_primary_focus());
+    }
+}
+
+#[test]
+fn editable_handle_grips_accept_unknown_but_not_inverted_stylus() {
+    use incular_widgets::internal::TextSelectionHandleEndpoint;
+    for kind in [
+        PointerDeviceKind::Unknown,
+        PointerDeviceKind::InvertedStylus,
+    ] {
+        let (mut runtime, controller, _, now, field) = mount_editor(TargetPlatform::Android, 116.);
+        let state = runtime.tree().text_field_selection_handles(field).unwrap();
+        let geometry = state.handles().unwrap();
+        let rect = runtime.tree().element_bounds(field).unwrap();
+        let start = Offset::new(
+            geometry.start.anchor.x,
+            (rect.origin.y + rect.size.height + 1.).max(geometry.start.anchor.y + 5.),
+        );
+        assert_eq!(
+            state.hit_test_endpoint(start),
+            Some(TextSelectionHandleEndpoint::Start)
+        );
+        let at_char = |offset| {
+            runtime
+                .tree()
+                .text_field_offset_rect(field, offset, TextAffinity::Downstream)
+                .unwrap()
+                .origin
+                .x
+        };
+        let target = start + Offset::new(at_char(3) - at_char(4), 0.);
+        for (phase, position, ms) in [
+            (PointerPhase::Down, start, 10),
+            (PointerPhase::Move, target, 16),
+            (PointerPhase::Up, target, 20),
+        ] {
+            runtime.handle_input_at(
+                InputEvent::PointerWithMetadata {
+                    pointer: 1,
+                    device: 2,
+                    kind,
+                    phase,
+                    position,
+                    buttons: if phase == PointerPhase::Up {
+                        0
+                    } else {
+                        PRIMARY_POINTER_BUTTON
+                    },
+                    button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+                    sample: PointerSampleMetadata::default(),
+                },
+                now + Duration::from_millis(ms),
+            );
+        }
+        frame_editor(&mut runtime, now, 22);
+        let expected_start = if kind == PointerDeviceKind::Unknown {
+            3
+        } else {
+            4
+        };
+        assert_eq!(
+            controller.selection(),
+            TextSelection::new(expected_start, 7),
+            "{kind:?}"
+        );
     }
 }

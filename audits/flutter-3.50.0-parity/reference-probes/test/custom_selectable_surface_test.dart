@@ -1046,4 +1046,106 @@ void main() {
       TargetPlatform.iOS,
     }),
   );
+  for (final editable in [false, true]) {
+    for (final kind in [
+      PointerDeviceKind.unknown,
+      PointerDeviceKind.invertedStylus,
+    ]) {
+      testWidgets('Handle device filtering (editable: $editable, $kind)', (
+        tester,
+      ) async {
+        const text = 'How are you?';
+        const style = TextStyle(fontFamily: 'Ahem', fontSize: 20, height: 1);
+        final controller = TextEditingController(text: text);
+        final focus = FocusNode();
+        addTearDown(controller.dispose);
+        addTearDown(focus.dispose);
+        final feedback = <MethodCall>[];
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method == 'HapticFeedback.vibrate') feedback.add(call);
+          return null;
+        });
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+        await tester.pumpWidget(
+          _content(
+            Center(
+              child: SizedBox(
+                width: 300,
+                height: editable ? null : 100,
+                child: editable
+                    ? EditableText(
+                        controller: controller,
+                        focusNode: focus,
+                        showSelectionHandles: true,
+                        selectionControls: _VisibleHandles(),
+                        style: style,
+                        cursorColor: const Color(0xff000000),
+                        backgroundCursorColor: const Color(0xff000000),
+                      )
+                    : SelectableRegion(
+                        selectionControls: _VisibleHandles(),
+                        child: const Align(
+                          alignment: Alignment.topLeft,
+                          child: Text(text, style: style),
+                        ),
+                      ),
+              ),
+            ),
+          ),
+        );
+        late TextSelection Function() getSelection;
+        if (editable) {
+          focus.requestFocus();
+          await tester.pumpAndSettle();
+          tester
+              .state<EditableTextState>(find.byType(EditableText))
+              .userUpdateTextEditingValue(
+                controller.value.copyWith(
+                  selection: const TextSelection(
+                    baseOffset: 4,
+                    extentOffset: 7,
+                  ),
+                ),
+                SelectionChangedCause.longPress,
+              );
+          getSelection = () => controller.selection;
+        } else {
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(
+              of: find.text(text),
+              matching: find.byType(RichText),
+            ),
+          );
+          await tester.longPressAt(const Offset(360, 260));
+          getSelection = () => paragraph.selections.single;
+        }
+        await tester.pumpAndSettle();
+        expect(getSelection().start, 4);
+        expect(getSelection().end, 7);
+        feedback.clear();
+
+        final grip = tester.getTopRight(
+          find.byKey(const ValueKey(TextSelectionHandleType.left)),
+        );
+        final gesture = await tester.startGesture(
+          grip + const Offset(-2, 5),
+          kind: kind,
+        );
+        addTearDown(gesture.removePointer);
+        await tester.pump();
+        await gesture.moveBy(const Offset(-20, 0));
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(getSelection().start, kind == PointerDeviceKind.unknown ? 3 : 4);
+        expect(getSelection().end, 7);
+        expect(feedback, isEmpty);
+      });
+    }
+  }
 }

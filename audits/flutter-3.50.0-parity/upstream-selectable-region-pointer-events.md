@@ -475,3 +475,18 @@ and toolbar ownership until the last grip ends. The retained-field,
 magnifier, scroll, and handle cases run with the pinned Ahem font
 available. Seventeen pinned authored runs and 57 focused native
 checks passed. No additional original test registration is counted.
+
+### Device filtering on ordinary and editable handles
+
+The pinned Android read-only and editable controls accept a drag from
+an unknown pointer kind, but leave the range alone for an inverted
+stylus. These samples do not send a touch haptic request. The native
+baseline either did not capture the unknown grip or edited the range
+as an ordinary pointer target instead.
+
+Native handles now use Flutter's device allowlist independently of
+the text long-press recognizers. An unknown grip can change the
+selection without producing a touch-haptic click. The native ordinary
+case uses painted handle artwork and a real text layout. All four
+pinned device variants and 53 focused native checks passed (21
+authored pinned runs in total); no original registration is added.
