@@ -1,20 +1,31 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
 Future<Uint8List> capture(
+  String name,
   double dpr,
   double scaleX,
   double scaleY,
   List<double> radii,
   bool asPath,
 ) async {
+  final (x, y, angle, shear) = switch (name) {
+    'rotation' => (24.25, 17.625, 17.0, 0.0),
+    'shear' => (24.25, 17.625, 0.0, -0.375),
+    'reflection' => (51.25, 12.625, 0.0, 0.0),
+    'rotation-2x' => (18.25, 17.625, -17.0, 0.0),
+    _ => (7.25, 8.625, 0.0, 0.0),
+  };
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder)
     ..scale(dpr)
-    ..translate(7.25, 8.625)
+    ..translate(x, y)
+    ..rotate(angle * math.pi / 180)
+    ..skew(shear, 0)
     ..scale(scaleX, scaleY);
   final shape = ui.RRect.fromRectAndCorners(
     const ui.Rect.fromLTWH(0, 0, 35.25, 31.5),
@@ -62,9 +73,13 @@ void main() {
         ('asymmetric', 1.0, 1.0, 1.0, [0.0, 10.0, 5.25, 2.5]),
         ('nonuniform-scale', 1.0, 1.125, 0.875, [0.0, 10.0, 5.25, 2.5]),
         ('asymmetric-2x', 2.0, 1.0, 1.0, [0.0, 10.0, 5.25, 2.5]),
+        ('rotation', 1.0, 1.0, 1.0, [0.0, 10.0, 5.25, 2.5]),
+        ('shear', 1.0, 1.0, 1.0, [0.0, 10.0, 5.25, 2.5]),
+        ('reflection', 1.0, -1.0, 1.0, [0.0, 10.0, 5.25, 2.5]),
+        ('rotation-2x', 2.0, 1.0, 1.0, [0.0, 10.0, 5.25, 2.5]),
       ]) {
-        final shape = await capture(dpr, x, y, radii, false);
-        final path = await capture(dpr, x, y, radii, true);
+        final shape = await capture(name, dpr, x, y, radii, false);
+        final path = await capture(name, dpr, x, y, radii, true);
         expect(shape, contains(0), reason: name);
         expect(shape, contains(255), reason: name);
         expect(path, shape, reason: name);

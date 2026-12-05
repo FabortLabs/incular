@@ -117,9 +117,8 @@ a binary span from the two straight sides and the four rounded
 corners. The directly painted rounded rectangle and the explicit
 conic path use the same coverage. The existing binary shader scan
 draws the result with no intermediate target or path tessellation.
-The new branch only handles a contained shape with positive
-axis-aligned placement. Reflections, rotations, clipping through a
-corner, and other paint styles retain their previous fallback.
+This first check covers a contained shape with positive axis-aligned
+placement. The next comparison checks other affine placements.
 
 To regenerate `flutter_canvas_hard_rounded_rects.alpha8`, run
 `canvas_hard_rounded_rect_test.dart` with `INCULAR_HARD_RRECT_DIR`
@@ -130,3 +129,24 @@ All eight mounted captures matched on Vulkan and GL; the scan
 also passed the no-tessellation counter. All 22 tests across the
 four focused Canvas targets passed on each backend. No original
 registration is credited for the authored comparison.
+
+### Rotated, sheared, and reflected hard corners
+
+The expanded pinned run adds 17° rotation, shear, horizontal
+reflection, and −17° at 2×. The ordinary native stroke-free mesh
+missed or added 36 pixels across these eight additional opaque draws.
+The fixed scan now maps the exact quarter-conic controls into device
+space before subdivision. The straight edges connect the transformed
+corners, and the orientation determines which side owns each row
+crossing. This keeps the asymmetric radii attached to the right
+corners under reflection.
+
+Append rotation, shear, reflection, and rotation-2x in that order
+when regenerating the expanded fixture. The fixed branch still
+requires a contained contour with two continuous scan sides.
+Clipping through a rounded corner and other paint styles continue
+to use the generic path.
+
+All sixteen rounded-rectangle captures now match exactly without path
+tessellations. The reused oval path and all other targeted Canvas
+checks still pass, for 22 tests on Vulkan and 22 on GL.

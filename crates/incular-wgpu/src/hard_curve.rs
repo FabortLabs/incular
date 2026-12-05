@@ -69,6 +69,41 @@ impl HardCurveScan {
         if !(local.size.width > 0. && local.size.height > 0.) {
             return None;
         }
+        Self::affine_quarters(
+            quarters(rect_edges(local)),
+            transform,
+            scale,
+            clip,
+            can_trim,
+        )
+    }
+
+    pub(crate) fn rounded_rect_from_affine(
+        local: Rect,
+        radii: [[f32; 2]; 4],
+        transform: Transform,
+        scale: f32,
+        clip: [f32; 4],
+    ) -> Option<Self> {
+        if !(local.size.width > 0. && local.size.height > 0.) {
+            return None;
+        }
+        Self::affine_quarters(
+            rounded_quarters(rect_edges(local), radii),
+            transform,
+            scale,
+            clip,
+            false,
+        )
+    }
+
+    fn affine_quarters(
+        local_quarters: [[Point; 3]; 4],
+        transform: Transform,
+        scale: f32,
+        clip: [f32; 4],
+        can_trim: bool,
+    ) -> Option<Self> {
         let [a, b, c, d, tx, ty] = transform
             .coefficients()
             .map(|v| (v * f64::from(scale)) as f32);
@@ -77,14 +112,8 @@ impl HardCurveScan {
             return None;
         }
         let clockwise = determinant > 0.;
-        let local_quarters = quarters([
-            local.origin.x,
-            local.origin.y,
-            local.origin.x + local.size.width,
-            local.origin.y + local.size.height,
-        ]);
-        // An affine ellipse is still exactly four rational quadratic
-        // segments; flatten only after applying the device transform.
+        // An affine transform preserves the rational quarters. Subdivide
+        // them only after transforming the controls to device coordinates.
         let affine_quarters = local_quarters
             .map(|curve| curve.map(|[x, y]| [a * x + c * y + tx, b * x + d * y + ty]));
         let mut bounds = [
@@ -110,7 +139,7 @@ impl HardCurveScan {
         }
         let mut left = Vec::new();
         let mut right = Vec::new();
-        for curve in affine_quarters {
+        for (index, curve) in affine_quarters.into_iter().enumerate() {
             conic_quadratics(curve, |points| {
                 monotone(points, 1, |points| {
                     let increasing = points[0][1] < points[2][1];
@@ -128,6 +157,28 @@ impl HardCurveScan {
                     }
                 })
             })?;
+            // Oval quarters meet directly; rounded rectangles also
+            // have a straight segment to each following quarter.
+            let mut a = curve[2];
+            let mut b = affine_quarters[(index + 1) % 4][0];
+            if a[1] == b[1] {
+                continue;
+            }
+            // Only oval quarters can use trimming today; their endpoints
+            // meet, so they have no connecting edge to trim.
+            if needs_trim {
+                return None;
+            }
+            let increasing = a[1] < b[1];
+            let edges = if increasing == clockwise {
+                &mut right
+            } else {
+                &mut left
+            };
+            if !increasing {
+                std::mem::swap(&mut a, &mut b);
+            }
+            edges.extend(line(dot6(a), dot6(b))?);
         }
         // If numeric collapse broke either side's row topology, fall back.
         Self::ordered(left, right).consistent_span()
@@ -166,17 +217,11 @@ impl HardCurveScan {
         {
             return None;
         }
-        let quarters = [
-            [[r - tr[0], t], [r, t], [r, t + tr[1]]],
-            [[r, b - br[1]], [r, b], [r - br[0], b]],
-            [[l + bl[0], b], [l, b], [l, b - bl[1]]],
-            [[l, t + tl[1]], [l, t], [l + tl[0], t]],
-        ];
+        let quarters = rounded_quarters([l, t, r, b], [tl, tr, br, bl]);
         let mut left = Vec::new();
         let mut right = Vec::new();
         let add_side = |edges: &mut Vec<Edge>, top, bottom, a: Point, b: Point| {
             conic_quadratics(top, |points| quadratic(points, edges))?;
-            let dot6 = |p: Point| p.map(|v| (v * 64.) as i32);
             edges.extend(line(dot6(a), dot6(b))?);
             conic_quadratics(bottom, |points| quadratic(points, edges))
         };
@@ -227,6 +272,28 @@ fn clip_cuts_bounds([left, top, right, bottom]: [f32; 4], [l, t, r, b]: [f32; 4]
         || (f64::from(t) - BIAS).ceil() < f64::from(top)
         || (f64::from(r) + BIAS).floor() > f64::from(right)
         || (f64::from(b) + BIAS).floor() > f64::from(bottom)
+}
+
+fn rect_edges(rect: Rect) -> [f32; 4] {
+    [
+        rect.origin.x,
+        rect.origin.y,
+        rect.origin.x + rect.size.width,
+        rect.origin.y + rect.size.height,
+    ]
+}
+
+fn dot6(p: Point) -> [i32; 2] {
+    p.map(|v| (v * 64.) as i32)
+}
+
+fn rounded_quarters([l, t, r, b]: [f32; 4], [tl, tr, br, bl]: [[f32; 2]; 4]) -> [[Point; 3]; 4] {
+    [
+        [[r - tr[0], t], [r, t], [r, t + tr[1]]],
+        [[r, b - br[1]], [r, b], [r - br[0], b]],
+        [[l + bl[0], b], [l, b], [l, b - bl[1]]],
+        [[l, t + tl[1]], [l, t], [l + tl[0], t]],
+    ]
 }
 
 fn quarters([l, t, r, b]: [f32; 4]) -> [[Point; 3]; 4] {

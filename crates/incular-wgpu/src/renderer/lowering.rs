@@ -830,7 +830,7 @@ impl WgpuRenderer {
     ) -> Option<(ClipState, Rect)> {
         let transform = transform.then(shape.transform);
         let [a, b, c, d, ..] = transform.coefficients();
-        if !scale.is_finite() || scale <= 0. || b != 0. || c != 0. || a <= 0. || d <= 0. {
+        if !scale.is_finite() || scale <= 0. || !transform.has_drawable_area() {
             return None;
         }
         let rect = transform.try_transform_rect_bbox(shape.rect)?;
@@ -841,8 +841,18 @@ impl WgpuRenderer {
             (visible.x + visible.width) as f32,
             (visible.y + visible.height) as f32,
         ];
-        let radii = shape.radii.map(|[x, y]| [x * a as f32, y * d as f32]);
-        let scan = crate::hard_curve::HardCurveScan::rounded_rect(rect, radii, scale, device_clip)?;
+        let scan = if b == 0. && c == 0. && a > 0. && d > 0. {
+            let radii = shape.radii.map(|[x, y]| [x * a as f32, y * d as f32]);
+            crate::hard_curve::HardCurveScan::rounded_rect(rect, radii, scale, device_clip)
+        } else {
+            crate::hard_curve::HardCurveScan::rounded_rect_from_affine(
+                shape.rect,
+                shape.radii,
+                transform,
+                scale,
+                device_clip,
+            )
+        }?;
         Some((self.push_hard_curve_scan(parent, rect, scale, scan), rect))
     }
 

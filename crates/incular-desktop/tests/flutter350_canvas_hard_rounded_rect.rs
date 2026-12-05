@@ -8,7 +8,7 @@ use incular_rendering::{Canvas, CornerRadii, FillRule, Paint, Path, RRect};
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{CustomPaint, RepaintBoundary, internal::WidgetTree};
 
-const PINNED: &[u8; 3 * 4096 + 16384] = include_bytes!(
+const PINNED: &[u8; 6 * 4096 + 2 * 16384] = include_bytes!(
     "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_canvas_hard_rounded_rects.alpha8"
 );
 
@@ -29,6 +29,10 @@ fn hard_rounded_rects_and_conic_paths_match_pinned_corners() {
         ("asymmetric", 1., 1., 1., [0., 10., 5.25, 2.5]),
         ("nonuniform-scale", 1., 1.125, 0.875, [0., 10., 5.25, 2.5]),
         ("asymmetric-2x", 2., 1., 1., [0., 10., 5.25, 2.5]),
+        ("rotation", 1., 1., 1., [0., 10., 5.25, 2.5]),
+        ("shear", 1., 1., 1., [0., 10., 5.25, 2.5]),
+        ("reflection", 1., -1., 1., [0., 10., 5.25, 2.5]),
+        ("rotation-2x", 2., 1., 1., [0., 10., 5.25, 2.5]),
     ] {
         let size = Size::new(64., 64.);
         let rect = Rect::from_origin_size(Offset::ZERO, Size::new(35.25, 31.5));
@@ -47,8 +51,17 @@ fn hard_rounded_rects_and_conic_paths_match_pinned_corners() {
         remaining = rest;
         for as_path in [false, true] {
             let mut canvas = Canvas::default();
+            let (x, y, angle, shear) = match name {
+                "rotation" => (24.25, 17.625, 17_f32, 0.),
+                "shear" => (24.25, 17.625, 0., -0.375),
+                "reflection" => (51.25, 12.625, 0., 0.),
+                "rotation-2x" => (18.25, 17.625, -17., 0.),
+                _ => (7.25, 8.625, 0., 0.),
+            };
             canvas.save_transform(
-                Transform::translation(Offset::new(7.25, 8.625))
+                Transform::translation(Offset::new(x, y))
+                    .then(Transform::rotation(angle.to_radians()))
+                    .then(Transform::from_coefficients([1., 0., shear, 1., 0., 0.]))
                     .then(Transform::scale_non_uniform(scale_x, scale_y)),
             );
             let paint = Paint::new()
