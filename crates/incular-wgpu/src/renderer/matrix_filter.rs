@@ -416,7 +416,9 @@ fn simple_shape_source_ink(
 ) -> Option<Rect> {
     const MAX_DEPTH: usize = 8;
     let mut world = [initial; MAX_DEPTH];
+    let mut clips = [InkClip::Unbounded; MAX_DEPTH];
     let mut depth = 0;
+    let mut clip_depth = 0;
     let mut ink = None;
     for command in commands {
         match *command {
@@ -426,13 +428,27 @@ fn simple_shape_source_ink(
                 *world.get_mut(depth)? = next;
             }
             PaintCommand::PopTransform => depth = depth.checked_sub(1)?,
+            PaintCommand::PushClip { rect } => {
+                // Only whole device pixels are interchangeable with
+                // real source bounds. A fractional hard scissor rounds
+                // its edges, unlike the filtered geometry.
+                let bounds = aligned_translation_bounds(rect, world[depth], target_origin, scale)?;
+                let narrowed = clips[clip_depth].intersection(bounds);
+                clip_depth += 1;
+                *clips.get_mut(clip_depth)? = narrowed;
+            }
+            PaintCommand::PopClip => clip_depth = clip_depth.checked_sub(1)?,
             PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition => {}
             PaintCommand::Rect { rect, color }
             | PaintCommand::CanvasRect { rect, color }
             | PaintCommand::HardEdgeRect { rect, color } => {
                 if color.alpha != 0 && rect.size.width > 0. && rect.size.height > 0. {
                     let rect = world[depth].try_transform_rect_bbox(rect)?;
-                    add_composition_bounds(&mut ink, rect);
+                    if let Some(rect) =
+                        clips[clip_depth].ink(rect, world[depth].is_translation())?
+                    {
+                        add_composition_bounds(&mut ink, rect);
+                    }
                 }
             }
             PaintCommand::RRect {
@@ -441,8 +457,10 @@ fn simple_shape_source_ink(
             } => {
                 if color.alpha != 0 {
                     let rect =
-                        aligned_closed_shape_ink(rrect.rect, world[depth], target_origin, scale)?;
-                    add_composition_bounds(&mut ink, rect);
+                        aligned_translation_bounds(rrect.rect, world[depth], target_origin, scale)?;
+                    if let Some(rect) = clips[clip_depth].ink(rect, false)? {
+                        add_composition_bounds(&mut ink, rect);
+                    }
                 }
             }
             PaintCommand::FillPath {
@@ -451,25 +469,57 @@ fn simple_shape_source_ink(
                 ..
             } => {
                 if color.alpha != 0 {
-                    let rect = aligned_closed_shape_ink(
+                    let rect = aligned_translation_bounds(
                         path.axis_aligned_oval_bounds()?,
                         world[depth],
                         target_origin,
                         scale,
                     )?;
-                    add_composition_bounds(&mut ink, rect);
+                    if let Some(rect) = clips[clip_depth].ink(rect, false)? {
+                        add_composition_bounds(&mut ink, rect);
+                    }
                 }
             }
             _ => return None,
         }
     }
-    if depth == 0 { ink } else { None }
+    if depth == 0 && clip_depth == 0 {
+        ink
+    } else {
+        None
+    }
 }
 
-/// A translated oval or rounded rectangle on whole pixel boundaries has
-/// no coverage in the adjacent pixel row. Fractional bounds and other
-/// placements keep their general paint extent and reconstruction path.
-fn aligned_closed_shape_ink(
+#[derive(Clone, Copy)]
+enum InkClip {
+    Unbounded,
+    Empty,
+    Bounded(Rect),
+}
+
+impl InkClip {
+    fn intersection(self, rect: Rect) -> Self {
+        match self {
+            Self::Unbounded => Self::Bounded(rect),
+            Self::Empty => Self::Empty,
+            Self::Bounded(bounds) => bounds.intersection(rect).map_or(Self::Empty, Self::Bounded),
+        }
+    }
+
+    /// `None` denotes an ambiguous partially clipped nonrectangular
+    /// shape. Its bounding rectangle is not its occupied ink.
+    fn ink(self, bounds: Rect, rectangular: bool) -> Option<Option<Rect>> {
+        match self.intersection(bounds) {
+            Self::Bounded(visible) if rectangular || visible == bounds => Some(Some(visible)),
+            Self::Empty => Some(None),
+            _ => None,
+        }
+    }
+}
+
+/// A translated shape or clip on whole pixel boundaries has no coverage
+/// in the adjacent pixel row.
+fn aligned_translation_bounds(
     rect: Rect,
     world: Transform,
     target_origin: Offset,
@@ -596,27 +646,43 @@ struct MatrixResample {
 
 #[cfg(test)]
 mod tests {
-    use super::{Offset, Rect, Size, Transform, aligned_closed_shape_ink, clip_rotated_quad};
+    use super::{
+        InkClip, Offset, Rect, Size, Transform, aligned_translation_bounds, clip_rotated_quad,
+    };
     use kurbo::Point;
 
     #[test]
     fn rounded_source_bounds_must_align_to_the_active_device_grid() {
         let rect = Rect::from_origin_size(Offset::new(0.5, 1.), Size::new(4., 6.));
         assert_eq!(
-            aligned_closed_shape_ink(rect, Transform::IDENTITY, Offset::ZERO, 2.),
+            aligned_translation_bounds(rect, Transform::IDENTITY, Offset::ZERO, 2.),
             Some(rect)
         );
         assert_eq!(
-            aligned_closed_shape_ink(rect, Transform::IDENTITY, Offset::ZERO, 1.),
+            aligned_translation_bounds(rect, Transform::IDENTITY, Offset::ZERO, 1.),
             None
         );
         assert_eq!(
-            aligned_closed_shape_ink(rect, Transform::IDENTITY, Offset::new(0.5, 0.), 1.),
+            aligned_translation_bounds(rect, Transform::IDENTITY, Offset::new(0.5, 0.), 1.),
             Some(rect)
         );
         assert_eq!(
-            aligned_closed_shape_ink(rect, Transform::rotation(0.25), Offset::ZERO, 2.),
+            aligned_translation_bounds(rect, Transform::rotation(0.25), Offset::ZERO, 2.),
             None
+        );
+    }
+
+    #[test]
+    fn clipped_rectangles_are_exact_but_a_partly_clipped_oval_is_not() {
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(8., 6.));
+        let clip = Rect::from_origin_size(Offset::new(4., 3.), Size::new(6., 6.));
+        let clipped = InkClip::Unbounded.intersection(clip);
+        assert_eq!(clipped.ink(bounds, true), Some(bounds.intersection(clip)));
+        assert_eq!(clipped.ink(bounds, false), None);
+        let unrelated = Rect::from_origin_size(Offset::new(24., 0.), Size::new(6., 6.));
+        assert_eq!(
+            clipped.intersection(unrelated).ink(bounds, false),
+            Some(None)
         );
     }
 

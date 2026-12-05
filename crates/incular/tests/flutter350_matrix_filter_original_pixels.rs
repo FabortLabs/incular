@@ -234,26 +234,61 @@ fn half_scale_uses_ink_and_sampling_bounds_without_cutting_overflow() {
     let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
     let size = Size::new(20., 16.);
     for (red_width, red_end) in [(2., 10), (6., 12)] {
-        let mut canvas = Canvas::default();
-        canvas.draw_rect(
-            Rect::from_origin_size(Offset::new(4., 10.), Size::new(8., 4.)),
-            &Paint::new().color(Color::from_argb32(0xff0000ff)),
-        );
-        canvas.draw_rect(
-            Rect::from_origin_size(Offset::new(18., -3.), Size::new(red_width, 11.)),
-            &Paint::new().color(Color::from_argb32(0xffff0000)),
-        );
-        let child = CustomPaint::new(size, canvas.finish());
-        let root = ImageFiltered::new(ImageFilter::matrix(Affine::scale(0.5)), child).unwrap();
-        let frame = capture_sized(&mut renderer, root.into(), size);
-        for (index, pixel) in frame.rgba8.chunks_exact(4).enumerate() {
-            let (x, y) = (index % 20, index / 20);
-            let expected = match (x, y) {
-                (9.., 0..=4) if x < red_end => [255, 0, 0, [255, 255, 255, 233, 26][y]],
-                (2..=5, 4..=6) => [0, 0, 255, [16, 226, 255][y - 4]],
-                _ => [0; 4],
-            };
-            assert_eq!(pixel, expected, "red width {red_width} at ({x},{y})");
+        let rect = |x, y, width, height| {
+            Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
+        };
+        let blue = rect(4., 10., 8., 4.);
+        let red = rect(18., -3., red_width, 11.);
+        for clipped in [false, true] {
+            let mut canvas = Canvas::default();
+            if clipped {
+                canvas.save_clip(blue);
+                canvas.save_clip(rect(14., 17., 12., 6.));
+                // The two clips are disjoint. An invisible draw cannot
+                // expand the input grid with a transparent strip.
+                canvas.draw_rect(rect(0., 6., 30., 18.), &Paint::new().color(Color::BLACK));
+                canvas.restore();
+            }
+            canvas.draw_rect(
+                if clipped {
+                    rect(0., 6., 16., 12.)
+                } else {
+                    blue
+                },
+                &Paint::new().color(Color::from_argb32(0xff0000ff)),
+            );
+            if clipped {
+                canvas.restore();
+                canvas.save_clip(rect(14., -4., red_width + 4., 13.));
+                canvas.save_clip(rect(18., -3., 12., 11.));
+            }
+            canvas.draw_rect(
+                if clipped {
+                    rect(17., -9., 15., 22.)
+                } else {
+                    red
+                },
+                &Paint::new().color(Color::from_argb32(0xffff0000)),
+            );
+            if clipped {
+                canvas.restore();
+                canvas.restore();
+            }
+            let child = CustomPaint::new(size, canvas.finish());
+            let root = ImageFiltered::new(ImageFilter::matrix(Affine::scale(0.5)), child).unwrap();
+            let frame = capture_sized(&mut renderer, root.into(), size);
+            for (index, pixel) in frame.rgba8.chunks_exact(4).enumerate() {
+                let (x, y) = (index % 20, index / 20);
+                let expected = match (x, y) {
+                    (9.., 0..=4) if x < red_end => [255, 0, 0, [255, 255, 255, 233, 26][y]],
+                    (2..=5, 4..=6) => [0, 0, 255, [16, 226, 255][y - 4]],
+                    _ => [0; 4],
+                };
+                assert_eq!(
+                    pixel, expected,
+                    "red width {red_width}, clipped {clipped}, at ({x},{y})"
+                );
+            }
         }
     }
 }

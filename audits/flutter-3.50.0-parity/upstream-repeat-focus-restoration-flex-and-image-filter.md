@@ -556,3 +556,20 @@ and the overflow rectangle in all six checks. The circle interior
 still paints, and its antialiased fringe is not a byte-exact match.
 All eleven focused Vulkan tests passed; the original text-containing
 frames and shared bitmap controls have unchanged outcomes.
+
+### Nested hard clips bound the half-scale source
+
+The painted-extent probe also draws oversized blue and red rectangles
+through pixel-aligned hard clips, with one nested disjoint branch that
+must contribute no ink. Flutter's clipped and explicit-shape frames
+match exactly for both red widths. Before the native fix, even a red
+pixel away from the blue shape changed from the pinned alpha 233 to
+230 when the equivalent rectangular clips were introduced.
+
+The half-scale source scan now intersects the retained hard clips,
+then restores their previous bounds when each clip is popped.
+It can bound translated rectangular ink exactly, but never treats
+the bounding box of a partially clipped oval or transformed contour
+as its ink. Fractional and nontranslation clip operations retain the
+general path. The four integral control frames compare every RGBA byte;
+no original registration changes disposition.
