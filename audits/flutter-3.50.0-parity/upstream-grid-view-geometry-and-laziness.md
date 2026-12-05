@@ -90,6 +90,11 @@ remounting either lane's surviving tile.
 At half opacity the previously remounted lane now keeps its own tile
 in both implementations. The native clipping-plus-opacity control
 retains it as well; these paint wrappers do not add a new grid scope.
+A nested `SliverSemantics` lane retains both its separate annotation ID
+and the state of its visible tiles across a column-count change. The
+pinned Flutter probe and the native geometry and semantics suites
+verify this supplementary case; it adds no upstream registration credit.
+
 A `SliverLayoutBuilder` control changes the physical viewport width
 from 800 to 400. The generated grid goes from four columns to two,
 and tile 5 keeps its mounted state as its origin moves from

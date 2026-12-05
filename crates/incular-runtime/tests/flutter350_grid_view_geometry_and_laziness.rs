@@ -806,36 +806,44 @@ fn count_and_extent_grids_dispatch_taps_to_the_visible_tiles_after_dragging() {
 }
 #[test]
 fn two_grids_keep_independent_state_at_the_same_local_tile_index() {
-    two_grids_keep_independent_state(false, GridLanePaint::None);
+    two_grids_keep_independent_state(false, GridLaneWrapper::None);
 }
 
 #[test]
 fn nested_grid_lanes_keep_independent_state_on_column_change() {
-    two_grids_keep_independent_state(true, GridLanePaint::None);
+    two_grids_keep_independent_state(true, GridLaneWrapper::None);
 }
 
 #[test]
 fn decorated_nested_grid_adopts_tiles_at_the_full_scope_depth() {
-    two_grids_keep_independent_state(true, GridLanePaint::Decoration);
+    two_grids_keep_independent_state(true, GridLaneWrapper::Decoration);
 }
 
 #[test]
 fn opacity_and_clipping_do_not_interrupt_nested_grid_reflow() {
-    two_grids_keep_independent_state(true, GridLanePaint::Opacity);
-    two_grids_keep_independent_state(true, GridLanePaint::ClippedOpacity);
+    two_grids_keep_independent_state(true, GridLaneWrapper::Opacity);
+    two_grids_keep_independent_state(true, GridLaneWrapper::ClippedOpacity);
 }
 
-enum GridLanePaint {
+#[test]
+fn a_nested_semantic_lane_keeps_its_annotation_and_tile_state() {
+    two_grids_keep_independent_state(true, GridLaneWrapper::Semantics);
+}
+
+#[derive(Clone, Copy)]
+enum GridLaneWrapper {
     None,
     Decoration,
     Opacity,
     ClippedOpacity,
+    Semantics,
 }
 
-fn two_grids_keep_independent_state(nested: bool, paint: GridLanePaint) {
+fn two_grids_keep_independent_state(nested: bool, paint: GridLaneWrapper) {
     use incular_widgets::{
         BoxDecoration, CustomScrollView, DecoratedSliver, Semantics, Sliver, SliverClipRect,
-        SliverCrossAxisGroup, SliverGrid, SliverMainAxisGroup, SliverOpacity, SliverToBoxAdapter,
+        SliverCrossAxisGroup, SliverGrid, SliverMainAxisGroup, SliverOpacity, SliverSemantics,
+        SliverToBoxAdapter,
     };
     use std::cell::Cell;
     let mounts = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
@@ -870,15 +878,24 @@ fn two_grids_keep_independent_state(nested: bool, paint: GridLanePaint) {
                     return Box::new(grid) as Box<dyn Sliver>;
                 }
                 match paint {
-                    GridLanePaint::None => Box::new(grid),
-                    GridLanePaint::Decoration => Box::new(DecoratedSliver::new_box(
+                    GridLaneWrapper::None => Box::new(grid),
+                    GridLaneWrapper::Decoration => Box::new(DecoratedSliver::new_box(
                         BoxDecoration::new().color(Color::WHITE),
                         grid,
                     )),
-                    GridLanePaint::Opacity => Box::new(SliverOpacity::new(0.5, grid)),
-                    GridLanePaint::ClippedOpacity => {
+                    GridLaneWrapper::Opacity => Box::new(SliverOpacity::new(0.5, grid)),
+                    GridLaneWrapper::ClippedOpacity => {
                         Box::new(SliverClipRect::new(SliverOpacity::new(0.5, grid)))
                     }
+                    GridLaneWrapper::Semantics => Box::new(SliverSemantics::new(
+                        || {
+                            Semantics::default()
+                                .label("second lane")
+                                .container(true)
+                                .explicit_child_nodes(true)
+                        },
+                        grid,
+                    )),
                 }
             })
             .collect();
@@ -895,7 +912,17 @@ fn two_grids_keep_independent_state(nested: bool, paint: GridLanePaint) {
     p.frame();
     let ids =
         |p: &Probe| [5_u64, 105].map(|id| p.runtime.tree().element_with_key(&id.into()).unwrap());
+    let annotation = |p: &Probe| {
+        p.runtime
+            .tree()
+            .semantics()
+            .iter()
+            .find_map(|(id, node)| (node.label.as_deref() == Some("second lane")).then_some(id))
+    };
     let before = ids(&p);
+    let old_annotation = matches!(paint, GridLaneWrapper::Semantics)
+        .then(|| annotation(&p).expect("lane annotation"));
+
     let initial = if nested {
         [Offset::new(100., 70.), Offset::new(500., 70.)]
     } else {
@@ -915,6 +942,9 @@ fn two_grids_keep_independent_state(nested: bool, paint: GridLanePaint) {
         final_positions
     );
     assert_eq!(ids(&p), before);
+    if let Some(old) = old_annotation {
+        assert_eq!(annotation(&p), Some(old));
+    }
     assert_eq!(mounts.each_ref().map(|count| count.get()), [1, 1]);
 }
 
