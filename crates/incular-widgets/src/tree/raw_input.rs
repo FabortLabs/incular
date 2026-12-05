@@ -1474,6 +1474,11 @@ impl WidgetTree {
                         _ => None,
                     }))
                     .unwrap_or(&[]);
+                let mapping = self.input.raw_recognizers.get(&element)
+                    .filter(|recognizers| recognizers.values().any(|recognizer| {
+                        recognizer.uses_raw_hit_transform()
+                    }))
+                    .and_then(|_| self.listener_hit_transform(element));
                 for factory in factories {
                     let type_id = factory.type_id();
                     let Some(recognizer) = self
@@ -1485,6 +1490,9 @@ impl WidgetTree {
                         continue;
                     };
                     let member = self.input.gesture_arena.add(key, false);
+                    if recognizer.uses_raw_hit_transform() {
+                        recognizer.set_raw_hit_transform(event.pointer, mapping.clone());
+                    }
                     let decision = recognizer.observe_raw(event);
                     active.members.push(ActiveRawGestureMember {
                         element,

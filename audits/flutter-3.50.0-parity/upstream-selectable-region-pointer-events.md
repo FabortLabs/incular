@@ -329,5 +329,18 @@ unpainted grip, the translucent overlay allows a tap contender from the
 route barrier. The handle wins when that tap rejects at 27 px, below
 the pan's own 36 px threshold; only subsequent movement updates the
 selection. Both hit routes preserve the original logical endpoint.
-Transformed grip deltas, magnification, toolbars and traversal across
-custom children are separate checks.
+Magnification, toolbars and traversal across custom children are
+separate checks.
+
+
+### A scaled handle keeps the follower's motion
+
+With a 2× scale over a real mounted selectable, the pinned left handle
+is painted at (276, 450), with its tip at (320, 450). An 8 × 4 px movement
+on its artwork sends a character start update at (324, 445) in both
+implementations: the 2× follower converts movement to (4, 2), then
+the region subtracts half the 14 px line height. It does not send an
+edge on press or release. The raw recognizer's down-time input map
+also survives a rescale; the native check asserts retained identity.
+All seven pinned authored tests and 90 focused Rust checks passed.
+No new original registration is credited.

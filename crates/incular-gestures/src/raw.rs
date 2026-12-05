@@ -12,6 +12,40 @@ pub enum GestureRecognizerSemantics<'a> {
     Drag(crate::DragAxis, &'a GestureCallbacks),
 }
 
+/// Inverse input mapping captured when a pointer establishes its route.
+#[doc(hidden)]
+#[derive(Clone)]
+pub enum PointerLocalTransform {
+    Affine(incular_core::Transform),
+    Projective(Rc<incular_core::Matrix4>),
+}
+
+impl PointerLocalTransform {
+    #[must_use]
+    pub fn map_point(&self, world: incular_core::Offset) -> Option<incular_core::Offset> {
+        let local = match self {
+            Self::Affine(transform) => transform.transform_point(world),
+            Self::Projective(inverse) => {
+                let point = inverse.transform_point(incular_core::Point64::new(
+                    f64::from(world.x),
+                    f64::from(world.y),
+                ));
+                incular_core::Offset::new(point.x as f32, point.y as f32)
+            }
+        };
+        (local.x.is_finite() && local.y.is_finite()).then_some(local)
+    }
+
+    pub fn configure_recognizer(self, recognizer: &mut crate::PointerGestureRecognizer) {
+        match self {
+            Self::Affine(transform) => recognizer.set_local_transform(transform),
+            Self::Projective(matrix) => {
+                let _ = recognizer.set_local_projection(*matrix);
+            }
+        }
+    }
+}
+
 /// A stateful recognizer owned by one mounted raw gesture detector.
 ///
 /// The trait is object-safe so a retained element can keep recognizers in a
@@ -28,6 +62,16 @@ pub trait GestureRecognizer: Any {
     fn observe_raw(&mut self, event: RawPointerEvent) -> GestureDecision {
         self.observe(event.legacy())
     }
+
+    /// Whether to sample the retained global-to-local map on pointer down.
+    #[doc(hidden)]
+    fn uses_raw_hit_transform(&self) -> bool {
+        false
+    }
+
+    /// Supplies the mapping for the hit entry that owns this press.
+    #[doc(hidden)]
+    fn set_raw_hit_transform(&mut self, _pointer: u64, _mapping: Option<PointerLocalTransform>) {}
 
     /// Dispatches an action after arena arbitration accepts this recognizer.
     fn dispatch(&mut self, action: GestureAction);
@@ -64,11 +108,7 @@ pub trait GestureRecognizer: Any {
 
     /// Delivers raw timer work without manufacturing a movement event.
     #[doc(hidden)]
-    fn poll_raw(
-        &mut self,
-        _pointer: u64,
-        _now: incular_core::time::Instant,
-    ) -> GestureDecision {
+    fn poll_raw(&mut self, _pointer: u64, _now: incular_core::time::Instant) -> GestureDecision {
         GestureDecision::Pending
     }
 

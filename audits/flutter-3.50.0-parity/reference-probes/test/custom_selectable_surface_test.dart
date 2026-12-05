@@ -433,4 +433,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(events, [same(endEvent)]);
   });
+  testWidgets('A scaled custom handle uses the follower-local pan delta', (
+    tester,
+  ) async {
+    final events = <SelectionEvent>[];
+    await tester.pumpWidget(
+      _content(
+        Center(
+          child: SizedBox(
+            width: 160,
+            height: 100,
+            child: Transform.scale(
+              scale: 2,
+              alignment: Alignment.topLeft,
+              child: SelectableRegion(
+                selectionControls: _VisibleHandles(),
+                child: _Target(events, selectOnWord: true),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.longPressAt(const Offset(380, 300));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(
+        find.byKey(const ValueKey(TextSelectionHandleType.left)),
+      ),
+      const Offset(276, 450),
+    );
+    events.clear();
+    final drag = await tester.startGesture(const Offset(292, 460));
+    addTearDown(drag.removePointer);
+    await tester.pump();
+    await drag.moveBy(const Offset(8, 4));
+    final event = events.single as SelectionEdgeUpdateEvent;
+    expect(event.type, SelectionEventType.startEdgeUpdate);
+    expect(event.globalPosition, const Offset(324, 445));
+    await drag.up();
+  });
 }

@@ -641,3 +641,61 @@ fn expanded_grips_pan_their_original_endpoint_even_when_they_cross() {
         assert_eq!(mounted.controller.selected_text(), "word");
     }
 }
+
+#[test]
+fn a_scaled_custom_handle_adds_follower_local_delta_to_its_global_tip() {
+    use incular_config::Alignment;
+    use incular_core::Color;
+    use incular_widgets::{Center, Transform};
+
+    let mut m = Mounted::with_layout(100., |surface| {
+        Center::new(
+            SizedBox::new().width(160.).height(100.).child(
+                Transform::scale(
+                    2.,
+                    surface.selection_handle_builder(|_, _| {
+                        Widget::box_(Size::new(22., 22.), Color::rgba(11, 23, 37, 255))
+                    }),
+                )
+                .alignment(Alignment::TOP_LEFT),
+            ),
+        )
+        .into()
+    });
+    m.spy.keep_handle_geometry.set(true);
+    m.spy.endpoints.set([
+        Some(SelectionPoint {
+            local_position: Offset::new(0., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Left,
+        }),
+        Some(SelectionPoint {
+            local_position: Offset::new(160., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Right,
+        }),
+    ]);
+    let inside = Offset::new(380., 300.);
+    use PointerDeviceKind::Touch;
+    m.event(Touch, PointerPhase::Down, inside, 1);
+    m.frame(502);
+    m.event(Touch, PointerPhase::Up, inside, 503);
+    m.frame(504);
+    assert_eq!(m.take(), [SelectionEvent::SelectWord { position: inside }]);
+    assert_eq!(
+        m.spy.links.borrow()[0]
+            .as_ref()
+            .unwrap()
+            .leader_transform()
+            .unwrap()
+            .transform_point(Offset::ZERO),
+        Offset::new(320., 450.),
+    );
+    m.event(Touch, PointerPhase::Down, Offset::new(292., 460.), 1000);
+    m.frame(1008);
+    assert!(m.take().is_empty());
+    m.event(Touch, PointerPhase::Move, Offset::new(300., 464.), 1016);
+    assert_eq!(m.take(), [edge(Offset::new(324., 445.), false)]);
+    m.event(Touch, PointerPhase::Up, Offset::new(300., 464.), 1032);
+    assert!(m.take().is_empty());
+}

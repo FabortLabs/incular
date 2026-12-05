@@ -133,7 +133,7 @@ pub use raw_key_data::{
     AndroidRawKeyData, AppleKeyPlatform, AppleRawKeyData, FuchsiaRawKeyData, LinuxKeyToolkit, LinuxRawKeyData, RawKeyPlatformData,
     RawKeyboardModifier, RawKeyboardSide, WebRawKeyData, WindowsRawKeyData,
 };
-pub use raw::GestureRecognizerSemantics;
+pub use raw::{GestureRecognizerSemantics, PointerLocalTransform};
 pub use raw::{
     ErasedGestureRecognizerFactory, GestureRecognizer, GestureRecognizerFactory,
     GestureRecognizerFactoryError, GestureRecognizerFactoryWithHandlers,

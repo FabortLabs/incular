@@ -3,7 +3,7 @@
 
 use crate::{
     DragAxis, GestureAction, GestureCallbacks, GestureDecision, GestureRecognizer,
-    GestureRecognizerSemantics, PointerEvent, RawPointerEvent,
+    GestureRecognizerSemantics, PointerEvent, PointerLocalTransform, RawPointerEvent,
 };
 
 use super::PointerGestureRecognizer;
@@ -61,6 +61,21 @@ macro_rules! drag_recognizer {
                     self.0.drag.pending_time = None;
                 }
                 decision
+            }
+
+            fn uses_raw_hit_transform(&self) -> bool {
+                true
+            }
+
+            fn set_raw_hit_transform(&mut self, pointer: u64, mapping: Option<PointerLocalTransform>) {
+                // A rejected second contact must not replace the retained
+                // hit mapping of the contact this recognizer already owns.
+                if self.0.down.is_some_and(|down| down.pointer != pointer) {
+                    return;
+                }
+                mapping
+                    .unwrap_or(PointerLocalTransform::Affine(incular_core::Transform::IDENTITY))
+                    .configure_recognizer(&mut self.0);
             }
 
             fn can_win_uncontested(&self, pointer: u64) -> bool {

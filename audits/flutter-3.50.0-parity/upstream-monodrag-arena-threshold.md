@@ -154,3 +154,20 @@ unpainted margin, while pressing painted artwork needs no competing
 tap. The custom handle probes exercise both routes. These comparisons
 are authored; previously paired originals are unchanged, and no new
 registration is credited.
+
+
+### Raw axis coordinate maps survive a repaint
+
+The pinned `raw_axis_captured_coordinates_test.dart` presses at (90, 100)
+on a target translated by (50, 50) and scaled to 2×. The actual raw
+pan has local start (20, 25). Repainting at 3× before an (8, 6) move
+leaves the recognizer's original input map intact: it reports local
+(24, 28) and delta (4, 3), at global (98, 106).
+Disabling transform hit testing instead preserves the translation and
+reports local start (40, 50), next position (48, 56), and delta (8, 6).
+
+Incular had sent global positions as local and skipped the scaling
+step. Factory-owned raw axis drags now capture the same hit mapping used
+by retained gesture and pointer routes. This setup runs at press, not
+for every movement. Both pinned variants and the mounted native
+comparisons (including the actual scaled custom handle) passed.
