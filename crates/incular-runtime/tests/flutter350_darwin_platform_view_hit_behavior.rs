@@ -508,23 +508,22 @@ fn siblings_block_uikit_before_its_native_arena_joins() {
     }
 }
 
-#[test]
-fn darwin_global_pointer_rejection_requires_a_laid_out_surface() {
+fn finish_darwin_command<T>(future: impl std::future::Future<Output = T>) -> T {
     use std::{
-        future::Future,
         pin::pin,
         task::{Context, Poll, Waker},
     };
-
-    fn finish<T>(future: impl Future<Output = T>) -> T {
-        match pin!(future)
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        {
-            Poll::Ready(result) => result,
-            Poll::Pending => panic!("the mock Darwin transport completes immediately"),
-        }
+    match pin!(future)
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
+        Poll::Ready(result) => result,
+        Poll::Pending => panic!("the mock Darwin transport completes immediately"),
     }
+}
+
+#[test]
+fn darwin_global_pointer_rejection_requires_a_laid_out_surface() {
     use incular_core::PointerDeviceKind;
     use incular_platform::{
         FlutterDarwinViewGestures, FlutterMockHandler, FlutterMockMessenger,
@@ -621,10 +620,10 @@ fn darwin_global_pointer_rejection_requires_a_laid_out_surface() {
             })),
         );
         let mut host = FlutterDarwinViewGestures::new(messenger);
-        assert!(finish(host.dispatch_rejection(&commands[0])).unwrap());
+        assert!(finish_darwin_command(host.dispatch_rejection(&commands[0])).unwrap());
         assert_eq!(calls.get(), 1);
         assert!(
-            finish(
+            finish_darwin_command(
                 host.dispatch_rejection(&PlatformViewCommand::RejectGesture {
                     id: controller.id(),
                     embedder_id: EMBEDDER_DOWN,
@@ -645,5 +644,75 @@ fn darwin_global_pointer_rejection_requires_a_laid_out_surface() {
             controller.take_commands().is_empty(),
             "routed and exterior controls: {target:?}"
         );
+    }
+}
+
+#[test]
+fn accepted_uikit_pointer_sends_one_view_only_acceptance_to_the_native_interceptor() {
+    use incular_platform::{
+        FlutterDarwinViewGestures, FlutterMockHandler, FlutterMockMessenger,
+        message_codecs::{MessageValue, MethodCall, StandardMethodCodec},
+    };
+
+    for competitor in [false, true] {
+        let view = top_left(native_view(TargetPlatform::Ios, None));
+        let drag_count = Rc::new(Cell::new(0));
+        let scope = if competitor {
+            let recorded = drag_count.clone();
+            GestureDetector::new(view)
+                .on_vertical_drag_start(move |_| recorded.set(recorded.get() + 1))
+                .on_long_press(|| {})
+                .into()
+        } else {
+            view
+        };
+        let mut fixture = Fixture::new(TargetPlatform::Ios, scope);
+        fixture.complete_creation();
+        let native_id = fixture.native;
+        let calls = Rc::new(Cell::new(0));
+        let observed = calls.clone();
+        let mut messenger = FlutterMockMessenger::default();
+        messenger.set_mock_message_handler(
+            "flutter/platform_views",
+            Some(FlutterMockHandler::binary(move |bytes| {
+                assert_eq!(
+                    StandardMethodCodec::decode_method_call(&bytes.unwrap()).unwrap(),
+                    MethodCall {
+                        method: "acceptGesture".into(),
+                        arguments: MessageValue::Map(vec![(
+                            MessageValue::String("id".into()),
+                            MessageValue::Int(native_id.0.try_into().unwrap())
+                        )]),
+                    },
+                );
+                observed.set(observed.get() + 1);
+                std::future::ready(Some(
+                    StandardMethodCodec::encode_success_envelope(&MessageValue::Null).unwrap(),
+                ))
+            })),
+        );
+        let mut host = FlutterDarwinViewGestures::new(messenger);
+        fixture.send(PointerDataChange::Down, POINT.y, 0., EMBEDDER_DOWN);
+        let down = fixture.take();
+        for command in &down {
+            finish_darwin_command(host.dispatch_acceptance(command)).unwrap();
+        }
+        assert_eq!(calls.get(), usize::from(!competitor));
+        fixture.send(PointerDataChange::Up, POINT.y, 0., EMBEDDER_DOWN + 1);
+        let up = fixture.take();
+        for command in &up {
+            finish_darwin_command(host.dispatch_acceptance(command)).unwrap();
+        }
+        assert_eq!(
+            calls.get(),
+            1,
+            "each arena acceptance releases one native gesture"
+        );
+        assert_eq!(
+            down.len() + up.len(),
+            2,
+            "only one Down and one Up were forwarded"
+        );
+        assert_eq!(drag_count.get(), 0);
     }
 }

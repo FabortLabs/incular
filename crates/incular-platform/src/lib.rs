@@ -206,7 +206,7 @@ pub use flutter_android_view_gestures::{
     AndroidGestureRejectionError, AndroidGestureRejectionProtocol, FlutterAndroidViewGestures,
 };
 mod flutter_darwin_view_gestures;
-pub use flutter_darwin_view_gestures::{DarwinGestureRejectionError, FlutterDarwinViewGestures};
+pub use flutter_darwin_view_gestures::{DarwinViewGestureError, FlutterDarwinViewGestures};
 pub use platform_view::{
     PlatformViewCommand, PlatformViewCompositing, PlatformViewCreationError, PlatformViewFocusError,
     PlatformViewFocusOperation, PlatformViewHostEvent, PlatformViewId, PlatformViewPointerEvent,

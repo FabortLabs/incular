@@ -64,3 +64,18 @@ The [direct global-router comparison](upstream-platform-view-host-placement.md#o
 separately verifies the four rendering layout originals and the
 view-ID-only Darwin wire call. It is not a rerun of the skipped
 AppKit widget tests.
+
+## Native acceptance wire detail
+
+The unchanged UIKit defaults and claim-after-release originals at
+:1750 and :2074 passed again. The native bridge now interprets a
+forwarded Down as arena acceptance and emits one `acceptGesture`
+call on `flutter/platform_views`. The StandardMethodCodec mock
+requires just the view ID. Up and other samples send no additional
+acceptance. An uncontested press accepts on Down; the test with a
+parent vertical drag and long press accepts on release, without
+starting the parent drag.
+
+All 17 focused runtime checks passed. The optional transport is a
+mock-host comparison, not an Apple-device claim. Both originals were
+already paired, so no new original registration was counted.
