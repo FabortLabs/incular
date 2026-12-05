@@ -131,8 +131,11 @@ fn diagonal_backdrop_blur_follows_the_filter_axis() {
         let placement = if shear == 0. {
             Transform::rotation(angle, filter)
         } else {
-            Transform::new(Affine::from_coefficients([1., 0., shear, 1., 0., 0.]), filter)
-                .alignment(Alignment::CENTER)
+            Transform::new(
+                Affine::from_coefficients([1., 0., shear, 1., 0., 0.]),
+                filter,
+            )
+            .alignment(Alignment::CENTER)
         };
         let effect = ClipRect::new(placement);
         let effect = if clipped {
@@ -186,6 +189,8 @@ fn diagonal_backdrop_blur_follows_the_filter_axis() {
             (21, 26),
             (27, 28),
             (20, 19),
+            (20, 28),
+            (27, 19),
         ]
         .map(|(x, y)| frame.rgba8[(y * 48 + x) * 4])
     };
@@ -212,6 +217,15 @@ fn diagonal_backdrop_blur_follows_the_filter_axis() {
         let sheared = capture(0., 0., 4., configured, false, 0.75);
         assert!(sheared[8] > 20 && sheared[9] > 20, "{sheared:?}");
         assert_eq!(&sheared[3..5], &[0, 0]);
+        let dual_shear = capture(0., 2., 4., configured, false, 0.75);
+        assert!(
+            u16::from(dual_shear[8]) > u16::from(dual_shear[10]) + 10,
+            "{dual_shear:?}"
+        );
+        assert!(
+            u16::from(dual_shear[9]) > u16::from(dual_shear[11]) + 10,
+            "{dual_shear:?}"
+        );
     }
 }
 

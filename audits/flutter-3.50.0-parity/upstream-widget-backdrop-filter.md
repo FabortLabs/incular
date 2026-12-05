@@ -101,7 +101,7 @@ cross-renderer golden. This does not cover rotated downsampling or
 bounded diagonal filtering, and adds no original registration.
 The pinned probe and ten focused Vulkan backdrop checks passed.
 
-### Shear with one active axis
+### Shear with one or two active axes
 
 The same pinned fixture uses a horizontal shear of 0.75 and only a
 local Y blur. It carries red from the source square along that tilted
@@ -110,8 +110,16 @@ Vulkan frame those two points along the tilted axis were both zero.
 When there is one active Gaussian pass, Incular now projects just that
 span; the inactive local axis need not be perpendicular. This covers
 both optimized and configured backdrop filters at full resolution.
-Two simultaneous Gaussian axes under shear remain a separate case.
-The pinned probe and three focused Vulkan checks passed.
+
+The two-axis control adds a local X sigma of 2 to the Y sigma of 4.
+The pinned Flutter image is brighter along the sheared axis than at
+reflected control points. The previous Vulkan samples along and across
+the shear all read 12, indicating no projected direction. The separable
+passes now use both transformed vectors even when they are not
+perpendicular. The optimized and configured Vulkan captures verify the
+same directional contrast. Rotated or sheared downsampling and bounded
+filters are still outside this comparison.
+The pinned probe and ten focused Vulkan checks passed.
 
 ## A lone backdrop Gaussian defaults to Mirror
 
