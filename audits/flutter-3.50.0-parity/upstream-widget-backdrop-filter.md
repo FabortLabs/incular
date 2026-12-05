@@ -97,9 +97,21 @@ directions, the X-only and Y-only equivalents, a blur with both sigmas
 nonzero, and a small receiving clip whose red source lies outside it.
 The clipped control preserves the incoming blur without changing an
 outside pixel. These are directional/coverage comparisons, not an exact
-cross-renderer golden. This does not cover shear, rotated downsampling,
-or bounded diagonal filtering, and adds no original registration.
+cross-renderer golden. This does not cover rotated downsampling or
+bounded diagonal filtering, and adds no original registration.
 The pinned probe and ten focused Vulkan backdrop checks passed.
+
+### Shear with one active axis
+
+The same pinned fixture uses a horizontal shear of 0.75 and only a
+local Y blur. It carries red from the source square along that tilted
+direction without filling the perpendicular controls. In the baseline
+Vulkan frame those two points along the tilted axis were both zero.
+When there is one active Gaussian pass, Incular now projects just that
+span; the inactive local axis need not be perpendicular. This covers
+both optimized and configured backdrop filters at full resolution.
+Two simultaneous Gaussian axes under shear remain a separate case.
+The pinned probe and three focused Vulkan checks passed.
 
 ## A lone backdrop Gaussian defaults to Mirror
 

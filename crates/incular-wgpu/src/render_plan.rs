@@ -223,7 +223,7 @@ pub(crate) enum BackdropOp {
     Chain(std::sync::Arc<[BackdropStage]>),
 }
 
-/// The target-space Gaussian, optionally with a rotated orthogonal basis.
+/// The target-space Gaussian, optionally with projected pass directions.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BackdropGaussian {
     pub(crate) blur: GaussianBlur,

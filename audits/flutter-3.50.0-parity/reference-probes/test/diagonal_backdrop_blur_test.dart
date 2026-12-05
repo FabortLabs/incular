@@ -15,10 +15,14 @@ void main() {
       double sigmaX = 4,
       double sigmaY = 0,
       bool clipped = false,
+      double shear = 0,
     }) async {
       final effect = ClipRect(
-        child: Transform.rotate(
-          angle: angle,
+        child: Transform(
+          transform: shear == 0
+              ? Matrix4.rotationZ(angle)
+              : (Matrix4.identity()..setEntry(0, 1, shear)),
+          alignment: Alignment.center,
           child: BackdropFilter(
             filter: ui.ImageFilter.blur(sigmaX: sigmaX, sigmaY: sigmaY),
             blendMode: BlendMode.src,
@@ -81,6 +85,8 @@ void main() {
                   (19, 23),
                   (28, 23),
                   (21, 26),
+                  (27, 28),
+                  (20, 19),
                 ]
                 .map(
                   (point) =>
@@ -111,5 +117,10 @@ void main() {
     final clipped = await capture(math.pi / 4, clipped: true);
     expect(clipped[0], 255);
     expect(clipped[2], 39);
+    final sheared = await capture(0, sigmaX: 0, sigmaY: 4, shear: 0.75);
+    expect(sheared[8], greaterThan(20));
+    expect(sheared[9], greaterThan(20));
+    expect(sheared[3], 0);
+    expect(sheared[4], 0);
   });
 }

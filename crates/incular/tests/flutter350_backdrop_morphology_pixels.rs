@@ -105,6 +105,8 @@ fn backdrop_gaussian_follows_scale_and_quarter_turns_on_both_lowerings() {
 
 #[test]
 fn diagonal_backdrop_blur_follows_the_filter_axis() {
+    use incular_config::Alignment;
+    use incular_core::Transform as Affine;
     use incular_rendering::{BlendMode, GaussianBlur, TileMode};
     use incular_widgets::Transform;
 
@@ -115,7 +117,7 @@ fn diagonal_backdrop_blur_follows_the_filter_axis() {
     let extent = Size::new(48., 48.);
     let mut tree = WidgetTree::new();
     let mut retained = None;
-    let mut capture = |angle, sigma_x, sigma_y, configured, clipped| {
+    let mut capture = |angle, sigma_x, sigma_y, configured, clipped, shear| {
         let filter = if configured {
             BackdropFilter::image_filter(
                 ImageFilter::blur_with_tile_mode(sigma_x, sigma_y, TileMode::Decal),
@@ -126,7 +128,13 @@ fn diagonal_backdrop_blur_follows_the_filter_axis() {
             BackdropFilter::new(GaussianBlur::new(sigma_x, sigma_y), SizedBox::expand())
         }
         .blend_mode(BlendMode::Src);
-        let effect = ClipRect::new(Transform::rotation(angle, filter));
+        let placement = if shear == 0. {
+            Transform::rotation(angle, filter)
+        } else {
+            Transform::new(Affine::from_coefficients([1., 0., shear, 1., 0., 0.]), filter)
+                .alignment(Alignment::CENTER)
+        };
+        let effect = ClipRect::new(placement);
         let effect = if clipped {
             Positioned::new(effect)
                 .left(26.)
@@ -176,29 +184,34 @@ fn diagonal_backdrop_blur_follows_the_filter_axis() {
             (19, 23),
             (28, 23),
             (21, 26),
+            (27, 28),
+            (20, 19),
         ]
         .map(|(x, y)| frame.rgba8[(y * 48 + x) * 4])
     };
     let angle = std::f32::consts::FRAC_PI_4;
     for configured in [false, true] {
-        let flat = capture(0., 4., 0., configured, false);
+        let flat = capture(0., 4., 0., configured, false, 0.);
         assert_eq!(&flat[1..5], &[0, 0, 0, 0]);
-        let diagonal = capture(angle, 4., 0., configured, false);
+        let diagonal = capture(angle, 4., 0., configured, false, 0.);
         assert!(diagonal[1] >= 25 && diagonal[2] >= 25, "{diagonal:?}");
         assert_eq!(&diagonal[3..5], &[0, 0]);
-        let reversed = capture(-angle, 4., 0., configured, false);
-        let local_y = capture(angle, 0., 4., configured, false);
+        let reversed = capture(-angle, 4., 0., configured, false, 0.);
+        let local_y = capture(angle, 0., 4., configured, false, 0.);
         assert_eq!(reversed, local_y);
         assert_eq!(reversed[1], 0);
         assert!(reversed[3] >= 25, "{reversed:?}");
-        let dual = capture(angle, 4., 2., configured, false);
+        let dual = capture(angle, 4., 2., configured, false, 0.);
         assert!(dual[7] > diagonal[7] && dual[1] > 15, "{dual:?}");
-        let clipped = capture(angle, 4., 0., configured, true);
+        let clipped = capture(angle, 4., 0., configured, true, 0.);
         assert_eq!(clipped[0], 255);
         assert!(
             clipped[2] >= 25 && clipped[2].abs_diff(diagonal[2]) <= 12,
             "{clipped:?}"
         );
+        let sheared = capture(0., 0., 4., configured, false, 0.75);
+        assert!(sheared[8] > 20 && sheared[9] > 20, "{sheared:?}");
+        assert_eq!(&sheared[3..5], &[0, 0]);
     }
 }
 

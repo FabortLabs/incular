@@ -47,11 +47,15 @@ fn backdrop_gaussian_for_placement(
     let width = xx.hypot(yx);
     let height = xy.hypot(yy);
     let dot = xx * xy + yx * yy;
+    let two_axes = blur.sigma_x > f32::EPSILON && blur.sigma_y > f32::EPSILON;
     if !width.is_finite()
         || !height.is_finite()
         || width == 0.
         || height == 0.
-        || dot.abs() > 1.0e-6 * width * height
+        || !transform.has_drawable_area()
+        // With one active pass, the direction of the unused axis is
+        // irrelevant even when the placement shears the two axes.
+        || (two_axes && dot.abs() > 1.0e-6 * width * height)
     {
         return fallback;
     }
