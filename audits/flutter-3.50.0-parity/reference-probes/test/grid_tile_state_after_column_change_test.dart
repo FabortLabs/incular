@@ -2,17 +2,26 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _CounterTile extends StatefulWidget {
-  const _CounterTile({super.key, required this.index, this.onAttachment});
+  const _CounterTile({
+    super.key,
+    required this.index,
+    this.onAttachment,
+    this.keepAlive = false,
+  });
 
   final int index;
   final ValueChanged<bool>? onAttachment;
+  final bool keepAlive;
 
   @override
   State<_CounterTile> createState() => _CounterTileState();
 }
 
-class _CounterTileState extends State<_CounterTile> {
+class _CounterTileState extends State<_CounterTile>
+    with AutomaticKeepAliveClientMixin<_CounterTile> {
   int count = 0;
+  @override
+  bool get wantKeepAlive => widget.keepAlive;
 
   @override
   void activate() {
@@ -27,14 +36,53 @@ class _CounterTileState extends State<_CounterTile> {
   }
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTap: () => setState(() => count++),
-    child: Text('tile ${widget.index}: $count'),
-  );
+  Widget build(BuildContext context) {
+    super.build(context);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() => count++),
+      child: Text('tile ${widget.index}: $count'),
+    );
+  }
 }
 
 void main() {
+  testWidgets('A parked tile keeps state through column reflow', (
+    tester,
+  ) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    Widget scene(int columns) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: GridView(
+        controller: controller,
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          mainAxisExtent: 55,
+        ),
+        children: List<Widget>.generate(
+          120,
+          (index) => _CounterTile(index: index, keepAlive: index == 5),
+        ),
+      ),
+    );
+    await tester.pumpWidget(scene(4));
+    await tester.tap(find.text('tile 5: 0'));
+    await tester.pump();
+    final selected = find.text('tile 5: 1');
+    final element = tester.element(selected);
+
+    controller.jumpTo(900);
+    await tester.pump();
+    expect(selected, findsNothing);
+    await tester.pumpWidget(scene(2));
+    expect(selected, findsNothing);
+    controller.jumpTo(0);
+    await tester.pump();
+    expect(tester.element(selected), same(element));
+    expect(tester.getTopLeft(selected), const Offset(400, 110));
+  });
+
   testWidgets('A focused grid editor still accepts input after reflow', (
     tester,
   ) async {

@@ -404,6 +404,70 @@ fn regular_grid_reflow_preserves_editor_focus_and_text_input_client() {
     assert_eq!(text.text(), "x");
 }
 
+#[test]
+fn parked_grid_tile_keeps_its_state_until_revealed_after_reflow() {
+    use incular_widgets::{KeepAlive, Semantics};
+    use std::cell::Cell;
+
+    let controller = ScrollController::new();
+    let mounted = Rc::new(Cell::new(0));
+    let grid = |columns| {
+        GridView::count(
+            columns,
+            (0..120).map(|index| {
+                if index != 5 {
+                    return tile(index);
+                }
+                let mounted = mounted.clone();
+                KeepAlive::new(
+                    true,
+                    Widget::with_mounted_value(
+                        move || {
+                            let state = mounted.get();
+                            mounted.set(state + 1);
+                            state
+                        },
+                        |state, _| {
+                            Semantics::new(Widget::box_(Size::new(100., 55.), MARK))
+                                .label(format!("parked tile state {state}"))
+                                .into()
+                        },
+                    )
+                    .with_key(5_u64),
+                )
+                .into()
+            }),
+        )
+        .main_axis_extent(55.)
+        .controller(controller.clone())
+    };
+    let mut p = Probe::new(grid(4));
+    p.frame();
+    let id = p.runtime.tree().element_with_key(&5_u64.into()).unwrap();
+    let visible = |p: &Probe| {
+        p.runtime.tree().semantics().iter().any(|(_, node)| {
+            node.label.as_deref() == Some("parked tile state 0") && !node.state.hidden
+        })
+    };
+    assert!(visible(&p));
+    assert!(controller.jump_to(900.));
+    p.frame();
+    assert!(!visible(&p));
+    let root = p.runtime.tree().root().unwrap();
+    p.runtime.schedule_update(root, scene(grid(2))).unwrap();
+    p.frame();
+    assert!(!visible(&p));
+    assert_eq!(p.runtime.tree().element_with_key(&5_u64.into()), Some(id));
+    assert_eq!(mounted.get(), 1);
+
+    assert!(controller.jump_to(0.));
+    p.frame();
+    assert_eq!(p.runtime.tree().element_with_key(&5_u64.into()), Some(id));
+    assert_eq!(p.bounds(5).unwrap().origin, Offset::new(400., 110.));
+    assert!(visible(&p));
+    assert_eq!(mounted.get(), 1);
+}
+
 fn moved_tile(index: usize, swapped: bool) -> usize {
     match (index, swapped) {
         (0, true) => 5,

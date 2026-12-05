@@ -76,6 +76,10 @@ restart the text input client, or materialize otherwise excluded
 tiles. The ordinary packed scroll path remains in use. Grouped
 multi-sliver reflows were not part of this probe.
 
+A keep-alive tile is also scrolled beyond the cache before changing
+columns. It stays absent from visible semantics while parked, then
+returns at (400,110) with its original state after scrolling back.
+
 The exact :273 and :372 results remain paired differences: Flutter
 reevaluates builders from the larger outgoing cache before evicting
 them, while Incular only builds the new smaller window. The new
