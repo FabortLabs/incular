@@ -19,13 +19,12 @@ impl WgpuRenderer {
     /// Reject it before allocating an offscreen source.
     pub(super) fn lower_matrix_filter_group(
         &mut self,
-        group: LayerGroup<'_>,
+        mut group: LayerGroup<'_>,
         filter: MatrixFilterStage,
     ) -> Result<Option<DrawBatch>, RendererError> {
         let LayerGroup {
             scale,
             layer,
-            generation,
             parent_clip,
             ..
         } = group;
@@ -64,10 +63,29 @@ impl WgpuRenderer {
         if width == 0 || height == 0 {
             return Ok(None);
         }
+        let output_origin = self.target_origin + Offset::new(left / scale, top / scale);
+        if filter.sampling == incular_painting::ImageSampling::Nearest {
+            // Nearest reads exactly the texel containing the mapped center.
+            // Project the visible pixel footprint back before allocation;
+            // distant ink cannot affect any of those samples.
+            let output = Rect::from_origin_size(
+                output_origin,
+                Size::new(width as f32 / scale, height as f32 / scale),
+            );
+            let Some(bounds) = filter
+                .stage
+                .then(matrix_inverse)
+                .then(stage_inverse)
+                .try_transform_rect_bbox(output)
+                .and_then(|required| group.bounds.intersection(required))
+            else {
+                return Ok(None);
+            };
+            group.bounds = bounds;
+        }
         let Some(source) = self.lower_source_group(group)? else {
             return Ok(None);
         };
-        let output_origin = self.target_origin + Offset::new(left / scale, top / scale);
         // An output texel `e` shows the source at
         // S · (W · M⁻¹ · W⁻¹ · (e / S + output_origin) - source_origin).
         let sampling = Transform::scale(scale)
@@ -83,7 +101,7 @@ impl WgpuRenderer {
         self.render_matrix_filter(
             MatrixResample {
                 layer,
-                generation,
+                generation: self.offscreen_cache[&layer].revision,
                 scale,
                 sampling,
                 quality: filter.sampling,

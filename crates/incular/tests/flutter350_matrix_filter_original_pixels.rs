@@ -219,6 +219,56 @@ fn capture_original_matrix_filter_scenes_for_pixel_comparison() {
 }
 
 #[test]
+fn nearest_matrix_filters_cull_remote_ink_without_cutting_visible_pixels() {
+    use incular_core::Rect;
+    use incular_rendering::{Canvas, FilterQuality, Paint};
+    use incular_widgets::CustomPaint;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let size = Size::new(20., 16.);
+    let color = Color::from_argb32(0xff508050);
+    for (shift, x_end) in [(5., 12), (-3., 4)] {
+        let mut canvas = Canvas::default();
+        canvas.draw_rect(
+            Rect::from_origin_size(Offset::new(-32_768., 4.), Size::new(32_775., 8.)),
+            &Paint::new().color(color),
+        );
+        let child = CustomPaint::new(size, canvas.finish());
+        let matrix = ImageFilter::matrix_with_quality(
+            Affine::translation(Offset::new(shift, 2.)),
+            FilterQuality::None,
+        );
+        let mut tree = WidgetTree::new();
+        let boundary = tree
+            .mount(RepaintBoundary::new(ImageFiltered::new(matrix, child).unwrap()).into())
+            .unwrap();
+        tree.layout(Constraints::tight(size)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        for scale in [1, 2] {
+            let capture = tree
+                .record_repaint_boundary_for_image(boundary, f64::from(scale))
+                .unwrap();
+            let frame = renderer.capture_layer_image(&capture).unwrap();
+            assert_eq!((frame.width, frame.height), (20 * scale, 16 * scale));
+            for (index, pixel) in frame.rgba8.chunks_exact(4).enumerate() {
+                let x = index as u32 % frame.width;
+                let y = index as u32 / frame.width;
+                let expected = if x < x_end * scale && (6 * scale..14 * scale).contains(&y) {
+                    [0x50, 0x80, 0x50, 0xff]
+                } else {
+                    [0; 4]
+                };
+                assert_eq!(pixel, expected, "shift={shift} scale={scale} ({x},{y})");
+            }
+        }
+    }
+}
+
+#[test]
 fn rotated_affines_keep_the_transparent_reconstruction_boundary() {
     use incular_rendering::FilterQuality;
     use incular_widgets::{Positioned, Stack};

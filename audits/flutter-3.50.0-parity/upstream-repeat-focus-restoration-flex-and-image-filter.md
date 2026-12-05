@@ -453,3 +453,21 @@ of the circle fringe's cause.
 All seven focused Vulkan checks passed. The full mounted originals
 match 477,860 (half-scale) and 478,259 (rotation) of 480,000 pixels
 exactly and both registrations remain partial.
+
+### Bound nearest matrix input to the visible request
+
+The authored pinned `matrix_nearest_remote_ink_test.dart` paints
+a bar 32,768 logical pixels past a 20 × 16 capture. Two opposing
+nearest translations produce the expected complete visible pixels
+at 1× and 2×. Before the fix the native test failed to allocate a
+32,788 × 16 texture, even though all the relevant samples fit in
+the tiny output.
+
+Nearest matrix sources now inverse-map the output pixel rectangle
+before allocating the source, as in the pinned
+[matrix input request](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/effects/imagefilters/SkMatrixTransformImageFilter.cpp#L144-L168).
+The source keeps pixels that move into view and discards remote
+ones; the resampled result tracks the actual source revision so a
+same-size new crop cannot reuse stale pixels. Linear and mip
+footprints are unchanged. All eight focused Vulkan matrix tests
+passed. The authored control adds no original registration credit.
