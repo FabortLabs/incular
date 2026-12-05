@@ -917,3 +917,57 @@ fn two_grids_keep_independent_state(nested: bool, paint: GridLanePaint) {
     assert_eq!(ids(&p), before);
     assert_eq!(mounts.each_ref().map(|count| count.get()), [1, 1]);
 }
+
+#[test]
+fn layout_built_grid_preserves_the_tile_when_viewport_width_changes() {
+    use incular_widgets::{CustomScrollView, Sliver, SliverGrid, SliverLayoutBuilder};
+    use std::cell::Cell;
+    let mounts = Rc::new(Cell::new(0));
+    let widths = Rc::new(RefCell::new(Vec::new()));
+    let grid = SliverLayoutBuilder::sliver({
+        let mounts = mounts.clone();
+        let widths = widths.clone();
+        move |constraints| {
+            widths.borrow_mut().push(constraints.cross_axis_extent);
+            let columns = if constraints.cross_axis_extent > 400. {
+                4
+            } else {
+                2
+            };
+            let mounts = mounts.clone();
+            Box::new(SliverGrid::list(
+                SliverGridDelegate::fixed_cross_axis_count(columns).main_axis_extent(30.),
+                (0..8).map(move |index| {
+                    if index != 5 {
+                        return tile(index);
+                    }
+                    let mounts = mounts.clone();
+                    Widget::with_mounted_value(
+                        move || mounts.set(mounts.get() + 1),
+                        |_, _| tile(55),
+                    )
+                    .with_key(5_u64)
+                }),
+            ))
+        }
+    });
+    let mut p = Probe::new(CustomScrollView::new([Box::new(grid) as Box<dyn Sliver>]));
+    p.frame();
+    let original = p.runtime.tree().element_with_key(&5_u64.into()).unwrap();
+    assert_eq!(p.bounds(5).unwrap().origin, Offset::new(200., 30.));
+    p.runtime
+        .run_frame_at(Constraints::tight(Size::new(400., 600.)), p.now)
+        .unwrap();
+    assert_eq!(p.bounds(5).unwrap().origin, Offset::new(200., 60.));
+    assert_eq!(
+        p.runtime.tree().element_with_key(&5_u64.into()),
+        Some(original)
+    );
+    assert_eq!(mounts.get(), 1);
+    assert!(
+        widths
+            .borrow()
+            .windows(2)
+            .any(|samples| samples == [800., 400.])
+    );
+}

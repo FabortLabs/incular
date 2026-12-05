@@ -90,6 +90,10 @@ remounting either lane's surviving tile.
 At half opacity the previously remounted lane now keeps its own tile
 in both implementations. The native clipping-plus-opacity control
 retains it as well; these paint wrappers do not add a new grid scope.
+A `SliverLayoutBuilder` control changes the physical viewport width
+from 800 to 400. The generated grid goes from four columns to two,
+and tile 5 keeps its mounted state as its origin moves from
+(200,30) to (200,60). The builder still receives the new constraints.
 Changes between packed and independently owned layouts remain a
 separate case.
 

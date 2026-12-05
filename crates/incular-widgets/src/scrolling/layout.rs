@@ -4576,6 +4576,10 @@ impl NestedLayoutBuilderRenderSliver {
 }
 
 impl RenderSliver for NestedLayoutBuilderRenderSliver {
+    fn packed_grids(&self, out: &mut Vec<(SliverChildId, u64, usize)>) {
+        self.inner.packed_grids(out);
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         self.inner.has_open_trailing_extent()
     }
