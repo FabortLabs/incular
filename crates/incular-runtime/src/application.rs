@@ -48,15 +48,18 @@ use incular_accessibility::{
 };
 use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::time::Instant;
-use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails, InputEvent, Offset, RestorationKey};
+use incular_core::{
+    ErrorDescription, FlutterError, FlutterErrorDetails, InputEvent, KeyboardEvent, Offset,
+    RestorationKey,
+};
 use incular_platform::{
     ApplicationActivation, Clipboard, DisplayId, DisplaySnapshot, ExternalDragEvent,
     ExternalDragResponse, FileDialogError, FileDialogOutcome, FileDialogRequest,
     FileDialogRequestId, LaunchActivation, NativeOperationCompletion, NativeRequestId,
     PlatformCapabilities, PlatformEvent, PlatformLifecycle, PlatformOperationError,
-    PlatformOperationErrorKind, PlatformOperationResult, SingleInstancePolicy, TextInputCommand,
-    WindowCommand, WindowEvent, WindowEventKind, WindowFocusDirection, WindowFocusEvent,
-    WindowId, WindowLifecycle, WindowOperation, WindowOptions,
+    PlatformOperationErrorKind, PlatformOperationResult, SingleInstancePolicy, TextInputClientId,
+    TextInputCommand, WindowCommand, WindowEvent, WindowEventKind, WindowFocusDirection,
+    WindowFocusEvent, WindowId, WindowLifecycle, WindowOperation, WindowOptions,
 };
 use incular_rendering::DisplayList;
 use incular_widgets::internal::{Key, MouseCursor, PlatformMenuBinding, TreeError};
@@ -2101,6 +2104,22 @@ impl Application {
             record.runtime.handle_back_button()
         })
         .unwrap_or(false)
+    }
+
+    /// Routes an input method key to its live editor. Returns true when the
+    /// framework handled it or the host must discard a retired connection's key.
+    #[doc(hidden)]
+    pub fn handle_window_ime_key(
+        &mut self,
+        window_id: WindowId,
+        client: TextInputClientId,
+        event: KeyboardEvent,
+    ) -> bool {
+        self.with_window_mut(window_id, |record| {
+            record.input_events = record.input_events.wrapping_add(1);
+            record.runtime.dispatch_ime_key(client, event)
+        })
+        .unwrap_or(true)
     }
 
     /// Drains a deferred back request that should continue at the native host.

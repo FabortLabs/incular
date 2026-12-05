@@ -296,6 +296,38 @@ pub(super) extern "system" fn native_key(
     1
 }
 
+/// Offers an IME-generated horizontal key to the current Rust focus route.
+pub(super) extern "system" fn native_ime_horizontal_key(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    client: jlong,
+    left: jboolean,
+    down: jboolean,
+    meta_state: jint,
+    repeat: jboolean,
+) -> jboolean {
+    let client = native_client_id(client);
+    if attached_client(client).is_none() {
+        return 1;
+    }
+    let (code, named) = if left != 0 {
+        (Code::ArrowLeft, NamedKey::ArrowLeft)
+    } else {
+        (Code::ArrowRight, NamedKey::ArrowRight)
+    };
+    let event = KeyboardEvent {
+        state: if down != 0 { KeyState::Down } else { KeyState::Up },
+        key: KeyboardKey::Named(named),
+        code,
+        modifiers: modifiers(meta_state),
+        repeat: repeat != 0,
+        ..KeyboardEvent::default()
+    };
+    let mut handled = true;
+    super::with_shell(|shell| handled = shell.engine.ime_key(client, event));
+    jboolean::from(handled)
+}
+
 /// The back button or a committed back gesture. Returns whether the app
 /// used it; otherwise the activity finishes, as Flutter's
 /// `SystemNavigator.pop` does.

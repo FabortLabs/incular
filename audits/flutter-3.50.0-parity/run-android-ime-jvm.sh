@@ -19,9 +19,12 @@ test="$repo/crates/incular-android/android/src/test/kotlin/dev/incular"
 "$kotlin" -jvm-target 17 -classpath "$1" "$main"/*.kt -d "$scratch/android-shell.jar"
 "$kotlin" -jvm-target 17 -classpath "$1" \
     "$main/CursorAnchorUpdates.kt" "$main/ExtractedTextUpdates.kt" "$main/FrameworkEditingState.kt" \
+    "$main/ImeHorizontalSelection.kt" \
     "$test/CursorAnchorUpdatesTest.kt" "$test/ExtractedTextUpdatesTest.kt" "$test/FrameworkEditingStateTest.kt" \
+    "$test/ImeHorizontalSelectionTest.kt" \
     -include-runtime -d "$scratch/tests.jar"
 "$java" -classpath "$scratch/tests.jar" dev.incular.CursorAnchorUpdatesTestKt
 "$java" -classpath "$scratch/tests.jar" dev.incular.ExtractedTextUpdatesTestKt
 "$java" -classpath "$scratch/tests.jar" dev.incular.FrameworkEditingStateTestKt
+"$java" -classpath "$scratch/tests.jar" dev.incular.ImeHorizontalSelectionTestKt
 printf '%s\n' 'Android Kotlin shell compiled and focused IME JVM tests passed.'

@@ -326,12 +326,24 @@ internal class IncularInputConnection(
      */
     override fun sendKeyEvent(event: KeyEvent): Boolean {
         if (!active()) return false
-        if (event.action != KeyEvent.ACTION_DOWN) {
+        val left = event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+        val horizontal = left || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+        val down = event.action == KeyEvent.ACTION_DOWN
+        if (horizontal && (down || event.action == KeyEvent.ACTION_UP)) {
+            val handled = IncularNative.nativeImeHorizontalKey(
+                client, left, down, event.metaState, event.repeatCount > 0,
+            )
+            // Applying the framework's commands inside JNI may retire this
+            // connection, even when the key listener returned Ignored.
+            if (handled || !active()) return true
+        }
+        if (!down) {
             return if (handles(event)) true else super.sendKeyEvent(event)
         }
-        val start = Selection.getSelectionStart(mirror).coerceAtLeast(0)
-        val end = Selection.getSelectionEnd(mirror).coerceAtLeast(0)
-        val (from, to) = minOf(start, end) to maxOf(start, end)
+        val start = Selection.getSelectionStart(mirror)
+        val end = Selection.getSelectionEnd(mirror)
+        val from = minOf(start, end).coerceAtLeast(0)
+        val to = maxOf(start, end).coerceAtLeast(0)
         when (event.keyCode) {
             KeyEvent.KEYCODE_DEL -> {
                 if (from != to) mirror.delete(from, to)
@@ -342,11 +354,12 @@ internal class IncularInputConnection(
                 else if (to < mirror.length) mirror.delete(to, nextBoundary(to))
             }
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                val left = event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT
-                val extent = if (left) previousBoundary(end) else nextBoundary(end)
-                if (event.isShiftPressed) Selection.setSelection(mirror, start, extent)
-                else if (from != to) Selection.setSelection(mirror, if (left) from else to)
-                else Selection.setSelection(mirror, extent)
+                val moved = moveImeHorizontalSelection(
+                    start, end, event.isShiftPressed,
+                    nextBoundary = { if (left) previousBoundary(it) else nextBoundary(it) },
+                    moveSelection = { base, extent -> Selection.setSelection(mirror, base, extent) },
+                )
+                if (!moved) return false
             }
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                 if (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE == 0) {

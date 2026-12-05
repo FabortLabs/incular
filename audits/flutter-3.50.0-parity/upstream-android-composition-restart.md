@@ -46,8 +46,21 @@ the framework first. Its own fallback, tested by
 `testSendKeyEvent_rightKeyExtendsSelectionRight`, instead moves the active
 end while retaining the anchor. The two paths are not interchangeable.
 The Flutter widget probe covers the first path, not Android's fallback or
-JNI. Incular's Kotlin input connection currently handles horizontal arrows
-before its Rust app sees them. A native comparison must preserve both
-framework precedence and fallback semantics; simply changing Kotlin's
-unconditional arrow handling would risk changing normal editor behavior.
-No native comparison or extra registration credit is claimed yet.
+JNI. Incular's Kotlin input connection previously handled horizontal
+arrows before the app could see them. It now offers the key to the live
+editor's focus route with the usual shortcut precedence. A retired client
+does not route its event into the replacement editor. If a callback moves
+focus or JNI applies a replacement connection, the old connection does
+not get a fallback edit. Only an unhandled key from the still-current
+connection reaches the Android fallback, which preserves the anchor and
+moves the active endpoint.
+
+The mounted Rust test verifies the unchanged selection on an app-handled
+left arrow, the default collapse when the app ignores it, unhandled
+fallthrough for a handler that skips the remaining handlers, and the
+rejection of stale keys after a callback changes focus. The focused
+Kotlin JVM suite passes the engine's left/right selection-offset cases
+and additional reverse, boundary, and invalid-selection cases. The Kotlin
+shell compiled against API 35 and the Rust Android shell passed its
+aarch64 cross-check against NDK r27c. This covers routing and selection policy, not physical IMEs, vertical arrows,
+or Unicode segmentation changes, and earns no extra registration credit.

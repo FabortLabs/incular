@@ -104,6 +104,11 @@ internal object IncularNative {
         flags: Int, deviceId: Int,
     ): Boolean
 
+    /** Horizontal key from the current IME, before adapter-local editing. */
+    @JvmStatic external fun nativeImeHorizontalKey(
+        client: Long, left: Boolean, down: Boolean, metaState: Int, repeat: Boolean,
+    ): Boolean
+
     /** The back button; returns false when the app did not use it and the activity should finish. */
     @JvmStatic external fun nativeBack(): Boolean
 

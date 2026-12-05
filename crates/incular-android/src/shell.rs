@@ -736,6 +736,11 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             text_input::native_key as *mut c_void,
         ),
         method(
+            c"nativeImeHorizontalKey",
+            c"(JZZIZ)Z",
+            text_input::native_ime_horizontal_key as *mut c_void,
+        ),
+        method(
             c"nativeBack",
             c"()Z",
             text_input::native_back as *mut c_void,

@@ -5828,6 +5828,24 @@ impl Runtime {
         self.dispatch_keyboard_event_from(event, KeyboardInputSource::Physical)
     }
 
+    /// Offers a key from the IME to the mounted focus route before native
+    /// editing. An expired client consumes the packet without routing it.
+    pub(crate) fn dispatch_ime_key(
+        &mut self,
+        client: TextInputClientId,
+        event: KeyboardEvent,
+    ) -> bool {
+        self.adopt_external_focus_change();
+        if self.active_flutter_editable_client() != Some(client) {
+            return true;
+        }
+        let handled = self.dispatch_keyboard_event_from(event, KeyboardInputSource::Virtual);
+        // A key listener can move focus even when it does not consume the key.
+        // That does not give the old input connection a chance to edit.
+        self.adopt_external_focus_change();
+        handled || self.active_flutter_editable_client() != Some(client)
+    }
+
     /// Dispatches one explicit key message without guessing a missing raw
     /// counterpart. Keys sent through the existing portable ingress keep
     /// their ordinary mirrored view.

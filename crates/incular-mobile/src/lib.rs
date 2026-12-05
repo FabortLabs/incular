@@ -27,15 +27,16 @@ pub use feedback::MobileFeedback;
 
 use incular_config::Constraints;
 use incular_core::{
-    InputEvent, Offset, PointerDeviceKind, PointerPhase, PointerSampleMetadata, StylusMetadata,
+    InputEvent, KeyboardEvent, Offset, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
+    StylusMetadata,
     time::{Duration, Instant},
 };
 use incular_host::HostSurface;
 use incular_platform::{
     CapabilitySupport, Clipboard, NativeOperationCompletion, PhysicalSize, PlatformCapabilities,
     PlatformEvent, PlatformLifecycle, PlatformOperationError, SystemUiOverlayStyle,
-    TextInputCommand, WindowCommand, WindowEvent, WindowId, WindowLifecycle, WindowMetrics,
-    WindowOptions,
+    TextInputClientId, TextInputCommand, WindowCommand, WindowEvent, WindowId, WindowLifecycle,
+    WindowMetrics, WindowOptions,
 };
 use incular_runtime::{Application, NativeWindowCommand, RuntimeWake};
 use incular_wgpu::{SharedGpuContext, WindowSurfaceTarget};
@@ -321,6 +322,14 @@ impl MobileEngine {
             self.application
                 .handle_window_event(WindowEvent::platform(window.id, event));
         }
+    }
+
+    /// Offers a soft keyboard key to its client before the native fallback.
+    pub fn ime_key(&mut self, client: TextInputClientId, event: KeyboardEvent) -> bool {
+        self.window.as_ref().is_none_or(|window| {
+            self.application
+                .handle_window_ime_key(window.id, client, event)
+        })
     }
 
     /// The system back button. Returns `false` when nothing in the app used

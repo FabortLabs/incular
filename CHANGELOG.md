@@ -885,6 +885,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Left and Right keys sent by an Android input method now reach the app's
+  shortcuts before moving the caret or selection.
+
 - Android keeps the keyboard connection when an app edit leaves the marked
   text unchanged, even if it moves. An app that replaces or clears active
   marked text now resets the keyboard, while a keyboard committing its own
