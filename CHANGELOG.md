@@ -43,6 +43,12 @@ a version and date when publishing.
   scroll step moves it instead of repainting the view. Views with an
   overscroll glow or a visible track still repaint.
 
+- Glyph and rectangle instances are smaller: colors are uploaded as four
+  bytes, and glyphs no longer carry two unused translation lanes. A glyph
+  instance is 80 instead of 100 bytes and a rectangle 20 instead of 32.
+  Pixels are unchanged. A frame that edits a line at the top of 40 rows of
+  text uploads 69 KB instead of 84 KB.
+
 - Two-dimensional scroll views can override scroll physics on either axis
   without changing the other axis’s inherited scroll behavior.
 

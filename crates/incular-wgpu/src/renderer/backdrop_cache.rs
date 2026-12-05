@@ -217,7 +217,7 @@ impl WgpuRenderer {
             } if visible(*clip) => {
                 let mut header = Header::new(1, *clip);
                 for instance in instances {
-                    let bounds = quad_bounds(instance.rect, instance.affine, instance.translation);
+                    let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
                     if bounds_touch(bounds, region) {
                         if header.write(hasher) {
                             page.hash(hasher);
@@ -237,7 +237,7 @@ impl WgpuRenderer {
             } if visible(*clip) => {
                 let mut header = Header::new(2, *clip);
                 for instance in instances {
-                    let bounds = quad_bounds(instance.rect, instance.affine, instance.translation);
+                    let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
                     if bounds_touch(bounds, region) {
                         if header.write(hasher) {
                             image.hash(hasher);
@@ -258,7 +258,7 @@ impl WgpuRenderer {
             } if visible(*clip) => {
                 let mut header = Header::new(3, *clip);
                 for instance in instances {
-                    let bounds = quad_bounds(instance.rect, instance.affine, instance.translation);
+                    let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
                     if bounds_touch(bounds, region) {
                         if header.write(hasher) {
                             gradient.hash(hasher);

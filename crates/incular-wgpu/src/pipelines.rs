@@ -12,17 +12,19 @@ use crate::d3d11::shaders::*;
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuInstance {
     pub(crate) rect: [f32; 4],
-    pub(crate) color: [f32; 4],
+    /// sRGB channels as recorded; the vertex fetch normalizes them.
+    pub(crate) color: [u8; 4],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuGlyphInstance {
     pub(crate) rect: [f32; 4],
     pub(crate) affine: [f32; 4],
-    pub(crate) translation: [f32; 4],
+    pub(crate) translation: [f32; 2],
     pub(crate) surface: [f32; 4],
     pub(crate) uv: [f32; 4],
-    pub(crate) color: [f32; 4],
+    /// sRGB channels as recorded; the vertex fetch normalizes them.
+    pub(crate) color: [u8; 4],
     /// Slot of the scene's slot table that moves or fades this draw;
     /// zero outside every slot.
     pub(crate) slot: u32,
@@ -1479,6 +1481,24 @@ macro_rules! f32x4_attr {
         }
     };
 }
+macro_rules! f32x2_attr {
+    ($instance:ty, $field:ident, $location:expr) => {
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: ::std::mem::offset_of!($instance, $field) as u64,
+            shader_location: $location,
+        }
+    };
+}
+macro_rules! unorm8x4_attr {
+    ($instance:ty, $field:ident, $location:expr) => {
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Unorm8x4,
+            offset: ::std::mem::offset_of!($instance, $field) as u64,
+            shader_location: $location,
+        }
+    };
+}
 macro_rules! slot_attr {
     ($instance:ty, $location:expr) => {
         wgpu::VertexAttribute {
@@ -1532,7 +1552,7 @@ pub(crate) fn rectangle_layout() -> wgpu::VertexBufferLayout<'static> {
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &[
             f32x4_attr!(GpuInstance, rect, 1),
-            f32x4_attr!(GpuInstance, color, 2),
+            unorm8x4_attr!(GpuInstance, color, 2),
         ],
     }
 }
@@ -1543,10 +1563,10 @@ pub(crate) fn glyph_layout() -> wgpu::VertexBufferLayout<'static> {
         attributes: &[
             f32x4_attr!(GpuGlyphInstance, rect, 1),
             f32x4_attr!(GpuGlyphInstance, affine, 2),
-            f32x4_attr!(GpuGlyphInstance, translation, 3),
+            f32x2_attr!(GpuGlyphInstance, translation, 3),
             f32x4_attr!(GpuGlyphInstance, surface, 4),
             f32x4_attr!(GpuGlyphInstance, uv, 5),
-            f32x4_attr!(GpuGlyphInstance, color, 6),
+            unorm8x4_attr!(GpuGlyphInstance, color, 6),
             slot_attr!(GpuGlyphInstance, 7),
         ],
     }

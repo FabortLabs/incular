@@ -82,7 +82,7 @@ impl WgpuRenderer {
             && a > 0.
             && let Some(mesh) = self.gpu_path_cache.get(&key)
             && !bounds.touches(
-                quad_bounds(mesh.bounds, instance.affine, instance.translation),
+                quad_bounds(mesh.bounds, instance.affine, &instance.translation),
                 4.,
             )
         {

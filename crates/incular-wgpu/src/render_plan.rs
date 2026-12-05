@@ -859,7 +859,7 @@ pub(crate) fn append_image(
         // icon batch ahead of that label. Antialiased image edges reach a
         // pixel past the quad; the pad clears that and glyph filtering.
         && !bounds.touches(
-            quad_bounds(instance.rect, instance.affine, instance.translation),
+            quad_bounds(instance.rect, instance.affine, &instance.translation),
             3.,
         )
     {
@@ -939,7 +939,7 @@ pub(crate) fn append_rrect(
         // `append_rectangle`, a card or button background that no label
         // before it touches joins the background batch ahead of that label.
         && !bounds.touches(
-            quad_bounds(instance.rect, instance.affine, instance.translation),
+            quad_bounds(instance.rect, instance.affine, &instance.translation),
             3.,
         )
     {
@@ -1373,18 +1373,18 @@ pub(crate) fn glyph_run_outside_clip(
 /// What every glyph of a run shares: its color and, for text that is not
 /// axis-aligned, the transform its quads are drawn through.
 pub(crate) struct GlyphRunPaint {
-    color: [f32; 4],
+    color: [u8; 4],
     affine: [f32; 4],
-    translation: [f32; 4],
+    translation: [f32; 2],
 }
 
 impl GlyphRunPaint {
     pub(crate) fn new(color: Color, surface: GlyphSurface) -> Self {
-        let (affine, translation) = physical_affine(surface.transform, surface.scale);
+        let (affine, [x, y, ..]) = physical_affine(surface.transform, surface.scale);
         Self {
-            color: incular_painting::working_rgba(color),
+            color: [color.red, color.green, color.blue, color.alpha],
             affine,
-            translation,
+            translation: [x, y],
         }
     }
 }
@@ -1411,7 +1411,7 @@ pub(crate) fn glyph_instance(
                 f32::from(entry.height),
             ],
             affine: [1., 0., 0., 1.],
-            translation: [0.; 4],
+            translation: [0.; 2],
             // The unrounded baseline lets a slot round a vertical move again.
             surface: [
                 surface.width,
@@ -1567,7 +1567,12 @@ pub(crate) fn logical_instance(
             width,
             height,
         ),
-        color: incular_painting::working_rgba(instance.color),
+        color: [
+            instance.color.red,
+            instance.color.green,
+            instance.color.blue,
+            instance.color.alpha,
+        ],
     }
 }
 pub(crate) fn ndc_rect(x: f32, y: f32, w: f32, h: f32, width: f32, height: f32) -> [f32; 4] {
@@ -1784,7 +1789,7 @@ mod hairline_readback_test;
 
 /// Device bounds of one glyph quad; NaN geometry covers everything.
 fn glyph_bounds(instance: &GpuGlyphInstance) -> [f32; 4] {
-    let bounds = quad_bounds(instance.rect, instance.affine, instance.translation);
+    let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
     if bounds.iter().any(|edge| edge.is_nan()) {
         [
             f32::NEG_INFINITY,
@@ -1876,7 +1881,9 @@ pub(crate) fn bounds_within(a: [f32; 4], b: [f32; 4], pad: f32) -> bool {
 
 /// Device bounds of the quad the rounded-rectangle, image and text shaders
 /// place: local `rect` through the physical `affine` and `translation`.
-pub(crate) fn quad_bounds(rect: [f32; 4], affine: [f32; 4], translation: [f32; 4]) -> [f32; 4] {
+/// Device bounds of `rect` placed by `affine` and a translation whose
+/// first two lanes are x and y.
+pub(crate) fn quad_bounds(rect: [f32; 4], affine: [f32; 4], translation: &[f32]) -> [f32; 4] {
     let [x, y, width, height] = rect;
     let [a, b, c, d] = affine;
     let mut bounds = [
