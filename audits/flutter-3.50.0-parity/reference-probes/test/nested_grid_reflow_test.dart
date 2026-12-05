@@ -27,57 +27,64 @@ void main() {
   testWidgets('Nested grid lanes preserve independently tapped tiles', (
     tester,
   ) async {
-    Widget scene(int columns) => Directionality(
-      textDirection: TextDirection.ltr,
-      child: CustomScrollView(
-        slivers: [
-          SliverMainAxisGroup(
+    for (final decorated in [false, true]) {
+      Widget scene(int columns) {
+        Widget lane(int start) {
+          final grid = SliverGrid(
+            delegate: SliverChildListDelegate(
+              List<Widget>.generate(8, (i) => _CounterTile(index: start + i)),
+            ),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              mainAxisExtent: 30,
+            ),
+          );
+          return SliverCrossAxisExpanded(
+            flex: 1,
+            sliver: decorated && start == 100
+                ? DecoratedSliver(
+                    decoration: const BoxDecoration(color: Color(0xffffffff)),
+                    sliver: grid,
+                  )
+                : grid,
+          );
+        }
+
+        return Directionality(
+          textDirection: TextDirection.ltr,
+          child: CustomScrollView(
             slivers: [
-              const SliverToBoxAdapter(child: SizedBox(height: 40)),
-              SliverCrossAxisGroup(
+              SliverMainAxisGroup(
                 slivers: [
-                  for (final start in [0, 100])
-                    SliverCrossAxisExpanded(
-                      flex: 1,
-                      sliver: SliverGrid(
-                        delegate: SliverChildListDelegate(
-                          List<Widget>.generate(
-                            8,
-                            (i) => _CounterTile(index: start + i),
-                          ),
-                        ),
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: columns,
-                          mainAxisExtent: 30,
-                        ),
-                      ),
-                    ),
+                  const SliverToBoxAdapter(child: SizedBox(height: 40)),
+                  SliverCrossAxisGroup(slivers: [lane(0), lane(100)]),
                 ],
               ),
             ],
           ),
-        ],
-      ),
-    );
+        );
+      }
 
-    await tester.pumpWidget(scene(4));
-    await tester.tap(find.text('tile 5: 0'));
-    await tester.pump();
-    await tester.tap(find.text('tile 105: 0'));
-    await tester.pump();
-    await tester.tap(find.text('tile 105: 1'));
-    await tester.pump();
+      await tester.pumpWidget(scene(4));
+      await tester.tap(find.text('tile 5: 0'));
+      await tester.pump();
+      await tester.tap(find.text('tile 105: 0'));
+      await tester.pump();
+      await tester.tap(find.text('tile 105: 1'));
+      await tester.pump();
 
-    final first = find.text('tile 5: 1');
-    final second = find.text('tile 105: 2');
-    final firstElement = tester.element(first);
-    final secondElement = tester.element(second);
-    expect(tester.getTopLeft(first), const Offset(100, 70));
-    expect(tester.getTopLeft(second), const Offset(500, 70));
-    await tester.pumpWidget(scene(2));
-    expect(tester.element(first), same(firstElement));
-    expect(tester.element(second), same(secondElement));
-    expect(tester.getTopLeft(first), const Offset(200, 100));
-    expect(tester.getTopLeft(second), const Offset(600, 100));
+      final first = find.text('tile 5: 1');
+      final second = find.text('tile 105: 2');
+      final firstElement = tester.element(first);
+      final secondElement = tester.element(second);
+      expect(tester.getTopLeft(first), const Offset(100, 70));
+      expect(tester.getTopLeft(second), const Offset(500, 70));
+      await tester.pumpWidget(scene(2));
+      expect(tester.element(first), same(firstElement));
+      expect(tester.element(second), same(secondElement));
+      expect(tester.getTopLeft(first), const Offset(200, 100));
+      expect(tester.getTopLeft(second), const Offset(600, 100));
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
   });
 }

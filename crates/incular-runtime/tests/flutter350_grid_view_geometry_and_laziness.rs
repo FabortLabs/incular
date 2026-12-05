@@ -806,18 +806,23 @@ fn count_and_extent_grids_dispatch_taps_to_the_visible_tiles_after_dragging() {
 }
 #[test]
 fn two_grids_keep_independent_state_at_the_same_local_tile_index() {
-    two_grids_keep_independent_state(false);
+    two_grids_keep_independent_state(false, false);
 }
 
 #[test]
 fn nested_grid_lanes_keep_independent_state_on_column_change() {
-    two_grids_keep_independent_state(true);
+    two_grids_keep_independent_state(true, false);
 }
 
-fn two_grids_keep_independent_state(nested: bool) {
+#[test]
+fn decorated_nested_grid_adopts_tiles_at_the_full_scope_depth() {
+    two_grids_keep_independent_state(true, true);
+}
+
+fn two_grids_keep_independent_state(nested: bool, decorated: bool) {
     use incular_widgets::{
-        CustomScrollView, Semantics, Sliver, SliverCrossAxisGroup, SliverGrid, SliverMainAxisGroup,
-        SliverToBoxAdapter,
+        BoxDecoration, CustomScrollView, DecoratedSliver, Semantics, Sliver, SliverCrossAxisGroup,
+        SliverGrid, SliverMainAxisGroup, SliverToBoxAdapter,
     };
     use std::cell::Cell;
     let mounts = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
@@ -825,7 +830,7 @@ fn two_grids_keep_independent_state(nested: bool) {
         let slivers: Vec<Box<dyn Sliver>> = (0..2)
             .map(|scope| {
                 let mounted = mounts[scope].clone();
-                Box::new(SliverGrid::list(
+                let grid = SliverGrid::list(
                     SliverGridDelegate::fixed_cross_axis_count(columns).main_axis_extent(30.),
                     (0..8).map(move |i| {
                         let id = 100 * scope + i;
@@ -847,7 +852,15 @@ fn two_grids_keep_independent_state(nested: bool) {
                         )
                         .with_key(id as u64)
                     }),
-                )) as Box<dyn Sliver>
+                );
+                if decorated && scope == 1 {
+                    Box::new(DecoratedSliver::new_box(
+                        BoxDecoration::new().color(Color::WHITE),
+                        grid,
+                    )) as Box<dyn Sliver>
+                } else {
+                    Box::new(grid)
+                }
             })
             .collect();
         if nested {

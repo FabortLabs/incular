@@ -85,6 +85,8 @@ that slot cannot claim its tiles. A further pinned probe puts two
 grid lanes inside a main-axis group, so both share the same outer
 scope. Each tile keeps its own state as it moves; Incular matches
 the complete packed-grid scope path, not just the outer group.
+A decorated lane exercises all four bytes of that path without
+remounting either lane's surviving tile.
 Changes between packed and independently owned layouts remain a
 separate case.
 
