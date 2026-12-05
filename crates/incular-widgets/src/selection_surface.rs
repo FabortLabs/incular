@@ -13,17 +13,17 @@ use incular_core::{
 use incular_gestures::{
     ArenaGestureRecognizer, GestureCallbacks, GestureRecognizerFactoryWithHandlers,
     LongPressGestureRecognizer, PanGestureRecognizer, TapAndDragCallbacks,
-    TapAndDragGestureRecognizer,
+    TapAndDragGestureRecognizer, TapDownDetails,
 };
 use incular_platform::HapticFeedbackType;
 use incular_rendering::LayerLink;
 
 use crate::{
     Builder, Center, CompositedTransformFollower, CompositedTransformTarget, Focus, FocusNode,
-    HitTestBehavior, IgnorePointer, MagnifierInfo, OverlayPortal, Positioned, RawGestureDetector,
-    SelectableRegionSelectionStatusNotifier, SelectedContent, SelectionAreaController,
-    SelectionDetails, SelectionEvent, SelectionPoint, SelectionResult, SizedBox, Stack,
-    TextMagnifierConfiguration, TextSelectionHandle, TextSelectionHandleBuilder,
+    GestureDetector, HitTestBehavior, IgnorePointer, MagnifierInfo, OverlayPortal, Positioned,
+    RawGestureDetector, SelectableRegionSelectionStatusNotifier, SelectedContent,
+    SelectionAreaController, SelectionDetails, SelectionEvent, SelectionPoint, SelectionResult,
+    SizedBox, Stack, TextMagnifierConfiguration, TextSelectionHandle, TextSelectionHandleBuilder,
     TextSelectionHandleLayout, TransientDismissPolicy, TransientRole, Widget,
 };
 
@@ -763,6 +763,38 @@ impl Participant {
         self.controller.selection_status_notifier().finalize();
     }
 
+    fn secondary_press(&self, details: TapDownDetails) {
+        self.focus_node.request_focus();
+        let position = details.global_position;
+        if matches!(self.platform, TargetPlatform::Ios | TargetPlatform::MacOs) {
+            self.event(SelectionEvent::SelectWord { position });
+        } else {
+            let point = details.local_position;
+            let inside = self
+                .controller
+                .selection_geometry()
+                .selection_rects
+                .iter()
+                .any(|rect| {
+                    point.x >= rect.origin.x
+                        && point.x < rect.origin.x + rect.size.width
+                        && point.y >= rect.origin.y
+                        && point.y < rect.origin.y + rect.size.height
+                });
+            if inside && self.platform != TargetPlatform::Linux {
+                self.show_handles();
+                return;
+            }
+            if !inside {
+                self.pointer.edge.clear();
+                self.collapse(position);
+            }
+        }
+        self.begin();
+        self.finish();
+        self.show_handles();
+    }
+
     fn count(&self, count: u32, mouse: bool) -> u32 {
         let count = count.max(1);
         match self.platform {
@@ -997,6 +1029,11 @@ impl SelectableSurface {
                         .set_callbacks(mouse_callbacks.clone())
                 },
             ));
+        let secondary = participant.clone();
+        let mouse = GestureDetector::new(mouse)
+            .behavior(HitTestBehavior::Translucent)
+            .exclude_from_semantics(true)
+            .on_secondary_tap_down(move |details| secondary.secondary_press(details));
         let activity = context.find::<crate::tree::SelectionFocusActivity>();
         let selection = participant.clone();
         let child = Widget::from(

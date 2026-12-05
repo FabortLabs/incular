@@ -61,6 +61,7 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
   bool pendingEndEdgesOnly = false;
   Offset? nextStartPoint;
   bool clearGeometryOnClear = false;
+  Rect? selectionRectOverride;
 
   @override
   void performLayout() => size = constraints.biggest;
@@ -79,16 +80,18 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
       return SelectionResult.pending;
     }
     if (selectOnWord && event is SelectWordSelectionEvent) {
-      value = const SelectionGeometry(
+      value = SelectionGeometry(
         hasContent: true,
         status: SelectionStatus.uncollapsed,
-        selectionRects: [Rect.fromLTWH(0, 0, 160, 100)],
-        startSelectionPoint: SelectionPoint(
+        selectionRects: [
+          selectionRectOverride ?? const Rect.fromLTWH(0, 0, 160, 100),
+        ],
+        startSelectionPoint: const SelectionPoint(
           localPosition: Offset(0, 100),
           lineHeight: 14,
           handleType: TextSelectionHandleType.left,
         ),
-        endSelectionPoint: SelectionPoint(
+        endSelectionPoint: const SelectionPoint(
           localPosition: Offset(160, 100),
           lineHeight: 14,
           handleType: TextSelectionHandleType.right,
@@ -1282,4 +1285,77 @@ void main() {
       },
     );
   }
+  testWidgets(
+    'Custom right click focuses and follows the platform selection policy',
+    (tester) async {
+      final events = <SelectionEvent>[];
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      await tester.pumpWidget(
+        _content(
+          Center(
+            child: SizedBox(
+              width: 160,
+              height: 100,
+              child: SelectableRegion(
+                focusNode: focus,
+                selectionControls: _VisibleHandles(),
+                child: _Target(events, selectOnWord: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+      target.selectionRectOverride = const Rect.fromLTWH(25, 10, 35, 30);
+      Future<void> rightClick(Offset point) async {
+        final gesture = await tester.startGesture(
+          point,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        addTearDown(gesture.removePointer);
+        await tester.pump();
+        await gesture.up();
+        await tester.pumpAndSettle();
+      }
+
+      final selectsWord =
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.iOS;
+      await rightClick(const Offset(432, 288));
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(
+        events.map((event) => event.type),
+        selectsWord
+            ? [SelectionEventType.selectWord]
+            : [
+                SelectionEventType.startEdgeUpdate,
+                SelectionEventType.endEdgeUpdate,
+              ],
+      );
+      events.clear();
+
+      await tester.longPressAt(const Offset(354, 280));
+      await tester.pumpAndSettle();
+      events.clear();
+      await rightClick(const Offset(355, 281));
+      expect(
+        events.map((event) => event.type),
+        selectsWord ? [SelectionEventType.selectWord] : [],
+      );
+      events.clear();
+      await rightClick(const Offset(380, 281));
+      expect(
+        events.map((event) => event.type),
+        selectsWord
+            ? [SelectionEventType.selectWord]
+            : [
+                SelectionEventType.startEdgeUpdate,
+                SelectionEventType.endEdgeUpdate,
+              ],
+      );
+    },
+    variant: TargetPlatformVariant.all(),
+  );
 }

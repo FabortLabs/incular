@@ -8,7 +8,7 @@ use std::{
 use incular_config::{Constraints, TargetPlatform};
 use incular_core::{
     InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
-    PointerSampleMetadata, Size, time::Instant,
+    PointerSampleMetadata, Rect, Size, time::Instant,
 };
 use incular_rendering::LayerLink;
 use incular_runtime::Runtime;
@@ -34,6 +34,7 @@ struct Spy {
     pending_edges: Cell<u32>,
     pending_end_edges_only: Cell<bool>,
     next_start_point: Cell<Option<Offset>>,
+    selection_rect_override: Cell<Option<Rect>>,
     endpoints: Cell<[Option<SelectionPoint>; 2]>,
     links: RefCell<[Option<LayerLink>; 2]>,
 }
@@ -85,6 +86,11 @@ impl Selectable for Spy {
             geometry: SelectionGeometry {
                 status,
                 has_content: true,
+                selection_rects: if status == SelectionStatus::Uncollapsed {
+                    self.selection_rect_override.get().into_iter().collect()
+                } else {
+                    Vec::new()
+                },
                 start_selection_point: (status == SelectionStatus::Uncollapsed)
                     .then(|| self.endpoints.get()[0])
                     .flatten(),
@@ -1252,4 +1258,100 @@ fn a_custom_handle_lens_tracks_the_latest_caret_and_leaves_on_cancel() {
     m.frame(1040);
     assert!(m.runtime.tree().element_with_key(&LENS.into()).is_none());
     assert_eq!(m.controller.selected_text(), "word");
+}
+
+#[test]
+fn custom_secondary_click_focuses_and_uses_the_platform_selection_route() {
+    use incular_core::SECONDARY_POINTER_BUTTON;
+    use incular_widgets::Center;
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let mut m = Mounted::with_layout(100., |surface| {
+            Center::new(
+                SizedBox::new()
+                    .width(160.)
+                    .height(100.)
+                    .child(surface.platform(platform)),
+            )
+            .into()
+        });
+        m.runtime.set_text_target_platform(platform);
+        m.spy
+            .selection_rect_override
+            .set(Some(Rect::from_origin_size(
+                Offset::new(25., 10.),
+                Size::new(35., 30.),
+            )));
+        let right_click = |m: &mut Mounted, at: Offset, millis: u64| {
+            for (phase, dt) in [(PointerPhase::Down, 0), (PointerPhase::Up, 32)] {
+                m.runtime.handle_input_at(
+                    InputEvent::PointerWithMetadata {
+                        pointer: 1,
+                        device: 1,
+                        kind: PointerDeviceKind::Mouse,
+                        phase,
+                        position: at,
+                        buttons: if phase == PointerPhase::Down {
+                            SECONDARY_POINTER_BUTTON
+                        } else {
+                            0
+                        },
+                        button: Some(SECONDARY_POINTER_BUTTON),
+                        sample: Default::default(),
+                    },
+                    m.at + Duration::from_millis(millis + dt),
+                );
+                m.frame(millis + dt + 16);
+            }
+        };
+        let outside = Offset::new(432., 288.);
+        right_click(&mut m, outside, 1);
+        assert!(m.focus.has_primary_focus(), "{platform:?}");
+        let selects_word = matches!(platform, TargetPlatform::Ios | TargetPlatform::MacOs);
+        let expected = if selects_word {
+            vec![SelectionEvent::SelectWord { position: outside }]
+        } else {
+            vec![edge(outside, false), edge(outside, true)]
+        };
+        assert_eq!(m.take(), expected, "{platform:?}");
+
+        let word = Offset::new(354., 280.);
+        m.event(PointerDeviceKind::Touch, PointerPhase::Down, word, 1000);
+        m.frame(1501);
+        m.event(PointerDeviceKind::Touch, PointerPhase::Up, word, 1502);
+        m.frame(1510);
+        assert_eq!(m.controller.selected_text(), "word");
+        m.take();
+        let inside = Offset::new(355., 281.);
+        right_click(&mut m, inside, 2000);
+        let expected = if selects_word {
+            vec![SelectionEvent::SelectWord { position: inside }]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(m.take(), expected, "{platform:?}");
+        assert_eq!(m.controller.selected_text(), "word");
+        // Right and bottom edges are excluded from Flutter Rect.contains.
+        let edge_point = Offset::new(380., 281.);
+        right_click(&mut m, edge_point, 2400);
+        let expected = if selects_word {
+            vec![SelectionEvent::SelectWord {
+                position: edge_point,
+            }]
+        } else {
+            vec![edge(edge_point, false), edge(edge_point, true)]
+        };
+        assert_eq!(m.take(), expected, "{platform:?}");
+        assert_eq!(
+            m.controller.selected_text(),
+            if selects_word { "word" } else { "" }
+        );
+    }
 }
