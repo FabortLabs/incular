@@ -629,3 +629,66 @@ fn overflow_bar_keeps_distinct_live_baselines_when_wrapping_or_reversing() {
         }
     }
 }
+
+#[test]
+fn intrinsic_and_semantics_proxies_preserve_only_real_baselines() {
+    use incular_widgets::{
+        BlockSemantics, ConstrainedBox, IgnoreBaseline, IntrinsicHeight, IntrinsicWidth, Semantics,
+    };
+
+    type Wrap = fn(Widget) -> Widget;
+    let variants: [(Wrap, f32, bool); 5] = [
+        (
+            |child| IntrinsicWidth::new(child).step_width(16.).into(),
+            48.,
+            true,
+        ),
+        (|child| IntrinsicHeight::new(child).into(), 40., true),
+        (
+            |child| {
+                Semantics::new(child)
+                    .container(true)
+                    .tag_for_children(None)
+                    .into()
+            },
+            40.,
+            true,
+        ),
+        (|child| BlockSemantics::new(child).into(), 40., true),
+        (|child| IgnoreBaseline::new(child).into(), 40., false),
+    ];
+    let bounds = Constraints::at_most(120., 90.);
+    for (wrap, width, exposes_baseline) in variants {
+        let scene = |metrics| {
+            wrap(
+                ConstrainedBox::new(
+                    Constraints::tight(Size::new(40., 30.)),
+                    CustomSingleChildLayout::without_child(Metrics(metrics)),
+                )
+                .into(),
+            )
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene([Some(50.), Some(60.)])).unwrap();
+        let render = tree.render_id(root).unwrap();
+        for metrics in [[Some(50.), Some(60.)], [None, Some(60.)], [Some(50.), None]] {
+            tree.update(root, scene(metrics)).unwrap();
+            tree.layout(bounds).unwrap();
+            assert_eq!(tree.render_id(root), Some(render));
+            assert_eq!(tree.root_layout_size(), Some(Size::new(width, 30.)));
+            for (policy, value) in [Alphabetic, Ideographic].into_iter().zip(metrics) {
+                let expected = if exposes_baseline { value } else { None };
+                assert_eq!(
+                    tree.dry_baseline(render, bounds, policy),
+                    expected,
+                    "{width} dry {policy:?}"
+                );
+                assert_eq!(
+                    tree.baseline_for(render, policy),
+                    expected,
+                    "{width} live {policy:?}"
+                );
+            }
+        }
+    }
+}

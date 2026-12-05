@@ -885,6 +885,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Intrinsic-size and accessibility wrappers preserve both text
+  baselines without changing size. IgnoreBaseline still hides them.
+
 - ListBody now reports dry dimensions and keeps both baseline policies,
   using the appropriate child order for live and dry layout.
 

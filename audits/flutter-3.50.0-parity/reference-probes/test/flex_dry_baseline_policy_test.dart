@@ -581,4 +581,51 @@ void main() {
       ), dry);
     }
   });
+
+  testWidgets('intrinsic and semantics proxies do not substitute a baseline', (
+    tester,
+  ) async {
+    const bounds = BoxConstraints(maxWidth: 120, maxHeight: 90);
+    for (final (wrap, width, reports)
+        in <(Widget Function(Widget), double, bool)>[
+          ((child) => IntrinsicWidth(stepWidth: 16, child: child), 48, true),
+          ((child) => IntrinsicHeight(child: child), 40, true),
+          ((child) => Semantics(container: true, child: child), 40, true),
+          ((child) => BlockSemantics(child: child), 40, true),
+          ((child) => IgnoreBaseline(child: child), 40, false),
+        ]) {
+      for (final (a, i) in <(double?, double?)>[
+        (50, 60),
+        (null, 60),
+        (50, null),
+      ]) {
+        await tester.pumpWidget(
+          Center(
+            child: ConstrainedBox(
+              constraints: bounds,
+              child: _ActualBaselineProbe(
+                child: wrap(
+                  SizedBox(
+                    width: 40,
+                    height: 30,
+                    child: _TwoBaselines(alpha: a, ideo: i),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final box = tester.renderObject<_ActualBaselineProbeBox>(
+          find.byType(_ActualBaselineProbe),
+        );
+        expect(box.child!.size, Size(width, 30));
+        final expected = reports ? (a, i) : (null, null);
+        expect(box.measured, expected);
+        expect((
+          box.child!.getDryBaseline(bounds, TextBaseline.alphabetic),
+          box.child!.getDryBaseline(bounds, TextBaseline.ideographic),
+        ), expected);
+      }
+    }
+  });
 }

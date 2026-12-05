@@ -564,9 +564,7 @@ impl RenderFeatureState {
             | RenderKind::Flex { .. }
             | RenderKind::Flexible { .. }
             | RenderKind::Positioned { .. }
-            | RenderKind::ProxyLayout {
-                mode: crate::tree::ChildLayoutMode::TableCell(_),
-            }
+            | RenderKind::ProxyLayout { .. }
             | RenderKind::Stack { .. }
             | RenderKind::IndexedStack { .. }
             | RenderKind::Wrap { .. }

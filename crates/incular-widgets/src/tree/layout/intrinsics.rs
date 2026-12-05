@@ -67,6 +67,7 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
             | RenderKind::AnimationTicker { .. }
             | RenderKind::ProxyLayout {
                 mode: ChildLayoutMode::SemanticAnnotation
+                    | ChildLayoutMode::SemanticBlocker
                     | ChildLayoutMode::TableCell(_)
                     | ChildLayoutMode::IgnoreBaseline,
             }

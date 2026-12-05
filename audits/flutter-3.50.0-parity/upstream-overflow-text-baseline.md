@@ -184,3 +184,16 @@ for each policy after placing the children. Flutter's separate dry
 overflow rule still takes the first eligible baseline in visual order,
 which yields 50/20 going down and 10/60 going up in this example.
 Nine pinned fixture and 25 focused native cases passed.
+
+## Intrinsic sizing and semantics do not replace a child's baseline
+
+The pinned fixture reads both baselines through IntrinsicWidth,
+IntrinsicHeight, an explicit Semantics container, and BlockSemantics.
+The stepped width still rounds from 40 to 48 px. A missing child
+baseline remains missing, and IgnoreBaseline still reports neither
+policy. The previous native stepped box returned alphabetic 50 for
+an ideographic query that should return 60. The retained proxies now
+keep both real measurements, and BlockSemantics forwards dry queries
+without changing its accessibility behavior. All ten pinned fixture
+tests and 30 focused native tests passed. These authored tests add no
+original registration.

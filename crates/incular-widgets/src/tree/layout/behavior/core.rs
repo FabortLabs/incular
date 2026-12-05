@@ -675,13 +675,10 @@ impl WidgetTree {
             RenderKind::AnimationTicker { .. } => {
                 self.layout_baseline_proxy(id, children.first().copied(), constraints)?
             }
-            RenderKind::ProxyLayout { mode: ChildLayoutMode::TableCell(_) } => {
-                self.layout_baseline_proxy(id, children.first().copied(), constraints)?
-            }
             RenderKind::ProxyLayout { mode } => {
                 let Some(&child) = children.first() else {
                     self.render_live_mut(id, "childless layout proxy remains live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     return Ok((constraints.smallest(), ChildOffsets::default()));
                 };
                 match mode {
@@ -714,12 +711,7 @@ impl WidgetTree {
                         } else {
                             None
                         };
-                        self.layout_render(child, constraints.tighten(width, height))?;
-                        let child = self.render_live(child, "intrinsic child must remain live");
-                        let (size, baseline) = (child.size, child.baseline);
-                        self.render_live_mut(id, "intrinsic render must remain live")
-                            .baseline = baseline;
-                        (size, ChildOffsets::One(Offset::ZERO))
+                        self.layout_baseline_proxy(id, Some(child), constraints.tighten(width, height))?
                     }
                     ChildLayoutMode::IntrinsicHeight => {
                         // `RenderIntrinsicHeight`: the child keeps the incoming
@@ -741,34 +733,26 @@ impl WidgetTree {
                                 )?;
                                 constraints.tighten(None, Some(natural))
                             };
-                        self.layout_render(child, child_constraints)?;
-                        let child = self.render_live(child, "intrinsic child must remain live");
-                        let (size, baseline) = (child.size, child.baseline);
-                        self.render_live_mut(id, "intrinsic render must remain live")
-                            .baseline = baseline;
-                        (size, ChildOffsets::One(Offset::ZERO))
+                        self.layout_baseline_proxy(id, Some(child), child_constraints)?
                     }
                     ChildLayoutMode::MaxIntrinsicSize { .. }
                     | ChildLayoutMode::SemanticAnnotation
-                    | ChildLayoutMode::SemanticBlocker => {
-                        self.layout_render(child, constraints)?;
-                        let child = self.render_live(child, "proxy child remains live");
-                        let (size, baseline) = (child.size, child.baseline);
-                        self.render_live_mut(id, "layout proxy remains live")
-                            .baseline = baseline;
-                        (size, ChildOffsets::One(Offset::ZERO))
+                    | ChildLayoutMode::SemanticBlocker
+                    | ChildLayoutMode::TableCell(_) => {
+                        self.layout_baseline_proxy(id, Some(child), constraints)?
                     }
-                    ChildLayoutMode::TableCell(_) => unreachable!("table cell layout is handled above"),
                     ChildLayoutMode::IgnoreBaseline => {
                         self.layout_render(child, constraints)?;
                         let size = self
                             .render_live(child, "baseline-ignored child must remain live")
                             .size;
                         self.render_live_mut(id, "IgnoreBaseline must remain live")
-                            .baseline = None;
+                            .set_baseline_metrics(None, None);
                         (size, ChildOffsets::One(Offset::ZERO))
                     }
                     ChildLayoutMode::QuarterTurns(turns) if turns.rem_euclid(2) == 0 => {
+                        self.render_live_mut(id, "rotated box remains live")
+                            .set_baseline_metrics(None, None);
                         self.layout_render(child, constraints)?;
                         let size = self
                             .render_live(child, "retained render must remain live")
@@ -776,6 +760,8 @@ impl WidgetTree {
                         (size, ChildOffsets::One(Offset::ZERO))
                     }
                     ChildLayoutMode::QuarterTurns(_) => {
+                        self.render_live_mut(id, "rotated box remains live")
+                            .set_baseline_metrics(None, None);
                         // `RenderRotatedBox`: odd turns lay the child out with
                         // flipped constraints and report swapped dimensions. The
                         // child is centered so its rotation pivot is the box center.
