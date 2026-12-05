@@ -12,6 +12,7 @@ impl WidgetTree {
             RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. } => {
                 self.paint_overscroll_glow(id, cache);
                 self.paint_scrollbar(id, cache);
+                self.sync_scrollbar_thumb(id);
             }
             _ => unreachable!("scroll paint received a non-scrolling render kind"),
         }

@@ -7,6 +7,8 @@
 //! interrupts running and settling work even before the offset moves, while
 //! preserving the current presentation.
 
+mod common;
+
 use std::time::{Duration, Instant};
 
 use incular_config::{Axis, Constraints, RuntimeEnvironment};
@@ -65,11 +67,10 @@ fn header_child(tree: &WidgetTree, root: ElementId) -> ElementId {
     tree.children(root).expect("header")[0]
 }
 
-/// White header rects as recorded (unclipped; viewport clips separately).
+/// White header rects as recorded, without those the viewport clips out.
 fn white_rects(tree: &mut WidgetTree) -> Vec<(Offset, Size)> {
     use incular_rendering::PaintCommand;
-    tree.paint()
-        .expanded()
+    common::visible(&tree.paint())
         .commands()
         .iter()
         .filter_map(|command| match command {

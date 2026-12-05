@@ -21,6 +21,10 @@ ownership boundaries are defined in the architecture contract, not Flutter parit
 - Present mobile and popup windows on the compositor thread too
   (`incular_host::Compositor`), and verify threaded presentation on macOS
   (Metal) and Linux; only Windows was measured.
+- Make slot-table frames cheaper on the GPU: they cut frame prepare by
+  70–80%, but an unpaced Vulkan scroll presents ~14% fewer frames than
+  recording every frame. Profile the slot vertex path and exact rounded
+  rects first.
 
 No web backend or 1.0 API stability date is promised. Defects in documented
 behavior and security fixes take priority over additional widget vocabulary.

@@ -528,7 +528,7 @@ impl Curve {
 
     /// The cubic Bezier control points of the curves Flutter defines as a
     /// `Cubic`.
-    const fn cubic_points(&self) -> Option<(f32, f32, f32, f32)> {
+    pub const fn cubic_points(&self) -> Option<(f32, f32, f32, f32)> {
         Some(match *self {
             Self::Ease => (0.25, 0.1, 0.25, 1.0),
             Self::EaseIn => (0.42, 0.0, 1.0, 1.0),

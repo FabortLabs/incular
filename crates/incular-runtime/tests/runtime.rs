@@ -316,6 +316,8 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
             | PaintCommand::PushMatrixFilter { .. }
             | PaintCommand::PushProjectiveTransform { .. }
             | PaintCommand::Picture { .. }
+            | PaintCommand::PushSlot { .. }
+            | PaintCommand::PopSlot
             | PaintCommand::PopEffect => {}
         }
     }

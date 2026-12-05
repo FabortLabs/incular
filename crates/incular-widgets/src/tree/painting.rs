@@ -2975,39 +2975,73 @@ impl WidgetTree {
         indicator.paint_glow(cache, size);
     }
 
-    pub(super) fn paint_scrollbar(&self, id: RenderObjectId, cache: &mut DisplayList) {
+    /// A scroll view's scrollbar as it paints now: geometry, corner radius,
+    /// and the faded track and thumb colors.
+    fn scrollbar_paint(
+        &self,
+        id: RenderObjectId,
+    ) -> Option<(ScrollbarGeometry, f32, Color, Color)> {
         // The same geometry pointer handling uses: along the scroll axis, and
         // absent where the scroll behavior gives the view no scrollbar.
-        let Some((controller, geometry)) = self.scrollbar_local_geometry(id) else {
-            return;
-        };
-        let style = controller.scrollbar_style();
+        let (controller, geometry) = self.scrollbar_local_geometry(id)?;
         if !geometry.visible {
-            return;
+            return None;
         }
         // Flutter's ScrollbarPainter paints nothing at opacity 0 and scales
         // the track and thumb colors by the fade otherwise.
         let opacity = self.scroll_state_live(id).fade.opacity();
         if opacity <= 0.0 {
-            return;
+            return None;
         }
+        let style = controller.scrollbar_style();
         let faded = |color: Color| Color {
             alpha: (f32::from(color.alpha) * opacity).round() as u8,
             ..color
         };
-        let thumb = faded(style.thumb_color);
-        let track = faded(style.track_color);
-        if track.alpha > 0 {
+        Some((
+            geometry,
+            style.width * 0.5,
+            faded(style.track_color),
+            faded(style.thumb_color),
+        ))
+    }
+
+    /// Paints a scroll view's scrollbar track into its picture. The thumb
+    /// lives on its own layer ([`Self::sync_scrollbar_thumb`]).
+    pub(super) fn paint_scrollbar(&self, id: RenderObjectId, cache: &mut DisplayList) {
+        if let Some((geometry, radius, track, _)) = self.scrollbar_paint(id)
+            && track.alpha > 0
+        {
             cache.push(PaintCommand::RRect {
-                rrect: RRect::uniform(geometry.track, style.width * 0.5),
+                rrect: RRect::uniform(geometry.track, radius),
                 brush: track.into(),
             });
         }
-        if thumb.alpha > 0 {
-            cache.push(PaintCommand::RRect {
-                rrect: RRect::uniform(geometry.thumb, style.width * 0.5),
-                brush: thumb.into(),
-            });
+    }
+
+    /// Whether a scroll view's scrollbar paints a track now.
+    pub(super) fn scrollbar_track_visible(&self, id: RenderObjectId) -> bool {
+        self.scrollbar_paint(id)
+            .is_some_and(|(_, _, track, _)| track.alpha > 0)
+    }
+
+    /// Moves a scroll view's scrollbar thumb layer to where the thumb is
+    /// now. A thumb that only moves leaves every picture as it is.
+    pub(super) fn sync_scrollbar_thumb(&mut self, id: RenderObjectId) {
+        let thumb = self
+            .scrollbar_paint(id)
+            .filter(|(.., thumb)| thumb.alpha > 0)
+            .map(
+                |(geometry, radius, _, color)| crate::render_object::ScrollbarThumbPaint {
+                    rect: geometry.thumb,
+                    radius,
+                    color,
+                },
+            );
+        if let Some(node) = self.renders.get_mut(id.0) {
+            node.object
+                .layers
+                .update_scrollbar_thumb(&mut self.compositor, thumb);
         }
     }
 

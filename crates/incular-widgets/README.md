@@ -526,6 +526,13 @@ compositor property. Once the isolated child is warm, changing alpha does not
 rebuild, relayout, repaint, rerasterize text, upload images, or retessellate
 paths.
 
+`OpacityController::fade_on_gpu(target, duration, curve, now)` goes further
+for fades between two opacities strictly between 0 and 1 along a linear or
+cubic curve: the next frame hands the whole fade to the compositor, and the
+renderer evaluates it on the GPU. The controller does not tick, and the
+scene is not touched again until the fade ends; frames only present. Other
+fades run as `animate_to_curved` does.
+
 ## Gaussian blur and subtree shadows
 
 `Blur::new(sigma, child)` and `DropShadow::new(offset, sigma, color, child)`

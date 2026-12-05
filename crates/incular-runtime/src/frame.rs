@@ -3085,6 +3085,7 @@ impl Runtime {
             || self.tree.has_pending_application_fonts()
             || self.tree.has_pending_system_fonts()
             || self.tree.has_pending_scroll_animations()
+            || self.tree.has_running_slot_animations(Instant::now())
             || self.tree.has_pending_sliver_updates()
             || self.tree.has_unpainted_editable_scroll()
             || self.tree.has_pending_preview_error_cards()
@@ -7999,6 +8000,7 @@ impl Runtime {
                 // no animation ticker or ordinary widget build was requested.
                 requested_another_frame: self.frame_requested
                     || self.tree.has_dirty_dependencies()
+                    || self.tree.has_running_slot_animations(now)
                     || self.tree.has_pending_sliver_updates(),
                 timings,
             },

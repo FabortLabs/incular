@@ -204,7 +204,7 @@ enum ScopeViolation {
 }
 
 fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
-    let mut depths = [0_usize; 5];
+    let mut depths = [0_usize; 6];
     let mut underflows = 0usize;
     for command in list.commands() {
         let (scope, opens) = match command {
@@ -232,6 +232,8 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             PaintCommand::PopEffect => (3, false),
             PaintCommand::PushSurfacePartition { .. } => (4, true),
             PaintCommand::PopSurfacePartition => (4, false),
+            PaintCommand::PushSlot { .. } => (5, true),
+            PaintCommand::PopSlot => (5, false),
             PaintCommand::Rect { .. }
             | PaintCommand::HardEdgeRect { .. }
             | PaintCommand::RRect { .. }

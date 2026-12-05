@@ -3200,6 +3200,17 @@ impl WidgetTree {
         }
     }
 
+    /// Whether an animation of the composited scene's slots still runs at
+    /// `now` (see [`incular_painting::LayerTree::animate_transform`]). The
+    /// renderer evaluates it, but every frame of it must still be presented,
+    /// so the runtime keeps demanding frames while one runs.
+    #[must_use]
+    pub fn has_running_slot_animations(&self, now: incular_core::time::Instant) -> bool {
+        self.compositor
+            .slot_animations_end()
+            .is_some_and(|end| end > now)
+    }
+
     /// Whether a controller this tree drives has an
     /// [`animate_to`](ScrollController::animate_to) request waiting for a
     /// frame. The runtime keeps demanding frames while one does.
@@ -5123,6 +5134,23 @@ impl WidgetTree {
             .map(|registration| registration.indicator.clone())
     }
 
+    /// Follows a scroll offset change in a scroll view's own painting: the
+    /// thumb layer moves, and only a view with an overscroll glow or a
+    /// visible scrollbar track repaints. The default track is transparent,
+    /// and a repaint is where scrollbar style changes take effect.
+    fn sync_scroll_overlay(&mut self, render: RenderObjectId) {
+        let repaints = self
+            .element_for_render(render)
+            .and_then(|element| self.scroll_overscroll_indicator(element))
+            .is_some()
+            || self.scrollbar_track_visible(render);
+        if repaints {
+            self.mark_render_paint(render);
+        } else {
+            self.sync_scrollbar_thumb(render);
+        }
+    }
+
     /// Whether a scroll element's overscroll indicator is animating.
     fn scroll_overscroll_animating(&self, element: ElementId) -> bool {
         self.elements
@@ -5309,9 +5337,9 @@ impl WidgetTree {
                         changed = true;
                         self.diagnostics.compositor_only_updates += 1;
                         self.diagnostics.scroll_offset_updates += 1;
-                        // Only this viewport's overlay picture changes; the
-                        // retained content subtree remains compositor-only.
-                        self.mark_render_paint(_render);
+                        // The retained content and the scrollbar thumb are
+                        // layers that move; only an overscroll glow paints.
+                        self.sync_scroll_overlay(_render);
                     }
                 }
                 RenderKind::SliverViewport { ref config } => {
@@ -5347,7 +5375,7 @@ impl WidgetTree {
                         changed = true;
                         self.diagnostics.compositor_only_updates += 1;
                         self.diagnostics.scroll_offset_updates += 1;
-                        self.mark_render_paint(_render);
+                        self.sync_scroll_overlay(_render);
                         let has_overlay_children = self
                             .element_for_render(_render)
                             .and_then(|element| self.elements.get(element.0))
@@ -5649,6 +5677,25 @@ impl WidgetTree {
                     ref controller,
                 } => {
                     if let Some(controller) = controller {
+                        if let Some(fade) = controller.take_gpu_fade() {
+                            // Hand the fade to the compositor once; the
+                            // renderer draws every frame of it.
+                            let layer = self
+                                .render_live(_render, "retained render must remain live")
+                                .object
+                                .layers
+                                .opacity();
+                            let to = incular_rendering::flutter_layer_opacity(fade.to);
+                            if layer.is_some_and(|layer| {
+                                self.compositor.animate_opacity(layer, to, fade.timing)
+                            }) {
+                                controller.set_opacity(fade.to);
+                                changed = true;
+                                self.diagnostics.compositor_only_updates += 1;
+                            } else {
+                                controller.fall_back(fade);
+                            }
+                        }
                         if controller.is_active() && ticking!() && controller.tick(now) {
                             self.diagnostics.animation_ticks += 1;
                         }

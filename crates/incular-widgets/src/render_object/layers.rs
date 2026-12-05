@@ -555,6 +555,22 @@ impl LayerAttachment {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ScrollbarThumbLayers {
+    transform: LayerId,
+    picture: LayerId,
+    /// The size, radius and color the picture holds, if it holds a thumb.
+    drawn: Option<(Size, f32, Color)>,
+}
+
+/// What a scroll view's scrollbar thumb paints, in the view's coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ScrollbarThumbPaint {
+    pub(crate) rect: Rect,
+    pub(crate) radius: f32,
+    pub(crate) color: Color,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct RenderLayers {
     pub(crate) root: LayerId,
@@ -566,6 +582,11 @@ pub(crate) struct RenderLayers {
     debug_image_filter: Option<LayerId>,
     pub(crate) attachment: LayerAttachment,
     scroll_stretch: Option<LayerId>,
+    /// A scroll view's scrollbar thumb: a translation over a picture of the
+    /// thumb at the origin, above the view's own picture. Scrolling then
+    /// moves a layer instead of repainting the view, so the scene can keep
+    /// its recording and move both through slots.
+    scrollbar_thumb: Option<ScrollbarThumbLayers>,
     /// Retained even through Clip::None so clipping-only updates do not
     /// need to remeasure the positioned children.
     layout_overflow: Cell<bool>,
@@ -927,6 +948,7 @@ impl RenderLayers {
             debug_image_filter: None,
             attachment,
             scroll_stretch: None,
+            scrollbar_thumb: None,
             layout_overflow: Cell::new(false),
             clip_geometry: caches_clip_geometry.then(|| Rc::new(RefCell::new(None))),
         }
@@ -1122,6 +1144,10 @@ impl RenderLayers {
         if let Some(stretch) = self.scroll_stretch.take() {
             compositor.remove(stretch);
         }
+        if let Some(thumb) = self.scrollbar_thumb.take() {
+            compositor.remove(thumb.picture);
+            compositor.remove(thumb.transform);
+        }
         #[cfg(debug_assertions)]
         if let Some(filter) = self.debug_image_filter.take() {
             compositor.remove(filter);
@@ -1247,6 +1273,72 @@ impl RenderLayers {
         compositor.update_viewport_stretch(stretch, axis, strength, size);
         self.scroll_stretch = Some(stretch);
         true
+    }
+
+    /// Places a scroll view's scrollbar thumb, creating its layers on first
+    /// paint. A thumb that only moves changes one translation; `None` keeps
+    /// the layers with an empty picture so a fade cycle does not reattach.
+    pub(crate) fn update_scrollbar_thumb(
+        &mut self,
+        compositor: &mut LayerTree,
+        thumb: Option<ScrollbarThumbPaint>,
+    ) {
+        let Some(paint) = thumb else {
+            if let Some(layers) = &mut self.scrollbar_thumb
+                && layers.drawn.take().is_some()
+            {
+                compositor.update_picture_if_changed(
+                    layers.picture,
+                    &DisplayList::new(),
+                    Rect::from_origin_size(Offset::ZERO, Size::ZERO),
+                );
+            }
+            return;
+        };
+        let layers = match &mut self.scrollbar_thumb {
+            Some(layers) => layers,
+            None => {
+                let picture = compositor.create_picture(
+                    DisplayList::new(),
+                    Rect::from_origin_size(Offset::ZERO, Size::ZERO),
+                );
+                let transform =
+                    compositor.create_transform(CoreTransform::translation(paint.rect.origin));
+                compositor.set_children(transform, vec![picture]);
+                // Above the view's picture, below diagnostics painted over it.
+                let mut children = compositor
+                    .layer(self.root)
+                    .expect("live scroll view layer")
+                    .1
+                    .to_vec();
+                let index = self
+                    .picture
+                    .and_then(|picture| children.iter().position(|child| *child == picture))
+                    .map_or(children.len(), |index| index + 1);
+                children.insert(index, transform);
+                compositor.set_children(self.root, children);
+                self.scrollbar_thumb.insert(ScrollbarThumbLayers {
+                    transform,
+                    picture,
+                    drawn: None,
+                })
+            }
+        };
+        compositor.update_transform(
+            layers.transform,
+            CoreTransform::translation(paint.rect.origin),
+        );
+        let shape = (paint.rect.size, paint.radius, paint.color);
+        if layers.drawn.replace(shape) == Some(shape) {
+            return;
+        }
+        let bounds = Rect::from_origin_size(Offset::ZERO, paint.rect.size);
+        let mut picture = DisplayList::new();
+        picture.push(incular_rendering::PaintCommand::RRect {
+            rrect: RRect::uniform(bounds, paint.radius),
+            brush: paint.color.into(),
+        });
+        compositor.update_picture_if_changed(layers.picture, &picture, bounds);
     }
 
     pub(crate) fn opacity(&self) -> Option<LayerId> {
@@ -2024,6 +2116,7 @@ impl RenderLayers {
                 self.root,
                 std::iter::once(stage)
                     .chain(self.picture)
+                    .chain(self.scrollbar_thumb.map(|thumb| thumb.transform))
                     .chain(self.debug_foreground_picture)
                     .collect(),
             );
@@ -2399,6 +2492,7 @@ impl RenderLayers {
                 self.root,
                 std::iter::once(stage)
                     .chain(self.picture)
+                    .chain(self.scrollbar_thumb.map(|thumb| thumb.transform))
                     .chain(self.debug_foreground_picture())
                     .collect(),
             );

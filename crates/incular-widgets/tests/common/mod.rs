@@ -65,7 +65,9 @@ pub(super) fn restoration_scope() -> RestorationScope {
 pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
     let mut transforms = vec![Offset::ZERO];
     let mut origins = Vec::new();
-    for command in incular_rendering::expand_pictures(list.commands()) {
+    // Slots placed and clipped-out rects dropped, as a renderer draws.
+    let list = visible(list);
+    for command in list.commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(*transforms.last().unwrap() + transform.translation_offset());
@@ -106,6 +108,8 @@ pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::PushMatrixFilter { .. }
             | PaintCommand::PushProjectiveTransform { .. }
             | PaintCommand::Picture { .. }
+            | PaintCommand::PushSlot { .. }
+            | PaintCommand::PopSlot
             | PaintCommand::PopEffect => {}
         }
     }
@@ -114,7 +118,9 @@ pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
 pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
     let mut transforms = vec![Offset::ZERO];
     let mut origins = Vec::new();
-    for command in incular_rendering::expand_pictures(list.commands()) {
+    // Expanded lists place slots, as a renderer does.
+    let list = list.expanded();
+    for command in list.commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(*transforms.last().unwrap() + transform.translation_offset());
@@ -155,6 +161,8 @@ pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::PushMatrixFilter { .. }
             | PaintCommand::PushProjectiveTransform { .. }
             | PaintCommand::Picture { .. }
+            | PaintCommand::PushSlot { .. }
+            | PaintCommand::PopSlot
             | PaintCommand::PopEffect => {}
         }
     }
@@ -163,7 +171,9 @@ pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
 pub(super) fn rrect_origins(list: &DisplayList) -> Vec<Offset> {
     let mut transforms = vec![Offset::ZERO];
     let mut origins = Vec::new();
-    for command in incular_rendering::expand_pictures(list.commands()) {
+    // Expanded lists place slots, as a renderer does.
+    let list = list.expanded();
+    for command in list.commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(*transforms.last().unwrap() + transform.translation_offset());
@@ -198,4 +208,68 @@ pub(super) fn settle_scrollbar_fade(tree: &mut WidgetTree) {
     let start = std::time::Instant::now();
     tree.pump_scrollbar_fades(start);
     tree.pump_scrollbar_fades(start + std::time::Duration::from_millis(300));
+}
+
+/// `list` as a renderer draws it: slots placed (`DisplayList::expanded`) and
+/// rects, rounded rects and hard-edge rects that lie wholly outside the
+/// active clip dropped. A scene records content around a moving slot's clip
+/// so it can scroll in without recording again; this removes that margin.
+/// Clips under a transform other than a translation are not tracked.
+pub(super) fn visible(list: &DisplayList) -> DisplayList {
+    let expanded = list.expanded();
+    // World offsets; `None` below a transform other than a translation.
+    let mut offsets = vec![Some(Offset::ZERO)];
+    // World-space clips; `None` where a clip cannot be placed exactly.
+    let mut clips: Vec<Option<incular_core::Rect>> = Vec::new();
+    let mut out = DisplayList::new();
+    for command in expanded.commands() {
+        let offset = *offsets.last().unwrap();
+        let place = |rect: incular_core::Rect| {
+            offset
+                .map(|offset| incular_core::Rect::from_origin_size(rect.origin + offset, rect.size))
+        };
+        let bounds = match command {
+            PaintCommand::PushTransform { transform } => {
+                offsets.push(
+                    offset
+                        .filter(|_| transform.is_translation())
+                        .map(|offset| offset + transform.translation_offset()),
+                );
+                None
+            }
+            PaintCommand::PopTransform => {
+                offsets.pop();
+                None
+            }
+            PaintCommand::PushClip { rect } => {
+                clips.push(place(*rect));
+                None
+            }
+            PaintCommand::PushClipRRect { rrect, .. } => {
+                clips.push(place(rrect.rect));
+                None
+            }
+            PaintCommand::PushClipOval { .. } | PaintCommand::PushClipPath { .. } => {
+                clips.push(None);
+                None
+            }
+            PaintCommand::PopClip => {
+                clips.pop();
+                None
+            }
+            PaintCommand::Rect { rect, .. } | PaintCommand::HardEdgeRect { rect, .. } => {
+                place(*rect)
+            }
+            PaintCommand::RRect { rrect, .. } => place(rrect.rect),
+            _ => None,
+        };
+        let clip = clips.iter().rev().find_map(|clip| *clip);
+        if let (Some(bounds), Some(clip)) = (bounds, clip)
+            && !bounds.intersects(clip)
+        {
+            continue;
+        }
+        out.push(command.clone());
+    }
+    out
 }

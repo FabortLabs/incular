@@ -66,16 +66,28 @@ fn mount_tight(
     root
 }
 
+/// Painted track and thumb rects in the scene's coordinates: the thumb is
+/// a picture at the origin of its own translated layer.
 fn thumb_rects(tree: &mut WidgetTree) -> Vec<incular_core::Rect> {
-    tree.paint()
-        .expanded()
-        .commands()
-        .iter()
-        .filter_map(|command| match command {
-            PaintCommand::RRect { rrect, .. } => Some(rrect.rect),
-            _ => None,
-        })
-        .collect()
+    let mut offsets = vec![Offset::ZERO];
+    let mut rects = Vec::new();
+    for command in visible(&tree.paint()).commands() {
+        let offset = *offsets.last().unwrap();
+        match command {
+            PaintCommand::PushTransform { transform } => {
+                offsets.push(offset + transform.translation_offset());
+            }
+            PaintCommand::PopTransform => {
+                offsets.pop();
+            }
+            PaintCommand::RRect { rrect, .. } => rects.push(incular_core::Rect::from_origin_size(
+                rrect.rect.origin + offset,
+                rrect.rect.size,
+            )),
+            _ => {}
+        }
+    }
+    rects
 }
 
 fn grid_view() -> TwoDimensionalScrollView<incular_widgets::ChildVicinity> {

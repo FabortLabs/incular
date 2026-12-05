@@ -7,6 +7,42 @@ a version and date when publishing.
 
 ### Added
 
+- **Breaking (`rendering`):** Compositor slots. A transform layer that keeps
+  moving by translation alone, or an opacity layer that keeps fading strictly
+  between 0 and 1, is bracketed by the new `PaintCommand::PushSlot` and
+  `PopSlot` after its second update. Further updates change only the scene's
+  `SlotTable` (`DisplayList::slot_table`), not its commands or
+  `SceneRevision`. Exhaustive `PaintCommand` matches must handle both
+  variants; code that reads a scene's commands directly should read
+  `DisplayList::expanded()`, which now also applies the slot table and drops
+  the markers.
+
+- `LayerTree::animate_transform` and `LayerTree::animate_opacity` hand a
+  slot a whole animation (`SlotTiming`: start, duration, and a linear or
+  cubic `SlotCurve`). The layer takes its end value at once and the WGPU
+  renderer evaluates every frame in its vertex shaders.
+  `LayerTree::slot_animations_end` and `WidgetTree::has_running_slot_animations`
+  say how long frames must keep coming; the runtime keeps requesting them.
+
+- `OpacityController::fade_on_gpu` fades an `Opacity` widget that way: a
+  linear or cubic fade between two fractional opacities runs without
+  rebuilding, repainting or re-recording the scene. Other fades fall back
+  to the ordinary animation. `Curve::cubic_points` is public.
+
+- **Breaking (`wgpu`):** `GpuCounters` has `slot_table_frames` and
+  `slot_table_upload_bytes`. The WGPU renderer redraws the batches of the
+  previous frame when a scene only moved or faded slots, writing nothing but
+  the 16 KiB slot table. Struct literals of `GpuCounters` need the new
+  fields (or `..Default::default()`). Scrolling a 400-row `ScrollView`
+  every frame, 116 of 120 frames are table-only and frame prepare drops
+  from about 107 µs to 31 µs on D3D11 (92 µs to 19 µs on Vulkan). The
+  GPU side of such a frame still costs more: an unpaced Vulkan window
+  presents about 800 instead of 930 frames per second.
+
+- A scroll view's overlay scrollbar thumb is a layer of its own, so a
+  scroll step moves it instead of repainting the view. Views with an
+  overscroll glow or a visible track still repaint.
+
 - Two-dimensional scroll views can override scroll physics on either axis
   without changing the other axis’s inherited scroll behavior.
 

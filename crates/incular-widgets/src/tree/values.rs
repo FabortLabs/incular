@@ -725,6 +725,16 @@ pub struct OpacityController {
     animation: Rc<RefCell<AnimationController>>,
     from: Rc<Cell<f32>>,
     to: Rc<Cell<f32>>,
+    /// A fade waiting to be handed to the compositor; see
+    /// [`Self::fade_on_gpu`].
+    gpu_fade: Rc<Cell<Option<GpuFade>>>,
+}
+
+/// A fade [`OpacityController::fade_on_gpu`] asked for.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GpuFade {
+    pub(super) to: f32,
+    pub(super) timing: incular_rendering::SlotTiming,
 }
 impl std::fmt::Debug for OpacityController {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -748,6 +758,7 @@ impl Default for OpacityController {
             ))),
             from: Rc::new(Cell::new(1.)),
             to: Rc::new(Cell::new(1.)),
+            gpu_fade: Rc::new(Cell::new(None)),
         }
     }
 }
@@ -800,6 +811,64 @@ impl OpacityController {
         self.animate_to(target, duration, now.unwrap_or_else(Instant::now));
         restart_animation(&self.animation, curve, now);
     }
+    /// Fades to `target` over `duration` along `curve` from `now`, with the
+    /// renderer evaluating the fade on the GPU when it can: the runtime then
+    /// neither ticks the controller nor touches the scene until the fade
+    /// ends, and only presents frames.
+    ///
+    /// The renderer can fade between two opacities strictly between zero and
+    /// one along a linear or cubic curve, when the opacity's subtree may be
+    /// composited as a slot (see [`incular_rendering::LayerTree::animate_opacity`]).
+    /// Other fades run as [`Self::animate_to_curved`] does. Once the next
+    /// frame hands a GPU fade over, [`Self::opacity`] reports `target`.
+    pub fn fade_on_gpu(&self, target: f32, duration: Duration, curve: Curve, now: Instant) {
+        let target = normalize_opacity(target);
+        let slot_curve = match curve {
+            Curve::Linear => Some(incular_rendering::SlotCurve::Linear),
+            _ => curve
+                .cubic_points()
+                .map(|(x1, y1, x2, y2)| incular_rendering::SlotCurve::Cubic { x1, y1, x2, y2 }),
+        };
+        let fractional = |alpha: f32| alpha > 0. && alpha < 1.;
+        match slot_curve {
+            Some(slot_curve) if fractional(self.opacity()) && fractional(target) => {
+                // Stop a running fade where it is; the tree hands this one over.
+                *self.animation.borrow_mut() = AnimationController::new(duration);
+                self.gpu_fade.set(Some(GpuFade {
+                    to: target,
+                    timing: incular_rendering::SlotTiming {
+                        start: now,
+                        duration,
+                        curve: slot_curve,
+                    },
+                }));
+                incular_animation::scheduler::schedule_frame();
+            }
+            _ => self.animate_to_curved(target, duration, curve, Some(now)),
+        }
+    }
+
+    /// Takes the fade waiting for the compositor.
+    pub(super) fn take_gpu_fade(&self) -> Option<GpuFade> {
+        self.gpu_fade.take()
+    }
+
+    /// Runs a fade the compositor could not take on the CPU instead.
+    pub(super) fn fall_back(&self, fade: GpuFade) {
+        let curve = match fade.timing.curve {
+            incular_rendering::SlotCurve::Linear => Curve::Linear,
+            incular_rendering::SlotCurve::Cubic { x1, y1, x2, y2 } => {
+                Curve::cubic_bezier(x1, y1, x2, y2)
+            }
+        };
+        self.animate_to_curved(
+            fade.to,
+            fade.timing.duration,
+            curve,
+            Some(fade.timing.start),
+        );
+    }
+
     pub(super) fn tick(&self, now: Instant) -> bool {
         let animation = self.animation.borrow();
         if !animation.tick(now) {
