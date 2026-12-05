@@ -360,3 +360,18 @@ per endpoint and keeps the newest adjusted position. Release,
 cancel or removal retires the active gesture so a callback cannot
 move a later drag. Six pinned Flutter probes and 48 focused native
 checks passed. The authored comparison adds no registration credit.
+
+### Mouse selection retries, but dragging a held word does not
+
+In the pinned custom surface, mouse movement sets the character end
+continuously. If the application returns Pending, a newer movement
+replaces the queued position; release stops the remaining retry.
+Touch movement after a long press is different: both word-edge events
+arrive immediately, with no retries on the next frame.
+
+Incular previously forwarded every custom mouse movement immediately.
+The mounted surface now shares the handle retry machinery for continuous
+pointer edges without changing the separate touch-hold route. Its cache
+is retired on release, clear, or replacement of the scoped selectable.
+Seven pinned authored probes and 49 focused native tests passed. No
+additional original test registration is counted.

@@ -32,6 +32,7 @@ struct Spy {
     status: Cell<SelectionStatus>,
     keep_handle_geometry: Cell<bool>,
     pending_edges: Cell<u32>,
+    pending_end_edges_only: Cell<bool>,
     endpoints: Cell<[Option<SelectionPoint>; 2]>,
     links: RefCell<[Option<LayerLink>; 2]>,
 }
@@ -39,7 +40,10 @@ struct Spy {
 impl Selectable for Spy {
     fn dispatch_selection_event(&self, event: SelectionEvent) -> SelectionResult {
         self.events.borrow_mut().push(event);
-        if matches!(event, SelectionEvent::CharacterEdgeUpdate { .. }) {
+        if let SelectionEvent::CharacterEdgeUpdate { is_end, .. }
+        | SelectionEvent::WordEdgeUpdate { is_end, .. } = event
+            && (is_end || !self.pending_end_edges_only.get())
+        {
             let pending = self.pending_edges.get();
             if pending > 0 {
                 self.pending_edges.set(pending - 1);
@@ -764,4 +768,52 @@ fn a_pending_custom_handle_edge_retries_the_latest_sample_only_while_held() {
     m.frame(1080);
     assert!(m.take().is_empty());
     assert_eq!(m.spy.pending_edges.get(), 1);
+}
+
+#[test]
+fn a_continuous_mouse_edge_retries_but_a_held_word_edge_does_not() {
+    use PointerDeviceKind::{Mouse, Touch};
+
+    let mut m = Mounted::new();
+    let down = Offset::new(340., 300.);
+    let first = Offset::new(370., 290.);
+    let newest = Offset::new(390., 280.);
+    m.spy.pending_end_edges_only.set(true);
+    m.spy.pending_edges.set(2);
+    m.event(Mouse, PointerPhase::Down, down, 1);
+    m.event(Mouse, PointerPhase::Move, first, 16);
+    assert_eq!(m.take(), [edge(down, false), edge(first, true)]);
+    m.event(Mouse, PointerPhase::Move, newest, 20);
+    assert!(
+        m.take().is_empty(),
+        "coalesce the movement until after layout"
+    );
+    m.frame(24);
+    assert_eq!(m.take(), [edge(newest, true)]);
+    m.event(Mouse, PointerPhase::Up, newest, 32);
+    m.frame(40);
+    assert!(m.take().is_empty(), "release ends the scheduled edge");
+
+    m.spy.pending_edges.set(2);
+    m.event(Touch, PointerPhase::Down, down, 1000);
+    m.frame(1501);
+    assert_eq!(m.take(), [SelectionEvent::SelectWord { position: down }]);
+    m.event(Touch, PointerPhase::Move, first, 1516);
+    m.event(Touch, PointerPhase::Move, newest, 1520);
+    assert_eq!(
+        m.take(),
+        [
+            SelectionEvent::WordEdgeUpdate {
+                position: first,
+                is_end: true
+            },
+            SelectionEvent::WordEdgeUpdate {
+                position: newest,
+                is_end: true
+            },
+        ]
+    );
+    m.frame(1524);
+    assert!(m.take().is_empty());
+    m.event(Touch, PointerPhase::Up, newest, 1532);
 }

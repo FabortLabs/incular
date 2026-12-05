@@ -57,6 +57,7 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
   LayerLink? startHandle;
   LayerLink? endHandle;
   int pendingEdgeReplies = 0;
+  bool pendingEndEdgesOnly = false;
 
   @override
   void performLayout() => size = constraints.biggest;
@@ -67,7 +68,10 @@ class _RenderTarget extends RenderBox with Selectable, SelectionRegistrant {
   @override
   SelectionResult dispatchSelectionEvent(SelectionEvent event) {
     events.add(event);
-    if (event is SelectionEdgeUpdateEvent && pendingEdgeReplies > 0) {
+    if (event is SelectionEdgeUpdateEvent &&
+        (!pendingEndEdgesOnly ||
+            event.type == SelectionEventType.endEdgeUpdate) &&
+        pendingEdgeReplies > 0) {
       pendingEdgeReplies -= 1;
       return SelectionResult.pending;
     }
@@ -545,6 +549,57 @@ void main() {
       await tester.pump();
       expect(events, hasLength(4));
       expect(target.pendingEdgeReplies, 1);
+    },
+  );
+  testWidgets(
+    'A continuous mouse edge retries, but a held word edge does not',
+    (tester) async {
+      final events = <SelectionEvent>[];
+      await tester.pumpWidget(
+        _content(
+          SelectableRegion(
+            selectionControls: _NoHandles(),
+            child: _Target(events),
+          ),
+        ),
+      );
+      final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+      target.pendingEndEdgesOnly = true;
+      target.pendingEdgeReplies = 2;
+      final mouse = await tester.startGesture(
+        const Offset(340, 300),
+        kind: PointerDeviceKind.mouse,
+      );
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(const Offset(370, 290));
+      List<Offset> ends() => events
+          .whereType<SelectionEdgeUpdateEvent>()
+          .where((event) => event.type == SelectionEventType.endEdgeUpdate)
+          .map((event) => event.globalPosition)
+          .toList();
+      expect(ends(), [const Offset(370, 290)]);
+      await mouse.moveTo(const Offset(390, 280));
+      expect(ends(), [const Offset(370, 290)]);
+      tester.binding.scheduleFrame();
+      await tester.pump();
+      expect(ends(), [const Offset(370, 290), const Offset(390, 280)]);
+      await mouse.up();
+      tester.binding.scheduleFrame();
+      await tester.pump();
+      expect(ends(), [const Offset(370, 290), const Offset(390, 280)]);
+
+      events.clear();
+      target.pendingEdgeReplies = 2;
+      final touch = await tester.startGesture(const Offset(340, 300));
+      addTearDown(touch.removePointer);
+      await tester.pump(const Duration(milliseconds: 500));
+      await touch.moveTo(const Offset(370, 290));
+      await touch.moveTo(const Offset(390, 280));
+      expect(ends(), [const Offset(370, 290), const Offset(390, 280)]);
+      tester.binding.scheduleFrame();
+      await tester.pump();
+      expect(ends(), [const Offset(370, 290), const Offset(390, 280)]);
+      await touch.up();
     },
   );
 }

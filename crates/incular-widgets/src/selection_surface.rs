@@ -104,12 +104,67 @@ impl SelectableSurface {
     }
 }
 
+#[derive(Default)]
+struct DeferredEdge {
+    generation: Cell<u64>,
+    latest: Cell<Option<SelectionEvent>>,
+    queued: Cell<bool>,
+}
+
+impl DeferredEdge {
+    fn clear(&self) {
+        if self.latest.take().is_some() || self.queued.get() {
+            self.generation.set(self.generation.get().wrapping_add(1));
+            self.queued.set(false);
+        }
+    }
+}
+
+#[derive(Default)]
+struct SurfacePointer {
+    edge: DeferredEdge,
+    selectable: RefCell<Option<Weak<dyn Selectable>>>,
+    status: RefCell<Option<SelectableRegionSelectionStatusNotifier>>,
+}
+
+impl SurfacePointer {
+    fn bind(
+        &self,
+        selectable: &Rc<dyn Selectable>,
+        status: SelectableRegionSelectionStatusNotifier,
+    ) {
+        let same_selectable = self
+            .selectable
+            .borrow()
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .is_some_and(|mounted| Rc::ptr_eq(&mounted, selectable));
+        if !same_selectable || self.status.borrow().as_ref() != Some(&status) {
+            self.detach();
+            self.selectable.replace(Some(Rc::downgrade(selectable)));
+            self.status.replace(Some(status));
+        }
+    }
+
+    fn detach(&self) {
+        self.edge.clear();
+        let status = self.status.borrow_mut().take();
+        if let Some(status) = status {
+            status.finalize();
+        }
+    }
+}
+
+#[derive(Default)]
+struct MountedSurface {
+    pointer: Rc<SurfacePointer>,
+    handles: RefCell<Option<Rc<SurfaceHandles>>>,
+}
+
 #[derive(Clone, Copy)]
-struct HandleDrag {
-    generation: u64,
-    position: Offset,
-    edge: Offset,
-    retry_queued: bool,
+enum DeferredEdgeTarget {
+    Pointer,
+    Handle(usize),
 }
 
 #[derive(Default)]
@@ -117,8 +172,8 @@ struct SurfaceHandles {
     endpoints: Cell<[Option<SelectionPoint>; 2]>,
     selectable: RefCell<Option<Weak<dyn Selectable>>>,
     shown: Cell<bool>,
-    drags: Cell<[Option<HandleDrag>; 2]>,
-    drag_generation: Cell<u64>,
+    drag_positions: Cell<[Option<Offset>; 2]>,
+    drag_edges: [DeferredEdge; 2],
     status: RefCell<Option<SelectableRegionSelectionStatusNotifier>>,
     links: [LayerLink; 2],
     changes: DependencySource,
@@ -181,7 +236,7 @@ impl SurfaceHandles {
         if old != points {
             for (endpoint, point) in points.iter().enumerate() {
                 if point.is_none() {
-                    self.set_drag(endpoint, None);
+                    self.end_drag(endpoint);
                 }
             }
             self.changes.notify();
@@ -198,7 +253,15 @@ impl SurfaceHandles {
     }
 
     fn clear_drags(&self) {
-        if self.drags.replace([None, None]).iter().any(Option::is_some) {
+        for edge in &self.drag_edges {
+            edge.clear();
+        }
+        if self
+            .drag_positions
+            .replace([None, None])
+            .iter()
+            .any(Option::is_some)
+        {
             self.finalize_drag_status();
         }
     }
@@ -210,28 +273,29 @@ impl SurfaceHandles {
         }
     }
 
-    fn set_drag(&self, endpoint: usize, drag: Option<HandleDrag>) {
-        let mut drags = self.drags.get();
-        let was_dragging = drags[endpoint].is_some();
-        drags[endpoint] = drag;
-        self.drags.set(drags);
-        if was_dragging && drags.iter().all(Option::is_none) {
+    fn end_drag(&self, endpoint: usize) {
+        self.drag_edges[endpoint].clear();
+        let mut positions = self.drag_positions.get();
+        let was_dragging = positions[endpoint].take().is_some();
+        self.drag_positions.set(positions);
+        if was_dragging && positions.iter().all(Option::is_none) {
             self.finalize_drag_status();
         }
     }
 
     fn begin_drag(&self, endpoint: usize, anchor: Option<Offset>) {
-        let drag = anchor.map(|position| {
-            let generation = self.drag_generation.get().wrapping_add(1);
-            self.drag_generation.set(generation);
-            HandleDrag {
-                generation,
-                position,
-                edge: position,
-                retry_queued: false,
-            }
-        });
-        self.set_drag(endpoint, drag);
+        self.end_drag(endpoint);
+        let mut positions = self.drag_positions.get();
+        positions[endpoint] = anchor;
+        self.drag_positions.set(positions);
+    }
+
+    fn move_drag(&self, endpoint: usize, delta: Offset) -> Option<Offset> {
+        let mut positions = self.drag_positions.get();
+        let position = positions[endpoint]? + delta;
+        positions[endpoint] = Some(position);
+        self.drag_positions.set(positions);
+        Some(position)
     }
 
     fn host(
@@ -351,11 +415,21 @@ struct Participant {
     controller: SelectionAreaController,
     focus_node: FocusNode,
     platform: TargetPlatform,
+    pointer: Rc<SurfacePointer>,
     handles: Option<Rc<SurfaceHandles>>,
 }
 
 impl Participant {
     fn event(&self, event: SelectionEvent) -> SelectionResult {
+        if matches!(
+            event,
+            SelectionEvent::Clear
+                | SelectionEvent::SelectWord { .. }
+                | SelectionEvent::SelectParagraph { .. }
+                | SelectionEvent::SelectAll
+        ) {
+            self.pointer.edge.clear();
+        }
         if event == SelectionEvent::Clear
             && let Some(handles) = &self.handles
         {
@@ -379,37 +453,47 @@ impl Participant {
         result
     }
 
-    fn dispatch_handle_edge(&self, endpoint: usize, generation: u64) {
-        let handles = self.handles.as_ref().unwrap();
-        let Some(mut drag) =
-            handles.drags.get()[endpoint].filter(|drag| drag.generation == generation)
-        else {
+    fn deferred_edge(&self, target: DeferredEdgeTarget) -> &DeferredEdge {
+        match target {
+            DeferredEdgeTarget::Pointer => &self.pointer.edge,
+            DeferredEdgeTarget::Handle(index) => &self.handles.as_ref().unwrap().drag_edges[index],
+        }
+    }
+
+    fn dispatch_deferred_edge(&self, target: DeferredEdgeTarget, generation: u64) {
+        let edge = self.deferred_edge(target);
+        if edge.generation.get() != generation {
+            return;
+        }
+        edge.queued.set(false);
+        let Some(event) = edge.latest.get() else {
             return;
         };
-        drag.retry_queued = false;
-        handles.set_drag(endpoint, Some(drag));
-        if self.event(SelectionEvent::CharacterEdgeUpdate {
-            position: drag.edge,
-            is_end: endpoint == 1,
-        }) != SelectionResult::Pending
+        if self.event(event) != SelectionResult::Pending
+            || edge.generation.get() != generation
+            || edge.queued.replace(true)
         {
             return;
         }
-        let Some(mut drag) = handles.drags.get()[endpoint]
-            .filter(|drag| drag.generation == generation && !drag.retry_queued)
-        else {
-            return;
-        };
-        drag.retry_queued = true;
-        handles.set_drag(endpoint, Some(drag));
-
-        // A selectable that is still doing layout may need another frame.
-        // Do not enqueue more than one callback per edge or ask the idle
-        // host for frames on its behalf. A new gesture gets a new token.
+        // The selectable may be scrolling to its next layout. Match
+        // Flutter: don't request extra frames just to retry, and coalesce
+        // all newer samples into the one already scheduled for this edge.
         let participant = self.clone();
         incular_animation::scheduler::add_post_frame_callback(move |_| {
-            participant.dispatch_handle_edge(endpoint, generation);
+            participant.dispatch_deferred_edge(target, generation);
         });
+    }
+
+    fn queue_edge(&self, target: DeferredEdgeTarget, event: SelectionEvent) {
+        let edge = self.deferred_edge(target);
+        if edge.latest.replace(Some(event)) == Some(event)
+            && matches!(target, DeferredEdgeTarget::Pointer)
+        {
+            return;
+        }
+        if !edge.queued.get() {
+            self.dispatch_deferred_edge(target, edge.generation.get());
+        }
     }
 
     fn handle_pan(&self, endpoint: usize) -> GestureCallbacks {
@@ -434,28 +518,28 @@ impl Participant {
             })),
             on_pan_update: Some(Rc::new(move |details| {
                 let handles = update.handles.as_ref().unwrap();
-                let (Some(mut drag), Some(point)) = (
-                    handles.drags.get()[endpoint],
+                let (Some(point), Some(position)) = (
                     handles.endpoints.get()[endpoint],
+                    handles.move_drag(endpoint, details.delta),
                 ) else {
                     return;
                 };
-                drag.position = drag.position + details.delta;
-                drag.edge = drag.position - Offset::new(0., point.line_height / 2.);
-                handles.set_drag(endpoint, Some(drag));
-                if !drag.retry_queued {
-                    update.dispatch_handle_edge(endpoint, drag.generation);
-                }
+                let generation = handles.drag_edges[endpoint].generation.get();
+                update.queue_edge(
+                    DeferredEdgeTarget::Handle(endpoint),
+                    SelectionEvent::CharacterEdgeUpdate {
+                        position: position - Offset::new(0., point.line_height / 2.),
+                        is_end: endpoint == 1,
+                    },
+                );
                 // Dispatch may clear the geometry. Do not reenter the
                 // changing state for a retired drag.
-                if handles.drags.get()[endpoint]
-                    .is_some_and(|active| active.generation == drag.generation)
-                {
+                if handles.drag_edges[endpoint].generation.get() == generation {
                     update.begin();
                 }
             })),
-            on_pan_end: Some(Rc::new(move |_| end.set_drag(endpoint, None))),
-            on_pan_cancel: Some(Rc::new(move || cancel.set_drag(endpoint, None))),
+            on_pan_end: Some(Rc::new(move |_| end.end_drag(endpoint))),
+            on_pan_cancel: Some(Rc::new(move || cancel.end_drag(endpoint))),
             ..GestureCallbacks::default()
         };
         callbacks.set_supported_devices([
@@ -494,6 +578,7 @@ impl Participant {
     }
 
     fn finish(&self) {
+        self.pointer.edge.clear();
         self.controller.selection_status_notifier().finalize();
     }
 
@@ -565,8 +650,20 @@ impl Participant {
             })),
             on_drag_update: Some(Rc::new(move |event| {
                 match update.count(event.consecutive_tap_count, mouse) {
-                    1 if mouse => update.edge(event.global_position, true, false),
-                    2 => update.edge(event.global_position, true, true),
+                    1 if mouse => update.queue_edge(
+                        DeferredEdgeTarget::Pointer,
+                        SelectionEvent::CharacterEdgeUpdate {
+                            position: event.global_position,
+                            is_end: true,
+                        },
+                    ),
+                    2 => update.queue_edge(
+                        DeferredEdgeTarget::Pointer,
+                        SelectionEvent::WordEdgeUpdate {
+                            position: event.global_position,
+                            is_end: true,
+                        },
+                    ),
                     _ => return,
                 }
                 update.begin();
@@ -619,7 +716,26 @@ impl Participant {
 }
 
 impl SelectableSurface {
-    fn build(&self, handles: Option<Rc<SurfaceHandles>>) -> Widget {
+    fn build(&self, mounted: &MountedSurface) -> Widget {
+        let handles = if self.handle_builder.is_some() {
+            Some(
+                mounted
+                    .handles
+                    .borrow_mut()
+                    .get_or_insert_with(|| Rc::new(SurfaceHandles::default()))
+                    .clone(),
+            )
+        } else {
+            let previous = mounted.handles.borrow_mut().take();
+            if let Some(previous) = previous {
+                previous.detach();
+            }
+            None
+        };
+        mounted.pointer.bind(
+            &self.selectable,
+            self.controller.selection_status_notifier(),
+        );
         if let Some(handles) = &handles {
             handles.bind(
                 &self.selectable,
@@ -631,6 +747,7 @@ impl SelectableSurface {
             controller: self.controller.clone(),
             focus_node: self.focus_node.clone(),
             platform: self.platform,
+            pointer: mounted.pointer.clone(),
             handles: handles.clone(),
         };
         let touch_callbacks = participant.tap_and_drag(false);
@@ -700,13 +817,16 @@ impl SelectableSurface {
 
 impl From<SelectableSurface> for Widget {
     fn from(value: SelectableSurface) -> Self {
-        if value.handle_builder.is_none() {
-            return value.build(None);
-        }
         Widget::with_mounted_value_lifecycle(
-            || Rc::new(SurfaceHandles::default()),
-            move |handles, _| value.build(Some(handles.clone())),
-            |handles| handles.detach(),
+            MountedSurface::default,
+            move |mounted, _| value.build(mounted),
+            |mounted| {
+                mounted.pointer.detach();
+                let handles = mounted.handles.borrow_mut().take();
+                if let Some(handles) = handles {
+                    handles.detach();
+                }
+            },
             |_| {},
         )
     }
