@@ -13,7 +13,7 @@ use std::{
 
 use notify::{
     Config, ErrorKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
-    event::{CreateKind, ModifyKind, RemoveKind},
+    event::{CreateKind, MetadataKind, ModifyKind, RemoveKind},
 };
 use tokio::sync::{Notify, mpsc, watch};
 
@@ -175,6 +175,24 @@ impl PreviewWatcher {
             if event.need_rescan() {
                 self.refresh_after_gap()?;
                 return Ok(Some(PreviewWatchUpdate::RescanRequired));
+            }
+            if matches!(
+                event.kind,
+                EventKind::Modify(ModifyKind::Metadata(
+                    MetadataKind::Permissions | MetadataKind::Any
+                ))
+            ) {
+                // A permissions change can repair an unreadable candidate
+                // without modifying its bytes. Ignore ordinary metadata
+                // changes unless a manifest retry is waiting on the file.
+                for path in &event.paths {
+                    if let Some(change) = self.scope.route_retry_metadata(path)
+                        && !self.pending.contains(&change)
+                    {
+                        self.pending.push_back(change);
+                    }
+                }
+                continue;
             }
             if matches!(
                 event.kind,

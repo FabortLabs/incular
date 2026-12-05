@@ -269,3 +269,17 @@ The authored native regression observes the filesystem event and
 checks the generated module import and recovered factory. All 22
 focused preview integration tests and the separate watch-scope test
 passed. This is native coverage, not a new Flutter registration.
+
+### Repairing readability without writing the source again
+
+A moved library can fail because its new source is unreadable. A real
+nonprivileged Linux fixture restores read permissions without changing
+the bytes. Its metadata-only filesystem event now restarts the preview
+and publishes the repaired library. The same metadata operation on an
+ordinary last-good source does not trigger a rebuild. The watcher only
+accepts an applicable permissions notification for a pending retry
+file; this does not turn on general attribute-event rebuilds.
+
+The test ran as a nonprivileged user rather than skipping the permission
+assertion. All 23 focused integration tests and the separate scope test
+passed. No original Flutter registration was added.

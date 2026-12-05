@@ -1038,17 +1038,31 @@ async fn live_previews_follow_declared_files_outside_regular_source_directories(
 #[cfg(feature = "preview-watch")]
 #[tokio::test]
 async fn a_repaired_source_retries_a_failed_custom_library_move_without_editing_cargo_again() {
-    verify_moved_source_recovery(false).await;
+    verify_moved_source_recovery(MovedSourceFailure::Syntax).await;
 }
 
 #[cfg(feature = "preview-watch")]
 #[tokio::test]
 async fn a_moved_library_recovers_when_its_missing_directory_appears_atomically() {
-    verify_moved_source_recovery(true).await;
+    verify_moved_source_recovery(MovedSourceFailure::MissingDirectory).await;
+}
+
+#[cfg(all(feature = "preview-watch", unix))]
+#[tokio::test]
+async fn making_the_moved_source_readable_retries_without_rewriting_its_bytes() {
+    verify_moved_source_recovery(MovedSourceFailure::Unreadable).await;
 }
 
 #[cfg(feature = "preview-watch")]
-async fn verify_moved_source_recovery(missing_directory: bool) {
+enum MovedSourceFailure {
+    Syntax,
+    MissingDirectory,
+    #[cfg(unix)]
+    Unreadable,
+}
+
+#[cfg(feature = "preview-watch")]
+async fn verify_moved_source_recovery(failure: MovedSourceFailure) {
     use std::time::Duration;
 
     use incular_devtools::{
@@ -1088,8 +1102,20 @@ async fn verify_moved_source_recovery(missing_directory: bool) {
         "before/lib.rs",
         "incular::widget_preview! { pub fn before() { todo!() } }",
     );
-    if !missing_directory {
-        put(&root, "after/lib.rs", "pub fn syntactically_broken( {");
+    const RECOVERED: &str = "incular::widget_preview! { pub fn recovered() { todo!() } }";
+    match failure {
+        MovedSourceFailure::Syntax => put(&root, "after/lib.rs", "pub fn syntactically_broken( {"),
+        MovedSourceFailure::MissingDirectory => {}
+        #[cfg(unix)]
+        MovedSourceFailure::Unreadable => {
+            use std::os::unix::fs::PermissionsExt;
+            put(&root, "after/lib.rs", RECOVERED);
+            fs::set_permissions(&replacement, fs::Permissions::from_mode(0o000)).unwrap();
+            if fs::read(&replacement).is_ok() {
+                eprintln!("the test runner bypasses Unix file permissions");
+                return;
+            }
+        }
     }
 
     let project = PreviewProject::locate(&root, &[]).unwrap();
@@ -1138,19 +1164,34 @@ async fn verify_moved_source_recovery(missing_directory: bool) {
         assert!(update.unwrap().is_some());
     }
 
-    let recovered = "incular::widget_preview! { pub fn recovered() { todo!() } }";
-    let invalidation = if missing_directory {
-        let staged = tempfile::tempdir().unwrap();
-        put(staged.path(), "lib.rs", recovered);
-        fs::rename(staged.path(), root.join("after")).unwrap();
-        // A populated directory may arrive atomically with no separate
-        // event for lib.rs. The CLI treats a rescan as a metadata refresh.
-        await_update(&mut watcher, &PreviewWatchUpdate::RescanRequired).await;
-        &manifest
-    } else {
-        put(&root, "after/lib.rs", recovered);
-        await_update(&mut watcher, &manifest_change).await;
-        &replacement
+    let invalidation = match failure {
+        MovedSourceFailure::MissingDirectory => {
+            let staged = tempfile::tempdir().unwrap();
+            put(staged.path(), "lib.rs", RECOVERED);
+            fs::rename(staged.path(), root.join("after")).unwrap();
+            // A populated directory may arrive atomically with no separate
+            // event for lib.rs. The CLI treats a rescan as a metadata refresh.
+            await_update(&mut watcher, &PreviewWatchUpdate::RescanRequired).await;
+            &manifest
+        }
+        MovedSourceFailure::Syntax => {
+            put(&root, "after/lib.rs", RECOVERED);
+            await_update(&mut watcher, &manifest_change).await;
+            &replacement
+        }
+        #[cfg(unix)]
+        MovedSourceFailure::Unreadable => {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&old, fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(
+                timeout(Duration::from_millis(75), watcher.next_update())
+                    .await
+                    .is_err()
+            );
+            fs::set_permissions(&replacement, fs::Permissions::from_mode(0o600)).unwrap();
+            await_update(&mut watcher, &manifest_change).await;
+            &replacement
+        }
     };
     assert_eq!(
         coordinator.handle(invalidation).await.unwrap(),

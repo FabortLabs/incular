@@ -270,10 +270,8 @@ impl PreviewChangeScope {
         if self.manifests.contains(&path) {
             return Some(PreviewChange::Manifest(path));
         }
-        if let Some(retry) = &self.manifest_source_retry
-            && retry.sources.contains(&path)
-        {
-            return Some(PreviewChange::Manifest(retry.manifest.clone()));
+        if let Some(retry) = self.retry_manifest_for_source(&path) {
+            return Some(retry);
         }
         if self.discovered_sources.contains(&path) || self.is_regular_source(&path) {
             return Some(PreviewChange::Source(path));
@@ -283,6 +281,20 @@ impl PreviewChangeScope {
             return Some(PreviewChange::Manifest(self.root.join("Cargo.toml")));
         }
         None
+    }
+
+    fn retry_manifest_for_source(&self, path: &Path) -> Option<PreviewChange> {
+        let retry = self.manifest_source_retry.as_ref()?;
+        retry
+            .sources
+            .contains(path)
+            .then(|| PreviewChange::Manifest(retry.manifest.clone()))
+    }
+
+    #[cfg(feature = "preview-watch")]
+    pub(crate) fn route_retry_metadata(&self, path: &Path) -> Option<PreviewChange> {
+        let path = Self::absolute(&self.root, path).ok()?;
+        self.retry_manifest_for_source(&path)
     }
 
     fn is_regular_source(&self, path: &Path) -> bool {
