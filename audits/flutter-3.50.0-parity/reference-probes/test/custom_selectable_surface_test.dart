@@ -1215,4 +1215,71 @@ void main() {
       expect(target.getSelectedContent()?.plainText, 'word');
     },
   );
+  for (final sampleHandles in [false, true]) {
+    testWidgets(
+      'The magnifier paints on the configured side of the handles ($sampleHandles)',
+      (tester) async {
+        final events = <SelectionEvent>[];
+        final boundaryKey = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundaryKey,
+            child: _content(
+              Center(
+                child: SizedBox(
+                  width: 160,
+                  height: 100,
+                  child: SelectableRegion(
+                    selectionControls: _VisibleHandles(),
+                    magnifierConfiguration: TextMagnifierConfiguration(
+                      shouldDisplayHandlesInMagnifier: sampleHandles,
+                      magnifierBuilder: (_, _, _) => const Positioned(
+                        left: 294,
+                        top: 355,
+                        width: 18,
+                        height: 10,
+                        child: ColoredBox(color: Color(0xffd21e5a)),
+                      ),
+                    ),
+                    child: _Target(events, selectOnWord: true),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.longPressAt(const Offset(380, 285));
+        await tester.pumpAndSettle();
+        final drag = await tester.startGesture(const Offset(306, 360));
+        addTearDown(drag.removePointer);
+        await tester.pump();
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(boundaryKey),
+        );
+        Future<List<int>> row() async {
+          final image = (await tester.runAsync(boundary.toImage))!;
+          try {
+            final bytes = (await tester.runAsync(
+              () =>
+                  image.toByteData(format: ui.ImageByteFormat.rawStraightRgba),
+            ))!;
+            return [
+              295,
+              305,
+              318,
+            ].map((x) => bytes.getUint32((357 * 800 + x) * 4)).toList();
+          } finally {
+            image.dispose();
+          }
+        }
+
+        const blue = 0x0b1725ff;
+        const rose = 0xd21e5aff;
+        expect(await row(), [rose, sampleHandles ? rose : blue, blue]);
+        await drag.cancel();
+        await tester.pumpAndSettle();
+        expect(await row(), [0, blue, blue]);
+      },
+    );
+  }
 }

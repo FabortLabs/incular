@@ -11,9 +11,9 @@ use incular_core::{
 use incular_runtime::Runtime;
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
-    Center, Selectable, SelectableSurface, SelectedContent, SelectionDetails, SelectionEvent,
-    SelectionGeometry, SelectionHandleType, SelectionPoint, SelectionResult, SelectionStatus,
-    SizedBox, Widget,
+    Center, Positioned, Selectable, SelectableSurface, SelectedContent, SelectionDetails,
+    SelectionEvent, SelectionGeometry, SelectionHandleType, SelectionPoint, SelectionResult,
+    SelectionStatus, SizedBox, TextMagnifierConfiguration, Widget,
 };
 
 #[derive(Default)]
@@ -59,18 +59,24 @@ impl Selectable for Surface {
     }
 }
 
-#[test]
-fn custom_linked_selection_handles_only_paint_the_two_expected_rectangles() {
+fn headless() -> Option<WgpuRenderer> {
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let mut renderer = match io.block_on(WgpuRenderer::new_headless()) {
-        Ok(renderer) => renderer,
+    match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => Some(renderer),
         Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
             eprintln!("No renderer for custom handles readback: {error}");
-            return;
+            None
         }
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    }
+}
+
+#[test]
+fn custom_linked_selection_handles_only_paint_the_two_expected_rectangles() {
+    let Some(mut renderer) = headless() else {
+        return;
     };
     let surface = SelectableSurface::new(
         SizedBox::new().width(160.).height(100.),
@@ -171,4 +177,106 @@ fn custom_linked_selection_handles_only_paint_the_two_expected_rectangles() {
     );
     frame(&mut runtime, 802);
     expect(&mut runtime, false);
+}
+
+#[test]
+fn custom_magnifier_paints_on_the_requested_side_of_live_handles() {
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    let viewport = Size::new(800., 600.);
+    for sample_handles in [false, true] {
+        let magnifier = TextMagnifierConfiguration::new(|_| {
+            Some(
+                Positioned::builder()
+                    .left(294.)
+                    .top(355.)
+                    .width(18.)
+                    .height(10.)
+                    .child(Widget::box_(
+                        Size::new(18., 10.),
+                        Color::rgba(210, 30, 90, 255),
+                    ))
+                    .build()
+                    .into(),
+            )
+        })
+        .should_display_handles_in_magnifier(sample_handles);
+        let surface = SelectableSurface::new(
+            SizedBox::new().width(160.).height(100.),
+            Rc::new(Surface::default()),
+        )
+        .platform(TargetPlatform::Android)
+        .selection_handle_builder(|_, _| {
+            Widget::box_(Size::new(22., 22.), Color::rgba(11, 23, 37, 255))
+        })
+        .magnifier_configuration(magnifier);
+        let mut runtime = Runtime::new(Center::new(surface).into()).unwrap();
+        let _ = runtime.tree_mut().set_environment(RuntimeEnvironment {
+            viewport,
+            physical_width: 800,
+            physical_height: 600,
+            ..Default::default()
+        });
+        let now = Instant::now();
+        let frame = |runtime: &mut Runtime, ms| {
+            runtime
+                .run_frame_at(
+                    Constraints::tight(viewport),
+                    now + Duration::from_millis(ms),
+                )
+                .unwrap();
+        };
+        let send = |runtime: &mut Runtime, phase, position, ms| {
+            runtime.handle_input_at(
+                InputEvent::PointerWithMetadata {
+                    pointer: 1,
+                    device: 1,
+                    kind: PointerDeviceKind::Touch,
+                    phase,
+                    position,
+                    buttons: if phase == PointerPhase::Down {
+                        PRIMARY_POINTER_BUTTON
+                    } else {
+                        0
+                    },
+                    button: matches!(phase, PointerPhase::Down | PointerPhase::Up)
+                        .then_some(PRIMARY_POINTER_BUTTON),
+                    sample: Default::default(),
+                },
+                now + Duration::from_millis(ms),
+            );
+        };
+        let mut row = |runtime: &mut Runtime| {
+            let scene = runtime
+                .tree_mut()
+                .record_painted_view_for_image(1.)
+                .unwrap();
+            let image = renderer.capture_layer_image(&scene).unwrap();
+            assert_eq!((image.width, image.height), (800, 600));
+            [295, 305, 318].map(|x| {
+                let index = (357 * 800 + x) * 4;
+                <[u8; 4]>::try_from(&image.rgba8[index..index + 4]).unwrap()
+            })
+        };
+        frame(&mut runtime, 0);
+        let word = Offset::new(380., 285.);
+        send(&mut runtime, PointerPhase::Down, word, 1);
+        frame(&mut runtime, 502);
+        send(&mut runtime, PointerPhase::Up, word, 503);
+        frame(&mut runtime, 720);
+        let handle = Offset::new(306., 360.);
+        send(&mut runtime, PointerPhase::Down, handle, 1000);
+        frame(&mut runtime, 1008);
+
+        let blue = [11, 23, 37, 255];
+        let rose = [210, 30, 90, 255];
+        assert_eq!(
+            row(&mut runtime),
+            [rose, if sample_handles { rose } else { blue }, blue]
+        );
+        send(&mut runtime, PointerPhase::Cancel, handle, 1016);
+        frame(&mut runtime, 1024);
+        assert_eq!(row(&mut runtime), [[0, 0, 0, 0], blue, blue]);
+    }
 }

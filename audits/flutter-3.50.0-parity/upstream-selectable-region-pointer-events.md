@@ -509,3 +509,11 @@ and removes it on cancellation, clearing or unmount. Without the
 optional builder it creates no lens. Twenty-two pinned authored
 runs and 57 focused native checks passed. No original registration
 is added.
+
+The configured paint order is also verified by real WGPU readback.
+On both sides of the flag, the lens appears outside the handle and
+leaves the uncovered handle pixel unchanged. The shared pixel is
+navy with the lens below and rose with the lens above, matching the
+pinned Flutter pixels exactly. Cancel removes the lens and leaves
+the ordinary glyph handle pixels in place. The no-lens frame and
+the empty editable caret/focus WGPU regression also passed.
