@@ -20,3 +20,17 @@ They are supplementary path API cases, not upstream registration credit.
 The full-turn oval arc reuses the same conic geometry builder. No GPU
 backend or existing default was changed. The reference tangent and
 length observations do not assert a native metric API in this change.
+
+## Rounded rectangle contours
+
+Flutter's `Path.addRRect` starts at the lower-left tangent and moves
+upward, unlike `Path.addRect`. The pinned probes and native path metrics
+agree for asymmetric corners, square corners, a fully rounded ellipse,
+and a single collapsed axis. The new rounded contour starts separately
+after existing open geometry; the measured previous contour stays open.
+Reflected raw bounds sort for this constructor, and oversized x/y
+radii scale together without producing an unintended square corner.
+The native builder retains rational conic controls and sizes without
+changing the existing analytic Canvas and clip paths. Three authored
+pinned probes and 25 focused Rust checks passed; they add no original
+registration credit and do not assert pixel equivalence.

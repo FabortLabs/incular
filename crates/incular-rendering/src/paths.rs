@@ -1,4 +1,4 @@
-use crate::geometry::{CornerRadii, RSuperellipse};
+use crate::geometry::{CornerRadii, RRect, RSuperellipse};
 use crate::paint::FillRule;
 use incular_core::{IdGenerator, Offset, Rect, Size, Transform};
 use kurbo::{BezPath, Line, PathEl, PathSeg, Point, RoundedRect, RoundedRectRadii, Shape};
@@ -1224,6 +1224,97 @@ impl PathBuilder {
             self.close();
         }
         self
+    }
+
+    /// Adds a separate closed contour for a rounded rectangle. Unlike
+    /// [Self::add_rect], it starts on the lower-left part of the left edge.
+    pub fn add_rrect(&mut self, shape: RRect) -> &mut Self {
+        let radii = shape.radii;
+        self.add_elliptical_rrect(
+            shape.rect,
+            [
+                radii.top_left,
+                radii.top_right,
+                radii.bottom_right,
+                radii.bottom_left,
+            ]
+            .map(|radius| Size::new(radius, radius)),
+        )
+    }
+
+    /// Adds Flutter's `Path.addRRect` contour with independent horizontal
+    /// and vertical radii, ordered clockwise from the upper-left corner.
+    /// All radii shrink together if the corners would overlap.
+    pub fn add_elliptical_rrect(&mut self, rect: Rect, radii: [Size; 4]) -> &mut Self {
+        let (x0, y0) = (rect.origin.x, rect.origin.y);
+        let (x1, y1) = (x0 + rect.size.width, y0 + rect.size.height);
+        if ![x0, y0, x1, y1].into_iter().all(f32::is_finite) {
+            return self;
+        }
+        let (left, right) = (x0.min(x1), x0.max(x1));
+        let (top, bottom) = (y0.min(y1), y0.max(y1));
+        let [tl, tr, br, bl] = radii.map(|radius| {
+            if radius.width.is_finite()
+                && radius.height.is_finite()
+                && radius.width > 0.
+                && radius.height > 0.
+            {
+                [f64::from(radius.width), f64::from(radius.height)]
+            } else {
+                [0.; 2]
+            }
+        });
+        let width = f64::from(right) - f64::from(left);
+        let height = f64::from(bottom) - f64::from(top);
+        let scale = [
+            (width, tl[0] + tr[0]),
+            (width, bl[0] + br[0]),
+            (height, tl[1] + bl[1]),
+            (height, tr[1] + br[1]),
+        ]
+        .into_iter()
+        .filter(|&(_, sum)| sum > 0.)
+        .fold(1_f64, |scale, (edge, sum)| scale.min(edge / sum));
+        let [[tlx, tly], [trx, try_], [brx, bry], [blx, bly]] =
+            [tl, tr, br, bl].map(|r| r.map(|axis| (axis * scale) as f32));
+        let start = Offset::new(left, bottom - bly);
+        self.move_to(start);
+        let mut previous = start;
+        let weight = std::f32::consts::FRAC_1_SQRT_2;
+        for (index, (from, control, to)) in [
+            (
+                Offset::new(left, top + tly),
+                Offset::new(left, top),
+                Offset::new(left + tlx, top),
+            ),
+            (
+                Offset::new(right - trx, top),
+                Offset::new(right, top),
+                Offset::new(right, top + try_),
+            ),
+            (
+                Offset::new(right, bottom - bry),
+                Offset::new(right, bottom),
+                Offset::new(right - brx, bottom),
+            ),
+            (
+                Offset::new(left + blx, bottom),
+                Offset::new(left, bottom),
+                start,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if from != previous && (index != 3 || from != start) {
+                self.line_to(from);
+            }
+            if to != from {
+                self.conic_to(control, to, weight);
+            }
+            previous = to;
+        }
+        self.close()
     }
 
     /// Adds a closed rounded rectangle, its arcs as cubics within 0.01
