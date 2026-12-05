@@ -125,6 +125,16 @@ fn exact_coverage(position: vec2<f32>) -> vec4<f32> {
   // pixel index: subtracting 0.5 instead can land a hair below zero and
   // drop the first source row and column as out of range.
   let base = floor(input.uv * params.output_size) - params.source_origin;
+  if (params.mode == 13u) {
+    // Box prefilter for a sparse directional kernel. Keeping the output
+    // on the original grid avoids averaging the perpendicular direction.
+    let centre = (f32(params.radius) - 1.) * 0.5;
+    var sum = vec4<f32>(0.);
+    for (var i = 0u; i < params.radius; i += 1u) {
+      sum += fetch_diagonal(base + params.direction * (f32(i) - centre));
+    }
+    return sum / f32(params.radius);
+  }
   // The farthest tap on either side. The source is a rectangle, so when both
   // ends lie inside it every tap between them does too: interior pixels,
   // nearly all of them, take the same fetches without the per-tap edge tests.

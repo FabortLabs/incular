@@ -667,9 +667,9 @@ pub(crate) fn blur_read_margin(sigma_physical: f32, downsample_factor: u32) -> u
     }
 }
 
-/// Full-resolution support of a directional pass, including bilinear taps.
-pub(crate) fn directional_blur_margin(sigma: f32, axis: [f32; 2]) -> [u32; 2] {
-    let radius = blur_read_margin(sigma, 1);
+/// Support of a directional pass, including its prefilter and bilinear taps.
+pub(crate) fn directional_blur_margin(sigma: f32, axis: [f32; 2], step: u32) -> [u32; 2] {
+    let radius = blur_read_margin(sigma, step);
     axis.map(|component| {
         if radius == 0 || component == 0. {
             0

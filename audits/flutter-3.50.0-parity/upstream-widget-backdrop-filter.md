@@ -117,9 +117,25 @@ reflected control points. The previous Vulkan samples along and across
 the shear all read 12, indicating no projected direction. The separable
 passes now use both transformed vectors even when they are not
 perpendicular. The optimized and configured Vulkan captures verify the
-same directional contrast. Rotated or sheared downsampling and bounded
-filters are still outside this comparison.
+same directional contrast. Bounded filtering is outside this comparison.
 The pinned probe and ten focused Vulkan checks passed.
+
+### Wide directional kernels keep the unblurred axis sharp
+
+The pinned probe also uses a rotated local X sigma of 18. It still puts
+red on the distant diagonal while the perpendicular controls stay black.
+The native baseline fell back to a screen-horizontal kernel when it
+selected a wider stride, putting no red on the requested diagonal.
+
+The wide path now box-prefilters along the active vector before sampling
+the Gaussian at a wider stride along that same vector. It keeps the target
+grid intact, so it doesn't downsample the unblurred perpendicular axis.
+It allocates the prefilter only over the output and projected read halo.
+The Vulkan checks cover a second wide axis and a receiving clip that
+still reads red outside its bounds, for both optimized and configured
+backdrop filters. This checks blur direction and support, not exact
+wide-radius Flutter pixels or bounded-filter parity.
+The pinned probe and ten focused Vulkan backdrop checks passed.
 
 ## A lone backdrop Gaussian defaults to Mirror
 

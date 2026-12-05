@@ -927,8 +927,8 @@ impl WgpuRenderer {
         self.add_effect_cache_bytes(bytes);
     }
 
-    /// Blurs along the projected local axes, without downsampling the scene
-    /// lattice. Only the second pass's support needs intermediate pixels.
+    /// Blurs along projected local axes. A wide kernel is prefiltered only
+    /// along its active axis before taking wider-spaced Gaussian samples.
     pub(super) fn encode_directional_blur(
         &mut self,
         passes: &mut EffectPasses,
@@ -936,6 +936,8 @@ impl WgpuRenderer {
         axes: [[f32; 2]; 2],
         viewport: [u32; 2],
     ) -> Result<(OffscreenTarget, Vec<OffscreenTarget>), RendererError> {
+        let steps = job.sigma.map(choose_blur_downsample_factor);
+        let mut temps = Vec::new();
         let mut pass = |renderer: &mut Self,
                         source: &wgpu::TextureView,
                         origin: [f32; 2],
@@ -943,7 +945,36 @@ impl WgpuRenderer {
                         output: PixelRect,
                         index: usize,
                         normalize: bool| {
-            let kernel = renderer.blur_kernel(job.sigma[index], 1, job.profile);
+            let step = steps[index];
+            let axis = axes[index];
+            let sampling = sampling_code(job.tile_mode);
+            let prefilter = if step > 1 {
+                let [x, y] = directional_blur_margin(job.sigma[index], axis, step);
+                let rect = output.expanded(x, y, 1, viewport[0], viewport[1]);
+                let target = renderer.take_effect_temp(rect.width, rect.height);
+                let mut params = resample_params(
+                    [origin[0] - rect.x as f32, origin[1] - rect.y as f32],
+                    size,
+                    [rect.width as f32, rect.height as f32],
+                    axis,
+                    13,
+                    sampling,
+                );
+                params.radius = step;
+                renderer.record_effect_pass(passes, source, &target.color_view, &params, true)?;
+                Some((target, rect))
+            } else {
+                None
+            };
+            let (source, origin, size) = match prefilter.as_ref() {
+                Some((target, rect)) => (
+                    &target.color_view,
+                    [rect.x as f32, rect.y as f32],
+                    [rect.width as f32, rect.height as f32],
+                ),
+                None => (source, origin, size),
+            };
+            let kernel = renderer.blur_kernel(job.sigma[index] / step as f32, step, job.profile);
             let target = renderer.take_effect_temp(output.width, output.height);
             renderer.record_effect_pass(
                 passes,
@@ -953,9 +984,9 @@ impl WgpuRenderer {
                     [origin[0] - output.x as f32, origin[1] - output.y as f32],
                     size,
                     [output.width as f32, output.height as f32],
-                    axes[index],
+                    axis.map(|component| component * step as f32),
                     &kernel,
-                    sampling_code(job.tile_mode),
+                    sampling,
                     normalize,
                 ),
                 true,
@@ -964,6 +995,9 @@ impl WgpuRenderer {
                 renderer.counters.blur_horizontal_passes += 1;
             } else {
                 renderer.counters.blur_vertical_passes += 1;
+            }
+            if let Some((prefiltered, _)) = prefilter {
+                temps.push(prefiltered);
             }
             Ok::<_, RendererError>(target)
         };
@@ -980,9 +1014,9 @@ impl WgpuRenderer {
                 index,
                 job.opaque_normalization,
             )?;
-            return Ok((output, Vec::new()));
+            return Ok((output, temps));
         }
-        let [x, y] = directional_blur_margin(job.sigma[1], axes[1]);
+        let [x, y] = directional_blur_margin(job.sigma[1], axes[1], steps[1]);
         let mid = job.output.expanded(x, y, 1, viewport[0], viewport[1]);
         let intermediate = pass(
             self,
@@ -1002,7 +1036,8 @@ impl WgpuRenderer {
             1,
             job.opaque_normalization,
         )?;
-        Ok((output, vec![intermediate]))
+        temps.push(intermediate);
+        Ok((output, temps))
     }
 
     /// Records the passes of `job` into `passes`: at full resolution a

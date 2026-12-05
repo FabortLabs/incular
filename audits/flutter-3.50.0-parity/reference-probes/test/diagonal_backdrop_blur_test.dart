@@ -89,6 +89,10 @@ void main() {
                   (20, 19),
                   (20, 28),
                   (27, 19),
+                  (33, 33),
+                  (14, 14),
+                  (33, 14),
+                  (14, 33),
                 ]
                 .map(
                   (point) =>
@@ -127,5 +131,16 @@ void main() {
     final dualShear = await capture(0, sigmaX: 2, sigmaY: 4, shear: 0.75);
     expect(dualShear[8], greaterThan(dualShear[10] + 10));
     expect(dualShear[9], greaterThan(dualShear[11] + 10));
+    final wide = await capture(math.pi / 4, sigmaX: 18);
+    expect(wide[12], greaterThan(5));
+    expect(wide[13], greaterThan(5));
+    expect(wide[14], 0);
+    expect(wide[15], 0);
+    final wideDual = await capture(math.pi / 4, sigmaX: 18, sigmaY: 12);
+    expect(wideDual[14], greaterThan(0));
+    expect(wideDual[15], greaterThan(0));
+    final wideClipped = await capture(math.pi / 4, sigmaX: 18, clipped: true);
+    expect(wideClipped[0], 255);
+    expect(wideClipped[2], greaterThan(5));
   });
 }

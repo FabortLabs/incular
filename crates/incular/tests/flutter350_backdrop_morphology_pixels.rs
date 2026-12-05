@@ -191,6 +191,10 @@ fn diagonal_backdrop_blur_follows_the_filter_axis() {
             (20, 19),
             (20, 28),
             (27, 19),
+            (33, 33),
+            (14, 14),
+            (33, 14),
+            (14, 33),
         ]
         .map(|(x, y)| frame.rgba8[(y * 48 + x) * 4])
     };
@@ -226,6 +230,14 @@ fn diagonal_backdrop_blur_follows_the_filter_axis() {
             u16::from(dual_shear[9]) > u16::from(dual_shear[11]) + 10,
             "{dual_shear:?}"
         );
+        let wide = capture(angle, 18., 0., configured, false, 0.);
+        assert!(wide[12] > 5 && wide[13] > 5, "{wide:?}");
+        assert_eq!(&wide[14..16], &[0, 0]);
+        let wide_dual = capture(angle, 18., 12., configured, false, 0.);
+        assert!(wide_dual[14] > 0 && wide_dual[15] > 0, "{wide_dual:?}");
+        let wide_clipped = capture(angle, 18., 0., configured, true, 0.);
+        assert_eq!(wide_clipped[0], 255);
+        assert!(wide_clipped[2] > 5, "{wide_clipped:?}");
     }
 }
 

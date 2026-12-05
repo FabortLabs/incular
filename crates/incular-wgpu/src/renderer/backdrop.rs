@@ -21,7 +21,7 @@ const BACKDROP_GAUSSIAN_TILE: incular_painting::TileMode = incular_painting::Til
 fn backdrop_gaussian_for_placement(
     blur: GaussianBlur,
     transform: Transform,
-    oriented_scale: Option<f32>,
+    allow_projected_axes: bool,
 ) -> BackdropGaussian {
     let fallback = BackdropGaussian { blur, axes: None };
     let [xx, yx, xy, yy, _, _] = transform.coefficients();
@@ -41,9 +41,9 @@ fn backdrop_gaussian_for_placement(
         // the width of a symmetric kernel.
         return with_axes(y * xy.abs(), x * yx.abs(), None);
     }
-    let Some(dpr) = oriented_scale else {
+    if !allow_projected_axes {
         return fallback;
-    };
+    }
     let width = xx.hypot(yx);
     let height = xy.hypot(yy);
     if !width.is_finite()
@@ -56,21 +56,14 @@ fn backdrop_gaussian_for_placement(
     }
     // Each local Gaussian convolves along a projected basis vector. The
     // two passes remain separable in those local axes under shear.
-    let rotated = with_axes(
+    with_axes(
         x * width,
         y * height,
         Some([
             [(xx / width) as f32, (yx / width) as f32],
             [(xy / height) as f32, (yy / height) as f32],
         ]),
-    );
-    let [sigma_x, sigma_y] = rotated.physical_sigma(dpr);
-    if choose_blur_downsample_factor(sigma_x.max(sigma_y)) == 1 {
-        rotated
-    } else {
-        // Rotating an anisotropic downsample grid is a different path.
-        fallback
-    }
+    )
 }
 
 impl WgpuRenderer {
@@ -143,7 +136,7 @@ impl WgpuRenderer {
                 for stage in filter.stages() {
                     stages.push(match stage {
                         incular_painting::ImageFilter::Blur(blur) => BackdropStage::Blur {
-                            blur: backdrop_gaussian_for_placement(blur, transform, Some(scale)),
+                            blur: backdrop_gaussian_for_placement(blur, transform, true),
                             tile_mode: implicit_tile,
                             bounds: None,
                         },
@@ -166,7 +159,7 @@ impl WgpuRenderer {
                             };
                             BackdropStage::Blur {
                                 blur: backdrop_gaussian_for_placement(
-                                    sampled.blur, transform, bounds.is_none().then_some(scale),
+                                    sampled.blur, transform, bounds.is_none(),
                                 ),
                                 tile_mode: sampled.tile_mode,
                                 bounds,
@@ -231,17 +224,17 @@ impl WgpuRenderer {
                 )
             }
             (None, None) => {
-                let blur = backdrop_gaussian_for_placement(blur, transform, Some(scale));
+                let blur = backdrop_gaussian_for_placement(blur, transform, true);
                 let [sigma_x, sigma_y] = blur.physical_sigma(scale);
                 let factor = choose_blur_downsample_factor(sigma_x.max(sigma_y));
-                let [margin_x, margin_y] = if let Some([x_axis, y_axis]) = blur.axes {
-                    let [xx, yx] = directional_blur_margin(sigma_x, x_axis);
-                    let [xy, yy] = directional_blur_margin(sigma_y, y_axis);
-                    [xx + xy, yx + yy]
+                let ([margin_x, margin_y], align) = if let Some([x_axis, y_axis]) = blur.axes {
+                    let [xx, yx] = directional_blur_margin(sigma_x, x_axis, choose_blur_downsample_factor(sigma_x));
+                    let [xy, yy] = directional_blur_margin(sigma_y, y_axis, choose_blur_downsample_factor(sigma_y));
+                    ([xx + xy, yx + yy], 1)
                 } else {
-                    [blur_read_margin(sigma_x, factor), blur_read_margin(sigma_y, factor)]
+                    ([blur_read_margin(sigma_x, factor), blur_read_margin(sigma_y, factor)], factor)
                 };
-                let input = visible.expanded(margin_x, margin_y, factor, width, height);
+                let input = visible.expanded(margin_x, margin_y, align, width, height);
                 (
                     BackdropOp::Blur(blur),
                     BackdropRegion {
