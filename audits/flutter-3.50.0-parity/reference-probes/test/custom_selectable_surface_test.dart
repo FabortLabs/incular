@@ -348,4 +348,68 @@ void main() {
       );
     },
   );
+  testWidgets('Expanded handle grips move only their logical endpoint', (
+    tester,
+  ) async {
+    final events = <SelectionEvent>[];
+    final regionKey = GlobalKey<SelectableRegionState>();
+    await tester.pumpWidget(
+      _content(
+        Center(
+          child: SizedBox(
+            width: 160,
+            height: 100,
+            child: SelectableRegion(
+              key: regionKey,
+              selectionControls: _VisibleHandles(),
+              child: _Target(events, selectOnWord: true),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.longPressAt(const Offset(380, 285));
+    await tester.pumpAndSettle();
+    events.clear();
+
+    Future<TestGesture> dragHandle(
+      Offset grip,
+      Offset win,
+      Offset delta,
+    ) async {
+      final drag = await tester.startGesture(grip);
+      addTearDown(drag.removePointer);
+      await drag.moveBy(win);
+      expect(events, isEmpty, reason: 'accepting slop is not an edge sample');
+      await drag.moveBy(delta);
+      expect(events, hasLength(1));
+      return drag;
+    }
+
+    final start = await dragHandle(
+      const Offset(287, 364),
+      const Offset(50, 0),
+      const Offset(175, 12),
+    );
+    final startEvent = events.single as SelectionEdgeUpdateEvent;
+    expect(startEvent.type, SelectionEventType.startEdgeUpdate);
+    expect(startEvent.globalPosition, const Offset(495, 355));
+    expect(startEvent.granularity, TextGranularity.character);
+    await start.up();
+    await tester.pumpAndSettle();
+    events.clear();
+
+    final end = await dragHandle(
+      const Offset(508, 364),
+      const Offset(-50, 0),
+      const Offset(-175, -12),
+    );
+    final endEvent = events.single as SelectionEdgeUpdateEvent;
+    expect(endEvent.type, SelectionEventType.endEdgeUpdate);
+    expect(endEvent.globalPosition, const Offset(305, 331));
+    expect(endEvent.granularity, TextGranularity.character);
+    await end.cancel();
+    await tester.pumpAndSettle();
+    expect(events, [same(endEvent)]);
+  });
 }

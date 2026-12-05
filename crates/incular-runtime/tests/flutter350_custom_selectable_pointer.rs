@@ -30,6 +30,7 @@ const END: Offset = Offset::new(100., 100.);
 struct Spy {
     events: RefCell<Vec<SelectionEvent>>,
     status: Cell<SelectionStatus>,
+    keep_handle_geometry: Cell<bool>,
     endpoints: Cell<[Option<SelectionPoint>; 2]>,
     links: RefCell<[Option<LayerLink>; 2]>,
 }
@@ -39,6 +40,9 @@ impl Selectable for Spy {
         self.events.borrow_mut().push(event);
         self.status.set(match event {
             SelectionEvent::Clear => SelectionStatus::None,
+            SelectionEvent::CharacterEdgeUpdate { .. } if self.keep_handle_geometry.get() => {
+                self.status.get()
+            }
             SelectionEvent::CharacterEdgeUpdate { .. } => SelectionStatus::Collapsed,
             _ => SelectionStatus::Uncollapsed,
         });
@@ -509,4 +513,85 @@ fn a_touch_hold_publishes_both_boundary_links_and_paints_their_followers() {
     mounted.frame(1810);
     assert!(spy.links.borrow().iter().all(Option::is_none));
     assert!(old_links.iter().flatten().all(|link| !link.is_linked()));
+}
+
+#[test]
+fn expanded_grips_pan_their_original_endpoint_after_slop_even_when_they_cross() {
+    use incular_core::Color;
+    use incular_widgets::{Center, SelectableRegionSelectionStatus};
+
+    let mut mounted = Mounted::with_layout(100., |surface| {
+        Center::new(SizedBox::new().width(160.).height(100.).child(
+            surface.selection_handle_builder(|_, _| {
+                Widget::box_(Size::new(22., 22.), Color::rgba(11, 23, 37, 255))
+            }),
+        ))
+        .into()
+    });
+    mounted.spy.keep_handle_geometry.set(true);
+    mounted.spy.endpoints.set([
+        Some(SelectionPoint {
+            local_position: Offset::new(0., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Left,
+        }),
+        Some(SelectionPoint {
+            local_position: Offset::new(160., 100.),
+            line_height: 14.,
+            handle_type: SelectionHandleType::Right,
+        }),
+    ]);
+
+    let touch = Offset::new(380., 285.);
+    use PointerDeviceKind::Touch;
+    mounted.event(Touch, PointerPhase::Down, touch, 1);
+    mounted.frame(502);
+    mounted.event(Touch, PointerPhase::Up, touch, 503);
+    mounted.frame(720);
+    assert_eq!(
+        mounted.take(),
+        [SelectionEvent::SelectWord { position: touch }]
+    );
+    let links = mounted.spy.links.borrow().clone();
+    let status = mounted.controller.selection_status_notifier();
+    assert_eq!(status.value(), SelectableRegionSelectionStatus::Finalized);
+
+    for (i, (grip, acceptance, update, expected, terminal)) in [
+        (
+            Offset::new(287., 364.),
+            Offset::new(337., 364.),
+            Offset::new(512., 376.),
+            edge(Offset::new(495., 355.), false),
+            PointerPhase::Up,
+        ),
+        (
+            Offset::new(508., 364.),
+            Offset::new(458., 364.),
+            Offset::new(283., 352.),
+            edge(Offset::new(305., 331.), true),
+            PointerPhase::Cancel,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let millis = 1000 + 400 * i as u64;
+        mounted.event(Touch, PointerPhase::Down, grip, millis);
+        mounted.event(Touch, PointerPhase::Move, acceptance, millis + 16);
+        assert!(
+            mounted.take().is_empty(),
+            "acceptance must not dispatch an edge"
+        );
+        assert_eq!(status.value(), SelectableRegionSelectionStatus::Finalized);
+        mounted.frame(millis + 24);
+        mounted.event(Touch, PointerPhase::Move, update, millis + 32);
+        assert_eq!(mounted.take(), [expected], "logical handle {i}");
+        assert_eq!(status.value(), SelectableRegionSelectionStatus::Changing);
+        mounted.event(Touch, terminal, update, millis + 48);
+        mounted.frame(millis + 64);
+        assert!(mounted.take().is_empty(), "release/cancel is not an edge");
+        assert_eq!(status.value(), SelectableRegionSelectionStatus::Finalized);
+        assert_eq!(*mounted.spy.links.borrow(), links);
+        assert_eq!(mounted.controller.selected_text(), "word");
+    }
 }

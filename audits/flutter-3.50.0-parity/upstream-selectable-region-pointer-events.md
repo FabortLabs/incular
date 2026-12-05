@@ -306,3 +306,24 @@ frame. Only the two expected 22 × 22 rectangles are opaque; there is
 no added border or background. The native capture also checks that the
 whole frame is transparent before release and after the selection
 collapses. This is an authored pixel control, not another registration.
+
+### Dragging the real custom handle grip
+
+The authored Flutter probe grips both handles outside their visible
+22 × 22 artwork, but inside their centered 48 × 48 interactive target.
+After the pan starts, a movement across the opposite edge still sends
+one character update for the originally grabbed endpoint. The dispatch
+position starts at its real linked tip, not the finger position, and
+subtracts half the reported line height from Y. The probe checks the
+exact (495, 355) start and (305, 331) end positions. Release and cancel
+add no edge events.
+
+The native overlay followers previously had artwork but no recognizer.
+They now expose those same enlarged touch grips without painting them.
+The mounted native test keeps the logical endpoint through the cross,
+changes the controller to Changing only on an update, finalizes on Up
+or Cancel, and retains both links and the custom content. This authors
+coverage for custom geometry, not additional Flutter registration
+credit. These samples cross pan slop; drag default acceptance below
+slop and transformed grip deltas are separate checks. Magnification,
+toolbar and traversal across custom children are not claimed here.
