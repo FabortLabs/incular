@@ -202,6 +202,8 @@ class _VisibleHandles extends _NoHandles {
   );
 }
 
+class _MenuHandles extends _VisibleHandles with TextSelectionHandleControls {}
+
 Widget _content(Widget child) => WidgetsApp(
   debugShowCheckedModeBanner: false,
   color: const Color(0xffffffff),
@@ -1357,5 +1359,99 @@ void main() {
       );
     },
     variant: TargetPlatformVariant.all(),
+  );
+  testWidgets(
+    'A visible custom menu toggles only on the platform secondary route',
+    (tester) async {
+      final events = <SelectionEvent>[];
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      final key = GlobalKey<SelectableRegionState>();
+      const menu = ValueKey('custom enabled menu');
+      const startHandle = ValueKey(TextSelectionHandleType.left);
+      bool readAnchors = false;
+      TextSelectionToolbarAnchors? anchors;
+      await tester.pumpWidget(
+        _content(
+          Center(
+            child: SizedBox(
+              width: 160,
+              height: 100,
+              child: SelectableRegion(
+                key: key,
+                focusNode: focus,
+                selectionControls: _MenuHandles(),
+                contextMenuBuilder: (_, region) {
+                  if (readAnchors && anchors == null) {
+                    anchors = region.contextMenuAnchors;
+                  }
+                  return const SizedBox.shrink(key: menu);
+                },
+                child: _Target(events, selectOnWord: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      final target = tester.renderObject<_RenderTarget>(find.byType(_Target));
+      target.clearGeometryOnClear = true;
+      target.selectionRectOverride = const Rect.fromLTWH(25, 10, 35, 30);
+      Future<void> rightClick(Offset point) async {
+        final gesture = await tester.startGesture(
+          point,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        addTearDown(gesture.removePointer);
+        await tester.pump();
+        await gesture.up();
+        await tester.pumpAndSettle();
+      }
+
+      const first = Offset(354, 280);
+      const second = Offset(355, 281);
+      await tester.longPressAt(first);
+      await tester.pumpAndSettle();
+      key.currentState!.hideToolbar();
+      await tester.pumpAndSettle();
+      events.clear();
+
+      final isMac = defaultTargetPlatform == TargetPlatform.macOS;
+      await rightClick(first);
+      expect(find.byKey(menu), findsOneWidget);
+      expect(find.byKey(startHandle), findsOneWidget);
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(
+        events.map((e) => e.type),
+        isMac ? [SelectionEventType.selectWord] : [],
+      );
+      events.clear();
+      await rightClick(isMac ? first : second);
+      expect(find.byKey(menu), findsNothing);
+      expect(find.byKey(startHandle), findsNothing);
+      expect(events, isEmpty);
+      expect(target.value.hasSelection, isTrue);
+      readAnchors = true;
+      await rightClick(second);
+      expect(find.byKey(menu), findsOneWidget);
+      expect(find.byKey(startHandle), findsOneWidget);
+      expect(anchors!.primaryAnchor, second);
+      expect(anchors!.secondaryAnchor, isNull);
+
+      final primary = await tester.startGesture(
+        first,
+        kind: PointerDeviceKind.mouse,
+      );
+      addTearDown(primary.removePointer);
+      await tester.pump();
+      await primary.up();
+      await tester.pumpAndSettle();
+      expect(find.byKey(menu), findsNothing);
+      expect(focus.hasPrimaryFocus, isTrue);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.linux,
+      TargetPlatform.macOS,
+    }),
   );
 }

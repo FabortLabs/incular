@@ -19,13 +19,22 @@ use incular_platform::HapticFeedbackType;
 use incular_rendering::LayerLink;
 
 use crate::{
-    Builder, Center, CompositedTransformFollower, CompositedTransformTarget, Focus, FocusNode,
-    GestureDetector, HitTestBehavior, IgnorePointer, MagnifierInfo, OverlayPortal, Positioned,
-    RawGestureDetector, SelectableRegionSelectionStatusNotifier, SelectedContent,
-    SelectionAreaController, SelectionDetails, SelectionEvent, SelectionPoint, SelectionResult,
-    SizedBox, Stack, TextMagnifierConfiguration, TextSelectionHandle, TextSelectionHandleBuilder,
-    TextSelectionHandleLayout, TransientDismissPolicy, TransientRole, Widget,
+    Builder, Center, CompositedTransformFollower, CompositedTransformTarget, ContextMenuController,
+    Focus, FocusNode, GestureDetector, HitTestBehavior, IgnorePointer, MagnifierInfo,
+    OverlayPortal, Positioned, RawGestureDetector, SelectableRegionSelectionStatusNotifier,
+    SelectedContent, SelectionAreaController, SelectionDetails, SelectionEvent, SelectionPoint,
+    SelectionResult, SizedBox, Stack, TextMagnifierConfiguration, TextSelectionHandle,
+    TextSelectionHandleBuilder, TextSelectionHandleLayout, TextSelectionToolbarAnchors,
+    TransientDismissPolicy, TransientRole, Widget,
 };
+
+type SecondaryMenuBuilder = Rc<
+    dyn for<'a> Fn(
+        &crate::BuildContext<'a>,
+        TextSelectionToolbarAnchors,
+        &SelectionAreaController,
+    ) -> Widget,
+>;
 
 /// An application-defined selectable. Event positions are in view coordinates;
 /// the selection details it reports are local to its mounted surface.
@@ -45,9 +54,9 @@ pub trait Selectable {
 /// boundary; ordinary paragraph selection still uses `SelectableRegion`.
 ///
 /// The supplied controller publishes the custom selection's geometry and
-/// text after dispatch. A caller may opt in to interactive selection handles.
-/// Toolbars and traversal across multiple selectable surfaces are not managed
-/// by this widget.
+/// text after dispatch. A caller may opt in to interactive selection handles
+/// and a secondary-click menu. No menu artwork or actions are supplied by
+/// default. Traversal across multiple selectable surfaces is not managed.
 #[derive(Clone)]
 pub struct SelectableSurface {
     child: Widget,
@@ -57,6 +66,7 @@ pub struct SelectableSurface {
     platform: TargetPlatform,
     handle_builder: Option<TextSelectionHandleBuilder>,
     magnifier: TextMagnifierConfiguration,
+    secondary_menu_builder: Option<SecondaryMenuBuilder>,
 }
 
 impl SelectableSurface {
@@ -70,6 +80,7 @@ impl SelectableSurface {
             platform: TargetPlatform::current(),
             handle_builder: None,
             magnifier: TextMagnifierConfiguration::disabled(),
+            secondary_menu_builder: None,
         }
     }
 
@@ -106,6 +117,23 @@ impl SelectableSurface {
     #[must_use]
     pub fn magnifier_configuration(mut self, configuration: TextMagnifierConfiguration) -> Self {
         self.magnifier = configuration;
+        self
+    }
+
+    /// Builds application-defined menu content in the root overlay after a
+    /// secondary click. The builder receives the click anchor and live
+    /// selection. It supplies its own positioning, artwork and actions.
+    #[must_use]
+    pub fn secondary_context_menu_builder(
+        mut self,
+        builder: impl for<'a> Fn(
+            &crate::BuildContext<'a>,
+            TextSelectionToolbarAnchors,
+            &SelectionAreaController,
+        ) -> Widget
+        + 'static,
+    ) -> Self {
+        self.secondary_menu_builder = Some(Rc::new(builder));
         self
     }
 
@@ -171,6 +199,52 @@ impl SurfacePointer {
 struct MountedSurface {
     pointer: Rc<SurfacePointer>,
     handles: RefCell<Option<Rc<SurfaceHandles>>>,
+    menu: Rc<SurfaceMenu>,
+}
+
+#[derive(Default)]
+struct SurfaceMenu {
+    host: ContextMenuController,
+    builder: RefCell<Option<SecondaryMenuBuilder>>,
+    last_secondary: Cell<Option<Offset>>,
+}
+
+impl SurfaceMenu {
+    fn hide(&self) {
+        self.last_secondary.set(None);
+        self.host.remove();
+    }
+
+    fn show(self: &Rc<Self>, position: Offset, selection: &SelectionAreaController) {
+        if self.builder.borrow().is_none() {
+            return;
+        }
+        let geometry = selection.selection_geometry();
+        if !self.host.is_shown()
+            && geometry.start_selection_point.is_none()
+            && geometry.end_selection_point.is_none()
+        {
+            return;
+        }
+        self.last_secondary.set(Some(position));
+        let state = Rc::downgrade(self);
+        let selection = selection.clone();
+        self.host.show(move |context| {
+            let builder = state
+                .upgrade()
+                .and_then(|state| state.builder.borrow().clone());
+            builder.map_or_else(
+                || SizedBox::shrink().into(),
+                |builder| {
+                    builder(
+                        context,
+                        TextSelectionToolbarAnchors::at(position),
+                        &selection,
+                    )
+                },
+            )
+        });
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -542,6 +616,7 @@ struct Participant {
     handles: Option<Rc<SurfaceHandles>>,
     haptics: Option<crate::tree::HapticFeedbackSink>,
     magnifier_enabled: bool,
+    menu: Rc<SurfaceMenu>,
 }
 
 impl Participant {
@@ -559,6 +634,9 @@ impl Participant {
             && let Some(handles) = &self.handles
         {
             handles.set_shown(false);
+        }
+        if event == SelectionEvent::Clear {
+            self.menu.hide();
         }
         let result = self.selectable.dispatch_selection_event(event);
         let mut details = self.selectable.selection_details();
@@ -766,6 +844,17 @@ impl Participant {
     fn secondary_press(&self, details: TapDownDetails) {
         self.focus_node.request_focus();
         let position = details.global_position;
+        if self.menu.host.is_shown()
+            && (self.platform == TargetPlatform::Linux
+                || (self.platform == TargetPlatform::MacOs
+                    && self.menu.last_secondary.get() == Some(position)))
+        {
+            self.menu.hide();
+            if let Some(handles) = &self.handles {
+                handles.set_shown(false);
+            }
+            return;
+        }
         if matches!(self.platform, TargetPlatform::Ios | TargetPlatform::MacOs) {
             self.event(SelectionEvent::SelectWord { position });
         } else {
@@ -783,6 +872,7 @@ impl Participant {
                 });
             if inside && self.platform != TargetPlatform::Linux {
                 self.show_handles();
+                self.menu.show(position, &self.controller);
                 return;
             }
             if !inside {
@@ -793,6 +883,7 @@ impl Participant {
         self.begin();
         self.finish();
         self.show_handles();
+        self.menu.show(position, &self.controller);
     }
 
     fn count(&self, count: u32, mouse: bool) -> u32 {
@@ -815,6 +906,7 @@ impl Participant {
         let cancel = self.clone();
         TapAndDragCallbacks {
             on_tap_down: Some(Rc::new(move |event| {
+                down.menu.hide();
                 match down.count(event.consecutive_tap_count, mouse) {
                     1 => {
                         down.focus_node.request_focus();
@@ -937,6 +1029,13 @@ impl Participant {
 
 impl SelectableSurface {
     fn build(&self, mounted: &MountedSurface, context: &crate::BuildContext<'_>) -> Widget {
+        mounted
+            .menu
+            .builder
+            .replace(self.secondary_menu_builder.clone());
+        if self.secondary_menu_builder.is_none() {
+            mounted.menu.hide();
+        }
         let handles = if self.handle_builder.is_some() {
             Some(
                 mounted
@@ -971,6 +1070,7 @@ impl SelectableSurface {
             handles: handles.clone(),
             haptics: context.haptic_feedback(),
             magnifier_enabled: self.magnifier.has_builder(),
+            menu: mounted.menu.clone(),
         };
         let touch_callbacks = participant.tap_and_drag(false);
         let long_press = participant.long_press();
@@ -1050,12 +1150,13 @@ impl SelectableSurface {
                     }
                 }),
         );
-        match (handles, self.handle_builder.clone()) {
+        let child = match (handles, self.handle_builder.clone()) {
             (Some(handles), Some(builder)) => {
                 handles.host(child, builder, self.magnifier.clone(), participant)
             }
             _ => child,
-        }
+        };
+        mounted.menu.host.host_view_menu(child)
     }
 }
 
@@ -1065,6 +1166,7 @@ impl From<SelectableSurface> for Widget {
             MountedSurface::default,
             move |mounted, context| value.build(mounted, context),
             |mounted| {
+                mounted.menu.hide();
                 mounted.pointer.detach();
                 let handles = mounted.handles.borrow_mut().take();
                 if let Some(handles) = handles {

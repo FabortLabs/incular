@@ -120,7 +120,14 @@ impl ContextMenuController {
     /// Mount one host per controller.
     #[must_use]
     pub fn host(&self, child: impl Into<Widget>) -> Widget {
-        let child = child.into();
+        self.host_impl(child.into(), false)
+    }
+
+    pub(crate) fn host_view_menu(&self, child: Widget) -> Widget {
+        self.host_impl(child, true)
+    }
+
+    fn host_impl(&self, child: Widget, view_menu: bool) -> Widget {
         let state = self.0.clone();
         Widget::stateful_builder(state.revision.clone(), move |_| {
             let builder = state.builder.borrow().clone();
@@ -131,13 +138,19 @@ impl ContextMenuController {
             if let Some(builder) = builder {
                 let weak = Rc::downgrade(&state);
                 let content: Widget = crate::Builder::new(move |context| builder(context)).into();
-                portal = portal
-                    .overlay_child(content.with_key(state.entry.get()))
-                    .on_dismiss(move |_| {
-                        if let Some(state) = weak.upgrade() {
-                            state.remove();
-                        }
-                    });
+                let content = content.with_key(state.entry.get());
+                portal = if view_menu {
+                    // Its anchor is already in overlay coordinates, so do
+                    // not also place the whole builder below the target.
+                    portal.overlay_child_bounds_builder(move |_, _| content.clone())
+                } else {
+                    portal.overlay_child(content)
+                }
+                .on_dismiss(move |_| {
+                    if let Some(state) = weak.upgrade() {
+                        state.remove();
+                    }
+                });
             }
             portal.into()
         })

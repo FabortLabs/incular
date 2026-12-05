@@ -280,3 +280,98 @@ fn custom_magnifier_paints_on_the_requested_side_of_live_handles() {
         assert_eq!(row(&mut runtime), [[0, 0, 0, 0], blue, blue]);
     }
 }
+
+#[test]
+fn custom_secondary_menu_paints_only_the_supplied_rectangle_and_clears_it() {
+    use incular_core::SECONDARY_POINTER_BUTTON;
+    use incular_widgets::{Clip, Stack, StackFit};
+
+    let Some(mut renderer) = headless() else {
+        return;
+    };
+    let surface = SelectableSurface::new(
+        SizedBox::new().width(160.).height(100.),
+        Rc::new(Surface::default()),
+    )
+    .platform(TargetPlatform::MacOs)
+    .secondary_context_menu_builder(|_, anchors, selection| {
+        assert_eq!(selection.selected_text(), "word");
+        assert!(anchors.secondary_anchor.is_none());
+        let point = anchors.primary_anchor + Offset::new(12., 14.);
+        Stack::new([Positioned::builder()
+            .left(point.x)
+            .top(point.y)
+            .child(Widget::box_(
+                Size::new(24., 16.),
+                Color::rgba(210, 30, 90, 255),
+            ))
+            .build()])
+        .fit(StackFit::Expand)
+        .clip_behavior(Clip::None)
+        .into()
+    });
+    let mut runtime = Runtime::new(Center::new(surface).into()).unwrap();
+    let viewport = Size::new(800., 600.);
+    let _ = runtime.tree_mut().set_environment(RuntimeEnvironment {
+        viewport,
+        physical_width: 800,
+        physical_height: 600,
+        ..RuntimeEnvironment::default()
+    });
+    let now = Instant::now();
+    let frame = |runtime: &mut Runtime, millis| {
+        runtime
+            .run_frame_at(
+                Constraints::tight(viewport),
+                now + Duration::from_millis(millis),
+            )
+            .unwrap();
+    };
+    let click = |runtime: &mut Runtime, millis: u64| {
+        for (phase, dt) in [(PointerPhase::Down, 0), (PointerPhase::Up, 32)] {
+            runtime.handle_input_at(
+                InputEvent::PointerWithMetadata {
+                    pointer: 1,
+                    device: 1,
+                    kind: PointerDeviceKind::Mouse,
+                    phase,
+                    position: Offset::new(354., 280.),
+                    buttons: if phase == PointerPhase::Down {
+                        SECONDARY_POINTER_BUTTON
+                    } else {
+                        0
+                    },
+                    button: Some(SECONDARY_POINTER_BUTTON),
+                    sample: Default::default(),
+                },
+                now + Duration::from_millis(millis + dt),
+            );
+            frame(runtime, millis + dt + 16);
+        }
+    };
+    let mut capture = |runtime: &mut Runtime| {
+        let scene = runtime
+            .tree_mut()
+            .record_painted_view_for_image(1.)
+            .unwrap();
+        let image = renderer.capture_layer_image(&scene).unwrap();
+        assert_eq!((image.width, image.height), (800, 600));
+        image.rgba8
+    };
+
+    frame(&mut runtime, 0);
+    let empty = capture(&mut runtime);
+    assert!(empty.iter().all(|&channel| channel == 0));
+    click(&mut runtime, 100);
+    for (index, pixel) in capture(&mut runtime).chunks_exact(4).enumerate() {
+        let (x, y) = (index % 800, index / 800);
+        let inside = (366..390).contains(&x) && (294..310).contains(&y);
+        assert_eq!(
+            pixel,
+            if inside { &[210, 30, 90, 255] } else { &[0; 4] },
+            "({x}, {y})"
+        );
+    }
+    click(&mut runtime, 600);
+    assert_eq!(capture(&mut runtime), empty);
+}

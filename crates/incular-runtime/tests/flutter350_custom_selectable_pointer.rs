@@ -196,6 +196,30 @@ impl Mounted {
         );
     }
 
+    fn secondary_click(&mut self, at: Offset, millis: u64) {
+        use incular_core::SECONDARY_POINTER_BUTTON;
+        for (phase, dt) in [(PointerPhase::Down, 0), (PointerPhase::Up, 32)] {
+            self.runtime.handle_input_at(
+                InputEvent::PointerWithMetadata {
+                    pointer: 1,
+                    device: 1,
+                    kind: PointerDeviceKind::Mouse,
+                    phase,
+                    position: at,
+                    buttons: if phase == PointerPhase::Down {
+                        SECONDARY_POINTER_BUTTON
+                    } else {
+                        0
+                    },
+                    button: Some(SECONDARY_POINTER_BUTTON),
+                    sample: Default::default(),
+                },
+                self.at + Duration::from_millis(millis + dt),
+            );
+            self.frame(millis + dt + 16);
+        }
+    }
+
     fn take(&self) -> Vec<SelectionEvent> {
         self.spy.events.take()
     }
@@ -1262,7 +1286,6 @@ fn a_custom_handle_lens_tracks_the_latest_caret_and_leaves_on_cancel() {
 
 #[test]
 fn custom_secondary_click_focuses_and_uses_the_platform_selection_route() {
-    use incular_core::SECONDARY_POINTER_BUTTON;
     use incular_widgets::Center;
 
     for platform in [
@@ -1289,30 +1312,8 @@ fn custom_secondary_click_focuses_and_uses_the_platform_selection_route() {
                 Offset::new(25., 10.),
                 Size::new(35., 30.),
             )));
-        let right_click = |m: &mut Mounted, at: Offset, millis: u64| {
-            for (phase, dt) in [(PointerPhase::Down, 0), (PointerPhase::Up, 32)] {
-                m.runtime.handle_input_at(
-                    InputEvent::PointerWithMetadata {
-                        pointer: 1,
-                        device: 1,
-                        kind: PointerDeviceKind::Mouse,
-                        phase,
-                        position: at,
-                        buttons: if phase == PointerPhase::Down {
-                            SECONDARY_POINTER_BUTTON
-                        } else {
-                            0
-                        },
-                        button: Some(SECONDARY_POINTER_BUTTON),
-                        sample: Default::default(),
-                    },
-                    m.at + Duration::from_millis(millis + dt),
-                );
-                m.frame(millis + dt + 16);
-            }
-        };
         let outside = Offset::new(432., 288.);
-        right_click(&mut m, outside, 1);
+        m.secondary_click(outside, 1);
         assert!(m.focus.has_primary_focus(), "{platform:?}");
         let selects_word = matches!(platform, TargetPlatform::Ios | TargetPlatform::MacOs);
         let expected = if selects_word {
@@ -1330,7 +1331,7 @@ fn custom_secondary_click_focuses_and_uses_the_platform_selection_route() {
         assert_eq!(m.controller.selected_text(), "word");
         m.take();
         let inside = Offset::new(355., 281.);
-        right_click(&mut m, inside, 2000);
+        m.secondary_click(inside, 2000);
         let expected = if selects_word {
             vec![SelectionEvent::SelectWord { position: inside }]
         } else {
@@ -1340,7 +1341,7 @@ fn custom_secondary_click_focuses_and_uses_the_platform_selection_route() {
         assert_eq!(m.controller.selected_text(), "word");
         // Right and bottom edges are excluded from Flutter Rect.contains.
         let edge_point = Offset::new(380., 281.);
-        right_click(&mut m, edge_point, 2400);
+        m.secondary_click(edge_point, 2400);
         let expected = if selects_word {
             vec![SelectionEvent::SelectWord {
                 position: edge_point,
@@ -1352,6 +1353,136 @@ fn custom_secondary_click_focuses_and_uses_the_platform_selection_route() {
         assert_eq!(
             m.controller.selected_text(),
             if selects_word { "word" } else { "" }
+        );
+    }
+}
+
+#[test]
+fn custom_secondary_menu_uses_live_selection_and_platform_toggle_rules() {
+    use incular_core::{Color, Rect};
+    use incular_widgets::{Center, Clip, Positioned, Stack, TextSelectionToolbarAnchors};
+
+    const MENU: &str = "custom secondary menu";
+    const CHILD: &str = "custom painting";
+    const HANDLE: &str = "secondary menu start handle";
+    let first = Offset::new(354., 280.);
+    let second = Offset::new(355., 281.);
+
+    for platform in [TargetPlatform::Linux, TargetPlatform::MacOs] {
+        let builds = Rc::new(RefCell::new(Vec::new()));
+        let capture = builds.clone();
+        let mut m = Mounted::with_layout(100., |surface| {
+            Center::new(
+                SizedBox::new().width(160.).height(100.).child(
+                    Widget::from(
+                        surface
+                            .platform(platform)
+                            .selection_handle_builder(|_, endpoint| {
+                                let widget =
+                                    Widget::box_(Size::new(22., 22.), Color::rgba(11, 23, 37, 255));
+                                if endpoint.handle_type == SelectionHandleType::Left {
+                                    widget.with_key(HANDLE)
+                                } else {
+                                    widget
+                                }
+                            })
+                            .secondary_context_menu_builder(move |_, anchors, selection| {
+                                capture
+                                    .borrow_mut()
+                                    .push((anchors, selection.selected_text()));
+                                let at = anchors.primary_anchor + Offset::new(12., 14.);
+                                Stack::new([Positioned::builder()
+                                    .left(at.x)
+                                    .top(at.y)
+                                    .child(
+                                        Widget::box_(
+                                            Size::new(24., 16.),
+                                            Color::rgba(210, 30, 90, 255),
+                                        )
+                                        .with_key(MENU),
+                                    )
+                                    .build()])
+                                .clip_behavior(Clip::None)
+                                .into()
+                            }),
+                    )
+                    .with_key(CHILD),
+                ),
+            )
+            .into()
+        });
+        m.runtime.set_text_target_platform(platform);
+        m.spy
+            .selection_rect_override
+            .set(Some(Rect::from_origin_size(
+                Offset::new(25., 10.),
+                Size::new(35., 30.),
+            )));
+        m.spy.endpoints.set([
+            Some(SelectionPoint {
+                local_position: Offset::new(0., 100.),
+                line_height: 14.,
+                handle_type: SelectionHandleType::Left,
+            }),
+            Some(SelectionPoint {
+                local_position: Offset::new(160., 100.),
+                line_height: 14.,
+                handle_type: SelectionHandleType::Right,
+            }),
+        ]);
+
+        m.event(PointerDeviceKind::Touch, PointerPhase::Down, first, 1);
+        m.frame(502);
+        m.event(PointerDeviceKind::Touch, PointerPhase::Up, first, 503);
+        m.frame(520);
+        assert_eq!(m.controller.selected_text(), "word");
+        m.take();
+        assert!(builds.borrow().is_empty());
+
+        let active = |m: &Mounted| m.runtime.tree().element_with_key(&MENU.into());
+        let child = m.runtime.tree().element_with_key(&CHILD.into()).unwrap();
+        let is_mac = platform == TargetPlatform::MacOs;
+        m.secondary_click(first, 1000);
+        let menu = active(&m).expect("the configured menu mounted");
+        assert!(m.runtime.tree().element_with_key(&HANDLE.into()).is_some());
+        assert_eq!(
+            m.runtime.tree().element_bounds(menu).unwrap().origin,
+            first + Offset::new(12., 14.)
+        );
+        assert_eq!(
+            builds.borrow().last(),
+            Some(&(TextSelectionToolbarAnchors::at(first), "word".to_string()))
+        );
+        assert!(m.focus.has_primary_focus());
+        let events = if is_mac {
+            vec![SelectionEvent::SelectWord { position: first }]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(m.take(), events, "{platform:?}");
+
+        m.secondary_click(if is_mac { first } else { second }, 1500);
+        assert!(active(&m).is_none(), "{platform:?}");
+        assert!(m.take().is_empty());
+        assert_eq!(m.controller.selected_text(), "word");
+        assert!(m.runtime.tree().element_with_key(&HANDLE.into()).is_none());
+        m.secondary_click(second, 2000);
+        assert_ne!(active(&m), Some(menu));
+        assert!(m.runtime.tree().element_with_key(&HANDLE.into()).is_some());
+        assert_eq!(
+            builds.borrow().last(),
+            Some(&(TextSelectionToolbarAnchors::at(second), "word".to_string()))
+        );
+
+        m.event(PointerDeviceKind::Mouse, PointerPhase::Down, first, 2500);
+        m.frame(2510);
+        m.event(PointerDeviceKind::Mouse, PointerPhase::Up, first, 2511);
+        m.frame(2520);
+        assert!(active(&m).is_none());
+        assert!(m.focus.has_primary_focus());
+        assert_eq!(
+            m.runtime.tree().element_with_key(&CHILD.into()),
+            Some(child)
         );
     }
 }

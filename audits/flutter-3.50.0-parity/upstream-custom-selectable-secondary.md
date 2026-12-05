@@ -19,6 +19,34 @@ coordinates and selected text. Existing primary tap, drag, handle and
 editor-menu tests cover the neighboring input paths. All 30 expanded
 Flutter probes and 36 focused Rust tests passed.
 
-This comparison covers a translated surface and leaves custom context-menu
-presentation and rotated or projected selection bounds outside this result.
+This selection-event comparison covers a translated surface. Rotated or
+projected selection bounds are not compared here.
 It does not add an original Flutter registration to the coverage ledger.
+
+## Optional custom menu
+
+The neutral reference also mounts an explicit context menu on a real
+custom selection. On Linux a second secondary click dismisses a visible
+menu at a different point without dispatching any selection event.
+On macOS the matching click position dismisses it. In both cases the
+selection and keyboard focus remain, while the touch handles disappear.
+A subsequent click restores the handles and opens the menu
+with its primary anchor at the new pointer location and no secondary
+anchor. A primary click closes it without dropping keyboard focus.
+
+The native builder shares the existing text-context-menu ownership and is
+positioned in the overlay, not at a second offset from the selectable. The
+initial mounted regression exposed an erroneous extra (320, 350) offset
+when the regular anchored portal placed already view-relative content
+below its target. The view-menu path uses the overlay's bounds, as the
+editor toolbar does, while leaving generic anchored context menus alone.
+No default menu, artwork, or actions are supplied.
+
+All 32 expanded authored Flutter probes and 43 focused Rust tests passed.
+Four required headless Vulkan tests also passed. The menu capture checks
+every pixel in its 800×600 frame: the only nontransparent pixels belong
+to the supplied rectangle at the right-click anchor plus the requested
+offset, and toggling the menu restores the exact empty frame. The
+neighboring handle/magnifier and border-free editor focus captures pass
+unchanged. The optional builder only opens on secondary click; automatic
+touch toolbars and operating-system menus are outside this comparison.
