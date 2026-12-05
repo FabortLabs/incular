@@ -1471,6 +1471,12 @@ impl Canvas {
                 rounded,
                 canvas_brush_in_rect(canvas_paint_brush(paint).into_owned(), rounded.rect.origin),
             );
+        } else if paint.style_value() == PaintStyle::Fill && !paint.is_anti_alias() {
+            let radii = rounded.radii.normalized(rounded.rect.size);
+            let radii = [radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left]
+                .map(|r| [r, r]);
+            let path = Path::elliptical_rounded_rect(rounded.rect, radii);
+            self.draw_path(Arc::new(path), paint, FillRule::NonZero);
         } else {
             let mut path = Path::builder();
             path.rounded_rect(rounded.rect, rounded.radii);

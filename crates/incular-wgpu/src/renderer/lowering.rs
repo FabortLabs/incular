@@ -813,17 +813,54 @@ impl WgpuRenderer {
         }
         let oval = if b == 0. && c == 0. {
             // The canonical device rect already absorbs an axis reflection.
-            crate::hard_oval::HardOval::new(rect, scale, device_clip, integer_crop)
+            crate::hard_curve::HardCurveScan::new(rect, scale, device_clip, integer_crop)
         } else {
-            crate::hard_oval::HardOval::from_affine(local, transform, scale, device_clip, integer_crop)
+            crate::hard_curve::HardCurveScan::from_affine(local, transform, scale, device_clip, integer_crop)
         }?;
-        if oval.left.is_empty() || oval.right.is_empty() {
-            return Some(ClipState::Empty);
+        Some(self.push_hard_curve_scan(parent, rect, scale, oval))
+    }
+
+    #[cfg(not(incular_d3d11))]
+    pub(super) fn push_hard_rounded_rect_fill_clip(
+        &mut self,
+        parent: ClipState,
+        shape: &EllipticalRRectClip,
+        transform: Transform,
+        scale: f32,
+    ) -> Option<(ClipState, Rect)> {
+        let transform = transform.then(shape.transform);
+        let [a, b, c, d, ..] = transform.coefficients();
+        if !scale.is_finite() || scale <= 0. || b != 0. || c != 0. || a <= 0. || d <= 0. {
+            return None;
+        }
+        let rect = transform.try_transform_rect_bbox(shape.rect)?;
+        let visible = clip_device_region(parent, scale, self.target_width, self.target_height)?;
+        let device_clip = [
+            visible.x as f32,
+            visible.y as f32,
+            (visible.x + visible.width) as f32,
+            (visible.y + visible.height) as f32,
+        ];
+        let radii = shape.radii.map(|[x, y]| [x * a as f32, y * d as f32]);
+        let scan = crate::hard_curve::HardCurveScan::rounded_rect(rect, radii, scale, device_clip)?;
+        Some((self.push_hard_curve_scan(parent, rect, scale, scan), rect))
+    }
+
+    #[cfg(not(incular_d3d11))]
+    fn push_hard_curve_scan(
+        &mut self,
+        parent: ClipState,
+        rect: Rect,
+        scale: f32,
+        scan: crate::hard_curve::HardCurveScan,
+    ) -> ClipState {
+        if scan.left.is_empty() || scan.right.is_empty() {
+            return ClipState::Empty;
         }
         let first = self.soft_clips.len() as u32 + 1;
-        let left = oval.left.len() as u32;
-        let right = oval.right.len() as f32;
-        self.soft_clips.extend(oval.left.into_iter().chain(oval.right).map(|edge| GpuSoftClip {
+        let left = scan.left.len() as u32;
+        let right = scan.right.len() as f32;
+        self.soft_clips.extend(scan.left.into_iter().chain(scan.right).map(|edge| GpuSoftClip {
             rect: [edge.first_row as f32, edge.end_row as f32, 0., 0.],
             radii: [0.; 4],
             link: [edge.first_x as u32, edge.step_x as u32, 0, 0],
@@ -836,10 +873,10 @@ impl WgpuRenderer {
         // Integer edge ties can cover a neighboring column outside the
         // mathematical bounds. Keep one pixel of scissor safety.
         let bounds = crate::compositor::uniform_outset(rect, 1. / scale);
-        Some(intersect_clip_with_rect(parent, ClipRect {
+        intersect_clip_with_rect(parent, ClipRect {
             rect: bounds,
             soft: self.soft_clips.len() as u32,
-        }))
+        })
     }
 
     pub(super) fn lower_commands(

@@ -103,3 +103,30 @@ a rotated oval that crosses a hard parent clip. To regenerate
 with `INCULAR_HARD_OVAL_CROP_DIR`. Concatenate the complete masks in
 this order: axis, circle, rotation, shear, rotation-2x, clipped.
 These are authored comparisons, not additional original registrations.
+
+## Opaque hard rounded-rectangle fills
+
+Flutter's direct rounded rectangle and exact conic path agree for
+uniform and asymmetric corners, including one square corner,
+nonuniform scale, and 2× device scale. Native mesh rasterization
+differed at 194 pixels across the eight draws, especially where
+an outer edge landed directly on a pixel center.
+
+The opaque hard fill now retains exact quarter conics, then builds
+a binary span from the two straight sides and the four rounded
+corners. The directly painted rounded rectangle and the explicit
+conic path use the same coverage. The existing binary shader scan
+draws the result with no intermediate target or path tessellation.
+The new branch only handles a contained shape with positive
+axis-aligned placement. Reflections, rotations, clipping through a
+corner, and other paint styles retain their previous fallback.
+
+To regenerate `flutter_canvas_hard_rounded_rects.alpha8`, run
+`canvas_hard_rounded_rect_test.dart` with `INCULAR_HARD_RRECT_DIR`
+and concatenate the four complete authored masks: uniform,
+asymmetric, nonuniform-scale, asymmetric-2x.
+
+All eight mounted captures matched on Vulkan and GL; the scan
+also passed the no-tessellation counter. All 22 tests across the
+four focused Canvas targets passed on each backend. No original
+registration is credited for the authored comparison.

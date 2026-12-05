@@ -1,4 +1,4 @@
-//! Fixed-point scan edges for the non-antialiased oval clip.
+//! Fixed-point scan edges for non-antialiased ovals and rounded rectangles.
 //!
 //! Flutter's raster reference decomposes the four rational quarters into
 //! quadratic chords before rounding their intersections to integer pixels.
@@ -16,12 +16,12 @@ pub(crate) struct Edge {
     pub(crate) step_x: i32,
 }
 
-pub(crate) struct HardOval {
+pub(crate) struct HardCurveScan {
     pub(crate) left: Vec<Edge>,
     pub(crate) right: Vec<Edge>,
 }
 
-impl HardOval {
+impl HardCurveScan {
     pub(crate) fn new(rect: Rect, scale: f32, clip: [f32; 4], can_trim: bool) -> Option<Self> {
         // Keep 16.16 crossing arithmetic representable in the shader,
         // including the difference between either side of the origin.
@@ -129,9 +129,75 @@ impl HardOval {
                 })
             })?;
         }
-        let result = Self::ordered(left, right);
-        // An oval has two unbroken sides over the same rows. If numeric
-        // collapse changed that topology, keep the generic stencil.
+        // If numeric collapse broke either side's row topology, fall back.
+        Self::ordered(left, right).consistent_span()
+    }
+
+    /// Axis-aligned rounded rectangles use four rational quarters and
+    /// two vertical edges. Trimming these corners uses the generic path
+    /// for now; this table assumes the whole contour fits its device clip.
+    pub(crate) fn rounded_rect(
+        rect: Rect,
+        radii: [[f32; 2]; 4],
+        scale: f32,
+        clip: [f32; 4],
+    ) -> Option<Self> {
+        let [l, t, r, b] = [
+            rect.origin.x,
+            rect.origin.y,
+            rect.origin.x + rect.size.width,
+            rect.origin.y + rect.size.height,
+        ]
+        .map(|v| v * scale);
+        if !(l < r && t < b && [l, t, r, b].into_iter().all(|v| v.abs() <= 8192.))
+            || clip_cuts_bounds(clip, [l, t, r, b])
+        {
+            return None;
+        }
+        let [tl, tr, br, bl] = radii.map(|r| r.map(|r| r * scale));
+        if [tl, tr, br, bl]
+            .into_iter()
+            .flatten()
+            .any(|r| !r.is_finite() || r < 0.)
+            || tl[1] + bl[1] > b - t
+            || tr[1] + br[1] > b - t
+            || tl[0] + tr[0] > r - l
+            || bl[0] + br[0] > r - l
+        {
+            return None;
+        }
+        let quarters = [
+            [[r - tr[0], t], [r, t], [r, t + tr[1]]],
+            [[r, b - br[1]], [r, b], [r - br[0], b]],
+            [[l + bl[0], b], [l, b], [l, b - bl[1]]],
+            [[l, t + tl[1]], [l, t], [l + tl[0], t]],
+        ];
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        let add_side = |edges: &mut Vec<Edge>, top, bottom, a: Point, b: Point| {
+            conic_quadratics(top, |points| quadratic(points, edges))?;
+            let dot6 = |p: Point| p.map(|v| (v * 64.) as i32);
+            edges.extend(line(dot6(a), dot6(b))?);
+            conic_quadratics(bottom, |points| quadratic(points, edges))
+        };
+        add_side(
+            &mut right,
+            quarters[0],
+            quarters[1],
+            quarters[0][2],
+            quarters[1][0],
+        )?;
+        add_side(
+            &mut left,
+            quarters[3],
+            quarters[2],
+            quarters[3][0],
+            quarters[2][2],
+        )?;
+        Self::ordered(left, right).consistent_span()
+    }
+
+    fn consistent_span(self) -> Option<Self> {
         let span = |edges: &[Edge]| match (edges.first(), edges.last()) {
             (Some(first), Some(last))
                 if edges
@@ -142,8 +208,8 @@ impl HardOval {
             }
             _ => None,
         };
-        let left_span = span(&result.left);
-        (left_span.is_some() && left_span == span(&result.right)).then_some(result)
+        let left = span(&self.left);
+        (left.is_some() && left == span(&self.right)).then_some(self)
     }
 
     fn ordered(mut left: Vec<Edge>, mut right: Vec<Edge>) -> Self {

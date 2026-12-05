@@ -129,16 +129,25 @@ impl WgpuRenderer {
             }
             #[cfg(not(incular_d3d11))]
             if color.alpha == 255
-                && let Some(oval) = path.axis_aligned_oval_bounds()
-                && let Some(bounds) = placement.transform.try_transform_rect_bbox(oval)
-                && let Some(clip) = self.push_hard_oval_clip(
-                    clip,
-                    oval,
-                    placement.transform,
-                    placement.scale,
-                )
+                && let Some((clip, bounds)) = path
+                    .axis_aligned_oval_bounds()
+                    .and_then(|oval| {
+                        let bounds = placement.transform.try_transform_rect_bbox(oval)?;
+                        let clip = self.push_hard_oval_clip(
+                            clip, oval, placement.transform, placement.scale,
+                        )?;
+                        Some((clip, bounds))
+                    })
+                    .or_else(|| {
+                        self.push_hard_rounded_rect_fill_clip(
+                            clip,
+                            path.elliptical_rrect_clip()?,
+                            placement.transform,
+                            placement.scale,
+                        )
+                    })
             {
-                // The existing binary oval scan supplies all coverage. A
+                // The binary curve scan supplies all coverage. A
                 // padded color field supplies only source ink, as for a
                 // clipped solid rectangle, without an offscreen mask.
                 if clip != ClipState::Empty {
