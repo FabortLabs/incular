@@ -1,7 +1,5 @@
 //! Start a design-system-neutral Incular widget preview on WebGPU.
 
-#[path = "preview/browser.rs"]
-mod browser;
 #[path = "preview/input.rs"]
 mod input;
 #[path = "preview/watch.rs"]
@@ -20,6 +18,7 @@ use std::{
 };
 
 use incular_devtools::{
+    preview_browser,
     preview_project::PreviewProject,
     preview_web_build::{PreviewCargoNetworkPolicy, PreviewLockPolicy},
     preview_web_host::{PreparedPreviewWebHost, PreviewWebHostError, PreviewWebHostOptions},
@@ -182,7 +181,7 @@ async fn publish(
 }
 
 async fn wait_for_browser(
-    browser: &mut Option<browser::BrowserProcess>,
+    browser: &mut Option<preview_browser::BrowserProcess>,
 ) -> io::Result<process::ExitStatus> {
     match browser.as_mut() {
         Some(browser) => browser.wait().await,
@@ -195,7 +194,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
     let invocation = env::current_dir()?;
     let project = PreviewProject::locate(&invocation, &args.project)?;
     let browser = (!args.server)
-        .then(browser::Browser::discover)
+        .then(preview_browser::Browser::discover)
         .transpose()?;
     report(
         args.machine,

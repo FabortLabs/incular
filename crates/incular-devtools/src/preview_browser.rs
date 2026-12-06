@@ -1,3 +1,6 @@
+//! Chrome or Edge discovery and a private-profile browser process for the
+//! web preview host.
+
 use std::{
     env,
     ffi::OsString,
@@ -9,23 +12,32 @@ use std::{
 
 use url::{Host, Url};
 
+/// A supported browser family, in preference order.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Family {
+pub enum BrowserFamily {
+    /// Google Chrome or Chromium.
     Chrome,
+    /// Microsoft Edge.
     Edge,
 }
 
+/// An installed browser executable that can open the preview.
 #[derive(Debug)]
-pub(super) struct Browser(PathBuf);
+pub struct Browser(PathBuf);
 
 impl Browser {
-    pub(super) fn discover() -> io::Result<Self> {
+    /// Finds Chrome, then Edge: `CHROME_EXECUTABLE` and `EDGE_EXECUTABLE`,
+    /// the platform's install locations, then `PATH`.
+    ///
+    /// # Errors
+    /// Returns `NotFound` when no executable browser exists.
+    pub fn discover() -> io::Result<Self> {
         let mut candidates = Vec::new();
         if let Some(chrome) = env::var_os("CHROME_EXECUTABLE") {
-            candidates.push((Family::Chrome, find_path(chrome)));
+            candidates.push((BrowserFamily::Chrome, find_path(chrome)));
         }
         if let Some(edge) = env::var_os("EDGE_EXECUTABLE") {
-            candidates.push((Family::Edge, find_path(edge)));
+            candidates.push((BrowserFamily::Edge, find_path(edge)));
         }
         platform_candidates(&mut candidates);
         if let Some(path) = env::var_os("PATH") {
@@ -36,7 +48,7 @@ impl Browser {
                 }
             }
         }
-        select(candidates)
+        select_browser(candidates)
             .map(|path| std::path::absolute(path).map(Self))
             .transpose()?
             .ok_or_else(|| {
@@ -47,7 +59,12 @@ impl Browser {
             })
     }
 
-    pub(super) fn launch(&self, url: &Url, headless: bool) -> io::Result<BrowserProcess> {
+    /// Opens a loopback preview URL in a private temporary profile, as an
+    /// app window or headless.
+    ///
+    /// # Errors
+    /// Rejects a non-loopback URL and reports launch failures.
+    pub fn launch(&self, url: &Url, headless: bool) -> io::Result<BrowserProcess> {
         if url.scheme() != "http"
             || url.host() != Some(Host::Ipv4(Ipv4Addr::LOCALHOST))
             || url.port().is_none()
@@ -79,7 +96,12 @@ impl Browser {
     }
 }
 
-fn select(candidates: impl IntoIterator<Item = (Family, PathBuf)>) -> Option<PathBuf> {
+/// The most preferred executable candidate; missing and non-executable
+/// paths are skipped.
+#[must_use]
+pub fn select_browser(
+    candidates: impl IntoIterator<Item = (BrowserFamily, PathBuf)>,
+) -> Option<PathBuf> {
     candidates
         .into_iter()
         .filter(|(_, path)| executable(path))
@@ -115,19 +137,19 @@ fn executable(path: &Path) -> bool {
     })
 }
 
-fn leaf_names() -> &'static [(Family, &'static [&'static str])] {
+fn leaf_names() -> &'static [(BrowserFamily, &'static [&'static str])] {
     #[cfg(windows)]
     {
         &[
-            (Family::Chrome, &["chrome.exe"]),
-            (Family::Edge, &["msedge.exe"]),
+            (BrowserFamily::Chrome, &["chrome.exe"]),
+            (BrowserFamily::Edge, &["msedge.exe"]),
         ]
     }
     #[cfg(not(windows))]
     {
         &[
             (
-                Family::Chrome,
+                BrowserFamily::Chrome,
                 &[
                     "google-chrome",
                     "google-chrome-stable",
@@ -135,18 +157,21 @@ fn leaf_names() -> &'static [(Family, &'static [&'static str])] {
                     "chromium-browser",
                 ],
             ),
-            (Family::Edge, &["microsoft-edge", "microsoft-edge-stable"]),
+            (
+                BrowserFamily::Edge,
+                &["microsoft-edge", "microsoft-edge-stable"],
+            ),
         ]
     }
 }
 
-fn platform_candidates(candidates: &mut Vec<(Family, PathBuf)>) {
+fn platform_candidates(candidates: &mut Vec<(BrowserFamily, PathBuf)>) {
     #[cfg(target_os = "macos")]
     {
         for (family, app) in [
-            (Family::Chrome, "Google Chrome"),
-            (Family::Chrome, "Chromium"),
-            (Family::Edge, "Microsoft Edge"),
+            (BrowserFamily::Chrome, "Google Chrome"),
+            (BrowserFamily::Chrome, "Chromium"),
+            (BrowserFamily::Edge, "Microsoft Edge"),
         ] {
             let relative =
                 Path::new("Applications").join(format!("{app}.app/Contents/MacOS/{app}"));
@@ -160,11 +185,11 @@ fn platform_candidates(candidates: &mut Vec<(Family, PathBuf)>) {
     for prefix in ["LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"] {
         if let Some(prefix) = env::var_os(prefix).map(PathBuf::from) {
             candidates.push((
-                Family::Chrome,
+                BrowserFamily::Chrome,
                 prefix.join("Google/Chrome/Application/chrome.exe"),
             ));
             candidates.push((
-                Family::Edge,
+                BrowserFamily::Edge,
                 prefix.join("Microsoft/Edge/Application/msedge.exe"),
             ));
         }
@@ -173,13 +198,18 @@ fn platform_candidates(candidates: &mut Vec<(Family, PathBuf)>) {
     let _ = candidates;
 }
 
-pub(super) struct BrowserProcess {
+/// A launched browser and its private profile, removed on close.
+pub struct BrowserProcess {
     child: Child,
     profile: tempfile::TempDir,
 }
 
 impl BrowserProcess {
-    pub(super) async fn close(mut self) -> io::Result<()> {
+    /// Stops the browser and removes its private profile.
+    ///
+    /// # Errors
+    /// Reports a failure to stop the process or remove the profile.
+    pub async fn close(mut self) -> io::Result<()> {
         self.stop()?;
         remove_private_profile(self.profile.path()).await
     }
@@ -192,7 +222,11 @@ impl BrowserProcess {
         Ok(())
     }
 
-    pub(super) async fn wait(&mut self) -> io::Result<ExitStatus> {
+    /// Waits for the user to close the browser.
+    ///
+    /// # Errors
+    /// Reports a failure to query the process.
+    pub async fn wait(&mut self) -> io::Result<ExitStatus> {
         loop {
             if let Some(status) = self.child.try_wait()? {
                 return Ok(status);
@@ -202,9 +236,14 @@ impl BrowserProcess {
     }
 }
 
-// Chromium subprocesses can finish cache writes after the browser parent
-// has exited, including recreating a directory after a successful removal.
-async fn remove_private_profile(path: &Path) -> io::Result<()> {
+/// Removes a browser profile directory. Chromium subprocesses can finish
+/// cache writes after the browser parent has exited, including recreating
+/// the directory after a successful removal, so this retries until the
+/// path stays absent.
+///
+/// # Errors
+/// Reports an I/O failure, or a profile that keeps reappearing.
+pub async fn remove_private_profile(path: &Path) -> io::Result<()> {
     use std::time::Duration;
 
     for _ in 0..8 {
@@ -239,86 +278,5 @@ async fn remove_private_profile(path: &Path) -> io::Result<()> {
 impl Drop for BrowserProcess {
     fn drop(&mut self) {
         let _ = self.stop();
-    }
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    #[tokio::test]
-    async fn profile_cleanup_retries_after_an_exiting_worker_recreates_the_cache() {
-        let temp = tempfile::tempdir().unwrap();
-        let profile = temp.path().join("private");
-        fs::create_dir(&profile).unwrap();
-        fs::write(temp.path().join("other"), b"not the preview profile").unwrap();
-
-        let worker_path = profile.clone();
-        let worker = tokio::spawn(async move {
-            tokio::time::timeout(std::time::Duration::from_secs(2), async {
-                while worker_path.exists() {
-                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-                }
-                let cache = worker_path.join("Default/Cache/Cache_Data");
-                fs::create_dir_all(&cache).unwrap();
-                fs::write(cache.join("index"), b"late write").unwrap();
-            })
-            .await
-            .unwrap();
-        });
-
-        remove_private_profile(&profile).await.unwrap();
-        worker.await.unwrap();
-        assert!(!profile.exists());
-        assert_eq!(
-            fs::read(temp.path().join("other")).unwrap(),
-            b"not the preview profile"
-        );
-    }
-
-    fn browser(root: &Path, name: &str) -> PathBuf {
-        let path = root.join(name);
-        fs::write(&path, b"#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-        path
-    }
-
-    #[test]
-    fn unavailable_browser_target_is_not_selected() {
-        let root = tempfile::tempdir().unwrap();
-        let non_executable = root.path().join("chrome");
-        fs::write(&non_executable, "not executable").unwrap();
-        assert!(
-            select([
-                (Family::Chrome, non_executable),
-                (Family::Edge, root.path().join("missing"))
-            ])
-            .is_none()
-        );
-    }
-
-    #[test]
-    fn chrome_wins_over_edge_listed_first() {
-        let root = tempfile::tempdir().unwrap();
-        let edge = browser(root.path(), "edge");
-        let chrome = browser(root.path(), "chrome");
-        assert_eq!(
-            select([(Family::Edge, edge), (Family::Chrome, chrome.clone())]),
-            Some(chrome)
-        );
-    }
-
-    #[test]
-    fn edge_is_used_when_chrome_is_unavailable() {
-        let root = tempfile::tempdir().unwrap();
-        let edge = browser(root.path(), "edge");
-        assert_eq!(
-            select([
-                (Family::Chrome, root.path().join("missing")),
-                (Family::Edge, edge.clone())
-            ]),
-            Some(edge)
-        );
     }
 }

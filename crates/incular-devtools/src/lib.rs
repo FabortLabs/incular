@@ -9,6 +9,8 @@
 
 pub mod commands;
 pub mod discovery;
+#[cfg(feature = "preview-discovery")]
+pub mod preview_browser;
 pub mod preview_changes;
 pub mod preview_codegen;
 pub mod preview_connection_info;
@@ -34,7 +36,7 @@ pub mod preview_web_bundle;
 pub mod preview_web_host;
 pub mod preview_web_server;
 #[cfg(feature = "preview-watch")]
-mod preview_workspace_topology;
+pub mod preview_workspace_topology;
 pub mod session;
 
 pub use preview_preferences::PreviewPreferences;

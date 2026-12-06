@@ -172,7 +172,13 @@ impl PreviewWebServer {
     }
 
     #[cfg(feature = "preview-watch")]
-    pub(crate) async fn replace_changed_bundle(&mut self, bundle: &Path) -> io::Result<bool> {
+    /// Publishes `bundle` only when its contents differ from the current
+    /// generation, as a watch rebuild does. Returns whether a new generation
+    /// was published.
+    ///
+    /// # Errors
+    /// Returns an error when the bundle cannot be read or published.
+    pub async fn replace_changed_bundle(&mut self, bundle: &Path) -> io::Result<bool> {
         self.replace_bundle_inner(bundle, true).await
     }
 
@@ -534,40 +540,5 @@ fn mime(path: &Path) -> &'static str {
         "woff" => "font/woff",
         "woff2" => "font/woff2",
         _ => "application/octet-stream",
-    }
-}
-
-#[cfg(all(test, feature = "preview-watch"))]
-mod watcher_publication_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn unchanged_watch_build_does_not_create_a_browser_generation() {
-        let bundle = tempfile::tempdir().unwrap();
-        let index = bundle.path().join("index.html");
-        fs::write(&index, "<script type=module src=app.js></script>").unwrap();
-        fs::write(bundle.path().join("app.js"), "export {};").unwrap();
-        let mut server = PreviewWebServer::start_live_reloadable(bundle.path())
-            .await
-            .unwrap();
-
-        assert!(!server.replace_changed_bundle(bundle.path()).await.unwrap());
-        assert!(matches!(
-            &*server.publication.read().unwrap(),
-            Publication::Reloadable { generation: 1, .. }
-        ));
-
-        fs::write(
-            &index,
-            "<title>New</title><script type=module src=app.js></script>",
-        )
-        .unwrap();
-        assert!(server.replace_changed_bundle(bundle.path()).await.unwrap());
-        assert!(!server.replace_changed_bundle(bundle.path()).await.unwrap());
-        assert!(matches!(
-            &*server.publication.read().unwrap(),
-            Publication::Reloadable { generation: 2, .. }
-        ));
-        server.close().await;
     }
 }

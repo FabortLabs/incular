@@ -1,5 +1,15 @@
-use super::*;
-use crate::preview_manifest::PreviewManifest;
+//! A native watch gap rescans once and keeps watching; exhaustion and a
+//! repeated immediate gap end the stream.
+#![cfg(feature = "preview-watch")]
+
+use std::{fs, io, time::Duration};
+
+use incular_devtools::{
+    preview_changes::PreviewChange,
+    preview_manifest::PreviewManifest,
+    preview_watcher::{PreviewWatchError, PreviewWatchUpdate, PreviewWatcher},
+};
+use notify::ErrorKind;
 
 fn watcher() -> (tempfile::TempDir, PreviewWatcher) {
     let temp = tempfile::tempdir().unwrap();
@@ -16,12 +26,10 @@ fn watcher() -> (tempfile::TempDir, PreviewWatcher) {
     (temp, watcher)
 }
 
-// Feed the callback result through the same queue that next_update reads.
-// A recovered watcher must replace this receiver with a real native queue.
+// Feed the failure through the same queue that next_update reads. A
+// recovered watcher must keep accepting real native events afterwards.
 fn report_error(watcher: &mut PreviewWatcher, error: notify::Error) {
-    let (send, receive) = mpsc::channel(1);
-    send.try_send(Err(error)).unwrap();
-    watcher.backend.events = receive;
+    assert!(watcher.forward_backend_error(error));
 }
 
 fn interruption() -> notify::Error {

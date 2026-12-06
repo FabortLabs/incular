@@ -51,7 +51,13 @@ struct ManifestSourceRetry {
 }
 
 impl PreviewChangeRouter {
-    pub(crate) fn for_workspace(
+    /// Routes changes for a Cargo workspace: its root manifest, the given
+    /// member manifests and their sources, excluding the generated
+    /// preview scaffold.
+    ///
+    /// # Errors
+    /// Returns an error when a path cannot be made absolute.
+    pub fn for_workspace(
         scaffold: &Path,
         root_manifest: &Path,
         members: &[PathBuf],
@@ -95,11 +101,12 @@ impl PreviewChangeRouter {
         });
     }
 
-    // Keep the last good scope, but watch the sources that blocked
-    // scanning the replacement manifest. Repairing it must retry metadata
-    // and restart, rather than just reloading the old registry.
+    /// Keeps the last good scope, but also watches the workspace sources
+    /// that blocked scanning a replacement manifest, so repairing one
+    /// retries metadata instead of reloading the old registry. Sources
+    /// outside the workspace or inside excluded output are ignored.
     #[cfg(feature = "preview-discovery")]
-    pub(crate) fn publish_manifest_retry<'a>(
+    pub fn publish_manifest_retry<'a>(
         &self,
         manifest: &Path,
         sources: impl IntoIterator<Item = &'a Path>,
@@ -584,34 +591,5 @@ impl PreviewChangeScope {
                 "preview path is not absolute",
             ))
         }
-    }
-}
-
-#[cfg(all(test, feature = "preview-discovery"))]
-mod manifest_retry_tests {
-    use super::*;
-
-    #[test]
-    fn manifest_retry_only_admits_workspace_sources_outside_generated_output() {
-        let sandbox = tempfile::tempdir().unwrap();
-        let root = sandbox.path().join("workspace");
-        let scaffold = root.join(".widget_preview");
-        let manifest = root.join("Cargo.toml");
-        let router = PreviewChangeRouter::for_workspace(&scaffold, &manifest, &[]).unwrap();
-
-        let outside = sandbox.path().join("other/missing.rs");
-        router.publish_manifest_retry(&manifest, Some(outside.as_path()));
-        assert_eq!(router.route(&outside), None);
-
-        let generated = scaffold.join("src/missing.rs");
-        router.publish_manifest_retry(&manifest, Some(generated.as_path()));
-        assert_eq!(router.route(&generated), None);
-
-        let project = root.join("declared/missing.rs");
-        router.publish_manifest_retry(&manifest, Some(project.as_path()));
-        assert_eq!(
-            router.route(&project),
-            Some(PreviewChange::Manifest(manifest))
-        );
     }
 }

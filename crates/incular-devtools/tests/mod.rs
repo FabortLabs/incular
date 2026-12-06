@@ -46,8 +46,18 @@ mod flutter350_preview_watcher;
 mod flutter350_preview_web_assets;
 #[path = "flutter350_preview_web_server.rs"]
 mod flutter350_preview_web_server;
+#[path = "preview_browser.rs"]
+mod preview_browser;
+#[path = "preview_manifest_retry.rs"]
+mod preview_manifest_retry;
+#[path = "preview_watch_publication.rs"]
+mod preview_watch_publication;
+#[path = "preview_watcher_backend.rs"]
+mod preview_watcher_backend;
 #[path = "preview_web_bundle.rs"]
 mod preview_web_bundle;
+#[path = "preview_workspace_topology.rs"]
+mod preview_workspace_topology;
 #[path = "session.rs"]
 mod session;
 #[path = "transport_security.rs"]

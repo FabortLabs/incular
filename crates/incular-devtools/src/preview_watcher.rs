@@ -48,12 +48,15 @@ struct Overflow {
 struct WatchBackend {
     watcher: RecommendedWatcher,
     events: mpsc::Receiver<notify::Result<Event>>,
+    // Weak, so only the native callback keeps the queue open.
+    forward: mpsc::WeakSender<notify::Result<Event>>,
     overflow: Arc<Overflow>,
 }
 
 impl WatchBackend {
     fn open() -> Result<Self, notify::Error> {
         let (sender, events) = mpsc::channel(128);
+        let forward = sender.downgrade();
         let overflow = Arc::new(Overflow::default());
         let signal = overflow.clone();
         let watcher = RecommendedWatcher::new(
@@ -71,6 +74,7 @@ impl WatchBackend {
         Ok(Self {
             watcher,
             events,
+            forward,
             overflow,
         })
     }
@@ -113,6 +117,18 @@ impl PreviewWatcher {
         };
         stream.refresh_after_gap()?;
         Ok(stream)
+    }
+
+    /// Reports a failure from a watch the host runs alongside this one. It
+    /// is queued behind pending native events and handled like a native
+    /// backend failure: a transient gap rescans once, anything else (or a
+    /// repeated gap) ends the stream with an error. Returns `false` when
+    /// the queue is full or closed.
+    pub fn forward_backend_error(&self, error: notify::Error) -> bool {
+        self.backend
+            .forward
+            .upgrade()
+            .is_some_and(|sender| sender.try_send(Err(error)).is_ok())
     }
 
     /// Waits for the next relevant change. Irrelevant accesses and metadata
@@ -391,9 +407,3 @@ fn recoverable_backend_gap(error: &notify::Error) -> bool {
         _ => false,
     }
 }
-
-// The fixture lives outside src and supplies callback faults at the receiver
-// boundary, without a test sender or fault path in the native backend.
-#[cfg(test)]
-#[path = "../tests/support/preview_watcher_backend.rs"]
-mod backend_recovery_tests;

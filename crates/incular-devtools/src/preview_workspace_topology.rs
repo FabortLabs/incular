@@ -7,8 +7,10 @@ use std::{
 
 use glob::{MatchOptions, Pattern};
 
+/// The root manifest's workspace member and exclude globs, read to know
+/// where a future member package can appear.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct WorkspaceTopology {
+pub struct WorkspaceTopology {
     members: Vec<Pattern>,
     excludes: Vec<Pattern>,
     max_depth: usize,
@@ -16,10 +18,15 @@ pub(crate) struct WorkspaceTopology {
 }
 
 impl WorkspaceTopology {
-    // Cargo metadata continues to decide the actual membership. The root
-    // manifest's globs only tell the watcher where a future member can appear.
+    /// Reads the globbed members and excludes of `root/Cargo.toml`. Cargo
+    /// metadata still decides actual membership; these globs only tell a
+    /// watcher where a future member can appear. Literal members and
+    /// paths that leave the workspace are skipped.
+    ///
+    /// # Errors
+    /// Returns an error when the manifest cannot be read or parsed.
     #[cfg(feature = "preview-discovery")]
-    pub(crate) fn read(root: &Path) -> std::io::Result<Self> {
+    pub fn read(root: &Path) -> std::io::Result<Self> {
         use std::{fs, io, path::Component};
 
         let manifest = fs::read_to_string(root.join("Cargo.toml"))?;
@@ -77,7 +84,15 @@ impl WorkspaceTopology {
         Ok(topology)
     }
 
-    pub(crate) fn matches_package(&self, root: &Path, candidate: &Path) -> bool {
+    /// The fixed prefixes under which globbed members can appear.
+    #[must_use]
+    pub fn watch_roots(&self) -> &BTreeSet<PathBuf> {
+        &self.watch_roots
+    }
+
+    /// Whether `candidate` matches a member glob and no exclude glob.
+    #[must_use]
+    pub fn matches_package(&self, root: &Path, candidate: &Path) -> bool {
         let Ok(relative) = candidate.strip_prefix(root) else {
             return false;
         };
@@ -95,11 +110,15 @@ impl WorkspaceTopology {
                 .any(|pattern| pattern.matches_path_with(relative, options))
     }
 
-    pub(crate) fn depth_limit(&self) -> Option<usize> {
+    /// The deepest member glob, or `None` when a `**` glob has no limit.
+    #[must_use]
+    pub fn depth_limit(&self) -> Option<usize> {
         (self.max_depth != usize::MAX).then_some(self.max_depth)
     }
 
-    pub(crate) fn could_contain_package(&self, root: &Path, directory: &Path) -> bool {
+    /// Whether a new directory may still lead to a member package.
+    #[must_use]
+    pub fn could_contain_package(&self, root: &Path, directory: &Path) -> bool {
         directory.strip_prefix(root).is_ok_and(|relative| {
             relative.components().count() <= self.max_depth
                 && self
@@ -107,58 +126,5 @@ impl WorkspaceTopology {
                     .iter()
                     .any(|prefix| directory.starts_with(prefix) || prefix.starts_with(directory))
         })
-    }
-}
-
-#[cfg(all(test, feature = "preview-discovery"))]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    #[test]
-    fn watch_hints_match_components_and_ignore_unrelated_roots() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        fs::write(
-            root.join("Cargo.toml"),
-            "[workspace]\nmembers=['crates/*','plugins/*/packages/[ab]*','../outside/*']\nexclude=['crates/ignored']\n",
-        )
-        .unwrap();
-        let topology = WorkspaceTopology::read(root).unwrap();
-        assert_eq!(
-            topology.watch_roots,
-            BTreeSet::from([root.join("crates"), root.join("plugins")]),
-        );
-        assert_eq!(topology.depth_limit(), Some(4));
-        for path in ["crates/new", "plugins/alpha/packages/berry"] {
-            assert!(topology.matches_package(root, &root.join(path)), "{path}");
-        }
-        for path in [
-            "crates/ignored",
-            "crates/new/private",
-            "plugins/alpha/packages/cherry",
-            "plugins/alpha/lib/berry",
-            "outside/new",
-        ] {
-            assert!(!topology.matches_package(root, &root.join(path)), "{path}");
-        }
-        assert!(
-            !topology.could_contain_package(root, &root.join("plugins/alpha/packages/berry/src"))
-        );
-    }
-
-    #[test]
-    fn a_recursive_glob_has_no_fixed_depth_limit() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        fs::write(
-            root.join("Cargo.toml"),
-            "[workspace]\nmembers=['groups/**/packages/*']\n",
-        )
-        .unwrap();
-        let topology = WorkspaceTopology::read(root).unwrap();
-        assert_eq!(topology.depth_limit(), None);
-        assert!(topology.matches_package(root, &root.join("groups/team/subteam/packages/new")));
-        assert!(!topology.matches_package(root, &root.join("groups/team/subteam/private/new")));
     }
 }
