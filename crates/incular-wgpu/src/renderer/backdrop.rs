@@ -88,7 +88,7 @@ impl WgpuRenderer {
                 for stage in filter.stages() {
                     stages.push(match stage {
                         incular_painting::ImageFilter::Blur(blur) => BackdropStage::Blur {
-                            blur: PlacedGaussian::for_placement(blur, transform, true),
+                            blur: PlacedGaussian::for_placement(blur, transform),
                             tile_mode: implicit_tile,
                             bounds: None,
                         },
@@ -109,10 +109,16 @@ impl WgpuRenderer {
                                 }
                                 None => None,
                             };
+                            let blur = if bounds.is_some() {
+                                PlacedGaussian {
+                                    blur: sampled.blur.after_bounded_placement(transform),
+                                    axes: None,
+                                }
+                            } else {
+                                PlacedGaussian::for_placement(sampled.blur, transform)
+                            };
                             BackdropStage::Blur {
-                                blur: PlacedGaussian::for_placement(
-                                    sampled.blur, transform, bounds.is_none(),
-                                ),
+                                blur,
                                 tile_mode: sampled.tile_mode,
                                 bounds,
                             }
@@ -176,7 +182,7 @@ impl WgpuRenderer {
                 )
             }
             (None, None) => {
-                let blur = PlacedGaussian::for_placement(blur, transform, true);
+                let blur = PlacedGaussian::for_placement(blur, transform);
                 let [sigma_x, sigma_y] = blur.physical_sigma(scale);
                 let factor = choose_blur_downsample_factor(sigma_x.max(sigma_y));
                 let ([margin_x, margin_y], align) = if let Some([x_axis, y_axis]) = blur.axes {

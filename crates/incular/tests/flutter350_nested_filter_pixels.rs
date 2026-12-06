@@ -1,4 +1,4 @@
-#![cfg(all(feature = "vulkan", target_os = "linux"))]
+#![cfg(all(feature = "vulkan", any(target_os = "linux", target_os = "windows")))]
 
 use incular_config::{Clip, Constraints};
 use incular_core::{Color, Size, time::Instant};
@@ -10,8 +10,17 @@ use incular_widgets::{
 
 #[test]
 fn foreground_gaussian_follows_scale_and_quarter_turn_placement() {
+    check_foreground_gaussian_placement(false);
+}
+
+#[test]
+fn bounded_foreground_gaussian_follows_scale_and_quarter_turn_placement() {
+    check_foreground_gaussian_placement(true);
+}
+
+fn check_foreground_gaussian_placement(bounded: bool) {
     use incular_config::Alignment;
-    use incular_core::Transform as Affine;
+    use incular_core::{Offset, Rect, Transform as Affine};
     use incular_widgets::{Center, Transform};
 
     let io = tokio::runtime::Builder::new_current_thread()
@@ -22,8 +31,14 @@ fn foreground_gaussian_follows_scale_and_quarter_turn_placement() {
     let extent = Size::new(64., 64.);
     let mut boundary = None;
     let mut capture = |width, sigma_x, sigma_y, placement: Option<Affine>, column, wrapped| {
-        let source = Widget::box_(Size::new(width, 4.), Color::from_argb32(0xffff0000));
-        let filtered = ImageFiltered::new(ImageFilter::blur(sigma_x, sigma_y), source).unwrap();
+        let size = Size::new(width, 4.);
+        let source = Widget::box_(size, Color::from_argb32(0xffff0000));
+        let filter = if bounded {
+            ImageFilter::bounded_blur(sigma_x, sigma_y, Rect::from_origin_size(Offset::ZERO, size))
+        } else {
+            ImageFilter::blur(sigma_x, sigma_y)
+        };
+        let filtered = ImageFiltered::new(filter, source).unwrap();
         let painted = if let Some(placement) = placement {
             Widget::from(Transform::new(placement, filtered).alignment(Alignment::CENTER))
         } else {
@@ -92,6 +107,16 @@ fn foreground_gaussian_follows_scale_and_quarter_turn_placement() {
 
 #[test]
 fn foreground_gaussian_follows_diagonal_placement() {
+    check_diagonal_gaussian_placement(false);
+}
+
+#[test]
+fn bounded_foreground_gaussian_uses_both_target_axes_at_a_diagonal() {
+    check_diagonal_gaussian_placement(true);
+}
+
+fn check_diagonal_gaussian_placement(bounded: bool) {
+    use incular_core::{Offset, Rect};
     use incular_widgets::{Center, Transform};
 
     let io = tokio::runtime::Builder::new_current_thread()
@@ -102,11 +127,14 @@ fn foreground_gaussian_follows_diagonal_placement() {
     let mut tree = WidgetTree::new();
     let mut retained = None;
     let mut capture = |angle, sigma_y, wrapped| {
-        let filter = ImageFiltered::new(
-            ImageFilter::blur(4., sigma_y),
-            Widget::box_(Size::new(4., 4.), Color::from_argb32(0xffff0000)),
-        )
-        .unwrap();
+        let size = Size::new(4., 4.);
+        let filter = if bounded {
+            ImageFilter::bounded_blur(4., sigma_y, Rect::from_origin_size(Offset::ZERO, size))
+        } else {
+            ImageFilter::blur(4., sigma_y)
+        };
+        let filter =
+            ImageFiltered::new(filter, Widget::box_(size, Color::from_argb32(0xffff0000))).unwrap();
         let placed = Widget::from(Transform::rotation(angle, filter));
         let painted = if wrapped {
             let blue = ColorFilter::mode(
@@ -140,6 +168,14 @@ fn foreground_gaussian_follows_diagonal_placement() {
     assert_eq!(&flat[..4], &[0, 0, 0, 0]);
     let angle = std::f32::consts::FRAC_PI_4;
     let single = capture(angle, 0., false);
+    if bounded {
+        assert_eq!(&single[..4], &[255; 4]);
+        assert_eq!(&capture(-angle, 0., false)[..4], &single[..4]);
+        assert_eq!(&capture(angle, 4., false)[..4], &[0; 4]);
+        assert_eq!(&capture(-angle, 4., false)[..4], &[0; 4]);
+        assert_eq!(capture(angle, 0., true), single);
+        return;
+    }
     assert!(single[0] > 20 && single[1] > 20, "{single:?}");
     assert_eq!(&single[2..4], &[0, 0]);
     let dual = capture(angle, 2., false);

@@ -231,6 +231,16 @@ The wgpu halo occupies x=5 through 14 in this scene, so edge support
 is still partial. The seven mounted filter tests, retained slot size
 checks and production bounded-mask shader readback passed.
 
+The [placement probe](reference-probes/test/placed_image_filter_blur_test.dart)
+also pins the complete 64-pixel alpha scanline for centered opaque
+sources. At sigma 0.5, 1, 1.5, 2, 3, and 4, Impeller extends the
+four-pixel source by 0, 1, 2, 3, 5, and 6 pixels on each side.
+Changing only the Vulkan kernel radius to the rounded Impeller formula
+left the sigma-3 halo one pixel short on both sides. It also removed a
+right-edge pixel that the neighboring-color scene currently matches at
+sigma 1. The exact halo edge remains open. The evidence points to source
+snapshot and sample alignment in addition to kernel radius.
+
 ### Isolating filter kernels from the source raster
 
 The authored `image_filter_identical_input_test.dart` probe captures a

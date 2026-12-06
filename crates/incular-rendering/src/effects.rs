@@ -45,6 +45,14 @@ impl GaussianBlur {
         }
     }
 
+    /// Projects a bounded blur's sigmas onto the target axes as Flutter Impeller
+    /// does. Apply the placement separately to the local sampling rectangle.
+    #[must_use]
+    pub fn after_bounded_placement(self, placement: Transform) -> Self {
+        let sigma = placement.transform_vector(Offset::new(self.sigma_x, self.sigma_y));
+        Self::new(sigma.x.abs(), sigma.y.abs())
+    }
+
     /// Target-space radii expressed as sigmas for a conservative support
     /// rectangle. These are bounds, not the sigmas of a target-axis blur.
     #[must_use]

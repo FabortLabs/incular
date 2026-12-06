@@ -136,3 +136,34 @@ the local blur placement, accounts for its projected paint support and
 uses directional sampling. The pinned probe and all three focused Vulkan
 foreground checks passed; this is not a cross-renderer golden. This
 comparison covers unbounded Decal blur and adds no original registration.
+
+### Bounded foreground Gaussian under scale and quarter turns
+
+The [placement probe](reference-probes/test/placed_image_filter_blur_test.dart)
+adds an explicit Decal sampling rectangle to the 2× scale and quarter-turn
+controls. Pinned Flutter Impeller and mounted Incular Vulkan both spread the
+scaled halo to the checked interior sample, preserve it inside an enclosing
+color filter, and match their own vertical control after a quarter turn.
+Impeller interpolates the scaled halo's outer edge, so the scaled comparison
+uses the interior halo rather than a byte-for-byte profile. This adds no
+upstream registration.
+
+Incular now maps the bounded kernel's sigmas into target space while
+keeping the sampling rectangle in the filter's local space. Enclosing
+effect bounds use the mapped sigmas so they can retain the larger halo.
+
+### Bounded foreground Gaussian under diagonal placement
+
+The [bounded diagonal probe](reference-probes/test/bounded_diagonal_blur_test.dart)
+uses a 4 × 4 sampling rectangle and explicit Decal. One local sigma at
+either sign of 45° fills all four diagonal samples in Flutter Impeller.
+Equal local sigmas cancel one of the projected components and leave
+the four samples clear. Flutter's software path leaves the perpendicular
+samples clear in the one-sigma case.
+
+Incular previously left all four samples clear with one local sigma.
+The compositor now projects the signed sigma vector before taking
+absolute values for the target axes, as Impeller's `CalculateBlurInfo`
+does. The sampling mask still uses the local rectangle, and an enclosing
+color filter preserves the measured halo. These are authored probes
+with no additional upstream registration.

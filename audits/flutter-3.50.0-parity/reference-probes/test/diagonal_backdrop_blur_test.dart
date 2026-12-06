@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -6,9 +7,15 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('A diagonal backdrop blur follows the filter axes', (
-    tester,
-  ) async {
+  testBackdropPlacement(bounded: false);
+  testBackdropPlacement(bounded: true);
+}
+
+void testBackdropPlacement({required bool bounded}) {
+  final name = bounded
+      ? 'A bounded backdrop blur uses both target axes'
+      : 'A diagonal backdrop blur follows the filter axes';
+  testWidgets(name, (tester) async {
     const key = ValueKey('capture');
     Future<List<int>> capture(
       double angle, {
@@ -24,7 +31,12 @@ void main() {
               : (Matrix4.identity()..setEntry(0, 1, shear)),
           alignment: Alignment.center,
           child: BackdropFilter(
-            filter: ui.ImageFilter.blur(sigmaX: sigmaX, sigmaY: sigmaY),
+            filter: ui.ImageFilter.blur(
+              sigmaX: sigmaX,
+              sigmaY: sigmaY,
+              tileMode: bounded ? ui.TileMode.decal : null,
+              bounds: bounded ? const Rect.fromLTWH(21, 21, 6, 6) : null,
+            ),
             blendMode: BlendMode.src,
             child: const SizedBox.expand(),
           ),
@@ -106,6 +118,20 @@ void main() {
 
     final flat = await capture(0);
     final diagonal = await capture(math.pi / 4);
+    if (bounded) {
+      expect(flat.skip(1).take(4), [0, 0, 0, 0]);
+      if (Platform.environment['FLUTTER_TEST_IMPELLER'] == 'true') {
+        expect(diagonal.skip(1).take(4), everyElement(greaterThan(0)));
+        expect(await capture(-math.pi / 4), diagonal);
+        final dual = await capture(math.pi / 4, sigmaY: 4);
+        expect(dual.skip(1).take(4), [0, 0, 0, 0]);
+      } else {
+        expect(diagonal[1], greaterThan(0));
+        expect(diagonal[2], greaterThan(0));
+        expect(diagonal.skip(3).take(2), [0, 0]);
+      }
+      return;
+    }
     expect(flat[1], 0);
     expect(flat[2], 0);
     expect(diagonal[1], greaterThan(0));

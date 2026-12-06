@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
@@ -5,8 +6,15 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testPlacement(bounded: false);
+  testPlacement(bounded: true);
+}
+
+void testPlacement({required bool bounded}) {
   testWidgets(
-    'A foreground Gaussian follows scale and quarter-turn placement',
+    bounded
+        ? 'A bounded foreground Gaussian follows scale and quarter-turn placement'
+        : 'A foreground Gaussian follows scale and quarter-turn placement',
     (tester) async {
       const key = ValueKey('capture');
       Future<List<int>> capture({
@@ -18,7 +26,12 @@ void main() {
         bool wrapped = false,
       }) async {
         final filtered = ImageFiltered(
-          imageFilter: ui.ImageFilter.blur(sigmaX: sigmaX, sigmaY: sigmaY),
+          imageFilter: ui.ImageFilter.blur(
+            sigmaX: sigmaX,
+            sigmaY: sigmaY,
+            tileMode: bounded ? ui.TileMode.decal : null,
+            bounds: bounded ? Rect.fromLTWH(0, 0, sourceWidth, 4) : null,
+          ),
           child: SizedBox(
             width: sourceWidth,
             height: 4,
@@ -78,18 +91,23 @@ void main() {
         sigmaY: 0,
         transform: Matrix4.diagonal3Values(2, 1, 1),
       );
-      expect(scaled, wide);
+      if (bounded) {
+        // Impeller interpolates the outer halo when the layer is scaled.
+        // Compare an interior halo sample shared by both wide kernels.
+        expect(wide[43], greaterThan(narrow[43]));
+        expect(scaled[43], wide[43]);
+      } else {
+        expect(scaled, wide);
+      }
       expect(narrow, isNot(wide));
-      expect(
-        await capture(
-          sourceWidth: 4,
-          sigmaX: 4,
-          sigmaY: 0,
-          transform: Matrix4.diagonal3Values(2, 1, 1),
-          wrapped: true,
-        ),
-        wide,
+      final wrapped = await capture(
+        sourceWidth: 4,
+        sigmaX: 4,
+        sigmaY: 0,
+        transform: Matrix4.diagonal3Values(2, 1, 1),
+        wrapped: true,
       );
+      expect(wrapped, scaled);
 
       final vertical = await capture(
         sourceWidth: 4,
@@ -110,7 +128,32 @@ void main() {
         transform: quarter,
       );
       expect(rotated, vertical);
-      expect(vertical[40], greaterThan(0));
+      expect(vertical[39], greaterThan(0));
+
+      if (bounded && Platform.environment['FLUTTER_TEST_IMPELLER'] == 'true') {
+        for (final (sigma, radius) in <(double, int)>[
+          (0.5, 0),
+          (1, 1),
+          (1.5, 2),
+          (2, 3),
+          (3, 5),
+          (4, 6),
+        ]) {
+          final profile = await capture(
+            sourceWidth: 4,
+            sigmaX: sigma,
+            sigmaY: 0,
+          );
+          expect(
+            profile,
+            List.generate(
+              64,
+              (x) => x >= 30 - radius && x <= 33 + radius ? 255 : 0,
+            ),
+            reason: 'Bounded sigma $sigma',
+          );
+        }
+      }
     },
   );
 }

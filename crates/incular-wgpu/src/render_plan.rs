@@ -231,20 +231,13 @@ pub(crate) struct PlacedGaussian {
 }
 
 impl PlacedGaussian {
-    pub(crate) fn for_placement(
-        blur: GaussianBlur,
-        transform: Transform,
-        allow_projected_axes: bool,
-    ) -> Self {
+    pub(crate) fn for_placement(blur: GaussianBlur, transform: Transform) -> Self {
         if let Some(blur) = blur.after_axis_aligned_placement(transform) {
             return PlacedGaussian { blur, axes: None };
         }
         let fallback = PlacedGaussian { blur, axes: None };
         let [xx, yx, xy, yy, _, _] = transform.coefficients();
         let [x, y] = [f64::from(blur.sigma_x), f64::from(blur.sigma_y)];
-        if !allow_projected_axes {
-            return fallback;
-        }
         let width = xx.hypot(yx);
         let height = xy.hypot(yy);
         if !width.is_finite()

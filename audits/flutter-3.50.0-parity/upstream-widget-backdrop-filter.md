@@ -154,5 +154,19 @@ Flutter and Vulkan differ in absolute RGB at some points, so this is
 a default-policy comparison, not a cross-renderer golden match.
 An exploratory composition could not distinguish the explicit tile
 modes at the edge; composed and bounded filter behavior is not changed.
+
+### Bounded diagonal backdrop placement
+
+The bounded arm of the [diagonal backdrop probe](reference-probes/test/diagonal_backdrop_blur_test.dart)
+uses an explicit Decal rectangle. With one local sigma at either sign
+of 45°, pinned Impeller spreads red to all four diagonal samples. Equal
+local sigmas leave those samples clear. The software reference still
+shows the one-axis diagonal pattern.
+
+Mounted Vulkan previously left all four samples clear in the one-sigma
+case. The bounded backdrop now uses the signed target-axis projection
+shared with bounded foreground blur, while the source mask remains in
+local coordinates. Both reference modes, the eleven mounted backdrop
+checks, and the fourteen shader readback checks passed.
 The pinned probe and all nine focused Vulkan backdrop checks passed.
 No original registration was added.

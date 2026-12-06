@@ -1,7 +1,7 @@
-#![cfg(all(feature = "vulkan", target_os = "linux"))]
+#![cfg(all(feature = "vulkan", any(target_os = "linux", target_os = "windows")))]
 
 use incular_config::{Constraints, TextDirection};
-use incular_core::{Color, Size, time::Instant};
+use incular_core::{Color, Offset, Rect, Size, time::Instant};
 use incular_rendering::ImageFilter;
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
@@ -105,6 +105,15 @@ fn backdrop_gaussian_follows_scale_and_quarter_turns_on_both_lowerings() {
 
 #[test]
 fn diagonal_backdrop_blur_follows_the_filter_axis() {
+    check_diagonal_backdrop_placement(false);
+}
+
+#[test]
+fn bounded_diagonal_backdrop_blur_uses_both_target_axes() {
+    check_diagonal_backdrop_placement(true);
+}
+
+fn check_diagonal_backdrop_placement(bounded: bool) {
     use incular_config::Alignment;
     use incular_core::Transform as Affine;
     use incular_rendering::{BlendMode, GaussianBlur, TileMode};
@@ -118,7 +127,17 @@ fn diagonal_backdrop_blur_follows_the_filter_axis() {
     let mut tree = WidgetTree::new();
     let mut retained = None;
     let mut capture = |angle, sigma_x, sigma_y, configured, clipped, shear| {
-        let filter = if configured {
+        let filter = if bounded {
+            BackdropFilter::image_filter(
+                ImageFilter::bounded_blur(
+                    sigma_x,
+                    sigma_y,
+                    Rect::from_origin_size(Offset::new(21., 21.), Size::new(6., 6.)),
+                ),
+                SizedBox::expand(),
+            )
+            .unwrap()
+        } else if configured {
             BackdropFilter::image_filter(
                 ImageFilter::blur_with_tile_mode(sigma_x, sigma_y, TileMode::Decal),
                 SizedBox::expand(),
@@ -199,6 +218,14 @@ fn diagonal_backdrop_blur_follows_the_filter_axis() {
         .map(|(x, y)| frame.rgba8[(y * 48 + x) * 4])
     };
     let angle = std::f32::consts::FRAC_PI_4;
+    if bounded {
+        assert_eq!(&capture(0., 4., 0., true, false, 0.)[1..5], &[0; 4]);
+        let diagonal = capture(angle, 4., 0., true, false, 0.);
+        assert!(diagonal[1..5].iter().all(|&red| red > 0), "{diagonal:?}");
+        assert_eq!(capture(-angle, 4., 0., true, false, 0.), diagonal);
+        assert_eq!(&capture(angle, 4., 4., true, false, 0.)[1..5], &[0; 4]);
+        return;
+    }
     for configured in [false, true] {
         let flat = capture(0., 4., 0., configured, false, 0.);
         assert_eq!(&flat[1..5], &[0, 0, 0, 0]);

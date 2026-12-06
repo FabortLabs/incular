@@ -93,6 +93,10 @@ a clip above it remains active when the group quad is composited.
 
 ## Gaussian effects
 
+`GaussianBlur::after_bounded_placement` projects the sigmas of a bounded
+foreground or backdrop blur into target space. The sampling rectangle
+keeps its local coordinates and is transformed separately by the renderer.
+
 `GaussianBlur` and `DropShadowEffect` are renderer-neutral descriptions. Their
 sigma values are logical pixels and are normalized (`< 0` and non-finite values
 become zero); the backend multiplies them by the active DPI scale before

@@ -906,6 +906,11 @@ a version and date when publishing.
   Unbounded Decal blurs also follow diagonal placement. Exhaustive
   `PaintCommand::PushBlur` patterns must account for `placement`.
 
+- Bounded foreground Gaussian blurs scale and swap their kernel axes with
+  widget placement while sampling inside their local bounds. Diagonal
+  placement uses Flutter Impeller's target-axis projection for bounded
+  foreground and backdrop filters.
+
 - Projective transforms now use either sign of a finite, nonzero
   homogeneous divisor for pointer input, while retaining separate
   visibility clipping for paint.

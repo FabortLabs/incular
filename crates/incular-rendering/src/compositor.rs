@@ -3595,10 +3595,10 @@ impl LayerTree {
                 tile_mode,
                 sample_bounds,
             } => {
-                let mapped = if sample_bounds.is_none() {
-                    blur.after_axis_aligned_placement(world_transform)
+                let mapped = if sample_bounds.is_some() {
+                    Some(blur.after_bounded_placement(world_transform))
                 } else {
-                    Some(blur)
+                    blur.after_axis_aligned_placement(world_transform)
                 };
                 let placement = (mapped.is_none() && tile_mode == crate::TileMode::Decal)
                     .then(|| self.matrix_stage(id, world_transform));
@@ -4521,15 +4521,26 @@ impl LayerTree {
             LayerKind::Leader { offset, .. } => {
                 child_bounds(leader_world_transform(world_transform, *offset))
             }
-            LayerKind::Blur { blur, sample_bounds, tile_mode, .. } => {
-                let blur = if sample_bounds.is_none() {
-                    blur.after_axis_aligned_placement(world_transform).unwrap_or_else(|| {
-                        if *tile_mode == crate::TileMode::Decal { blur.projected_support(world_transform) } else { *blur }
-                    })
+            LayerKind::Blur {
+                blur,
+                sample_bounds,
+                tile_mode,
+                ..
+            } => {
+                let support = if sample_bounds.is_some() {
+                    blur.after_bounded_placement(world_transform)
                 } else {
-                    *blur
+                    blur.after_axis_aligned_placement(world_transform)
+                        .unwrap_or_else(|| {
+                            if *tile_mode == crate::TileMode::Decal {
+                                blur.projected_support(world_transform)
+                            } else {
+                                *blur
+                            }
+                        })
                 };
-                child_bounds(world_transform).map(|bounds| blur_bounds(bounds, blur.sigma_x, blur.sigma_y))
+                child_bounds(world_transform)
+                    .map(|bounds| blur_bounds(bounds, support.sigma_x, support.sigma_y))
             }
             LayerKind::ViewportStretch { strength, size, .. } => {
                 match active_stretch_viewport(*strength, *size) {

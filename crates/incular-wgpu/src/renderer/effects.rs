@@ -226,9 +226,9 @@ impl WgpuRenderer {
         sample_bounds: Option<&incular_painting::BlurSampleBounds>,
         placement: Option<Transform>,
     ) -> Result<Option<DrawBatch>, RendererError> {
-        let placed = placement.map(|transform| {
-            PlacedGaussian::for_placement(blur, transform, true)
-        }).unwrap_or(PlacedGaussian { blur, axes: None });
+        let placed = placement
+            .map(|transform| PlacedGaussian::for_placement(blur, transform))
+            .unwrap_or(PlacedGaussian { blur, axes: None });
         let blur = placed.blur;
         let LayerGroup {
             scale,
