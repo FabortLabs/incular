@@ -1961,15 +1961,17 @@ fn reorder_proxy_decorator_lifts_and_fades_only_the_mounted_dragged_row() {
     assert_eq!(calls.borrow()[0].0, 0);
     assert_eq!(calls.borrow()[0].1.value(), 0.);
     assert!(initial.iter().all(|&opacity| opacity == 1.));
-    assert_eq!(frame(&mut tree, moved + Duration::from_millis(125)), [0.75]);
-    assert_eq!(frame(&mut tree, moved + Duration::from_millis(250)), [0.5]);
+    // OpacityLayer publishes Flutter's 8-bit `getAlphaFromOpacity`.
+    let alpha = |opacity: f32| (opacity * 255.).round() / 255.;
+    assert_eq!(frame(&mut tree, moved + Duration::from_millis(125)), [alpha(0.75)]);
+    assert_eq!(frame(&mut tree, moved + Duration::from_millis(250)), [alpha(0.5)]);
     assert_eq!(tree.element_with_key(&label_key), Some(original));
     let released = moved + Duration::from_millis(300);
     dispatch(&mut tree, 1, released, PointerPhase::Up, end);
     let _ = frame(&mut tree, released);
     assert_eq!(
         frame(&mut tree, released + Duration::from_millis(125)),
-        [0.75]
+        [alpha(0.75)]
     );
     let restored_opacity = frame(&mut tree, released + Duration::from_millis(250));
     assert!(restored_opacity.iter().all(|&opacity| opacity == 1.));

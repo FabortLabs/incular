@@ -9,21 +9,50 @@ use incular_platform::{
 use incular_runtime::NativeAuxiliaryPlacement;
 use winit::{dpi::PhysicalPosition, window::Window};
 
-#[derive(Debug, PartialEq, Eq)]
-struct NativePlacement {
-    origin: PhysicalScreenPosition,
-    inner_size: PhysicalSize,
+/// Where a native auxiliary window goes: its outer origin on screen and
+/// the client size to request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativePlacement {
+    /// The outer frame's top-left corner in physical screen pixels.
+    pub origin: PhysicalScreenPosition,
+    /// The client size, excluding the decorations the host reported.
+    pub inner_size: PhysicalSize,
 }
 
-fn plan_auxiliary_window(
+/// The native measurements an auxiliary window is placed against.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AuxiliaryWindowGeometry {
+    /// The owner's client origin in physical screen pixels.
+    pub owner_origin: PhysicalScreenPosition,
+    /// The owner's client size in physical pixels.
+    pub owner_inner: PhysicalSize,
+    /// The owner's device pixel ratio; anchors are in its logical pixels.
+    pub owner_scale: f64,
+    /// The auxiliary window's outer frame size, including decorations.
+    pub child_outer: PhysicalSize,
+    /// The auxiliary window's client size.
+    pub child_inner: PhysicalSize,
+    /// The usable area of the owner's monitor.
+    pub work_area: PhysicalScreenRect,
+}
+
+/// Places an auxiliary window with Flutter's `WindowPositioner` rules,
+/// scaling the logical anchor by the owner's DPI and constraining the
+/// outer frame to the work area. Returns `None` for degenerate geometry or
+/// a placement outside the host's coordinate range.
+#[must_use]
+pub fn plan_auxiliary_window(
     placement: NativeAuxiliaryPlacement,
-    owner_origin: PhysicalScreenPosition,
-    owner_inner: PhysicalSize,
-    owner_scale: f64,
-    child_outer: PhysicalSize,
-    child_inner: PhysicalSize,
-    work_area: PhysicalScreenRect,
+    geometry: AuxiliaryWindowGeometry,
 ) -> Option<NativePlacement> {
+    let AuxiliaryWindowGeometry {
+        owner_origin,
+        owner_inner,
+        owner_scale,
+        child_outer,
+        child_inner,
+        work_area,
+    } = geometry;
     if !owner_scale.is_finite()
         || owner_scale <= 0.
         || owner_inner.is_zero()
@@ -126,12 +155,14 @@ impl DesktopHost {
         let child_inner = child.inner_size();
         let target = plan_auxiliary_window(
             placement,
-            PhysicalScreenPosition::new(native_origin.x, native_origin.y),
-            PhysicalSize::new(owner_inner.width, owner_inner.height),
-            owner.scale_factor(),
-            PhysicalSize::new(child_outer.width, child_outer.height),
-            PhysicalSize::new(child_inner.width, child_inner.height),
-            work_area,
+            AuxiliaryWindowGeometry {
+                owner_origin: PhysicalScreenPosition::new(native_origin.x, native_origin.y),
+                owner_inner: PhysicalSize::new(owner_inner.width, owner_inner.height),
+                owner_scale: owner.scale_factor(),
+                child_outer: PhysicalSize::new(child_outer.width, child_outer.height),
+                child_inner: PhysicalSize::new(child_inner.width, child_inner.height),
+                work_area,
+            },
         )?;
         let origin = PhysicalPosition::new(target.origin.x, target.origin.y);
         if child.outer_position().ok() != Some(origin) {
@@ -171,70 +202,5 @@ impl DesktopHost {
         for id in self.application.auxiliary_window_ids(owner) {
             self.reposition_native_auxiliary(id);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use incular_widgets::{
-        WindowPositioner, WindowPositionerAnchor as Anchor,
-        WindowPositionerConstraintAdjustment as Adjust,
-    };
-
-    fn plan(adjustment: Adjust, scale: f64) -> Option<NativePlacement> {
-        plan_auxiliary_window(
-            NativeAuxiliaryPlacement {
-                owner: WindowId::from_parts(0, 34),
-                anchor: Rect::from_origin_size(Offset::new(180., 130.), Size::new(10., 10.)),
-                positioner: WindowPositioner::default()
-                    .parent_anchor(Anchor::BottomRight)
-                    .child_anchor(Anchor::TopLeft)
-                    .constraint_adjustment(adjustment),
-            },
-            PhysicalScreenPosition::new(-500, 100),
-            PhysicalSize::new(400, 300),
-            scale,
-            PhysicalSize::new(120, 80),
-            PhysicalSize::new(100, 60),
-            PhysicalScreenRect::new(-540, 50, 480, 360),
-        )
-    }
-
-    #[test]
-    fn auxiliary_positioning_uses_owner_dpi_and_screen_origin_before_flips() {
-        assert_eq!(
-            plan(
-                Adjust {
-                    flip_x: true,
-                    flip_y: true,
-                    ..Adjust::default()
-                },
-                2.
-            ),
-            Some(NativePlacement {
-                origin: PhysicalScreenPosition::new(-260, 280),
-                inner_size: PhysicalSize::new(100, 60),
-            })
-        );
-        assert_eq!(plan(Adjust::default(), f64::NAN), None);
-    }
-
-    #[test]
-    fn auxiliary_positioning_resizes_outer_frame_without_counting_decorations_as_content() {
-        assert_eq!(
-            plan(
-                Adjust {
-                    resize_x: true,
-                    resize_y: true,
-                    ..Adjust::default()
-                },
-                2.
-            ),
-            Some(NativePlacement {
-                origin: PhysicalScreenPosition::new(-120, 380),
-                inner_size: PhysicalSize::new(40, 10),
-            })
-        );
     }
 }

@@ -86,34 +86,37 @@ impl Default for TargetPlatform {
     }
 }
 
-#[cfg(any(test, target_arch = "wasm32"))]
-fn browser_target_platform(
-    platform: &str,
-    user_agent: &str,
-    max_touch_points: u32,
-) -> TargetPlatform {
-    // iPadOS can ask for the desktop site and report a Mac. Android can
-    // report a Linux platform; in that case Flutter consults its user agent.
-    if platform.starts_with("Mac") {
-        if max_touch_points > 2 {
-            return TargetPlatform::Ios;
+impl TargetPlatform {
+    /// The platform a browser reports, as the Flutter web engine detects
+    /// it from `navigator.platform`, `navigator.userAgent` and
+    /// `navigator.maxTouchPoints`. iOS and Android win over the desktop
+    /// families they can masquerade as, and unrecognized browsers fall
+    /// back to Android.
+    #[must_use]
+    pub fn from_browser(platform: &str, user_agent: &str, max_touch_points: u32) -> Self {
+        // iPadOS can ask for the desktop site and report a Mac. Android can
+        // report a Linux platform; in that case Flutter consults its user agent.
+        if platform.starts_with("Mac") {
+            if max_touch_points > 2 {
+                return Self::Ios;
+            }
+            return Self::MacOs;
         }
-        return TargetPlatform::MacOs;
-    }
-    let lower = platform.to_ascii_lowercase();
-    if ["iphone", "ipad", "ipod"]
-        .iter()
-        .any(|name| lower.contains(name))
-    {
-        TargetPlatform::Ios
-    } else if user_agent.contains("Android") {
-        TargetPlatform::Android
-    } else if platform.starts_with("Linux") {
-        TargetPlatform::Linux
-    } else if platform.starts_with("Win") {
-        TargetPlatform::Windows
-    } else {
-        TargetPlatform::Android
+        let lower = platform.to_ascii_lowercase();
+        if ["iphone", "ipad", "ipod"]
+            .iter()
+            .any(|name| lower.contains(name))
+        {
+            Self::Ios
+        } else if user_agent.contains("Android") {
+            Self::Android
+        } else if platform.starts_with("Linux") {
+            Self::Linux
+        } else if platform.starts_with("Win") {
+            Self::Windows
+        } else {
+            Self::Android
+        }
     }
 }
 
@@ -125,53 +128,13 @@ fn read_browser_target_platform() -> TargetPlatform {
         js_sys::Reflect::get(target, &JsValue::from_str(property)).unwrap_or(JsValue::UNDEFINED)
     };
     let navigator = get(js_sys::global().as_ref(), "navigator");
-    browser_target_platform(
+    TargetPlatform::from_browser(
         &get(&navigator, "platform").as_string().unwrap_or_default(),
         &get(&navigator, "userAgent").as_string().unwrap_or_default(),
         get(&navigator, "maxTouchPoints")
             .as_f64()
             .unwrap_or_default() as u32,
     )
-}
-
-#[cfg(test)]
-mod target_platform_tests {
-    use super::*;
-
-    #[test]
-    fn browser_platform_prefers_ios_and_android_before_desktop_fallbacks() {
-        for (property, agent, touches, expected) in [
-            ("MacIntel", "Desktop Chrome", 0, TargetPlatform::MacOs),
-            ("MacIntel", "Desktop Safari", 2, TargetPlatform::MacOs),
-            ("MacIntel", "Desktop Safari", 3, TargetPlatform::Ios),
-            ("IPHONE", "Mobile Safari", 1, TargetPlatform::Ios),
-            ("iPad", "", 0, TargetPlatform::Ios),
-            ("iPod", "", 0, TargetPlatform::Ios),
-            (
-                "Linux armv8l",
-                "Mozilla Android 16",
-                5,
-                TargetPlatform::Android,
-            ),
-            ("Linux x86_64", "Desktop Chrome", 4, TargetPlatform::Linux),
-            ("Win32", "Desktop Edge", 8, TargetPlatform::Windows),
-            ("Unrecognized", "No hints", 0, TargetPlatform::Android),
-            ("", "", 0, TargetPlatform::Android),
-        ] {
-            assert_eq!(
-                browser_target_platform(property, agent, touches),
-                expected,
-                "{property}"
-            );
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn native_adaptive_default_remains_the_compile_time_platform() {
-        assert_eq!(TargetPlatform::current(), TargetPlatform::host());
-        assert_eq!(TargetPlatform::default(), TargetPlatform::host());
-    }
 }
 
 /// Flutter's `NavigationMode`: how a user moves between controls.

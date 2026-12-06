@@ -7,6 +7,17 @@ a version and date when publishing.
 
 ### Added
 
+- Building blocks that custom shells and embedders can reuse, now public and
+  tested from `tests/`:
+  - `TargetPlatform::from_browser` (`config`): the Flutter web engine's OS
+    detection from `navigator.platform`, the user agent and touch points.
+  - `plan_auxiliary_window`, `AuxiliaryWindowGeometry`, `NativePlacement`
+    and `bind_desktop_system_alert` (`desktop`).
+  - `VelocityEstimate` and `VelocityTracker::estimate_at` (`gestures`),
+    Flutter's `getVelocityEstimate`.
+  - `DelayedFrameWake` (`mobile`) and the `back_bridge` module (`android`),
+    whose Back ownership decoding now compiles and is checked on every host.
+
 - **Breaking (`rendering`):** Compositor slots. A transform layer that keeps
   moving by translation alone, or an opacity layer that keeps fading strictly
   between 0 and 1, is bracketed by the new `PaintCommand::PushSlot` and
@@ -1090,6 +1101,10 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+
+- `DragGestureDetector::with_kind` applies its device kind's pan slop. Each
+  press used to reset the recognizer to an unknown device, so a mouse drag
+  needed the 36 px touch slop instead of Flutter's 2 px precise slop.
 
 - A Hero's placeholder under an offstage route no longer stops a frame with
   "pending paint is not recorded on every ancestor". A layout request

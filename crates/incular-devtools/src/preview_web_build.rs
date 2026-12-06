@@ -185,6 +185,7 @@ impl<'a> PreviewWebBuildPlan<'a> {
         Ok(plan)
     }
 
+    #[cfg(feature = "preview-discovery")]
     pub(crate) fn lock_path(&self) -> &Path {
         &self.lock
     }

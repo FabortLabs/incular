@@ -1065,3 +1065,18 @@ press or an already accepted hold.
   the 192 failing tests. The facade Hero tests now fly through the real
   frame loop and pin Flutter's pop shuttle position. Next I'm fixing the
   material sliver app bar and view collection failures.
+
+## 2026-12-06 (later): test suite recovery after the merge
+
+Incular: 8,645 of 8,856 original Flutter cases compared (97.62%); 7,998 match.
+
+Pushed `d913adbef` and `f49a19652`: expanded display lists in the remaining
+paint tests, two-lobe elevation shadows, and stale contracts realigned
+with Flutter (deferred focus on detached nodes, always-scrollable over
+bouncing, retained conic oval clips, mipmap/cubic filter quality, f64
+clamping cases). The architecture spec reviews the edges the parity
+work added. Local, unpushed: `DragGestureDetector::with_kind` now uses
+its device's pan slop, and raw tap details are dispatched after the
+arena award in the timing tests. Next: move about 100 unit tests that
+the merge left under `src/` into `tests/` (devtools, wgpu, widgets),
+then the remaining ~70 failures, then the ledger's 647 mismatches.

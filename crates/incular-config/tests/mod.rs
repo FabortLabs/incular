@@ -34,3 +34,5 @@ mod flutter350_view_configuration;
 mod lerp_extrapolation;
 #[path = "public_api.rs"]
 mod public_api;
+#[path = "target_platform.rs"]
+mod target_platform;

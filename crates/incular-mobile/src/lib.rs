@@ -21,6 +21,7 @@ mod environment;
 mod feedback;
 pub mod text_offsets;
 
+pub use delayed_frame_wake::DelayedFrameWake;
 pub use entry::{install_application, take_application};
 pub use environment::MobileEnvironment;
 pub use feedback::MobileFeedback;

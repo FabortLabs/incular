@@ -30,6 +30,7 @@ mod transients;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub use application_shell::NativeTrays;
 pub use application_shell::{ShellEventRegistration, ShellEventSink, emit_shell_event};
+pub use auxiliary_positioning::{AuxiliaryWindowGeometry, NativePlacement, plan_auxiliary_window};
 pub use external_drag::ExternalFileDragState;
 #[doc(hidden)]
 pub use platform_menus::{
@@ -38,7 +39,7 @@ pub use platform_menus::{
 };
 pub use platform_services::{
     DefaultDesktopPlatformServices, DesktopApplicationShellServices, DesktopPlatformServices,
-    DesktopSemanticsEvent,
+    DesktopSemanticsEvent, bind_desktop_system_alert,
 };
 #[doc(hidden)]
 #[cfg(not(target_arch = "wasm32"))]

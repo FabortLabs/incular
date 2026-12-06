@@ -8,6 +8,8 @@ mod advanced_input_capabilities;
 mod advanced_input_conversion;
 #[path = "application_activation.rs"]
 mod application_activation;
+#[path = "auxiliary_positioning.rs"]
+mod auxiliary_positioning;
 #[path = "backdrop_filter_execution.rs"]
 mod backdrop_filter_execution;
 #[path = "backdrop_result_reuse.rs"]
@@ -136,8 +138,12 @@ mod platform_menus;
 mod pointer_contract;
 #[path = "pointer_input_native.rs"]
 mod pointer_input_native;
+#[path = "service_accessibility.rs"]
+mod service_accessibility;
 #[path = "slot_trimming.rs"]
 mod slot_trimming;
+#[path = "system_alert.rs"]
+mod system_alert;
 #[path = "translucent_color_blending.rs"]
 mod translucent_color_blending;
 #[path = "two_window_resource_churn.rs"]

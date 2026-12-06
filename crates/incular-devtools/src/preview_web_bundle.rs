@@ -109,6 +109,7 @@ impl<'a> ProbedBindingGenerator<'a> {
         })
     }
 
+    #[cfg(feature = "preview-discovery")]
     pub(crate) fn validate_lock(&self, lock: &Path) -> Result<(), PreviewWebBundleError> {
         self.validate_version(locked_binding_version(&fs::read_to_string(lock)?)?)
     }
@@ -146,6 +147,7 @@ impl PreviewWebBundle {
         Self::prepare_with_version(compiled_wasm, custom_web, &generator, wanted)
     }
 
+    #[cfg(feature = "preview-discovery")]
     pub(crate) fn prepare_with_probed_generator(
         compiled_wasm: &Path,
         cargo_lock: &Path,
@@ -257,96 +259,4 @@ fn tool_result(operation: &'static str, output: Output) -> Result<Output, Previe
         });
     }
     Ok(output)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn version_gate_requires_one_locked_binding_package() {
-        let lock = "[[package]]\nname='wasm-bindgen'\nversion='0.2.5'\n";
-        assert_eq!(locked_binding_version(lock).unwrap(), "0.2.5");
-        assert!(matches!(
-            locked_binding_version(&format!("{lock}{lock}")),
-            Err(PreviewWebBundleError::AmbiguousBindingVersion)
-        ));
-        assert!(matches!(
-            locked_binding_version("version = 4"),
-            Err(PreviewWebBundleError::AmbiguousBindingVersion)
-        ));
-    }
-
-    #[test]
-    fn default_entrypoint_is_written_only_when_missing() {
-        let web = tempfile::tempdir().unwrap();
-        ensure_entrypoint(web.path()).unwrap();
-        let index = web.path().join("index.html");
-        let html = fs::read_to_string(&index).unwrap();
-        assert!(html.contains("import init from './app.js'"));
-        assert!(html.contains("await init()"));
-        fs::write(&index, "custom index").unwrap();
-        ensure_entrypoint(web.path()).unwrap();
-        assert_eq!(fs::read_to_string(index).unwrap(), "custom index");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn probed_binding_version_is_reused_for_both_lock_validation_and_generation() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let root = tempfile::tempdir().unwrap();
-        let executable = root.path().join("fake-wasm-bindgen");
-        fs::write(
-            &executable,
-            r#"#!/bin/sh
-log="${0%/*}/calls"
-if [ "$1" = --version ]; then
-    printf 'probe\n' >> "$log"
-    printf 'wasm-bindgen 0.2.5\n'
-    exit 0
-fi
-printf 'generate\n' >> "$log"
-while [ "$#" -gt 0 ]; do
-    if [ "$1" = --out-dir ]; then
-        printf 'mock js' > "$2/app.js"
-        printf 'mock wasm' > "$2/app_bg.wasm"
-        exit 0
-    fi
-    shift
-done
-exit 3
-"#,
-        )
-        .unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
-        let lock = root.path().join("Cargo.lock");
-        let wasm = root.path().join("compiled.wasm");
-        fs::write(&wasm, "mock input").unwrap();
-        let generator = ProbedBindingGenerator::probe(executable.as_os_str()).unwrap();
-        let write_lock = |version| {
-            fs::write(
-                &lock,
-                format!("[[package]]\nname='wasm-bindgen'\nversion='{version}'\n"),
-            )
-            .unwrap();
-        };
-        write_lock("0.2.6");
-        assert!(matches!(
-            PreviewWebBundle::prepare_with_probed_generator(&wasm, &lock, None, &generator),
-            Err(PreviewWebBundleError::BindingVersion { expected, .. }) if expected == "0.2.6"
-        ));
-        write_lock("0.2.5");
-        let bundle =
-            PreviewWebBundle::prepare_with_probed_generator(&wasm, &lock, None, &generator)
-                .unwrap();
-        assert_eq!(
-            fs::read_to_string(bundle.path().join("app.js")).unwrap(),
-            "mock js"
-        );
-        assert_eq!(
-            fs::read_to_string(root.path().join("calls")).unwrap(),
-            "probe\ngenerate\n"
-        );
-    }
 }

@@ -108,6 +108,8 @@ mod flutter350_transformed_drag_thresholds;
 mod flutter350_upstream_tap_and_drag;
 #[path = "flutter350_upstream_taps.rs"]
 mod flutter350_upstream_taps;
+#[path = "flutter350_velocity_tracker.rs"]
+mod flutter350_velocity_tracker;
 #[path = "flutter350_velocity_tracking_errors.rs"]
 mod flutter350_velocity_tracking_errors;
 #[path = "flutter350_velocity_value.rs"]
