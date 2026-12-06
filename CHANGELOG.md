@@ -1091,6 +1091,11 @@ a version and date when publishing.
 
 ### Fixed
 
+- A Hero's placeholder under an offstage route no longer stops a frame with
+  "pending paint is not recorded on every ancestor". A layout request
+  carrying a repaint now marks each node it dirties as leading to paint,
+  instead of stopping at a parked descendant under a hidden branch.
+
 - `GpuCounters::draw_calls` and `text_draw_calls` count again, now for
   every encoded pass (window frames, offscreen groups and layer-image
   captures). `rectangle_instances`, `glyph_instances` and

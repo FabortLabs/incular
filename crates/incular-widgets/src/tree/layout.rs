@@ -2973,6 +2973,9 @@ impl WidgetTree {
             self.diagnostics.dirty_queue_insertions += 1;
         }
         let needs_layout = flags.contains(DirtyFlags::LAYOUT);
+        let needs_paint = flags.contains(DirtyFlags::PAINT);
+        // The topmost node this walk dirtied, where paint propagation resumes.
+        let mut top = id;
         let mut current = Some(id);
         while let Some(render) = current {
             if needs_layout {
@@ -2984,6 +2987,14 @@ impl WidgetTree {
                 && self.is_selection_accessory_layout_boundary(render);
             let node = self.render_live_mut(render, "dirty propagation render must remain live");
             node.dirty.insert(flags);
+            // Every node that receives PAINT must lead the paint pass to it.
+            // The ancestor walk in `propagate_subtree_paint` stops at the
+            // first marked node, which can be a parked descendant under a
+            // hidden branch, so mark each node here as the walk passes it.
+            if needs_paint {
+                node.subtree_needs_paint = true;
+            }
+            top = render;
             // Overlay placement lays this child out independently. Its
             // content cannot change the anchor stack's layout geometry.
             if deferred_popup {
@@ -3010,8 +3021,10 @@ impl WidgetTree {
                 None
             };
         }
-        if flags.contains(DirtyFlags::PAINT) {
-            self.propagate_subtree_paint(id);
+        if needs_paint
+            && let Some(parent) = self.renders.get(top.0).and_then(|node| node.parent)
+        {
+            self.propagate_subtree_paint(parent);
         }
         self.mark_render_semantics(id, SemanticsDirty::Node);
     }
