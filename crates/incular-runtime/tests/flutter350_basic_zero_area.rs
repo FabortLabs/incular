@@ -197,8 +197,10 @@ fn empty_custom_paint_completes_a_frame_in_a_zero_sized_physical_view() {
         let (display, _) = runtime
             .run_frame(Constraints::tight(runtime.environment().viewport))
             .unwrap();
+        // Moving the painter draws it through a translation slot; expanding
+        // applies the slot table so only transforms remain.
         assert!(
-            display.commands().iter().all(|cmd| matches!(
+            display.expanded().commands().iter().all(|cmd| matches!(
                 cmd,
                 incular_rendering::PaintCommand::PushTransform { .. }
                     | incular_rendering::PaintCommand::PopTransform

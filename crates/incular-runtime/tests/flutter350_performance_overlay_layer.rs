@@ -197,3 +197,114 @@ fn masked_overlay_uses_the_application_hubs_sample_and_releases_observation() {
     assert!(graph_rects(&frame(&mut app)).is_empty());
     assert!(!app.performance_hub().observed());
 }
+
+#[test]
+fn selected_overlay_paints_only_requested_rows_and_live_samples() {
+    use incular_runtime::{
+        BudgetStatistics, FrameRecord, FrameTimings, GpuSample, PerformanceSnapshot, Signal,
+        WindowPerformance,
+    };
+    use incular_widgets::{Center, PerformanceOverlayOption as OptionBit, SizedBox};
+
+    const BACKGROUND: Color = Color::rgba(12, 14, 18, 216);
+    const WITHIN_BUDGET: Color = Color::rgba(81, 200, 137, 255);
+    const OVER_BUDGET: Color = Color::rgba(239, 98, 105, 255);
+
+    let mask = Signal::new(
+        OptionBit::VisualizeEngineStatistics.mask()
+            | OptionBit::VisualizeRasterizerStatistics.mask(),
+    );
+    let mut app = Application::new({
+        let mask = mask.clone();
+        move |_| {
+            Directionality::new(
+                TextDirection::Ltr,
+                Center::new(
+                    SizedBox::new()
+                        .width(120.)
+                        .child(PerformanceOverlay::with_options_mask(mask.get())),
+                ),
+            )
+            .into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let frame = |app: &mut Application| {
+        app.run_window_frame_at(
+            window,
+            Constraints::tight(Size::new(400., 300.)),
+            Instant::now(),
+        )
+        .unwrap()
+        .unwrap()
+        .0
+    };
+    let rects = |list: &DisplayList| {
+        list.expanded()
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::Rect { rect, color } => Some((rect.size, *color)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let colors = |list: &DisplayList| {
+        rects(list)
+            .into_iter()
+            .map(|(_, color)| color)
+            .collect::<Vec<_>>()
+    };
+    let mut snapshot = PerformanceSnapshot {
+        budget: BudgetStatistics {
+            budget_us: Some(16_000.),
+            ..Default::default()
+        },
+        windows: vec![WindowPerformance {
+            latest: Some(FrameRecord {
+                frame: 1,
+                timings: FrameTimings {
+                    cpu_total: 8_000,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            gpu: Some(GpuSample {
+                supported: true,
+                frame: 1,
+                main_pass_us: 24_000.,
+            }),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let _ = frame(&mut app);
+    assert!(app.performance_hub().observed());
+    app.performance_hub().publish(snapshot.clone());
+
+    // Rasterizer row first, then engine; each a background and one sample.
+    let both = frame(&mut app);
+    assert_eq!(
+        colors(&both),
+        [BACKGROUND, OVER_BUDGET, BACKGROUND, WITHIN_BUDGET]
+    );
+    assert_eq!(rects(&both)[0].0, Size::new(120., 80.));
+
+    snapshot.windows[0].gpu = None;
+    app.performance_hub().publish(snapshot);
+    mask.set(OptionBit::DisplayEngineStatistics.mask());
+    let engine_only = frame(&mut app);
+    assert_eq!(rects(&engine_only), [(Size::new(120., 80.), BACKGROUND)]);
+    assert!(
+        engine_only
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command, PaintCommand::GlyphRun { .. }))
+    );
+
+    mask.set(0);
+    assert!(colors(&frame(&mut app)).is_empty());
+    assert!(!app.performance_hub().observed());
+}
