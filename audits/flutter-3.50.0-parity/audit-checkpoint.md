@@ -1057,3 +1057,11 @@ press or an already accepted hold.
   normalized output. The audit still has 8,645 of 8,856 original cases
   compared (97.62%), with 7,998 matches. Next are the wider 1/8 and 1/16
   paths, where Impeller changes the tap count.
+
+- 6 December 2026. Incular: 8,645 of 8,856 original Flutter cases
+  compared (97.62%); 7,998 match. The parity branch is merged into
+  master and every crate's tests now build as one binary. A Hero placeholder under an
+  offstage route no longer breaks paint invariants, which fixes 37 of
+  the 192 failing tests. The facade Hero tests now fly through the real
+  frame loop and pin Flutter's pop shuttle position. Next I'm fixing the
+  material sliver app bar and view collection failures.
