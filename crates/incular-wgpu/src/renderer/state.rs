@@ -322,7 +322,7 @@ impl WgpuRenderer {
         )
         .map_err(RendererError::SurfaceAlpha)?;
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             format,
             width: 1,
             height: 1,
@@ -413,6 +413,7 @@ impl WgpuRenderer {
                 alpha_plan,
                 stencil: None,
                 presentation: WindowGpuPresentation::new(size),
+                headless_frame: None,
             },
             device: device.clone(),
             queue,
@@ -765,7 +766,7 @@ impl WgpuRenderer {
             .clone()
     }
     pub fn resize(&mut self, size: PhysicalSize) {
-        if self.window_gpu.native.is_none() || !self.window_gpu.presentation.resize(size) {
+        if !self.window_gpu.presentation.resize(size) {
             return;
         }
         self.config.width = size.width;
@@ -773,6 +774,22 @@ impl WgpuRenderer {
         self.presented_scene = None;
         if let Some(native) = &self.window_gpu.native {
             native.surface.configure(&self.device, &self.config);
+        } else {
+            self.window_gpu.headless_frame =
+                Some(self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("headless frame"),
+                    size: wgpu::Extent3d {
+                        width: size.width,
+                        height: size.height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: self.config.format,
+                    usage: self.config.usage,
+                    view_formats: &[],
+                }));
         }
         if self.window_gpu.stencil.take().is_some() {
             self.counters.stencil_texture_recreations += 1;

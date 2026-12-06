@@ -6,6 +6,12 @@ a version and date when publishing.
 ## Unreleased
 
 ### Added
+- `incular-wgpu`: a headless `WgpuRenderer` renders full window frames once
+  `resize` gives it a size. `render` draws through the window's retained
+  caches into an owned target, and `request_capture`/`take_capture` read it
+  back, so window-frame behavior can be tested without a surface.
+- `incular-wgpu`: `tessellate_hairline` and `PathMesh::hard_edge_rect` are
+  public, next to `tessellate_path`.
 
 - Building blocks that custom shells and embedders can reuse, now public and
   tested from `tests/`:

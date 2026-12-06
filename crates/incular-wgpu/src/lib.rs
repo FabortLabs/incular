@@ -73,10 +73,6 @@ mod render_passes;
 mod render_plan;
 mod renderer;
 mod resources;
-#[cfg(test)]
-#[allow(dead_code)]
-#[path = "../shader_source.rs"]
-mod shader_source;
 mod surface;
 
 pub use batching::{BatchPlan, RectangleBatch, RectangleInstance};
@@ -84,7 +80,7 @@ pub use diagnostics::{
     AcquisitionDisposition, CapturedFrame, FrameOutcome, FrameSkipReason, GpuCounters,
     GpuFrameTimings, RenderStats, RendererError, SurfaceAcquisitionStatus, unsupported_effect,
 };
-pub use geometry::{PathMesh, tessellate_path};
+pub use geometry::{PathMesh, tessellate_hairline, tessellate_path};
 pub use glyphs::{
     AtlasEntry, CoverageHistogram, GLYPH_ATLAS_PADDING, GlyphAtlas, GlyphAtlasClass,
     GlyphAtlasMemory, GlyphCacheKey, GlyphInstanceKey, GlyphRasterDebug, GlyphRasterRequest,
@@ -116,6 +112,3 @@ pub(crate) use pipelines::*;
 pub(crate) use render_passes::*;
 pub(crate) use render_plan::*;
 pub(crate) use resources::SharedGpuGradient;
-
-#[cfg(all(test, not(incular_d3d11)))]
-mod rounded_border_readback_test;

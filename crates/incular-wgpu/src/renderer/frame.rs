@@ -74,9 +74,25 @@ impl FrameTally {
     }
 }
 
+/// The texture a frame draws into: the window surface's next image, or the
+/// owned target of a renderer without a surface.
+pub(super) enum FrameTexture {
+    Surface(wgpu::SurfaceTexture),
+    Headless(wgpu::Texture),
+}
+
+impl FrameTexture {
+    fn texture(&self) -> &wgpu::Texture {
+        match self {
+            Self::Surface(frame) => &frame.texture,
+            Self::Headless(texture) => texture,
+        }
+    }
+}
+
 pub(super) enum SurfaceAcquisition {
     Ready {
-        frame: wgpu::SurfaceTexture,
+        frame: FrameTexture,
         reconfigure_after_present: bool,
     },
     Deferred(FrameSkipReason),
@@ -85,9 +101,13 @@ pub(super) enum SurfaceAcquisition {
 impl WgpuRenderer {
     pub(super) fn acquire_surface_texture(&mut self) -> Result<SurfaceAcquisition, RendererError> {
         let Some(native) = &self.window_gpu.native else {
-            return Ok(SurfaceAcquisition::Deferred(
-                FrameSkipReason::UnconfiguredSurface,
-            ));
+            return Ok(match &self.window_gpu.headless_frame {
+                Some(texture) => SurfaceAcquisition::Ready {
+                    frame: FrameTexture::Headless(texture.clone()),
+                    reconfigure_after_present: false,
+                },
+                None => SurfaceAcquisition::Deferred(FrameSkipReason::UnconfiguredSurface),
+            });
         };
         #[cfg(incular_d3d11)]
         native.surface.check_configuration()?;
@@ -115,7 +135,7 @@ impl WgpuRenderer {
                     _ => return Err(RendererError::SurfaceAcquisitionMismatch),
                 };
                 Ok(SurfaceAcquisition::Ready {
-                    frame,
+                    frame: FrameTexture::Surface(frame),
                     reconfigure_after_present,
                 })
             }
@@ -927,7 +947,7 @@ impl WgpuRenderer {
             }
         };
         let view = frame
-            .texture
+            .texture()
             .create_view(&wgpu::TextureViewDescriptor::default());
         let presentation_target = if self.alpha_plan.requires_straight_alpha_conversion() {
             self.ensure_presentation_target();
@@ -961,7 +981,7 @@ impl WgpuRenderer {
             let first = presentation_target
                 .clone()
                 .unwrap_or_else(|| OffscreenTarget {
-                    _color: frame.texture.clone(),
+                    _color: frame.texture().clone(),
                     color_view: view.clone(),
                     width: target_width,
                     height: target_height,
@@ -1053,13 +1073,17 @@ impl WgpuRenderer {
             draw_calls += self.present_straight_alpha_target(target, &view)?;
         }
         if self.capture_requested {
-            self.last_capture = Some(self.capture_surface_texture(&frame.texture));
+            self.last_capture = Some(self.capture_surface_texture(frame.texture()));
             self.capture_requested = false;
         }
-        #[cfg(incular_d3d11)]
-        self.queue.present(frame)?;
-        #[cfg(not(incular_d3d11))]
-        self.queue.present(frame);
+        match frame {
+            #[cfg(incular_d3d11)]
+            FrameTexture::Surface(frame) => self.queue.present(frame)?,
+            #[cfg(not(incular_d3d11))]
+            FrameTexture::Surface(frame) => self.queue.present(frame),
+            // Nothing to present; the readback above, if any, has the pixels.
+            FrameTexture::Headless(_) => {}
+        }
         if reconfigure_after_present {
             if let Some(native) = &self.window_gpu.native {
                 native.surface.configure(&self.device, &self.config);
@@ -1153,148 +1177,5 @@ impl WgpuRenderer {
             pipelines_created: (after.total_pipeline_creations()
                 - before.total_pipeline_creations()) as u32,
         }))
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32"), not(incular_d3d11)))]
-mod opacity_source_lifetime {
-    use super::*;
-    use incular_core::Color;
-    use incular_rendering::LayerTree;
-
-    #[test]
-    fn morphology_caches_follow_the_content_of_a_same_size_crop() {
-        use incular_rendering::MorphologyOp;
-
-        let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
-            Ok(renderer) => renderer,
-            Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
-                eprintln!("No GPU renderer for morphology cache check: {error}");
-                return;
-            }
-            Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
-        };
-        renderer.target_width = 16;
-        renderer.target_height = 16;
-        let layer = LayerTree::new().create_transform(Transform::IDENTITY);
-        let tile = |x, y, width, height| {
-            Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
-        };
-        let commands = [PaintCommand::Rect {
-            rect: tile(3., 3., 4., 4.),
-            color: Color::WHITE,
-        }];
-        let render = |renderer: &mut WgpuRenderer, x| {
-            let group = LayerGroup {
-                commands: &commands,
-                scale: 1.,
-                layer,
-                generation: 42,
-                bounds: tile(-8. + x, -8., 32., 32.),
-                parent_clip: ClipState::Unbounded,
-                translation: Offset::new(x, 0.),
-            };
-            assert!(
-                renderer
-                    .lower_morphology_group(group, MorphologyOp::Dilate, [2, 2], None)
-                    .unwrap()
-                    .is_some()
-            );
-            let source = &renderer.offscreen_cache[&layer];
-            assert_eq!((source.width, source.height), (20, 20));
-            (source.revision, renderer.effect_cache[&layer].revision)
-        };
-        let first = render(&mut renderer, 0.);
-        assert_eq!(first, render(&mut renderer, 0.));
-        let moved = render(&mut renderer, 2.);
-        assert_ne!(first.0, moved.0);
-        assert_ne!(first.1, moved.1);
-        assert_eq!(moved, render(&mut renderer, 2.));
-    }
-
-    #[test]
-    fn withdrawn_opacity_sources_leave_the_live_window_cache_on_the_next_render_attempt() {
-        let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
-            Ok(renderer) => renderer,
-            Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
-                eprintln!("No GPU renderer for cache retirement: {error}");
-                return;
-            }
-            Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
-        };
-        renderer.target_width = 16;
-        renderer.target_height = 16;
-        let mut tree = LayerTree::new();
-        let root = tree.create_transform(Transform::IDENTITY);
-        let retiring = tree.create_opacity(128. / 255.);
-        let other = tree.create_opacity(128. / 255.);
-        let picture = |tree: &mut LayerTree, x| {
-            let rect = Rect::from_origin_size(Offset::new(x, 0.), Size::new(4., 4.));
-            let mut scene = DisplayList::new();
-            scene.push(PaintCommand::Rect {
-                rect,
-                color: Color::WHITE,
-            });
-            tree.create_picture(scene, rect)
-        };
-        let first = picture(&mut tree, 0.);
-        let second = picture(&mut tree, 8.);
-        tree.set_children(retiring, vec![first]);
-        tree.set_children(other, vec![second]);
-        tree.set_children(root, vec![retiring, other]);
-        tree.set_root(root);
-
-        // Lower through the actual window preparation path to populate
-        // its persistent targets. Headless render attempts skip surface
-        // acquisition but must still apply the scene's retirements.
-        let populate = |renderer: &mut WgpuRenderer, list: &DisplayList| {
-            renderer
-                .lower_commands(
-                    list.commands(),
-                    1.,
-                    Transform::IDENTITY,
-                    ClipState::Unbounded,
-                )
-                .unwrap()
-        };
-        populate(&mut renderer, &tree.flatten());
-        assert_eq!(renderer.offscreen_cache.len(), 2);
-        assert!(renderer.offscreen_cache.contains_key(&retiring));
-        assert!(renderer.offscreen_cache.contains_key(&other));
-        let original_bytes = renderer.counters.offscreen_cached_bytes;
-        let misses = renderer.counters.offscreen_group_cache_misses;
-
-        tree.update_opacity(retiring, 200. / 255.);
-        let fractional = tree.flatten();
-        assert!(fractional.retired_opacity_sources().is_empty());
-        populate(&mut renderer, &fractional);
-        assert_eq!(renderer.counters.offscreen_group_cache_misses, misses);
-        assert_eq!(renderer.counters.offscreen_cached_bytes, original_bytes);
-
-        tree.update_opacity(retiring, 1.);
-        let direct = tree.flatten();
-        assert!(matches!(
-            renderer.render(&direct, 1.).unwrap(),
-            FrameOutcome::Skipped(FrameSkipReason::UnconfiguredSurface)
-        ));
-        assert_eq!(renderer.offscreen_cache.len(), 1);
-        assert!(!renderer.offscreen_cache.contains_key(&retiring));
-        let other_bytes = renderer.offscreen_cache[&other].bytes;
-        assert_eq!(renderer.counters.offscreen_cached_bytes, other_bytes);
-
-        tree.update_opacity(retiring, 200. / 255.);
-        populate(&mut renderer, &tree.flatten());
-        assert_eq!(renderer.counters.offscreen_group_cache_misses, misses + 1);
-        assert_eq!(renderer.offscreen_cache.len(), 2);
-
-        tree.set_children(retiring, vec![]);
-        let empty = tree.flatten();
-        let _ = renderer.render(&empty, 1.).unwrap();
-        assert!(!renderer.offscreen_cache.contains_key(&retiring));
-        assert!(renderer.offscreen_cache.contains_key(&other));
-        assert_eq!(renderer.counters.offscreen_cached_bytes, other_bytes);
-        let evictions = renderer.counters.offscreen_texture_evictions;
-        let _ = renderer.render(&empty, 1.).unwrap();
-        assert_eq!(renderer.counters.offscreen_texture_evictions, evictions);
     }
 }

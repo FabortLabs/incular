@@ -14,16 +14,22 @@ mod built_in_shaders;
 mod clip_geometry;
 #[path = "color_filter_stage.rs"]
 mod color_filter_stage;
+#[path = "compound_stroke_scan.rs"]
+mod compound_stroke_scan;
 #[path = "convex_clip_coverage.rs"]
 mod convex_clip_coverage;
 #[path = "deferred_pipeline.rs"]
 mod deferred_pipeline;
+#[path = "destination_composition_frames.rs"]
+mod destination_composition_frames;
 #[path = "driver_workarounds.rs"]
 mod driver_workarounds;
 #[path = "effect_sampling.rs"]
 mod effect_sampling;
 #[path = "elliptical_rrect_clip.rs"]
 mod elliptical_rrect_clip;
+#[path = "flutter350_backdrop_source_layer.rs"]
+mod flutter350_backdrop_source_layer;
 #[path = "flutter350_canvas_arc.rs"]
 mod flutter350_canvas_arc;
 #[path = "flutter350_canvas_clip_difference.rs"]
@@ -60,6 +66,8 @@ mod flutter350_canvas_src;
 mod flutter350_canvas_vertices;
 #[path = "flutter350_debug_clip_bypass.rs"]
 mod flutter350_debug_clip_bypass;
+#[path = "flutter350_glyph_hints.rs"]
+mod flutter350_glyph_hints;
 #[path = "flutter350_half_alpha_blending.rs"]
 mod flutter350_half_alpha_blending;
 #[path = "flutter350_image_edge_coverage.rs"]
@@ -90,16 +98,26 @@ mod frame_outcomes;
 mod glyph_position;
 #[path = "glyph_uploads.rs"]
 mod glyph_uploads;
+#[path = "hairline_destination_readback.rs"]
+mod hairline_destination_readback;
+#[path = "headless_window_frames.rs"]
+mod headless_window_frames;
 #[path = "indirect_validation.rs"]
 mod indirect_validation;
 #[path = "instance_upload_reuse.rs"]
 mod instance_upload_reuse;
 #[path = "lazy_glyph_rasterization.rs"]
 mod lazy_glyph_rasterization;
+#[path = "matrix_filter_ink.rs"]
+mod matrix_filter_ink;
 #[path = "memory_report.rs"]
 mod memory_report;
 #[path = "parsed_font_retention.rs"]
 mod parsed_font_retention;
+#[path = "path_meshes.rs"]
+mod path_meshes;
+#[path = "path_placement_readback.rs"]
+mod path_placement_readback;
 #[path = "picture_batches.rs"]
 mod picture_batches;
 #[path = "picture_destination_clip.rs"]
@@ -112,6 +130,8 @@ mod projective_group_readback;
 mod renderer;
 #[path = "shader_mask_blend.rs"]
 mod shader_mask_blend;
+#[path = "shader_mask_overflow.rs"]
+mod shader_mask_overflow;
 #[path = "shared_glyph_pages.rs"]
 mod shared_glyph_pages;
 #[path = "shared_gradient_textures.rs"]
@@ -122,12 +142,16 @@ mod shared_image_textures;
 mod slot_motion;
 #[path = "soft_clip_table.rs"]
 mod soft_clip_table;
+#[path = "subpixel_border_readback.rs"]
+mod subpixel_border_readback;
 #[path = "surface.rs"]
 mod surface;
 #[path = "surface_api.rs"]
 mod surface_api;
 #[path = "surface_ownership.rs"]
 mod surface_ownership;
+#[path = "sweep_sector_readback.rs"]
+mod sweep_sector_readback;
 #[path = "unsupported_effects.rs"]
 mod unsupported_effects;
 #[path = "variable_glyphs.rs"]

@@ -822,6 +822,8 @@ pub struct WindowGpuState {
     /// stencil clip and released on resize. Most UIs never need it.
     pub(crate) stencil: Option<(wgpu::Texture, wgpu::TextureView)>,
     pub(crate) presentation: WindowGpuPresentation,
+    /// The frame a renderer without a surface draws into once it has a size.
+    pub(crate) headless_frame: Option<wgpu::Texture>,
 }
 impl WindowGpuState {
     #[must_use]
