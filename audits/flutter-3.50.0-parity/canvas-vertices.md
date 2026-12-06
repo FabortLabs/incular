@@ -89,3 +89,13 @@ and radial or sweep shading. The same four failed after restoring the
 native vertex interpolation declarations. For example, the first
 premultiplied-color mismatch has alpha 116 on both sides and blue 37
 on Windows Vulkan versus 40 in the fixture. This remains open.
+
+The premultiplied-color case now passes separately. All six differing
+pixels matched a CPU reconstruction that rounded each premultiplied
+color channel to the nearest byte, including an exact value of about
+17.50018 that the Windows target converted to 17. WGPU now rounds the
+premultiplied interpolant in the unshaded colored-mesh shader. Windows
+Vulkan and DX12 match all three reference frames for indexed colors,
+a single triangle, and overlapping triangles. A fresh Flutter 3.50.0
+capture matched those fixture bytes. The three gradient comparisons
+remain open.

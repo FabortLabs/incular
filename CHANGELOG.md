@@ -918,6 +918,8 @@ a version and date when publishing.
   browser renderer reads clip data from a texture and uses shader
   operations available on WebGL2.
 
+- Canvas vertex colors round consistently when blended at partial opacity.
+
 - Projective transforms now use either sign of a finite, nonzero
   homogeneous divisor for pointer input, while retaining separate
   visibility clipping for paint.

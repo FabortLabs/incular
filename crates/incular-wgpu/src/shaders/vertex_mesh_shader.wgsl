@@ -129,7 +129,14 @@ fn draw_color(input: Out) -> vec4<f32> {
     if ((ab != bc) == ca) { discard; }
   }
   let vertex = clamp(input.color, vec4<f32>(0.), vec4<f32>(1.));
-  if (input.shading.x == 0.) { return vertex; }
+  if (input.shading.x == 0.) {
+    if (input.has_colors != 0u) {
+      // Round the premultiplied interpolant before fixed-function blending.
+      // Some UNorm target implementations lose precision near half a byte.
+      return floor(vertex * 255. + 0.5) / 255.;
+    }
+    return vertex;
+  }
   let sample = gradient_parameter(
     input.texture, input.shading.x, input.gradient, input.gradient_params, true,
   );

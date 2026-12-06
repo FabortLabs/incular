@@ -986,3 +986,9 @@ press or an already accepted hold.
   Windows Vulkan still differed in four vertex pixel comparisons
   with the original native interpolation. The next renderer comparison
   is the vertex color and texture-coordinate rounding in those cases.
+
+- 6 December 2026. Compared 8,645 of 8,856 original registrations (97.62%),
+  with 7,998 matches. The unshaded vertex-color rounding fix matches
+  three fresh Flutter fixture frames on both Windows Vulkan and DX12.
+  Next, compare the ordinary Canvas image pixel with matched coverage
+  and a two-level red difference.
