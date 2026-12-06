@@ -13,8 +13,7 @@
 //! embedder instead of starting an event loop.
 
 mod accessibility;
-#[cfg(any(target_os = "android", test))]
-mod back_bridge;
+pub mod back_bridge;
 #[cfg(target_os = "android")]
 mod shell;
 

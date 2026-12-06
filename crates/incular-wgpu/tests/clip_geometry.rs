@@ -85,14 +85,6 @@ fn rotated_rrect_fallback_tessellates_to_diamond_mesh() {
 }
 
 #[test]
-fn rotated_oval_fallback_tessellates_to_ellipse_mesh() {
-    let path = flatten_clip_under(Transform::rotation(0.5), |tree| {
-        tree.create_clip_oval(Rect::from_origin_size(Offset::ZERO, Size::new(40., 20.)))
-    });
-    assert_mesh_follows_shape(&path);
-}
-
-#[test]
 fn rounded_superellipse_inset_stencil_stays_within_its_edges() {
     use incular_rendering::CornerRadii;
 

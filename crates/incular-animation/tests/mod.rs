@@ -6,6 +6,8 @@
 mod animation_behavior;
 #[path = "animation_graph.rs"]
 mod animation_graph;
+#[path = "controller_dispose.rs"]
+mod controller_dispose;
 #[path = "flutter350_animation_controller_targets.rs"]
 mod flutter350_animation_controller_targets;
 #[path = "flutter350_animation_from_listenable.rs"]

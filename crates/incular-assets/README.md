@@ -4,7 +4,7 @@
 
 | Contract | Status |
 | --- | --- |
-| Ownership | Font identities, shared font bytes and asset bundles. |
+| Ownership | Font identities, shared font bytes, asset bundles and manifest metadata. |
 | API class | application; re-exports and path overrides follow the [architecture contract](https://github.com/FabortLabs/incular/blob/master/system-design/ARCHITECTURE.md). |
 | Support | Asset bundles and manifest metadata; raster decoding belongs to `incular-image`. |
 

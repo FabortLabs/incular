@@ -163,13 +163,15 @@ fn commands_keep_painter_order() {
 fn filter_quality_maps_to_sampler() {
     assert_eq!(FilterQuality::None.sampling(), ImageSampling::Nearest);
     assert_eq!(FilterQuality::Low.sampling(), ImageSampling::Linear);
+    // Flutter's engine samples medium with linear mipmaps and high with
+    // a cubic resampler.
     assert_eq!(
         ImageSampling::from(FilterQuality::Medium),
-        ImageSampling::Linear
+        ImageSampling::LinearMipmap
     );
     assert_eq!(
         ImageSampling::from(FilterQuality::High),
-        ImageSampling::Linear
+        ImageSampling::MatrixCubic
     );
 }
 
@@ -1511,20 +1513,23 @@ fn rrect_under_rotation_emits_path_not_box() {
 }
 
 #[test]
-fn oval_under_rotation_emits_path() {
-    let command = flatten_clip_under(Transform::rotation(0.5), |tree| {
-        tree.create_clip_oval(Rect::from_origin_size(Offset::ZERO, Size::new(40., 20.)))
-    });
-    let PaintCommand::PushClipPath { path, .. } = command else {
-        panic!("rotated oval must fall back to a path, got {command:?}");
+fn oval_under_rotation_keeps_the_conic_and_its_transform() {
+    // A rotated oval stays a conic primitive in its local space, carrying
+    // the world transform, so the renderer can scan-convert or apply
+    // analytic coverage exactly instead of meshing an approximation.
+    let rect = Rect::from_origin_size(Offset::ZERO, Size::new(40., 20.));
+    let world = Transform::rotation(0.5);
+    let command = flatten_clip_under(world, |tree| tree.create_clip_oval(rect));
+    let PaintCommand::PushClipOval {
+        rect: local,
+        clip_transform,
+        ..
+    } = command
+    else {
+        panic!("rotated oval must keep its conic clip, got {command:?}");
     };
-    let bounds = path.bounds().expect("nonempty clip path");
-    let corner = Offset::new(bounds.origin.x + bounds.size.width, bounds.origin.y);
-    assert!(bounds.contains(corner), "sanity: corner in bounds");
-    assert!(
-        !path.contains(corner, FillRule::NonZero),
-        "rotated oval path must exclude its bounding-box corner"
-    );
+    assert_eq!(local, rect);
+    assert_eq!(clip_transform, Some(world));
 }
 
 #[test]
@@ -1798,11 +1803,12 @@ fn curve_count(path: &Path) -> usize {
         .count()
 }
 
-fn fallback_oval_under(world: Transform) -> Path {
+fn fallback_rrect_under(world: Transform) -> Path {
     let mut tree = LayerTree::new();
-    // Radii (100,50): large enough that kurbo's tolerance subdivision
-    // (floored at 4 segments) visibly differs between tolerances.
-    let clip = tree.create_clip_oval(Rect::from_origin_size(Offset::ZERO, Size::new(200., 100.)));
+    let clip = tree.create_clip_rrect(RRect::uniform(
+        Rect::from_origin_size(Offset::ZERO, Size::new(200., 100.)),
+        40.,
+    ));
     let picture = tree.create_picture(
         DisplayList::new(),
         Rect::from_origin_size(Offset::new(200., 200.), Size::new(10., 10.)),
@@ -1824,22 +1830,14 @@ fn fallback_oval_under(world: Transform) -> Path {
 }
 
 #[test]
-fn fallback_keeps_curves_with_tolerance_subdivision() {
-    // The fallback is an approximation by construction: kurbo subdivides
-    // arcs into cubic segments within tolerance, so curves survive but
-    // their count follows the tolerance. At 8x magnification the local
-    // tolerance tightens 8x for the same 0.1 world-space target, which
-    // must subdivide a full ellipse further than at 1x. (Quarter-arcs
-    // fit one cubic at any sane tolerance, so corners cannot show this.)
-    let near = fallback_oval_under(Transform::rotation(0.5).then(Transform::scale(1.)));
-    let far = fallback_oval_under(Transform::rotation(0.5).then(Transform::scale(8.)));
-    let near_curves = curve_count(&near);
-    let far_curves = curve_count(&far);
-    assert!(near_curves > 0, "arcs stay curves, not lines");
-    assert!(
-        far_curves > near_curves,
-        "tighter local tolerance must subdivide further: 1x has {near_curves} curves, 8x has {far_curves}"
-    );
+fn rotated_rrect_fallback_keeps_its_corners_as_curves() {
+    // Rounded rects are the remaining tolerance-driven fallback: rotated
+    // corners stay curve segments at every magnification instead of
+    // degrading to line strips.
+    for scale in [1., 8.] {
+        let path = fallback_rrect_under(Transform::rotation(0.5).then(Transform::scale(scale)));
+        assert!(curve_count(&path) >= 4, "{scale}x: {path:?}");
+    }
 }
 
 /// A clip layer under a rotation (forcing the path fallback for every
@@ -1886,7 +1884,7 @@ fn fallback_path_identity_stable_for_all_variants() {
     // Every variant that emits a path memoizes it: repeated unchanged
     // flattens keep one path identity (and one backend mesh).
     type Maker = fn(&mut LayerTree) -> LayerId;
-    let makers: [(&str, Maker); 3] = [
+    let makers: [(&str, Maker); 2] = [
         ("rect", |tree| {
             tree.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::new(60., 30.)))
         }),
@@ -1895,9 +1893,6 @@ fn fallback_path_identity_stable_for_all_variants() {
                 Rect::from_origin_size(Offset::ZERO, Size::new(40., 40.)),
                 8.,
             ))
-        }),
-        ("oval", |tree| {
-            tree.create_clip_oval(Rect::from_origin_size(Offset::ZERO, Size::new(40., 20.)))
         }),
     ];
     for (name, make) in makers {

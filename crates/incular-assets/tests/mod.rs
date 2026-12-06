@@ -20,3 +20,5 @@ mod flutter_asset_bundle_parity;
 mod network_bundle;
 #[path = "public_api.rs"]
 mod public_api;
+#[path = "shared_parse_waits.rs"]
+mod shared_parse_waits;

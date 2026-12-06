@@ -117,24 +117,3 @@ impl Drop for ParseWait {
             .remove(&self.0);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_completed_wait_cannot_report_a_cycle_before_the_waiter_wakes() {
-        let other = thread::spawn(|| thread::current().id()).join().unwrap();
-        let complete = Arc::new(WaitTarget {
-            owner: thread::current().id(),
-            complete: AtomicBool::new(true),
-        });
-        PARSE_WAITS.lock().unwrap().insert(other, complete);
-        let _stale_wait_cleanup = ParseWait(other);
-        let unfinished = Arc::new(WaitTarget {
-            owner: other,
-            complete: AtomicBool::new(false),
-        });
-        assert!(ParseWait::for_owner(&unfinished, "new-reservation").is_ok());
-    }
-}

@@ -33,12 +33,12 @@ platform-verifier = ["dep:jni", "dep:rustls-platform-verifier"]
 [dependencies]
 incular-accessibility = { workspace = true }
 incular-mobile = { workspace = true }
+incular-platform = { workspace = true }
 incular-runtime = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 incular-config = { workspace = true }
 incular-core = { workspace = true }
-incular-platform = { workspace = true }
 incular-wgpu = { workspace = true }
 jni = { workspace = true, optional = true }
 jni-sys = { workspace = true }

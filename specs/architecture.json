@@ -347,7 +347,7 @@
       "name": "incular-assets",
       "default_api_class": "application",
       "owner": "Font identities, shared font bytes, asset bundles and manifest metadata.",
-      "support": "Asset bundles and manifest metadata; raster decoding belongs to incular-image.",
+      "support": "Asset bundles and manifest metadata; raster decoding belongs to `incular-image`.",
       "allowed_dependencies": [
         "incular-core"
       ],
@@ -574,6 +574,7 @@
       "owner": "Application route stacks, routing, restoration and route composition.",
       "support": "Available; duplicated widget navigation state consolidates in G.",
       "allowed_dependencies": [
+        "incular-animation",
         "incular-core",
         "incular-widgets"
       ],
@@ -599,6 +600,7 @@
       "support": "Available; backend resources belong to WGPU.",
       "allowed_dependencies": [
         "incular-assets",
+        "incular-config",
         "incular-core",
         "incular-image"
       ],
@@ -617,10 +619,12 @@
         "incular-config",
         "incular-core",
         "incular-devtools-protocol",
+        "incular-gestures",
         "incular-image",
         "incular-navigation",
         "incular-platform",
         "incular-rendering",
+        "incular-scroll",
         "incular-semantics",
         "incular-text",
         "incular-widgets"
@@ -661,6 +665,7 @@
         "incular-assets",
         "incular-config",
         "incular-core",
+        "incular-gestures",
         "incular-rendering"
       ],
       "path": "crates/incular-text",

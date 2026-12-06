@@ -21,6 +21,8 @@ mod registration;
 mod incular;
 #[path = "../../incular-accessibility/tests/mod.rs"]
 mod incular_accessibility;
+#[path = "../../incular-android/tests/mod.rs"]
+mod incular_android;
 #[path = "../../incular-animation/tests/mod.rs"]
 mod incular_animation;
 #[path = "../../incular-assets/tests/mod.rs"]
