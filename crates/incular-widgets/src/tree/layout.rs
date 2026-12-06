@@ -3021,9 +3021,7 @@ impl WidgetTree {
                 None
             };
         }
-        if needs_paint
-            && let Some(parent) = self.renders.get(top.0).and_then(|node| node.parent)
-        {
+        if needs_paint && let Some(parent) = self.renders.get(top.0).and_then(|node| node.parent) {
             self.propagate_subtree_paint(parent);
         }
         self.mark_render_semantics(id, SemanticsDirty::Node);
