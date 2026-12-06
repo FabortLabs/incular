@@ -47,3 +47,10 @@ and DX12 return `[95, 160, 32, 89]` and the fixture has `[97, 160, 32, 89]`.
 The same pixel differs with the branch's original shaders. Coverage
 alpha matches at this pixel. The related atlas Overlay check differs
 by one red level at two fully opaque pixels.
+
+The fractional nearest-neighbor case now matches. WGPU computes the
+ordinary image's premultiplied color and rounds fractional coverage
+before source-over blending. The clip shader applies coverage to the
+premultiplied channels together. All 4,800 pixels match the fresh
+Flutter 3.50.0 capture on Windows Vulkan and DX12. Vulkan also passed
+the three focused image-edge and clipping checks.

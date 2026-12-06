@@ -920,6 +920,8 @@ a version and date when publishing.
 
 - Canvas vertex colors round consistently when blended at partial opacity.
 
+- Fractional Canvas image edges round premultiplied color before blending.
+
 - Projective transforms now use either sign of a finite, nonzero
   homogeneous divisor for pointer input, while retaining separate
   visibility clipping for paint.

@@ -618,7 +618,7 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             shader: IMAGE_SHADER,
             resources: ResourceSet::Images,
             streams: VertexStreams::ImageInstances,
-            blend: ColorBlend::StraightAlpha,
+            blend: ColorBlend::PremultipliedAlpha,
             stencil: StencilRequirement::ContentEqualKeep,
             color_writes: wgpu::ColorWrites::ALL,
         },

@@ -177,11 +177,11 @@ fn read_soft_clip(index: u32) -> SoftClip {
         );
     }
 
-    // Composite already shares clip math and outputs premultiplied color.
-    // The other source shaders output straight color and only weight alpha.
+    // Premultiplied sources apply clip coverage to every channel.
+    // Straight-alpha sources apply clip coverage only to alpha.
     let (math, coverage) = if name == "composite_shader" {
         ("", "color * weight")
-    } else if name == "vertex_mesh_shader" {
+    } else if matches!(name, "vertex_mesh_shader" | "image_shader") {
         (include_str!("src/clip_math.wgsl"), "color * weight")
     } else {
         (

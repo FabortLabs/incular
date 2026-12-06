@@ -992,3 +992,9 @@ press or an already accepted hold.
   three fresh Flutter fixture frames on both Windows Vulkan and DX12.
   Next, compare the ordinary Canvas image pixel with matched coverage
   and a two-level red difference.
+
+- 6 December 2026. The fractional Canvas image edge fix matches all
+  4,800 fixture pixels on both Windows Vulkan and DX12. The three
+  Vulkan image-edge checks passed. The original-case tally is 8,645
+  compared and 7,998 matches. Next, isolate the two atlas Overlay
+  bytes against a fresh Flutter capture.
