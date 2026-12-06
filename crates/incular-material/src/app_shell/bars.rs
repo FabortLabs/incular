@@ -11,7 +11,7 @@ use incular_config::{
 use incular_controls::{ControlTheme, current_control_theme};
 use incular_core::{Color, Offset, Size};
 use incular_text::TextStyle;
-use incular_widgets::internal::Expanded;
+use incular_widgets::internal::{Expanded, Flexible};
 use incular_widgets::{
     Align, AnnotatedRegion, BorderRadius, Column, Container, CustomMultiChildLayout,
     DefaultTextStyle, IconTheme, LayoutId, MultiChildLayoutContext, MultiChildLayoutDelegate,
@@ -706,8 +706,13 @@ impl SliverAppBar {
             },
         ));
         let child = if let Some(bottom) = bottom {
-            let column: Widget = Column::new([Expanded::new(toolbar).into(), bottom])
-                .main_axis_size(MainAxisSize::Max)
+            // A loose flexible child of a min-size column is legal while the
+            // column is unbounded (Flutter `RenderFlex` rejects only a max
+            // size or a tight fit), so the natural measurement lays the
+            // toolbar out at its configured height. When bounded, the toolbar
+            // fills the loose remainder, so the column still spans the bar.
+            let column: Widget = Column::new([Flexible::new(toolbar).into(), bottom])
+                .main_axis_size(MainAxisSize::Min)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
                 .into();
             // The bar's background spans the bottom slot, as the single
