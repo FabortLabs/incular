@@ -1024,3 +1024,12 @@ press or an already accepted hold.
   8,645 of 8,856 compared (97.62%), with 7,998 matches. Next is fractional
   source placement, where Impeller's halo shifts by a pixel at a half-pixel
   origin.
+
+- 6 December 2026. Full-resolution bounded blur now keeps the fractional
+  snapshot origin and matches the five Flutter placement positions for
+  each of the four exact scanlines. Pinned Impeller passed the bounded
+  probe and Flutter's default test renderer passed both placement tests.
+  The separate unbounded scaled Gaussian control varies by one alpha
+  level under Impeller. The original tally remains 8,645 of 8,856
+  compared (97.62%), with 7,998 matches. Next are the wider bounded halos,
+  starting with sigma 5 through 12 across the first downsample transition.

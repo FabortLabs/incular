@@ -246,8 +246,11 @@ It averages the four diagonal neighbors, masks each sample in local
 coordinates and applies the calibrated Gaussian on a padded snapshot. Four
 exact centered scanlines match with sigma 1 and 3, a sampling width of 4
 and a source width of 4 or 8. The offset sampling rectangle also matches
-the exact scanline where it excludes the adjacent blue source. Fractional
-source placements and downsampled bounded halos remain open.
+the exact scanline where it excludes the adjacent blue source. Translating
+each source by 0.25, 0.5, 0.75, and 1 device pixel also matches exactly.
+Impeller keeps the fractional source origin in its filter snapshot and the
+finished layer shifts by one pixel at the half-pixel origin. Fractional
+source sizes and downsampled bounded halos remain open.
 
 ### Isolating filter kernels from the source raster
 

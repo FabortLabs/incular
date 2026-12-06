@@ -121,17 +121,21 @@ fn check_foreground_gaussian_placement(bounded: bool) {
             (8., 1., 27, 33),
             (8., 3., 23, 36),
         ] {
-            let profile = capture(width, sigma, 0., None, false, false, Some(4.));
-            let expected = (0..64)
-                .map(|pixel| {
-                    if (first..=last).contains(&pixel) {
-                        255
-                    } else {
-                        0
-                    }
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(profile, expected, "width {width}, sigma {sigma}");
+            for (dx, offset) in [(0., 0), (0.25, 0), (0.5, 1), (0.75, 1), (1., 1)] {
+                let placement =
+                    (dx != 0.).then(|| Affine::from_coefficients([1., 0., 0., 1., dx, 0.]));
+                let profile = capture(width, sigma, 0., placement, false, false, Some(4.));
+                let expected = (0..64)
+                    .map(|pixel| {
+                        if (first + offset..=last + offset).contains(&pixel) {
+                            255
+                        } else {
+                            0
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(profile, expected, "width {width}, sigma {sigma}, dx {dx}");
+            }
         }
     }
     assert!(vertical[39] > 0);

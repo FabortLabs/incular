@@ -276,7 +276,15 @@ impl WgpuRenderer {
             };
             group.bounds = bounds;
         }
-        let Some(source) = self.lower_source_group_with_scan(group, scan.as_ref())? else {
+        // Impeller rasterizes a bounded blur's input in source space.
+        let preserve_snapshot_origin = sample_bounds.is_some()
+            && placed.axes.is_none()
+            && normalize_sigma(blur.sigma_x.max(blur.sigma_y) * scale) <= 4.
+            && (group.bounds.size.width * scale).fract() == 0.
+            && (group.bounds.size.height * scale).fract() == 0.;
+        let Some(source) =
+            self.lower_source_group_with_scan(group, scan.as_ref(), preserve_snapshot_origin)?
+        else {
             return Ok(None);
         };
         let Some(effect) = self.render_blur(
@@ -298,15 +306,26 @@ impl WgpuRenderer {
         };
         self.counters.effect_chain_compilations += 1;
         let active_origin = self.target_origin;
+        // Present the saved image-filter layer on the nearest device pixel.
+        let origin = if preserve_snapshot_origin {
+            let round = |x: f32, start: f32| start + ((x - start) * scale + 0.5).floor() / scale;
+            Offset::new(
+                round(effect.origin.x, active_origin.x),
+                round(effect.origin.y, active_origin.y),
+            )
+        } else {
+            effect.origin
+        };
+        let instance = composite_instance(
+            Placed::new(origin, effect.width, effect.height),
+            Placed::new(active_origin, self.target_width, self.target_height),
+            scale,
+            1.,
+        );
         Ok(Some(DrawBatch::Filtered {
             clip: parent_clip,
             layer,
-            instance: composite_instance(
-                Placed::new(effect.origin, effect.width, effect.height),
-                Placed::new(active_origin, self.target_width, self.target_height),
-                scale,
-                1.,
-            ),
+            instance,
         }))
     }
 
@@ -629,17 +648,7 @@ impl WgpuRenderer {
         blur: GaussianBlur,
         scale: f32,
     ) -> Result<Option<CachedEffect>, RendererError> {
-        self.effect_placement(
-            blur_bounds(source_bounds, blur.sigma_x, blur.sigma_y),
-            scale,
-        )
-    }
-
-    fn effect_placement(
-        &self,
-        effect_bounds: Rect,
-        scale: f32,
-    ) -> Result<Option<CachedEffect>, RendererError> {
+        let effect_bounds = blur_bounds(source_bounds, blur.sigma_x, blur.sigma_y);
         let active_origin = self.target_origin;
         let left = ((effect_bounds.origin.x - active_origin.x) * scale).floor();
         let top = ((effect_bounds.origin.y - active_origin.y) * scale).floor();
@@ -702,8 +711,7 @@ impl WgpuRenderer {
         let sigma_x_physical = normalize_sigma(blur.sigma_x * scale);
         let sigma_y_physical = normalize_sigma(blur.sigma_y * scale);
         let physical_source = [source.width as f32, source.height as f32];
-        // The reference's full-resolution prefilter uses the source's pixel grid.
-        // A fractional snapshot needs its own resampling phase.
+        // The full-resolution prefilter and its halo share the source's pixel grid.
         let full_resolution_bounded = sample_bounds.is_some()
             && axes.is_none()
             && sigma_x_physical.max(sigma_y_physical) <= 4.
@@ -718,18 +726,22 @@ impl WgpuRenderer {
         let bounded_radii =
             bounded_sigma.map(|sigmas| sigmas.map(|sigma| (sigma - 0.5).max(0.) * 3_f32.sqrt()));
         let placement = if let Some([x, y]) = bounded_radii {
-            let x = x.ceil() / scale;
-            let y = y.ceil() / scale;
-            self.effect_placement(
-                Rect::from_origin_size(
-                    source_bounds.origin - Offset::new(x, y),
-                    Size::new(
-                        source_bounds.size.width + 2. * x,
-                        source_bounds.size.height + 2. * y,
-                    ),
-                ),
-                scale,
-            )?
+            let padding = Offset::new(x.ceil(), y.ceil());
+            let width = source.width + 2 * padding.x as u32;
+            let height = source.height + 2 * padding.y as u32;
+            let limit = self.device.limits().max_texture_dimension_2d;
+            if width > limit || height > limit {
+                return Err(RendererError::OffscreenTargetTooLarge {
+                    width,
+                    height,
+                    limit,
+                });
+            }
+            Some(CachedEffect {
+                origin: source.origin - Offset::new(padding.x / scale, padding.y / scale),
+                width,
+                height,
+            })
         } else {
             self.blur_effect_placement(source_bounds, support, scale)?
         };
@@ -844,7 +856,7 @@ impl WgpuRenderer {
             0,
         ];
         let frame = self.counters.frames;
-        let source_revision = if exact_windows.is_some() {
+        let source_revision = if exact_windows.is_some() || full_resolution_bounded {
             self.offscreen_cache[&layer].revision
         } else {
             generation

@@ -85,7 +85,7 @@ impl WgpuRenderer {
                     self.target_origin,
                     parent_rect,
                     None,
-                    self.lower_source_group_with_scan(group, scan.as_ref())?,
+                    self.lower_source_group_with_scan(group, scan.as_ref(), false)?,
                 )
             };
         let Some(source) = source else {

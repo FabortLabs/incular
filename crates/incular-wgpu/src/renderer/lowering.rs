@@ -3273,13 +3273,14 @@ impl WgpuRenderer {
         &mut self,
         group: LayerGroup<'_>,
     ) -> Result<Option<CachedSource>, RendererError> {
-        self.lower_source_group_with_scan(group, None)
+        self.lower_source_group_with_scan(group, None, false)
     }
 
     pub(super) fn lower_source_group_with_scan(
         &mut self,
         group: LayerGroup<'_>,
         scan: Option<&crate::compound_aa::CompoundStrokeSource>,
+        preserve_snapshot_origin: bool,
     ) -> Result<Option<CachedSource>, RendererError> {
         let base_source = !commands_have_effects(group.commands);
         let Some((source, hit)) = self.render_offscreen_group_prepared(
@@ -3288,6 +3289,7 @@ impl WgpuRenderer {
             None,
             false,
             scan,
+            preserve_snapshot_origin,
         )? else {
             return Ok(None);
         };
@@ -3317,7 +3319,7 @@ impl WgpuRenderer {
         mask: Option<&ShaderMaskStage<'_>>,
         keep_transparent: bool,
     ) -> Result<Option<(CachedSource, bool)>, RendererError> {
-        self.render_offscreen_group_prepared(group, label, mask, keep_transparent, None)
+        self.render_offscreen_group_prepared(group, label, mask, keep_transparent, None, false)
     }
 
     fn render_offscreen_group_prepared(
@@ -3327,6 +3329,7 @@ impl WgpuRenderer {
         mask: Option<&ShaderMaskStage<'_>>,
         keep_transparent: bool,
         scan: Option<&crate::compound_aa::CompoundStrokeSource>,
+        preserve_snapshot_origin: bool,
     ) -> Result<Option<(CachedSource, bool)>, RendererError> {
         let LayerGroup {
             commands,
@@ -3352,8 +3355,22 @@ impl WgpuRenderer {
         let top = ((bounds.origin.y - active_origin.y) * scale).floor();
         let right = ((bounds.origin.x + bounds.size.width - active_origin.x) * scale).ceil();
         let bottom = ((bounds.origin.y + bounds.size.height - active_origin.y) * scale).ceil();
-        let width_f = right - left;
-        let height_f = bottom - top;
+        let (origin, width_f, height_f) = if preserve_snapshot_origin {
+            (
+                bounds.origin,
+                (bounds.size.width * scale).ceil(),
+                (bounds.size.height * scale).ceil(),
+            )
+        } else {
+            (
+                Offset::new(
+                    active_origin.x + left / scale,
+                    active_origin.y + top / scale,
+                ),
+                right - left,
+                bottom - top,
+            )
+        };
         let limit = self.device.limits().max_texture_dimension_2d;
         if width_f <= 0. || height_f <= 0. {
             return Ok(None);
@@ -3371,10 +3388,7 @@ impl WgpuRenderer {
             return Ok(None);
         }
         let target = CachedSource {
-            origin: Offset::new(
-                active_origin.x + left / scale,
-                active_origin.y + top / scale,
-            ),
+            origin,
             width,
             height,
         };

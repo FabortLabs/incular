@@ -140,17 +140,30 @@ void testPlacement({required bool bounded}) {
           (8, 1, 27, 33),
           (8, 3, 23, 36),
         ]) {
-          final profile = await capture(
-            sourceWidth: width,
-            sigmaX: sigma,
-            sigmaY: 0,
-            sampleWidth: 4,
-          );
-          expect(
-            profile,
-            List.generate(64, (x) => x >= first && x <= last ? 255 : 0),
-            reason: 'Source width $width, sampling width 4, sigma $sigma',
-          );
+          for (final (dx, offset) in <(double, int)>[
+            (0, 0),
+            (0.25, 0),
+            (0.5, 1),
+            (0.75, 1),
+            (1, 1),
+          ]) {
+            final profile = await capture(
+              sourceWidth: width,
+              sigmaX: sigma,
+              sigmaY: 0,
+              sampleWidth: 4,
+              transform: dx == 0 ? null : Matrix4.translationValues(dx, 0, 0),
+            );
+            expect(
+              profile,
+              List.generate(
+                64,
+                (x) => x >= first + offset && x <= last + offset ? 255 : 0,
+              ),
+              reason:
+                  'Source width $width, sampling width 4, sigma $sigma, dx $dx',
+            );
+          }
         }
 
         for (final (sigma, radius) in <(double, int)>[
