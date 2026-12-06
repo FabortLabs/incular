@@ -1808,7 +1808,13 @@ impl PointerGestureRecognizer {
         }
     }
     pub fn handle(&mut self, event: PointerEvent) -> bool {
-        match self.observe(event) {
+        let decision = self.observe(event);
+        self.resolve(decision)
+    }
+
+    /// Dispatches a sole recognizer's decision, as a one-member arena does.
+    fn resolve(&mut self, decision: GestureDecision) -> bool {
+        match decision {
             GestureDecision::Accept(action) => {
                 self.dispatch(action);
                 if let Some(update) = self.take_start_update() {
@@ -2113,6 +2119,7 @@ impl GestureDetector {
 /// and reports incremental updates.
 pub struct DragGestureDetector {
     recognizer: PointerGestureRecognizer,
+    kind: PointerDeviceKind,
 }
 impl DragGestureDetector {
     #[must_use]
@@ -2129,13 +2136,27 @@ impl DragGestureDetector {
             ..GestureCallbacks::default()
         });
         recognizer.kind = kind;
-        Self { recognizer }
+        Self { recognizer, kind }
     }
+    /// Feeds one pointer event. Events carry the detector's device kind, so
+    /// its slops apply from the first press.
     pub fn handle(&mut self, event: PointerEvent) -> bool {
-        match event.phase {
-            PointerPhase::Enter | PointerPhase::Exit => false,
-            _ => self.recognizer.handle(event),
-        }
+        let buttons = match event.phase {
+            PointerPhase::Enter | PointerPhase::Exit => return false,
+            PointerPhase::Down | PointerPhase::Move => PRIMARY_POINTER_BUTTON,
+            _ => 0,
+        };
+        let raw = crate::RawPointerEvent::new(
+            event.pointer,
+            0,
+            self.kind,
+            buttons,
+            event.position,
+            event.phase,
+            event.time,
+        );
+        let decision = GestureRecognizer::observe_raw(&mut self.recognizer, raw);
+        self.recognizer.resolve(decision)
     }
 }
 
