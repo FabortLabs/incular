@@ -26,7 +26,7 @@ fn painted_error_count(tree: &mut WidgetTree) -> usize {
         0xf0c0c0c0
     };
     tree.paint()
-        .commands()
+        .expanded().commands()
         .iter()
         .filter(
             |op| matches!(op, PaintCommand::Rect { color, .. } if color.to_argb32() == background),

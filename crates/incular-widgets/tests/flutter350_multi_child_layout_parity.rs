@@ -667,7 +667,7 @@ fn a_corrected_relayout_recovers_the_same_child_after_a_real_layout_failure() {
             Size::new(73., 42.)
         ))
     );
-    assert!(tree.paint().commands().iter().any(|command| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::Rect { rect, color } if rect.size == Size::new(73., 42.) && *color == Color::WHITE
     )));
     tree.verify_invariants().unwrap();

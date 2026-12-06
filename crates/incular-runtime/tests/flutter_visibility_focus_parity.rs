@@ -378,7 +378,7 @@ fn switching_indexed_editor_tabs_closes_the_client_without_moving_focus_or_text(
     let caret_inks = |picture: &incular_rendering::DisplayList| {
         cursors.map(|ink| {
             picture
-                .commands()
+                .expanded().commands()
                 .iter()
                 .any(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == ink))
         })

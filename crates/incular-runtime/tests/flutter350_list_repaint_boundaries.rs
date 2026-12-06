@@ -151,7 +151,7 @@ fn opt_in_repaints_one_builder_row_without_repainting_its_sibling() {
             runtime.tree().render_compositing_layer(owner),
             Some(layers[index])
         );
-        assert!(painted.commands().iter().any(|command| matches!(
+        assert!(painted.expanded().commands().iter().any(|command| matches!(
             command, PaintCommand::Rect { rect, color, .. } if rect.size == ROW && *color == colors[index]
         )));
     }

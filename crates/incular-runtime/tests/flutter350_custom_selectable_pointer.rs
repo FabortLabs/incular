@@ -505,7 +505,7 @@ fn a_touch_hold_publishes_both_boundary_links_and_paints_their_followers() {
         let marker = tree.element_with_key(&Key::from(key)).unwrap();
         assert_eq!(tree.element_bounds(marker).unwrap().origin, position);
     }
-    assert_eq!(paint.commands().iter().filter(|command| {
+    assert_eq!(paint.expanded().commands().iter().filter(|command| {
         matches!(command, incular_rendering::PaintCommand::Rect { color, .. } if *color == HANDLE_COLOR)
     }).count(), 2);
     let positions = builder_positions.borrow();

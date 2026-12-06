@@ -129,7 +129,7 @@ fn canvas_diagnostics_distinguish_two_unclosed_saves_from_an_extra_restore() {
     assert_eq!(error, UnbalancedCanvas::RestoreWithoutSave);
     assert!(error.to_string().contains("cannot restore at save depth 0"));
     painter.rect(box_, Color::WHITE);
-    assert_eq!(painter.try_finish().unwrap().commands().len(), 1);
+    assert_eq!(painter.try_finish().unwrap().expanded().commands().len(), 1);
 }
 
 /// container_test.dart:75: mounted paint facts in the Info-level snapshot.
@@ -193,7 +193,7 @@ fn info_snapshot_keeps_the_three_real_paint_colors_and_measured_sizes() {
 
     let mut transforms = vec![Transform::IDENTITY];
     let mut drawn = Vec::new();
-    for command in frame.commands() {
+    for command in frame.expanded().commands() {
         let active = *transforms.last().unwrap();
         match command {
             PaintCommand::PushTransform { transform } => transforms.push(active.then(*transform)),

@@ -631,7 +631,7 @@ fn a_hidden_retained_guard_owns_back_until_it_really_unmounts() {
         assert_eq!(runtime.framework_handles_back(), mounted);
         assert_eq!(runtime.handle_back_button(), mounted);
         assert_eq!(
-            frame.commands().iter().any(
+            frame.expanded().commands().iter().any(
                 |command| matches!(command, PaintCommand::Rect { color, .. } if *color == ink)
             ),
             state == 0,

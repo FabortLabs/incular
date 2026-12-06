@@ -262,7 +262,7 @@ fn chrome_ink_updates_labels_without_restyling_or_remounting_preview_text() {
         layout(tree);
         tree.update_compositor(Instant::now()).unwrap();
         tree.paint()
-            .commands()
+            .expanded().commands()
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::GlyphRun { color, .. } => Some(*color),

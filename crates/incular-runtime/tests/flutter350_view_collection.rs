@@ -39,7 +39,9 @@ fn frame(app: &mut Application, id: WindowId, size: Size) -> DisplayList {
 }
 
 fn colors(frame: &DisplayList) -> Vec<Color> {
+    // Published frames keep content behind picture references.
     frame
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
