@@ -32,8 +32,8 @@ pub(crate) enum ClipState {
     Empty,
 }
 impl ClipState {
-    /// Soft clips exist only on wgpu backends; D3D11 clips by stencil.
-    #[cfg(not(incular_d3d11))]
+    /// The soft clip this state samples, or 0 for none. Only wgpu lowering
+    /// creates soft clips; D3D11 clips by stencil, so it always sees 0.
     pub(crate) fn soft_index(self) -> u32 {
         match self {
             Self::Rect(rect)

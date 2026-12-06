@@ -2967,9 +2967,9 @@ impl WgpuRenderer {
         #[cfg(incular_d3d11)]
         {
             let _ = scale;
-            return transform
+            transform
                 .is_translation()
-                .then(|| (transform.transform_rect_bbox(rect), AnalyticClip::Oval));
+                .then(|| (transform.transform_rect_bbox(rect), AnalyticClip::Oval))
         }
         #[cfg(not(incular_d3d11))]
         {
