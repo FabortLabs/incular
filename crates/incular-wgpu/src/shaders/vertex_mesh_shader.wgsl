@@ -160,7 +160,8 @@ fn draw_color(input: Out) -> vec4<f32> {
   // Flutter enables ordered RGB dither when a shader is present, even
   // when the requested mode chooses the vertex color as the result.
   let dithered = dither_gradient_rgb(vec4<f32>(straight_rgb(result), result.a), input.position.xy);
-  return vec4<f32>(dithered.rgb * dithered.a, dithered.a);
+  let premultiplied = vec4<f32>(dithered.rgb * dithered.a, dithered.a);
+  return floor(premultiplied * 255. + 0.5) / 255.;
 }
 
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {

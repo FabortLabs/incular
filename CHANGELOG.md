@@ -918,7 +918,8 @@ a version and date when publishing.
   browser renderer reads clip data from a texture and uses shader
   operations available on WebGL2.
 
-- Canvas vertex colors round consistently when blended at partial opacity.
+- Canvas vertex colors round consistently at partial opacity, including
+  gradient-shaded meshes with ordered dither.
 
 - Fractional Canvas image edges round premultiplied color before blending.
 

@@ -1004,3 +1004,8 @@ press or an already accepted hold.
   pixels from the fresh Flutter capture. The original-case tally is
   8,645 compared and 7,998 matches. Next, test byte rounding after
   shader dither in the remaining shaded vertex comparisons.
+
+- 6 December 2026. The shaded vertex rounding fix passed all seven
+  vertex tests on Windows Vulkan and DX12. The three fresh Flutter
+  captures matched 4,864 fixture pixels. Original registrations remain
+  at 8,645 of 8,856 compared (97.62%), with 7,998 matches.

@@ -99,3 +99,10 @@ Vulkan and DX12 match all three reference frames for indexed colors,
 a single triangle, and overlapping triangles. A fresh Flutter 3.50.0
 capture matched those fixture bytes. The three gradient comparisons
 remain open.
+
+The remaining shaded cases now match too. Rounding premultiplied
+output after ordered dither preserves the gradient and blend order
+while making byte conversion consistent. All seven vertex tests pass
+on Windows Vulkan and DX12. Fresh Flutter 3.50.0 captures of the
+topology, linear tiling, radial, and sweep scenes match the committed
+fixtures byte for byte.
