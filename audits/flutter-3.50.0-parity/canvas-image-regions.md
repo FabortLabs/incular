@@ -40,3 +40,10 @@ upstream registration credit.
 Set `INCULAR_CANVAS_REGIONS_OUTPUT` to a writable directory and run
 `run-reference-linux.sh probe canvas_image_regions_test.dart` to regenerate
 `reference-probes/fixtures/canvas-image-regions/regions.rgba`.
+
+The Windows Vulkan and DX12 rechecks reproduce a baseline difference in case 11,
+the fractional nearest-neighbor destination. At pixel (10, 7) Vulkan
+and DX12 return `[95, 160, 32, 89]` and the fixture has `[97, 160, 32, 89]`.
+The same pixel differs with the branch's original shaders. Coverage
+alpha matches at this pixel. The related atlas Overlay check differs
+by one red level at two fully opaque pixels.

@@ -32,6 +32,11 @@ To regenerate the fixture, set `INCULAR_CANVAS_ATLAS_OUTPUT` to a writable
 directory and run `run-reference-linux.sh probe canvas_atlas_test.dart`.
 The probe writes `atlas.rgba` in the order above.
 
+The Windows Vulkan and DX12 rechecks of Overlay (case 10) read `[136, 0, 0, 255]`
+at (9, 3) and (9, 4), where the fixture has `[137, 0, 0, 255]`.
+The same two bytes differ with the branch's original shaders. The
+matching totals below describe the original Linux captures.
+
 All 3,520 pixels match on both required Vulkan and GL adapters for
 these fixtures. A real mounted CustomPaint also paints the tinted
 texture hue and leaves every outside pixel clear. Eight focused

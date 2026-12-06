@@ -925,3 +925,64 @@ The [long press mask recheck](upstream-current-route-aspect-and-long-press.md#lo
 repairs a historical mismatch: changing buttons before the hold
 deadline cancels the pending long press without affecting the next
 press or an already accepted hold.
+
+## Live worktree progress
+
+- 5 December 2026. Compared 8,645 of 8,856 original Flutter registrations
+  (97.62%), with 7,998 matches. The bounded foreground blur scale and
+  quarter-turn fix passed pinned Flutter and mounted Vulkan checks. This
+  was an additional probe, so the registration counts are unchanged.
+  Next, investigate bounded diagonal placement against Impeller.
+
+- 5 December 2026. Compared 8,645 of 8,856 original registrations (97.62%),
+  with 7,998 matches. Pinned Flutter and mounted Vulkan verified the
+  [bounded foreground diagonal fix](upstream-image-filter-lifecycle.md#bounded-foreground-gaussian-under-diagonal-placement).
+  The foreground and backdrop probes reproduced clear corner samples in
+  Incular where Impeller produced a halo. Both fixes passed pinned
+  Flutter and Vulkan, with 33 focused Rust checks passing across mounted
+  filters, filter configuration, and shader readback. Docs lint and type
+  checks passed. The original counts are unchanged.
+
+- 5 December 2026. Started the remaining bounded halo-edge comparison.
+  The existing half-alpha red and opaque blue control records matching
+  color exclusion and normalization, with a wider extent in Incular.
+  Pinned six additional Impeller scanlines. A radius-only change
+  regressed sigma 3 and a previously matched neighboring-color edge,
+  so the exact halo remains open. Next, diagnose the Shader Model 5
+  build failure blocking default Windows renderer comparisons.
+
+- 5 December 2026. Compared 8,645 of 8,856 original registrations (97.62%),
+  with 7,998 matches. The default Windows D3D11 renderer now builds,
+  and every emitted Shader Model 5 entry point passes the native compiler.
+  Both the Hello and Canvas layers examples opened without a renderer
+  error in the final runs. Vulkan coverage and filter checks passed.
+  Next, isolate three Canvas image color-byte differences reproduced on
+  Windows Vulkan with the branch's original shaders.
+
+- 5 December 2026. The Windows formatter now checks large packages in
+  batches. The check completed within Windows' command-line length
+  limit and reported existing formatting drift. The native
+  shader recheck and 33 focused Vulkan shader, coverage, sampling, and
+  difference-clip tests passed. Workspace Clippy and rustdoc still
+  report the existing `incular-core` lint failures and `incular-assets`
+  broken documentation links.
+
+- 5 December 2026. DX12 reproduced the same three baseline Canvas image
+  byte differences as Vulkan. Premultiplying in the ordinary image
+  fragment shader produced the same output. These authored cases are
+  outside the original tally.
+
+- 5 December 2026. A real browser smoke run caught zero WebGL2 frames
+  because the clip layout required a fragment storage buffer. The
+  browser renderer now packs the same clip records into an unsigned
+  texture. Quarter-row search, mip-chain sampling, and interpolation
+  also use WebGL2-compatible operations. Canvas layers presented on
+  WebGPU and WebGL2 after these fixes. Native D3D11 shader compilation,
+  workspace check, and 40 targeted Vulkan shader, coverage, and
+  projective tests passed.
+
+- 6 December 2026. The final browser smoke run presented one WebGPU
+  frame and eleven WebGL2 frames, with nonblank Canvas layers captures.
+  Windows Vulkan still differed in four vertex pixel comparisons
+  with the original native interpolation. The next renderer comparison
+  is the vertex color and texture-coordinate rounding in those cases.

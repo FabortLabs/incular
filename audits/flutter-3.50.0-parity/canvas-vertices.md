@@ -80,3 +80,12 @@ r=audits/flutter-3.50.0-parity/run-reference-linux.sh
 INCULAR_CANVAS_VERTICES_OUTPUT=/existing/output/directory \
   bash "$r" probe canvas_vertices_radial_sweep_test.dart
 ```
+
+## Windows Vulkan recheck
+
+Three vertex readback tests passed. Four comparisons still differ in
+linear texture coordinates and tiling, premultiplied per-vertex color,
+and radial or sweep shading. The same four failed after restoring the
+native vertex interpolation declarations. For example, the first
+premultiplied-color mismatch has alpha 116 on both sides and blue 37
+on Windows Vulkan versus 40 in the fixture. This remains open.
