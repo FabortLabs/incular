@@ -1,4 +1,7 @@
 //! Pinned horizontal ListView direction, cross-axis rejection and edge bounce.
+#[path = "../../incular-widgets/tests/common/visible.rs"]
+mod visible;
+
 use incular_config::{Axis, Constraints, TextDirection};
 use incular_core::{
     Color, InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
@@ -68,8 +71,7 @@ impl Fixture {
             .runtime
             .run_frame_at(Constraints::tight(VIEW), self.time)
             .unwrap();
-        let mut painted: Vec<_> = paint
-            .expanded()
+        let mut painted: Vec<_> = visible::visible(&paint)
             .commands()
             .iter()
             .filter_map(|command| match command {

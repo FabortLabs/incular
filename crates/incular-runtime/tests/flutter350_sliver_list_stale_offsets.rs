@@ -1,4 +1,7 @@
 //! Recompute a retained sliver window after prepends, swap, or loss of all anchors.
+#[path = "../../incular-widgets/tests/common/visible.rs"]
+mod visible;
+
 use incular_config::{Constraints, TextDirection};
 use incular_core::{
     Color, InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
@@ -54,8 +57,7 @@ fn painted(runtime: &mut Runtime, time: Instant, expected: &[u64]) {
     let (paint, _) = runtime
         .run_frame_at(Constraints::tight(VIEW), time)
         .unwrap();
-    let rows: Vec<_> = paint
-        .expanded()
+    let rows: Vec<_> = visible::visible(&paint)
         .commands()
         .iter()
         .filter_map(|command| match command {

@@ -1,5 +1,8 @@
 use std::time::Duration;
 
+#[path = "../../incular-widgets/tests/common/visible.rs"]
+mod visible;
+
 use incular_animation::{AnimationStyle, Curve};
 use incular_config::{Axis, Constraints, TextDirection};
 use incular_core::{
@@ -148,7 +151,7 @@ impl View {
 }
 
 fn contains_header(list: &DisplayList) -> bool {
-    list.expanded()
+    visible::visible(list)
         .commands()
         .iter()
         .any(|command| match command {

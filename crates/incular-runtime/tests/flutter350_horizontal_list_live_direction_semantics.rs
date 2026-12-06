@@ -1,4 +1,7 @@
 //! A mounted ListView's semantics arrow and paint follow ambient direction.
+#[path = "../../incular-widgets/tests/common/visible.rs"]
+mod visible;
+
 use accesskit::{Action, ActionRequest, NodeId, TreeId};
 use incular_accessibility::AccessKitProjection;
 use incular_config::{Axis, Constraints, TextDirection};
@@ -60,8 +63,7 @@ fn a_retained_horizontal_list_flips_its_trailing_edge_semantic_action() {
     };
     let painted = |runtime: &mut Runtime, t| {
         let (paint, _) = runtime.run_frame_at(viewport, t).unwrap();
-        let mut rows: Vec<_> = paint
-            .expanded()
+        let mut rows: Vec<_> = visible::visible(&paint)
             .commands()
             .iter()
             .filter_map(|command| match command {

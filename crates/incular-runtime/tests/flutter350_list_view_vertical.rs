@@ -1,4 +1,7 @@
 //! Onstage list rows during the two pinned vertical drag fixtures.
+#[path = "../../incular-widgets/tests/common/visible.rs"]
+mod visible;
+
 use incular_config::{Constraints, EdgeInsets, TextDirection};
 use incular_core::{
     Color, InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
@@ -31,8 +34,7 @@ fn build(top_padding: f32) -> (Runtime, ScrollController) {
 
 fn painted(runtime: &mut Runtime, expected: &[usize], t: Instant) {
     let (paint, _) = runtime.run_frame_at(Constraints::tight(VIEW), t).unwrap();
-    let colors: Vec<_> = paint
-        .expanded()
+    let colors: Vec<_> = visible::visible(&paint)
         .commands()
         .iter()
         .filter_map(|command| match command {

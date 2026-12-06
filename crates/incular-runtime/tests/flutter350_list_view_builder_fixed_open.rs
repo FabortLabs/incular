@@ -1,4 +1,7 @@
 //! Pinned Flutter's fixed-extent, uncounted ListView builder windows.
+#[path = "../../incular-widgets/tests/common/visible.rs"]
+mod visible;
+
 use incular_config::{Axis, Constraints, TextDirection};
 use incular_core::{Color, Size};
 use incular_rendering::{DisplayList, PaintCommand};
@@ -53,8 +56,7 @@ fn verify_window(
         calls.clone().collect::<Vec<_>>()
     );
     let colors = |paint: &DisplayList| -> Vec<Color> {
-        paint
-            .expanded()
+        visible::visible(paint)
             .commands()
             .iter()
             .filter_map(|command| match command {

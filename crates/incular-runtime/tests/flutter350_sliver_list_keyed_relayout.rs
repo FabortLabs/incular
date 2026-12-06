@@ -1,4 +1,7 @@
 //! Flutter SliverList mutations at a retained scroll position.
+#[path = "../../incular-widgets/tests/common/visible.rs"]
+mod visible;
+
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Size, time::Instant};
 use incular_rendering::PaintCommand;
@@ -56,8 +59,7 @@ fn keyed(scroll: &ScrollController, keys: Vec<u64>, observed: &Rc<Cell<usize>>) 
 
 fn painted(runtime: &mut Runtime, expected: &[u64], t: Instant) {
     let paint = frame(runtime, t);
-    let rows: Vec<_> = paint
-        .expanded()
+    let rows: Vec<_> = visible::visible(&paint)
         .commands()
         .iter()
         .filter_map(|command| match command {
