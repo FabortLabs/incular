@@ -100,8 +100,10 @@ impl ConnectionState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeRow {
-    pub(crate) id: DevWidgetId,
-    pub(crate) depth: u16,
+    /// The widget this row shows.
+    pub id: DevWidgetId,
+    /// Its nesting depth below the visible root.
+    pub depth: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,27 +217,27 @@ pub(crate) enum InspectorSection {
 pub struct InspectorModel {
     pub(crate) connection: ConnectionState,
     pub(crate) connected: bool,
-    pub(crate) error: Option<String>,
+    pub error: Option<String>,
     pub(crate) target: String,
     pub(crate) target_info: Option<TargetInfo>,
     pub(crate) latest_target_info_response: u64,
-    pub(crate) windows: Vec<WindowSummary>,
-    pub(crate) active_window: Option<DevWindowId>,
-    pub(crate) nodes: HashMap<DevWidgetId, WidgetNode>,
+    pub windows: Vec<WindowSummary>,
+    pub active_window: Option<DevWindowId>,
+    pub nodes: HashMap<DevWidgetId, WidgetNode>,
     pub(crate) tree_payload_bytes: usize,
     pub(crate) roots: HashMap<DevWindowId, DevWidgetId>,
     pub(crate) expanded: HashSet<DevWidgetId>,
-    pub(crate) rows: Vec<TreeRow>,
-    pub(crate) selected: Option<DevWidgetId>,
-    pub(crate) selection_revision: u64,
+    pub rows: Vec<TreeRow>,
+    pub selected: Option<DevWidgetId>,
+    pub selection_revision: u64,
     pub(crate) details_request: Option<(u64, u64, DevWidgetId)>,
     pub(crate) picked_revision: u64,
     pub(crate) selection_history: VecDeque<DevWidgetId>,
     pub(crate) history_cursor: Option<usize>,
-    pub(crate) focused_root: Option<DevWidgetId>,
+    pub focused_root: Option<DevWidgetId>,
     pub(crate) hovered: Option<DevWidgetId>,
     pub(crate) select_mode: bool,
-    pub(crate) details: Option<NodeDetails>,
+    pub details: Option<NodeDetails>,
     pub(crate) frames: VecDeque<FrameRecordEvent>,
     pub(crate) deep_traces: VecDeque<DeepFrameTrace>,
     pub(crate) deep_trace_events: usize,
@@ -266,8 +268,8 @@ pub struct InspectorModel {
     pub(crate) debug_options: HashSet<DebugOption>,
     pub(crate) animation_scale: Option<f32>,
     pub(crate) tree_retry_sent: bool,
-    pub(crate) tree_resync_pending: bool,
-    pub(crate) tree_revision: u64,
+    pub tree_resync_pending: bool,
+    pub tree_revision: u64,
     pub(crate) tree_truncated: bool,
     pub(crate) search: String,
     pub(crate) retry_at: Option<Instant>,
@@ -610,7 +612,7 @@ impl InspectorModel {
 
     /// Orders the old window's picker teardown before fetching the new
     /// window, so switching tabs cannot leave application input intercepted.
-    pub(crate) fn choose_window(&mut self, window: DevWindowId) -> Vec<RequestMethod> {
+    pub fn choose_window(&mut self, window: DevWindowId) -> Vec<RequestMethod> {
         if self.active_window == Some(window) {
             return Vec::new();
         }

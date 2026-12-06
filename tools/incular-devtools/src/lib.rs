@@ -12,6 +12,7 @@ pub mod property_edit;
 mod report;
 pub mod session;
 mod transport;
+pub use transport::ProtocolSession;
 pub mod views;
 
 /// Runs the standalone DevTools application against the selected target.
