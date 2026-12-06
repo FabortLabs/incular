@@ -914,6 +914,10 @@ a version and date when publishing.
 - The default Windows D3D11 renderer builds the convex coverage shaders
   and uses native bindings for image and matrix filters.
 
+- WebGL2 can start the canvas renderer and draw antialiased clips. The
+  browser renderer reads clip data from a texture and uses shader
+  operations available on WebGL2.
+
 - Projective transforms now use either sign of a finite, nonzero
   homogeneous divisor for pointer input, while retaining separate
   visibility clipping for paint.

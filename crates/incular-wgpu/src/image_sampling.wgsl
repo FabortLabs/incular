@@ -304,7 +304,9 @@ fn bilinear_mip(uv: vec2<f32>, level: i32, straight_source: bool) -> vec4<f32> {
 }
 
 fn mipmapped_image(uv: vec2<f32>, lod: f32) -> vec4<f32> {
-    let last = i32(textureNumLevels(image)) - 1;
+    // This path uses the full mip chain of the decoded image.
+    let base = textureDimensions(image, 0);
+    let last = i32(floor(log2(f32(max(base.x, base.y)))));
     let lower = min(i32(floor(lod)), last);
     let upper = min(lower + 1, last);
     var sum = bilinear_mip(uv, lower, false);

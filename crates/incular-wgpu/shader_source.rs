@@ -87,7 +87,7 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
     format!("{base}\n{shared}")
 }
 
-pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
+pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool, web: bool) -> String {
     if native_d3d11
         || !matches!(
             name,
@@ -108,6 +108,17 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
         return base;
     }
 
+    // WebGL2 lacks noperspective varyings. Mesh positions have constant w.
+    // For projected paths, undo perspective interpolation with reciprocal w.
+    let base = if web && matches!(name, "path_shader" | "filtered_path_shader") {
+        base.replace("@interpolate(linear) ", "")
+            .replace("out.coverage = coverage;", "out.coverage = coverage * w;")
+            .replace("i.coverage", "(i.coverage * i.position.w)")
+    } else if web && name == "vertex_mesh_shader" {
+        base.replace("@interpolate(linear) ", "")
+    } else {
+        base
+    };
     let base = if matches!(name, "convex_path_shader" | "image_shader" | "filtered_image_shader") {
         base
     } else {
@@ -116,24 +127,43 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
             include_str!("src/convex_scan_coverage.wgsl")
         )
     };
+    let soft_clip = include_str!("src/soft_clip.wgsl");
+    let clip_binding = if web {
+        r"@group(1) @binding(0) var soft_clip_texels: texture_2d<u32>;
+
+fn read_soft_clip(index: u32) -> SoftClip {
+  let clips_per_row = textureDimensions(soft_clip_texels).x / 3u;
+  let pixel = vec2<i32>(i32(index % clips_per_row * 3u), i32(index / clips_per_row));
+  let rect = bitcast<vec4<f32>>(textureLoad(soft_clip_texels, pixel, 0));
+  let radii = bitcast<vec4<f32>>(textureLoad(soft_clip_texels, pixel + vec2(1, 0), 0));
+  let link = textureLoad(soft_clip_texels, pixel + vec2(2, 0), 0);
+  return SoftClip(rect, radii, link);
+}"
+    } else {
+        r"@group(1) @binding(0) var<storage, read> soft_clips: array<SoftClip>;
+
+fn read_soft_clip(index: u32) -> SoftClip {
+  return soft_clips[index];
+}"
+    };
+    let soft_clip = format!("{clip_binding}\n{soft_clip}");
 
     if name == "filtered_path_shader" {
         return format!(
-            "{base}\n{}\n{}\n@fragment fn fs_clipped(input: Out) -> @location(0) vec4<f32> {{ let sample = draw_path_sample(input); return filter_path_output(sample.color, sample.coverage * clip_weight(input.position.xy)); }}",
+            "{base}\n{}\n{soft_clip}\n@fragment fn fs_clipped(input: Out) -> @location(0) vec4<f32> {{ let sample = draw_path_sample(input); return filter_path_output(sample.color, sample.coverage * clip_weight(input.position.xy)); }}",
             include_str!("src/clip_math.wgsl"),
-            include_str!("src/soft_clip.wgsl"),
         );
     }
 
     if name == "blend_shader" {
         return format!(
-            "{base}\n{}\n{}\n
+            "{base}\n{}\n{soft_clip}\n
 @fragment fn fs_clipped(input: Out) -> @location(0) vec4<f32> {{
   let dst = read_blend_destination(input);
   var weight = clip_weight(input.position.xy);
   let index = soft_clip_index.x;
   if (index != 0u) {{
-    let clip = soft_clips[index];
+    let clip = read_soft_clip(index);
     if (clip.link.y == 2u && clip.link.x == 0u) {{
       // The standalone rectangular AA mask stores byte coverage.
       // Quantize before interpolating so Clear removes the same alpha
@@ -144,7 +174,6 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
   return mix(dst, blend_draw(input, dst), weight);
 }}",
             include_str!("src/clip_math.wgsl"),
-            include_str!("src/soft_clip.wgsl"),
         );
     }
 
@@ -161,7 +190,6 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool) -> String {
         )
     };
     format!(
-        "{base}\n{math}\n{}\n@fragment fn fs_clipped(input: Out) -> @location(0) vec4<f32> {{ let color = draw_color(input); let weight = clip_weight(input.position.xy); return {coverage}; }}",
-        include_str!("src/soft_clip.wgsl")
+        "{base}\n{math}\n{soft_clip}\n@fragment fn fs_clipped(input: Out) -> @location(0) vec4<f32> {{ let color = draw_color(input); let weight = clip_weight(input.position.xy); return {coverage}; }}",
     )
 }

@@ -5,7 +5,6 @@ struct SoftClip {
   radii: vec4<f32>,
   link: vec4<u32>,
 }
-@group(1) @binding(0) var<storage, read> soft_clips: array<SoftClip>;
 @group(1) @binding(1) var<uniform> soft_clip_index: vec4<u32>;
 
 // Pixel-square intersection with a half-plane. Along a diagonal the
@@ -35,7 +34,7 @@ fn convex_clip_weight(point: vec2<f32>, inner: vec4<f32>, first: u32, count: u32
   }
   var weight = 1.;
   for (var i = 0u; i < count; i += 1u) {
-    let edge = soft_clips[first + i];
+    let edge = read_soft_clip(first + i);
     let normal = edge.radii.xy;
     let distance = dot(normal, point - edge.rect.xy);
     // A pixel that meets two edges at a polygon corner uses both
@@ -84,7 +83,7 @@ fn elliptical_rrect_clip_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
   if (any(side <= -footprint)) {
     return 0.;
   }
-  let corners = soft_clips[mask.link.z];
+  let corners = read_soft_clip(mask.link.z);
   let left = max(corners.rect.x, corners.rect.w);
   let top = max(corners.radii.x, corners.radii.y);
   let right = max(corners.rect.y, corners.rect.z);
@@ -124,7 +123,7 @@ fn convex_scan_clip_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
   var slopes: ConvexScanSlopes;
   let count = convex_count(mask.link.w);
   for (var i = 0u; i < count; i += 1u) {
-    let edge = soft_clips[mask.link.z + i];
+    let edge = read_soft_clip(mask.link.z + i);
     vertices[i] = edge.rect.xy;
     slopes[i] = edge.rect.z;
   }
@@ -139,7 +138,7 @@ fn linear_clip_weight(point: vec2<f32>, first: u32, count: u32) -> f32 {
   let origin = point - vec2(0.5);
   var area = 0.;
   for (var i = 0u; i < count; i += 1u) {
-    let edge = soft_clips[first + i].rect;
+    let edge = read_soft_clip(first + i).rect;
     let a = edge.xy - origin;
     let b = edge.zw - origin;
     let ys = vec2(max(min(a.y, b.y), 0.), min(max(a.y, b.y), 1.));
@@ -373,7 +372,7 @@ fn linear_quantized_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
   if (scheduled) {
     let row = origin.y - mask.rect.x;
     if (row < 0. || row >= mask.rect.y) { return 0.; }
-    let phase = soft_clips[first + count + u32(row)].link;
+    let phase = read_soft_clip(first + count + u32(row)).link;
     prefix = vec2<i32>(phase.xy);
     cuts = phase.z;
   }
@@ -382,7 +381,7 @@ fn linear_quantized_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
   var simple_pixel = cuts == 0u;
   var right_winding = 0;
   for (var i = 0u; simple_pixel && i < count; i += 1u) {
-    let data = soft_clips[first + i];
+    let data = read_soft_clip(first + i);
     if ((data.rect.y > origin.y && data.rect.y < finish) ||
         (data.rect.w > origin.y && data.rect.w < finish)) {
       simple_pixel = false;
@@ -407,10 +406,14 @@ fn linear_quantized_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
     if (scheduled) {
       let passed = u32((top - origin.y) * 4.);
       let future = (cuts | 16u) & (0xffffffffu << (passed + 1u));
-      bottom = origin.y + 0.25 * f32(firstTrailingBit(future));
+      // Only the four quarter-row boundaries can be the next cut.
+      var next_quarter = select(4u, 3u, (future & 8u) != 0u);
+      next_quarter = select(next_quarter, 2u, (future & 4u) != 0u);
+      next_quarter = select(next_quarter, 1u, (future & 2u) != 0u);
+      bottom = origin.y + 0.25 * f32(next_quarter);
     } else {
       for (var i = 0u; i < count; i += 1u) {
-        let data = soft_clips[first + i].rect;
+        let data = read_soft_clip(first + i).rect;
         if (data.y > top && data.y < bottom) { bottom = data.y; }
         if (data.w > top && data.w < bottom) { bottom = data.w; }
       }
@@ -420,7 +423,7 @@ fn linear_quantized_weight(point: vec2<f32>, mask: SoftClip) -> f32 {
     var n = 0u;
     var quarters = i32((bottom - top) * 4.);
     for (var i = 0u; i < count; i += 1u) {
-      let data = soft_clips[first + i];
+      let data = read_soft_clip(first + i);
       if (top < data.rect.y || top >= data.rect.w) { continue; }
       let entry = linear_crossings(data, origin, top, quarters, prefix);
       var j = n;
@@ -482,7 +485,7 @@ fn hard_rect_hole(point: vec2<f32>, first: u32) -> f32 {
   let column = i32(floor(point.x));
   var inside = false;
   for (var i = 0u; i < 4u; i += 1u) {
-    let edge = soft_clips[first + i];
+    let edge = read_soft_clip(first + i);
     let top = i32(edge.rect.x);
     if (row >= top && row < i32(edge.rect.y)) {
       let fixed_x = bitcast<i32>(edge.link.x) + (row - top) * bitcast<i32>(edge.link.y);
@@ -500,14 +503,14 @@ fn hard_oval_side(row: i32, first: u32, count: u32, missing: i32) -> i32 {
   var hi = count;
   while (lo < hi) {
     let mid = lo + (hi - lo) / 2u;
-    if (row < i32(soft_clips[first + mid].rect.y)) {
+    if (row < i32(read_soft_clip(first + mid).rect.y)) {
       hi = mid;
     } else {
       lo = mid + 1u;
     }
   }
   if (lo >= count) { return missing; }
-  let edge = soft_clips[first + lo];
+  let edge = read_soft_clip(first + lo);
   let top = i32(edge.rect.x);
   if (row < top) { return missing; }
   let x = bitcast<i32>(edge.link.x) + (row - top) * bitcast<i32>(edge.link.y);
@@ -527,7 +530,7 @@ fn clip_weight(point: vec2<f32>) -> f32 {
   var index = soft_clip_index.x;
   var weight = 1.0;
   while (index != 0u) {
-    let mask = soft_clips[index];
+    let mask = read_soft_clip(index);
     if (mask.link.y == 4u) {
       weight *= convex_clip_weight(point, mask.rect, mask.link.z, mask.link.w);
     } else if (mask.link.y == 5u) {
