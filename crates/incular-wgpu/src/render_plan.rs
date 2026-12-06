@@ -1,5 +1,7 @@
 use super::prelude::*;
 use super::*;
+#[cfg(incular_d3d11)]
+use crate::d3d11 as wgpu;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ClipRect {

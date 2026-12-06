@@ -27,7 +27,7 @@ fn compile(src: &[u8], entry: &CStr, profile: &CStr) -> Result<ID3DBlob> {
     let mut code = None;
     let mut message = None;
     // SAFETY: compiler reads the supplied full source slice; C strings and out pointers remain valid through the call.
-    unsafe {
+    let result = unsafe {
         D3DCompile(
             src.as_ptr().cast(),
             src.len(),
@@ -40,8 +40,15 @@ fn compile(src: &[u8], entry: &CStr, profile: &CStr) -> Result<ID3DBlob> {
             0,
             &mut code,
             Some(&mut message),
-        )?;
-    }
+        )
+    };
+    result.map_err(|error| {
+        let Some(message) = message else {
+            return error;
+        };
+        let diagnostics = String::from_utf8_lossy(bytes(&message));
+        windows::core::Error::new(error.code(), diagnostics.trim_end_matches('\0'))
+    })?;
     Ok(code.expect("compiled shader bytecode"))
 }
 fn bytes(blob: &ID3DBlob) -> &[u8] {

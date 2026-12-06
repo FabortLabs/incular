@@ -911,6 +911,9 @@ a version and date when publishing.
   placement uses Flutter Impeller's target-axis projection for bounded
   foreground and backdrop filters.
 
+- The default Windows D3D11 renderer builds the convex coverage shaders
+  and uses native bindings for image and matrix filters.
+
 - Projective transforms now use either sign of a finite, nonzero
   homogeneous divisor for pointer input, while retaining separate
   visibility clipping for paint.

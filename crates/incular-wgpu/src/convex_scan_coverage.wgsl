@@ -13,7 +13,8 @@ fn hard_convex_quad_coverage(position: vec2<f32>, head: vec4<f32>, tail: vec4<f3
     let point = vec2<i32>(floor(position));
     var left = 2147483647;
     var right = -2147483647;
-    let corners = array<vec2<f32>, 4>(head.xy, head.zw, tail.xy, tail.zw);
+    // Shader Model 5 requires addressable storage for dynamic array indexing.
+    var corners = array<vec2<f32>, 4>(head.xy, head.zw, tail.xy, tail.zw);
     for (var i = 0u; i < 4u; i += 1u) {
         let a = corners[i];
         let b = corners[(i + 1u) % 4u];
@@ -104,7 +105,7 @@ fn wide_side_byte(low: f32, high: f32, first: f32, last: f32, height: i32,
 }
 
 fn strip_side_byte(crossings: vec2<f32>, slope: f32, edge: u32, shape: u32, height: i32,
-    is_left: bool, separated: bool, corners: ConvexScanVertices) -> i32 {
+    is_left: bool, separated: bool, corners: ptr<function, ConvexScanVertices>) -> i32 {
   let low = min(crossings.x, crossings.y);
   let high = max(crossings.x, crossings.y);
   if (low >= 1.) { return select(height, 0, is_left); }
@@ -134,7 +135,7 @@ fn strip_side_byte(crossings: vec2<f32>, slope: f32, edge: u32, shape: u32, heig
   }
   if (last >= first + 3.) {
     return wide_side_byte(low, high, first, last, height, is_left,
-        corners[edge], corners[(edge + 1u) % convex_count(shape)]);
+        (*corners)[edge], (*corners)[(edge + 1u) % convex_count(shape)]);
   }
   return -1;
 }
@@ -143,17 +144,17 @@ fn strip_side_byte(crossings: vec2<f32>, slope: f32, edge: u32, shape: u32, heig
 // preceding edge through the rest of this pixel row. Reject simultaneous
 // edge changes and extremal vertices. Do not change the established
 // triangle, quad, or matrix-filter scans.
-fn can_continue_edge_in_row(corners: ConvexScanVertices, slopes: ConvexScanSlopes,
-    count: u32, vertex: u32) -> bool {
-  let y = corners[vertex].y;
+fn can_continue_edge_in_row(corners: ptr<function, ConvexScanVertices>,
+    slopes: ptr<function, ConvexScanSlopes>, count: u32, vertex: u32) -> bool {
+  let y = (*corners)[vertex].y;
   let prev = (vertex + count - 1u) % count;
   let next = (vertex + 1u) % count;
-  let before = corners[prev].y;
-  let after = corners[next].y;
+  let before = (*corners)[prev].y;
+  let after = (*corners)[next].y;
   if ((before < y && after >= y + 1.) || (after < y && before >= y + 1.)) &&
-      abs(slopes[prev] - slopes[vertex]) <= 1. {
+      abs((*slopes)[prev] - (*slopes)[vertex]) <= 1. {
     for (var j = 0u; j < count; j += 1u) {
-      let other = corners[j].y;
+      let other = (*corners)[j].y;
       if (j != vertex && other >= y && other <= y + 1.) { return false; }
     }
     return true;
@@ -166,8 +167,10 @@ fn convex_pixel_coverage(center: vec2<f32>, corners: ConvexScanVertices, shape: 
   return convex_pixel_coverage_with_breaks(center, corners, shape, slopes, phase_margin, vec2<u32>(0u), 0., false);
 }
 
-fn convex_pixel_coverage_with_breaks(center: vec2<f32>, corners: ConvexScanVertices, shape: u32,
-    slopes: ConvexScanSlopes, phase_margin: f32, breaks: vec2<u32>, neighbor_terminal: f32, allow_compound: bool) -> f32 {
+fn convex_pixel_coverage_with_breaks(center: vec2<f32>, vertices: ConvexScanVertices, shape: u32,
+    edge_slopes: ConvexScanSlopes, phase_margin: f32, breaks: vec2<u32>, neighbor_terminal: f32, allow_compound: bool) -> f32 {
+  var corners = vertices;
+  var slopes = edge_slopes;
   let count = convex_count(shape);
   // Two edges can cross after quantization at an isolated bottom tip.
   // Preserve the established triangle handling, and rule out flat
@@ -196,7 +199,7 @@ fn convex_pixel_coverage_with_breaks(center: vec2<f32>, corners: ConvexScanVerti
   // a different subpixel phase from the edge's original endpoint.
   let origin = center - vec2(0.5);
   let break_base = floor(min(min(corners[0].y, corners[1].y), min(corners[2].y, corners[3].y))) - origin.y;
-  let other_rows = array<u32, 4>(breaks.x & 4095u, breaks.x >> 12u,
+  let other_rows = vec4<u32>(breaks.x & 4095u, breaks.x >> 12u,
       breaks.y & 4095u, breaks.y >> 12u);
   let compound = allow_compound && (shape & (1u << 21u)) != 0u;
   let terminal_row = compound &&
@@ -231,7 +234,7 @@ fn convex_pixel_coverage_with_breaks(center: vec2<f32>, corners: ConvexScanVerti
       bottom = top + 0.25;
     }
     let middle = (top + bottom) * 0.5;
-    if ((shape & (1u << 20u)) != 0u && vertex < count && can_continue_edge_in_row(corners, slopes, count, vertex)) {
+    if ((shape & (1u << 20u)) != 0u && vertex < count && can_continue_edge_in_row(&corners, &slopes, count, vertex)) {
       bottom = 1.;
     }
     var left = vec2(1e10);
@@ -278,8 +281,8 @@ fn convex_pixel_coverage_with_breaks(center: vec2<f32>, corners: ConvexScanVerti
         byte_coverage += weight_byte(unit_byte((right.x + right.y - left.x - left.y) * 0.5), full);
       } else {
         let separated = ceil(max(left.x, left.y)) <= floor(min(right.x, right.y));
-        let l = strip_side_byte(left, slopes[left_edge], left_edge, shape, full, true, separated, corners);
-        let r = strip_side_byte(right, slopes[right_edge], right_edge, shape, full, false, separated, corners);
+        let l = strip_side_byte(left, slopes[left_edge], left_edge, shape, full, true, separated, &corners);
+        let r = strip_side_byte(right, slopes[right_edge], right_edge, shape, full, false, separated, &corners);
         if (l >= 0 && r >= 0) {
           byte_coverage += max(0, l + r - full);
         } else {

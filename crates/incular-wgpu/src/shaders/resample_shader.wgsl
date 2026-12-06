@@ -212,9 +212,10 @@ fn morphology(centre: vec2<f32>, axis: u32, dilate: bool) -> vec4<f32> {
     return vec4<f32>(0.);
   }
   var value = vec4<f32>(select(1., 0., dilate));
-  var tap = vec2<i32>(centre);
+  let fixed = vec2<i32>(centre);
+  let varying_axis = vec2<u32>(0u, 1u) == vec2<u32>(axis);
   for (var i = i32(max(0., first)); i <= i32(min(f32(size[axis] - 1), last)); i += 1) {
-    tap[axis] = i;
+    let tap = select(fixed, vec2<i32>(i), varying_axis);
     let sample = textureLoad(source, tap, 0);
     if (dilate) {
       value = max(value, sample);
@@ -305,8 +306,9 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
   let remaining = select(1. - pos, pos, reversed);
   let weight = mix(1., remaining, 0.7);
   let sample_position = 1. / (1. + magnitude) - remaining / (1. + magnitude * weight);
-  var texel = vec2<i32>(floor(local));
-  texel[axis] = i32(floor(select(sample_position, 1. - sample_position, reversed) * params.source_size[axis]));
+  let sample_texel = i32(floor(select(sample_position, 1. - sample_position, reversed) * params.source_size[axis]));
+  let texel = select(vec2<i32>(floor(local)), vec2<i32>(sample_texel),
+      vec2<u32>(0u, 1u) == vec2<u32>(axis));
   return textureLoad(source, clamp(texel, vec2<i32>(0), vec2<i32>(params.source_size) - vec2<i32>(1)), 0);
 }
 

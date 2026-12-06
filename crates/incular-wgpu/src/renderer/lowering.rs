@@ -2194,6 +2194,9 @@ impl WgpuRenderer {
                     rect,
                     is_anti_alias,
                 } => {
+                    #[cfg(incular_d3d11)]
+                    let reads_destination = true;
+                    #[cfg(not(incular_d3d11))]
                     let reads_destination = if *is_anti_alias {
                         clip_scope_requires_binary_coverage(
                             commands,

@@ -7,6 +7,8 @@
 #[cfg(not(incular_d3d11))]
 use super::effects::EffectPasses;
 use super::*;
+#[cfg(incular_d3d11)]
+use crate::d3d11 as wgpu;
 use crate::render_passes::MatrixGlyphInkProof;
 use crate::render_plan::{ConvexScan, clip_convex_to_rectangle, prepare_convex_scan};
 

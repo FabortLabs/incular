@@ -27,7 +27,7 @@ struct ImageScan {
 // Break up the short-edge product before shifting to stay in WGSL i32.
 fn image_scan_ratio(n: i32, d: i32) -> i32 {
     if d >= 8 && d < 1024 {
-        let reciprocal = (1 << 22) / d;
+        let reciprocal = (1i << 22u) / d;
         return n * (reciprocal >> 6) + ((n * (reciprocal & 63)) >> 6);
     }
     return (n * 65536) / d;
@@ -73,7 +73,7 @@ fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>
     let mask_stride = (u32(size.x) + 3u) & ~3u;
     var shape = 4u | select(0u, 8u, size.x > 32. || mask_stride * u32(size.y) > 1024u);
     var drift = 0.;
-    var slopes = vec4<f32>(0.);
+    var slopes: array<f32, 4>;
     for (var i = 0u; i < 4u; i += 1u) {
         let edge = corners[(i + 1u) % 4u] - corners[i];
         let next = corners[(i + 2u) % 4u] - corners[(i + 1u) % 4u];
@@ -101,7 +101,7 @@ fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>
     }
     if !has_diagonal || drift > 1. / 16. { return result; }
     return ImageScan(vec4(corners[0], corners[1]), vec4(corners[2], corners[3]),
-        slopes, shape, drift + 1. / 32.);
+        vec4(slopes[0], slopes[1], slopes[2], slopes[3]), shape, drift + 1. / 32.);
 }
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var image_sampler: sampler;
