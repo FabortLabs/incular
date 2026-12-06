@@ -16,6 +16,7 @@ use incular_widgets::{RouteInformation, RouteInformationProvider};
 use serde_json::Value;
 
 use crate::Application;
+use crate::frame::BackAttempt;
 
 type RouteFuture = Pin<Box<dyn Future<Output = bool>>>;
 type RouteObserver = dyn Fn(RouteInformation) -> RouteFuture;
@@ -209,8 +210,19 @@ impl Application {
         }
         let call = JsonMethodCodec::decode_method_call(payload)?;
         let handled = if call.method == "popRoute" {
-            match self.with_window_mut(window, |record| record.runtime.handle_pop_route()) {
-                Some(true) => true,
+            // Release the window registry before invoking asynchronous
+            // legacy pop callbacks. They may reenter navigation.
+            let attempt = self.with_window_mut(window, |record| record.runtime.begin_pop_route());
+            let reply = match attempt {
+                Some(BackAttempt::Immediate(handled)) => Some(handled),
+                Some(BackAttempt::Deferred(future)) => Some(future.await),
+                None => None,
+            };
+            match reply {
+                Some(true) => {
+                    let _ = self.with_window_mut(window, |record| record.runtime.request_frame());
+                    true
+                }
                 Some(false) => {
                     let mut request = Box::pin(async move {
                         SystemNavigator::new(messenger)

@@ -78,6 +78,7 @@ impl WgpuRenderer {
                 sample,
                 op,
                 region,
+                ..
             } = batch
             else {
                 continue;
@@ -115,10 +116,18 @@ impl WgpuRenderer {
                 self.hash_backdrop_source(&mut hasher, painted, &source);
             }
             let signature = hasher.finish();
-            let reuse = self.effect_cache.get(layer).is_some_and(|entry| {
-                entry.backdrop_signature == Some(signature)
-                    && entry.device_generation == self.device_generation
+            // Isolated backdrop groups repaint their texture during execution.
+            // A later reader must not reuse a signature computed from its
+            // previous-frame texture revision.
+            let reads_source_group = batches[..end].iter().any(|earlier| {
+                matches!(earlier, DrawBatch::Backdrop { group: Some(group), .. }
+                    if group.bounds.touches(region.input))
             });
+            let reuse = !reads_source_group
+                && self.effect_cache.get(layer).is_some_and(|entry| {
+                    entry.backdrop_signature == Some(signature)
+                        && entry.device_generation == self.device_generation
+                });
             signatures.insert(*layer, signature);
             capturers.push(capturer);
             plans.push(BackdropPlan {
@@ -273,10 +282,17 @@ impl WgpuRenderer {
                 key,
                 gradient,
                 instance,
+                filter,
             } if visible(*clip) => {
                 Header::new(4, *clip).write(hasher);
                 key.hash(hasher);
                 gradient.hash(hasher);
+                filter.is_some().hash(hasher);
+                if let Some(filter) = filter {
+                    filter.coverage_blend.hash(hasher);
+                    filter.alpha_only.hash(hasher);
+                    hasher.write(bytemuck::bytes_of(&filter.params));
+                }
                 hasher.write(bytemuck::bytes_of(instance));
             }
             // A mask changes what every draw up to its pop covers.
@@ -372,10 +388,13 @@ impl WgpuRenderer {
                         0_u8,
                         self.offscreen_cache.get(layer).map(|entry| entry.revision),
                     ),
-                    BlendSource::Effect => (
-                        1_u8,
-                        self.effect_cache.get(layer).map(|entry| entry.revision),
-                    ),
+                    BlendSource::Effect => match source.signatures.get(layer) {
+                        Some(signature) => (2_u8, Some(*signature)),
+                        None => (
+                            1_u8,
+                            self.effect_cache.get(layer).map(|entry| entry.revision),
+                        ),
+                    },
                 }
                 .hash(hasher);
                 hasher.write(bytemuck::bytes_of(instance));

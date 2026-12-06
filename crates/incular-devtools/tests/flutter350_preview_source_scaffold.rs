@@ -884,3 +884,552 @@ fn a_failed_web_asset_refresh_leaves_the_previous_registry_and_web_files() {
     );
     assert!(!output.join("outside").exists());
 }
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn live_previews_follow_declared_files_outside_regular_source_directories() {
+    use std::{num::NonZeroU8, time::Duration};
+
+    use incular_devtools::{
+        preview_changes::PreviewChange,
+        preview_execution::{PreviewExecution, PreviewExecutionKind},
+        preview_reload::{
+            PreviewReload, PreviewReloadCoordinator, PreviewReloadError, PreviewReloadPolicy,
+        },
+        preview_source_scaffold::PreviewSourceReloadHost,
+        preview_watcher::{PreviewWatchUpdate, PreviewWatcher},
+    };
+    use tokio::time::timeout;
+
+    async fn expect_source(watcher: &mut PreviewWatcher, path: &Path) {
+        timeout(Duration::from_secs(5), async {
+            while watcher.next_update().await.unwrap().unwrap()
+                != PreviewWatchUpdate::Change(PreviewChange::Source(path.into()))
+            {}
+        })
+        .await
+        .expect("missing source invalidation");
+    }
+
+    async fn expect_rescan(watcher: &mut PreviewWatcher) {
+        timeout(Duration::from_secs(5), async {
+            while watcher.next_update().await.unwrap().unwrap()
+                != PreviewWatchUpdate::RescanRequired
+            {}
+        })
+        .await
+        .expect("missing watch scope refresh");
+    }
+
+    async fn expect_reload(execution: &mut PreviewExecution) {
+        assert_eq!(
+            timeout(
+                Duration::from_secs(2),
+                execution.perform_next(std::future::ready)
+            )
+            .await
+            .unwrap(),
+            Some(PreviewExecutionKind::HotReload)
+        );
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    put(
+        &root,
+        "Cargo.toml",
+        "[package]\nname='sample'\nversion='0.1.0'\n",
+    );
+    put(
+        &root,
+        "src/lib.rs",
+        r#"#[path = "../panels/selected.rs"] pub mod card;"#,
+    );
+    let factory =
+        |title| format!("incular::widget_preview! {{ {title:?}; pub fn card() {{ todo!() }} }}");
+    put(&root, "panels/selected.rs", &factory("Initial"));
+    let selected = root.join("panels/selected.rs");
+    let unrelated = root.join("panels/unrelated.rs");
+    let moved = root.join("replacement/deep/second.inc");
+    let entry = root.join("src/lib.rs");
+
+    let project = PreviewProject::locate(&root, &[]).unwrap();
+    let (host, prepared) = PreviewSourceReloadHost::prepare(project, "sdk", HOST).unwrap();
+    assert_eq!(prepared.preview_count, 1);
+    let registry = prepared.registry_path;
+    let router = host.change_router().unwrap();
+    let mut watcher = PreviewWatcher::start(router.clone()).unwrap();
+    assert_eq!(router.route(&unrelated), None);
+    let mut execution = PreviewExecution::new();
+    let requests = execution.requests();
+    assert!(requests.connected());
+    let coordinator = PreviewReloadCoordinator::with_policy(
+        router.clone(),
+        host,
+        PreviewReloadPolicy {
+            lookup_attempts: NonZeroU8::MIN,
+            ..PreviewReloadPolicy::default()
+        },
+    )
+    .with_execution_requests(requests);
+
+    // Real atomic editor save must find the file despite it being outside src.
+    put(&root, "panels/selected.tmp", &factory("Updated"));
+    fs::rename(root.join("panels/selected.tmp"), &selected).unwrap();
+    expect_source(&mut watcher, &selected).await;
+    assert!(
+        matches!(coordinator.handle(&selected).await.unwrap(), PreviewReload::Reloaded { previews, .. } if previews.preview_count() == 1)
+    );
+    let updated = fs::read_to_string(&registry).unwrap();
+    assert!(updated.contains("Updated") && !updated.contains("Initial"));
+    expect_reload(&mut execution).await;
+
+    // An edit declares the replacement before it exists. Keep the previous
+    // registry, then pick up the newly created file without touching lib again.
+    put(
+        &root,
+        "src/lib.rs",
+        r#"#[path = "../replacement/deep/second.inc"] pub mod card;"#,
+    );
+    expect_source(&mut watcher, &entry).await;
+    assert!(matches!(
+        coordinator.handle(&entry).await,
+        Err(PreviewReloadError::Lookup { .. })
+    ));
+    assert_eq!(fs::read_to_string(&registry).unwrap(), updated);
+    assert_eq!(
+        router.route(&moved),
+        Some(PreviewChange::Source(moved.clone()))
+    );
+    assert_eq!(
+        router.route(&selected),
+        Some(PreviewChange::Source(selected.clone()))
+    );
+    expect_rescan(&mut watcher).await;
+    fs::create_dir(root.join("replacement")).unwrap();
+    expect_rescan(&mut watcher).await;
+    fs::create_dir(root.join("replacement/deep")).unwrap();
+    expect_rescan(&mut watcher).await;
+    put(&root, "replacement/deep/second.inc", &factory("Moved"));
+    expect_source(&mut watcher, &moved).await;
+    assert!(
+        matches!(coordinator.handle(&moved).await.unwrap(), PreviewReload::Reloaded { previews, .. } if previews.preview_count() == 1)
+    );
+    let moved_registry = fs::read_to_string(&registry).unwrap();
+    assert!(moved_registry.contains("Moved") && !moved_registry.contains("Updated"));
+    expect_reload(&mut execution).await;
+    assert_eq!(router.route(&selected), None);
+    assert_eq!(router.route(&unrelated), None);
+
+    fs::remove_file(&moved).unwrap();
+    expect_source(&mut watcher, &moved).await;
+    assert!(matches!(
+        coordinator.handle(&moved).await,
+        Err(PreviewReloadError::Lookup { .. })
+    ));
+    assert_eq!(fs::read_to_string(&registry).unwrap(), moved_registry);
+    put(&root, "replacement/deep/second.inc", &factory("Restored"));
+    expect_source(&mut watcher, &moved).await;
+    coordinator.handle(&moved).await.unwrap();
+    assert!(fs::read_to_string(&registry).unwrap().contains("Restored"));
+    expect_reload(&mut execution).await;
+}
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn a_repaired_source_retries_a_failed_custom_library_move_without_editing_cargo_again() {
+    verify_moved_source_recovery(MovedSourceFailure::Syntax).await;
+}
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn a_moved_library_recovers_when_its_missing_directory_appears_atomically() {
+    verify_moved_source_recovery(MovedSourceFailure::MissingDirectory).await;
+}
+
+#[cfg(all(feature = "preview-watch", unix))]
+#[tokio::test]
+async fn making_the_moved_source_readable_retries_without_rewriting_its_bytes() {
+    verify_moved_source_recovery(MovedSourceFailure::Unreadable).await;
+}
+
+#[cfg(feature = "preview-watch")]
+enum MovedSourceFailure {
+    Syntax,
+    MissingDirectory,
+    #[cfg(unix)]
+    Unreadable,
+}
+
+#[cfg(feature = "preview-watch")]
+async fn verify_moved_source_recovery(failure: MovedSourceFailure) {
+    use std::time::Duration;
+
+    use incular_devtools::{
+        preview_changes::PreviewChange,
+        preview_execution::{PreviewExecution, PreviewExecutionKind},
+        preview_reload::{PreviewReload, PreviewReloadCoordinator, PreviewReloadError},
+        preview_source_scaffold::PreviewSourceReloadHost,
+        preview_watcher::{PreviewWatchUpdate, PreviewWatcher},
+    };
+    use tokio::time::timeout;
+
+    async fn await_update(watcher: &mut PreviewWatcher, expected: &PreviewWatchUpdate) {
+        timeout(Duration::from_secs(3), async {
+            loop {
+                if watcher.next_update().await.unwrap().as_ref() == Some(expected) {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("expected native filesystem update");
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let manifest = root.join("Cargo.toml");
+    let old = root.join("before/lib.rs");
+    let replacement = root.join("after/lib.rs");
+    let cargo = |folder| {
+        format!(
+            "[package]\nname='repair-moved-preview'\nversion='0.1.0'\n[lib]\npath='{folder}/lib.rs'\n"
+        )
+    };
+    put(&root, "Cargo.toml", &cargo("before"));
+    put(
+        &root,
+        "before/lib.rs",
+        "incular::widget_preview! { pub fn before() { todo!() } }",
+    );
+    const RECOVERED: &str = "incular::widget_preview! { pub fn recovered() { todo!() } }";
+    match failure {
+        MovedSourceFailure::Syntax => put(&root, "after/lib.rs", "pub fn syntactically_broken( {"),
+        MovedSourceFailure::MissingDirectory => {}
+        #[cfg(unix)]
+        MovedSourceFailure::Unreadable => {
+            use std::os::unix::fs::PermissionsExt;
+            put(&root, "after/lib.rs", RECOVERED);
+            fs::set_permissions(&replacement, fs::Permissions::from_mode(0o000)).unwrap();
+            if fs::read(&replacement).is_ok() {
+                eprintln!("the test runner bypasses Unix file permissions");
+                return;
+            }
+        }
+    }
+
+    let project = PreviewProject::locate(&root, &[]).unwrap();
+    let (host, startup) = PreviewSourceReloadHost::prepare(project, "sdk", HOST).unwrap();
+    let registry = startup.registry_path;
+    let original = fs::read_to_string(&registry).unwrap();
+    assert!(original.contains("::before"));
+
+    let router = host.change_router().unwrap();
+    let mut watcher = PreviewWatcher::start(router.clone()).unwrap();
+    let mut execution = PreviewExecution::new();
+    let requests = execution.requests();
+    assert!(requests.connected());
+    let coordinator =
+        PreviewReloadCoordinator::new(router.clone(), host).with_execution_requests(requests);
+    let manifest_change = PreviewWatchUpdate::Change(PreviewChange::Manifest(manifest.clone()));
+
+    put(&root, "Cargo.toml", &cargo("after"));
+    await_update(&mut watcher, &manifest_change).await;
+    assert!(matches!(
+        coordinator.handle(&manifest).await,
+        Err(PreviewReloadError::Manifest(_))
+    ));
+    assert_eq!(fs::read_to_string(&registry).unwrap(), original);
+    assert_eq!(router.route(&old), Some(PreviewChange::Source(old.clone())));
+    assert_eq!(
+        router.route(&replacement),
+        Some(PreviewChange::Manifest(manifest.clone())),
+        "the failed replacement needs to retry metadata when its source is repaired",
+    );
+    assert_eq!(
+        router.route(root.join("after/lib/mod.rs")),
+        None,
+        "an explicit Cargo library path has no conventional alternative",
+    );
+    assert!(
+        timeout(
+            Duration::from_millis(75),
+            execution.perform_next(std::future::ready)
+        )
+        .await
+        .is_err()
+    );
+    await_update(&mut watcher, &PreviewWatchUpdate::RescanRequired).await;
+    while let Ok(update) = timeout(Duration::from_millis(50), watcher.next_update()).await {
+        assert!(update.unwrap().is_some());
+    }
+
+    let invalidation = match failure {
+        MovedSourceFailure::MissingDirectory => {
+            let staged = tempfile::tempdir().unwrap();
+            put(staged.path(), "lib.rs", RECOVERED);
+            fs::rename(staged.path(), root.join("after")).unwrap();
+            // A populated directory may arrive atomically with no separate
+            // event for lib.rs. The CLI treats a rescan as a metadata refresh.
+            await_update(&mut watcher, &PreviewWatchUpdate::RescanRequired).await;
+            &manifest
+        }
+        MovedSourceFailure::Syntax => {
+            put(&root, "after/lib.rs", RECOVERED);
+            await_update(&mut watcher, &manifest_change).await;
+            &replacement
+        }
+        #[cfg(unix)]
+        MovedSourceFailure::Unreadable => {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&old, fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(
+                timeout(Duration::from_millis(75), watcher.next_update())
+                    .await
+                    .is_err()
+            );
+            fs::set_permissions(&replacement, fs::Permissions::from_mode(0o600)).unwrap();
+            await_update(&mut watcher, &manifest_change).await;
+            &replacement
+        }
+    };
+    assert_eq!(
+        coordinator.handle(invalidation).await.unwrap(),
+        PreviewReload::ManifestRefreshed(manifest.clone()),
+    );
+    assert_eq!(
+        timeout(
+            Duration::from_secs(2),
+            execution.perform_next(std::future::ready)
+        )
+        .await
+        .unwrap(),
+        Some(PreviewExecutionKind::HotRestart),
+    );
+    assert_ne!(fs::read_to_string(&registry).unwrap(), original);
+    assert!(
+        fs::read_to_string(&registry)
+            .unwrap()
+            .contains("::recovered")
+    );
+    assert_eq!(router.route(&old), None);
+    assert_eq!(
+        router.route(&replacement),
+        Some(PreviewChange::Source(replacement.clone()))
+    );
+    assert_eq!(fs::read_to_string(manifest).unwrap(), cargo("after"));
+}
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn removing_either_ambiguous_module_candidate_recovers_a_moved_library() {
+    use incular_devtools::{
+        preview_changes::PreviewChange,
+        preview_execution::{PreviewExecution, PreviewExecutionKind},
+        preview_reload::{PreviewReload, PreviewReloadCoordinator, PreviewReloadError},
+        preview_source_scaffold::PreviewSourceReloadHost,
+        preview_watcher::{PreviewWatchUpdate, PreviewWatcher},
+    };
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    for remove_nested in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        project(&root, "ambiguous-module-repair", "old_preview");
+        let manifest = root.join("Cargo.toml");
+        put(&root, "after/lib.rs", "pub mod cards;");
+        put(
+            &root,
+            "after/cards.rs",
+            "incular::widget_preview! { pub fn flat_preview() { todo!() } }",
+        );
+        put(
+            &root,
+            "after/cards/mod.rs",
+            "incular::widget_preview! { pub fn nested_preview() { todo!() } }",
+        );
+
+        let project = PreviewProject::locate(&root, &[]).unwrap();
+        let (host, startup) = PreviewSourceReloadHost::prepare(project, "sdk", HOST).unwrap();
+        let original = fs::read_to_string(&startup.registry_path).unwrap();
+        let router = host.change_router().unwrap();
+        let mut watcher = PreviewWatcher::start(router.clone()).unwrap();
+        let mut execution = PreviewExecution::new();
+        let requests = execution.requests();
+        assert!(requests.connected());
+        let coordinator =
+            PreviewReloadCoordinator::new(router.clone(), host).with_execution_requests(requests);
+        put(
+            &root,
+            "Cargo.toml",
+            "[package]\nname='ambiguous-module-repair'\nversion='0.1.0'\n[lib]\npath='after/lib.rs'\n",
+        );
+        // Drain the manifest edit before checking the recovery notification.
+        let reload = PreviewWatchUpdate::Change(PreviewChange::Manifest(manifest.clone()));
+        timeout(Duration::from_secs(3), async {
+            while watcher.next_update().await.unwrap() != Some(reload.clone()) {}
+        })
+        .await
+        .unwrap();
+
+        assert!(matches!(
+            coordinator.handle(&manifest).await,
+            Err(PreviewReloadError::Manifest(_))
+        ));
+        assert_eq!(
+            fs::read_to_string(&startup.registry_path).unwrap(),
+            original
+        );
+        let flat = root.join("after/cards.rs");
+        let nested = root.join("after/cards/mod.rs");
+        for candidate in [&flat, &nested] {
+            assert_eq!(
+                router.route(candidate),
+                Some(PreviewChange::Manifest(manifest.clone()))
+            );
+        }
+        timeout(Duration::from_secs(3), async {
+            while watcher.next_update().await.unwrap() != Some(PreviewWatchUpdate::RescanRequired) {
+            }
+        })
+        .await
+        .unwrap();
+        while let Ok(update) = timeout(Duration::from_millis(50), watcher.next_update()).await {
+            assert!(update.unwrap().is_some());
+        }
+        let removal = if remove_nested { &nested } else { &flat };
+        fs::remove_file(removal).unwrap();
+        timeout(Duration::from_secs(3), async {
+            while watcher.next_update().await.unwrap() != Some(reload.clone()) {}
+        })
+        .await
+        .expect("removing either conflicting source retries metadata");
+
+        assert_eq!(
+            coordinator.handle(removal).await.unwrap(),
+            PreviewReload::ManifestRefreshed(manifest.clone())
+        );
+        assert_eq!(
+            timeout(
+                Duration::from_secs(1),
+                execution.perform_next(std::future::ready)
+            )
+            .await
+            .unwrap(),
+            Some(PreviewExecutionKind::HotRestart)
+        );
+        let registry = fs::read_to_string(startup.registry_path).unwrap();
+        assert!(registry.contains(if remove_nested {
+            "::flat_preview"
+        } else {
+            "::nested_preview"
+        }));
+        assert!(!registry.contains("::old_preview"));
+    }
+}
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn a_moved_library_recovers_when_its_missing_module_uses_the_nested_form() {
+    use incular_devtools::{
+        preview_changes::PreviewChange,
+        preview_execution::{PreviewExecution, PreviewExecutionKind},
+        preview_reload::{PreviewReload, PreviewReloadCoordinator, PreviewReloadError},
+        preview_source_scaffold::PreviewSourceReloadHost,
+        preview_watcher::{PreviewWatchUpdate, PreviewWatcher},
+    };
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    async fn expect_update(watcher: &mut PreviewWatcher, expected: &PreviewWatchUpdate) {
+        timeout(Duration::from_secs(3), async {
+            loop {
+                let update = watcher
+                    .next_update()
+                    .await
+                    .unwrap()
+                    .expect("watcher stays open");
+                if &update == expected {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("native watcher delivers the matching invalidation");
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    project(&root, "nested-module-repair", "old_preview");
+    let manifest = root.join("Cargo.toml");
+    let replacement = root.join("after/pages/mod.rs");
+    put(&root, "after/lib.rs", "pub mod pages;");
+    fs::create_dir(root.join("after/pages")).unwrap();
+
+    let project = PreviewProject::locate(&root, &[]).unwrap();
+    let (host, startup) = PreviewSourceReloadHost::prepare(project, "sdk", HOST).unwrap();
+    let original = fs::read_to_string(&startup.registry_path).unwrap();
+    let router = host.change_router().unwrap();
+    let mut watcher = PreviewWatcher::start(router.clone()).unwrap();
+    let mut execution = PreviewExecution::new();
+    let requests = execution.requests();
+    assert!(requests.connected());
+    let coordinator =
+        PreviewReloadCoordinator::new(router.clone(), host).with_execution_requests(requests);
+
+    put(
+        &root,
+        "Cargo.toml",
+        "[package]\nname='nested-module-repair'\nversion='0.1.0'\n[lib]\npath='after/lib.rs'\n",
+    );
+    let refresh = PreviewWatchUpdate::Change(PreviewChange::Manifest(manifest.clone()));
+    expect_update(&mut watcher, &refresh).await;
+    assert!(matches!(
+        coordinator.handle(&manifest).await,
+        Err(PreviewReloadError::Manifest(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(&startup.registry_path).unwrap(),
+        original
+    );
+    assert_eq!(
+        router.route(root.join("after/pages.rs")),
+        Some(PreviewChange::Manifest(manifest.clone())),
+    );
+    assert_eq!(
+        router.route(&replacement),
+        Some(PreviewChange::Manifest(manifest.clone())),
+        "the rustc-style module search allows creating name/mod.rs instead of name.rs",
+    );
+    expect_update(&mut watcher, &PreviewWatchUpdate::RescanRequired).await;
+    while let Ok(update) = timeout(Duration::from_millis(50), watcher.next_update()).await {
+        assert!(update.unwrap().is_some());
+    }
+
+    put(
+        &root,
+        "after/pages/mod.rs",
+        "incular::widget_preview! { pub fn recovered_nested() { todo!() } }",
+    );
+    expect_update(&mut watcher, &refresh).await;
+    assert_eq!(
+        coordinator.handle(&replacement).await.unwrap(),
+        PreviewReload::ManifestRefreshed(manifest.clone()),
+    );
+    assert_eq!(
+        timeout(
+            Duration::from_secs(1),
+            execution.perform_next(std::future::ready)
+        )
+        .await
+        .unwrap(),
+        Some(PreviewExecutionKind::HotRestart),
+    );
+    let registry = fs::read_to_string(startup.registry_path).unwrap();
+    assert!(
+        registry.contains("::pages as ") && registry.contains("::recovered_nested"),
+        "{registry}",
+    );
+    assert!(!registry.contains("::old_preview"));
+}

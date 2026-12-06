@@ -3,7 +3,10 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use incular_animation::LinearTween;
 use incular_config::Constraints;
 use incular_core::{Color, Offset, Size, time::Instant};
-use incular_navigation::{HeroController, NavigationEvent, Navigator, PageRouteBuilder, Route};
+use incular_navigation::{
+    HeroController, NavigationEvent, Navigator, NavigatorObserver, NavigatorObserverCallbacks,
+    PageRouteBuilder, Route, RouteRegistry,
+};
 use incular_rendering::{DisplayList, PaintCommand};
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{Hero, Positioned, SlideTransition, Stack, Widget, internal::Key};
@@ -66,15 +69,21 @@ struct Host {
 
 impl Host {
     fn new(root: Widget) -> Self {
+        Self::with_observers(root, [])
+    }
+
+    fn with_observers(
+        root: Widget,
+        observers: impl IntoIterator<Item = NavigatorObserver>,
+    ) -> Self {
         let navigator = Navigator::new();
         let controller = HeroController::new();
         controller.attach(&navigator);
         navigator.push(route("/", root));
         let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
-        let outlet = Rc::new(RefCell::new(RouteOutlet::new(
-            &navigator,
-            &runtime.spawner().scope(),
-        )));
+        let outlet = Rc::new(RefCell::new(
+            RouteOutlet::new(&navigator, &runtime.spawner().scope()).with_observers(observers),
+        ));
         runtime
             .register_builder(runtime.tree().root().unwrap(), {
                 let outlet = outlet.clone();
@@ -175,9 +184,39 @@ fn bulk_removal_hero_does_not_use_the_older_predicate_match() {
     verify_hero(false);
 }
 
+#[derive(Default, Clone)]
+struct BulkObserver(Rc<RefCell<Vec<String>>>);
+
+impl BulkObserver {
+    fn record(&self, route: &Route, action: &str, previous: Option<&Route>) {
+        let name = route.settings.name_option().unwrap();
+        let previous = previous
+            .and_then(|route| route.settings.name_option())
+            .unwrap_or("null");
+        self.0
+            .borrow_mut()
+            .push(format!("{name} {action}, previous route: {previous}"));
+    }
+}
+
+impl NavigatorObserverCallbacks for BulkObserver {
+    fn did_push(&self, route: &Route, previous: Option<&Route>) {
+        self.record(route, "pushed", previous);
+    }
+
+    fn did_remove(&self, route: &Route, previous: Option<&Route>) {
+        self.record(route, "removed", previous);
+    }
+}
+
+/// widgets/navigator_replacement_test.dart:47
 #[test]
 fn bulk_removal_callbacks_keep_top_down_order_and_the_surviving_predecessor() {
-    let mut host = Host::new(tile("home", HOME, false, 0., 0.));
+    let methods = BulkObserver::default();
+    let mut host = Host::with_observers(
+        tile("home", HOME, false, 0., 0.),
+        [NavigatorObserver::from_callbacks(methods.clone())],
+    );
     let log = Rc::new(RefCell::new(Vec::new()));
     let _subscription = host.navigator.observe({
         let log = log.clone();
@@ -198,14 +237,24 @@ fn bulk_removal_callbacks_keep_top_down_order_and_the_surviving_predecessor() {
             log.borrow_mut().push(value);
         }
     });
-    let a = || route("/a", tile("a", A, false, 0., 0.));
-    let b = || route("/b", tile("b", B, false, 0., 0.));
-    let home = || route("/", tile("home", HOME, false, 0., 0.));
-    host.navigator.push(a());
+    let registry = RouteRegistry::new();
+    registry.set_on_generate_route(|settings| {
+        let label = settings.name_option()?;
+        let (key, color) = match label {
+            "/" => ("home", HOME),
+            "/a" => ("a", A),
+            "/b" => ("b", B),
+            _ => return None,
+        };
+        Some(route(label, tile(key, color, false, 0., 0.)))
+    });
+    registry.navigate(&host.navigator, "/a").unwrap();
     host.frame(16);
     host.frame(350);
     assert!(host.origin("home").is_some() && host.origin("a").is_some());
-    host.navigator.push_and_remove_until(b(), |_| false);
+    registry
+        .navigate_and_remove_until(&host.navigator, "/b", |_| false)
+        .unwrap();
     host.frame(366);
     host.frame(710);
     assert!(
@@ -222,13 +271,23 @@ fn bulk_removal_callbacks_keep_top_down_order_and_the_surviving_predecessor() {
             "change /a to /b",
         ]
     );
+    assert_eq!(
+        methods.0.take(),
+        [
+            "/a pushed, previous route: /",
+            "/b pushed, previous route: /a",
+            "/a removed, previous route: null",
+            "/ removed, previous route: null",
+        ],
+    );
     log.borrow_mut().clear();
-    host.navigator.push(home());
+    registry.navigate(&host.navigator, "/").unwrap();
     host.frame(726);
     host.frame(1070);
     assert!(host.origin("home").is_some() && host.origin("b").is_some());
-    host.navigator
-        .push_and_remove_until(a(), |route| route.name == "/b");
+    registry
+        .navigate_and_remove_until(&host.navigator, "/a", |route| route.name == "/b")
+        .unwrap();
     host.frame(1086);
     host.frame(1430);
     assert!(
@@ -243,5 +302,13 @@ fn bulk_removal_callbacks_keep_top_down_order_and_the_surviving_predecessor() {
             "remove /, below /b",
             "change / to /a",
         ]
+    );
+    assert_eq!(
+        methods.0.take(),
+        [
+            "/ pushed, previous route: /b",
+            "/a pushed, previous route: /",
+            "/ removed, previous route: /b",
+        ],
     );
 }

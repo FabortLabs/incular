@@ -136,3 +136,55 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_auxiliary_window_scope --test flutter350_view_anchor_native_host \
   --test flutter350_window_scope -- --test-threads=1
 ```
+
+## Auxiliary window title reads
+
+Eight unchanged pinned auxiliary-window title registrations passed:
+:924, :944, :966, :986 and :1030, :1052, :1074, :1096. The required
+and optional Flutter getters expose the dialog and satellite titles,
+and produce an empty but present string for the tooltip and popup.
+Four actual Incular auxiliary-window records report the same strings
+through their mounted required and optional readers; the empty title
+never becomes an absent scope.
+
+The focused native test also sends title operations for one auxiliary
+window. Updating and then clearing its title emits exactly one
+command per change for that window ID. Only the intended view
+rebuilds, and both readers still agree after clearing the title.
+All 18 focused native checks passed. This pairs title value behavior,
+not the separately documented specialized controller type contract.
+
+## Auxiliary window mode reads
+
+All 22 unchanged pinned auxiliary-window mode registrations passed.
+The required getters return false at mount; the optional getters
+return a present false. This covers six minimized cases for dialog,
+tooltip and popup windows and eight each for maximized and fullscreen,
+including the satellite window. There is no satellite minimized
+registration in this group.
+
+The same mounted native readers return those values in four actual
+application-owned auxiliary views. Host-state events then set and
+clear each covered mode independently. Only the intended window's
+scope rebuilds, all three flags are checked after each update, and
+repeating the same acknowledged state produces no rebuild. Eighteen
+focused native checks passed. These pair the getter behavior, not
+Flutter's specialized controller types or physical window-manager
+capabilities.
+
+## Auxiliary window content size reads
+
+The eight unchanged pinned auxiliary-window size registrations passed
+(:704, :726, :748, :770 and :814, :836, :858, :880). Both required and
+optional getters expose a present zero size before metrics. The actual
+four mounted native auxiliary views return those same values, not
+their creation options and not an absent optional result.
+
+The native test also feeds each window a different acknowledged
+physical size and scale. Only its scope reader rebuilds, and the
+required and optional getters agree on the resulting logical size,
+including 98.5 × 60.5 and 177.5 × 105. Those values come from the host
+measurements, not the frame constraints used by the test. A different
+DPI with unchanged logical dimensions does not republish the size.
+All 18 focused native checks passed. This pairs the size value
+behavior, not the separately compared controller subtype API.

@@ -184,15 +184,35 @@ fn looping_wheel_reuses_the_first_row_both_before_and_after_the_wrap() {
         let row = tree.element_with_key(&key(index)).unwrap();
         tree.element_bounds(row).unwrap().origin
     };
-    assert_eq!(origin_of(&runtime, 0), Offset::new(200., 250.));
-    assert_eq!(origin_of(&runtime, 9), Offset::new(200., 150.));
+    let assert_projected = |runtime: &Runtime| {
+        let center = origin_of(runtime, 0);
+        let preceding = origin_of(runtime, 9);
+        assert!(
+            (center.x - 200.).abs() < 0.001 && (center.y - 250.).abs() < 0.001,
+            "{center:?}"
+        );
+        assert!(
+            (preceding.x - 200.25946).abs() < 0.001 && (preceding.y - 154.3476).abs() < 0.001,
+            "{preceding:?}"
+        );
+        let tree = runtime.tree();
+        let previous = tree.element_with_key(&key(9)).unwrap();
+        let corner = tree
+            .element_local_to_global(previous, Offset::ZERO, None)
+            .unwrap();
+        assert!(
+            (corner.x - 210.137_39).abs() < 0.001 && (corner.y - 154.3476).abs() < 0.001,
+            "{corner:?}"
+        );
+    };
+    assert_projected(&runtime);
     for (step, (offset, logical_item)) in [(1000., 10), (-1000., -10)].into_iter().enumerate() {
         assert!(controller.jump_to(offset));
         frame(
             &mut runtime,
             start + Duration::from_millis(16 * (step as u64 + 1)),
         );
-        assert_eq!(origin_of(&runtime, 0), Offset::new(200., 250.));
+        assert_projected(&runtime);
         assert_eq!(controller.signed_fixed_selected_item(), Some(logical_item));
     }
 }

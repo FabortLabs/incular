@@ -1,7 +1,8 @@
 use super::super::*;
 use crate::tree::text::{
-    editable_caret_x, editable_content_clip, editable_cursor_alpha, editable_cursor_rect,
-    editable_horizontal_max_scroll, editable_vertical_max_scroll, reveal_horizontal_caret,
+    CaretOrigin, editable_caret_x, editable_content_clip, editable_cursor_alpha,
+    editable_cursor_rect, editable_horizontal_max_scroll, editable_vertical_max_scroll,
+    reveal_horizontal_caret, text_field_caret_geometry_with_origin,
 };
 use incular_rendering::{ClipCoverage, ClipIsolation};
 use incular_text::{
@@ -261,61 +262,43 @@ impl WidgetTree {
                 let mut inline_geometry = None;
                 if let Some(layout) = layout {
                     let mut isolated_clip = None;
-                    let (caret, caret_y, caret_height) = text_field_caret_geometry(
+                    let (caret, caret_y, caret_height) = text_field_caret_geometry_with_origin(
                         &layout,
                         value_selection.extent,
                         controller.caret_affinity(),
                         value_empty,
                         field,
+                        // The horizontal reveal uses the full caret even
+                        // when its paint is intentionally disabled.
+                        if (reveal && !multiline)
+                            || (focused
+                                && show_cursor
+                                && value_selection.base == value_selection.extent)
+                        {
+                            CaretOrigin::Painted
+                        } else {
+                            CaretOrigin::Logical
+                        },
                     );
                     let available = (size.width - content_padding.horizontal()).max(0.);
                     if !multiline && field.fixed_scroll_offset.is_none() {
-                        if field.text_direction == TextDirection::Ltr {
-                            if reveal {
-                                active_scroll_x = reveal_horizontal_caret(
-                                    active_scroll_x,
-                                    caret,
-                                    cursor_width,
-                                    available,
-                                );
-                            }
-                            if reveal || field.scroll_controller.is_none() {
-                                active_scroll_x = active_scroll_x.clamp(
-                                    0.,
-                                    editable_horizontal_max_scroll(field, &layout, available),
-                                );
-                            }
-                        } else {
-                            if reveal && caret - active_scroll_x > available {
-                                active_scroll_x = caret - available;
-                            } else if reveal && caret < active_scroll_x {
-                                active_scroll_x = caret;
-                            }
-                            if (reveal || field.scroll_controller.is_none())
-                                && matches!(field.text_align, TextAlign::Start | TextAlign::End)
-                            {
-                                // RTL overflow can have a negative line origin.
-                                let (left, right) = layout.lines().fold(
-                                    (f32::INFINITY, f32::NEG_INFINITY),
-                                    |(left, right), line| {
-                                        (
-                                            left.min(line.offset()),
-                                            right.max(line.offset() + line.width()),
-                                        )
-                                    },
-                                );
-                                active_scroll_x = if right - left > available {
-                                    active_scroll_x.clamp(left, right - available)
-                                } else {
-                                    0.
-                                };
-                            } else if field.scroll_controller.is_none() {
-                                active_scroll_x = active_scroll_x.max(0.);
-                            }
+                        if reveal {
+                            active_scroll_x = reveal_horizontal_caret(
+                                active_scroll_x,
+                                editable_caret_x(field, size.width, caret),
+                                cursor_width,
+                                available,
+                            );
+                        }
+                        if reveal || field.scroll_controller.is_none() {
+                            active_scroll_x = active_scroll_x.clamp(
+                                0.,
+                                editable_horizontal_max_scroll(field, &layout, available),
+                            );
                         }
                     }
                     let top = text_field_content_top(
-                        multiline,
+                        field,
                         size.height,
                         layout.metrics().line_height,
                         content_padding,
@@ -482,12 +465,13 @@ impl WidgetTree {
                             if let (Some(color), Some((position, affinity))) =
                                 (background_cursor_color, floating.anchor)
                             {
-                                let (x, y, height) = text_field_caret_geometry(
+                                let (x, y, height) = text_field_caret_geometry_with_origin(
                                     &layout,
                                     position,
                                     affinity,
                                     value_empty,
                                     field,
+                                    CaretOrigin::Painted,
                                 );
                                 let anchor = shape_caret(x, y, height);
                                 let dx = floating.rect.origin.x - anchor.origin.x

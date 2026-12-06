@@ -76,6 +76,8 @@ pub struct Paint {
     stroke: Stroke,
     blend_mode: BlendMode,
     color_filter: Option<ColorFilter>,
+    #[default(true)]
+    is_anti_alias: bool,
 }
 
 impl Paint {
@@ -143,6 +145,18 @@ impl Paint {
     pub fn color_filter(mut self, color_filter: Option<ColorFilter>) -> Self {
         self.color_filter = color_filter;
         self
+    }
+
+    /// Controls geometric edge coverage without changing the brush or stroke width.
+    #[must_use]
+    pub fn anti_alias(mut self, enabled: bool) -> Self {
+        self.is_anti_alias = enabled;
+        self
+    }
+
+    #[must_use]
+    pub const fn is_anti_alias(&self) -> bool {
+        self.is_anti_alias
     }
 
     #[must_use]

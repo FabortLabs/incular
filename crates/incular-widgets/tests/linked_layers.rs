@@ -1129,3 +1129,117 @@ fn checked_frames_allow_leader_handoffs_but_reject_a_duplicate_that_stays_attach
     tree.try_paint().unwrap();
     assert_eq!(leader_origin(), Offset::new(70., 0.));
 }
+
+#[test]
+fn follower_reaches_nested_transformed_content_and_respects_unlinked_visibility() {
+    use incular_core::{PointerDeviceKind, PointerPhase};
+    use std::{cell::RefCell, rc::Rc, time::Instant};
+
+    let link = LayerLink::new();
+    let host = Size::new(150., 90.);
+    let child_size = Size::new(20., 20.);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let listener = |label, size| {
+        Listener::new(Widget::box_(size, Color::WHITE))
+            .behavior(HitTestBehavior::Opaque)
+            .on_pointer_down({
+                let events = events.clone();
+                move |event| events.borrow_mut().push((label, event.local_position))
+            })
+    };
+    let scene = |linked, show_unlinked| {
+        let mut children = vec![Widget::from(listener("behind", host))];
+        if linked {
+            children.push(
+                Widget::from(
+                    Positioned::new(CompositedTransformTarget::new(
+                        link.clone(),
+                        Widget::box_(child_size, Color::TRANSPARENT),
+                    ))
+                    .left(75.)
+                    .top(20.),
+                )
+                .with_key("target placement"),
+            );
+        }
+        let child = Transform::new(
+            CoreTransform::translation(Offset::new(24., 0.)),
+            listener("follower", child_size),
+        );
+        let follower = CompositedTransformFollower::new(link.clone(), child)
+            .offset(Offset::new(4., 3.))
+            .show_when_unlinked(show_unlinked);
+        children.push(
+            Widget::from(Positioned::new(follower).left(20.).top(35.))
+                .with_key("follower placement"),
+        );
+        Stack::new(children)
+            .alignment(Alignment::TOP_LEFT)
+            .text_direction(TextDirection::Ltr)
+            .into()
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(true, false)).unwrap();
+    let mut pointer = 0;
+    let mut tap = |tree: &mut WidgetTree, point| {
+        pointer += 1;
+        let hit = tree.pointer_hit_test(point);
+        assert_eq!(hit.target(), tree.hit_test(point));
+        for (phase, buttons) in [(PointerPhase::Down, 1), (PointerPhase::Up, 0)] {
+            tree.dispatch_raw_pointer_with_hit(
+                0,
+                RawPointerEvent::new(
+                    pointer,
+                    1,
+                    PointerDeviceKind::Touch,
+                    buttons,
+                    point,
+                    phase,
+                    Instant::now(),
+                ),
+                &hit,
+            );
+        }
+    };
+    tree.layout(Constraints::tight(host)).unwrap();
+    let _ = tree.paint();
+    for (x, y) in [
+        (98., 34.),
+        (103., 34.),
+        (104., 34.),
+        (123., 34.),
+        (46., 40.),
+    ] {
+        tap(&mut tree, Offset::new(x, y));
+    }
+    assert_eq!(
+        events.take(),
+        [
+            ("behind", Offset::new(98., 34.)),
+            ("follower", Offset::new(0., 11.)),
+            ("follower", Offset::new(1., 11.)),
+            ("behind", Offset::new(123., 34.)),
+            ("behind", Offset::new(46., 40.)),
+        ]
+    );
+
+    tree.update(root, scene(false, true)).unwrap();
+    tree.layout(Constraints::tight(host)).unwrap();
+    let _ = tree.paint();
+    tap(&mut tree, Offset::new(46., 40.));
+    tap(&mut tree, Offset::new(104., 34.));
+    assert_eq!(
+        events.take(),
+        [
+            ("follower", Offset::new(2., 5.)),
+            ("behind", Offset::new(104., 34.)),
+        ]
+    );
+
+    tree.update(root, scene(false, false)).unwrap();
+    tree.layout(Constraints::tight(host)).unwrap();
+    let _ = tree.paint();
+    tap(&mut tree, Offset::new(46., 40.));
+    assert_eq!(events.take(), [("behind", Offset::new(46., 40.))]);
+}

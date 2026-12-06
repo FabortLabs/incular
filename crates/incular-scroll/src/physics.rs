@@ -1397,7 +1397,18 @@ impl ScrollController {
     /// [`ScrollPhysics::spring_step`] rather than being restored as a logical
     /// position.
     pub fn apply_physics(&self, physics: ScrollPhysics, delta: f32) -> ScrollDelta {
-        let previous = self.offset();
+        self.changes.track();
+        let previous = {
+            let state = self.state.borrow();
+            if state.fixed_viewport_offset {
+                return ScrollDelta {
+                    position: state.offset,
+                    unconsumed: delta,
+                    ..ScrollDelta::default()
+                };
+            }
+            state.offset
+        };
         let result = physics.apply_delta_in_viewport(
             previous,
             delta,
@@ -1572,6 +1583,9 @@ impl ScrollController {
         let old_viewport = state.viewport_extent;
         let old_min_offset = state.min_offset;
         let old_max_offset = state.max_offset;
+        let reported_start_changed =
+            std::mem::replace(&mut state.open_leading_extent, update.open_leading_extent)
+                != update.open_leading_extent;
         let reported_end_changed =
             std::mem::replace(&mut state.open_trailing_extent, update.open_trailing_extent)
                 != update.open_trailing_extent;
@@ -1588,7 +1602,8 @@ impl ScrollController {
         } else {
             state.content_extent = update.content.max(0.);
             state.min_offset = -leading;
-            state.max_offset = (state.content_extent - leading - state.viewport_extent).max(0.);
+            let trailing = update.trailing.unwrap_or(state.content_extent - leading);
+            state.max_offset = (trailing - state.viewport_extent).max(0.);
         }
         let page_fraction = update.physics.page_geometry_fraction();
         if let Some(fraction) = page_fraction.filter(|fraction| *fraction > 1.) {
@@ -1604,8 +1619,12 @@ impl ScrollController {
         let had_page_geometry = previous_physics
             .and_then(ScrollPhysics::page_geometry_fraction)
             .is_some();
-        let explicit_bounds_changed = reported_end_changed
-            || ((bounds.is_some() || page_fraction.is_some() || had_page_geometry)
+        let explicit_bounds_changed = reported_start_changed
+            || reported_end_changed
+            || ((bounds.is_some()
+                || update.trailing.is_some()
+                || page_fraction.is_some()
+                || had_page_geometry)
                 && (min != old_min_offset || max != old_max_offset));
         if let Some((axis, reverse)) = update.context {
             state.notification_context = Some((axis, reverse));
@@ -1667,7 +1686,11 @@ impl ScrollController {
                 state.pending_initial_offset,
                 Some(crate::controller::InitialOffset::Pixels(_))
             );
-        let persistence = if let Some((offset, zero_page)) = handoff {
+        let persistence = if state.fixed_viewport_offset {
+            // Fixed raw offsets accept dimension changes without clamping or
+            // inheriting pixels from a different position.
+            None
+        } else if let Some((offset, zero_page)) = handoff {
             // The controller changed, not the viewport position. An incoming
             // initial item or restoration cannot replace that live position.
             state.pending_jump_offset = None;
@@ -1765,6 +1788,14 @@ impl ScrollController {
                     fraction,
                 );
                 crate::pixels_for_page(page, viewport, fraction).clamp(min, max)
+            } else if update.correct_on_box_resize
+                && (min != old_min_offset || max != old_max_offset || viewport != old_viewport)
+            {
+                // RenderSingleChildViewport corrects its pixels after
+                // measuring the box, before applying content dimensions.
+                // Sliver viewports instead leave a live ballistic sample
+                // to range-maintaining physics.
+                old_offset.clamp(min, max)
             } else if update.physics.is_range_maintaining()
                 && state.effective_activity_velocity() != 0.
             {
@@ -1826,10 +1857,10 @@ impl ScrollController {
             {
                 // Like applying new dimensions to Flutter's idle position,
                 // enabling page physics starts a zero-velocity ballistic.
-                state.queue_idle_page_snap(update.physics);
+                state.queue_idle_snap(update.physics);
             }
-        } else {
-            state.pending_page_snap = false;
+        } else if !matches!(update.physics.snap, SnapPhysics::FixedExtent { .. }) {
+            state.pending_idle_snap = false;
         }
         ExtentPublication {
             persistence,

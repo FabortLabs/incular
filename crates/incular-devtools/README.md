@@ -36,16 +36,36 @@ Chrome, Chromium, or Edge with an isolated temporary profile. Use
 `--headless` to start the browser without a window. Pass one project directory
 to select a different project. Press Ctrl-C to stop the preview.
 
-The command requires the Rust `wasm32-unknown-unknown` target, cached Cargo
-dependencies, and a `wasm-bindgen` executable matching the generated Cargo.lock.
-It builds offline with one job without modifying the project's lockfile.
+Factories in public modules with unconditional literal `#[path = "..."]`
+are discovered within the Cargo package. The native watcher follows these
+declared files even outside `src/`. A missing file does not replace the
+last good registry; restoring it can trigger discovery again.
+
+Build with `preview-discovery,preview-watch` to enable automatic rebuilds in
+the browser and server-only modes. A successful Rust source or Cargo manifest
+edit updates the existing tab and keeps the entry URL stable. Failed builds
+leave the current page in place. Use `--no-watch` for one build, or
+`--restart-on-stdin` to let another program choose when to rebuild (`--watch`
+enables automatic updates alongside it).
+
+The command requires the Rust `wasm32-unknown-unknown` target and a
+`wasm-bindgen` executable matching the generated Cargo.lock. It uses one
+build job and never changes the source project's lockfile. The default
+(`--offline`) requires preview dependencies in the Cargo cache. Use
+`--online` on a cold cache to let Cargo fetch dependencies for the generated
+preview; this does not override Cargo's own network settings. The chosen
+mode applies to rebuilds as well as startup. Source discovery stays offline.
+
 Use `--target-dir` to reuse a cache, `--locked` to forbid changes to the
 generated lockfile, or `--host-manifest` to point the host at a local
 framework checkout or local dependency patches.
 
 With `--machine`, stdout emits newline-delimited JSON arrays with one event
 per line: `widget_preview.initializing` contains `params.pid`, and
-`widget_preview.started` contains `params.url` once the server is reachable.
+`widget_preview.started` contains `params.url`, `params.previewCount`, and
+`params.startupMillis` once the server is reachable and the browser, if
+requested, has been launched. The duration is local to this command and is
+reported once; restarts do not send it again.
 Server-only mode does not launch a browser. The startup event does not wait
 for a GPU frame.
 
@@ -57,5 +77,29 @@ and the original entry URL still opens the current build. Custom HTML in
 this mode must use relative bundle URLs.
 
 In machine mode, `widget_preview.restarted` reports the unchanged
-`params.url`. `widget_preview.restartFailed` reports that URL and
+`params.url` and the new `params.previewCount`. `widget_preview.restartFailed` reports that URL and
 `params.error`; the last successful build stays available.
+
+For host-local machine preferences, add `--preference-file PATH` to
+`--machine`. Choose an application-data file outside the generated scaffold
+so rebuilds cannot remove it. Once `widget_preview.started` arrives, the
+process that owns stdin can send one JSON request per line:
+
+```json
+{"id":1,"method":"setPreference","params":{"key":"brightness","value":"dark"}}
+{"id":2,"method":"getPreference","params":{"key":"brightness"}}
+```
+
+Look for `widget_preview.preferenceResponse` on stdout. Its `params`
+include the request ID and either `result` or `error`. A null value
+removes a setting; leaving out `value` is an error. Reads return a
+string or boolean, with error code 200 for an unset key. The caller-owned
+pipe can also carry the existing `restart` command when enabled. Web
+clients cannot read or write preferences through the HTTP listener.
+
+With both `--machine` and `--restart-on-stdin`, clients may also send
+`{"id":3,"method":"hotRestartPreviewer"}`. The correlated
+`widget_preview.controlResponse` acknowledges queueing, not completion.
+The rebuild still reports `widget_preview.restarted` or
+`widget_preview.restartFailed` separately. Repeated requests share one
+pending rebuild, and plain `restart` lines remain supported.

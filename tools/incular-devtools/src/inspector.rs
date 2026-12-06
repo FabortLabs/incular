@@ -218,6 +218,7 @@ pub struct InspectorModel {
     pub(crate) error: Option<String>,
     pub(crate) target: String,
     pub(crate) target_info: Option<TargetInfo>,
+    pub(crate) latest_target_info_response: u64,
     pub(crate) windows: Vec<WindowSummary>,
     pub(crate) active_window: Option<DevWindowId>,
     pub(crate) nodes: HashMap<DevWidgetId, WidgetNode>,
@@ -570,7 +571,56 @@ impl InspectorModel {
 
     /// Makes `window` the window whose tree, overlays and picker are shown.
     pub fn activate_window(&mut self, window: DevWindowId) {
-        self.active_window = Some(window);
+        self.switch_window(Some(window));
+    }
+
+    /// Retires tree and selection state at a window boundary, independently
+    /// of whether the next window was chosen in the UI or by the picker.
+    pub(crate) fn switch_window(&mut self, window: Option<DevWindowId>) -> bool {
+        if self.active_window == window {
+            return false;
+        }
+        self.active_window = window;
+        self.nodes.clear();
+        self.tree_payload_bytes = 0;
+        self.rows.clear();
+        self.expanded.clear();
+        self.selected = None;
+        self.selection_revision = self.selection_revision.saturating_add(1);
+        self.details_request = None;
+        self.details = None;
+        self.selection_history.clear();
+        self.history_cursor = None;
+        self.focused_root = None;
+        self.hovered = None;
+        self.hovered_row = None;
+        self.highlight = None;
+        self.select_mode = false;
+        self.property_error = None;
+        self.tree_revision = 0;
+        self.tree_truncated = false;
+        self.tree_retry_sent = false;
+        self.tree_resync_pending = false;
+        self.selected_frame = None;
+        self.selected_range = None;
+        self.range_anchor = None;
+        self.timeline_offset = 0;
+        true
+    }
+
+    /// Orders the old window's picker teardown before fetching the new
+    /// window, so switching tabs cannot leave application input intercepted.
+    pub(crate) fn choose_window(&mut self, window: DevWindowId) -> Vec<RequestMethod> {
+        if self.active_window == Some(window) {
+            return Vec::new();
+        }
+        let stop = self.end_pick();
+        let clear = self.clear_highlight();
+        self.switch_window(Some(window));
+        stop.into_iter()
+            .chain(clear)
+            .chain([RequestMethod::GetWidgetTree { window }])
+            .collect()
     }
 
     /// The overlay the target is currently asked to draw.
@@ -938,9 +988,70 @@ impl InspectorModel {
         lines
     }
 
+    /// Applies a live tree edit and names the selected node if its details
+    /// need refreshing. Unrelated deltas must not refetch the inspector pane.
+    pub(crate) fn apply_streamed_tree(
+        &mut self,
+        revision: u64,
+        deltas: Vec<TreeDelta>,
+    ) -> Option<DevWidgetId> {
+        if revision < self.tree_revision {
+            return None;
+        }
+        // The target repeats the selected descriptor when only its world
+        // bounds changed. Invalidate the detail pane without rebuilding rows.
+        if deltas.iter().all(|delta| {
+            matches!(delta, TreeDelta::Update { node }
+                if self.nodes.get(&node.id) == Some(node.as_ref()))
+        }) {
+            self.tree_revision = revision;
+            return self.selected.filter(|id| {
+                deltas
+                    .iter()
+                    .any(|delta| matches!(delta, TreeDelta::Update { node } if node.id == *id))
+            });
+        }
+        let previous = self.selected;
+        let old_path = previous.map(|id| self.ancestor_path(id));
+        let selected_updated = deltas.iter().any(|delta| match delta {
+            TreeDelta::Insert { node } | TreeDelta::Update { node } => Some(node.id) == previous,
+            _ => false,
+        });
+        self.apply_tree(revision, deltas);
+        let selected = self.selected.filter(|id| self.nodes.contains_key(id))?;
+        let new_path = self.ancestor_path(selected);
+        let moved = old_path.is_some_and(|path| path != new_path);
+        if moved {
+            if self
+                .focused_root
+                .is_some_and(|root| !new_path.contains(&root))
+            {
+                self.focused_root = None;
+            }
+            self.selection_revision = self.selection_revision.saturating_add(1);
+            self.reveal(selected);
+        }
+        (selected_updated || moved || previous != Some(selected)).then_some(selected)
+    }
+
     pub fn apply_tree(&mut self, revision: u64, deltas: impl IntoIterator<Item = TreeDelta>) {
         if revision < self.tree_revision {
             return;
+        }
+        let deltas: Vec<_> = deltas.into_iter().collect();
+        // The target diffs two snapshots: it can remove an old ancestor
+        // before it sends the update for a child that moved out of it.
+        // That update certifies the child (and its unchanged subtree) survives.
+        let mut surviving_roots = HashSet::new();
+        if deltas
+            .iter()
+            .any(|delta| matches!(delta, TreeDelta::Remove { .. }))
+        {
+            surviving_roots.extend(deltas.iter().filter_map(|delta| match delta {
+                TreeDelta::Insert { node } | TreeDelta::Update { node } => Some(node.id),
+                TreeDelta::Move { id, .. } => Some(*id),
+                _ => None,
+            }));
         }
         self.tree_revision = revision;
         for delta in deltas {
@@ -1020,7 +1131,7 @@ impl InspectorModel {
                         self.tree_truncated = true;
                     }
                 }
-                TreeDelta::Remove { id } => self.remove_subtree(id),
+                TreeDelta::Remove { id } => self.remove_subtree_preserving(id, &surviving_roots),
                 TreeDelta::Move {
                     id,
                     parent,
@@ -1032,10 +1143,18 @@ impl InspectorModel {
     }
 
     pub(crate) fn remove_subtree(&mut self, id: DevWidgetId) {
+        self.remove_subtree_preserving(id, &HashSet::new());
+    }
+
+    fn remove_subtree_preserving(
+        &mut self,
+        id: DevWidgetId,
+        surviving_roots: &HashSet<DevWidgetId>,
+    ) {
         let mut work = vec![id];
         let mut visited = HashSet::new();
         while let Some(current) = work.pop() {
-            if !visited.insert(current) {
+            if (current != id && surviving_roots.contains(&current)) || !visited.insert(current) {
                 continue;
             }
             if let Some(node) = self.nodes.remove(&current) {

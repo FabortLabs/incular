@@ -22,6 +22,7 @@ mod flutter_app_exit;
 mod flutter_inspector_selection;
 mod flutter_key_transit;
 mod flutter_navigation;
+mod flutter_sensitive_content;
 pub use flutter_navigation::{
     FlutterNavigationTask, FlutterRouteMessageError, FlutterRouteObservers,
     FlutterRouteSubscription,
@@ -72,8 +73,8 @@ pub use app_log::{
 #[cfg(feature = "devtools")]
 pub use app_log::{drain_logs, logs_pending, set_log_wake};
 pub use application::{
-    Application, PERFORMANCE_OVERLAY_KEY, SemanticViewLookupError, WindowFocusObservers,
-    WindowFocusSubscription,
+    Application, ApplicationViewRoot, PERFORMANCE_OVERLAY_KEY, SemanticViewLookupError,
+    WindowFocusObservers, WindowFocusSubscription,
 };
 pub use application_activations::{
     ActivationRouteBridge, ApplicationActivationListener, ApplicationActivationService,
@@ -140,6 +141,7 @@ pub use incular_accessibility::AccessibilityDiagnostics;
 #[cfg(feature = "hot-reload")]
 pub use incular_core::hot_reload::{HotPatch, HotPatchError, aslr_reference};
 pub use incular_widgets::RawKeyboardListenerError;
+pub use incular_widgets::internal::PointerHitTest;
 pub use incular_widgets::{TextEditingCallback, TextEditingCallbackError};
 pub use profiling::{
     AccessibilitySnapshot, BudgetStatistics, FrameHistory, FrameRecord, FrameStatistics,

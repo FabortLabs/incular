@@ -3,12 +3,12 @@
 mod browser {
     use std::cell::{Cell, RefCell};
 
-    use incular_core::Color;
+    use incular_core::{Color, Offset, Rect, Size};
     use incular_runtime::{Application, Signal};
     use incular_web::{HtmlElementView, register_view_factory};
     use incular_widgets::{
-        Align, Alignment, Center, ColoredBox, Column, GestureDetector, GlobalKey,
-        PlatformViewHitTestBehavior, Semantics, SizedBox, Widget,
+        Align, Alignment, Center, Clip, ClipRect, ClipShape, ColoredBox, Column, CustomClipper,
+        GestureDetector, GlobalKey, PlatformViewHitTestBehavior, Semantics, SizedBox, Widget,
     };
     use serde_json::{Value, json};
     use wasm_bindgen::prelude::*;
@@ -80,6 +80,17 @@ mod browser {
         )));
     }
 
+    struct InsetClip(f32);
+
+    impl CustomClipper for InsetClip {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            ClipShape::Rect(Rect::from_origin_size(
+                Offset::new(self.0, 10.),
+                Size::new(size.width / 2., size.height - 20.),
+            ))
+        }
+    }
+
     #[wasm_bindgen]
     pub fn start_html_view_fixture() {
         register_fixtures();
@@ -100,6 +111,23 @@ mod browser {
                 } else {
                     aligned.into()
                 };
+            }
+            if (20..=22).contains(&mode) {
+                let native = view("div").on_element_created(|element| {
+                    element
+                        .style()
+                        .set_property("background", "rgb(15, 60, 220)")
+                        .unwrap();
+                });
+                let clip = ClipRect::new(native)
+                    .custom_clipper(InsetClip(if mode == 20 { 20. } else { 60. }))
+                    .clip_behavior(if mode == 22 {
+                        Clip::None
+                    } else {
+                        Clip::HardEdge
+                    });
+                let slot = SizedBox::new().width(200.).height(120.).child(clip);
+                return Center::new(ColoredBox::new(Color::rgba(0, 255, 0, 255), slot)).into();
             }
             let (node, width, height): (Option<Widget>, _, _) = match mode {
                 0 => (Some(view("div").into()), 200., 100.),

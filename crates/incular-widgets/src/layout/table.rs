@@ -5,7 +5,7 @@ use typed_builder::TypedBuilder;
 
 pub use incular_layout::{TableCellVerticalAlignment, TableColumnWidth};
 
-use std::rc::Rc;
+use std::{fmt, ops::Range, rc::Rc};
 
 use incular_core::{KeyHandle, LocalKey};
 
@@ -86,6 +86,104 @@ impl std::fmt::Display for TableRowLengthError {
 
 impl std::error::Error for TableRowLengthError {}
 
+/// An invalid dimension or cell coordinate passed to [Table::sparse].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SparseTableError {
+    /// At least one column must be configured.
+    NoColumns,
+    /// The given zero-based cell coordinate is outside the grid.
+    OutOfBounds { row: usize, column: usize },
+    /// More than one cell was supplied at the given zero-based coordinate.
+    DuplicateCell { row: usize, column: usize },
+}
+
+impl fmt::Display for SparseTableError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoColumns => out.write_str("A sparse Table must have at least one column."),
+            Self::OutOfBounds { row, column } => {
+                write!(out, "Table cell ({row}, {column}) is outside the grid.")
+            }
+            Self::DuplicateCell { row, column } => {
+                write!(
+                    out,
+                    "More than one Table cell was supplied at ({row}, {column})."
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for SparseTableError {}
+
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SparseTableGrid {
+    rows: usize,
+    slots: Vec<(usize, usize)>,
+}
+
+impl SparseTableGrid {
+    pub(crate) fn coordinates(&self) -> &[(usize, usize)] {
+        &self.slots
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct TableSlots<'a> {
+    columns: usize,
+    child_count: usize,
+    sparse: Option<&'a SparseTableGrid>,
+}
+
+impl<'a> TableSlots<'a> {
+    pub(crate) fn new(
+        columns: usize,
+        child_count: usize,
+        sparse: Option<&'a SparseTableGrid>,
+    ) -> Self {
+        debug_assert!(sparse.is_none_or(|grid| grid.slots.len() == child_count));
+        Self {
+            columns: columns.max(1),
+            child_count,
+            sparse,
+        }
+    }
+
+    pub(crate) fn row_count(self) -> usize {
+        self.sparse
+            .map_or_else(|| self.child_count.div_ceil(self.columns), |grid| grid.rows)
+    }
+
+    pub(crate) fn column(self, child: usize) -> usize {
+        self.sparse
+            .map_or_else(|| child % self.columns, |grid| grid.slots[child].1)
+    }
+
+    /// Maps physical grid rows to compact ranges of mounted cells.
+    pub(crate) fn rows(self) -> impl ExactSizeIterator<Item = Range<usize>> + 'a {
+        let mut end = 0;
+        (0..self.row_count()).map(move |row| {
+            let start = end;
+            if let Some(grid) = self.sparse {
+                while grid
+                    .slots
+                    .get(end)
+                    .is_some_and(|&(cell_row, _)| cell_row == row)
+                {
+                    end += 1;
+                }
+            } else {
+                end = end.saturating_add(self.columns).min(self.child_count);
+            }
+            start..end
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct SparseCellKey(usize, usize);
+
 /// A row-major table with Flutter's column-width and cell-alignment rules.
 ///
 /// Columns default to [`TableColumnWidth::Flex`] with factor 1.0, so a table
@@ -117,6 +215,8 @@ pub struct Table {
     explicit_row_keys: Option<Rc<Vec<Option<KeyHandle>>>>,
     #[builder(default, setter(skip))]
     row_decoration_slots: Option<Rc<Vec<usize>>>,
+    #[builder(default, setter(skip))]
+    sparse_grid: Option<Rc<SparseTableGrid>>,
     #[builder(default, setter(into))]
     children: Vec<Widget>,
 }
@@ -130,6 +230,52 @@ impl Table {
             children: children.into_iter().map(Into::into).collect(),
             ..Self::default()
         }
+    }
+
+    /// Creates a fixed grid with only the supplied cells mounted.
+    ///
+    /// Each entry is `(row, column, child)` with zero-based coordinates.
+    /// Unoccupied slots have no child, layout, or semantics of their own.
+    /// Unkeyed children retain their state by coordinate; explicit keys
+    /// continue to follow their children when they move.
+    ///
+    /// # Errors
+    ///
+    /// Returns [SparseTableError] for zero columns, an out-of-bounds cell,
+    /// or duplicate coordinates.
+    pub fn sparse(
+        rows: usize,
+        columns: usize,
+        cells: impl IntoIterator<Item = (usize, usize, impl Into<Widget>)>,
+    ) -> Result<Self, SparseTableError> {
+        if columns == 0 {
+            return Err(SparseTableError::NoColumns);
+        }
+        let mut cells = cells.into_iter().collect::<Vec<_>>();
+        cells.sort_unstable_by_key(|(row, column, _)| (*row, *column));
+        let mut slots = Vec::with_capacity(cells.len());
+        let mut children = Vec::with_capacity(cells.len());
+        for (row, column, child) in cells {
+            if row >= rows || column >= columns {
+                return Err(SparseTableError::OutOfBounds { row, column });
+            }
+            if slots.last() == Some(&(row, column)) {
+                return Err(SparseTableError::DuplicateCell { row, column });
+            }
+            let child = child.into();
+            children.push(if child.key().is_none() {
+                child.with_key(crate::ValueKey::new(SparseCellKey(row, column)))
+            } else {
+                child
+            });
+            slots.push((row, column));
+        }
+        Ok(Self {
+            columns,
+            sparse_grid: Some(Rc::new(SparseTableGrid { rows, slots })),
+            children,
+            ..Self::default()
+        })
     }
 
     /// Selects the text baseline used by baseline-aligned cells.
@@ -284,5 +430,6 @@ widget_from_kind!(Table => Table {
     border,
     explicit_row_keys,
     row_decoration_slots,
+    sparse_grid,
     children
 });

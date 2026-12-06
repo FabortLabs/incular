@@ -86,6 +86,19 @@ pub trait Sliver {
         self.build(controller)
     }
 
+    /// Lowers a direct lane under a cross-axis group. Transparent
+    /// descriptors forward this entry point; render owners use the normal
+    /// factory for their own children.
+    #[doc(hidden)]
+    fn create_cross_axis_group_child(
+        &self,
+        controller: &ScrollController,
+        axis: Axis,
+        reverse: bool,
+    ) -> Box<dyn RenderSliver> {
+        self.create_render_sliver(controller, axis, reverse)
+    }
+
     /// Creates the retained sliver protocol implementation. The default is a
     /// true `SliverToBoxAdapter`, which preserves source compatibility for
     /// custom slivers while built-ins override it with lazy geometry-aware
@@ -129,6 +142,16 @@ impl<S: Sliver> Sliver for KeyedSliver<S> {
         reverse: bool,
     ) -> Widget {
         self.sliver.build_with_config(controller, axis, reverse)
+    }
+
+    fn create_cross_axis_group_child(
+        &self,
+        controller: &ScrollController,
+        axis: Axis,
+        reverse: bool,
+    ) -> Box<dyn RenderSliver> {
+        self.sliver
+            .create_cross_axis_group_child(controller, axis, reverse)
     }
 
     fn create_render_sliver(
@@ -408,7 +431,7 @@ impl SliverGrid {
             item_count,
             unbounded: false,
             layout: GridLayoutPolicy::Regular(delegate),
-            builder: LazyBoxBuilder::from_items(builder),
+            builder: LazyBoxBuilder::from_items(builder).recover_child_errors(false),
             find_child_index: None,
         }
     }
@@ -1623,6 +1646,12 @@ impl Viewport {
         }
     }
 
+    /// Uses a fixed position, independent of the viewport's content range.
+    #[must_use]
+    pub fn offset(self, offset: incular_scroll::ViewportOffset) -> Self {
+        self.controller(offset.into_controller())
+    }
+
     #[must_use]
     pub fn controller(mut self, controller: ScrollController) -> Self {
         self.controller = Some(controller);
@@ -1719,10 +1748,12 @@ impl Viewport {
 
 impl From<Viewport> for Widget {
     fn from(value: Viewport) -> Self {
+        let controller = value.controller.unwrap_or_default();
+        let fixed = controller.is_fixed_viewport_offset();
         let mut view = CustomScrollView::new(value.slivers)
             .scroll_direction(value.axis_direction)
             .reverse(value.reverse)
-            .controller(value.controller.unwrap_or_default())
+            .controller(controller)
             .scroll_cache_extent(value.scroll_cache_extent)
             .paint_order(value.paint_order)
             .center(value.center)
@@ -1732,6 +1763,9 @@ impl From<Viewport> for Widget {
             // Space between sliver children exposes the underlying hit path.
             .hit_test_behavior(crate::gestures::HitTestBehavior::DeferToChild);
         view.center_key = value.center_key;
+        if fixed {
+            view = view.physics(ScrollPhysics::NEVER_SCROLLABLE);
+        }
         view.into_viewport(false)
             .with_sliver_cross_axis_direction(value.cross_axis_direction)
     }
@@ -1780,6 +1814,12 @@ impl ShrinkWrappingViewport {
     }
 
     /// The position this viewport shows (Flutter `offset`).
+    /// Uses a fixed position, independent of the viewport's content range.
+    #[must_use]
+    pub fn offset(self, offset: incular_scroll::ViewportOffset) -> Self {
+        self.controller(offset.into_controller())
+    }
+
     #[must_use]
     pub fn controller(mut self, controller: ScrollController) -> Self {
         self.controller = Some(controller);
@@ -1833,6 +1873,11 @@ impl ShrinkWrappingViewport {
 impl From<ShrinkWrappingViewport> for Widget {
     fn from(value: ShrinkWrappingViewport) -> Self {
         let controller = value.controller.unwrap_or_default();
+        let physics = if controller.is_fixed_viewport_offset() {
+            ScrollPhysics::NEVER_SCROLLABLE
+        } else {
+            ScrollPhysics::default()
+        };
         let (axis, reverse) = (value.axis_direction, value.reverse);
         let render_slivers = value
             .slivers
@@ -1843,7 +1888,7 @@ impl From<ShrinkWrappingViewport> for Widget {
             controller,
             axis,
             reverse,
-            ScrollPhysics::default(),
+            physics,
             DEFAULT_SLIVER_CACHE_EXTENT,
             true,
             value.clip_behavior,
@@ -2004,7 +2049,9 @@ impl SliverFixedExtentList {
         Self {
             item_count,
             item_extent: finite_non_negative(item_extent),
-            builder: LazyBoxBuilder::Required(Rc::new(move |i| builder(i).into())),
+            builder: LazyBoxBuilder::Required(Rc::new(
+                super::lazy_builders::recover_required_builder(false, builder),
+            )),
             unbounded: false,
             find_child_index: None,
             estimate_scroll_extent: None,
@@ -2081,7 +2128,10 @@ impl SliverVariedExtentList {
         Self {
             item_count,
             extent_builder: Rc::new(extent_builder),
-            item_builder: Rc::new(move |i| item_builder(i).into()),
+            item_builder: Rc::new(super::lazy_builders::recover_required_builder(
+                false,
+                item_builder,
+            )),
         }
     }
 
@@ -2104,7 +2154,10 @@ impl SliverVariedExtentList {
         SliverWithLayoutExtents {
             item_count,
             extents: Rc::new(extent_builder),
-            builder: Rc::new(move |index| item_builder(index).into()),
+            builder: Rc::new(super::lazy_builders::recover_required_builder(
+                false,
+                item_builder,
+            )),
         }
     }
 }
@@ -2195,7 +2248,9 @@ impl SliverPrototypeExtentList {
         Self {
             item_count,
             prototype_item: prototype_item.into(),
-            builder: LazyBoxBuilder::Required(Rc::new(move |i| builder(i).into())),
+            builder: LazyBoxBuilder::Required(Rc::new(
+                super::lazy_builders::recover_required_builder(false, builder),
+            )),
             unbounded: false,
             find_child_index: None,
         }
@@ -2428,7 +2483,10 @@ impl SliverFillViewport {
     where
         W: ScrollItemBuilderResult + 'static,
     {
-        Self::from_builder(item_count, LazyBoxBuilder::from_items(builder))
+        Self::from_builder(
+            item_count,
+            LazyBoxBuilder::from_items(builder).recover_child_errors(false),
+        )
     }
 
     pub(super) fn from_builder(item_count: usize, builder: LazyBoxBuilder) -> Self {
@@ -2569,7 +2627,10 @@ pub struct SliverLayoutBuilder {
 #[derive(Clone)]
 enum SliverLayoutCallback {
     Box(SliverLayoutBuilderFn),
-    Sliver(NestedSliverLayoutBuilderFn),
+    Sliver {
+        builder: NestedSliverLayoutBuilderFn,
+        track_dependencies: bool,
+    },
 }
 
 impl SliverLayoutBuilder {
@@ -2591,7 +2652,26 @@ impl SliverLayoutBuilder {
     #[must_use]
     pub fn sliver(builder: impl Fn(SliverConstraints) -> Box<dyn Sliver> + 'static) -> Self {
         Self {
-            builder: SliverLayoutCallback::Sliver(Rc::new(builder)),
+            builder: SliverLayoutCallback::Sliver {
+                builder: Rc::new(builder),
+                track_dependencies: false,
+            },
+        }
+    }
+
+    /// Builds a render sliver at layout time and observes reactive values
+    /// read by the callback. Changes request another layout even when the
+    /// scroll constraints and the outer viewport descriptor are unchanged.
+    /// Like other tracked builders, the callback must not write signals.
+    #[must_use]
+    pub fn reactive_sliver(
+        builder: impl Fn(SliverConstraints) -> Box<dyn Sliver> + 'static,
+    ) -> Self {
+        Self {
+            builder: SliverLayoutCallback::Sliver {
+                builder: Rc::new(builder),
+                track_dependencies: true,
+            },
         }
     }
 
@@ -2639,14 +2719,16 @@ impl Sliver for SliverLayoutBuilder {
                 last_constraints: None,
                 revision: 0,
             }),
-            SliverLayoutCallback::Sliver(builder) => {
-                Box::new(NestedLayoutBuilderRenderSliver::new(
-                    Rc::clone(builder),
-                    controller.clone(),
-                    axis,
-                    reverse,
-                ))
-            }
+            SliverLayoutCallback::Sliver {
+                builder,
+                track_dependencies,
+            } => Box::new(NestedLayoutBuilderRenderSliver::new(
+                Rc::clone(builder),
+                controller.clone(),
+                axis,
+                reverse,
+                *track_dependencies,
+            )),
         }
     }
 }
@@ -2751,7 +2833,7 @@ impl Sliver for SliverCrossAxisGroup {
                 .iter()
                 .map(|sliver| {
                     (
-                        sliver.create_render_sliver(controller, axis, reverse),
+                        sliver.create_cross_axis_group_child(controller, axis, reverse),
                         sliver.cross_axis_flex().unwrap_or(1),
                     )
                 })
@@ -2811,6 +2893,12 @@ impl CrossAxisGroupRenderSliver {
 }
 
 impl RenderSliver for CrossAxisGroupRenderSliver {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
+        for (lane, (sliver, _)) in self.children.iter().enumerate() {
+            super::geometry::append_scoped_packed_grids(&**sliver, lane, out);
+        }
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         // Parallel lanes contribute a maximum; one unresolved lane
         // prevents that maximum from being known.
@@ -2965,10 +3053,10 @@ impl RenderSliver for CrossAxisGroupRenderSliver {
                 child.id = SliverChildId::scoped(lane, child.id);
                 child.cross_offset += cross;
                 if child.placement == SliverChildPlacement::Pinned {
-                    child.offset = child.offset.max(constraints.scroll_offset);
+                    child.offset = child.offset.max(f64::from(constraints.scroll_offset));
                     child.placement = SliverChildPlacement::Floating;
                 }
-                child.offset += main_adjustment;
+                child.offset += f64::from(main_adjustment);
                 children.push(child);
             }
         }
@@ -3017,10 +3105,18 @@ impl RenderSliver for CrossAxisGroupRenderSliver {
     }
 }
 
+fn checked_cross_axis_flex(flex: usize) -> usize {
+    debug_assert!(
+        flex > 0,
+        "SliverCrossAxisExpanded flex must be greater than zero"
+    );
+    flex.max(1)
+}
+
 /// Expands a sliver across cross-axis group space.
 #[derive(TypedBuilder)]
 pub struct SliverCrossAxisExpanded {
-    #[builder(default = 1, setter(transform = |flex: usize| flex.max(1)))]
+    #[builder(default = 1, setter(transform = |flex: usize| checked_cross_axis_flex(flex)))]
     flex: usize,
     #[builder(setter(transform = |sliver: impl Sliver + 'static| {
         Box::new(sliver) as Box<dyn Sliver>
@@ -3032,7 +3128,7 @@ impl SliverCrossAxisExpanded {
     #[must_use]
     pub fn new(flex: usize, sliver: impl Sliver + 'static) -> Self {
         Self {
-            flex: flex.max(1),
+            flex: checked_cross_axis_flex(flex),
             sliver: Box::new(sliver),
         }
     }
@@ -3051,6 +3147,25 @@ impl Sliver for SliverCrossAxisExpanded {
         axis: Axis,
         reverse: bool,
     ) -> Box<dyn RenderSliver> {
+        #[cfg(debug_assertions)]
+        incular_core::FlutterError::report_error(
+            &incular_core::FlutterErrorDetails::new(
+                "SliverCrossAxisExpanded requires renderObject.parent is RenderSliverCrossAxisGroup.",
+            )
+            .library("widgets library")
+            .context(incular_core::ErrorDescription::new(
+                "while applying sliver parent data. Place SliverCrossAxisExpanded directly inside a SliverCrossAxisGroup.",
+            )),
+        );
+        self.sliver.create_render_sliver(controller, axis, reverse)
+    }
+
+    fn create_cross_axis_group_child(
+        &self,
+        controller: &ScrollController,
+        axis: Axis,
+        reverse: bool,
+    ) -> Box<dyn RenderSliver> {
         self.sliver.create_render_sliver(controller, axis, reverse)
     }
 
@@ -3062,7 +3177,6 @@ impl Sliver for SliverCrossAxisExpanded {
 /// Constrains the cross-axis dimension of a sliver.
 #[derive(TypedBuilder)]
 pub struct SliverConstrainedCrossAxis {
-    #[builder(setter(transform = |extent: f32| extent.max(0.0)))]
     max_extent: f32,
     #[builder(setter(transform = |sliver: impl Sliver + 'static| {
         Box::new(sliver) as Box<dyn Sliver>
@@ -3074,9 +3188,25 @@ impl SliverConstrainedCrossAxis {
     #[must_use]
     pub fn new(max_extent: f32, sliver: impl Sliver + 'static) -> Self {
         Self {
-            max_extent: max_extent.max(0.0),
+            max_extent,
             sliver: Box::new(sliver),
         }
+    }
+
+    fn resolved_max_extent(&self) -> f32 {
+        #[cfg(debug_assertions)]
+        if self.max_extent < 0.0 || self.max_extent.is_nan() {
+            incular_core::FlutterError::report_error(
+                &incular_core::FlutterErrorDetails::new(
+                    "SliverConstrainedCrossAxis maxExtent must be nonnegative.",
+                )
+                .library("widgets library")
+                .context(incular_core::ErrorDescription::new(
+                    "while creating sliver cross-axis constraints",
+                )),
+            );
+        }
+        self.max_extent.max(0.0)
     }
 }
 
@@ -3091,10 +3221,11 @@ impl Sliver for SliverConstrainedCrossAxis {
         axis: Axis,
         reverse: bool,
     ) -> Widget {
+        let max_extent = self.resolved_max_extent();
         let bounds = if axis.is_vertical() {
-            Size::new(self.max_extent, f32::INFINITY)
+            Size::new(max_extent, f32::INFINITY)
         } else {
-            Size::new(f32::INFINITY, self.max_extent)
+            Size::new(f32::INFINITY, max_extent)
         };
         crate::layout::ConstrainedBox::new(
             Constraints::loose(bounds),
@@ -3113,9 +3244,10 @@ impl Sliver for SliverConstrainedCrossAxis {
         axis: Axis,
         reverse: bool,
     ) -> Box<dyn RenderSliver> {
+        let max_extent = self.resolved_max_extent();
         Box::new(super::layout::ConstrainedCrossAxisRenderSliver::new(
             self.sliver.create_render_sliver(controller, axis, reverse),
-            self.max_extent,
+            max_extent,
         ))
     }
 }
@@ -4128,7 +4260,7 @@ pub struct SliverResizingHeader {
     #[builder(default, setter(strip_option))]
     stretch_configuration: Option<OverScrollHeaderStretchConfiguration>,
     /// Flutter `SliverPersistentHeaderDelegate.build(context, shrinkOffset,
-    /// overlapsContent)`: builds the child for each layout.
+    /// overlapsContent)`: builds the child during layout when needed.
     #[builder(default, setter(skip))]
     delegate: Option<PersistentHeaderBuilder>,
     #[builder(default, setter(skip))]
@@ -4191,9 +4323,10 @@ impl SliverResizingHeader {
 
     /// Flutter `SliverPersistentHeader(delegate: ...)`: a header between
     /// `min_extent` and `max_extent` whose child `build(shrink_offset,
-    /// overlaps_content)` rebuilds on every layout, with the shrink offset
-    /// Flutter passes (`min(scrollOffset, maxExtent)`, from the effective
-    /// offset for floating headers). Scrolls away by default, as Flutter's
+    /// overlaps_content)` first runs during layout. It rebuilds when its
+    /// layout inputs change or the child needs measurement. Flutter passes
+    /// `min(scrollOffset, maxExtent)`, from the effective offset for
+    /// floating headers. Scrolls away by default, as Flutter's
     /// `pinned: false, floating: false`; choose another behavior with
     /// [`scroll_behavior`](Self::scroll_behavior).
     #[must_use]
@@ -4208,7 +4341,6 @@ impl SliverResizingHeader {
         let delegate: PersistentHeaderBuilder =
             Rc::new(move |shrink, overlaps| build(shrink, overlaps).into());
         Self {
-            child: delegate(0., false),
             scroll_behavior: SliverHeaderScrollBehavior::Scroll,
             delegate: Some(delegate),
             ..Self::new(min_extent, max_extent, SizedBox::shrink())
@@ -4296,7 +4428,7 @@ impl Sliver for SliverResizingHeader {
         axis: Axis,
         reverse: bool,
     ) -> Widget {
-        if self.extent_prototypes.is_some() {
+        if self.delegate.is_some() || self.extent_prototypes.is_some() {
             return single_sliver_viewport(
                 controller.clone(),
                 axis,
@@ -4334,8 +4466,16 @@ impl Sliver for SliverResizingHeader {
             self.delegate.is_some(),
         );
         Box::new(ResizingHeaderRenderSliver {
-            child: self.child.clone(),
+            // Keep the semantic parent stable even when a static
+            // header changes its scroll mode.
+            child: if self.delegate.is_none() {
+                super::layout::sliver_header_semantic_parent(self.child.clone())
+            } else {
+                self.child.clone()
+            },
             delegate: self.delegate.clone(),
+            delegate_sample: None,
+            delegate_presentation: None,
             min_extent: self.min_extent(),
             max_extent: self.max_extent(),
             prototypes: self.extent_prototypes.as_ref().map(|(min, max)| {

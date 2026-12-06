@@ -76,3 +76,49 @@ exact construction line, and the unaffected sibling still paints.
 All 15 focused error recovery, builder and preview controls passed.
 This comparison is partial: native constructor attribution is not
 Flutter's compression of the original Dart call stack.
+
+## Failure inside the focused editor's own builder
+
+The pinned and native fixtures also fail the builder that actually
+owns the focused editor, rather than its neighbor. The error surface
+replaces the editor, its focus is cleared, and the old text-input
+client is disconnected. A late editing message for that old client
+cannot change the draft, either while the fallback is visible or
+after tapping the rebuilt editor. The replacement receives a fresh
+client ID. Both focused Flutter and both focused Rust tests passed;
+this authored scenario does not add an original registration.
+
+## A failed focus notification does not strand keyboard input
+
+The pinned probe installs a throwing ancestor focus callback and a
+healthy listener on the same node. Both listeners run, the error is
+reported, and the focused editable can still receive text from the
+connected input client. The native mounted baseline unwound on the
+pointer event before finishing the focus transaction or queuing the
+client attachment. FocusNode and FocusScopeNode now isolate individual
+listener failures and report them to the framework error handler.
+The native test checks the foundation diagnostic, subsequent listener,
+primary focus, the actual SetClient command, and typed text. This is
+authored coverage, not a new original registration.
+
+Three pinned probes and all 15 focused native runtime and focus-scope
+checks passed. Native scope coverage also verifies that a failed
+listener neither blocks a later listener nor undoes a settled focus.
+
+An additional pinned probe uses a window-level primary focus listener.
+It verifies that a later healthy listener observes the settled focus
+and that the keyboard connection stays live even when the first
+callback throws. Incular now reports that same failure through the
+framework handler instead of only logging it. Four pinned probes and
+nine focused native runtime checks passed; the original tally is
+unchanged.
+
+With Android keyboard policy and an externally retained controller,
+both implementations keep the existing composing range while the
+failed editor is absent and when its replacement opens a fresh client
+by programmatic focus. The old client still cannot send edits. A
+subsequent tap outside that range ends composition but preserves
+the actual text, including the multibyte character. This distinguishes
+programmatic attachment from a pointer-driven caret move. All four
+pinned probes and three native tests passed; no original credit or
+device IME claim was added.

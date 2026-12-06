@@ -166,6 +166,24 @@ remains the layout box. Clip.none emits no clip. Native compares both
 paint contours and live hit testing, including a miss outside the box.
 The exact original, authored control and 34 focused Rust cases passed.
 
+### Custom superellipse clipper and pointer bounds
+
+The pinned authored `superellipse_custom_pointer_test.dart` distinguishes
+the rounded paint contour, outer rectangle, and layout box. With a custom
+40×30 clip inset to (10,10), the rounded-away corner (10,10) still gets a
+touch; the left exterior and exact right and bottom edges do not. Moving
+the clip to (15,10) via its notifier moves both the painted outline and
+input boundary on the same mounted listener. Turning painted clipping off
+does not widen the custom pointer boundary.
+
+`ClipRSuperellipse` now accepts an existing clip delegate or a concrete
+custom clipper. The mounted native counterpart verifies actual pointer
+delivery, painted-path bounds, no child relayout on notification, and
+no paint clip under `Clip::None`. The default remains layout-box hit
+testing. The pinned probe and all 27 focused native tests passed, including
+typed retained layer and directional corner controls. No original
+registration was added.
+
 ## Superellipse to circle morph keeps three distinct edges
 
 The pinned `rounded_superellipse_border_test.dart:89` case pairs. Its

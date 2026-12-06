@@ -926,7 +926,7 @@ impl AnimatedCollectionRenderSliver {
                     id: SliverChildId(entry.id),
                     widget: self.widget_for(entry),
                     semantic_index: Some(entry.index),
-                    offset,
+                    offset: f64::from(offset),
                     cross_offset: 0.0,
                     // The 48 px estimate locates unmeasured children; a
                     // stable list row is free to choose its real main extent.
@@ -1008,7 +1008,7 @@ impl AnimatedCollectionRenderSliver {
                     id: SliverChildId(entry.id),
                     widget: self.widget_for(entry),
                     semantic_index: Some(entry.index),
-                    offset: geometry.scroll_offset,
+                    offset: f64::from(geometry.scroll_offset),
                     cross_offset: geometry.cross_axis_offset,
                     constraints: geometry.box_constraints(constraints.axis),
                     extent: geometry.main_axis_extent,

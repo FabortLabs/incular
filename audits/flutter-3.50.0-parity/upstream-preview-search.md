@@ -36,3 +36,30 @@ as well as typing and clearing without losing the focused editor.
 
 Five focused native tests passed. This authored interaction and the
 search-only geometry do not credit the separate combined toolbar case.
+
+## Search in the generated WebGPU gallery
+
+The generated browser host now mounts a borderless, single-line search
+field directly above its scrollable gallery. It uses the same
+`PreviewSearch` matcher as the native controls and reads the discovered
+entries' group, name, source URI and package. A clear action is available
+while the field is nonempty. Its pointer target belongs to the editor's
+tap region, so clicking it clears the query without ending the browser
+text input session.
+
+A mounted native fixture exposed a second bug: filtering out a preceding
+preview remounted a still-visible editor. The gallery now accepts stable
+entry keys, and the browser host keys each entry by its position in the
+unfiltered registry. Hiding or restoring a neighboring entry does not
+replace the retained editor, discard its draft, or move focus. Entries
+that no longer match are removed; this does not promise to retain them
+while hidden or across a browser reload.
+
+The real CLI-launched Chromium test sends browser text input and checks
+all 680 colored pixels of each matching card, including after clearing
+and after a query matches nothing. The nearby controls verify all 680
+pixels of a single-card gallery and scroll to the final card of a tall
+gallery by moving the pointer over it and using the wheel. The generated
+browser toolbar does not yet expose the field-selection popup documented
+above. These are authored mounting and WebGPU checks for an already
+paired original; they do not increase the original registration count.

@@ -12,6 +12,31 @@ use incular_core::Modifiers;
 use incular_platform::TransferFormat;
 use incular_text::{SelectionChangedCause, TextAffinity, TextBoundaryKind};
 
+fn selectable_keyboard_extension(
+    intent: TextIntent,
+) -> Option<(bool, bool, Option<incular_widgets::TextGranularity>)> {
+    use TextIntent::{
+        ExpandToDocumentBoundary, ExpandToLineBreak, ExtendByCharacter, ExtendToDocumentBoundary,
+        ExtendToLineBreak, ExtendToNextWordBoundary, ExtendToNextWordBoundaryOrCaretLocation,
+        ExtendVerticallyToAdjacentLine,
+    };
+    use incular_widgets::TextGranularity as Unit;
+
+    Some(match intent {
+        ExtendByCharacter { forward, collapse } => (forward, collapse, Some(Unit::Character)),
+        ExtendToNextWordBoundary { forward, collapse } => (forward, collapse, Some(Unit::Word)),
+        ExtendToNextWordBoundaryOrCaretLocation { forward } => (forward, false, Some(Unit::Word)),
+        ExtendToLineBreak {
+            forward, collapse, ..
+        } => (forward, collapse, Some(Unit::Line)),
+        ExpandToLineBreak { forward } => (forward, false, Some(Unit::Line)),
+        ExtendToDocumentBoundary { forward, collapse } => (forward, collapse, Some(Unit::Document)),
+        ExpandToDocumentBoundary { forward } => (forward, false, Some(Unit::Document)),
+        ExtendVerticallyToAdjacentLine { forward, collapse } => (forward, collapse, None),
+        _ => return None,
+    })
+}
+
 pub(super) struct PendingEditorPaste {
     id: u64,
     field: ElementId,
@@ -156,12 +181,12 @@ pub(super) enum ShortcutOverlays {
     ManagedByIntent,
 }
 
-/// An active keyboard selection edge and its retained vertical x baseline.
+/// An active keyboard selection edge and its column in the region's local coordinates.
 #[derive(Clone, Copy)]
 pub(super) struct SelectableKeyboardEdge {
     pub(super) area: ElementId,
     extent: bool,
-    baseline: Option<f32>,
+    local_x: Option<f32>,
 }
 
 impl Runtime {
@@ -344,17 +369,7 @@ impl Runtime {
         }
         match result {
             Ok(Some(text)) => {
-                self.edit_selection_with_clipboard(
-                    field,
-                    SelectionChangedCause::Toolbar,
-                    |_, _, controller| {
-                        if controller.selection_if_set().is_none() {
-                            return false;
-                        }
-                        controller.insert(&text);
-                        true
-                    },
-                );
+                self.replace_editor_toolbar_selection(field, &text);
             }
             Ok(None)
             | Err(
@@ -367,6 +382,24 @@ impl Runtime {
                 error,
             }),
         }
+    }
+
+    pub(super) fn replace_editor_toolbar_selection(
+        &mut self,
+        field: ElementId,
+        text: &str,
+    ) -> bool {
+        self.edit_selection_with_clipboard(
+            field,
+            SelectionChangedCause::Toolbar,
+            |_, _, controller| {
+                if controller.selection_if_set().is_none() {
+                    return false;
+                }
+                controller.insert(text);
+                true
+            },
+        )
     }
 
     fn paste_from_editor_clipboard(
@@ -1071,36 +1104,25 @@ impl Runtime {
         }
     }
 
+    pub(super) fn run_custom_selectable_extension(
+        &self,
+        target: ElementId,
+        intent: TextIntent,
+    ) -> bool {
+        let Some((forward, collapse, unit)) = selectable_keyboard_extension(intent) else {
+            return false;
+        };
+        self.tree
+            .extend_selection_in_custom_surface(target, forward, collapse, unit)
+    }
+
     pub(super) fn run_selectable_region_keyboard_intent(
         &mut self,
         target: ElementId,
         intent: TextIntent,
     ) -> Option<bool> {
-        use TextIntent::{
-            ExpandToDocumentBoundary, ExpandToLineBreak, ExtendByCharacter,
-            ExtendToDocumentBoundary, ExtendToLineBreak, ExtendToNextWordBoundary,
-            ExtendToNextWordBoundaryOrCaretLocation, ExtendVerticallyToAdjacentLine,
-        };
-        use incular_widgets::TextGranularity as Unit;
-
         let area = self.tree.selectable_keyboard_region(target)?;
-        let (forward, collapse, unit) = match intent {
-            ExtendByCharacter { forward, collapse } => (forward, collapse, Some(Unit::Character)),
-            ExtendToNextWordBoundary { forward, collapse } => (forward, collapse, Some(Unit::Word)),
-            ExtendToNextWordBoundaryOrCaretLocation { forward } => {
-                (forward, false, Some(Unit::Word))
-            }
-            ExtendToLineBreak {
-                forward, collapse, ..
-            } => (forward, collapse, Some(Unit::Line)),
-            ExpandToLineBreak { forward } => (forward, false, Some(Unit::Line)),
-            ExtendToDocumentBoundary { forward, collapse } => {
-                (forward, collapse, Some(Unit::Document))
-            }
-            ExpandToDocumentBoundary { forward } => (forward, false, Some(Unit::Document)),
-            ExtendVerticallyToAdjacentLine { forward, collapse } => (forward, collapse, None),
-            _ => return None,
-        };
+        let (forward, collapse, unit) = selectable_keyboard_extension(intent)?;
         // Unlike an EditableText, a SelectableRegion does not collapse on
         // these plain arrows. Its Actions still consume the shortcut.
         if !collapse {
@@ -1114,7 +1136,7 @@ impl Runtime {
                     .map(|extent| SelectableKeyboardEdge {
                         area,
                         extent,
-                        baseline: None,
+                        local_x: None,
                     })
             } else {
                 self.tree
@@ -1122,12 +1144,12 @@ impl Runtime {
                         area,
                         forward,
                         extent,
-                        previous.and_then(|edge| edge.baseline),
+                        previous.and_then(|edge| edge.local_x),
                     )
-                    .map(|(extent, baseline)| SelectableKeyboardEdge {
+                    .map(|(extent, local_x)| SelectableKeyboardEdge {
                         area,
                         extent,
-                        baseline: Some(baseline),
+                        local_x: Some(local_x),
                     })
             };
             self.selectable_keyboard_edge = next;

@@ -32,6 +32,8 @@ fn blend(mode: u32, src: vec4<f32>, dst: vec4<f32>) -> vec4<f32> {
   else if (mode == 9u) { out = vec4<f32>(src.rgb * (1. - ad) + dst.rgb * (1. - as_), clamp(as_ + ad - 2. * as_ * ad, 0., 1.)); }
   else if (mode == 10u) { out = vec4<f32>(min(src.rgb + dst.rgb, vec3<f32>(1.)), min(as_ + ad, 1.)); }
   else if (mode == 22u) { out = src * dst; }
+  else if (mode == 27u) { out = vec4<f32>(0.); }
+  else if (mode == 28u) { out = dst; }
   else {
     let blended = artistic(mode, straight_rgb(src), straight_rgb(dst));
     out = vec4<f32>(clamp(src.rgb * (1. - ad) + dst.rgb * (1. - as_) + as_ * ad * blended, vec3<f32>(0.), vec3<f32>(1.)), ao);

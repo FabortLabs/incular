@@ -20,7 +20,7 @@ has 400 partially covered pixels and 9,800 opaque ones.
 The stored 120 × 120 crop compares all 14,400 alpha bytes. Exactly
 390 bytes differ, all at the fringe, with maximum difference 35/255
 and total difference 6,520 byte levels on software GL. The Flutter
-case therefore stays **paired-mismatch** for exact goldens; real
+case at this stage was **paired-mismatch** for exact goldens; real
 antialiasing is present, but the pinned software rasterizer uses
 different fringe coverage. Both retain the same clear and solid
 interior away from the edge. Neither reference nor WGPU antialiases
@@ -235,3 +235,105 @@ not the rest of its 40×20 box or the surrounding red pixels. Pinned
 Flutter and Vulkan/wgpu match this footprint in both normal and
 mirrored directions. The comparison checks every pixel of each frame;
 it does not add an upstream registration.
+
+## Fixed-edge coverage for affine image antialiasing
+
+The pinned Canvas reference draws the same destination as a solid
+rectangular paint and as a solid image. All five reference masks
+agree, including opposite one-degree rotations, a 45° square,
+subpixel-translated rotation, and a shear. This confirms the image
+uses the same geometric coverage as the pinned convex scan, but
+does not imply equivalent texture sampling.
+
+For bounded affine images with antialiasing enabled, wgpu now
+prepares fixed edges in the vertex stage and uses the existing
+convex scan coverage in the fragment stage. It does not change
+instance size, source coordinates, filters, or axis-aligned
+coverage. Unsafe or poorly conditioned geometry retains the
+existing polygon-area path. The original provider-image crop now
+matches all 14,400 alpha values, where the previous coverage
+differed at 390. All visible pixels are straight blue. Three
+additional pinned crops (45°, fractional translation, and shear)
+match across the whole native frame with nearest and linear sampling.
+The 64 × 64 crops are centered extracts of the 160 × 160 images
+from `rotated_image_vs_quad_coverage_test.dart`, in that order.
+
+Antialiasing alone did not close the registration: the exact
+hard-edge control still found five covered-pixel differences at
+the boundary before changing its separate coverage rule.
+
+Thirteen focused native cases passed on each of Vulkan and GL.
+
+
+## Exact hard and antialiased original
+
+The unchanged pinned `widgets/image_test.dart:2652` registration
+passed both goldens. The Incular mounted test uses the identical
+329-byte source PNG, the same 800 × 600 view and one-degree rotation,
+and checks every straight RGBA pixel across both frames. The
+120 × 120 reference crops contain every nontransparent pixel; the
+test checks the whole remainder is clear in each backend.
+
+The hard path now uses the pinned [fixed-edge setup](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkEdge.cpp#L109-L157)
+and [integer span boundaries](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_Path.cpp#L124-L141):
+bounded affine vertices are truncated to 26.6, slopes use 16.16,
+and the row's endpoints are rounded to select covered pixels.
+Only fragments near an edge need that scan. Source UVs remain
+on the original affine transform; the extra raster cover does
+not move the sample. The axis-aligned shortcut and unsupported
+geometry's existing fallback remain.
+
+Both hard and antialiased frames now match byte-for-byte in
+software Vulkan and GL. The last five hard-edge differences
+are gone. Thirteen focused desktop image checks passed on each
+backend. The original is now a paired match, not a new registration.
+
+The authored sweep additionally verifies the hard masks at 45°,
+under fractional translation, and under shear, using nearest and
+linear sampling on both native backends. The second half of the
+64 × 64 fixture file holds their hard masks in the same order.
+
+Seven adjacent checks passed for shader validation, axis-aligned coverage,
+source regions, nine-slice and atlas behavior.
+
+## Rotation does not move an exact source midpoint
+
+An authored reference draws a red/blue two-texel image at 0°, 1°,
+17°, 45°, and −17°, with hard and antialiased edges. It checks the
+center and its two neighboring pixels. At the exact midpoint,
+nearest sampling picks red (the lower source texel), and linear
+sampling produces [128, 0, 128, 255]. Interpolating UV across the
+enlarged native cover sometimes picked blue or rounded one linear
+channel to 127.
+
+For the affine coverage paths, the shader recovers texture
+coordinates from the original device center and inverse transform,
+independently of edge coverage.
+Nearest resolves the exact tie explicitly. This checks 20 cases
+and 60 sampled pixels on Vulkan and GL; it is supplemental and
+does not add an original registration.
+
+## Solid Canvas quads at the same scan phase
+
+The pinned image, Canvas rectangle, and explicit four-edge path
+produce the same masks in the affine probe. For a 19 px square
+at 45°, native solid Canvas draws previously gave alpha 223 and
+32 where the reference and the image path give 215 and 24.
+The projected corner was mathematically on a fixed-point boundary
+but fell just below it in the higher-precision affine result.
+
+The renderer now rounds projected corners of opaque convex Canvas
+rectangles and paths to single-precision device coordinates before
+the existing fixed-point scan. The 45° square, translated rotation,
+and shear each match across the whole native frame on Vulkan and GL.
+Six adjacent rotated fill, clip, compositing, and batching checks
+passed, including one draw for three adjacent fills. This is
+authored comparison coverage, not an extra original registration.
+
+The same rectangle, four-edge path, and solid image also match at
+2× device scale on Vulkan and GL, comparing the entire 320 × 320
+native capture with the pinned Flutter masks. To regenerate the 2×
+fixture, set `INCULAR_IMAGE_QUAD_CROP_DIR` when running
+`rotated_image_vs_quad_coverage_test.dart`. Extract columns and rows
+[96, 224) from each 320 × 320 alpha mask and concatenate in order:
+`diagonal-2x.alpha8`, `shifted-2x.alpha8`, `sheared-2x.alpha8`.

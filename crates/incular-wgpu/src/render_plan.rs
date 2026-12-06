@@ -52,6 +52,10 @@ pub(crate) enum ClipMask {
         instance: GpuPathInstance,
     },
 }
+/// Blend-instance flag for integer UNORM8 opacity restores. Such draws
+/// sample a clipped snapshot, not the compositing frame's alternate target.
+pub(crate) const PRECISE_OPACITY_RESTORE: f32 = 1.;
+
 /// The retained texture a `DrawBatch::Blend` reads as its source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BlendSource {
@@ -62,10 +66,25 @@ pub(crate) enum BlendSource {
     Effect,
 }
 #[derive(Debug)]
-pub(crate) struct ImagePaintFilter {
+pub(crate) struct SourcePaintFilter {
     pub(crate) params: GpuColorMatrixParams,
     pub(crate) binding: wgpu::BindGroup,
+    pub(crate) coverage_blend: incular_painting::PathCoverageBlend,
+    pub(crate) alpha_only: bool,
 }
+#[derive(Debug)]
+pub(crate) struct ImagePaintFilter {
+    pub(crate) params: GpuImageColorParams,
+    pub(crate) binding: wgpu::BindGroup,
+}
+/// Prepared children for a backdrop layer restored with an isolated blend.
+#[derive(Clone, Debug)]
+pub(crate) struct BackdropRestoreGroup {
+    pub(crate) origin: Offset,
+    pub(crate) bounds: PixelRect,
+    pub(crate) batches: Vec<DrawBatch>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum DrawBatch {
     Rectangles {
@@ -100,6 +119,7 @@ pub(crate) enum DrawBatch {
         key: PathMeshKey,
         gradient: Option<GradientId>,
         instance: GpuPathInstance,
+        filter: Option<std::sync::Arc<SourcePaintFilter>>,
     },
     StencilRRect {
         clip: ClipState,
@@ -142,13 +162,14 @@ pub(crate) enum DrawBatch {
     },
     /// A backdrop-filter stage: at this point in painter order the
     /// destination path captures the target (or reuses a keyed capture) and
-    /// filters it into the effect cache entry of `layer`. The `Filtered`
-    /// batch that follows composites the result.
+    /// filters it into the effect cache entry of `layer`. A following
+    /// `Filtered` draws it, or a `Blend` restores the isolated result.
     Backdrop {
         layer: incular_painting::LayerId,
         sample: incular_painting::BackdropSample,
         op: BackdropOp,
         region: BackdropRegion,
+        group: Option<Box<BackdropRestoreGroup>>,
     },
 }
 
@@ -199,7 +220,7 @@ pub(crate) struct BackdropRegion {
 #[derive(Clone, Debug)]
 pub(crate) enum BackdropOp {
     /// A Gaussian blur, sigma in logical pixels.
-    Blur(GaussianBlur),
+    Blur(PlacedGaussian),
     /// `ImageFilter.matrix`: each output device pixel shows the backdrop at
     /// this transform of its position.
     Matrix(Transform, ImageSampling),
@@ -209,12 +230,53 @@ pub(crate) enum BackdropOp {
     Chain(std::sync::Arc<[BackdropStage]>),
 }
 
+/// The target-space Gaussian, optionally with projected pass directions.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PlacedGaussian {
+    pub(crate) blur: GaussianBlur,
+    pub(crate) axes: Option<[[f32; 2]; 2]>,
+}
+
+impl PlacedGaussian {
+    pub(crate) fn for_placement(blur: GaussianBlur, transform: Transform) -> Self {
+        if let Some(blur) = blur.after_axis_aligned_placement(transform) {
+            return PlacedGaussian { blur, axes: None };
+        }
+        let fallback = PlacedGaussian { blur, axes: None };
+        let [xx, yx, xy, yy, _, _] = transform.coefficients();
+        let [x, y] = [f64::from(blur.sigma_x), f64::from(blur.sigma_y)];
+        let width = xx.hypot(yx);
+        let height = xy.hypot(yy);
+        if !width.is_finite()
+            || !height.is_finite()
+            || width == 0.
+            || height == 0.
+            || !transform.has_drawable_area()
+        {
+            return fallback;
+        }
+        // Each local Gaussian convolves along a projected basis vector. The
+        // two passes remain separable in those local axes under shear.
+        PlacedGaussian {
+            blur: GaussianBlur::new((x * width) as f32, (y * height) as f32),
+            axes: Some([
+                [(xx / width) as f32, (yx / width) as f32],
+                [(xy / height) as f32, (yy / height) as f32],
+            ]),
+        }
+    }
+
+    pub(crate) fn physical_sigma(self, scale: f32) -> [f32; 2] {
+        [self.blur.sigma_x, self.blur.sigma_y].map(|sigma| normalize_sigma(sigma * scale))
+    }
+}
+
 /// One stage of a [`BackdropOp::Chain`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum BackdropStage {
     /// A Gaussian blur, sigma in logical pixels.
     Blur {
-        blur: GaussianBlur,
+        blur: PlacedGaussian,
         tile_mode: incular_painting::TileMode,
         bounds: Option<BlurMaskBounds>,
     },
@@ -270,7 +332,55 @@ pub(crate) fn stroke_mesh_kind(stroke: Stroke, placement: PathPlacement) -> Opti
         join: stroke.join,
         miter_limit: stroke.miter_limit.max(1.01).to_bits(),
         device_linear,
+        extend_concave_fringe: false,
     })
+}
+
+pub(crate) fn fill_mesh_kind(rule: FillRule, placement: PathPlacement) -> PathMeshKind {
+    let physical_scale = if placement.transform.is_translation() {
+        f64::from(placement.scale)
+    } else {
+        let [a, b, c, d, ..] = placement.transform.to_kurbo().as_coeffs();
+        f64::from(placement.scale) * a.hypot(b).max(c.hypot(d))
+    };
+    if physical_scale > 2. {
+        PathMeshKind::DetailedFill(rule)
+    } else {
+        PathMeshKind::Fill(rule)
+    }
+}
+
+pub(crate) fn stroke_fringe_for_placement(
+    path: &Path,
+    mut kind: PathMeshKind,
+    placement: PathPlacement,
+) -> PathMeshKind {
+    // Ordinary strokes share a tessellation across transforms. The
+    // extended notch fringe needs a separate mesh only for a small
+    // compound polygon whose adjoining lines cannot shrink in place.
+    if let PathMeshKind::Stroke {
+        width,
+        extend_concave_fringe,
+        ..
+    } = &mut kind
+        && f32::from_bits(*width) >= 1.
+    {
+        let [a, b, c, d, ..] = placement.transform.coefficients();
+        let scale = a.abs() * f64::from(placement.scale);
+        let segments = path.bez_path().elements();
+        if b == 0. && c == 0. && a.abs() == d.abs() && scale >= 1. && segments.len() <= 16 {
+            let mut contours = 0;
+            for segment in segments {
+                match segment {
+                    kurbo::PathEl::MoveTo(_) => contours += 1,
+                    kurbo::PathEl::LineTo(_) | kurbo::PathEl::ClosePath => {}
+                    _ => return kind,
+                }
+            }
+            *extend_concave_fringe = contours > 1;
+        }
+    }
+    kind
 }
 
 pub(crate) fn hairline_transform(bits: [u64; 4]) -> Transform {
@@ -342,13 +452,17 @@ pub(crate) fn stroke_reach_factor(cap: LineCap, join: LineJoin, miter_limit: f32
 /// line, whose bounds have zero area, although its stroke has area.
 pub(crate) fn mesh_bounds_outset(kind: PathMeshKind) -> f32 {
     match kind {
-        PathMeshKind::Fill(_) | PathMeshKind::HardEdgeRect => 0.,
+        PathMeshKind::Fill(_)
+        | PathMeshKind::DetailedFill(_)
+        | PathMeshKind::HardEdgeRect
+        | PathMeshKind::VertexList => 0.,
         PathMeshKind::Stroke {
             width,
             cap,
             join,
             miter_limit,
             device_linear,
+            ..
         } => {
             let half = if let Some(matrix) = device_linear {
                 hairline_transform(matrix).inverse().map_or(0., |inverse| {
@@ -605,6 +719,18 @@ pub(crate) fn blur_read_margin(sigma_physical: f32, downsample_factor: u32) -> u
     }
 }
 
+/// Support of a directional pass, including its prefilter and bilinear taps.
+pub(crate) fn directional_blur_margin(sigma: f32, axis: [f32; 2], step: u32) -> [u32; 2] {
+    let radius = blur_read_margin(sigma, step);
+    axis.map(|component| {
+        if radius == 0 || component == 0. {
+            0
+        } else {
+            (component.abs() * radius as f32).ceil() as u32 + 1
+        }
+    })
+}
+
 /// A rectangle of device pixels in a render target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PixelRect {
@@ -634,6 +760,13 @@ impl PixelRect {
 
     pub(crate) const fn area(self) -> u64 {
         self.width as u64 * self.height as u64
+    }
+
+    pub(crate) const fn touches(self, other: Self) -> bool {
+        self.x < other.right()
+            && other.x < self.right()
+            && self.y < other.bottom()
+            && other.y < self.bottom()
     }
 
     /// The smallest rectangle containing both.
@@ -818,8 +951,8 @@ pub(crate) fn append_image(
     image: ImageId,
     sampling: ImageSampling,
     instance: GpuImageInstance,
-    filter_params: Option<GpuColorMatrixParams>,
-    make_binding: impl FnOnce(GpuColorMatrixParams) -> Option<wgpu::BindGroup>,
+    filter_params: Option<GpuImageColorParams>,
+    make_binding: impl FnOnce(GpuImageColorParams) -> Option<wgpu::BindGroup>,
 ) {
     if let Some(DrawBatch::Images {
         image: old_image,
@@ -1034,6 +1167,948 @@ pub(crate) fn clip_path_instance(
     }
 }
 
+// Slopes use 16.16 precision; short edges use a quantized reciprocal
+// before multiplication. Both directions are prepared on the CPU.
+pub(crate) fn convex_edge_ratio(numerator: i64, denominator: i64) -> i64 {
+    let magnitude = denominator.abs();
+    if (8..1024).contains(&magnitude) && numerator.abs() < 131072 {
+        let reciprocal = ((1 << 22) / magnitude) * denominator.signum();
+        (numerator * reciprocal) >> 6
+    } else {
+        (numerator << 16) / denominator
+    }
+}
+
+/// The pinned Canvas converts device points to single precision
+/// before quantizing edges. Round once at that boundary: a tiny
+/// affine residue below a lattice edge must not move its phase.
+fn canvas_scan_point(point: kurbo::Point, affine: kurbo::Affine, scale: f64) -> kurbo::Point {
+    let p = affine * point;
+    kurbo::Point::new(
+        f64::from((p.x * scale) as f32),
+        f64::from((p.y * scale) as f32),
+    )
+}
+
+/// Reuse the path's device scan conversion for opaque affine rectangles,
+/// without constructing a path or changing axis-aligned fill batching.
+pub(crate) fn convex_rectangle_instance(
+    rect: Rect,
+    color: Color,
+    placement: PathPlacement,
+    surface: [f32; 2],
+    clip: ClipState,
+) -> Option<GpuPathInstance> {
+    if color.alpha != 255 || rect.size.width <= 0. || rect.size.height <= 0. {
+        return None;
+    }
+    let affine = placement.transform.to_kurbo();
+    let [a, b, c, d, ..] = affine.as_coeffs();
+    if (b == 0. && c == 0.) || (a == 0. && d == 0.) {
+        return None;
+    }
+    let x = f64::from(rect.origin.x);
+    let y = f64::from(rect.origin.y);
+    let right = x + f64::from(rect.size.width);
+    let bottom = y + f64::from(rect.size.height);
+    let scale = f64::from(placement.scale);
+    scissored_convex_solid_instance(
+        [(x, y), (right, y), (right, bottom), (x, bottom)]
+            .map(|point| canvas_scan_point(kurbo::Point::from(point), affine, scale)),
+        4,
+        color,
+        surface,
+        clip,
+        placement.scale,
+    )
+}
+
+/// An opaque hard rectangle follows the same fixed-point row crossings
+/// as a hard image quad. Keep axis-aligned rectangles on their batch path.
+pub(crate) fn hard_convex_rectangle_instance(
+    rect: Rect,
+    color: Color,
+    placement: PathPlacement,
+    surface: [f32; 2],
+    clip: ClipState,
+) -> Option<GpuPathInstance> {
+    if rect.size.width <= 0. || rect.size.height <= 0. {
+        return None;
+    }
+    let left = f64::from(rect.origin.x);
+    let top = f64::from(rect.origin.y);
+    let right = left + f64::from(rect.size.width);
+    let bottom = top + f64::from(rect.size.height);
+    let corners = [
+        kurbo::Point::new(left, top),
+        kurbo::Point::new(right, top),
+        kurbo::Point::new(right, bottom),
+        kurbo::Point::new(left, bottom),
+    ];
+    hard_convex_quad_instance(corners, color, placement, surface, clip)
+}
+
+pub(crate) fn hard_convex_path_instance(
+    path: &Path,
+    color: Color,
+    placement: PathPlacement,
+    surface: [f32; 2],
+    clip: ClipState,
+) -> Option<GpuPathInstance> {
+    use kurbo::PathEl::{ClosePath, LineTo, MoveTo};
+    match path.bez_path().elements() {
+        [MoveTo(a), LineTo(b), LineTo(c), LineTo(d)]
+        | [MoveTo(a), LineTo(b), LineTo(c), LineTo(d), ClosePath] => {
+            hard_convex_quad_instance([*a, *b, *c, *d], color, placement, surface, clip)
+        }
+        _ => None,
+    }
+}
+
+fn hard_convex_quad_instance(
+    corners: [kurbo::Point; 4],
+    color: Color,
+    placement: PathPlacement,
+    surface: [f32; 2],
+    clip: ClipState,
+) -> Option<GpuPathInstance> {
+    if color.alpha != 255 || preserves_device_axes(placement.transform) {
+        return None;
+    }
+    let affine = placement.transform.to_kurbo();
+    let scale = f64::from(placement.scale);
+    let clip_rect = match clip {
+        ClipState::Unbounded => None,
+        ClipState::Rect(clip)
+        | ClipState::Stencil {
+            rect: Some(clip), ..
+        } => Some(clip.rect),
+        ClipState::Stencil { rect: None, .. } => None,
+        ClipState::Empty => return None,
+    };
+    let mut corners = corners.map(|p| canvas_scan_point(p, affine, scale));
+    let mut lo = corners[0];
+    let mut hi = lo;
+    for point in &mut corners {
+        if !point.is_finite()
+            || point.x < 0.
+            || point.y < 0.
+            || point.x > f64::from(surface[0]).min(16384.)
+            || point.y > f64::from(surface[1]).min(16384.)
+        {
+            return None;
+        }
+        if let Some(rect) = clip_rect {
+            let left = f64::from(rect.origin.x) * scale;
+            let top = f64::from(rect.origin.y) * scale;
+            if point.x < left
+                || point.y < top
+                || point.x > left + f64::from(rect.size.width) * scale
+                || point.y > top + f64::from(rect.size.height) * scale
+            {
+                return None;
+            }
+        }
+        lo.x = lo.x.min(point.x);
+        lo.y = lo.y.min(point.y);
+        hi.x = hi.x.max(point.x);
+        hi.y = hi.y.max(point.y);
+        point.x = (point.x * 64.).trunc() / 64.;
+        point.y = (point.y * 64.).trunc() / 64.;
+    }
+    let bounds = kurbo::Vec2::new(hi.x.ceil() - lo.x.floor(), hi.y.ceil() - lo.y.floor());
+    if bounds.x > 480. || bounds.y > 480. {
+        return None;
+    }
+    let winding = (corners[1] - corners[0]).cross(corners[2] - corners[1]);
+    if winding < 0. {
+        corners.reverse();
+    }
+    let mut has_diagonal = false;
+    let mut slopes = [0.; 4];
+    for (i, slope) in slopes.iter_mut().enumerate() {
+        let edge = corners[(i + 1) % 4] - corners[i];
+        let next = corners[(i + 2) % 4] - corners[(i + 1) % 4];
+        if edge.cross(next) < 1. {
+            return None;
+        }
+        has_diagonal |= edge.x.abs() >= 0.25 && edge.y.abs() >= 0.25;
+        let delta = if edge.y < 0. { -edge } else { edge };
+        if delta.y > 0. {
+            let dx = (delta.x * 64.) as i64;
+            let dy = (delta.y * 64.) as i64;
+            *slope = ((dx << 16) / dy) as f32 / 65536.;
+        }
+    }
+    let [a, b, c, d] = corners;
+    let twice_area = (b - a).cross(c - a) + (c - a).cross(d - a);
+    if !has_diagonal || bounds.x * bounds.y > 2. * twice_area {
+        return None;
+    }
+    Some(GpuPathInstance {
+        slot: 0,
+        affine: [bounds.x as f32, 0., 0., bounds.y as f32],
+        translation: [
+            lo.x.floor() as f32,
+            lo.y.floor() as f32,
+            slopes[0],
+            slopes[1],
+        ],
+        surface: [surface[0], surface[1], slopes[2], slopes[3]],
+        color: incular_painting::working_rgba(color),
+        gradient: [a.x as f32, a.y as f32, b.x as f32, b.y as f32],
+        options: [0., 0., 0x800000 as f32, 0.],
+        gradient_ext: [c.x as f32, c.y as f32, d.x as f32, d.y as f32],
+    })
+}
+
+/// A small convex solid polygon can cover a pixel analytically with a
+/// single conservative unit quad. Keep curves, self-intersections,
+/// nearly collapsed polygons and high-overdraw slivers on the mesh path.
+pub(crate) fn convex_path_instance(
+    path: &Path,
+    color: Color,
+    placement: PathPlacement,
+    surface: [f32; 2],
+    clip: ClipState,
+) -> Option<GpuPathInstance> {
+    use kurbo::PathEl;
+    if color.alpha != 255 {
+        return None;
+    }
+    let elements = path.bez_path().elements();
+    if !(3..=5).contains(&elements.len()) {
+        return None;
+    }
+    let mut polygon = [kurbo::Point::ZERO; 4];
+    let mut count = 0;
+    let affine = placement.transform.to_kurbo();
+    let scale = f64::from(placement.scale);
+    for (i, element) in elements.iter().enumerate() {
+        let point = match *element {
+            PathEl::MoveTo(p) if i == 0 => p,
+            PathEl::LineTo(p) if i > 0 => p,
+            PathEl::ClosePath if i == elements.len() - 1 => break,
+            _ => return None,
+        };
+        let point = canvas_scan_point(point, affine, scale);
+        if !point.is_finite() || point.x.abs() > 65536. || point.y.abs() > 65536. {
+            return None;
+        }
+        if count >= polygon.len() {
+            return None;
+        }
+        polygon[count] = point;
+        count += 1;
+    }
+    scissored_convex_solid_instance(polygon, count, color, surface, clip, placement.scale)
+}
+
+/// Return a butt stroke's outline without tessellating or allocating a path.
+/// Axis-aligned strokes, other cap styles, and hairlines keep their own AA.
+pub(crate) fn diagonal_stroke_corners(
+    path: &Path,
+    width: f32,
+    cap: incular_painting::LineCap,
+) -> Option<[kurbo::Point; 4]> {
+    use kurbo::PathEl;
+    let [PathEl::MoveTo(start), PathEl::LineTo(end)] = path.bez_path().elements() else {
+        return None;
+    };
+    diagonal_segment_corners(*start, *end, width, cap)
+}
+
+fn diagonal_segment_corners(
+    start: kurbo::Point,
+    end: kurbo::Point,
+    width: f32,
+    cap: incular_painting::LineCap,
+) -> Option<[kurbo::Point; 4]> {
+    if !width.is_finite() || width <= 0. || cap != incular_painting::LineCap::Butt {
+        return None;
+    }
+    let delta = end - start;
+    if !delta.is_finite() || delta.x == 0. || delta.y == 0. {
+        return None;
+    }
+    let length = delta.hypot();
+    if !length.is_finite() || length == 0. {
+        return None;
+    }
+    let normal = kurbo::Vec2::new(-delta.y, delta.x) * (f64::from(width) / (2. * length));
+    Some([start + normal, end + normal, end - normal, start - normal])
+}
+
+const COMPOUND_STROKE_SCAN: u32 = 1 << 21;
+const TERMINAL_QUARTER_WALK: u32 = 1 << 22;
+
+/// Analytic coverage for disjoint diagonal stroke contours. Crossings
+/// or clip boundaries that require a shared winding scan keep the mesh.
+pub(crate) fn disjoint_stroke_instances(
+    path: &Path,
+    width: f32,
+    cap: incular_painting::LineCap,
+    color: Color,
+    placement: PathPlacement,
+    surface: [f32; 2],
+    clip: ClipState,
+) -> Option<[Option<GpuPathInstance>; 4]> {
+    use kurbo::PathEl;
+    let elements = path.bez_path().elements();
+    if !matches!(elements.len(), 4 | 6 | 8) || color.alpha != 255 {
+        return None;
+    }
+    let scale = f64::from(placement.scale);
+    let transform = placement.transform.to_kurbo();
+    let mut device = [0., 0., f64::from(surface[0]), f64::from(surface[1])];
+    match clip {
+        ClipState::Unbounded => {}
+        ClipState::Rect(ClipRect { rect, soft: 0 }) => {
+            let x = f64::from(rect.origin.x) * scale;
+            let y = f64::from(rect.origin.y) * scale;
+            device[0] = device[0].max(x);
+            device[1] = device[1].max(y);
+            device[2] = device[2].min(x + f64::from(rect.size.width) * scale);
+            device[3] = device[3].min(y + f64::from(rect.size.height) * scale);
+        }
+        _ => return None,
+    }
+    let [left, top, right, bottom] = device;
+    let mut rows: [(f64, f64); 4] = [(0., 0.); 4];
+    let mut shares_rows = false;
+    let mut instances = [None; 4];
+    for (index, contour) in elements.as_chunks::<2>().0.iter().enumerate() {
+        let [PathEl::MoveTo(start), PathEl::LineTo(end)] = contour else {
+            return None;
+        };
+        let polygon = diagonal_segment_corners(*start, *end, width, cap)?
+            .map(|p| canvas_scan_point(p, transform, scale));
+        if polygon.iter().any(|p| {
+            !p.is_finite()
+                || p.x < left
+                || p.x > right
+                || p.y < top
+                || p.y > bottom
+                || p.x.abs() > 16384.
+                || p.y.abs() > 16384.
+        }) {
+            return None;
+        }
+        let y0 = polygon
+            .iter()
+            .map(|p| p.y)
+            .fold(f64::INFINITY, f64::min)
+            .floor();
+        let y1 = polygon
+            .iter()
+            .map(|p| p.y)
+            .fold(f64::NEG_INFINITY, f64::max)
+            .ceil();
+        shares_rows |= rows[..index]
+            .iter()
+            .any(|&(old_y0, old_y1)| y0 < old_y1 && y1 > old_y0);
+        rows[index] = (y0, y1);
+        let mut instance = convex_solid_instance(polygon, 4, color, surface)?;
+        let scan = instance.options[2] as u32;
+        if scan & 8 == 0 {
+            // Small contours can select a different mask writer when
+            // submitted independently. Leave them on the union route.
+            return None;
+        }
+        let terminal = if terminal_quarter_walk(instance) {
+            TERMINAL_QUARTER_WALK
+        } else {
+            0
+        };
+        instance.options[2] = (scan | COMPOUND_STROKE_SCAN | terminal) as f32;
+        // The compound shader is opaque and uses this otherwise fixed
+        // alpha word to carry an optional neighbor terminal row.
+        instance.color[3] = 0.;
+        instances[index] = Some(instance);
+    }
+    if shares_rows {
+        // Permit two parallel contours with separated conservative
+        // covers. Each edge walker still needs the other contour's
+        // fractional endpoints when choosing its next horizontal strip.
+        let [
+            PathEl::MoveTo(a),
+            PathEl::LineTo(b),
+            PathEl::MoveTo(c),
+            PathEl::LineTo(d),
+        ] = elements
+        else {
+            return None;
+        };
+        if (*b - *a).cross(*d - *c) != 0. {
+            return None;
+        }
+        let direction = transform * *b - transform * *a;
+        // Keep the shared-row route to moderate slopes so the capped
+        // edges cannot forecast a crossing with the other contour.
+        let x = direction.x.abs();
+        let y = direction.y.abs();
+        if !(x.min(y) > 0. && x.max(y) <= 2. * x.min(y)) {
+            return None;
+        }
+        let inverse_len = direction.hypot().recip();
+        let normal = kurbo::Vec2::new(-direction.y, direction.x) * inverse_len;
+        let [Some(mut first), Some(mut second), None, None] = instances else {
+            return None;
+        };
+        let project_cover = |instance: GpuPathInstance| {
+            let [a, b, c, d] = instance.affine.map(f64::from);
+            let [x, y, ..] = instance.translation.map(f64::from);
+            let origin = normal.dot(kurbo::Vec2::new(x, y));
+            let u = normal.dot(kurbo::Vec2::new(a, b));
+            let v = normal.dot(kurbo::Vec2::new(c, d));
+            (
+                origin + u.min(0.) + v.min(0.),
+                origin + u.max(0.) + v.max(0.),
+            )
+        };
+        let (first_lo, first_hi) = project_cover(first);
+        let (second_lo, second_hi) = project_cover(second);
+        // A gap beyond both padded covers also excludes the neighbor's
+        // close-edge accumulation path.
+        if !(second_lo - first_hi > 2. || first_lo - second_hi > 2.) {
+            return None;
+        }
+        let other_breaks = |owner: GpuPathInstance, other: GpuPathInstance| {
+            let own = scan_corner_ys(owner);
+            let min = own.into_iter().fold(f32::INFINITY, f32::min);
+            let max = own.into_iter().fold(f32::NEG_INFINITY, f32::max);
+            let base = min.floor();
+            if (max - base) * 4. >= 4096. {
+                return None;
+            }
+            let [a, b, c, d] = scan_corner_ys(other).map(|y| {
+                if y > min && y < max && y.fract() != 0. {
+                    ((y - base) * 4.) as u32
+                } else {
+                    0
+                }
+            });
+            Some([(a | b << 12) as f32, (c | d << 12) as f32])
+        };
+        let neighbor_terminal = |owner: GpuPathInstance, other: GpuPathInstance| {
+            if other.options[2] as u32 & TERMINAL_QUARTER_WALK == 0 {
+                return 0.;
+            }
+            let own = scan_corner_ys(owner);
+            let base = own.into_iter().fold(f32::INFINITY, f32::min).floor();
+            let end = own.into_iter().fold(f32::NEG_INFINITY, f32::max).ceil();
+            let row = scan_corner_ys(other)
+                .into_iter()
+                .fold(f32::NEG_INFINITY, f32::max)
+                - 1.;
+            if row >= base && row < end {
+                row - base + 1.
+            } else {
+                0.
+            }
+        };
+        let first_terminal = neighbor_terminal(first, second);
+        let second_terminal = neighbor_terminal(second, first);
+        let first_breaks = other_breaks(first, second)?;
+        let second_breaks = other_breaks(second, first)?;
+        first.color[3] = first_terminal;
+        second.color[3] = second_terminal;
+        first.options[..2].copy_from_slice(&first_breaks);
+        second.options[..2].copy_from_slice(&second_breaks);
+        instances[0] = Some(first);
+        instances[1] = Some(second);
+    }
+    Some(instances)
+}
+
+fn scan_corner_ys(instance: GpuPathInstance) -> [f32; 4] {
+    [
+        instance.gradient[1],
+        instance.gradient[3],
+        instance.gradient_ext[1],
+        instance.gradient_ext[3],
+    ]
+}
+
+/// A projected crossing in the last complete row makes the general
+/// walker schedule quarter-row intersection checks before the tip.
+fn terminal_quarter_walk(instance: GpuPathInstance) -> bool {
+    let corners = [
+        [instance.gradient[0], instance.gradient[1]],
+        [instance.gradient[2], instance.gradient[3]],
+        [instance.gradient_ext[0], instance.gradient_ext[1]],
+        [instance.gradient_ext[2], instance.gradient_ext[3]],
+    ];
+    let end = corners
+        .iter()
+        .map(|p| p[1])
+        .fold(f32::NEG_INFINITY, f32::max);
+    if end.fract() != 0. {
+        return false;
+    }
+    let row = end - 1.;
+    let slopes = [
+        instance.translation[2],
+        instance.translation[3],
+        instance.surface[2],
+        instance.surface[3],
+    ];
+    let mut sides = [[0.; 2]; 2];
+    let mut count = 0;
+    for i in 0..4 {
+        let [mut a, mut b] = [corners[i], corners[(i + 1) % 4]];
+        if a[1] > b[1] {
+            std::mem::swap(&mut a, &mut b);
+        }
+        if a[1] <= row && b[1] >= end {
+            if count == 2 {
+                return false;
+            }
+            let slope = f64::from(slopes[i]);
+            let at = |y: f32| f64::from(a[0]) + (f64::from(y) - f64::from(a[1])) * slope;
+            sides[count] = [at(row), at(end)];
+            count += 1;
+        }
+    }
+    if count != 2 {
+        return false;
+    }
+    if sides[0][0] > sides[1][0] {
+        sides.swap(0, 1);
+    }
+    // Tiny differences at the 16.16 rounding boundary are ambiguous.
+    sides[0][1] - sides[1][1] > 2. / 65536.
+}
+
+pub(crate) fn convex_solid_instance(
+    polygon: [kurbo::Point; 4],
+    count: usize,
+    color: Color,
+    surface: [f32; 2],
+) -> Option<GpuPathInstance> {
+    if color.alpha != 255 {
+        return None;
+    }
+    let scan = prepare_convex_scan(polygon, count)?;
+    let ConvexScan {
+        vertices: polygon,
+        slopes,
+        shape: scan_shape,
+        edge_drift,
+    } = scan;
+    let vertices = &polygon[..count];
+    let phase_margin = edge_drift + 1. / 32.;
+    let mut lo = vertices[0];
+    let mut hi = vertices[0];
+    for point in &vertices[1..] {
+        lo.x = lo.x.min(point.x);
+        lo.y = lo.y.min(point.y);
+        hi.x = hi.x.max(point.x);
+        hi.y = hi.y.max(point.y);
+    }
+    let left = (lo.x - edge_drift).floor();
+    let right = (hi.x + edge_drift).ceil();
+    let bounds = kurbo::Vec2::new(right - left, hi.y.ceil() - lo.y.floor());
+    let origin = vertices[0];
+    let twice_area: f64 = vertices[1..]
+        .windows(2)
+        .map(|edge| (edge[0] - origin).cross(edge[1] - origin))
+        .sum();
+    let (affine, mut translation) = if bounds.x * bounds.y <= 2. * twice_area {
+        (
+            [bounds.x as f32, 0., 0., bounds.y as f32],
+            [left as f32, lo.y.floor() as f32, 0., 0.],
+        )
+    } else {
+        // A window-sized box around a thin diagonal would spend almost
+        // all its shading work rejecting empty pixels. Use a conservative
+        // oriented quad only when it satisfies the same overdraw limit.
+        oriented_convex_cover(vertices, twice_area, phase_margin)?
+    };
+    let xy = |a: usize, b: usize| {
+        [
+            polygon[a].x as f32,
+            polygon[a].y as f32,
+            polygon[b].x as f32,
+            polygon[b].y as f32,
+        ]
+    };
+    // Convex coverage uses only the first two position and surface words.
+    // Carry the four prepared slopes in the otherwise unused lanes.
+    translation[2..].copy_from_slice(&slopes[..2]);
+    Some(GpuPathInstance {
+        slot: 0,
+        affine,
+        translation,
+        surface: [surface[0], surface[1], slopes[2], slopes[3]],
+        color: incular_painting::working_rgba(color),
+        gradient: xy(0, 1),
+        options: [0., 0., scan_shape as f32, phase_margin as f32],
+        gradient_ext: xy(2, 3),
+    })
+}
+
+/// Flutter clips the contour to the hard scissor before quantizing the
+/// crossing of a long edge. This can change edge alpha well inside the
+/// scissor. Soft and stencil clips have only conservative rectangular
+/// bounds here; clipping to those would change the scene incorrectly.
+fn scissored_convex_solid_instance(
+    polygon: [kurbo::Point; 4],
+    count: usize,
+    color: Color,
+    surface: [f32; 2],
+    clip: ClipState,
+    scale: f32,
+) -> Option<GpuPathInstance> {
+    let original = convex_solid_instance(polygon, count, color, surface)?;
+    let ClipState::Rect(ClipRect { rect, soft: 0 }) = clip else {
+        return Some(original);
+    };
+    let bounds = [
+        rect.origin.x * scale,
+        rect.origin.y * scale,
+        (rect.origin.x + rect.size.width) * scale,
+        (rect.origin.y + rect.size.height) * scale,
+    ];
+    if bounds
+        .iter()
+        .any(|edge| !edge.is_finite() || edge.fract() != 0.)
+    {
+        return Some(original);
+    }
+    let [left, top, right, bottom] = bounds.map(f64::from);
+    if polygon[..count]
+        .iter()
+        .all(|p| p.x >= left && p.x <= right && p.y >= top && p.y <= bottom)
+    {
+        return Some(original);
+    }
+    let mut input = [kurbo::Point::ZERO; 8];
+    input[..count].copy_from_slice(&polygon[..count]);
+    let Some((trimmed, len @ 3..=4)) =
+        clip_convex_to_rectangle(input, count, bounds.map(f64::from))
+    else {
+        return Some(original);
+    };
+    let trimmed = [trimmed[0], trimmed[1], trimmed[2], trimmed[3]];
+    // The compact path instance holds up to four vertices. Keep the
+    // established scan and hardware scissor for a wider clipped contour.
+    convex_solid_instance(trimmed, len, color, surface).or(Some(original))
+}
+
+/// Intersect a convex contour with an axis-aligned device rectangle.
+/// A clipped quadrilateral can grow to eight vertices.
+pub(crate) fn clip_convex_to_rectangle(
+    mut polygon: [kurbo::Point; 8],
+    mut count: usize,
+    [left, top, right, bottom]: [f64; 4],
+) -> Option<([kurbo::Point; 8], usize)> {
+    for (x_axis, boundary, lower) in [
+        (true, left, true),
+        (true, right, false),
+        (false, top, true),
+        (false, bottom, false),
+    ] {
+        if count < 3 {
+            return None;
+        }
+        let coordinate = |p: kurbo::Point| if x_axis { p.x } else { p.y };
+        let inside = |value: f64| {
+            if lower {
+                value >= boundary
+            } else {
+                value <= boundary
+            }
+        };
+        let previous = polygon;
+        let mut a = previous[count - 1];
+        let mut next = 0;
+        let mut push = |point: kurbo::Point| -> Option<()> {
+            if next == 0 || polygon[next - 1] != point {
+                *polygon.get_mut(next)? = point;
+                next += 1;
+            }
+            Some(())
+        };
+        for &b in &previous[..count] {
+            let (a_pos, b_pos) = (coordinate(a), coordinate(b));
+            if inside(a_pos) != inside(b_pos) {
+                let cross = a.lerp(b, (boundary - a_pos) / (b_pos - a_pos));
+                push(if x_axis {
+                    kurbo::Point::new(boundary, cross.y)
+                } else {
+                    kurbo::Point::new(cross.x, boundary)
+                })?;
+            }
+            if inside(b_pos) {
+                push(b)?;
+            }
+            a = b;
+        }
+        count = next;
+        if count > 1 && polygon[0] == polygon[count - 1] {
+            count -= 1;
+        }
+    }
+    (count >= 3).then_some((polygon, count))
+}
+
+/// Subpixel coverage of a prepared convex contour; independent of its
+/// texture, material, or conservative cover.
+pub(crate) struct ConvexScan<const N: usize> {
+    pub(crate) vertices: [kurbo::Point; N],
+    pub(crate) slopes: [f32; N],
+    pub(crate) shape: u32,
+    pub(crate) edge_drift: f64,
+}
+
+pub(crate) fn prepare_convex_scan<const N: usize>(
+    mut polygon: [kurbo::Point; N],
+    count: usize,
+) -> Option<ConvexScan<N>> {
+    if !(3..=N.min(8)).contains(&count)
+        || polygon[..count]
+            .iter()
+            .any(|p| !p.is_finite() || p.x.abs() > 65536. || p.y.abs() > 65536.)
+    {
+        return None;
+    }
+
+    let vertices = &mut polygon[..count];
+    let mut raw_lo = vertices[0];
+    let mut raw_hi = vertices[0];
+    for point in &vertices[1..] {
+        raw_lo.x = raw_lo.x.min(point.x);
+        raw_lo.y = raw_lo.y.min(point.y);
+        raw_hi.x = raw_hi.x.max(point.x);
+        raw_hi.y = raw_hi.y.max(point.y);
+    }
+    let pixel_width = (raw_hi.x.ceil() - raw_lo.x.floor()) as i64;
+    let pixel_height = (raw_hi.y.ceil() - raw_lo.y.floor()) as i64;
+    let wide_scanlines = pixel_width > 32 || ((pixel_width + 3) & !3) * pixel_height > 1024;
+    // Count (zero encodes eight), partial-row mode and the reciprocal
+    // corrections fit in the existing metadata word.
+    let mut scan_shape = (count as u32 & 7) | (u32::from(wide_scanlines) << 3);
+    // Retain the edge anchors at fixed subpixel precision. The coarser
+    // horizontal phase still belongs to scanline crossings, not vertices.
+    for point in &mut *vertices {
+        point.x = (point.x * 256.).floor() / 256.;
+        point.y = (point.y * 4. + 0.5).floor() * 0.25;
+    }
+    let mut winding: f64 = 0.;
+    let mut has_diagonal = false;
+    for i in 0..count {
+        let a = vertices[(i + 1) % count] - vertices[i];
+        let b = vertices[(i + 2) % count] - vertices[(i + 1) % count];
+        let cross = a.cross(b);
+        if cross.abs() < 1. || (winding != 0. && cross.signum() != winding.signum()) {
+            return None;
+        }
+        winding = cross;
+        has_diagonal |= a.x.abs() >= 0.25 && a.y.abs() >= 0.25;
+    }
+    if !has_diagonal {
+        return None;
+    }
+    if winding < 0. {
+        vertices.reverse();
+    }
+    let mut slopes = [0.; N];
+    let mut edge_drift: f64 = 0.;
+    for index in 0..count {
+        let (mut from, mut to) = (vertices[index], vertices[(index + 1) % count]);
+        if from.y > to.y {
+            std::mem::swap(&mut from, &mut to);
+        }
+        let delta = to - from;
+        if delta.y == 0. {
+            continue;
+        }
+        let dx = (delta.x * 64.).floor() as i64;
+        let dy = (delta.y * 64.) as i64;
+        let slope = convex_edge_ratio(dx, dy) as f32 / 65536.;
+        slopes[index] = slope;
+        if slope.abs() >= 1. / 16. {
+            // Only two-column edges use this correction. The inverse is
+            // independently rounded from the edge deltas, not the stored slope.
+            let inverse = convex_edge_ratio(dy, dx.abs()) >> 11;
+            let shader_inverse = (32. / slope.abs()).floor() as i64;
+            let correction = match inverse - shader_inverse {
+                -1 => 1,
+                0 => 0,
+                1 => 2,
+                _ => return None,
+            };
+            scan_shape |= correction << (4 + 2 * index);
+        }
+        edge_drift = edge_drift.max((delta.x - f64::from(slope) * delta.y).abs());
+    }
+    // Highly shifted fixed edges are not suitable for this bounded quad.
+    if edge_drift > 1. / 16. {
+        return None;
+    }
+    Some(ConvexScan {
+        vertices: polygon,
+        slopes,
+        shape: scan_shape,
+        edge_drift,
+    })
+}
+
+/// A constant-hue linear ramp on a convex triangle needs only one
+/// interpolated component. Keep it on the analytic path without using
+/// a separate gradient texture or increasing the retained instance.
+pub(crate) fn convex_gradient_triangle_instance(
+    path: &Path,
+    gradient: &incular_painting::LinearGradient,
+    placement: PathPlacement,
+    surface: [f32; 2],
+) -> Option<GpuPathInstance> {
+    if path.bez_path().elements().len() != 4 {
+        return None;
+    }
+    let [start, end] = gradient.stops.as_slice() else {
+        return None;
+    };
+    let a = start.color;
+    let b = end.color;
+    if start.offset != 0.
+        || end.offset != 1.
+        || gradient.tile_mode != incular_painting::TileMode::Clamp
+        || (a.red, a.green, a.blue) != (b.red, b.green, b.blue)
+    {
+        return None;
+    }
+    let mut instance =
+        convex_path_instance(path, Color::WHITE, placement, surface, ClipState::Unbounded)?;
+    if (instance.options[2] as u32 & 7) != 3 {
+        return None;
+    }
+
+    let direction = gradient.end - gradient.start;
+    let norm = f64::from(direction.x).mul_add(
+        f64::from(direction.x),
+        f64::from(direction.y) * f64::from(direction.y),
+    );
+    if norm < 0.0001 || placement.scale <= 0. {
+        return None;
+    }
+    let [xx, yx, xy, yy, tx, ty] = placement.transform.to_kurbo().inverse().as_coeffs();
+    let along = kurbo::Vec2::new(f64::from(direction.x), f64::from(direction.y)) / norm;
+    let scale = f64::from(placement.scale);
+    let origin = kurbo::Point::new(
+        f64::from(instance.gradient[0]) / scale,
+        f64::from(instance.gradient[1]) / scale,
+    );
+    let local = kurbo::Point::new(
+        xx * origin.x + xy * origin.y + tx,
+        yx * origin.x + yy * origin.y + ty,
+    );
+    let start = kurbo::Point::new(f64::from(gradient.start.x), f64::from(gradient.start.y));
+    let basis = [
+        along.dot(kurbo::Vec2::new(xx, yx)) / scale,
+        along.dot(kurbo::Vec2::new(xy, yy)) / scale,
+        along.dot(local - start),
+    ]
+    .map(|x| x as f32);
+    if !basis.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    // Triangles leave their fourth vertex and slope unused. The first
+    // position is also the gradient anchor, avoiding large-coordinate
+    // cancellation when reconstructing its parameter at a fragment.
+    instance.color = incular_painting::working_rgba(a);
+    instance.options[..2].copy_from_slice(&basis[..2]);
+    instance.surface[3] = basis[2];
+    instance.gradient_ext[2] = incular_painting::working_rgba(b)[3];
+    instance.gradient_ext[3] = 1.;
+    Some(instance)
+}
+
+/// Device-space conservative draw geometry. Each basis axis gets the
+/// projection of a half-pixel square and the maximum horizontal scanline
+/// rounding displacement. Coverage still comes from the original polygon.
+fn oriented_convex_cover(
+    vertices: &[kurbo::Point],
+    twice_area: f64,
+    phase_margin: f64,
+) -> Option<([f32; 4], [f32; 4])> {
+    if vertices.len() != 4 {
+        return None;
+    }
+    let edge = (0..vertices.len())
+        .map(|index| vertices[(index + 1) % vertices.len()] - vertices[index])
+        .max_by(|a, b| a.dot(*a).total_cmp(&b.dot(*b)))?;
+    let along = edge / edge.hypot();
+    let across = kurbo::Vec2::new(-along.y, along.x);
+    let span = |axis: kurbo::Vec2| {
+        let mut min = f64::INFINITY;
+        let mut max = f64::NEG_INFINITY;
+        for point in vertices {
+            let projection = point.x * axis.x + point.y * axis.y;
+            min = min.min(projection);
+            max = max.max(projection);
+        }
+        // Keep the box strictly conservative through f32 vertex conversion.
+        let margin = 0.5 * (axis.x.abs() + axis.y.abs()) + axis.x.abs() * phase_margin + 1. / 64.;
+        (min - margin, max + margin)
+    };
+    let (left, right) = span(along);
+    let (top, bottom) = span(across);
+    let width = right - left;
+    let height = bottom - top;
+    if width * height > 2. * twice_area {
+        return None;
+    }
+    let u = along * width;
+    let v = across * height;
+    let base = along * left + across * top;
+    Some((
+        [u.x as f32, u.y as f32, v.x as f32, v.y as f32],
+        [base.x as f32, base.y as f32, 0., 0.],
+    ))
+}
+
+pub(crate) fn preserves_device_axes(transform: Transform) -> bool {
+    let [a, b, c, d, ..] = transform.coefficients();
+    (b == 0. && c == 0.) || (a == 0. && d == 0.)
+}
+
+/// The hard rasterizer rounds from pixel centers toward the higher coordinate.
+pub(crate) fn snap_hard_rect(rect: Rect, scale: f32) -> Option<Rect> {
+    if !scale.is_finite() || scale <= 0. {
+        return None;
+    }
+    let snap = |value: f32| {
+        let scale = f64::from(scale);
+        ((f64::from(value) * scale + 0.5).floor() / scale) as f32
+    };
+    let left = snap(rect.origin.x);
+    let top = snap(rect.origin.y);
+    let right = snap(rect.origin.x + rect.size.width);
+    let bottom = snap(rect.origin.y + rect.size.height);
+    let size = Size::maybe_new(right - left, bottom - top)?;
+    (size.width > 0. && size.height > 0.)
+        .then(|| Rect::from_origin_size(Offset::new(left, top), size))
+}
+
+pub(crate) fn snap_hard_path(path: &Path, kind: PathMeshKind, placement: PathPlacement) -> bool {
+    if !preserves_device_axes(placement.transform) {
+        return false;
+    }
+    match kind {
+        PathMeshKind::Fill(_) | PathMeshKind::DetailedFill(_) => path.is_rectilinear_fill(),
+        PathMeshKind::Stroke {
+            cap: incular_painting::LineCap::Butt | incular_painting::LineCap::Square,
+            ..
+        } => matches!(
+            path.bez_path().elements(),
+            [kurbo::PathEl::MoveTo(a), kurbo::PathEl::LineTo(b)] if a.x == b.x || a.y == b.y
+        ),
+        _ => false,
+    }
+}
+
 pub(crate) fn path_instance(
     brush: &Brush,
     kind: PathMeshKind,
@@ -1163,6 +2238,16 @@ pub(crate) fn projective_solid_stroke_instance(
     if !projected_length.is_finite() || projected_length < 1. {
         return None;
     }
+    // Both long edges must be horizontal, not just the centerline.
+    // Perspective can fan either edge out even when the center is flat.
+    let normal = kurbo::Vec2::new(-uy, ux);
+    let device_y = |p: kurbo::Point| (b * p.x + d * p.y + ty) / w_at(p.x, p.y);
+    let horizontal_edges = [-outset, outset].into_iter().all(|side| {
+        let offset = normal * side;
+        let y0 = device_y(*start + offset);
+        let y1 = device_y(*end + offset);
+        (y0 - y1).abs() <= 8. * f64::EPSILON * y0.abs().max(y1.abs()).max(1.)
+    });
 
     let scaled = |n: f64| (n * f64::from(scale)) as f32;
     let affine = [a, b, c, d].map(scaled);
@@ -1177,7 +2262,7 @@ pub(crate) fn projective_solid_stroke_instance(
         surface: [surface[0], surface[1], w0 as f32, 0.],
         color: incular_painting::working_rgba(color),
         gradient: [ux as f32, uy as f32, 0., 0.],
-        options: [0., -1., 0., 0.],
+        options: [0., -1., 0., if horizontal_edges { 1. } else { 0. }],
         gradient_ext: [0.; 4],
     })
 }
@@ -1452,6 +2537,7 @@ impl GpuImageInstance {
             ImageSampling::Nearest => -1.,
             ImageSampling::MatrixCubic => 1.,
             ImageSampling::LinearMipmap => 2.,
+            ImageSampling::LinearPrecise => 3.,
             _ => 0.,
         };
         self.translation[3] = mip_lod;
@@ -1747,12 +2833,117 @@ pub(crate) fn blend_instance(
 }
 
 #[cfg(test)]
+mod stroke_fringe_tests {
+    use super::*;
+
+    #[test]
+    fn concave_stroke_miters_extend_only_for_unshrunk_uniform_placement() {
+        let stroke = Stroke {
+            width: 2.,
+            ..Stroke::default()
+        };
+        let mut line = Path::builder();
+        line.move_to(Offset::ZERO).line_to(Offset::new(10., 3.));
+        let simple = line.build();
+        let mut path = Path::builder();
+        path.move_to(Offset::ZERO).line_to(Offset::new(10., 3.));
+        path.move_to(Offset::new(0., 3.))
+            .line_to(Offset::new(10., 0.));
+        let compound = path.build();
+        for (transform, scale, expected) in [
+            (Transform::IDENTITY, 1., true),
+            (Transform::scale(2.), 1., true),
+            (Transform::scale(0.5), 2., true),
+            (Transform::scale(0.5), 1., false),
+            (Transform::scale_non_uniform(2., 1.), 1., false),
+            (Transform::skew(0.2, 0.), 1., false),
+        ] {
+            let placement = PathPlacement { transform, scale };
+            let ordinary = stroke_mesh_kind(stroke, placement).unwrap();
+            assert_eq!(
+                stroke_fringe_for_placement(&simple, ordinary, placement),
+                ordinary
+            );
+            let kind = stroke_fringe_for_placement(&compound, ordinary, placement);
+            assert!(
+                matches!(kind, PathMeshKind::Stroke {
+                extend_concave_fringe, ..
+            } if extend_concave_fringe == expected),
+                "{transform:?}, scale {scale}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod convex_cover_tests {
+    use super::*;
+
+    #[test]
+    fn oriented_convex_cover_is_conservative_and_bounded() {
+        let start = kurbo::Point::new(16., 16.);
+        let end = kurbo::Point::new(112., 88.);
+        let normal = kurbo::Vec2::new(-0.6, 0.8);
+        let outline = [start + normal, end + normal, end - normal, start - normal];
+        let twice_area = 2. * 2. * (end - start).hypot();
+        let (a, t) = oriented_convex_cover(&outline, twice_area, 1. / 32.).unwrap();
+        let transform = kurbo::Affine::new([
+            f64::from(a[0]),
+            f64::from(a[1]),
+            f64::from(a[2]),
+            f64::from(a[3]),
+            f64::from(t[0]),
+            f64::from(t[1]),
+        ]);
+        let area = transform.determinant().abs();
+        assert!(area <= 2. * twice_area);
+        assert!(area < (112. - 16.) * (88. - 16.) / 8.);
+        let inverse = transform.inverse();
+        for corner in outline {
+            for dx in [-0.5 - 1. / 32., 0.5 + 1. / 32.] {
+                for dy in [-0.5, 0.5] {
+                    let unit = inverse * (corner + kurbo::Vec2::new(dx, dy));
+                    assert!((0.0..=1.0).contains(&unit.x), "{unit:?}");
+                    assert!((0.0..=1.0).contains(&unit.y), "{unit:?}");
+                }
+            }
+        }
+
+        let almost_flat = normal * 0.01;
+        let outline = [
+            start + almost_flat,
+            end + almost_flat,
+            end - almost_flat,
+            start - almost_flat,
+        ];
+        assert!(oriented_convex_cover(&outline, twice_area * 0.01, 1. / 32.).is_none());
+    }
+}
+
+#[cfg(test)]
 #[path = "sweep_sector_test.rs"]
 mod sweep_sector_test;
 
 #[cfg(test)]
 mod hairline_tests {
     use super::*;
+
+    #[test]
+    fn fill_mesh_detail_is_bounded_and_independent_of_translation() {
+        let kind = |transform, scale| {
+            fill_mesh_kind(FillRule::NonZero, PathPlacement { transform, scale })
+        };
+        let standard = PathMeshKind::Fill(FillRule::NonZero);
+        let detailed = PathMeshKind::DetailedFill(FillRule::NonZero);
+        let translated = Transform::translation(Offset::new(152., -41.));
+        assert_eq!(kind(Transform::IDENTITY, 1.), standard);
+        assert_eq!(kind(translated, 2.), standard);
+        assert_eq!(kind(Transform::IDENTITY, 3.), detailed);
+        assert_eq!(kind(translated, 3.), detailed);
+        assert_eq!(kind(Transform::IDENTITY, 4.), detailed);
+        assert_eq!(kind(Transform::IDENTITY, 16.), detailed);
+        assert_eq!(kind(Transform::scale_non_uniform(1., 3.), 1.), detailed);
+    }
 
     #[test]
     fn hairline_cache_keys_include_device_scaling_but_not_translation() {

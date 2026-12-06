@@ -8,7 +8,7 @@ use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::{Color, Size, time::Instant};
 use incular_platform::{
     PhysicalSize, PlatformEvent, WindowEvent, WindowId, WindowLifecycle, WindowMetrics,
-    WindowOptions,
+    WindowObservedState, WindowOperation, WindowOptions,
 };
 use incular_runtime::{Application, NativeWindowCommand};
 use incular_widgets::{
@@ -148,19 +148,113 @@ fn separate_auxiliary_windows_read_their_own_host_acknowledgments_and_destructio
         assert!(!observation.is_destroyed);
     }
 
-    let only = ids[2];
+    let renamed = ids[0];
+    for title in ["Updated dialog", ""] {
+        app.window_handle(renamed)
+            .unwrap()
+            .set_title(title)
+            .unwrap();
+        let titles = app
+            .take_native_window_commands()
+            .into_iter()
+            .filter_map(|command| match command {
+                NativeWindowCommand::Operate(command) => match command.operation {
+                    WindowOperation::SetTitle(title) => Some((command.window_id, title)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(titles, [(renamed, title.to_owned())]);
+        for id in ids {
+            frame(&mut app, id, Size::new(72., 50.));
+        }
+        let updated = snapshots.take();
+        assert_eq!(
+            updated.len(),
+            1,
+            "a sibling rebuilt for another window's title"
+        );
+        assert_eq!(updated[0].0, 0);
+        assert_eq!(updated[0].1.id, renamed);
+        assert_eq!(updated[0].1.title.as_ref(), title);
+    }
+
+    for (slot, id) in ids.into_iter().enumerate() {
+        for mode in 0..3 {
+            // The pinned satellite fixture has no minimized getter case.
+            if slot == 3 && mode == 0 {
+                continue;
+            }
+            for active in [true, false] {
+                let flags = std::array::from_fn::<_, 3, _>(|index| active && index == mode);
+                let state = WindowObservedState {
+                    minimized: Some(flags[0]),
+                    maximized: Some(flags[1]),
+                    fullscreen: Some(flags[2]),
+                    ..WindowObservedState::default()
+                };
+                app.handle_window_event(WindowEvent::state_changed(id, state));
+                for window in ids {
+                    frame(&mut app, window, Size::new(72., 50.));
+                }
+                let changed = snapshots.take();
+                assert_eq!(changed.len(), 1, "mode {mode} changed other windows");
+                assert_eq!(changed[0].0, slot);
+                let data = &changed[0].1;
+                assert_eq!(data.id, id);
+                assert_eq!(
+                    [data.is_minimized, data.is_maximized, data.is_fullscreen],
+                    flags
+                );
+                // Repeating the same acknowledged state should not rebuild
+                // any of the optional or required scope readers.
+                app.handle_window_event(WindowEvent::state_changed(id, state));
+                frame(&mut app, id, Size::new(72., 50.));
+                assert!(snapshots.take().is_empty());
+            }
+        }
+    }
+
+    let sizes = [
+        (197, 121, 2., Size::new(98.5, 60.5)),
+        (101, 75, 1., Size::new(101., 75.)),
+        (144, 100, 2., Size::new(72., 50.)),
+        (355, 210, 2., Size::new(177.5, 105.)),
+    ];
+    for (slot, (width, height, scale, expected)) in sizes.into_iter().enumerate() {
+        let resized = ids[slot];
+        app.handle_window_event(WindowEvent::platform(
+            resized,
+            PlatformEvent::Metrics(WindowMetrics::new(PhysicalSize::new(width, height), scale)),
+        ));
+        for id in ids {
+            // The readers use acknowledged metrics, not these frame constraints.
+            frame(&mut app, id, Size::new(72., 50.));
+        }
+        let updates = snapshots.take();
+        assert_eq!(
+            updates.len(),
+            1,
+            "metrics for {resized:?} rebuilt a sibling"
+        );
+        assert_eq!(updates[0].0, slot);
+        assert_eq!(updates[0].1.id, resized);
+        assert_eq!(updates[0].1.content_size, expected);
+    }
+
+    // An independent DPI change with the same logical dimensions does not
+    // republish the unchanged content size.
     app.handle_window_event(WindowEvent::platform(
-        only,
-        PlatformEvent::Metrics(WindowMetrics::new(PhysicalSize::new(144, 100), 2.)),
+        ids[0],
+        PlatformEvent::Metrics(WindowMetrics::new(PhysicalSize::new(394, 242), 4.)),
     ));
     for id in ids {
         frame(&mut app, id, Size::new(72., 50.));
     }
-    let updates = snapshots.take();
-    assert_eq!(updates.len(), 1);
-    assert_eq!(updates[0].0, 2);
-    assert_eq!(updates[0].1.content_size, Size::new(72., 50.));
+    assert!(snapshots.take().is_empty());
 
+    let only = ids[2];
     app.handle_window_event(WindowEvent::lifecycle(only, WindowLifecycle::Focused));
     frame(&mut app, only, Size::new(72., 50.));
     let focused = snapshots.take();

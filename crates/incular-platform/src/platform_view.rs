@@ -152,13 +152,16 @@ pub enum PlatformViewCommand {
         id: PlatformViewId,
         event: PlatformViewPointerEvent,
     },
-    /// Flutter `rejectGesture`: discard the identified native contact after
-    /// a framework gesture won. This is the Down packet's embedder ID,
-    /// not the framework pointer or the most recent sample ID.
+    /// Flutter `rejectGesture`: discard the identified native contact.
+    /// This is the nonzero Down packet embedder ID, not the framework
+    /// pointer or the most recent sample ID.
     RejectGesture {
         id: PlatformViewId,
         embedder_id: u64,
     },
+    /// Discard the current Darwin intercepted gesture when the framework
+    /// Down has no separately addressable embedder ID.
+    RejectCurrentDarwinGesture { id: PlatformViewId },
     /// Flutter `setDirection`.
     SetDirection {
         id: PlatformViewId,
@@ -182,6 +185,7 @@ impl PlatformViewCommand {
             | Self::Place { id, .. }
             | Self::Pointer { id, .. }
             | Self::RejectGesture { id, .. }
+            | Self::RejectCurrentDarwinGesture { id }
             | Self::SetDirection { id, .. }
             | Self::SetTextInputClient { id }
             | Self::ClearFocus { id }

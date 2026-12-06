@@ -22,6 +22,12 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
                 .as_ref()
                 .filter(|matrix| crate::tree::has_planar_perspective(matrix))
                 .cloned(),
+            // RenderTransform skips unfiltered paint on a fully singular
+            // source matrix. Pointer hits invert just its XY projection.
+            collapse_source_paint: filter_quality.is_none()
+                && source_matrix
+                    .as_ref()
+                    .is_some_and(|matrix| matrix.inverse().is_none()),
             origin: *origin,
             alignment: *alignment,
             fraction: *fraction,
@@ -107,7 +113,6 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             tile_mode: *tile_mode,
             sample_bounds: *sample_bounds,
         },
-        WidgetKind::Morphology { filter, .. } => RenderKind::Morphology { filter: *filter },
         WidgetKind::ViewportStretch { axis, strength, .. } => RenderKind::ViewportStretch {
             axis: *axis,
             strength: *strength,
@@ -127,6 +132,12 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             color: *color,
             shadow_only: *shadow_only,
             controller: controller.clone(),
+        },
+        WidgetKind::ImageFilterChain {
+            stages, enabled, ..
+        } => RenderKind::ImageFilterChain {
+            stages: stages.clone(),
+            enabled: *enabled,
         },
         WidgetKind::ColorFiltered {
             filter,
@@ -155,6 +166,7 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             matrix,
             filter_config,
             backdrop_key,
+            grouped,
             ..
         } => RenderKind::BackdropFilter {
             blur: *blur,
@@ -162,7 +174,13 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             enabled: *enabled,
             matrix: *matrix,
             filter_config: filter_config.clone(),
-            backdrop_key: *backdrop_key,
+            backdrop_key: if *grouped {
+                context
+                    .depend::<crate::compositing::GroupKey>()
+                    .map(|key| key.0)
+            } else {
+                *backdrop_key
+            },
         },
         WidgetKind::AnnotatedRegion {
             annotation, sized, ..

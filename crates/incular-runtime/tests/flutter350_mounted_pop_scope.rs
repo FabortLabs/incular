@@ -74,6 +74,7 @@ fn a_root_pop_scope_veto_claims_system_back_without_popping_the_route() {
             .is_some()
     );
 
+    assert!(runtime.framework_handles_back());
     assert!(
         runtime.handle_back_button(),
         "a vetoed root still consumes native Back"
@@ -83,6 +84,8 @@ fn a_root_pop_scope_veto_claims_system_back_without_popping_the_route() {
     assert_eq!(*calls.borrow(), [false]);
 
     controller.set_can_pop(true);
+    draw(&mut runtime, &outlet);
+    assert!(!runtime.framework_handles_back());
     assert!(
         !runtime.handle_back_button(),
         "neither mounted stack can pop"
@@ -508,4 +511,293 @@ fn a_live_secondary_scope_toggles_programmatic_and_system_back() {
     draw(&mut runtime, &outlet);
     expect_page(&runtime, false, false);
     assert_eq!(*callbacks.borrow(), [true, true, false, false, true, true]);
+}
+
+/// pop_scope_test.dart:366 (two mounts of the same descriptor).
+#[test]
+fn duplicate_root_guards_keep_owning_android_back_until_both_unmount() {
+    use incular_navigation::RoutePopDisposition::{Bubble, DoNotPop};
+    use std::cell::Cell;
+
+    let nav = Navigator::new();
+    let removed = Rc::new(Cell::new(0));
+    let duplicate: Widget = PopScope::new(SizedBox::square(10.)).can_pop(false).into();
+    let home = nav.push(Route::new(
+        "/",
+        Widget::stateful_builder(removed.clone(), {
+            let removed = removed.clone();
+            move |_| {
+                let probe = Widget::from(SizedBox::expand()).with_key("disposition probe");
+                let mut children = vec![probe];
+                for index in removed.get()..2 {
+                    let key = if index == 0 {
+                        "first guard mount"
+                    } else {
+                        "second guard mount"
+                    };
+                    children.push(Widget::from(Stack::new([duplicate.clone()])).with_key(key));
+                }
+                Stack::new(children).into()
+            }
+        }),
+    ));
+    let (mut runtime, outlet, _) = scene(&nav, None);
+    begin(&mut runtime, &outlet, None);
+    let key = "disposition probe".into();
+    let initial_probe = runtime.tree().element_with_key(&key).unwrap();
+    let first = "first guard mount".into();
+    let second = "second guard mount".into();
+    let first_mount = runtime.tree().element_with_key(&first).unwrap();
+    let second_mount = runtime.tree().element_with_key(&second).unwrap();
+    for (count, expected_disposition, owns_back) in
+        [(0, DoNotPop, true), (1, DoNotPop, true), (2, Bubble, false)]
+    {
+        removed.set(count);
+        draw(&mut runtime, &outlet);
+        assert_eq!(
+            modal_disposition(&runtime, "disposition probe"),
+            expected_disposition
+        );
+        assert_eq!(runtime.framework_handles_back(), owns_back);
+        assert_eq!(runtime.handle_back_button(), owns_back);
+        assert_eq!(nav.current().unwrap().id, home);
+        assert_eq!(runtime.tree().element_with_key(&key), Some(initial_probe));
+        assert_eq!(
+            runtime.tree().element_with_key(&first),
+            (count == 0).then_some(first_mount)
+        );
+        assert_eq!(
+            runtime.tree().element_with_key(&second),
+            (count < 2).then_some(second_mount)
+        );
+    }
+}
+
+#[test]
+fn a_hidden_retained_guard_owns_back_until_it_really_unmounts() {
+    use incular_core::Color;
+    use incular_navigation::RoutePopDisposition::{Bubble, DoNotPop};
+    use incular_rendering::PaintCommand;
+    use incular_widgets::Visibility;
+    use std::cell::Cell;
+
+    let nav = Navigator::new();
+    let mode = Rc::new(Cell::new(0));
+    let attempts = Rc::new(RefCell::new(Vec::new()));
+    let ink = Color::rgba(71, 198, 113, 255);
+    let guard: Widget =
+        PopScope::new(Widget::box_(Size::new(30., 30.), ink).with_key("hideable guard child"))
+            .can_pop(false)
+            .on_pop_invoked({
+                let attempts = attempts.clone();
+                move |did_pop| attempts.borrow_mut().push(did_pop)
+            })
+            .into();
+    let home = nav.push(Route::new(
+        "/",
+        Widget::stateful_builder(mode.clone(), {
+            let mode = mode.clone();
+            move |_| {
+                Stack::new([
+                    Widget::from(SizedBox::expand()).with_key("route probe"),
+                    Visibility::new(guard.clone())
+                        .visible(mode.get() == 0)
+                        .maintain_state(mode.get() != 2)
+                        .into(),
+                ])
+                .into()
+            }
+        }),
+    ));
+    let (mut runtime, outlet, _) = scene(&nav, None);
+    begin(&mut runtime, &outlet, None);
+    let key = "hideable guard child".into();
+    let original = runtime.tree().element_with_key(&key).unwrap();
+
+    for state in 0..3 {
+        mode.set(state);
+        let (frame, _) =
+            RouteOutlet::present_frame(&outlet, &mut runtime, Constraints::tight(VIEW)).unwrap();
+        let mounted = state != 2;
+        assert_eq!(
+            runtime.tree().element_with_key(&key),
+            mounted.then_some(original)
+        );
+        assert_eq!(nav.current().unwrap().id, home);
+        assert_eq!(
+            modal_disposition(&runtime, "route probe"),
+            if mounted { DoNotPop } else { Bubble }
+        );
+        assert_eq!(runtime.framework_handles_back(), mounted);
+        assert_eq!(runtime.handle_back_button(), mounted);
+        assert_eq!(
+            frame.commands().iter().any(
+                |command| matches!(command, PaintCommand::Rect { color, .. } if *color == ink)
+            ),
+            state == 0,
+        );
+        runtime.tree().verify_invariants().unwrap();
+    }
+    assert_eq!(*attempts.borrow(), [false, false]);
+}
+
+#[test]
+fn disabled_hidden_tab_does_not_intercept_back_or_pop_its_detail() {
+    use incular_widgets::{IndexedStack, NavigatorPopHandler};
+    use std::cell::Cell;
+
+    let outer = Navigator::new();
+    let inner = Navigator::new();
+    let inside = inner.push(Route::new(
+        "/inner",
+        Widget::from(SizedBox::expand()).with_key("inner root"),
+    ));
+    let tab = Rc::new(Cell::new(0));
+    let calls = Rc::new(Cell::new(0));
+    let (mut runtime, outlet, inner_outlet) = scene(&outer, Some(&inner));
+    let inner_outlet = inner_outlet.unwrap();
+    let handler = NavigatorPopHandler::new(RouteOutlet::nested_widget(&inner_outlet)).on_pop({
+        let inner = inner.clone();
+        let calls = calls.clone();
+        move || {
+            calls.set(calls.get() + 1);
+            inner.pop();
+        }
+    });
+    let enabled = handler.controller();
+    let tab_child: Widget = handler.into();
+    let home = outer.push(Route::new(
+        "/",
+        Widget::stateful_builder(tab.clone(), {
+            let tab = tab.clone();
+            move |_| {
+                IndexedStack::new([
+                    tab_child.clone(),
+                    Widget::from(SizedBox::expand()).with_key("other tab"),
+                ])
+                .index((tab.get() < 2).then_some(tab.get() as usize))
+                .into()
+            }
+        }),
+    ));
+    begin(&mut runtime, &outlet, Some(&inner_outlet));
+    let detail = inner.push(Route::new(
+        "/inner/detail",
+        Widget::from(SizedBox::expand()).with_key("inner detail"),
+    ));
+    draw(&mut runtime, &outlet);
+    draw(&mut runtime, &outlet);
+    let detail_key = "inner detail".into();
+    let detail_mount = runtime.tree().element_with_key(&detail_key).unwrap();
+    assert!(runtime.framework_handles_back());
+
+    enabled.set_enabled(false);
+    for inactive in [1, 2] {
+        tab.set(inactive);
+        draw(&mut runtime, &outlet);
+        draw(&mut runtime, &outlet);
+        assert_eq!(
+            runtime.tree().element_with_key(&detail_key),
+            Some(detail_mount)
+        );
+        let host_owns = runtime.framework_handles_back();
+        let framework_consumed = runtime.handle_back_button();
+        assert_eq!(
+            (
+                host_owns,
+                framework_consumed,
+                inner.current().unwrap().id,
+                calls.get()
+            ),
+            (false, false, detail, 0),
+        );
+    }
+
+    enabled.set_enabled(true);
+    tab.set(0);
+    draw(&mut runtime, &outlet);
+    draw(&mut runtime, &outlet);
+    assert_eq!(
+        runtime.tree().element_with_key(&detail_key),
+        Some(detail_mount)
+    );
+    assert!(runtime.framework_handles_back());
+    assert!(runtime.handle_back_button());
+    draw(&mut runtime, &outlet);
+    assert_eq!(inner.current().unwrap().id, inside);
+    assert_eq!(outer.current().unwrap().id, home);
+    assert!(!runtime.framework_handles_back());
+    runtime.tree().verify_invariants().unwrap();
+}
+
+#[test]
+fn switching_tabs_cancels_an_in_flight_predictive_back_without_popping_the_hidden_route() {
+    use incular_core::{Offset, time::Instant};
+    use incular_navigation::PageRouteBuilder;
+    use incular_widgets::{BackGestureEvent, IndexedStack, PredictiveBackEvent, SwipeEdge};
+    use std::{cell::Cell, time::Duration};
+
+    let outer = Navigator::new();
+    let inner = Navigator::new();
+    let inside = inner.push(Route::new("/inner", SizedBox::expand()));
+    let tab = Rc::new(Cell::new(0));
+    let (mut runtime, outlet, inner_outlet) = scene(&outer, Some(&inner));
+    let inner_outlet = inner_outlet.unwrap();
+    let nested = RouteOutlet::nested_widget(&inner_outlet);
+    let home = outer.push(Route::new(
+        "/",
+        Widget::stateful_builder(tab.clone(), {
+            let tab = tab.clone();
+            move |_| {
+                IndexedStack::new([nested.clone(), SizedBox::expand().into()])
+                    .index(tab.get() as usize)
+                    .into()
+            }
+        }),
+    ));
+    begin(&mut runtime, &outlet, Some(&inner_outlet));
+
+    let detail = PageRouteBuilder::new("/inner/detail", SizedBox::expand()).build();
+    let animation = detail.transition.animation().unwrap();
+    let detail = inner.push(detail);
+    let time = Instant::now();
+    let draw_at = |runtime: &mut Runtime, elapsed| {
+        RouteOutlet::present_frame_at(
+            &outlet,
+            runtime,
+            Constraints::tight(VIEW),
+            time + Duration::from_millis(elapsed),
+        )
+        .unwrap();
+    };
+    draw_at(&mut runtime, 0);
+    draw_at(&mut runtime, 350);
+    assert!(animation.is_completed());
+    let sample = |progress| {
+        PredictiveBackEvent::new(Some(Offset::new(15., 120.)), progress, SwipeEdge::Left)
+    };
+    assert!(runtime.handle_back_gesture(BackGestureEvent::Start(sample(0.25))));
+    assert!(inner.user_gesture_in_progress());
+    assert!((animation.value() - 0.75).abs() < 0.001);
+
+    tab.set(1);
+    draw_at(&mut runtime, 400);
+    assert!(!runtime.framework_handles_back());
+    assert!(!runtime.handle_back_gesture(BackGestureEvent::Update(sample(0.8))));
+    assert!(!runtime.handle_back_gesture(BackGestureEvent::Commit));
+    assert!(!runtime.handle_back_button());
+    assert_eq!(inner.current().unwrap().id, detail);
+
+    draw_at(&mut runtime, 450);
+    draw_at(&mut runtime, 850);
+    assert!(!inner.user_gesture_in_progress());
+    assert!(animation.is_completed());
+
+    tab.set(0);
+    draw_at(&mut runtime, 900);
+    assert!(runtime.framework_handles_back());
+    assert!(runtime.handle_back_gesture(BackGestureEvent::Start(sample(0.35))));
+    assert!(runtime.handle_back_gesture(BackGestureEvent::Commit));
+    assert_eq!(inner.current().unwrap().id, inside);
+    assert_eq!(outer.current().unwrap().id, home);
 }

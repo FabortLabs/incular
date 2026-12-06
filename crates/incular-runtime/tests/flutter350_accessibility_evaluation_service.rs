@@ -172,3 +172,32 @@ fn malformed_numbers_are_rejected_before_any_capture_is_needed() {
         Err(Error::MissingCapture)
     );
 }
+
+#[test]
+fn current_frame_evaluation_does_not_rasterize_semantic_or_invalid_requests() {
+    let mut runtime = mounted_target(40., Some("target"));
+    let no_capture =
+        |_: &incular_rendering::LayerImageScene| -> Result<incular_runtime::Screenshot, String> {
+            panic!("non-contrast requests must not read pixels")
+        };
+    let small = parameters(&[("type", "minimumTapTarget"), ("targetSize", "48")]);
+    let before = runtime.tree().diagnostics();
+    assert_eq!(
+        runtime
+            .flutter_accessibility_evaluations_from_current_frame(&small, no_capture)
+            .unwrap()
+            .result
+            .len(),
+        1,
+    );
+    let invalid = parameters(&[
+        ("type", "minimumTextContrast"),
+        ("minNormalTextContrastRatio", "invalid"),
+        ("minLargeTextContrastRatio", "3"),
+    ]);
+    assert_eq!(
+        runtime.flutter_accessibility_evaluations_from_current_frame(&invalid, no_capture),
+        Err(Error::MalformedNumber("minNormalTextContrastRatio")),
+    );
+    assert_eq!(runtime.tree().diagnostics(), before);
+}

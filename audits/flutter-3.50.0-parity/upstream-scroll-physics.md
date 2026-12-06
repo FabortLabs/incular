@@ -38,9 +38,14 @@ travel. Incular keeps the same mounted position attachment when
 updating physics; Flutter replaces its distinct ScrollPosition for
 both changes. The rows are paired mismatches, not passes.
 
-Flutter's :538 Dart covariant-parent case ran on the reference. The
-Rust value type currently has no subtype parent graph to exercise
-that path, so the native counterpart remains open.
+The unchanged :538 Dart covariant-parent case passed. An authored
+reference and a mounted native test also replace the parent under
+the same list and controller. Before replacement a real drag clamps
+at the end. The replacement preserves the offset and extent but now
+inherits ambient bounce, so the same held drag moves past that end.
+Flutter replaces its ScrollPosition; native keeps the attachment
+and has no covariant Dart subtype dispatch. This is a paired typed
+difference. All nine focused native position tests passed.
 
 ## Composed policies and shorthand behavior
 
@@ -65,11 +70,12 @@ detects adding an otherwise redundant clamping parent beneath a
 bouncing child; Incular optimizes out that replacement because the
 effective policy does not change.
 
-The native policies are flattened configuration values, so :43's
-custom subtype chain remains reference-only. :67 is partial: native
-composition keeps the fast bounce rate but doesn't expose ordered
-subtype chains. The old value composer treated bare clamping as a
-fallback; the [mixed precedence follow-up](#mixed-clamping-and-bouncing-precedence)
+The native policies are flattened configuration values. The [custom
+composition follow-up](#custom-policy-order-and-flattened-ancestry)
+pairs :43 as an interface difference. The [five stock orders at
+:67](#stock-order-precedence) also pair as a typed interface difference.
+The old value composer treated bare clamping as a fallback; the
+[mixed precedence follow-up](#mixed-clamping-and-bouncing-precedence)
 compares and repairs that behavior.
 
 ## Custom hooks through policy wrappers
@@ -284,3 +290,54 @@ of teleporting; an outward sample reports the rejected movement.
 Both mounted outward traces now remain at 90 and report one End with
 no Update. The direct jump-style drive and the separate custom
 absolute-sample path retain their existing contracts.
+
+
+## Stock order precedence
+
+The unchanged :67 original and a companion behavior probe both passed.
+For its five stock `applyTo` orders, Flutter and native agree on the
+measurable result, not only on which policies were supplied:
+
+| Outermost policy | Accepts user input | Rejected part of crossing 200 px from 195 to 205 | Zero-speed release at 40 px | Implicit reveal |
+| --- | --- | --- | --- | --- |
+| Bouncing | no | 0 px | idle | yes |
+| Clamping | no | 5 px | idle | yes |
+| NeverScrollable | no | 0 px | settles to page zero | no |
+| AlwaysScrollable | yes | 0 px | settles to page zero | yes |
+| Page | no | 0 px | settles to page zero | no |
+
+All five block selection-edge scrolling. A composed fast bounce retains
+its 0.26 initial friction and 0.3 spring mass. Native compares the resolved
+value and supplies no ordered Dart subtype chain, so this is a paired
+interface difference.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
+  widgets/scroll_physics_test.dart 'ScrollPhysics subclasses applyTo()'
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe \
+  scroll_physics_stock_order_test.dart
+cargo test --locked --offline -j1 -p incular-scroll \
+  --test flutter350_scroll_physics_composition --test flutter350_scroll_physics_page_precedence \
+  --test flutter350_scroll_physics_boundaries -- --test-threads=1
+```
+
+## Custom policy order and flattened ancestry
+
+The unchanged pinned Flutter :43 preserves the named chain after
+attaching a third rule and appending a second two-rule chain:
+`a b`, `a b c`, `d e`, and `a b c d e`. A mounted reference probe
+then uses the active scroller and checks which override actually runs.
+Adding the distant rules keeps the nearer rule b active. If b is
+absent, d wins even above the root velocity threshold. A local a
+override wins over both; with no override, speed 900 does not defer
+and speed −901 does, for a physical view side of 900 px.
+
+The native controller checks the same six answers and the winning
+callback, using the actual 40 px offset, 100 px viewport, 200 px
+scroll range and DPR 2. It also restores the earlier policy on the
+same controller and verifies that b runs again. The native values
+for its effective ab, abc and abcde policies compare equal: redundant
+ancestry is discarded, not exposed as a named runtime subtype chain.
+The original is paired as an interface mismatch, not a behavioral
+failure of nearest-override precedence. The two pinned tests and all
+25 focused Rust checks passed.

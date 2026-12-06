@@ -379,6 +379,20 @@ pub(super) fn slot_holds_still(command: &PaintCommand) -> bool {
             | PaintCommand::PushBackdropFilter { .. }
             | PaintCommand::PushMatrixFilter { .. }
             | PaintCommand::PushProjectiveTransform { .. }
+            // Canvas fills, vertex meshes and filtered or hard-edged paths
+            // draw through pipelines that do not read the slot table.
+            | PaintCommand::CanvasColor { .. }
+            | PaintCommand::CanvasRect { .. }
+            | PaintCommand::CanvasShader { .. }
+            | PaintCommand::ClipBacking { .. }
+            | PaintCommand::SolidVertices { .. }
+            | PaintCommand::ColoredVertices { .. }
+            | PaintCommand::GradientVertices { .. }
+            | PaintCommand::FilteredPath { .. }
+            | PaintCommand::HardEdgePath { .. }
+            | PaintCommand::PushCanvasLayer { .. }
+            | PaintCommand::PushClipRectDifference { .. }
+            | PaintCommand::TintedAtlasSprite { .. }
     )
 }
 

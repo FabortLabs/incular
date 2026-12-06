@@ -60,9 +60,7 @@ For :742, the mounted native row now retains the 2–4 range across
 both scroll-away-and-return sequences, even when it is past the cache
 window. The same row is parked, not painted in the viewport or remounted
 on return. Read-only selection uses the existing automatic keep-alive
-protocol and holds leases for at most the two endpoints, not every
-crossed row. Clearing the selection releases the lease, allowing the
-row to be evicted normally on the next scroll-away. This covers the
+protocol. Clearing the selection releases its leases. This covers the
 default automatically retained lazy list; it does not override an
 application that opts out of automatic keep-alives.
 
@@ -112,4 +110,63 @@ auto-scrolling require separate verification.
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/scrollable_selection_test.dart   'automatic edge scrolling respects NeverScrollableScrollPhysics'   'paged scrollable does not flip pages during selection, but text still gets selected'   'mouse selection drag still edge auto-scrolls a non page-snapping scrollable'   'vertical ListView inside a PageView still edge scrolls during selection'   'horizontal ListView inside a PageView still edge scrolls during selection'
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe selection_edge_scroll_release_test.dart
 cargo test --locked --offline -j1 -p incular-runtime   --test flutter350_scrollable_selection_mouse --test flutter350_selectable_region_handles   -- --test-threads=1
+```
+
+## Retain the middle of a selection, not just its endpoints
+
+A pinned design-neutral probe selects `em 0Item 1Item 2Ite` across
+four adjacent lazy rows, then scrolls far enough to discard an adjacent
+unselected row. The same four Flutter paragraphs keep their ranges and
+return without remounting in both ListView and a two-dimensional
+viewport. Clearing while parked releases all four without moving
+the scroll controller.
+
+Incular previously held leases for the two endpoint paragraphs only:
+the first middle row was unmounted and its selected text was lost.
+The runtime now acquires one lease per selected paragraph inside an
+automatic keep-alive scope, reuses existing leases, and releases any
+paragraph that leaves the range. The two mounted native checks preserve
+all four ranges, the combined selected string, and element identity
+through an offscreen round trip. An unselected row is still evicted.
+
+The pinned two-dimensional fixture excludes the parked cells from
+semantic visitation but still hits their stale former positions. The
+one-dimensional fixture does not. Incular intentionally excludes
+parked rows from mouse hit testing in both viewports, so the invisible
+text cannot intercept a pointer. These are authored checks, not extra
+upstream registrations.
+
+A longer native control holds a real drag below the viewport until
+all 64 rows are selected, then reverses direction and shrinks to
+three rows. Mounted rows are 18 initially, 64 at the long selection,
+18 after contracting, and 18 after clearing and jumping to the
+opposite end. An interior parked row still contributes to copied text
+when selected and is evicted when the range no longer includes it.
+All 47 focused scroll selection and keep-alive tests passed. Elapsed
+time is logged only as a diagnostic, not a machine-dependent gate.
+
+## Canceling an active mouse selection
+
+The neutral pinned probe starts a real read-only selection at offset
+2 in a lazy list, then scrolls by holding the mouse beyond the bottom
+edge. Cancel is different from release: Flutter stops the scroll and
+reports absent selection exactly once. Later frame ticks neither scroll
+nor report selection; a fresh click at offset 2 on row 4 emits a new
+collapsed selection. Incular previously stopped scrolling but retained
+the canceled range (2–88 in the native run).
+
+The active mouse selection now clears on pointer cancellation before
+raw handlers can consume the event. This does not clear a touch long
+press: the pinned Android control keeps the word and sends no content
+update after cancel, as does the native control. The original Flutter
+touch-spy registration (:891 in `selectable_region_test.dart`) passed
+again, but remains partial for the custom selectable event payload.
+The two authored probes do not add original registration credit.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe selection_edge_scroll_cancel_test.dart
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_scrollable_selection_mouse \
+  --test flutter350_selectable_region_handles --test text_long_press \
+  --test flutter350_editor_pointer_selection -- --test-threads=1
 ```

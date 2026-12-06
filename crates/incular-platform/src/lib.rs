@@ -75,6 +75,7 @@ mod pointer;
 mod process_text;
 mod scribe;
 mod semantics_messages;
+mod sensitive_content_service;
 mod spell_check;
 mod system_chrome;
 mod system_context_menu;
@@ -214,6 +215,8 @@ pub use application_locale::ApplicationLocale;
 pub use flutter_android_view_gestures::{
     AndroidGestureRejectionError, AndroidGestureRejectionProtocol, FlutterAndroidViewGestures,
 };
+mod flutter_darwin_view_gestures;
+pub use flutter_darwin_view_gestures::{DarwinViewGestureError, FlutterDarwinViewGestures};
 pub use platform_view::{
     PlatformViewCommand, PlatformViewCompositing, PlatformViewCreationError,
     PlatformViewFocusError, PlatformViewFocusOperation, PlatformViewHostEvent, PlatformViewId,
@@ -223,6 +226,7 @@ pub use pointer::{
     CursorGrabMode, HoverDeviceChange, HoverDeviceEvent, LogicalWindowPosition,
     LogicalWindowPositionError, NativePointerSample, PointerMetadata,
 };
+pub use sensitive_content_service::{SensitiveContentService, SensitiveContentServiceError};
 pub use spell_check::{
     DefaultSpellCheckService, FLUTTER_SPELL_CHECK_CHANNEL, FlutterSpellCheckReply,
     SpellCheckCallback, SpellCheckResults, SpellCheckService, SuggestionSpan,
@@ -1202,13 +1206,28 @@ pub enum PlatformEvent {
     /// physical Enter key, while mobile hosts can forward the IME action
     /// without manufacturing a keyboard event.
     TextInputAction(TextInputAction),
-    /// The whole editing state of the focused field as the platform's input
-    /// method left it (Flutter's `TextInputClient.updateEditingValue`), sent
-    /// by hosts whose IME edits a mirror of the field, such as Android's
-    /// `InputConnection`. Offsets are UTF-8 byte offsets into `text`. The
-    /// runtime applies the difference as a user edit, so input formatters
-    /// run, and sends the field's state back only when they changed it.
+    /// The whole editing state from an input method without a connection ID.
+    /// Offsets are UTF-8 byte offsets into `text`. The runtime applies the
+    /// proposed state as a user edit, so input formatters run. Hosts with
+    /// connection identity should use [Self::TextEditingStateForClient].
     TextEditingState(TextInputState),
+    /// A whole editing state from a host that identifies the input connection.
+    /// The runtime rejects it if that connection has since been retired.
+    TextEditingStateForClient {
+        client: TextInputClientId,
+        state: TextInputState,
+    },
+    /// An IME action from a specific input connection, not a hardware key.
+    TextInputActionForClient {
+        client: TextInputClientId,
+        action: TextInputAction,
+    },
+    /// A keyboard or IME event queued by an identified native text client.
+    /// It is ignored if the connection is no longer the active editable one.
+    TextInputForClient {
+        client: TextInputClientId,
+        input: InputEvent,
+    },
     /// The host lost its editing snapshot and requests the active client's
     /// configuration and latest value again, without reopening the keyboard.
     RequestExistingTextInputState,

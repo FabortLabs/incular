@@ -344,3 +344,36 @@ fn direction_change_moves_both_axes_of_each_retained_corner() {
         assert_eq!(current, *layer.get_or_insert(current));
     }
 }
+
+#[test]
+fn a_rotated_oval_retains_its_hard_or_isolated_coverage_mode() {
+    for (clip, coverage, save_layer) in [
+        (Clip::HardEdge, ClipCoverage::HardEdge, false),
+        (
+            Clip::AntiAliasWithSaveLayer,
+            ClipCoverage::AntiAliasWithSaveLayer,
+            true,
+        ),
+    ] {
+        let display = rotated_frame(|content| ClipOval::new(content).clip_behavior(clip).into());
+        let (bounds, placement, isolation) = display
+            .commands()
+            .iter()
+            .find_map(|command| match command {
+                PaintCommand::PushClipOval {
+                    rect,
+                    coverage: actual,
+                    clip_transform: Some(transform),
+                    isolation,
+                } if *actual == coverage => Some((*rect, *transform, *isolation)),
+                _ => None,
+            })
+            .expect("retain the transformed oval and its requested coverage");
+        assert_eq!(bounds, rect(0., 0., 100., 100.));
+        assert_eq!(
+            placement.transform_point(Offset::new(50., 50.)),
+            Offset::new(400., 300.)
+        );
+        assert_eq!(isolation.is_some(), save_layer);
+    }
+}

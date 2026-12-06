@@ -60,6 +60,18 @@ Release does not immediately change the offset. The actual centered
 one-pixel border then has its 300 × 225.079237 path at (0, 0).
 Seven focused Rust cases passed; the explicit-offset control remains.
 
+A later regression narrowed the outline to the measured 200-pixel
+child. The pinned original and
+`decorated_fixed_child_stretch_test.dart` show that a fixed-size
+persistent header child remains 300 × 200 while its decoration grows
+to 300 × 225 at −25 pixels, with no change in maximum scroll offset.
+Incular now keeps those extents separate. The injected-offset and
+real-drag cases passed again, along with 57 focused neighboring
+checks. Required Vulkan/wgpu also read back a separate 120 × 160
+scene: the outline moves from a 70-pixel to an 85-pixel extent and
+returns to a byte-identical starting frame. This restores the
+already-counted :558 match; the new probe adds no registration.
+
 ## Retained custom painter lifecycle
 
 Pinned :15, :43 and :81 now pair. The custom paint factory is not

@@ -372,3 +372,289 @@ fn native_startup_mounts_immediately_but_only_paints_when_the_first_warm_up_runs
     assert_eq!(root_builds.get(), 1);
     assert_eq!(app.window_diagnostics(window).unwrap().presented_frames, 0);
 }
+
+#[test]
+fn stale_native_editing_requests_do_not_modify_an_unfocused_editor() {
+    use incular_platform::WindowLifecycle;
+    use incular_semantics::{Role, SemanticActionKind};
+    use incular_text::TextEditingController;
+    use incular_widgets::{Column, Directionality, EditableText, FocusNode, TextDirection};
+
+    let first = TextEditingController::with_text("first");
+    let second = TextEditingController::with_text("second");
+    let (first_focus, second_focus) = (FocusNode::new(), FocusNode::new());
+    let custom_calls = Rc::new(RefCell::new(Vec::new()));
+    let scene: Widget = Directionality::new(
+        TextDirection::Ltr,
+        Column::new([
+            Widget::from(EditableText::new(first.clone()).focus_node(first_focus.clone())),
+            Widget::from(
+                EditableText::new(second.clone())
+                    .focus_node(second_focus.clone())
+                    .read_only(true),
+            ),
+            Widget::from(
+                Semantics::new(tile(RED))
+                    .label("custom edit handler")
+                    .container(true)
+                    .on_set_text({
+                        let custom_calls = custom_calls.clone();
+                        move |text| custom_calls.borrow_mut().push(text)
+                    }),
+            ),
+        ]),
+    )
+    .into();
+    let mut app = Application::new(move |_| scene.clone()).unwrap();
+    let view = app.primary_window();
+    app.handle_window_event(WindowEvent::lifecycle(view, WindowLifecycle::Focused));
+    app.set_semantics_enabled(view, true);
+    frame(&mut app, view);
+
+    let mut projection = MobileAccessibilityProjection::new();
+    let nodes = app
+        .sync_semantics_projection(view, &mut projection)
+        .unwrap();
+    let find = |value: &str| {
+        let node = nodes
+            .nodes
+            .iter()
+            .find(|node| {
+                node.semantic.role == Role::TextField
+                    && node.semantic.value.as_deref() == Some(value)
+            })
+            .unwrap();
+        assert!(!node.semantic.actions.contains(&SemanticActionKind::SetText));
+        assert!(
+            !node
+                .semantic
+                .actions
+                .contains(&SemanticActionKind::SetSelection)
+        );
+        node.semantic.id
+    };
+    let (first_node, second_node) = (find("first"), find("second"));
+    let dispatch = |app: &mut Application, node, action| {
+        app.dispatch_accessibility_action(view, SemanticActionRequest { node, action })
+    };
+    let change_text = || SemanticAction::SetText("changed".into());
+    let select_range = || SemanticAction::SetSelection { base: 1, extent: 3 };
+
+    assert!(!dispatch(&mut app, first_node, change_text()));
+    assert!(!dispatch(&mut app, first_node, select_range()));
+    assert_eq!(first.text(), "first");
+    let explicit = nodes
+        .nodes
+        .iter()
+        .find(|node| node.semantic.label.as_deref() == Some("custom edit handler"))
+        .unwrap()
+        .semantic
+        .id;
+    assert!(dispatch(&mut app, explicit, change_text()));
+    assert_eq!(*custom_calls.borrow(), ["changed"]);
+    assert!(!first_focus.has_primary_focus());
+    assert!(!second_focus.has_primary_focus());
+
+    assert!(dispatch(&mut app, first_node, SemanticAction::Focus));
+    assert!(first_focus.has_primary_focus());
+    frame(&mut app, view);
+    assert!(dispatch(&mut app, first_node, change_text()));
+    assert!(dispatch(&mut app, first_node, select_range()));
+    assert_eq!(first.text(), "changed");
+    assert_eq!((first.selection().base, first.selection().extent), (1, 3));
+
+    assert!(dispatch(&mut app, second_node, SemanticAction::Focus));
+    assert!(second_focus.has_primary_focus());
+    assert!(!first_focus.has_primary_focus());
+    let blurred = first.value();
+    // A host can act on the old announcement before another frame publishes.
+    assert!(!dispatch(
+        &mut app,
+        first_node,
+        SemanticAction::SetText("stale".into())
+    ));
+    assert!(!dispatch(
+        &mut app,
+        first_node,
+        SemanticAction::SetSelection { base: 0, extent: 2 }
+    ));
+    assert_eq!(first.value(), blurred);
+
+    frame(&mut app, view);
+    assert!(!dispatch(&mut app, second_node, change_text()));
+    assert!(dispatch(&mut app, second_node, select_range()));
+    assert_eq!(second.text(), "second");
+    assert_eq!((second.selection().base, second.selection().extent), (1, 3));
+}
+
+#[test]
+fn merged_live_editor_publishes_its_field_role_value_and_native_editing_actions() {
+    use incular_platform::WindowLifecycle;
+    use incular_semantics::{Role, SemanticActionKind};
+    use incular_text::TextEditingController;
+    use incular_widgets::{
+        Column, Directionality, EditableText, Focus, FocusNode, MergeSemantics, SizedBox,
+        TextDirection,
+    };
+
+    let controller = TextEditingController::with_text("hello");
+    let (editor_focus, outside_focus) = (FocusNode::new(), FocusNode::new());
+    let scene: Widget = Directionality::new(
+        TextDirection::Ltr,
+        Column::new([
+            Widget::from(MergeSemantics::new(Column::new([
+                Widget::from(Semantics::new(SizedBox::new().height(20.)).label("quantity")),
+                Widget::from(
+                    EditableText::new(controller.clone())
+                        .focus_node(editor_focus.clone())
+                        .autofocus(true),
+                ),
+            ]))),
+            Widget::from(Focus::new(SizedBox::new().height(20.)).node(outside_focus.clone())),
+        ]),
+    )
+    .into();
+    let mut app = Application::new(move |_| scene.clone()).unwrap();
+    let view = app.primary_window();
+    app.handle_window_event(WindowEvent::lifecycle(view, WindowLifecycle::Focused));
+
+    let group = first_semantic_node(&mut app, view, "quantity");
+    let snapshot = |app: &mut Application| {
+        let mut projection = MobileAccessibilityProjection::new();
+        app.sync_semantics_projection(view, &mut projection)
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|node| node.semantic.id == group)
+            .unwrap()
+            .semantic
+    };
+    let data = snapshot(&mut app);
+    assert!(editor_focus.has_primary_focus());
+    assert_eq!(data.role, Role::TextField);
+    assert!(data.state.focused && data.state.editable);
+    assert_eq!(data.value.as_deref(), Some("hello"));
+    assert!(data.actions.contains(&SemanticActionKind::SetText));
+    assert!(data.actions.contains(&SemanticActionKind::SetSelection));
+
+    let dispatch = |app: &mut Application, action| {
+        app.dispatch_accessibility_action(
+            view,
+            SemanticActionRequest {
+                node: group,
+                action,
+            },
+        )
+    };
+    assert!(dispatch(
+        &mut app,
+        SemanticAction::SetText("changed".into())
+    ));
+    assert!(dispatch(
+        &mut app,
+        SemanticAction::SetSelection { base: 1, extent: 4 }
+    ));
+    assert_eq!(controller.text(), "changed");
+    frame(&mut app, view);
+    let updated = snapshot(&mut app);
+    assert_eq!(updated.value.as_deref(), Some("changed"));
+    assert_eq!(
+        updated
+            .state
+            .selection
+            .map(|selection| (selection.base, selection.extent)),
+        Some((1, 4))
+    );
+    assert_eq!(controller.text(), "changed");
+
+    assert!(dispatch(
+        &mut app,
+        SemanticAction::MoveCursorForwardByCharacter {
+            extend_selection: true
+        }
+    ));
+    frame(&mut app, view);
+    assert_eq!(
+        snapshot(&mut app)
+            .state
+            .selection
+            .map(|selection| (selection.base, selection.extent)),
+        Some((1, 5))
+    );
+
+    outside_focus.request_focus();
+    frame(&mut app, view);
+    assert!(outside_focus.has_primary_focus());
+    let blurred = snapshot(&mut app);
+    assert!(!blurred.actions.contains(&SemanticActionKind::SetText));
+    assert!(!dispatch(&mut app, SemanticAction::SetText("stale".into())));
+    assert_eq!(controller.text(), "changed");
+    controller.set_text("model update");
+    frame(&mut app, view);
+    assert_eq!(snapshot(&mut app).value.as_deref(), Some("model update"));
+}
+
+#[test]
+fn read_only_hit_tests_use_the_requested_view_and_reject_stale_owners() {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let interactive = |size: Size, color, tag| {
+        Widget::from(GestureDetector::new(Widget::box_(size, color)).on_tap({
+            let seen = seen.clone();
+            move || seen.borrow_mut().push(tag)
+        }))
+    };
+    let first_widget = interactive(Size::new(100., 100.), RED, "first");
+    let second_widget = interactive(Size::new(200., 100.), BLUE, "second");
+    let (mut app, first, second) = app(first_widget, second_widget.clone());
+    metrics(&mut app, first, 100, 100, 1.);
+    metrics(&mut app, second, 200, 100, 1.);
+    frame(&mut app, first);
+    frame(&mut app, second);
+    for window in [first, second] {
+        assert!(
+            app.hit_test_in_view(window, Offset::ZERO)
+                .unwrap()
+                .target()
+                .is_some()
+        );
+    }
+    let overlap_control = Offset::new(130., 40.);
+    assert!(
+        app.hit_test_in_view(first, overlap_control)
+            .unwrap()
+            .target()
+            .is_none()
+    );
+    assert!(
+        app.hit_test_in_view(second, overlap_control)
+            .unwrap()
+            .target()
+            .is_some()
+    );
+    assert!(app.hit_test_in_view(MISSING, Offset::ZERO).is_none());
+    let foreign = Application::new(|_| tile(RED)).unwrap();
+    assert!(
+        app.hit_test_in_view(foreign.primary_window(), Offset::ZERO)
+            .is_none()
+    );
+    assert!(app.close_window(second));
+    let replacement = app
+        .open_window(WindowOptions::default(), second_widget)
+        .unwrap()
+        .id();
+    assert_eq!(replacement.index(), second.index());
+    assert_ne!(replacement, second);
+    metrics(&mut app, replacement, 200, 100, 1.);
+    frame(&mut app, replacement);
+    assert!(app.hit_test_in_view(second, overlap_control).is_none());
+    assert!(
+        app.hit_test_in_view(replacement, overlap_control)
+            .unwrap()
+            .target()
+            .is_some()
+    );
+    assert!(
+        seen.borrow().is_empty(),
+        "a hit query must not deliver a tap"
+    );
+}

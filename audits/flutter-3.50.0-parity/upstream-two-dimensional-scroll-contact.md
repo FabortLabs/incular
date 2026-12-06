@@ -55,10 +55,15 @@ first movement contributes zero immediately in Start mode and all
 proves the setting reaches the recognizer rather than only the scope.
 
 The checked Rust view setter rejects incompatible axes without
-mutating either controller model. :26 remains a partial comparison:
-Flutter reports its assertion and message when building an invalid
-declaration; Incular rejects it earlier with a typed error. Across the
-scope, validation and actual contact targets, 10 native tests passed.
+mutating either controller model. :26 is a paired diagnostic and
+timing mismatch: Flutter's three invalid declarations produce build
+assertions, and Incular's identical horizontal-only, vertical-only and
+both-wrong options produce typed errors before mount. The retained
+native grid already owns both positions at offsets 75 and 125 px.
+Rejecting any of those configurations and resubmitting the unchanged
+descriptor preserves both attachment IDs, all published metrics, and
+the same cell at (−75, −125). Six pinned variants and ten focused
+native scope and viewport guard tests passed. No production change.
 
 ## Pan with no range on one axis, and cache units
 
@@ -114,3 +119,141 @@ existing scroll notification and focus-scope mechanism. Replacing
 the controller pair transfers both subscriptions to the new pair.
 The original Flutter registration passes, and so do the focused
 two-axis, one-axis keyboard dismissal and scroll lifecycle targets.
+
+## Fast versus held release at the leading edge
+
+The authored pinned Flutter and native controls use identical contact
+timestamps under clamping physics. Both axis positions stay at zero
+during the outward pull. With a fast release, Flutter's velocity
+estimate starts an inward fling on the pulled axis; here the first
+20 ms samples are 0, 158.975, 315.906, and 470.799 px before clamping
+at 500 px. The native trace matches all 25 samples and the stationary
+axis remains at zero. Holding the contact before release keeps both
+positions at zero throughout. Both controllers finish idle in all
+four cases. This verifies an unexpected but shared gesture outcome,
+not a fix or a newly counted upstream registration.
+
+## Reconfiguring one axis during a shared pan
+
+In the pinned free-pan probe, the first two moves reach (50, 50).
+Disabling horizontal scrolling does not disband the already-admitted
+vertical-owned pan: one more 25 px sample reaches (75, 75). Disabling
+vertical scrolling alone retires the old pan immediately, so (50, 50)
+does not move. After either single-axis change, a fresh shared pan
+continues to drive both positions. Reenabling the disabled axis
+replaces the recognizer, so that contact cannot start moving again.
+The native gesture route now honors this ownership without changing
+either position's stored wheel, keyboard, or accessibility policy.
+
+A physical cancel is not the same as replacing the recognizer. With
+identical zero pointer timestamps both positions stop on cancel. With
+the same 20 ms spacing in both frameworks, the accepted cancel carries
+a release velocity and both positions remain ballistic. Pumping the
+Flutter test clock alone does not advance its pointer-event timestamps.
+
+Both axes disabled is a deliberate difference. Flutter retains an
+earlier pan recognizer in that test transition, allowing both the old
+and a fresh contact to move both positions. Incular stops the old pan
+and leaves the grid idle on a fresh touch when neither axis admits
+input. Ordinary locked-axis drags keep independent admission.
+
+Evidence: `reference-probes/test/two_dimensional_live_disabled_axis_test.dart`
+and `flutter350_two_dimensional_locked_drag`. These authored variants
+do not change the upstream registration count.
+
+All eight pinned variants and 141 focused native input, semantics, and performance checks passed.
+
+## Changing the active pan mode
+
+The pinned probe crosses between locked and shared recognizers while
+a genuine touch is down. Switching Free to None leaves Flutter's old
+pan alive and it continues to route motion vertically; even the next
+touch is still handled that way in this mounted fixture. Switching
+None to Free can leave the old horizontal hold active, and the next
+touch raises the debug assertion `_hold == null`. The reference asserts
+this observation rather than treating it as Incular's target behavior.
+
+Incular now retires incompatible recognizer topology immediately.
+An old pointer's next sample and even a fast release with no intervening
+motion cannot move the reconfigured grid. A fresh touch uses the new
+configuration: the fixture moves (30, 0) in locked mode and (60, 24)
+in free mode.
+
+Changing modes within one shared pan does not require retirement.
+The same controller activities remain active. In the pinned
+WeightedEvent to WeightedContinuous trace, the next mostly vertical
+sample changes (60, 0) to (60, 110). A switch to Free instead consumes
+both components, reaching (65, 110) from the weighted state. The native
+test also checks a live Free to WeightedContinuous transition. The
+mode and the existing angle history share one per-contact object;
+the retained controller leases and scroll policies do not change.
+
+Evidence: `reference-probes/test/two_dimensional_drag_mode_reconfiguration_test.dart`
+and `flutter350_two_dimensional_locked_drag`. No original-registration
+credit is added for these authored cases.
+
+Ten pinned variants and 129 focused native gesture and scroll checks passed.
+
+## One range disappears while a scrolled grid holds a touch
+
+The pinned fixture mounts a real RenderTwoDimensionalViewport at
+800 × 600 with 200 px cells. It scrolls to (140, 100), presses,
+then shrinks the horizontal range from 600 to zero and restores it.
+Both controllers retain their positions as objects, the vertical offset
+stays 100, and the same visible cell moves from (60, 100) to (200, 100).
+The horizontal offset clamps to zero when the range disappears and
+does not jump back to 140 when it returns.
+
+After the range returns, a locked contact can move only the surviving
+vertical axis. Its first 8 px vertical movement is delivered even
+though it is below the normal slop. The next movement reaches (0, 132),
+and a fresh contact can again move horizontally. An uncontested free
+pan instead retires at the dimension publication: neither old movement
+scrolls, and a fresh contact moves both axes to (32, 108). A shared
+pan still competing with a child press can remain pending through
+rearm; see the mounted comparison in
+[Two-dimensional delegate and render contracts](upstream-two-dimensional-delegate-and-render-contracts.md#a-pending-pan-competing-with-a-child-tap).
+
+Before the fix the mounted native locked grid waited an extra move
+before deltas were delivered, while its free grid mistakenly let the
+old press move both axes to (64, 132). Remaining locked axes now
+resolve after the usual arena competition, without reinstating the
+retired axis or overriding a child's competing press. Reapplying
+dimensions with an admitted axis cancels the old accepted scroll hold
+or drag without canceling a pending child press. Offset-only
+updates and unchanged dimensions do not rearm the pan. The reference
+and native controls check the actual resize, both axis leases, the
+keyed cell's mounted geometry, and the physical pointer sequence.
+
+A separate diagnostic with a LayoutBuilder acting as the viewport
+did not always publish a current metric snapshot after jumping. It can
+preserve the old horizontal offset even with maximum extent zero. That
+is not the RenderTwoDimensionalViewport result and was not copied to
+Incular's mounted grid. These are authored cases, not new upstream
+registration credit.
+
+Evidence: `reference-probes/test/two_axis_grid_contact_resize_test.dart`
+and `flutter350_two_dimensional_scroll_contact`.
+
+The pressed-cell control leaves the pointer stationary while the free
+pan is rearmed. Both engines dispatch exactly one tap to the same
+mounted cell on release and leave both scroll offsets at zero. Three
+pinned variants and 21 focused native contact, grid geometry, and
+locked-drag cases passed.
+
+With a tappable child and only the horizontal range collapsing, free
+mode keeps its pending recognizer. After regrowth, the old contact
+moves to (32, 108), then (64, 132); a fresh drag reaches (96, 140).
+In locked mode the horizontal route stays retired: the first diagonal
+move exceeds the child's tap tolerance, leaving the vertical candidate
+to apply its buffered 8 px. The next move reaches (0, 132), just as
+without the tap contender. Neither drag delivers a child tap.
+The pinned 15-probe pack and all 11 focused native cases passed; the
+two new variants are supplemental.
+
+The same tappable-cell comparison also covers `DragStartBehavior.start`,
+the constructor default. The first move resolves the drag without moving
+content. Only the next sample applies: locked mode reaches (0, 124) and
+free mode reaches (32, 124), rather than including the first delta as
+`DragStartBehavior.down` does. Seventeen pinned probes and eleven
+focused native tests passed.

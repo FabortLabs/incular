@@ -3,12 +3,16 @@
 use crate::{TextGeometry, TextStyle};
 use icu_segmenter::GraphemeClusterSegmenter;
 use incular_core::time::Instant;
-use incular_core::{RestorationKey, RestorationScope};
+use incular_core::{
+    ErrorDescription, FlutterError, FlutterErrorDetails, RestorationKey, RestorationScope,
+    reactivity::DependencySource,
+};
 use std::{
     cell::RefCell,
     fmt,
     hash::{Hash, Hasher},
     ops::Range,
+    panic::{AssertUnwindSafe, catch_unwind},
     rc::{Rc, Weak},
 };
 
@@ -19,6 +23,28 @@ pub enum TextAffinity {
     #[default]
     Downstream,
     Upstream,
+}
+
+fn notify_editing_observers(source: &DependencySource) {
+    for failure in source.notify_collecting_panics() {
+        report_editing_observer_failure(failure.as_ref());
+    }
+}
+
+#[cold]
+fn report_editing_observer_failure(failure: &(dyn std::any::Any + Send)) {
+    let message = failure
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| failure.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string text editing listener panic");
+    FlutterError::report_error(
+        &FlutterErrorDetails::new(message)
+            .library("foundation library")
+            .context(ErrorDescription::new(
+                "while dispatching notifications for TextEditingController",
+            )),
+    );
 }
 
 /// Flutter's signed UTF-16 selection coordinates. The retained editor
@@ -682,7 +708,7 @@ impl Drop for UserEditNotificationBatch {
             }
         };
         if changed && !std::thread::panicking() {
-            self.controller.user_edits.notify();
+            notify_editing_observers(&self.controller.user_edits);
         }
     }
 }
@@ -1562,6 +1588,13 @@ impl TextEditingController {
         (state.content_revision, state.visual_revision)
     }
 
+    /// Identity of the editing state shared by this controller and its clones.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn editing_identity(&self) -> u64 {
+        self.changes.id()
+    }
+
     /// Committed editing and selection changes, independent of cursor blink.
     #[doc(hidden)]
     #[must_use]
@@ -1886,7 +1919,7 @@ impl TextEditingController {
         };
         self.notify_value(listeners);
         self.persist_restoration();
-        self.changes.notify();
+        notify_editing_observers(&self.changes);
     }
 
     /// Hands the current value to `listeners`. Listeners may edit the
@@ -1897,7 +1930,9 @@ impl TextEditingController {
         }
         let value = self.inner.borrow().value.clone();
         for listener in listeners {
-            listener(&value);
+            if let Err(failure) = catch_unwind(AssertUnwindSafe(|| listener(&value))) {
+                report_editing_observer_failure(failure.as_ref());
+            }
         }
     }
 
@@ -2086,9 +2121,9 @@ impl TextEditingController {
         };
         self.notify_value(listeners);
         self.persist_restoration();
-        self.changes.notify();
+        notify_editing_observers(&self.changes);
         if text_changed {
-            self.user_edits.notify();
+            notify_editing_observers(&self.user_edits);
         }
     }
 
@@ -2101,7 +2136,7 @@ impl TextEditingController {
             .map(|(_, listener)| listener.clone())
             .collect::<Vec<_>>();
         self.notify_value(listeners);
-        self.changes.notify();
+        notify_editing_observers(&self.changes);
     }
 
     fn persist_restoration(&self) {

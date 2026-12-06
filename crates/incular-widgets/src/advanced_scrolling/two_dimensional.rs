@@ -8,6 +8,7 @@
 //! use the same physical offsets as painting.
 
 use std::{
+    any::Any,
     collections::{BTreeMap, btree_map::Entry},
     ops::Range,
     rc::Rc,
@@ -288,6 +289,10 @@ impl<T> TwoDimensionalChildDelegate<T> {
         self
     }
 
+    pub(crate) const fn adds_repaint_boundaries(&self) -> bool {
+        self.add_repaint_boundaries
+    }
+
     /// Allows mounted cells to request that their state survive scrolling
     /// outside the cache window. Enabled by default for both delegate types.
     #[must_use]
@@ -384,6 +389,7 @@ pub struct TwoDimensionalScrollable {
     diagonal_drag_behavior: DiagonalDragBehavior,
     drag_start_behavior: DragStartBehavior,
     hit_test_behavior: crate::HitTestBehavior,
+    exclude_from_semantics: bool,
     main_axis: Axis,
     drag_lock: std::cell::Cell<DragLock>,
 }
@@ -518,6 +524,7 @@ impl TwoDimensionalScrollable {
             diagonal_drag_behavior: DiagonalDragBehavior::None,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::HitTestBehavior::Opaque,
+            exclude_from_semantics: false,
             main_axis: Axis::Vertical,
             drag_lock: std::cell::Cell::new(DragLock::default()),
         }
@@ -539,6 +546,12 @@ impl TwoDimensionalScrollable {
     #[must_use]
     pub fn vertical_controller(&self) -> ScrollController {
         self.vertical_controller.clone()
+    }
+
+    /// Suppresses both positions' accessibility scroll actions without hiding
+    /// content or disabling touch, keyboard, and programmatic scrolling.
+    pub fn set_exclude_from_semantics(&mut self, exclude: bool) {
+        self.exclude_from_semantics = exclude;
     }
 
     /// Configures physics independently for each axis.
@@ -910,6 +923,56 @@ impl<T> TwoDimensionalChildLayout<T> {
     }
 }
 
+/// Adds typed parent data to a direct child of a two-dimensional viewport.
+/// This data does not request keep-alive or affect the child's layout.
+/// The viewport reads it from the mounted cell, including while it is parked.
+pub struct TwoDimensionalCellData<T> {
+    value: T,
+    child: crate::Widget,
+}
+
+impl<T: 'static> TwoDimensionalCellData<T> {
+    #[must_use]
+    pub fn new(value: T, child: impl Into<crate::Widget>) -> Self {
+        Self {
+            value,
+            child: child.into(),
+        }
+    }
+}
+
+pub(crate) struct TwoDimensionalCellDataEntry(pub(crate) Box<dyn Any>);
+
+impl<T: 'static> From<TwoDimensionalCellData<T>> for crate::Widget {
+    fn from(cell: TwoDimensionalCellData<T>) -> Self {
+        // The declaration's local key identifies the cell. A global
+        // key remains solely on the original child.
+        let local_key = cell
+            .child
+            .key()
+            .filter(|key| key.global_identity().is_none())
+            .cloned();
+        let keep_alive = cell.child.explicit_keep_alive_request();
+        let mut widget = Self::environment_scope_with_notification(
+            TwoDimensionalCellDataEntry(Box::new(cell.value)),
+            cell.child,
+            |_, _| false,
+        )
+        .with_keep_alive_request(keep_alive);
+        widget.set_key(local_key);
+        widget
+    }
+}
+
+/// The direct parent data of an already mounted two-dimensional cell.
+/// Parked cells have no current layout offsets but retain their typed data.
+#[derive(Clone, Copy, Debug)]
+pub struct TwoDimensionalCellParentData<'a, T> {
+    pub layout: TwoDimensionalViewportParentData,
+    pub keep_alive: bool,
+    pub data: Option<&'a T>,
+}
+
 /// A two-dimensional viewport layout result.
 pub struct TwoDimensionalViewportLayout<T> {
     /// Viewport size.
@@ -933,11 +996,20 @@ pub struct TwoDimensionalViewportLayout<T> {
 }
 
 impl<T> TwoDimensionalViewportLayout<T> {
-    /// Hit-tests visible children from front to back.
+    /// Hit-tests visible child boxes from front to back in viewport coordinates.
+    /// Paint overflow is not interactive. Like a render-box hit test, left
+    /// and top edges are included, and right and bottom edges are excluded.
     #[must_use]
     pub fn hit_test(&self, point: Offset) -> Option<ChildVicinity> {
         for child in self.children.iter().rev() {
-            if child.visible && child.paint_rect.contains(point) {
+            let visible = child.paint_extent;
+            let local = point - visible.origin;
+            if child.visible
+                && local.x >= 0.0
+                && local.x < visible.size.width
+                && local.y >= 0.0
+                && local.y < visible.size.height
+            {
                 return Some(child.vicinity);
             }
         }
@@ -992,7 +1064,12 @@ pub struct TwoDimensionalViewportConfig<T> {
     pub(crate) diagonal_drag_behavior: DiagonalDragBehavior,
     pub(crate) drag_start_behavior: DragStartBehavior,
     pub(crate) hit_test_behavior: crate::HitTestBehavior,
+    pub(crate) exclude_from_semantics: bool,
     pub(crate) keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
+    // Native edge chrome is independent of the viewport's clip.
+    pub(crate) overscroll_styles: [crate::scroll_behavior::OverscrollStyle; 2],
+    pub(crate) overscroll_media_size: Option<Size>,
+    pub(crate) decoration_clips: [Clip; 2],
     pub(crate) increment_calculator: Option<crate::ScrollIncrementCalculator>,
     pub(crate) restoration_id: Option<RestorationKey>,
     pub(crate) restoration_bucket: Option<RestorationScope>,
@@ -1051,7 +1128,11 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.diagonal_drag_behavior == other.diagonal_drag_behavior
             && self.drag_start_behavior == other.drag_start_behavior
             && self.hit_test_behavior == other.hit_test_behavior
+            && self.exclude_from_semantics == other.exclude_from_semantics
             && self.keyboard_dismiss == other.keyboard_dismiss
+            && self.overscroll_styles == other.overscroll_styles
+            && self.overscroll_media_size == other.overscroll_media_size
+            && self.decoration_clips == other.decoration_clips
             && self.increment_calculator == other.increment_calculator
             && self.primary_selection == other.primary_selection
             && self.uses_primary_scope == other.uses_primary_scope
@@ -1161,7 +1242,11 @@ impl<T> TwoDimensionalViewport<T> {
             diagonal_drag_behavior: DiagonalDragBehavior::None,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::HitTestBehavior::Opaque,
+            exclude_from_semantics: false,
             keyboard_dismiss: None,
+            overscroll_styles: [crate::scroll_behavior::OverscrollStyle::None; 2],
+            overscroll_media_size: None,
+            decoration_clips: [Clip::HardEdge; 2],
             increment_calculator: None,
             restoration_id: None,
             restoration_bucket: None,
@@ -1428,6 +1513,10 @@ impl<T> TwoDimensionalViewport<T> {
 
     pub(crate) fn cached_child(&self, vicinity: ChildVicinity) -> Option<&T> {
         self.cache.get(&vicinity)
+    }
+
+    pub(crate) fn cached_child_mut(&mut self, vicinity: ChildVicinity) -> Option<&mut T> {
+        self.cache.get_mut(&vicinity)
     }
 
     /// The single implementation behind every 2D publication path, so
@@ -1879,6 +1968,7 @@ pub struct TwoDimensionalScrollView<T> {
     scrollable: TwoDimensionalScrollable,
     viewport: TwoDimensionalViewport<T>,
     explicit_controllers: [bool; 2],
+    decoration_clips: [Clip; 2],
     primary: Option<bool>,
     restoration_id: Option<RestorationKey>,
     keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
@@ -1948,6 +2038,7 @@ impl<T> TwoDimensionalScrollView<T> {
             scrollable,
             viewport,
             explicit_controllers,
+            decoration_clips: [Clip::HardEdge; 2],
             primary: None,
             restoration_id: None,
             keyboard_dismiss: None,
@@ -1993,6 +2084,14 @@ impl<T> TwoDimensionalScrollView<T> {
     #[must_use]
     pub fn drag_start_behavior(mut self, behavior: DragStartBehavior) -> Self {
         self.scrollable.drag_start_behavior = behavior;
+        self
+    }
+
+    /// Clips the overscroll decoration on the given axis, independently of
+    /// the viewport's own clip. Defaults to [`Clip::HardEdge`] on each axis.
+    #[must_use]
+    pub fn decoration_clip_behavior(mut self, axis: Axis, clip: Clip) -> Self {
+        self.decoration_clips[usize::from(axis == Axis::Vertical)] = clip;
         self
     }
 
@@ -2091,8 +2190,10 @@ impl<T> TwoDimensionalScrollView<T> {
         config.diagonal_drag_behavior = self.scrollable.diagonal_drag_behavior;
         config.drag_start_behavior = self.scrollable.drag_start_behavior;
         config.hit_test_behavior = self.scrollable.hit_test_behavior;
+        config.exclude_from_semantics = self.scrollable.exclude_from_semantics;
         config.restoration_id = self.restoration_id;
         config.keyboard_dismiss = self.keyboard_dismiss;
+        config.decoration_clips = self.decoration_clips;
         config.increment_calculator = self.increment_calculator;
         config
     }

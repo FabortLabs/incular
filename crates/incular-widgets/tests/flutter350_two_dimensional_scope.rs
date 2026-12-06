@@ -239,3 +239,69 @@ fn the_same_mounted_scope_receives_direction_and_drag_option_changes() {
         assert_eq!(v.metrics().axis_direction, AxisDirection::Up);
     }
 }
+
+#[test]
+fn rejecting_each_axis_conflict_leaves_a_live_grid_unchanged() {
+    use AxisDirection::{Down, Right};
+    use incular_core::Offset;
+    use incular_widgets::GlobalKey;
+
+    let first_key = GlobalKey::new();
+    let delegate = TwoDimensionalChildDelegate::new(6, 6, move |vicinity| {
+        Some(if vicinity == ChildVicinity::new(0, 0) {
+            child().with_key(first_key)
+        } else {
+            child()
+        })
+    });
+    let h = ScrollController::new();
+    let v = ScrollController::new();
+    let scene = || {
+        TwoDimensionalScrollView::with_controllers(
+            delegate.clone(),
+            h.clone(),
+            v.clone(),
+            200.,
+            200.,
+        )
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene().into()).unwrap();
+    frame(&mut tree);
+    assert!(h.jump_to(75.));
+    assert!(v.jump_to(125.));
+    frame(&mut tree);
+
+    let cell = tree.element_with_key(&first_key.into()).unwrap();
+    let expected_origin = Offset::new(-75., -125.);
+    assert_eq!(tree.element_bounds(cell).unwrap().origin, expected_origin);
+    let attached = (h.attachment_id(), v.attachment_id());
+    let former = (h.metrics(), v.metrics());
+
+    for (horizontal, vertical, error) in [
+        (
+            Down,
+            Down,
+            TwoDimensionalConfigError::HorizontalNotHorizontal,
+        ),
+        (Right, Right, TwoDimensionalConfigError::VerticalNotVertical),
+        (
+            Down,
+            Right,
+            TwoDimensionalConfigError::HorizontalNotHorizontal,
+        ),
+    ] {
+        let mut rejected = scene();
+        assert_eq!(
+            rejected.try_set_axis_directions(horizontal, vertical),
+            Err(error),
+        );
+        assert_eq!((h.metrics(), v.metrics()), former);
+        tree.update(root, rejected.into()).unwrap();
+        frame(&mut tree);
+        assert_eq!((h.attachment_id(), v.attachment_id()), attached);
+        assert_eq!((h.metrics(), v.metrics()), former);
+        assert_eq!(tree.element_with_key(&first_key.into()), Some(cell));
+        assert_eq!(tree.element_bounds(cell).unwrap().origin, expected_origin);
+    }
+}

@@ -140,7 +140,8 @@ fn mounted_owned_scopes_update_traversal_independently_of_focus_permission() {
     let mut runtime = Runtime::new(scene(true, false)).unwrap();
     let root = runtime.tree().root().unwrap();
     frame(&mut runtime);
-    let anchor = runtime.tree().focus_node_at(root).unwrap().clone();
+    let scope_anchor = runtime.tree().focus_scope_anchor_at(root).unwrap();
+    let anchor = runtime.tree().focus_node_at(scope_anchor).unwrap();
     assert!(anchor.descendants_are_focusable() && !anchor.descendants_are_traversable());
     assert!(
         runtime
@@ -151,7 +152,14 @@ fn mounted_owned_scopes_update_traversal_independently_of_focus_permission() {
 
     runtime.schedule_update(root, scene(false, true)).unwrap();
     frame(&mut runtime);
-    assert_eq!(runtime.tree().focus_node_at(root), Some(anchor.clone()));
+    assert_eq!(
+        runtime.tree().focus_scope_anchor_at(root),
+        Some(scope_anchor)
+    );
+    assert_eq!(
+        runtime.tree().focus_node_at(scope_anchor),
+        Some(anchor.clone())
+    );
     assert!(!anchor.descendants_are_focusable() && anchor.descendants_are_traversable());
     assert!(
         runtime
@@ -209,4 +217,71 @@ fn disabling_a_mounted_focus_node_notifies_its_reactive_builder() {
     node.request_focus();
     frame(&mut runtime);
     assert!(!node.has_focus());
+}
+
+#[test]
+fn a_disabled_scope_does_not_replay_an_editors_premount_focus_request() {
+    use incular_core::InputEvent;
+    use incular_widgets::{EditableText, TextDirection, internal::TextEditingController};
+
+    let first = FocusNode::new();
+    let editor = FocusNode::new();
+    let editor_key = GlobalKey::new();
+    let controller = TextEditingController::with_text("");
+    let scene = |show, allow| -> Widget {
+        let sibling = Focus::new(SizedBox::square(20.)).node(first.clone());
+        let mut children = vec![Widget::from(sibling)];
+        if show {
+            let field = Widget::from(
+                EditableText::new(controller.clone())
+                    .focus_node(editor.clone())
+                    .text_direction(TextDirection::Ltr)
+                    .size(Size::new(120., 24.)),
+            )
+            .with_key(editor_key);
+            children.push(
+                FocusScope::new(field)
+                    .descendants_are_focusable(allow)
+                    .into(),
+            );
+        }
+        Column::new(children).into()
+    };
+
+    let mut runtime = Runtime::new(scene(false, true)).unwrap();
+    frame(&mut runtime);
+    first.request_focus();
+    frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    assert!(first.has_primary_focus());
+
+    editor.request_focus();
+    assert!(!editor.has_primary_focus());
+    runtime.schedule_update(root, scene(true, false)).unwrap();
+    frame(&mut runtime);
+    assert!(first.has_primary_focus());
+    assert!(!editor.has_primary_focus());
+    let field = runtime
+        .tree()
+        .element_with_key(&editor_key.into())
+        .expect("the blocked editor really mounted");
+
+    runtime.schedule_update(root, scene(true, true)).unwrap();
+    frame(&mut runtime);
+    assert_eq!(
+        runtime.tree().element_with_key(&editor_key.into()),
+        Some(field)
+    );
+    assert!(first.has_primary_focus());
+    assert!(!editor.has_primary_focus());
+    let _ = runtime.handle_input(InputEvent::Text("ignored".into()));
+    assert_eq!(controller.text(), "");
+
+    editor.request_focus();
+    frame(&mut runtime);
+    assert!(!first.has_primary_focus());
+    assert!(editor.has_primary_focus());
+    assert_eq!(runtime.focused_element(), Some(field));
+    let _ = runtime.handle_input(InputEvent::Text("typed".into()));
+    assert_eq!(controller.text(), "typed");
 }

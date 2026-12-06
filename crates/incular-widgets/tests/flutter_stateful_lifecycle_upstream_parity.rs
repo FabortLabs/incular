@@ -1,6 +1,6 @@
 //! Retained lifecycle counterparts from Flutter 3.50.0.
-//! A public stateful builder owns a Rust closure and takes a revision, not a
-//! Dart State object; compare retained identity and cleanup, not Dart hooks.
+//! Compare mounted state, descriptor changes, and disposal through the
+//! Rust builder APIs rather than a mutable Dart State object.
 
 use incular_config::Constraints;
 use incular_core::Size;
@@ -62,46 +62,91 @@ fn replacing_the_active_child_does_not_rebuild_the_outgoing_child() {
 
 /// stateful_components_test.dart:47 "resync stateful widget".
 #[test]
-fn same_key_retains_nested_builder_element_and_render_across_parent_rebuilds() {
-    let outer_revision = Rc::new(Cell::new(0_u64));
+fn same_key_resyncs_nested_builder_configuration_without_reinitializing_state() {
+    use incular_widgets::{Center, StateSetter, StatefulBuilder};
+    use std::cell::RefCell;
+
+    let initializations = Rc::new(Cell::new(0));
+    let saved_state = Rc::new(RefCell::new(None::<Rc<Cell<u32>>>));
+    let inner_configuration = Rc::new(Cell::new(0));
+    let outer_configuration = Rc::new(Cell::new(0));
     let outer_builds = Rc::new(Cell::new(0));
-    let inner = Widget::stateful_builder(Rc::new(Cell::new(0)), |_| {
-        Widget::from(SizedBox::square(10.)).with_key("leaf")
-    })
-    .with_key("inner");
-    let outer = || {
-        let (outer_builds, inner) = (outer_builds.clone(), inner.clone());
-        Widget::stateful_builder(outer_revision.clone(), move |_| {
+    let outer_setter = Rc::new(RefCell::new(None::<StateSetter>));
+    let outer = |version: u32| {
+        let inner = Widget::with_mounted_value(
+            {
+                let initializations = initializations.clone();
+                move || {
+                    initializations.set(initializations.get() + 1);
+                    Rc::new(Cell::new(0))
+                }
+            },
+            {
+                let saved_state = saved_state.clone();
+                let inner_configuration = inner_configuration.clone();
+                move |state, _| {
+                    *saved_state.borrow_mut() = Some(state.clone());
+                    inner_configuration.set(version);
+                    Center::new(
+                        Widget::from(SizedBox::square((version * 10) as f32)).with_key("leaf"),
+                    )
+                    .into()
+                }
+            },
+        )
+        .with_key("inner");
+
+        let outer_configuration = outer_configuration.clone();
+        let outer_builds = outer_builds.clone();
+        let outer_setter = outer_setter.clone();
+        Widget::from(StatefulBuilder::new(move |_, setter| {
+            outer_configuration.set(version);
             outer_builds.set(outer_builds.get() + 1);
+            *outer_setter.borrow_mut() = Some(setter);
             inner.clone()
-        })
+        }))
         .with_key("outer")
     };
+
     let mut tree = WidgetTree::new();
-    let root = tree.mount(outer()).expect("mount nested builders");
+    let root = tree.mount(outer(1)).expect("mount nested builders");
     pump(&mut tree);
     let inner = element(&tree, "inner");
     let render = tree.render_id(inner).expect("inner render object");
     let leaf = element(&tree, "leaf");
-    assert_eq!(element(&tree, "outer"), root);
-    assert_eq!(tree.element_for_render(render), Some(inner));
+    let state = saved_state.borrow().clone().unwrap();
+    let assert_retained = |tree: &WidgetTree, version| {
+        assert_eq!(element(tree, "outer"), root);
+        assert_eq!(element(tree, "inner"), inner);
+        assert_eq!(tree.render_id(inner), Some(render));
+        assert_eq!(tree.element_for_render(render), Some(inner));
+        assert_eq!(element(tree, "leaf"), leaf);
+        tree.verify_invariants().unwrap();
+        assert_eq!(outer_configuration.get(), version);
+        assert_eq!(inner_configuration.get(), version);
+        assert_eq!(initializations.get(), 1, "mount state only once");
+        assert!(Rc::ptr_eq(&state, saved_state.borrow().as_ref().unwrap()));
+        assert_eq!(
+            tree.element_bounds(leaf).unwrap().size,
+            Size::new((version * 10) as f32, (version * 10) as f32)
+        );
+    };
+    assert_retained(&tree, 1);
+    state.set(43);
 
-    tree.update(root, outer())
-        .expect("replace parent descriptor");
+    tree.update(root, outer(2))
+        .expect("replace parent and child descriptors");
     pump(&mut tree);
-    assert_eq!(element(&tree, "outer"), root);
-    assert_eq!(element(&tree, "inner"), inner);
-    assert_eq!(tree.render_id(inner), Some(render));
-    assert_eq!(tree.element_for_render(render), Some(inner));
-    assert_eq!(element(&tree, "leaf"), leaf);
+    assert_retained(&tree, 2);
 
+    // Mark the already mounted outer builder dirty without replacing it or
+    // the child descriptor. The latest configuration must stay in force.
     let prior_builds = outer_builds.get();
-    outer_revision.set(1);
+    assert!(outer_setter.borrow().as_ref().unwrap().set_state(|| {}));
     pump(&mut tree);
     assert_eq!(outer_builds.get(), prior_builds + 1);
-    assert_eq!(element(&tree, "inner"), inner);
-    assert_eq!(tree.element_for_render(render), Some(inner));
-    assert_eq!(element(&tree, "leaf"), leaf);
+    assert_retained(&tree, 2);
+    assert_eq!(state.get(), 43);
 }
 
 /// framework_test.dart:1776 "Widget and State properties are nulled out when
@@ -109,12 +154,20 @@ fn same_key_retains_nested_builder_element_and_render_across_parent_rebuilds() {
 /// weak reference, without keeping the owned widget descriptor alive.
 #[test]
 fn unmount_releases_owned_builder_capture_and_invalidates_stale_ids() {
+    use incular_widgets::{StateSetter, StateSetterError, StatefulBuilder};
+    use std::cell::RefCell;
+
     let capture = Rc::new(Cell::new(0_u32));
     let retained_capture = Rc::downgrade(&capture);
-    let child = Widget::stateful_builder(Rc::new(Cell::new(0)), move |_| {
-        capture.set(capture.get() + 1);
-        SizedBox::square(10.).into()
-    })
+    let setter = Rc::new(RefCell::new(None::<StateSetter>));
+    let child = Widget::from(StatefulBuilder::new({
+        let setter = setter.clone();
+        move |_, state| {
+            capture.set(capture.get() + 1);
+            *setter.borrow_mut() = Some(state);
+            SizedBox::square(10.).into()
+        }
+    }))
     .with_key("stateful leaf");
     let mut tree = WidgetTree::new();
     let root = tree
@@ -123,6 +176,9 @@ fn unmount_releases_owned_builder_capture_and_invalidates_stale_ids() {
     pump(&mut tree);
     let stale = element(&tree, "stateful leaf");
     let render = tree.render_id(stale).expect("live render identity");
+    let stale_state = setter.borrow_mut().take().unwrap();
+    assert!(tree.element_widget(stale).is_some());
+    assert!(stale_state.is_mounted());
     assert_eq!(
         retained_capture
             .upgrade()
@@ -143,8 +199,16 @@ fn unmount_releases_owned_builder_capture_and_invalidates_stale_ids() {
 
     assert!(tree.element_with_key(&"stateful leaf".into()).is_none());
     assert!(!tree.element_exists(stale));
+    assert!(tree.element_widget(stale).is_none());
     assert_eq!(tree.render_id(stale), None);
     assert_eq!(tree.element_for_render(render), None);
+    assert!(!stale_state.is_mounted());
+    let updates = Cell::new(0);
+    assert_eq!(
+        stale_state.try_set_state(|| updates.set(updates.get() + 1)),
+        Err(StateSetterError::Unmounted)
+    );
+    assert_eq!(updates.get(), 0);
     assert!(
         retained_capture.upgrade().is_none(),
         "tree does not retain removed closure"

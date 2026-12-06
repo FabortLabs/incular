@@ -9,6 +9,53 @@ use incular_text::{
 };
 
 const GREEN: Color = Color::rgba(0, 255, 0, 255);
+
+#[test]
+fn declared_plain_color_is_absent_whenever_foreground_paint_wins() {
+    use incular_rendering::Paint;
+
+    let red = Color::from_argb32(0xffff0000);
+    let blue = Color::from_argb32(0xff0000ff);
+    let red_text = TextStyle::new().color(red);
+    let blue_text = TextStyle::new().color(blue);
+    let red_paint = TextStyle::new()
+        .try_foreground_paint(Paint::new().color(red))
+        .unwrap();
+    let blue_paint = TextStyle::new()
+        .try_foreground_paint(Paint::new().color(blue))
+        .unwrap();
+    let apply_blue = TextStyleApply {
+        color: Some(blue),
+        ..Default::default()
+    };
+    for (style, color, foreground) in [
+        (red_text.merge(&blue_text), Some(blue), None),
+        (red_paint.merge(&blue_paint), None, Some(blue)),
+        (red_paint.merge(&blue_text), None, Some(red)),
+        (blue_text.merge(&red_paint), None, Some(red)),
+        (red_paint.apply_options(apply_blue.clone()), None, Some(red)),
+        (red_text.apply_options(apply_blue), Some(blue), None),
+        (
+            red_text.lerp(&blue_text, 0.25),
+            Some(Color::from_argb32(0xffbf0040)),
+            None,
+        ),
+        (red_text.lerp(&blue_paint, 0.25), None, Some(red)),
+        (red_text.lerp(&blue_paint, 0.75), None, Some(blue)),
+        (red_paint.lerp(&blue_paint, 0.25), None, Some(red)),
+        (red_paint.lerp(&blue_paint, 0.75), None, Some(blue)),
+    ] {
+        assert_eq!(style.specified_color(), color);
+        assert_eq!(style.get_text_style().color, color);
+        assert_eq!(style.get_text_style().foreground, foreground);
+    }
+    assert_eq!(TextStyle::new().specified_color(), None);
+    assert_eq!(
+        TextStyle::new().color(Color::WHITE).specified_color(),
+        Some(Color::WHITE)
+    );
+}
+
 const GREEN_DESCRIPTION: &str =
     "Color(alpha: 1.0000, red: 0.0000, green: 1.0000, blue: 0.0000, colorSpace: ColorSpace.sRGB)";
 const KEYS: &[&str] = &[

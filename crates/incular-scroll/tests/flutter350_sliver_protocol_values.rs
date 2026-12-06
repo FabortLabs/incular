@@ -404,3 +404,26 @@ fn sliver_layout_dimensions_hash_all_four_fields_in_flutter_order() {
     negative.hash(&mut b);
     assert_eq!(a.0, b.0);
 }
+
+#[test]
+fn full_pixel_ulp_does_not_erase_the_first_or_last_visible_fixed_row() {
+    let metrics = incular_scroll::FixedExtentSliverMetrics::new(4_000_000, 9.);
+    let position = 16_777_214_f32;
+    assert_eq!(
+        metrics
+            .cache_range_with_exact_edges(position, position + 96., || {
+                (f64::from(position), f64::from(position) + 96.)
+            })
+            .start,
+        1_864_134
+    );
+    let position = 30_000_004_f32;
+    let end = position + 93.;
+    assert_eq!(end, 30_000_096.);
+    assert_eq!(
+        metrics.cache_range_with_exact_edges(position, end, || {
+            (f64::from(position), f64::from(position) + 93.)
+        }),
+        3_333_333..3_333_345
+    );
+}

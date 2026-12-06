@@ -92,3 +92,17 @@ A singular ancestor also previously let the unlinked follower fallback
 announce a zero-area semantic child. Paint and hits already culled it;
 semantic collection now uses its accumulated world transform and agrees.
 All 29 focused link, boundary, and disposal tests passed.
+
+### Input and paint use different perspective clipping rules
+
+The pinned authored `projective_pointer_divisor_test.dart` switches a
+mounted 20×30 listener between equivalent positive and negative planar
+projections. In both cases local (16,10) projects to view (18,20), and a
+real touch there arrives at the same local coordinate. A touch on the
+inverse horizon, at (26,20), does not reach the listener. Before the fix
+Incular projected the coordinates correctly but dropped the negative
+case in hit testing. It now accepts either finite nonzero divisor without
+changing camera clipping for raster output. The native test checks that
+no rectangle is submitted for the negative case and that changing signs
+retains the listener. The pinned probe and all 42 focused native transform
+and linked-layer checks passed. This does not add an original registration.

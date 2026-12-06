@@ -30,11 +30,13 @@ node ID across all four states. The region-builder call trace matches
 the three required sizes. The built regions are retained per mount
 rather than shared by cloned descriptors.
 
-The original `widgets/custom_painter_test.dart:795` is partial:
-the behavior and region-builder gate match, but its extra assertion
-on the number of times Flutter reads the semanticsBuilder getter is
-not a Rust API contract. Incular retains the callback on each delegate.
-All 13 focused native paint, hit, and semantics tests passed.
+The unchanged `widgets/custom_painter_test.dart:795` also pairs as an
+intentional callback lookup difference. Two new delegates each receive
+one should-rebuild comparison, but declining both leaves the first
+actual region and semantic revision unchanged. Only one region build
+runs. Flutter reads the builder getter four times on the original setup;
+Incular reads it once per retained delegate (three across the three
+objects), without revisiting the getter on subsequent frames.
 
 ## Pinned custom painter semantics structure
 
@@ -58,10 +60,23 @@ and on. Duplicate region keys raise a structured generated-child error
 that names the duplicate key. Keyed nodes survive insertion, removal,
 and movement; unkeyed lists match the expected reading order.
 
-:765 is partial: resizing rebuilds the output regions and matches the
-laid-out sizes; Incular does not perform Flutter's repeated accesses
-to its painter's semanticsBuilder getter. All 12 focused native
-semantics tests passed against the selected pinned Flutter originals.
+:765 also pairs as an intentional callback lookup difference. Reusing the
+same painter at 20, 20 and 40 pixels builds its real region at 20 and 40
+only. It preserves the keyed 1 × 1 RTL region at (1, 1) and never invokes
+the replacement comparison. The native painter reads its builder once;
+Flutter reads its getter four times during the initial setup.
+
+Both unchanged originals and 28 focused native painting and accessibility
+tests passed.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/custom_painter_test.dart \
+  'CustomPainter rebuilds semantics upon resize' \
+  'CustomPainter does not rebuild when shouldRebuildSemantics is false'
+cargo test --locked --offline -j1 -p incular-widgets \
+  --test custom_paint_semantics --test flutter350_custom_paint_parity \
+  --test flutter350_custom_painter_repaint -- --test-threads=1
+```
 
 ## Mounted painter repaint source
 
@@ -227,3 +242,61 @@ owner stays mounted and discards inactive region data so the old label
 cannot return when the boundary is enabled again. Both pinned probes and
 all 53 focused native checks passed. This regression does
 not change the upstream registration count.
+
+## Do not build painter regions without an accessibility owner
+
+The authored [pinned demand probe](reference-probes/test/custom_painter_semantics_demand_test.dart)
+counts the callbacks returned by the background and foreground
+painters, not calls to their getters. They do not run at 40 × 20
+or after a disabled resize to 60 × 20. Activating semantics publishes
+both real labels and rectangles at 60 × 20. Resizing to 80 × 20
+while disabled is again silent. Reactivation builds at the latest
+size; a last-handle release and reacquisition between frames also
+build a fresh graph.
+
+Incular previously built these regions in layout even when no
+accessibility owner existed. The region builders now observe the
+window's collection demand, so ordinary painters and unrelated
+subtrees are not invalidated. An owner epoch invalidates stale
+regions on a rapid release and reacquisition. The native callback
+still materializes regions during layout; it has not moved into
+Flutter's semantics assembly phase. The focused native probes
+check one and two painters and the actual mobile projection.
+The authored demand probe adds no registration credit.
+The pinned authored probe, both unchanged upstream cases at :381 and
+:765, and 75 focused native checks passed. The getter-call difference
+at :765 is unchanged.
+
+### A debugger mounted by a later layout builder
+
+The authored [first-frame probe](reference-probes/test/late_painter_semantics_debugger_test.dart)
+starts without accessibility demand, and lays out a custom painter
+before a sibling whose layout builder mounts SemanticsDebugger.
+Flutter builds the painter's region in the same frame. Incular
+previously finished that frame with an owner but no painter region.
+A changed painter-demand revision now flushes the newly dirty
+layout dependency before the frame publishes semantics. An unchanged
+revision takes the usual single layout path. This authored probe adds
+no upstream registration credit.
+The pinned authored probe and 59 focused native checks passed,
+including debugger input and retained-work performance contracts.
+
+### Checking a finished painter recording
+
+Ordinary Canvas completion restores outstanding frames for safe
+picture replay. That used to conceal mistaken saves and restores from
+a mounted CustomPainter when its delegate handed back the already
+balanced command list. The recording now retains the original
+imbalance for the painter boundary, while replaying it as a separate
+picture does not transfer that diagnostic to the caller.
+
+The pinned real-canvas probe catches one or two unmatched saves and
+an extra restore in a foreground delegate, retaining the focused
+child and its render object through recovery. The native mounted
+test additionally checks two extra restores, removal of the old
+foreground without discarding the child, no repeated report in
+idle frames, and the recovered foreground on the same child.
+The existing :58 disposition is unchanged.
+
+The unchanged :58 pinned original, the new pinned probe, and all
+18 selected Rust painting, recording, and repaint checks passed.

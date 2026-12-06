@@ -139,6 +139,63 @@ fn matrix_mip_tap(extent: u32, index: u32) -> f32 {
   }
   return select(0.25, 0.5, index == 1u);
 }
+
+fn matrix_mip_store(color: vec4<f32>) -> vec4<f32> {
+  if (params._padding == 0u) {
+    return color;
+  }
+  // Byte mip levels pack the two-axis integer box or triangle sum by
+  // truncating each premultiplied channel. Their weights are exact
+  // sixteenths at worst; recover the integer numerator first.
+  let numerator = vec4<u32>(round(color * 4080.));
+  return vec4<f32>(numerator / 16u) * (1. / 255.);
+}
+
+// The aligned 2:1 byte path has no partial footprint at an outer edge.
+// Widen the four premultiplied bytes before summing and truncate once,
+// rather than rounding the average in each sampled mip level.
+fn matrix_half_box(position: vec2<f32>) -> vec4<f32> {
+  let first = vec2<i32>(floor(position) * 2. + params.weights[1].xy);
+  if (any(first < vec2<i32>(0)) || any(first + vec2<i32>(1) >= vec2<i32>(params.source_size))) {
+    return vec4<f32>(0.);
+  }
+  let sum = textureLoad(source, first, 0)
+    + textureLoad(source, first + vec2<i32>(1, 0), 0)
+    + textureLoad(source, first + vec2<i32>(0, 1), 0)
+    + textureLoad(source, first + vec2<i32>(1, 1), 0);
+  // Four normalized byte texels sum within half a level of the exact
+  // integer sum. Recover that sum before division, not its average.
+  return vec4<f32>(vec4<u32>(round(sum * 255.)) / 4u) / 255.;
+}
+
+fn matrix_rotated_coverage(position: vec2<f32>, source_px: vec2<f32>) -> vec4<f32> {
+  let guard = vec2<f32>(1.);
+  let size = params.source_size;
+  if (any(source_px < -guard) || any(source_px >= size + guard)) {
+    return vec4<f32>(0.);
+  }
+  // Interior samples still need just one hardware bilinear read.
+  var coverage = 1.;
+  if (any(source_px < guard) || any(source_px >= size - guard)) {
+    let a = params.weights[2];
+    let b = params.weights[3];
+    let c = params.weights[4];
+    let d = params.weights[5];
+    let polygon = ConvexScanVertices(a.xy, a.zw, b.xy, b.zw, c.xy, c.zw, d.xy, d.zw);
+    let s = params.weights[6];
+    let t = params.weights[7];
+    let slopes = ConvexScanSlopes(s.x, s.y, s.z, s.w, t.x, t.y, t.z, t.w);
+    let scan = params.weights[8];
+    coverage = convex_pixel_coverage(position, polygon, u32(scan.x), slopes, scan.y);
+    if (coverage == 0.) {
+      return vec4<f32>(0.);
+    }
+  }
+  // The quad owns geometric coverage. Clamp the filter taps at the
+  // texture extent so a transparent outside tap cannot fade it twice.
+  return textureSampleLevel(source, source_sampler, source_px / size, 0.) * coverage;
+}
+
 // A separable rectangle morphology pass. Coordinates refer to integer
 // device texels, including the offset between source and output origins.
 // Transparent exterior is neutral for dilation and absorbing for erosion.
@@ -155,11 +212,12 @@ fn morphology(centre: vec2<f32>, axis: u32, dilate: bool) -> vec4<f32> {
     return vec4<f32>(0.);
   }
   var value = vec4<f32>(select(1., 0., dilate));
-  let origin = vec2<i32>(centre);
+  let fixed = vec2<i32>(centre);
+  let varying_axis = vec2<u32>(0u, 1u) == vec2<u32>(axis);
   for (var i = i32(max(0., first)); i <= i32(min(f32(size[axis] - 1), last)); i += 1) {
     // `select` instead of `tap[axis] = i`: FXC (D3D12 without DXC) rejects
     // writes through a dynamic vector index (error X3500).
-    let tap = select(vec2<i32>(origin.x, i), vec2<i32>(i, origin.y), axis == 0u);
+    let tap = select(fixed, vec2<i32>(i), varying_axis);
     let sample = textureLoad(source, tap, 0);
     if (dilate) {
       value = max(value, sample);
@@ -250,13 +308,38 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
   let remaining = select(1. - pos, pos, reversed);
   let weight = mix(1., remaining, 0.7);
   let sample_position = 1. / (1. + magnitude) - remaining / (1. + magnitude * weight);
-  let origin = vec2<i32>(floor(local));
-  let along = i32(floor(select(sample_position, 1. - sample_position, reversed) * params.source_size[axis]));
-  let texel = select(vec2<i32>(origin.x, along), vec2<i32>(along, origin.y), axis == 0u);
+  let sample_texel = i32(floor(select(sample_position, 1. - sample_position, reversed) * params.source_size[axis]));
+  let texel = select(vec2<i32>(floor(local)), vec2<i32>(sample_texel),
+      vec2<u32>(0u, 1u) == vec2<u32>(axis));
   return textureLoad(source, clamp(texel, vec2<i32>(0), vec2<i32>(params.source_size) - vec2<i32>(1)), 0);
 }
 
+fn sample_bounded_source(position: vec2<f32>) -> vec4<f32> {
+  let linear = params.weights[0];
+  let offset = params.weights[1].xy;
+  let rect = params.weights[2];
+  let local = vec2<f32>(
+    linear.x * position.x + linear.z * position.y,
+    linear.y * position.x + linear.w * position.y,
+  ) + offset;
+  if (!(all(rect.xy < rect.zw) && all(local >= rect.xy) && all(local <= rect.zw))) {
+    return vec4<f32>(0.);
+  }
+  let source_px = position - params.source_origin;
+  if (params.mode == 17u &&
+      (any(source_px < vec2<f32>(0.5)) || any(source_px > params.source_size - vec2<f32>(0.5)))) {
+    return matrix_decal_bilinear(source_px);
+  }
+  if (any(source_px < vec2<f32>(0.)) || any(source_px >= params.source_size)) {
+    return vec4<f32>(0.);
+  }
+  return textureSampleLevel(source, source_sampler, source_px / params.source_size, 0.);
+}
+
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
+  if (params.mode == 15u) {
+    return matrix_half_box(input.position.xy);
+  }
   if (params.mode == 14u) {
     return viewport_stretch(input.position.xy);
   }
@@ -266,26 +349,20 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
       select(0u, 1u, params.direction.y != 0.), params.mode == 10u,
     );
   }
-  if (params.mode == 5u) {
-    // A bounded blur masks the pre-filter copy of the backdrop, not the
-    // output. Test texel centres in widget-local coordinates to preserve the
-    // actual quad, including rotation/skew, rather than its enclosing box.
-    let position = floor(input.uv * params.output_size) + vec2<f32>(0.5);
-    let linear = params.weights[0];
-    let offset = params.weights[1].xy;
-    let rect = params.weights[2];
-    let local = vec2<f32>(
-      linear.x * position.x + linear.z * position.y,
-      linear.y * position.x + linear.w * position.y,
-    ) + offset;
-    if (!(all(rect.xy < rect.zw) && all(local >= rect.xy) && all(local <= rect.zw))) {
-      return vec4<f32>(0.);
+  if (params.mode == 5u || params.mode == 17u) {
+    let center = floor(input.uv * params.output_size) + vec2<f32>(0.5);
+    if (params.mode == 17u) {
+      let position = center * params.direction;
+      // The bounded prefilter averages four neighboring
+      // taps. Each tap obeys the local sampling rectangle independently.
+      return 0.25 * (
+        sample_bounded_source(position + vec2(-1., -1.)) +
+        sample_bounded_source(position + vec2( 1., -1.)) +
+        sample_bounded_source(position + vec2(-1.,  1.)) +
+        sample_bounded_source(position + vec2( 1.,  1.))
+      );
     }
-    let source_px = position - params.source_origin;
-    if (any(source_px < vec2<f32>(0.)) || any(source_px >= params.source_size)) {
-      return vec4<f32>(0.);
-    }
-    return textureSampleLevel(source, source_sampler, source_px / params.source_size, 0.);
+    return sample_bounded_source(center);
   }
   if (params.mode == 3u) {
     // Box downsample by `direction` (the factor): the average of the
@@ -330,7 +407,7 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
         sum += textureLoad(source, vec2<i32>(x, y), 0) * w * h;
       }
     }
-    return sum / ((end.x - start.x) * (end.y - start.y));
+    return matrix_mip_store(sum / ((end.x - start.x) * (end.y - start.y)));
   }
   if (params.mode == 12u || params.mode == 13u) {
     let xy = input.position.xy;
@@ -364,16 +441,16 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
         }
       }
     }
-    return sum;
+    return matrix_mip_store(sum);
   }
   // UV already addresses output pixel centers. Keep source coordinates in
   // that convention so upsampling retains coverage at the first texel.
   var px = input.uv * params.output_size * params.direction - params.source_origin;
-  if (params.mode == 2u || params.mode == 4u || params.mode == 6u || params.mode == 8u) {
+  if (params.mode == 2u || params.mode == 4u || params.mode == 6u || params.mode == 8u || params.mode == 16u) {
     // An affine resample (ImageFilter.matrix): the output pixel position
     // maps through [a c e; b d f], packed in the first weights. Mode 4
     // samples the nearest texel (FilterQuality.none).
-    let position = input.uv * params.output_size;
+    let position = select(input.uv * params.output_size, input.position.xy, params.mode == 16u);
     let linear = params.weights[0];
     let offset = params.weights[1].xy;
     px = vec2<f32>(
@@ -384,9 +461,20 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
       px = floor(px) + vec2<f32>(0.5);
     }
   }
+  if (params.mode == 16u) {
+    return matrix_rotated_coverage(input.position.xy, px);
+  }
   let level = select(0., params.weights[1].z, params.mode == 6u);
   if (params.sampling_mode == 0u && params.mode == 6u) {
-    return matrix_decal_mipmap(px, level);
+    let color = matrix_decal_mipmap(px, level);
+    if (level > 0. && params._padding != 0u) {
+      // Pack the reconstructed byte sample with the reference's half-up
+      // rule instead of relying on the texture attachment's rounding mode.
+      // The tiny sub-byte guard covers float error from normalized taps
+      // just below a true half, e.g. 2.499999 instead of 2.5.
+      return floor(color * 255. + 0.5001) * (1. / 255.);
+    }
+    return color;
   }
   if (params.sampling_mode == 0u && params.mode == 2u) {
     return matrix_decal_bilinear(px);

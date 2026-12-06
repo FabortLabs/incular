@@ -13,12 +13,25 @@ size, offset, dirty flags, optional baseline, and render identifier. The outer
 box measures 63 × 88 with the aligned child at (26, 43); changing the width
 to 54 recomputes the outer width to 64 and the child x offset to 27.
 
-The four level-specific comparisons are partial: Incular exposes retained
-layout information, but does not reproduce Flutter’s RenderBox text or private
-wrapper hierarchy. The painter error case is partial as well. Incular reports
+The debug, fine and hidden level comparisons remain partial: Incular
+exposes retained layout information, but does not reproduce Flutter’s
+RenderBox text or private wrapper hierarchy. The painter error case is partial as well. Incular reports
 the actual number of unclosed saves separately from a restore without a save
 and tests that subsequent recordings work, but it does not attach Flutter's
 BoxPainter diagnostics subtree.
+
+## Info-level colors and geometry
+
+The unchanged original at line 75 passed. The mounted native counterpart
+checks the actual retained Info-level snapshot at 3× device scale: the
+background and foreground are each 53 × 78 and the child is 25 × 33. The
+three reported ARGB colors equal the painted colors, including the
+foreground's alpha of 127. Flattening the actual paint transforms verifies
+the backgrounds at (5, 5) and (26, 43), followed by the foreground at
+(5, 5). All 15 focused native diagnostic and animated-Container tests
+passed. This is a paired mismatch: Flutter additionally prints the Dart
+wrapper hierarchy and asset ImageConfiguration, which the native
+snapshot does not expose.
 
 ## Focus when a shadow moves from foreground to background
 

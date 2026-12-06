@@ -79,3 +79,94 @@ lifecycle comparison adds no upstream registration credit.
 
 The pinned probe and 38 focused native scroll-policy, pointer and
 painting checks passed.
+
+## Square automatic thumb on desktop
+
+Pinned Flutter's neutral Linux policy mounts an actual default
+RawScrollbar. It paints no pixels before scrolling, then a six-pixel
+square thumb on a red viewport, and returns to the clean red frame
+after the fade. The active thumb has 19 fully covered rows and one
+fractional row. Incular's automatic painter incorrectly rounded both
+ends; at (74, 4) it left bare red instead of (228, 75, 75, 255).
+
+Automatic thumb and track drawing now use the neutral square shape.
+All 7,680 active pixels agree with Flutter, including the fractional
+edge, and the tested idle and post-fade frames stay plain red.
+Explicit radius and track-style painting remain separate and still
+pass their required Vulkan checks. The pinned probe and 59 selected
+Rust input, fade, and wgpu tests passed. This probe is authored.
+
+### Moving the automatic bar on a live direction change
+
+Changing a mounted vertical viewport from LTR to RTL moves Flutter's
+visible desktop thumb from the physical right edge to the left. This
+keeps its measured y position, the same scroll position, and the same
+viewport element. The old native right-edge assumption left x=0
+unpainted after the change.
+
+The lowered scrollbar policy now follows the inherited direction.
+The active paint and pointer geometry share the selected edge; the
+larger hit region moves with it. A horizontal scrollbar stays on the
+bottom, independently of its main-axis reversal.
+
+The pinned probe and required Vulkan readback match every active
+pixel after the flip. Both native box and sliver viewports retain the
+same keyed element; a touch on the previous edge no longer owns the
+drag, and a touch on the new thumb does. All 60 focused tests passed.
+
+### Nearest MediaQuery padding
+
+A pinned Linux CustomScrollView paints its automatic thumb inside
+asymmetric media padding. At offset 192 the same 80 × 96 viewport
+uses the right-hand box (68, 37)–(74, 55). Replacing the padding and
+switching to RTL moves that box to (7, 41)–(13, 59), without changing
+the scroll position. Incular previously painted at the raw viewport
+edge and left the expected inset positions empty.
+
+The automatic decoration now inherits media padding and uses the same
+padding, usable track, and minimum thumb calculation as the explicit
+RawScrollbar. Without padding it keeps the existing box geometry.
+The pinned and required Vulkan captures compare every pixel in both
+live configurations, including the old edge where no ink remains.
+
+The pinned test and 65 focused native input, semantics, and GPU
+checks passed. This comparison is authored.
+
+The explicit RawScrollbar already followed the nearest MediaQuery.
+A companion pinned and wgpu readback now verifies both inset frames
+and checks that an explicit zero padding keeps the thumb at the
+physical edge, overriding the inherited value. No explicit-bar
+production change was needed.
+
+## Horizontal automatic thumb at fractional edges
+
+The authored pinned Linux case and the mounted Vulkan wgpu fixture
+check a horizontal 96 × 80 viewport at offset 96. All 23,040 pixels
+agree across the initial LTR frame, the updated RTL frame, and a live
+padding change. Both one-half-pixel thumb edges have the same
+straight-RGBA coverage, the 18 × 6 thumb stays square, and the rest of
+the viewport has no border.
+
+The same mouse drag does nothing on the old physical bottom edge
+but moves the thumb on its actual padded track. In RTL, a 14.5 px
+leftward drag moves the scroll offset from 96 to 192 in both engines.
+Flutter paints the old horizontal thumb placement for one frame after
+the direction change. Incular updates its paint and hit geometry in the
+first new frame; the difference is retained rather than adding a delay.
+These are authored probes and add no original registration credit.
+
+### Moving the track during a held drag
+
+Pinned Flutter's neutral desktop scrollbar starts at offset 96. A
+14.5 px horizontal drag reaches offset 192. Changing the leading padding
+then moves the track by eight pixels but leaves 58 px of thumb travel.
+One more pixel in the drag direction moves to 198.62069 in both LTR and
+RTL, without restarting the drag.
+
+Incular previously interpreted the moved track as pointer motion:
+the same extra pixel in LTR drove the content backward to 145.65517.
+Automatic and explicit thumbs now share the press-relative calculation.
+Track placement can change the painted and hit geometry without shifting
+the origin of an already captured drag. Two pinned authored variants, 53 focused
+native scrollbar tests, and two required Vulkan pixel checks passed.
+This is not an additional original registration.

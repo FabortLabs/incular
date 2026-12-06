@@ -147,3 +147,18 @@ Dart exposes null for an unaffiliated color, while Incular stores
 an effective fallback color and separate explicit paint state.
 The original becomes a paired value-representation difference.
 The native readback and nine focused neighboring checks passed.
+
+### The declared color is nullable
+
+`TextStyle::specified_color` now exposes the optional plain color
+without changing the existing Rust storage field. It returns
+`None` when a foreground paint wins or the style specifies no color,
+and distinguishes an explicitly white color from the default
+fallback. The run-style projection reads the same accessor.
+
+The unchanged pinned :506 case and its Rust counterpart check the
+actual nullable color and foreground paint for each original
+merge, apply, and interpolation case. The inks are checked separately
+through the existing mounted wgpu replay. The original now has a
+paired match for the asserted public values, not for Rust/Dart
+storage layout or full cross-renderer text outlines.

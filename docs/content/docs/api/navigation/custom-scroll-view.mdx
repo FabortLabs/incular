@@ -69,3 +69,9 @@ fn main() {
 
 Related: [`SliverList`](/docs/api/navigation/sliver-list),
 [`Sliver Headers`](/docs/api/navigation/sliver-headers).
+
+
+Use `SliverLayoutBuilder::reactive_sliver` when the returned sliver depends
+on a signal as well as its layout constraints. A signal update requests
+layout even when the viewport's descriptor and center key stay the same.
+Read signals in the callback and write them in events or state setters.

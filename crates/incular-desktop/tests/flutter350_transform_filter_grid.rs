@@ -107,3 +107,94 @@ fn the_transform_filter_grid_matches_fill_positions_and_reports_raster_edges() {
         assert!(max_alpha[cell] <= alpha, "cell {cell} edge alpha");
     }
 }
+
+#[test]
+fn matrix_color_and_composed_filters_replay_exact_pixels_when_toggled() {
+    use incular_core::Transform as Matrix;
+    use incular_rendering::{BlendMode, ColorFilter, ImageFilter};
+
+    let shift = ImageFilter::matrix(Matrix::translation(Offset::new(24., 0.)));
+    let tint = ImageFilter::color(
+        ColorFilter::mode(Color::rgba(255, 0, 0, 255), BlendMode::SrcIn).unwrap(),
+    );
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for retained matrix filtering: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let composed = ImageFilter::compose(shift.clone(), tint.clone());
+    let singular = ImageFilter::matrix(Matrix::scale(0.));
+    for (filter, translates, colors, collapses) in [
+        (shift.clone(), true, false, false),
+        (tint.clone(), false, true, false),
+        (composed.clone(), true, true, false),
+        (singular, false, false, true),
+    ] {
+        check_filter_updates(
+            &mut renderer,
+            [true, false, true, false]
+                .map(|enabled| (filter.clone(), enabled, translates, colors, collapses)),
+        );
+    }
+    check_filter_updates(
+        &mut renderer,
+        [
+            (shift.clone(), true, true, false, false),
+            (tint, true, false, true, false),
+            (composed.clone(), true, true, true, false),
+            (composed, false, false, false, false),
+            (shift, true, true, false, false),
+        ],
+    );
+}
+
+fn check_filter_updates<const N: usize>(
+    renderer: &mut WgpuRenderer,
+    frames: [(incular_rendering::ImageFilter, bool, bool, bool, bool); N],
+) {
+    use incular_config::Alignment;
+    use incular_widgets::{Align, ImageFiltered};
+
+    const VIEW: Size = Size {
+        width: 60.,
+        height: 40.,
+    };
+    let blue = Color::rgba(0, 0, 255, 255);
+    let scene = |filter, enabled| -> Widget {
+        RepaintBoundary::new(Align::new(
+            Alignment::TOP_LEFT,
+            ImageFiltered::new(filter, Widget::box_(Size::new(12., 10.), blue))
+                .unwrap()
+                .enabled(enabled),
+        ))
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(frames[0].0.clone(), frames[0].1)).unwrap();
+    for (filter, enabled, translates, colors, collapses) in frames {
+        tree.update(root, scene(filter, enabled)).unwrap();
+        tree.layout(Constraints::tight(VIEW)).unwrap();
+        let _ = tree.paint();
+        let scene = tree.record_repaint_boundary_for_image(root, 1.).unwrap();
+        let capture = renderer.capture_layer_image(&scene).unwrap();
+        let left = if enabled && translates { 24 } else { 0 };
+        assert_eq!((capture.width, capture.height), (60, 40));
+        for (index, pixel) in capture.rgba8.chunks_exact(4).enumerate() {
+            let x = index % 60;
+            let y = index / 60;
+            let expected = if !(enabled && collapses) && y < 10 && (left..left + 12).contains(&x) {
+                if enabled && colors {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 0, 255, 255]
+                }
+            } else {
+                [0; 4]
+            };
+            assert_eq!(pixel, expected, "enabled={enabled}, ({x}, {y})");
+        }
+    }
+}

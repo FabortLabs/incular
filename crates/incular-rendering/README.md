@@ -40,7 +40,31 @@ lowering rectangle and glyph operations.
 
 `PaintCommand::Image` carries an `ImageHandle`, a pixel-space source rectangle,
 and a local logical destination rectangle. It follows normal painter order,
-transforms, and clipping without exposing GPU resources.
+transforms, and clipping without exposing GPU resources. Use
+`Canvas::draw_image`, `draw_image_rect`, or `draw_image_nine` with
+`CanvasImagePaint` for source-over drawing with optional filtering.
+The rectangle API crops an out-of-image source proportionally;
+nine-slices keep a shared edge when the destination is smaller
+than their borders. `draw_atlas` accepts typed `AtlasSprite` regions
+and anchored `RSTransform` placements. `draw_raw_atlas` accepts packed
+Flutter-style transform, source and ARGB arrays and validates the entire
+input before recording any draw. `Canvas::save_clip_rect` can keep a
+rectangle with `ClipOp::Intersect` or cut a hole with `ClipOp::Difference`.
+The explicit antialias flag selects hard or fractional edges, and
+`restore` recovers the previous clip. `Canvas::save_opacity_layer` isolates
+source-over drawing and applies the requested opacity once on restore.
+An optional local bounds rectangle crops an unfiltered group, not later draws.
+`save_layer` also accepts a color filter and blend mode. Restore applies
+source opacity, filtering, and then blending. When transparent source pixels
+would change the output, compositing uses the full prior clip.
+`Vertices` records immutable indexed triangles, strips, or fans.
+`Canvas::draw_solid_vertices` paints them in input order with hard edges
+and a single source-over color. For a colored mesh, add one color per
+position with `Vertices::with_colors`, then call `draw_colored_vertices`
+with the source opacity. Interpolation is premultiplied per vertex.
+`draw_gradient_vertices` can mix linear, radial, and sweep shaders with
+those colors. `draw_linear_gradient_vertices` is the linear shortcut. Add per-vertex shader coordinates with `with_texture_coordinates`;
+otherwise the vertex positions are used.
 
 `LayerTree` stores stable generational `Picture`, `Transform`, and
 `ClipRect` layers. Pictures retain `Arc<DisplayList>` payloads, transforms and
@@ -109,6 +133,10 @@ tree changes nothing. `SlotTable::entry_at` evaluates it on the CPU, and
 `LayerTree::slot_animations_end` says how long frames must keep coming.
 
 ## Gaussian effects
+
+`GaussianBlur::after_bounded_placement` projects the sigmas of a bounded
+foreground or backdrop blur into target space. The sampling rectangle
+keeps its local coordinates and is transformed separately by the renderer.
 
 `GaussianBlur` and `DropShadowEffect` are renderer-neutral descriptions. Their
 sigma values are logical pixels and are normalized (`< 0` and non-finite values

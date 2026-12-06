@@ -13,6 +13,16 @@ use std::{
     time::Duration,
 };
 
+/// The window-local lifecycle flag captured by focus callbacks.
+#[derive(Clone)]
+pub(crate) struct SelectionFocusActivity(pub(crate) Rc<Cell<bool>>);
+
+impl Default for SelectionFocusActivity {
+    fn default() -> Self {
+        Self(Rc::new(Cell::new(true)))
+    }
+}
+
 type HapticHandler = Rc<dyn Fn(incular_platform::HapticFeedbackType)>;
 
 /// A window-local handle stays current when the embedder replaces its sink.
@@ -193,11 +203,12 @@ pub(super) fn with_recursive_tree_stack<R>(f: impl FnOnce() -> R) -> R {
 
 pub(crate) use context::LayoutBuilderCallback;
 pub(crate) use context::MediaQueryTextScale;
-pub(crate) use context::missing_widgets_localizations;
 pub use context::{
     BuildContext, DisposableBuildContext, DisposableBuildContextError, InheritedScopeValue,
-    debug_check_has_media_query, debug_check_has_table, debug_check_has_widgets_localizations,
+    RawGestureLayoutError, debug_check_has_media_query, debug_check_has_table,
+    debug_check_has_widgets_localizations,
 };
+pub(crate) use context::{missing_media_query, missing_widgets_localizations};
 pub use descriptors::*;
 pub(crate) use specs::WidgetKind;
 pub use specs::{
@@ -213,7 +224,8 @@ use semantics::widget_text;
 pub(crate) use widget::WidgetType;
 use widget::{
     fractional_constraints, physical_scroll_offset, scroll_constraints, scroll_delta_for_axis,
-    scroll_size, scroll_translation, scroll_viewport_extent, sliver_anchor, sliver_viewport_size,
+    scroll_size, scroll_translation, scroll_viewport_extent, sliver_anchor, sliver_mirror_origin,
+    sliver_precision_origin, sliver_scroll_translation, sliver_viewport_size,
     unconstrained_constraints,
 };
 
@@ -511,12 +523,21 @@ struct ElementScrollingState {
     advanced_child_keys: Vec<AdvancedChildKey>,
     sliver_delegate_revision: u64,
     sliver_scroll_revision: u64,
+    packed_grids: Option<Box<PackedGridColumns>>,
     /// Offset used by the last completed sliver layout.
     sliver_layout_offset: Option<f32>,
     scoped_media_rows: Option<Box<SliverScopedMediaRows>>,
     /// Last consumed wheel-controller revision, mirroring
     /// `sliver_scroll_revision`.
     wheel_scroll_revision: u64,
+}
+
+/// Full scope paths and physical column counts for packed grids. Reuse
+/// both buffers so ordinary scrolling does not allocate a reflow journal.
+#[derive(Default)]
+struct PackedGridColumns {
+    last: Vec<crate::scrolling::PackedGridReport>,
+    scratch: Vec<crate::scrolling::PackedGridReport>,
 }
 
 /// Owns only the binding installed by this viewport, not one supplied by a
@@ -575,6 +596,8 @@ struct ElementAuxiliaryState {
     /// The overscroll indicator of a scroll view that paints one, fed by its own
     /// notifications and kept apart from the notification listeners above.
     overscroll_indicator: Option<OverscrollIndicatorRegistration>,
+    /// Horizontal then vertical. Desktop and undecorated grids allocate no pair.
+    grid_overscroll_indicators: Option<Box<[Option<OverscrollIndicatorRegistration>; 2]>>,
     action_listener_registrations: Option<incular_gestures::ActionListenerRegistrations>,
     edit_transform_subscription: Option<incular_core::reactivity::Subscription>,
     edit_changed_subscription: Option<incular_text::TextEditingSubscription>,
@@ -760,6 +783,15 @@ impl InvalidationCause {
         }
     }
 }
+/// States of Flutter visibility that have different child wrapper identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum VisibilityRetentionTopology {
+    MaintainedSize,
+    Offstage,
+    OffstageWithTickerGate,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HiddenLayout {
     Offstage,
@@ -816,6 +848,7 @@ pub struct TextFieldRender {
     pub(crate) scroll_physics: Option<incular_scroll::ScrollPhysics>,
     pub(crate) allow_implicit_caret_scrolling: bool,
     pub(crate) multiline: bool,
+    pub(crate) center_single_line: bool,
     pub(crate) min_lines: Option<usize>,
     pub(crate) max_lines: Option<usize>,
     pub(crate) expands: bool,
@@ -1003,6 +1036,7 @@ pub enum RenderKind {
     Flexible {
         flex: u32,
         fit: incular_config::FlexFit,
+        is_expanded: bool,
     },
     ListBody {
         direction: AxisDirection,
@@ -1030,6 +1064,7 @@ pub enum RenderKind {
         text_direction: TextDirection,
         text_baseline: Option<incular_text::TextBaseline>,
         row_decoration_slots: Option<Rc<Vec<usize>>>,
+        sparse_grid: Option<Rc<crate::layout::table::SparseTableGrid>>,
     },
     Stack {
         stack: incular_layout::Stack,
@@ -1192,6 +1227,7 @@ pub enum RenderKind {
     Transform {
         transform: CoreTransform,
         projection: Option<Rc<incular_core::Matrix4>>,
+        collapse_source_paint: bool,
         origin: Option<Offset>,
         alignment: Option<Alignment>,
         fraction: Option<Offset>,
@@ -1233,9 +1269,6 @@ pub enum RenderKind {
         sample_bounds: Option<Rect>,
         controller: Option<BlurController>,
     },
-    Morphology {
-        filter: incular_rendering::Morphology,
-    },
     ViewportStretch {
         axis: Axis,
         strength: f32,
@@ -1247,6 +1280,10 @@ pub enum RenderKind {
         color: Color,
         shadow_only: bool,
         controller: Option<DropShadowController>,
+    },
+    ImageFilterChain {
+        stages: Arc<[incular_rendering::ImageFilter]>,
+        enabled: bool,
     },
     ColorFiltered {
         filter: Box<ColorFilter>,
@@ -1291,6 +1328,33 @@ pub(crate) fn has_planar_perspective(matrix: &incular_core::Matrix4) -> bool {
 }
 
 impl RenderKind {
+    pub(crate) fn collapses_source_matrix_paint(&self) -> bool {
+        matches!(
+            self,
+            Self::Transform {
+                collapse_source_paint: true,
+                ..
+            }
+        )
+    }
+
+    pub(crate) fn paint_affine_content(&self, transform: CoreTransform) -> CoreTransform {
+        if self.collapses_source_matrix_paint() {
+            CoreTransform::scale(0.)
+        } else {
+            transform
+        }
+    }
+
+    pub(crate) fn paint_projective_content(&self, size: Size) -> Option<incular_core::Matrix4> {
+        let matrix = self.projective_content(size)?;
+        Some(if self.collapses_source_matrix_paint() {
+            incular_core::Matrix4::ZERO
+        } else {
+            matrix
+        })
+    }
+
     pub(crate) fn projective_content(&self, size: Size) -> Option<incular_core::Matrix4> {
         use incular_core::Matrix4;
         let Self::Transform {
@@ -1391,15 +1455,29 @@ struct ScrollBracket {
     /// so a vertical drag over a horizontal list scrolls the page). When the
     /// drag starts on that axis it replaces the fields above.
     cross: Option<Box<CrossScroll>>,
+    grid_axis_resolution: GridAxisResolution,
     /// A weighted or free grid pan drives its horizontal position in
     /// parallel with the main (vertical) bracket.
     parallel_grid: Option<ParallelGridDrive>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GridAxisResolution {
+    Contested,
+    TwoAxes,
+    RemainingAxis,
+}
+
 struct ParallelGridDrive {
     attachment: u64,
-    mode: crate::DiagonalDragBehavior,
+    pan: Rc<GridPanContact>,
     release: Rc<Cell<Option<ScrollDragRelease>>>,
+}
+
+struct GridPanContact {
+    mode: Cell<crate::DiagonalDragBehavior>,
+    origin: Cell<Option<Offset>>,
+    locked: Cell<Option<Axis>>,
 }
 
 /// The cross-axis drive of a [`ScrollBracket`], adopted when the drag starts
@@ -1436,6 +1514,7 @@ struct FlingFrame {
 
 #[derive(Clone, Copy)]
 enum ScrollFlingGeometry {
+    OrdinaryClamping((f32, f32, f32)),
     Nested((f32, f32, f32)),
     Rebound((f32, f32, f32)),
 }
@@ -1544,6 +1623,7 @@ struct ScrollbarDrag {
     /// Pointer position relative to the rendered thumb's top, fixed for this
     /// captured gesture. Keeping this anchor avoids snapping on a thumb press.
     grab_offset: f32,
+    motion: crate::advanced_scrolling::raw_scrollbar::ThumbDragMotion,
 }
 
 /// Snapshot of the active thumb drag for deterministic diagnostics.
@@ -1633,6 +1713,7 @@ struct ActiveGesture {
     /// The press landed on a button below every detector on the route,
     /// so the detectors left their tap recognizers to the button.
     yields_taps: bool,
+    projected_secondary_tap: bool,
 }
 
 /// Flutter's tap recognizer has one primary contact per mounted detector,
@@ -1749,13 +1830,11 @@ struct StaticSelection {
     extent: StaticSelectionPoint,
 }
 
-/// A nonempty selection keeps only its endpoint widgets alive. A lazy
-/// viewport can park these children, keeping the directed range stable
-/// without retaining every paragraph crossed by the pointer.
+/// Retains a selected descendant while its lazy viewport parks the row.
 struct SelectionKeepAlive {
-    element: ElementId,
     handle: crate::KeepAliveHandle,
     route: crate::notification::NotificationRoute,
+    seen: bool,
 }
 
 impl Drop for SelectionKeepAlive {
@@ -1846,22 +1925,7 @@ struct MeasuredOverlayGraft {
     entry: RenderObjectId,
 }
 
-#[derive(Clone)]
-enum PointerLocalTransform {
-    Affine(CoreTransform),
-    Projective(Rc<incular_core::Matrix4>),
-}
-
-impl PointerLocalTransform {
-    fn configure_recognizer(self, recognizer: &mut incular_gestures::PointerGestureRecognizer) {
-        match self {
-            Self::Affine(transform) => recognizer.set_local_transform(transform),
-            Self::Projective(matrix) => {
-                let _ = recognizer.set_local_projection(*matrix);
-            }
-        }
-    }
-}
+pub use incular_gestures::PointerLocalTransform;
 
 #[derive(Clone)]
 struct RawPointerRouteEntry {
@@ -2028,6 +2092,8 @@ struct InputState {
         incular_gestures::MonodragGestureRecognizer,
     >,
     raw_recognizers: HashMap<ElementId, HashMap<TypeId, Box<dyn GestureRecognizer>>>,
+    layout_gesture_factories:
+        HashMap<ElementId, Vec<incular_gestures::ErasedGestureRecognizerFactory>>,
     raw_gesture_streams: HashMap<GestureArenaKey, ActiveRawGesture>,
     raw_pointer_routes: HashMap<GestureArenaKey, RawPointerRoute>,
     /// Global and per-pointer observers, created only by explicit callers.
@@ -2105,6 +2171,8 @@ pub struct WidgetTree {
     // Their subpixel paint placement must survive a large content-space
     // translation before arriving at the viewport edge.
     precise_sliver_placements: FastHashMap<RenderObjectId, (RenderObjectId, CoreTransform)>,
+    // Keep ordinary affine paint queries off the extra ancestry walk.
+    paragraphs_with_omitted_children: FastHashSet<RenderObjectId>,
     root: Option<ElementId>,
     diagnostics: Diagnostics,
     #[cfg(debug_assertions)]
@@ -2141,6 +2209,8 @@ pub struct WidgetTree {
     /// Live elements keyed by a [`GlobalKey`], those parked for a move,
     /// and the keys claimed by the running reconciliation.
     global_keys: global_keys::GlobalKeyRegistry,
+    /// Local tile adoptions, created only while reflowing a packed grid.
+    grid_tile_reflow: Option<Box<reconciliation::GridTileReflow>>,
     /// Removed elements kept mounted while their motion exit plays.
     departures: departing::Departures,
     /// Running `view_transition`s, painted above the scene.
@@ -2193,10 +2263,10 @@ pub struct WidgetTree {
     #[cfg(debug_assertions)]
     semantic_role_issues: Vec<incular_semantics::SemanticRoleIssue>,
     semantic_ids: FastHashMap<ElementId, SemanticNodeId>,
-    /// Reserved identities for unplaced, still-mounted inline widgets.
-    parked_inline_semantic_ids: FastHashMap<ElementId, SemanticNodeId>,
-    /// Nodes lost to inline placement since the last semantic publication.
-    inline_semantic_parking_candidates: FastHashMap<SemanticNodeId, ElementId>,
+    /// Reserved identities for temporarily unpublished, still-mounted nodes.
+    parked_mounted_semantic_ids: FastHashMap<ElementId, SemanticNodeId>,
+    /// Mounted nodes whose identities may need to survive this semantic pass.
+    semantic_parking_candidates: FastHashMap<SemanticNodeId, ElementId>,
     /// Geometry before the scrolling viewport's visibility clip. Only
     /// partially visible nodes need a separate show-on-screen rectangle.
     semantic_reveal_bounds: FastHashMap<ElementId, Rect>,
@@ -2228,6 +2298,8 @@ pub struct WidgetTree {
     child_configuration_routes: semantics::child_configurations::ChildConfigurationRoutes,
     /// Whether the semantics pass runs; see [`WidgetTree::set_semantics_enabled`].
     semantics_enabled: bool,
+    // Only size-dependent CustomPainter regions observe this demand.
+    painter_semantics_demand: OnceCell<PainterSemanticsDemand>,
     /// The focused editor whose host clipboard permits semantic Paste.
     semantic_pasteable_editor: Option<ElementId>,
     /// Recording buffer reused by every picture repaint. A layer copies it
@@ -2251,7 +2323,13 @@ pub struct WidgetTree {
         Option<retained::TransientPaintOrder>,
     )>,
     static_selections: FastHashMap<ElementId, StaticSelection>,
-    selection_keep_alives: FastHashMap<ElementId, Vec<SelectionKeepAlive>>,
+    /// The first pointer edge of a direct selection command is not visible
+    /// until the other edge is provided.
+    pending_pointer_selection_edges: FastHashMap<ElementId, (StaticSelectionPoint, bool)>,
+    /// Identifies a fragment that originated a direct word selection, and
+    /// the last range that this sequence published.
+    paragraph_word_origins: FastHashMap<ElementId, (ElementId, TextRange, StaticSelection)>,
+    selection_keep_alives: FastHashMap<ElementId, FastHashMap<ElementId, SelectionKeepAlive>>,
     keyboard_selection_carets: FastHashMap<ElementId, KeyboardSelectionCarets>,
     /// Last command order for paint; it avoids sorting every selected leaf.
     selection_paint_order: FastHashMap<ElementId, Vec<SelectionMember>>,
@@ -2269,6 +2347,7 @@ pub struct WidgetTree {
     /// Popup roots filled by a view or measured Overlay. The empty part of
     /// this surface never claims pointer hits.
     layout_overlay_popups: FastHashSet<RenderObjectId>,
+    projected_view_overlay_roots: FastHashSet<RenderObjectId>,
     /// Popup roots whose coordinates no longer follow the declaration's ancestors.
     view_space_overlay_roots: FastHashSet<RenderObjectId>,
     /// Local-to-view transforms for measured Overlay roots; other detached
@@ -2298,6 +2377,8 @@ pub struct WidgetTree {
     updated_autofocus: Vec<focus::UpdatedAutofocus>,
     named_route_focus: focus::NamedRouteFocus,
     hosted_focus_chain: HostedFocusChain,
+    raw_observer_elements: BTreeSet<ElementId>,
+    raw_listener_order: std::cell::Cell<u64>,
     focus_debug: focus::FocusDebug,
     #[cfg(feature = "devtools")]
     deep_trace: Option<DeepTraceCapture>,
@@ -2310,10 +2391,17 @@ pub struct WidgetTree {
     _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
 }
 
+#[derive(Default)]
+struct PainterSemanticsDemand {
+    changed: incular_core::reactivity::DependencySource,
+    owner_epoch: Cell<u64>,
+}
+
 impl WidgetTree {
     /// Re-files `id` in the per-frame refresh indexes after its widget or
     /// environment changed.
     fn retrack(&mut self, id: ElementId) {
+        let previous_semantics_demand = self.painter_semantics_demand_before_change();
         if let Some(element) = self.elements.get(id.0)
             && let Some(render) = self.renders.get(element.render.0)
         {
@@ -2329,6 +2417,7 @@ impl WidgetTree {
                 element.tracked = tracked;
             }
         }
+        self.notify_painter_semantics_demand_change(previous_semantics_demand);
         self.sync_focus_node_binding(id);
     }
 
@@ -2345,6 +2434,7 @@ struct HostedFocusChain {
     target: Option<ElementId>,
     entries: Vec<(incular_gestures::FocusNode, bool)>,
     editor_keep_alive_aliases: Vec<ElementId>,
+    raw_observers: Vec<(u64, ElementId)>,
     dirty: bool,
 }
 
@@ -2594,12 +2684,15 @@ impl TrackedElements {
                         | RenderKind::FittedBox { .. }
                         | RenderKind::Opacity { .. }
                         | RenderKind::Blur { .. }
-                        | RenderKind::Morphology { .. }
                         | RenderKind::DropShadow { .. }
                         | RenderKind::ColorFiltered { .. }
                         | RenderKind::Blend { .. }
                         | RenderKind::ShaderMask { .. }
                         | RenderKind::BackdropFilter { .. }
+                ) || matches!(
+                    render,
+                    RenderKind::TwoDimensionalScrollView { config }
+                        if config.overscroll_styles.iter().any(|style| *style != crate::scroll_behavior::OverscrollStyle::None)
                 ) || matches!(
                     render,
                     RenderKind::CustomLayout {

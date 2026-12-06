@@ -311,6 +311,13 @@ impl KeepAlive {
         &self.child
     }
 
+    /// The ancestor types reported in parent-data diagnostics. Both sliver
+    /// lists and two-dimensional viewports can consume the same request.
+    #[must_use]
+    pub fn debug_typical_ancestor_widget_description(&self) -> &'static str {
+        "SliverWithKeepAliveWidget or TwoDimensionalViewport"
+    }
+
     #[must_use]
     pub fn request(&self) -> KeepAliveRequest {
         KeepAliveRequest {

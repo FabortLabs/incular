@@ -391,3 +391,39 @@ fn vertical_flex_aspect_ratio_cross_intrinsic_uses_child_height_not_view_height(
         Some(0.)
     );
 }
+
+#[test]
+fn ignored_baseline_still_contributes_its_dry_size_to_a_row() {
+    use incular_config::MainAxisSize;
+    use incular_text::TextBaseline;
+    use incular_widgets::{IgnoreBaseline, Row, internal::Key};
+
+    for (ignore, baseline, short_top) in [(true, 12., 0.), (false, 36., 24.)] {
+        let Some(mut tree) = flutter_font_tree() else {
+            return;
+        };
+        let tall = letter_text("a", 48.);
+        let tall = if ignore {
+            Widget::from(IgnoreBaseline::new(tall))
+        } else {
+            tall.into()
+        };
+        let short = Widget::from(letter_text("a", 16.)).with_key("short");
+        let row = Row::new([tall, short])
+            .text_direction(TextDirection::Ltr)
+            .cross_axis_alignment(CrossAxisAlignment::Baseline)
+            .text_baseline(TextBaseline::Alphabetic)
+            .main_axis_size(MainAxisSize::Min);
+        let root = tree.mount(row.into()).unwrap();
+        let id = tree.render_id(root).unwrap();
+        let bounds = Constraints::at_most(100., 100.);
+        assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(64., 48.)));
+        assert_eq!(tree.dry_alphabetic_baseline(id, bounds), Some(baseline));
+        assert_eq!(tree.element_layout_size(root), None);
+        tree.layout(bounds).unwrap();
+        let short = tree.element_with_key(&Key::from("short")).unwrap();
+        assert_eq!(tree.root_layout_size(), Some(Size::new(64., 48.)));
+        assert_eq!(tree.baseline(id), Some(baseline));
+        assert_eq!(tree.element_bounds(short).unwrap().origin.y, short_top);
+    }
+}

@@ -133,3 +133,57 @@ element and render ID survive. This verifies built-in compatible
 owners, not the upstream fixture's arbitrary typed string field or
 user-supplied render subclasses, so :458 stays partial. Six native
 parent-data diagnostics and retained-layout tests passed.
+
+## Intrinsic sizing must not lay out a Stack to guess its size
+
+The authored pinned `layout_builder_intrinsic_boundary_reference_test.dart`
+compares Stack, IndexedStack, and a Positioned with all offsets unset.
+An intrinsic width query rejects a participating LayoutBuilder before
+running its callback. A genuinely positioned LayoutBuilder contributes
+no intrinsic width: an ordinary 30 × 10 sibling determines the stack
+extent, and the positioned builder runs once at its real tight 17 px
+width during actual layout.
+
+The native baseline ran a non-positioned builder when a dry query
+returned no result, because the fallback laid out the whole Stack.
+The normal dry result still short-circuits. The fallback now measures
+only non-positioned children and forwards the existing unsupported
+intrinsic diagnostic instead of running application code. The original
+positioned path still invokes the builder exactly once. All four
+authored Flutter checks and 24 focused native tests passed. These
+authored checks add no original registration credit.
+
+## Non-mutating Stack and IndexedStack size
+
+The authored `render_stack_dry_layout_test.dart` measures both render
+stacks under all three fit policies. Ordinary children measuring
+21 × 9 and 15 × 25 yield 25 × 25 for loose and passthrough with
+a 25 px parent minimum; expand gives 100 × 80. IndexedStack still
+uses both children even when only the first paints. An all-unset
+Positioned participates; the separate 90 × 60 overlay with actual
+positioning takes no part in the measurement and is laid out only
+with the real layout. The dry query leaves the cold stack unlaid-out.
+
+Empty stacks fill 80 × 60 with bounded constraints and take the
+13 × 16 minima when the width is unbounded. A positioned-only stack
+fills under bounded constraints, but Flutter rejects the unbounded
+case. The native optional dry query returns no size for that case
+rather than claiming a finite result. It reuses the existing
+stack-size calculation without measuring the positioned subtree.
+These authored comparisons add no original registration credit.
+Both pinned authored tests and all 24 focused native checks passed.
+
+## Dry text baselines follow projected stack placement
+
+The pinned and native tests use FlutterTest glyph metrics and an
+actual 120 × 100 stack. A dry request at 120 × 70 changes centered
+text from baseline 55 to 40, and bottom-positioned text from 92
+to 62. Top-positioned text stays at 18. A plain Stack takes the
+lowest numerical baseline (18); IndexedStack uses only the selected
+child and returns none with no selection. Dry queries preserve the
+live size and placement until actual layout.
+
+Incular now measures the same stack size first and calculates the
+positioned child's bounds and offset without changing layout state.
+Three pinned authored tests and 33 focused native checks passed.
+This does not add an upstream registration.

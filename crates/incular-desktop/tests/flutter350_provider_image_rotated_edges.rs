@@ -17,6 +17,12 @@ const FLUTTER_AA: &[u8; 120 * 120] = include_bytes!(
     "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_rotated_image_aa_120x120.alpha8"
 );
 
+// Default hard coverage, captured at the same coordinates and in the same
+// mounted Flutter scene as the antialiased fixture.
+const FLUTTER_HARD: &[u8; 120 * 120] = include_bytes!(
+    "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_rotated_image_hard_120x120.alpha8"
+);
+
 fn renderer() -> Option<WgpuRenderer> {
     match pollster::block_on(WgpuRenderer::new_headless()) {
         Ok(renderer) => Some(renderer),
@@ -34,14 +40,29 @@ fn rotated_widget(image: impl Into<Widget>) -> Widget {
 }
 
 fn capture(renderer: &mut WgpuRenderer, tree: &mut WidgetTree, boundary: ElementId) -> Vec<u8> {
-    tree.layout(Constraints::tight(Size::new(800., 600.)))
-        .unwrap();
+    capture_at_scale(renderer, tree, boundary, Size::new(800., 600.), 1.)
+}
+
+fn capture_at_scale(
+    renderer: &mut WgpuRenderer,
+    tree: &mut WidgetTree,
+    boundary: ElementId,
+    logical: Size,
+    scale: f32,
+) -> Vec<u8> {
+    tree.layout(Constraints::tight(logical)).unwrap();
     let _ = tree.paint();
     let record = tree
-        .record_repaint_boundary_for_image(boundary, 1.)
+        .record_repaint_boundary_for_image(boundary, f64::from(scale))
         .unwrap();
     let image = renderer.capture_layer_image(&record).unwrap();
-    assert_eq!((image.width, image.height), (800, 600));
+    assert_eq!(
+        (image.width, image.height),
+        (
+            (logical.width * scale) as u32,
+            (logical.height * scale) as u32
+        )
+    );
     image.rgba8
 }
 
@@ -57,28 +78,7 @@ fn the_default_rotated_provider_image_uses_a_hard_geometric_edge() {
         return;
     };
     let image = rotated(&mut renderer, Image::memory(BLUE_PNG));
-    let angle = std::f32::consts::PI / 180.;
-    let (sin, cos) = f64::from(angle).sin_cos();
-    let mut opaque = 0;
-    for y in 0..600 {
-        for x in 0..800 {
-            let at = ((800 * y + x) * 4) as usize;
-            let got: [u8; 4] = image[at..at + 4].try_into().unwrap();
-            assert!(
-                got == [0, 0, 255, 255] || got == [0, 0, 0, 0],
-                "pixel ({x},{y}): {got:?}"
-            );
-            opaque += usize::from(got[3] == 255);
-            let dx = f64::from(x) + 0.5 - 400.;
-            let dy = f64::from(y) + 0.5 - 300.;
-            let distance = (dx * cos + dy * sin).abs().max((dy * cos - dx * sin).abs());
-            // Avoid a half-open tie at the exact mathematical edge.
-            if (distance - 50.).abs() > 0.001 {
-                assert_eq!(got[3] == 255, distance < 50., "rotated footprint ({x},{y})");
-            }
-        }
-    }
-    assert!((9900..10_100).contains(&opaque));
+    assert_reference_rotated_image(&image, FLUTTER_HARD);
 }
 
 #[test]
@@ -103,56 +103,20 @@ fn opting_in_covers_only_pixels_touching_the_rotated_edge() {
     let hard_again = capture(&mut renderer, &mut tree, boundary);
     assert_eq!(default, hard_again);
     assert_ne!(default, image);
-    let (sin, cos) = f64::from(std::f32::consts::PI / 180.).sin_cos();
-    let radius = (sin + cos) * 0.5;
-    let mut partial = 0;
-    let mut opaque = 0;
-    let mut alpha_sum = 0;
-    for y in 0..600 {
-        for x in 0..800 {
-            let at = ((800 * y + x) * 4) as usize;
-            let got: [u8; 4] = image[at..at + 4].try_into().unwrap();
-            if got[3] != 0 {
-                assert_eq!(got[..3], [0, 0, 255], "straight color at ({x},{y})");
-            } else {
-                assert_eq!(got, [0, 0, 0, 0]);
-            }
-            alpha_sum += u64::from(got[3]);
-            partial += usize::from(got[3] != 0 && got[3] != 255);
-            opaque += usize::from(got[3] == 255);
-            let (x0, y0) = (f64::from(x) + 0.5 - 400., f64::from(y) + 0.5 - 300.);
-            let edge = (x0 * cos + y0 * sin).abs().max((y0 * cos - x0 * sin).abs());
-            if edge < 50. - radius - 0.001 {
-                assert_eq!(got[3], 255, "inside rotated footprint ({x},{y})");
-            } else if edge > 50. + radius + 0.001 {
-                assert_eq!(got[3], 0, "outside rotated footprint ({x},{y})");
-            }
-        }
+    assert_reference_rotated_image(&image, FLUTTER_AA);
+}
+
+fn assert_reference_rotated_image(image: &[u8], reference: &[u8; 120 * 120]) {
+    for (i, pixel) in image.chunks_exact(4).enumerate() {
+        let (x, y) = (i % 800, i / 800);
+        let alpha = if (340..460).contains(&x) && (240..360).contains(&y) {
+            reference[(y - 240) * 120 + (x - 340)]
+        } else {
+            0
+        };
+        let expected = [0, 0, if alpha == 0 { 0 } else { 255 }, alpha];
+        assert_eq!(pixel, expected, "pixel ({x},{y})");
     }
-    // The rotated square still covers 10,000 square device pixels. These
-    // bounds allow quantization of the fringe, not a new shaded border.
-    assert!((alpha_sum as f64 / 255. - 10_000.).abs() < 1.0);
-    assert_eq!((opaque, partial), (9800, 400));
-    let mut differing = 0usize;
-    let mut max_error = 0u8;
-    let mut total_error = 0u32;
-    for (index, &reference) in FLUTTER_AA.iter().enumerate() {
-        let x = index % 120 + 340;
-        let y = index / 120 + 240;
-        let alpha = image[(y * 800 + x) * 4 + 3];
-        let error = reference.abs_diff(alpha);
-        if error > 0 {
-            differing += 1;
-            assert!(
-                reference != 0 && reference != 255 || alpha != 0 && alpha != 255,
-                "fully covered and clear pixels must not flip at ({x},{y})",
-            );
-        }
-        max_error = max_error.max(error);
-        total_error += u32::from(error);
-    }
-    eprintln!("Flutter vs WGPU fringe: different={differing}, max={max_error}, sum={total_error}");
-    assert!(differing <= 400 && max_error <= 36 && total_error <= 6_600);
 }
 
 #[test]
@@ -820,4 +784,277 @@ fn zero_opacity_child_does_not_block_snapshot_or_lose_its_reveal_paint() {
             previous_tint = tint;
         }
     }
+}
+
+#[test]
+fn affine_image_coverage_matches_pinned_diagonal_translated_and_sheared_rects() {
+    use incular_core::{Offset, Rect, Transform as Affine};
+    use incular_image::ImageHandle;
+    use incular_rendering::{Canvas, CanvasImagePaint, ImageSampling};
+    use incular_widgets::CustomPaint;
+
+    // Centered 64 × 64 crops, first antialiased and then hard.
+    const CROPS: &[u8; 6 * 64 * 64] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_affine_image_quads_64x64.alpha8"
+    );
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let blue = ImageHandle::from_rgba8(100, 100, [0, 0, 255, 255].repeat(10_000)).unwrap();
+    let source = Rect::from_origin_size(Offset::ZERO, Size::new(100., 100.));
+    for (index, (side, degrees, shift, skew)) in [
+        (19., 45_f32, Offset::ZERO, 0.),
+        (42., 17., Offset::new(0.25, 0.375), 0.),
+        (28., 0., Offset::new(0.125, 0.625), -0.375),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let half = side / 2.;
+        let rect = Rect::from_origin_size(Offset::new(-half, -half), Size::new(side, side));
+        let transform = Affine::translation(Offset::new(400., 300.) + shift)
+            .then(Affine::rotation(degrees.to_radians()))
+            .then(Affine::from_coefficients([1., 0., skew, 1., 0., 0.]));
+        for aa in [true, false] {
+            for sampling in [ImageSampling::Nearest, ImageSampling::Linear] {
+                let mut canvas = Canvas::default();
+                canvas.save_transform(transform);
+                canvas.draw_image_rect(
+                    blue.clone(),
+                    source,
+                    rect,
+                    CanvasImagePaint {
+                        sampling,
+                        is_anti_alias: aa,
+                        ..CanvasImagePaint::default()
+                    },
+                );
+                canvas.restore();
+                let scene =
+                    RepaintBoundary::new(CustomPaint::new(Size::new(800., 600.), canvas.finish()));
+                let mut tree = WidgetTree::new();
+                let boundary = tree.mount(scene.into()).unwrap();
+                let image = capture(&mut renderer, &mut tree, boundary);
+                for (i, pixel) in image.chunks_exact(4).enumerate() {
+                    let (x, y) = (i % 800, i / 800);
+                    let a = if (368..432).contains(&x) && (268..332).contains(&y) {
+                        CROPS[(index + if aa { 0 } else { 3 }) * 4096 + (y - 268) * 64 + (x - 368)]
+                    } else {
+                        0
+                    };
+                    let expected = [0, 0, if a == 0 { 0 } else { 255 }, a];
+                    assert_eq!(
+                        pixel, expected,
+                        "case {index}, aa={aa}, {sampling:?}, pixel ({x},{y})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rotated_image_selects_the_lower_source_texel_at_an_exact_midpoint() {
+    use incular_core::{Offset, Rect, Transform as Affine};
+    use incular_image::ImageHandle;
+    use incular_rendering::{Canvas, CanvasImagePaint, ImageSampling};
+    use incular_widgets::CustomPaint;
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let texels = ImageHandle::from_rgba8(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]).unwrap();
+    let src = Rect::from_origin_size(Offset::ZERO, Size::new(2., 1.));
+    let dst = Rect::from_origin_size(Offset::new(-8., -4.), Size::new(16., 8.));
+    let mut differences = Vec::new();
+    for (angle, red, blue) in [
+        (0_f32, 159, 96),
+        (1., 159, 96),
+        (17., 158, 97),
+        (45., 150, 105),
+        (-17., 158, 97),
+    ] {
+        let transform = Affine::translation(Offset::new(400.5, 300.5))
+            .then(Affine::rotation(angle.to_radians()));
+        for aa in [false, true] {
+            for sampling in [ImageSampling::Nearest, ImageSampling::Linear] {
+                let mut canvas = Canvas::default();
+                canvas.save_transform(transform);
+                canvas.draw_image_rect(
+                    texels.clone(),
+                    src,
+                    dst,
+                    CanvasImagePaint {
+                        sampling,
+                        is_anti_alias: aa,
+                        ..CanvasImagePaint::default()
+                    },
+                );
+                canvas.restore();
+                let scene =
+                    RepaintBoundary::new(CustomPaint::new(Size::new(800., 600.), canvas.finish()));
+                let mut tree = WidgetTree::new();
+                let boundary = tree.mount(scene.into()).unwrap();
+                let image = capture(&mut renderer, &mut tree, boundary);
+                let expected = if sampling == ImageSampling::Nearest {
+                    [[255, 0, 0, 255], [255, 0, 0, 255], [0, 0, 255, 255]]
+                } else {
+                    [[red, 0, blue, 255], [128, 0, 128, 255], [blue, 0, red, 255]]
+                };
+                let got = [399, 400, 401].map(|x| {
+                    let at = (300 * 800 + x) * 4;
+                    <[u8; 4]>::try_from(&image[at..at + 4]).unwrap()
+                });
+                if got != expected {
+                    differences.push((angle, aa, sampling, got, expected));
+                }
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{differences:?}");
+}
+
+#[test]
+fn canvas_rect_matches_the_same_pinned_affine_coverage_as_a_solid_image() {
+    const CROPS: &[u8; 6 * 64 * 64] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_affine_image_quads_64x64.alpha8"
+    );
+    check_canvas_quads(Size::new(800., 600.), 1., 64, CROPS, true, false);
+}
+
+#[test]
+fn canvas_rect_paths_and_images_share_the_2x_device_scan() {
+    const CROPS: &[u8; 3 * 128 * 128] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_affine_canvas_quads_2x_128x128.alpha8"
+    );
+    check_canvas_quads(Size::new(160., 160.), 2., 128, CROPS, true, false);
+}
+
+#[test]
+fn hard_canvas_quads_match_pinned_rotated_and_sheared_edges() {
+    const CROPS: &[u8; 5 * 120 * 120] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_affine_hard_canvas_quads_120x120.alpha8"
+    );
+    check_canvas_quads(Size::new(160., 160.), 1., 120, CROPS, false, true);
+}
+
+#[test]
+fn hard_canvas_quads_match_pinned_edges_at_double_device_scale() {
+    const CROPS: &[u8; 3 * 128 * 128] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_affine_hard_canvas_quads_2x_128x128.alpha8"
+    );
+    check_canvas_quads(Size::new(160., 160.), 2., 128, CROPS, false, false);
+}
+
+fn check_canvas_quads(
+    logical: Size,
+    scale: f32,
+    crop_width: usize,
+    crops: &[u8],
+    antialias: bool,
+    include_shallow: bool,
+) {
+    use incular_core::{Color, Offset, Rect, Transform as Affine};
+    use incular_image::ImageHandle;
+    use incular_rendering::{Canvas, CanvasImagePaint, FillRule, Paint, Path};
+    use incular_widgets::CustomPaint;
+    use std::sync::Arc;
+
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let paint = Paint::new()
+        .color(Color::rgba(0, 0, 255, 255))
+        .anti_alias(antialias);
+    let blue = ImageHandle::from_rgba8(100, 100, [0, 0, 255, 255].repeat(10_000)).unwrap();
+    let src = Rect::from_origin_size(Offset::ZERO, Size::new(100., 100.));
+    let w = (logical.width * scale) as usize;
+    let h = (logical.height * scale) as usize;
+    let x0 = (w - crop_width) / 2;
+    let y0 = (h - crop_width) / 2;
+    let case_size = crop_width * crop_width;
+    let mut differences = Vec::new();
+    let cases = [
+        (19., 45_f32, Offset::ZERO, 0.),
+        (42., 17., Offset::new(0.25, 0.375), 0.),
+        (28., 0., Offset::new(0.125, 0.625), -0.375),
+        (100., 1., Offset::ZERO, 0.),
+        (100., -1., Offset::ZERO, 0.),
+    ];
+    for (index, &(side, degrees, shift, skew)) in cases
+        .iter()
+        .take(if include_shallow { 5 } else { 3 })
+        .enumerate()
+    {
+        let half = side / 2.;
+        let rect = Rect::from_origin_size(Offset::new(-half, -half), Size::new(side, side));
+        let center = Offset::new(logical.width * 0.5, logical.height * 0.5);
+        let transform = Affine::translation(center + shift)
+            .then(Affine::rotation(degrees.to_radians()))
+            .then(Affine::from_coefficients([1., 0., skew, 1., 0., 0.]));
+        for kind in ["rect", "path", "image"] {
+            let mut canvas = Canvas::default();
+            canvas.save_transform(transform);
+            if kind == "path" {
+                let mut path = Path::builder();
+                path.move_to(rect.origin)
+                    .line_to(Offset::new(half, -half))
+                    .line_to(Offset::new(half, half))
+                    .line_to(Offset::new(-half, half))
+                    .close();
+                canvas.draw_path(Arc::new(path.build()), &paint, FillRule::NonZero);
+            } else if kind == "rect" {
+                canvas.draw_rect(rect, &paint);
+            } else {
+                canvas.draw_image_rect(
+                    blue.clone(),
+                    src,
+                    rect,
+                    CanvasImagePaint {
+                        is_anti_alias: antialias,
+                        ..CanvasImagePaint::default()
+                    },
+                );
+            }
+            canvas.restore();
+            let scene = RepaintBoundary::new(CustomPaint::new(logical, canvas.finish()));
+            let mut tree = WidgetTree::new();
+            let boundary = tree.mount(scene.into()).unwrap();
+            let tessellations = renderer.counters().path_fill_tessellations;
+            let image = capture_at_scale(&mut renderer, &mut tree, boundary, logical, scale);
+            if !antialias && kind == "path" {
+                assert_eq!(
+                    renderer.counters().path_fill_tessellations,
+                    tessellations,
+                    "affine hard quad {index} should reuse the bounded scan"
+                );
+            }
+            for (i, pixel) in image.chunks_exact(4).enumerate() {
+                let (x, y) = (i % w, i / w);
+                let alpha =
+                    if (x0..x0 + crop_width).contains(&x) && (y0..y0 + crop_width).contains(&y) {
+                        crops[index * case_size + (y - y0) * crop_width + (x - x0)]
+                    } else {
+                        0
+                    };
+                let expected = [0, 0, if alpha == 0 { 0 } else { 255 }, alpha];
+                if pixel != expected {
+                    differences.push((
+                        index,
+                        kind,
+                        x,
+                        y,
+                        <[u8; 4]>::try_from(pixel).unwrap(),
+                        expected,
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        differences.is_empty(),
+        "{} differences: {:?}",
+        differences.len(),
+        &differences[..differences.len().min(24)]
+    );
 }

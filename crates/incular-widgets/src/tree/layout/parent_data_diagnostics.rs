@@ -45,8 +45,7 @@ fn writer_name(kind: &RenderKind) -> &'static str {
     match kind {
         RenderKind::Positioned { .. } => "Positioned",
         RenderKind::Flexible {
-            fit: FlexFit::Tight,
-            ..
+            is_expanded: true, ..
         } => "Expanded",
         RenderKind::Flexible { .. } => "Flexible",
         _ => unreachable!("only a rendered parent-data writer has a writer name"),

@@ -204,6 +204,13 @@ enum ScopeViolation {
 }
 
 fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
+    match list.recording_scope_imbalance() {
+        count if count < 0 => {
+            return Some(ScopeViolation::ExtraRestores(count.unsigned_abs() as usize));
+        }
+        count if count > 0 => return Some(ScopeViolation::ExtraSaves(count as usize)),
+        _ => {}
+    }
     let mut depths = [0_usize; 6];
     let mut underflows = 0usize;
     for command in list.commands() {
@@ -211,6 +218,7 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             PaintCommand::PushTransform { .. } => (0, true),
             PaintCommand::PopTransform => (0, false),
             PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRectDifference { .. }
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipOval { .. }
             | PaintCommand::PushClipPath { .. } => (1, true),
@@ -224,6 +232,7 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             | PaintCommand::PushColorFilter { .. }
             | PaintCommand::PushImageColorFilter { .. }
             | PaintCommand::PushImageOpacity { .. }
+            | PaintCommand::PushCanvasLayer { .. }
             | PaintCommand::PushBlend { .. }
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }
@@ -235,12 +244,22 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             PaintCommand::PushSlot { .. } => (5, true),
             PaintCommand::PopSlot => (5, false),
             PaintCommand::Rect { .. }
+            | PaintCommand::CanvasRect { .. }
+            | PaintCommand::CanvasColor { .. }
+            | PaintCommand::CanvasShader { .. }
             | PaintCommand::HardEdgeRect { .. }
+            | PaintCommand::ClipBacking { .. }
             | PaintCommand::RRect { .. }
             | PaintCommand::Border { .. }
+            | PaintCommand::SolidVertices { .. }
+            | PaintCommand::ColoredVertices { .. }
+            | PaintCommand::GradientVertices { .. }
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
+            | PaintCommand::HardEdgePath { .. }
+            | PaintCommand::FilteredPath { .. }
             | PaintCommand::Image { .. }
+            | PaintCommand::TintedAtlasSprite { .. }
             | PaintCommand::LayerImage { .. }
             | PaintCommand::GlyphRun { .. }
             | PaintCommand::ClearGlyphRun { .. }

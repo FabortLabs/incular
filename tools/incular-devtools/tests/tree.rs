@@ -118,3 +118,27 @@ fn selection_history_skips_removed_nodes_and_replaces_the_forward_branch() {
     assert_eq!(model.selection_history_step(false), Some(id(2)));
     assert!(!model.select_node(id(99)));
 }
+
+#[test]
+fn a_remove_then_move_batch_keeps_the_selected_descendant() {
+    let mut model = tree();
+    assert!(model.select_node(id(3)));
+    model.apply_tree(
+        2,
+        [
+            TreeDelta::Remove { id: id(2) },
+            TreeDelta::Move {
+                id: id(3),
+                parent: id(4),
+                position: 0,
+            },
+        ],
+    );
+    assert_eq!(model.selected_node(), Some(id(3)));
+    assert_eq!(model.ancestor_path(id(3)), vec![id(1), id(4), id(3)]);
+    assert!(!model.select_node(id(2)));
+
+    model.apply_tree(3, [TreeDelta::Remove { id: id(4) }]);
+    assert_eq!(model.selected_node(), None);
+    assert!(!model.select_node(id(3)));
+}

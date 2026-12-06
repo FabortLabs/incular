@@ -16,6 +16,12 @@ use crate::layout::ClipShape;
 use crate::painting_effects::RasterPaintSources;
 use crate::tree::{RenderKind, WidgetKind};
 
+mod grid_stretch;
+mod image_chain;
+pub(crate) use grid_stretch::GridStretchPaint;
+use grid_stretch::{ScrollStretchLayers, attach_without_displacing};
+use image_chain::ImageFilterLayers;
+
 enum BoxPaintClip<'a> {
     LayoutBounds,
     Custom(&'a ClipDelegate),
@@ -77,7 +83,6 @@ enum AttachmentSpec {
     Clip,
     Opacity,
     Blur,
-    Morphology,
     ViewportStretch,
     DropShadow,
     BannerShadow {
@@ -89,6 +94,7 @@ enum AttachmentSpec {
     },
     Editable,
     ColorFilter,
+    ImageFilterChain,
     Blend,
     RasterEffects(u8),
     ShaderMask,
@@ -161,7 +167,6 @@ impl LayerSpec {
             } => AttachmentSpec::Transform,
             WidgetKind::Opacity { .. } => AttachmentSpec::Opacity,
             WidgetKind::Blur { enabled: true, .. } => AttachmentSpec::Blur,
-            WidgetKind::Morphology { enabled: true, .. } => AttachmentSpec::Morphology,
             WidgetKind::ViewportStretch { .. } => AttachmentSpec::ViewportStretch,
             WidgetKind::DropShadow { .. } => AttachmentSpec::DropShadow,
             WidgetKind::Banner { shadow, .. } if shadow.color.alpha != 0 => {
@@ -180,6 +185,7 @@ impl LayerSpec {
             },
             WidgetKind::TextField(_) => AttachmentSpec::Editable,
             WidgetKind::ColorFiltered { .. } => AttachmentSpec::ColorFilter,
+            WidgetKind::ImageFilterChain { .. } => AttachmentSpec::ImageFilterChain,
             WidgetKind::Blend { .. } => AttachmentSpec::Blend,
             WidgetKind::Image {
                 image: Some(_),
@@ -486,9 +492,6 @@ pub(crate) enum LayerAttachment {
     Blur {
         layer: LayerId,
     },
-    Morphology {
-        layer: LayerId,
-    },
     ViewportStretch {
         layer: LayerId,
     },
@@ -513,6 +516,7 @@ pub(crate) enum LayerAttachment {
         layer: LayerId,
     },
     RasterEffects(Rc<RasterEffectLayers>),
+    ImageFilterChain(Rc<RefCell<ImageFilterLayers>>),
     ShaderMask {
         layer: LayerId,
     },
@@ -536,11 +540,11 @@ impl LayerAttachment {
             Self::Direct | Self::Paragraph { .. } | Self::Editable { .. } => None,
             Self::BannerShadow(layers) => Some(layers.transform),
             Self::RasterEffects(layers) => layers.blend.or(layers.opacity).or(layers.filter),
+            Self::ImageFilterChain(layers) => layers.borrow().outer(),
             Self::Opacity { layer } => *layer,
             Self::Transform { layer }
             | Self::Projection { layer }
             | Self::Blur { layer }
-            | Self::Morphology { layer }
             | Self::ViewportStretch { layer }
             | Self::DropShadow { layer }
             | Self::ColorFilter { layer }
@@ -559,15 +563,16 @@ impl LayerAttachment {
 struct ScrollbarThumbLayers {
     transform: LayerId,
     picture: LayerId,
-    /// The size, radius and color the picture holds, if it holds a thumb.
-    drawn: Option<(Size, f32, Color)>,
+    /// The size and color the picture holds, if it holds a thumb.
+    drawn: Option<(Size, Color)>,
 }
 
 /// What a scroll view's scrollbar thumb paints, in the view's coordinates.
+/// The neutral scrollbar has no radius or shape: rounded thumbs belong
+/// to explicitly styled controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScrollbarThumbPaint {
     pub(crate) rect: Rect,
-    pub(crate) radius: f32,
     pub(crate) color: Color,
 }
 
@@ -581,7 +586,7 @@ pub(crate) struct RenderLayers {
     #[cfg(debug_assertions)]
     debug_image_filter: Option<LayerId>,
     pub(crate) attachment: LayerAttachment,
-    scroll_stretch: Option<LayerId>,
+    scroll_stretch: Option<Rc<ScrollStretchLayers>>,
     /// A scroll view's scrollbar thumb: a translation over a picture of the
     /// thumb at the origin, above the view's own picture. Scrolling then
     /// moves a layer instead of repainting the view, so the scene can keep
@@ -788,15 +793,6 @@ impl RenderLayers {
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::ViewportStretch { layer }
             }
-            WidgetKind::Morphology {
-                filter,
-                enabled: true,
-                ..
-            } => {
-                let layer = compositor.create_morphology(*filter);
-                compositor.set_children(root, vec![layer]);
-                LayerAttachment::Morphology { layer }
-            }
             WidgetKind::DropShadow {
                 offset,
                 sigma_x,
@@ -836,6 +832,15 @@ impl RenderLayers {
                     handles: [None; 2],
                     inline: None,
                 }
+            }
+            WidgetKind::ImageFilterChain {
+                stages, enabled, ..
+            } => {
+                let mut layers = ImageFilterLayers::default();
+                if *enabled {
+                    layers.reconcile(compositor, root, stages);
+                }
+                LayerAttachment::ImageFilterChain(Rc::new(RefCell::new(layers)))
             }
             WidgetKind::ColorFiltered {
                 filter,
@@ -980,7 +985,6 @@ impl RenderLayers {
             LayerAttachment::Clip { .. } => AttachmentSpec::Clip,
             LayerAttachment::Opacity { .. } => AttachmentSpec::Opacity,
             LayerAttachment::Blur { .. } => AttachmentSpec::Blur,
-            LayerAttachment::Morphology { .. } => AttachmentSpec::Morphology,
             LayerAttachment::ViewportStretch { .. } => AttachmentSpec::ViewportStretch,
             LayerAttachment::DropShadow { .. } => AttachmentSpec::DropShadow,
             LayerAttachment::BannerShadow(ref layers) => AttachmentSpec::BannerShadow {
@@ -992,6 +996,7 @@ impl RenderLayers {
             },
             LayerAttachment::Editable { .. } => AttachmentSpec::Editable,
             LayerAttachment::ColorFilter { .. } => AttachmentSpec::ColorFilter,
+            LayerAttachment::ImageFilterChain(_) => AttachmentSpec::ImageFilterChain,
             LayerAttachment::Blend { .. } => AttachmentSpec::Blend,
             LayerAttachment::RasterEffects(ref layers) => {
                 AttachmentSpec::RasterEffects(layers.flags())
@@ -1010,7 +1015,13 @@ impl RenderLayers {
     }
 
     pub(crate) fn structure_matches(&self, widget: &WidgetKind) -> bool {
-        self.spec() == LayerSpec::for_widget(widget)
+        let mut spec = self.spec();
+        if matches!(widget, WidgetKind::TwoDimensionalScrollView { .. }) {
+            // This small foreground picture depends on an active glow, not
+            // on the widget descriptor or the viewport's clip configuration.
+            spec.picture = false;
+        }
+        spec == LayerSpec::for_widget(widget)
     }
 
     pub(crate) fn owned_ids(&self) -> [Option<LayerId>; 8] {
@@ -1057,7 +1068,7 @@ impl RenderLayers {
             ];
         }
         let (attachment_a, attachment_b) = match self.attachment {
-            LayerAttachment::Direct => (None, None),
+            LayerAttachment::Direct | LayerAttachment::ImageFilterChain(_) => (None, None),
             LayerAttachment::Clip { clip, content, .. } => (Some(clip), Some(content)),
             ref attachment => (attachment.primary_layer(), None),
         };
@@ -1071,6 +1082,12 @@ impl RenderLayers {
             None,
             None,
         ]
+    }
+
+    pub(crate) fn visit_image_filter_layer_ids(&self, mut visit: impl FnMut(LayerId)) {
+        if let LayerAttachment::ImageFilterChain(layers) = &self.attachment {
+            layers.borrow().ids().for_each(&mut visit);
+        }
     }
 
     /// Rebuilds only this render node's owned layer structure when the
@@ -1142,7 +1159,10 @@ impl RenderLayers {
 
     fn remove_owned_except_root(&mut self, compositor: &mut LayerTree) {
         if let Some(stretch) = self.scroll_stretch.take() {
-            compositor.remove(stretch);
+            match &*stretch {
+                ScrollStretchLayers::Single(layer) => compositor.remove(*layer),
+                ScrollStretchLayers::Grid(grid) => grid.borrow_mut().remove_owned(compositor),
+            }
         }
         if let Some(thumb) = self.scrollbar_thumb.take() {
             compositor.remove(thumb.picture);
@@ -1206,6 +1226,11 @@ impl RenderLayers {
                     compositor.remove(stage);
                 }
             }
+            LayerAttachment::ImageFilterChain(layers) => {
+                for layer in layers.borrow().ids() {
+                    compositor.remove(layer);
+                }
+            }
             LayerAttachment::Opacity { layer: None } => {}
             attachment => {
                 compositor.remove(attachment.primary_layer().expect("attachment layer"));
@@ -1213,7 +1238,6 @@ impl RenderLayers {
         }
     }
 
-    #[cfg(any(debug_assertions, feature = "devtools"))]
     pub(crate) fn clip(&self) -> Option<LayerId> {
         match self.attachment {
             LayerAttachment::Clip { clip, .. } => Some(clip),
@@ -1237,7 +1261,7 @@ impl RenderLayers {
         stretch: Option<(Axis, f32)>,
     ) -> bool {
         let (axis, strength) = stretch.unwrap_or((Axis::Vertical, 0.));
-        if let Some(layer) = self.scroll_stretch {
+        if let Some(layer) = self.single_scroll_stretch() {
             return compositor.update_viewport_stretch(layer, axis, strength, size);
         }
         if strength == 0. {
@@ -1271,7 +1295,7 @@ impl RenderLayers {
         compositor.set_children(parent, siblings);
         compositor.set_children(stretch, vec![content]);
         compositor.update_viewport_stretch(stretch, axis, strength, size);
-        self.scroll_stretch = Some(stretch);
+        self.scroll_stretch = Some(Rc::new(ScrollStretchLayers::Single(stretch)));
         true
     }
 
@@ -1328,15 +1352,15 @@ impl RenderLayers {
             layers.transform,
             CoreTransform::translation(paint.rect.origin),
         );
-        let shape = (paint.rect.size, paint.radius, paint.color);
+        let shape = (paint.rect.size, paint.color);
         if layers.drawn.replace(shape) == Some(shape) {
             return;
         }
         let bounds = Rect::from_origin_size(Offset::ZERO, paint.rect.size);
         let mut picture = DisplayList::new();
-        picture.push(incular_rendering::PaintCommand::RRect {
-            rrect: RRect::uniform(bounds, paint.radius),
-            brush: paint.color.into(),
+        picture.push(incular_rendering::PaintCommand::Rect {
+            rect: bounds,
+            color: paint.color,
         });
         compositor.update_picture_if_changed(layers.picture, &picture, bounds);
     }
@@ -1355,7 +1379,7 @@ impl RenderLayers {
     }
     pub(crate) fn blur(&self) -> Option<LayerId> {
         match self.attachment {
-            LayerAttachment::Blur { layer } | LayerAttachment::Morphology { layer } => Some(layer),
+            LayerAttachment::Blur { layer } => Some(layer),
             _ => None,
         }
     }
@@ -1617,6 +1641,16 @@ impl RenderLayers {
         }
         match (&self.attachment, kind) {
             (
+                LayerAttachment::ImageFilterChain(layers),
+                RenderKind::ImageFilterChain { stages, enabled },
+            ) => {
+                layers.borrow_mut().reconcile(
+                    compositor,
+                    self.root,
+                    if *enabled { stages.as_ref() } else { &[] },
+                );
+            }
+            (
                 LayerAttachment::Blur { layer },
                 RenderKind::Blur {
                     sigma_x,
@@ -1637,9 +1671,6 @@ impl RenderLayers {
                 RenderKind::ViewportStretch { axis, strength },
             ) => {
                 compositor.update_viewport_stretch(*layer, *axis, *strength, size);
-            }
-            (LayerAttachment::Morphology { layer }, RenderKind::Morphology { filter }) => {
-                compositor.update_morphology(*layer, *filter);
             }
             (
                 LayerAttachment::DropShadow { layer },
@@ -1766,13 +1797,13 @@ impl RenderLayers {
                 );
             }
             (LayerAttachment::Projection { layer }, _) => {
-                if let Some(matrix) = kind.projective_content(size) {
+                if let Some(matrix) = kind.paint_projective_content(size) {
                     compositor.update_projective_transform(*layer, matrix);
                 }
             }
             (LayerAttachment::Transform { layer }, _) => {
                 if let Some(transform) = content_transform {
-                    compositor.update_transform(*layer, transform);
+                    compositor.update_transform(*layer, kind.paint_affine_content(transform));
                 }
                 // Flutter `Transform.filterQuality`. Scale and rotation
                 // transitions apply theirs only while animating, which the
@@ -1802,11 +1833,11 @@ impl RenderLayers {
         if let Some(content) = self.content()
             && let Some(transform) = content_transform
         {
-            compositor.update_transform(content, transform);
+            compositor.update_transform(content, kind.paint_affine_content(transform));
         }
         match (&self.attachment, kind) {
             (LayerAttachment::Projection { layer }, _) => {
-                if let Some(matrix) = kind.projective_content(size) {
+                if let Some(matrix) = kind.paint_projective_content(size) {
                     compositor.update_projective_transform(*layer, matrix);
                 }
             }
@@ -1828,9 +1859,15 @@ impl RenderLayers {
                 RenderKind::BackdropFilter {
                     enabled,
                     filter_config,
+                    backdrop_key,
                     ..
                 },
-            ) => sync_backdrop_config(compositor, *layer, *enabled, filter_config.as_deref(), size),
+            ) => {
+                // The first layout may paint directly without a separate
+                // compositor tick. Use the key resolved in the mounted scope.
+                compositor.update_backdrop_key(*layer, *backdrop_key);
+                sync_backdrop_config(compositor, *layer, *enabled, filter_config.as_deref(), size);
+            }
             (
                 LayerAttachment::Annotation { layer },
                 RenderKind::AnnotatedRegion { annotation, sized },
@@ -1966,6 +2003,15 @@ impl RenderLayers {
             }
             return;
         }
+        if let Some(grid) = self.grid_stretch() {
+            let grid = grid.borrow();
+            let content = self
+                .content()
+                .or(grid.direct_content)
+                .expect("live grid content");
+            compositor.set_children(content, child_layers);
+            return;
+        }
         match self.attachment {
             LayerAttachment::Opacity { layer: None } => {
                 // The render child stays live for layout and hit testing.
@@ -2003,7 +2049,7 @@ impl RenderLayers {
                     RenderKind::Decorated {
                         paint_position: crate::DecorationPosition::Foreground,
                         ..
-                    }
+                    } | RenderKind::TwoDimensionalScrollView { .. }
                 );
                 if !paint_after_children {
                     layers.extend(self.picture);
@@ -2021,6 +2067,9 @@ impl RenderLayers {
             LayerAttachment::Clip { content, .. }
             | LayerAttachment::Transform { layer: content } => {
                 compositor.set_children(content, child_layers);
+            }
+            LayerAttachment::ImageFilterChain(ref layers) => {
+                layers.borrow().attach(compositor, self.root, child_layers);
             }
             LayerAttachment::RasterEffects(ref layers) => {
                 debug_assert!(child_layers.is_empty(), "retained image is a leaf");
@@ -2075,6 +2124,59 @@ impl RenderLayers {
         self.debug_foreground_picture.is_some()
     }
 
+    /// Grid glow sits outside the viewport clip and is allocated only
+    /// while it actually paints. Returns whether child layers must resync.
+    pub(crate) fn update_grid_edge_picture(
+        &mut self,
+        compositor: &mut LayerTree,
+        picture: &DisplayList,
+        bounds: Rect,
+    ) -> bool {
+        match (picture.commands().is_empty(), self.picture) {
+            (true, None) => return false,
+            (false, Some(id)) => {
+                compositor.update_picture_if_changed(id, picture, bounds);
+                return false;
+            }
+            (true, Some(id)) => {
+                self.picture = None;
+                compositor.remove(id);
+            }
+            (false, None) => {
+                let id = compositor.create_picture(DisplayList::new(), bounds);
+                compositor.update_picture_if_changed(id, picture, bounds);
+                self.picture = Some(id);
+            }
+        }
+        if let Some(grid) = self.grid_stretch() {
+            self.attach_grid_stretch(compositor, &grid.borrow());
+            return false;
+        }
+        if let LayerAttachment::Clip {
+            clip,
+            content,
+            overflow_active,
+            ..
+        } = &self.attachment
+        {
+            let stage = if overflow_active.get().unwrap_or(true) {
+                *clip
+            } else {
+                *content
+            };
+            compositor.set_children(
+                self.root,
+                std::iter::once(stage)
+                    .chain(self.picture)
+                    .chain(self.debug_foreground_picture())
+                    .collect(),
+            );
+            false
+        } else {
+            true
+        }
+    }
+
     /// Lazily retains a diagnostic picture above the child. Returns
     /// whether the direct child's layer attachment must be synchronized.
     #[cfg(debug_assertions)]
@@ -2100,6 +2202,10 @@ impl RenderLayers {
                 self.debug_foreground_picture = Some(id);
             }
         }
+        if let Some(grid) = self.grid_stretch() {
+            self.attach_grid_stretch(compositor, &grid.borrow());
+            return false;
+        }
         if let LayerAttachment::Clip {
             clip,
             content,
@@ -2110,7 +2216,7 @@ impl RenderLayers {
             let stage = if overflow_active.get().unwrap_or(true) {
                 *clip
             } else {
-                self.scroll_stretch.unwrap_or(*content)
+                self.single_scroll_stretch().unwrap_or(*content)
             };
             compositor.set_children(
                 self.root,
@@ -2193,13 +2299,21 @@ enum ClipGeometry {
 }
 
 impl ClipGeometry {
-    fn accepts_hit(&self, point: Offset) -> bool {
+    fn accepts_hit(&self, point: Offset, outer_rect_only: bool) -> bool {
         let contains_rect = |rect: Rect| {
             point.x >= rect.origin.x
                 && point.y >= rect.origin.y
                 && point.x < rect.origin.x + rect.size.width
                 && point.y < rect.origin.y + rect.size.height
         };
+        if outer_rect_only {
+            return match self {
+                Self::Rect(rect) | Self::Oval(rect) => contains_rect(*rect),
+                Self::RRect(rrect) => contains_rect(rrect.rect),
+                Self::RSuperellipse(shape) => contains_rect(shape.rect),
+                Self::Path(path) => path.bounds().is_some_and(contains_rect),
+            };
+        }
         match self {
             Self::Rect(rect) => contains_rect(*rect),
             Self::RRect(rrect) => contains_rect(rrect.rect) && rrect.contains(point),
@@ -2367,7 +2481,8 @@ fn cached_clip<'a>(
 
 impl RenderLayers {
     pub(crate) fn accepts_clip_hit(&self, kind: &RenderKind, size: Size, local: Offset) -> bool {
-        if clip_delegate(kind).is_some_and(|delegate| !delegate.clips_hit_tests()) {
+        let delegate = clip_delegate(kind);
+        if delegate.is_some_and(|delegate| !delegate.clips_hit_tests()) {
             return true;
         }
         // RenderClipRect and RenderClipRRect only narrow their normal box
@@ -2390,9 +2505,10 @@ impl RenderLayers {
         ) {
             return true;
         }
+        let outer_rect_only = delegate.is_some_and(ClipDelegate::clips_hit_tests_to_outer_rect);
         self.clip_geometry.as_ref().is_none_or(|cache| {
             cached_clip(&mut cache.borrow_mut(), kind, size)
-                .is_none_or(|geometry| geometry.accepts_hit(local))
+                .is_none_or(|geometry| geometry.accepts_hit(local, outer_rect_only))
         })
     }
 
@@ -2480,8 +2596,29 @@ impl RenderLayers {
         else {
             return;
         };
+        if let Some(grid) = self.grid_stretch() {
+            if overflow_active.get() != Some(enabled) {
+                let (parent, child) = if enabled {
+                    (*clip, *content)
+                } else {
+                    (self.root, *content)
+                };
+                if enabled {
+                    attach_without_displacing(compositor, self.root, *clip);
+                    compositor.set_children(parent, vec![child]);
+                } else {
+                    attach_without_displacing(compositor, parent, child);
+                }
+                overflow_active.set(Some(enabled));
+                self.attach_grid_stretch(compositor, &grid.borrow());
+            }
+            if enabled {
+                compositor.update_clip(*clip, Rect::from_origin_size(Offset::ZERO, size));
+            }
+            return;
+        }
         if overflow_active.get() != Some(enabled) {
-            let content = self.scroll_stretch.unwrap_or(*content);
+            let content = self.single_scroll_stretch().unwrap_or(*content);
             if enabled {
                 compositor.set_children(*clip, vec![content]);
             } else {

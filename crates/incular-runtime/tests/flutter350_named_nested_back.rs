@@ -71,6 +71,69 @@ fn ordinary_back_goes_to_the_visible_nested_named_controller_first() {
 }
 
 #[test]
+fn a_named_inner_root_can_defer_back_before_bubbling_to_its_parent() {
+    use incular_widgets::WillPopScope;
+    use std::{
+        cell::RefCell,
+        future::poll_fn,
+        rc::Rc,
+        task::{Poll, Waker},
+    };
+    let gate = Rc::new(RefCell::new((None::<bool>, None::<Waker>)));
+    let inner = WidgetsAppController::new();
+    inner.set_home_widget(
+        WillPopScope::new(
+            {
+                let gate = gate.clone();
+                move || {
+                    let gate = gate.clone();
+                    poll_fn(move |cx| {
+                        let mut gate = gate.borrow_mut();
+                        if let Some(value) = gate.0.take() {
+                            Poll::Ready(value)
+                        } else {
+                            gate.1 = Some(cx.waker().clone());
+                            Poll::Pending
+                        }
+                    })
+                }
+            },
+            Text::new("inner root"),
+        )
+        .into(),
+    );
+    let app = WidgetsApp::new(Text::new("outer root"));
+    let outer = app.controller();
+    outer.register_route("/nested", move || inner.clone().into_widget());
+    outer.push_route("/nested").unwrap();
+    let mut runtime = Runtime::new(app.into()).unwrap();
+    draw(&mut runtime);
+
+    for allow in [false, true] {
+        assert!(runtime.handle_back_button());
+        assert_eq!(outer.current_route().location(), "/nested");
+        assert!(!runtime.take_deferred_host_back());
+        let waker = {
+            let mut gate = gate.borrow_mut();
+            gate.0 = Some(allow);
+            gate.1
+                .take()
+                .expect("named route started the legacy callback")
+        };
+        waker.wake();
+        draw(&mut runtime);
+        assert!(
+            !runtime.take_deferred_host_back(),
+            "the outer navigator owns the fallback"
+        );
+        assert_eq!(
+            outer.current_route().location(),
+            if allow { "/" } else { "/nested" }
+        );
+    }
+}
+
+#[test]
 fn an_unmounted_named_controller_can_still_be_used_directly_but_does_not_own_view_back() {
     let unrelated = WidgetsAppController::new();
     unrelated.set_home_widget(Text::new("base").into());

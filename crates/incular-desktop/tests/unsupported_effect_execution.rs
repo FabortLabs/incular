@@ -146,7 +146,7 @@ fn unsupported_effect_execution() {
                 // fails the frame.
                 Phase::Backdrop => {
                     BackdropFilter::blur(8., Widget::box_(Size::new(64., 64.), Color::WHITE))
-                        .blend_mode(BlendMode::Multiply)
+                        .blend_mode(BlendMode::SoftLight)
                         .into()
                 }
                 Phase::Plain => Widget::box_(Size::new(64., 64.), Color::WHITE),
@@ -204,7 +204,7 @@ fn unsupported_effect_execution() {
                 sim.click("Next")?;
                 // Phase 2: the backdrop filter fails typed.
                 eprintln!("effect: waiting for backdrop frame");
-                expect_unsupported(&sim, "blend mode other than srcOver")?;
+                expect_unsupported(&sim, "backdrop filter blend mode")?;
                 assert!(
                     sim.query_gpu_resources()?.glyphs_rasterized >= 3,
                     "glyphs must be admitted before the effect fails"

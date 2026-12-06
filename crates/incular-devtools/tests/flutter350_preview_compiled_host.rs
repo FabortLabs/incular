@@ -179,6 +179,17 @@ fn cold_projects_compile_and_mount_their_own_preview_or_empty_gallery() {
         "From explicit project",
         113,
     );
+    // Keep the public import independent of the selected module's file name.
+    fs::rename(
+        selected.join("custom/cards.rs"),
+        selected.join("custom/selected_card.rs"),
+    )
+    .unwrap();
+    put(
+        &selected,
+        "custom/entry.rs",
+        "#[path = \"selected_card.rs\"] pub mod cards;\n",
+    );
     make_project(&empty, &framework, "empty-preview", "Unused", 0);
     put(&empty, "custom/cards.rs", "pub fn ordinary_function() {}\n");
     put(
@@ -445,37 +456,132 @@ fn web_build_rejects_stale_lock_without_rewriting_it() {
 #[test]
 #[ignore = "compiles and starts a real server-only widget preview process"]
 fn web_server_machine_start_reports_its_pid_and_a_serving_url() {
-    exercise_machine_start(false, false);
+    exercise_machine_start(false, MachineReload::None);
+}
+
+#[test]
+#[ignore = "compiles and exchanges preference requests with a real preview process"]
+fn web_server_machine_preferences_round_trip_through_the_running_host() {
+    exercise_machine_start_in(false, MachineReload::None, MachineProject::Preferences);
+}
+
+#[test]
+#[ignore = "rebuilds a real preview while its preference session stays connected"]
+fn web_server_machine_preferences_survive_a_failed_and_successful_restart() {
+    exercise_machine_start_in(false, MachineReload::Manual, MachineProject::Preferences);
 }
 
 #[cfg(unix)]
 #[test]
 #[ignore = "compiles and runs the real preview command and its Chromium child"]
 fn browser_machine_start_opens_the_preview_and_renders_webgpu() {
-    exercise_machine_start(true, false);
+    exercise_machine_start(true, MachineReload::None);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles and opens the selected preview from its working directory"]
+fn browser_machine_start_from_cwd_reports_one_timing_and_renders_its_factory() {
+    exercise_machine_start_in(true, MachineReload::None, MachineProject::CurrentDirectory);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles a large gallery and scrolls the real Chromium preview"]
+fn browser_preview_gallery_scroll_reveals_the_last_factory() {
+    exercise_machine_start_in(true, MachineReload::None, MachineProject::TallGallery);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles the real browser gallery and tests its live search field"]
+fn browser_preview_gallery_search_filters_and_clears_without_losing_focus() {
+    exercise_machine_start_in(true, MachineReload::None, MachineProject::SearchGallery);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles the real browser gallery and activates its empty-state help link"]
+fn browser_preview_empty_gallery_opens_documentation_on_activation() {
+    exercise_machine_start_in(true, MachineReload::None, MachineProject::EmptyGallery);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles the real WebGPU gallery with a version-only workspace dependency"]
+fn browser_preview_resolves_and_renders_a_local_workspace_peer() {
+    exercise_machine_start_in(true, MachineReload::None, MachineProject::WorkspacePeer);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles and renders explicit IDE theme inputs in the preview browser"]
+fn browser_preview_applies_theme_inputs_to_the_live_gallery() {
+    exercise_machine_start_in(true, MachineReload::None, MachineProject::ThemeSettings);
 }
 
 #[test]
 #[ignore = "compiles and restarts a real server-only widget preview process"]
 fn web_server_machine_restart_keeps_its_url_and_its_bundle_on_failure() {
-    exercise_machine_start(false, true);
+    exercise_machine_start(false, MachineReload::Manual);
+}
+
+#[test]
+#[ignore = "compiles a live preview and sends correlated restart requests on its machine pipe"]
+fn web_server_machine_control_accepts_and_executes_a_hot_restart() {
+    exercise_machine_start(false, MachineReload::Rpc);
 }
 
 #[cfg(unix)]
 #[test]
 #[ignore = "rebuilds a real preview and observes the original Chromium tab"]
 fn browser_machine_restart_updates_the_original_chromium_tab() {
-    exercise_machine_start(true, true);
+    exercise_machine_start(true, MachineReload::Manual);
 }
 
-fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
+#[cfg(all(unix, feature = "preview-watch"))]
+#[test]
+#[ignore = "compiles, watches, and renders in the real WebGPU preview process"]
+fn browser_watches_new_explicit_module_in_the_existing_preview_tab() {
+    exercise_machine_start(true, MachineReload::Watch);
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum MachineReload {
+    None,
+    Manual,
+    Rpc,
+    #[cfg(all(unix, feature = "preview-watch"))]
+    Watch,
+}
+
+fn exercise_machine_start(launch_browser: bool, reload: MachineReload) {
+    exercise_machine_start_in(launch_browser, reload, MachineProject::Explicit);
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum MachineProject {
+    Explicit,
+    CurrentDirectory,
+    TallGallery,
+    SearchGallery,
+    EmptyGallery,
+    WorkspacePeer,
+    ThemeSettings,
+    Preferences,
+}
+
+fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, project: MachineProject) {
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::{Ipv4Addr, TcpStream},
         process::{Child, Stdio},
         sync::mpsc,
-        time::Duration,
+        time::{Duration, Instant},
     };
+
+    let restart_on_stdin = matches!(reload, MachineReload::Manual | MachineReload::Rpc);
+    let watching = reload != MachineReload::None && !restart_on_stdin;
 
     struct Process(Child);
     impl Drop for Process {
@@ -501,6 +607,98 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
         "CLI selected",
         113,
     );
+    let tall = project == MachineProject::TallGallery;
+    let search = project == MachineProject::SearchGallery;
+    let empty = project == MachineProject::EmptyGallery;
+    let workspace_peer = project == MachineProject::WorkspacePeer;
+    let theme = project == MachineProject::ThemeSettings;
+    if theme {
+        put(
+            &selected,
+            "custom/cards.rs",
+            r#"
+            incular::widget_preview! { "CLI selected"; pub fn card() {
+                incular::widgets::Builder::new(|context| {
+                    use incular::{config::Brightness, widget_previews::ide_theme::IdeTheme};
+                    let red = match context.find::<IdeTheme>() {
+                        Some(theme) if theme.brightness() == Brightness::Dark => 129,
+                        Some(theme) if theme.foreground_color
+                            == Some(incular::core::Color::rgba(18, 52, 86, 255)) => 113,
+                        Some(_) => 200,
+                        None => 113,
+                    };
+                    incular::widgets::Widget::box_(
+                        incular::core::Size::new(34., 20.),
+                        incular::core::Color::rgba(red, 9, 15, 255),
+                    )
+                }).into()
+            } }
+        "#,
+        );
+    }
+    if workspace_peer {
+        let manifest = selected.join("Cargo.toml");
+        let mut source = fs::read_to_string(&manifest).unwrap();
+        source.push_str(
+            "
+[dependencies.preview_peer]
+version='0.1'
+
+[workspace]
+members=['peer']
+resolver='3'
+",
+        );
+        fs::write(&manifest, source).unwrap();
+        put(
+            &selected,
+            "peer/Cargo.toml",
+            "[package]
+name='preview_peer'
+version='0.1.0'
+edition='2024'
+",
+        );
+        put(&selected, "peer/src/lib.rs", "pub fn red() -> u8 { 113 }");
+        let cards = selected.join("custom/cards.rs");
+        let original = fs::read_to_string(&cards).unwrap();
+        let linked = original.replace(
+            "Color::rgba(113, 9, 15, 255)",
+            "Color::rgba(preview_peer::red(), 9, 15, 255)",
+        );
+        assert_ne!(linked, original);
+        fs::write(cards, linked).unwrap();
+    }
+    if empty {
+        put(&selected, "custom/cards.rs", "pub fn ordinary() {}");
+    }
+    if tall || search {
+        let cards = selected.join("custom/cards.rs");
+        let final_card = fs::read_to_string(&cards).unwrap();
+        let (width, height) = if tall { (600, 920) } else { (34, 20) };
+        fs::write(
+            &cards,
+            format!(
+                r#"
+            incular::widget_preview! {{ "Blue first preview"; pub fn first_card() {{
+                incular::widgets::Widget::box_(
+                    incular::core::Size::new({width}., {height}.),
+                    incular::core::Color::rgba(11, 93, 162, 255),
+                )
+            }} }}
+            {final_card}
+        "#
+            ),
+        )
+        .unwrap();
+    }
+    let declaration = selected.join("custom/entry.rs");
+    let card = watching.then(|| {
+        let sample = fs::read_to_string(selected.join("custom/cards.rs")).unwrap();
+        fs::remove_file(selected.join("custom/cards.rs")).unwrap();
+        fs::write(&declaration, "pub fn ordinary() {}").unwrap();
+        sample
+    });
     put(&selected, "web/index.html", WEB_INDEX);
     fs::copy(repo.join("Cargo.lock"), selected.join("Cargo.lock")).unwrap();
     let source_lock = fs::read(selected.join("Cargo.lock")).unwrap();
@@ -511,8 +709,9 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
         .unwrap_or_else(|| temp.path().join("cache"));
     let diagnostics = temp.path().join("stderr");
     let mut command = Command::new(env!("CARGO_BIN_EXE_incular-preview"));
+    let implicit = project == MachineProject::CurrentDirectory;
     command
-        .current_dir(&invocation)
+        .current_dir(if implicit { &selected } else { &invocation })
         .args(["start", "--machine"]);
     let profile_path = temp.path().join("browser-profile-path");
     if launch_browser {
@@ -523,10 +722,23 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
     }
     if restart_on_stdin {
         command.arg("--restart-on-stdin").stdin(Stdio::piped());
+    } else if !watching {
+        command.arg("--no-watch");
     }
+    if !implicit {
+        command.arg("../selected project");
+    }
+    let preference_file = (project == MachineProject::Preferences).then(|| {
+        let path = temp.path().join("app settings/preferences.json");
+        command
+            .arg("--preference-file")
+            .arg(&path)
+            .stdin(Stdio::piped());
+        path
+    });
+    let startup = Instant::now();
     let mut child = Process(
         command
-            .arg("../selected project")
             .arg("--host-manifest")
             .arg(template)
             .arg("--target-dir")
@@ -545,9 +757,9 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
             }
         }
     });
-    let next = || {
+    let next_for = |duration| {
         let line = lines
-            .recv_timeout(Duration::from_secs(180))
+            .recv_timeout(duration)
             .unwrap_or_else(|error| {
                 panic!("{error}: {}", fs::read_to_string(&diagnostics).unwrap());
             })
@@ -556,11 +768,50 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
         assert_eq!(value.as_array().unwrap().len(), 1);
         value[0].clone()
     };
+    let next = || next_for(Duration::from_secs(180));
     let initializing = next();
     assert_eq!(initializing["event"], "widget_preview.initializing");
     assert_eq!(initializing["params"]["pid"], child.0.id());
-    let started = next();
+    let started = next_for(Duration::from_secs(300));
     assert_eq!(started["event"], "widget_preview.started");
+    let reported_ms = started["params"]["startupMillis"].as_f64().unwrap();
+    assert!(reported_ms > 0.);
+    assert!(reported_ms <= startup.elapsed().as_secs_f64() * 1000.);
+    if !watching {
+        let count = if empty {
+            0
+        } else if tall || search {
+            2
+        } else {
+            1
+        };
+        assert_eq!(started["params"]["previewCount"], count);
+        let registry =
+            fs::read_to_string(selected.join(".widget_preview/src/generated_previews.rs")).unwrap();
+        assert_eq!(
+            registry.contains("use ::actual_library_name::cards as _i1;"),
+            !empty
+        );
+        assert_eq!(registry.contains("build: _i1::card"), !empty);
+        assert_eq!(registry.contains("custom/cards.rs"), !empty);
+        if workspace_peer {
+            let manifest: toml::Table =
+                fs::read_to_string(selected.join(".widget_preview/Cargo.toml"))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+            let path = selected.join("peer").canonicalize().unwrap();
+            let expected = path.to_str().unwrap().replace('\\', "/");
+            assert_eq!(
+                manifest["dependencies"]["preview_peer"]["path"].as_str(),
+                Some(expected.as_str())
+            );
+            assert_eq!(
+                manifest["patch"]["crates-io"]["preview_peer"]["path"].as_str(),
+                Some(expected.as_str())
+            );
+        }
+    }
     let url = url::Url::parse(started["params"]["url"].as_str().unwrap()).unwrap();
     assert_eq!(url.host_str(), Some("127.0.0.1"));
     assert_eq!(url.scheme(), "http");
@@ -602,7 +853,7 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
             .unwrap()
             .to_owned()
     };
-    let entry = if restart_on_stdin {
+    let entry = if reload != MachineReload::None {
         generation()
     } else {
         "/".into()
@@ -611,49 +862,244 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
     let old_wasm = get(&format!("{entry}app_bg.wasm"));
     assert!(old_wasm.starts_with(b"\0asm"));
 
-    let browser_pixels = |route: &str, red: u8, expected_target: Option<&str>| {
-        let mut command = Command::new("python3");
-        command
-            .env("PYTHONDONTWRITEBYTECODE", "1")
-            .arg(repo.join("audits/flutter-3.50.0-parity/check-cli-launched-preview-web.py"))
-            .arg(&profile_path)
-            .arg(url.join(route).unwrap().as_str())
-            .arg(red.to_string());
-        if let Some(expected) = expected_target {
-            command.arg(expected);
-        }
-        let output = command.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-            fs::read_to_string(&diagnostics).unwrap(),
+    if let Some(path) = &preference_file {
+        use serde_json::json;
+        let mut rpc = |id: u32, method: &str, params: serde_json::Value| {
+            let stdin = child.0.stdin.as_mut().unwrap();
+            writeln!(
+                stdin,
+                "{}",
+                json!({"id":id,"method":method,"params":params})
+            )
+            .unwrap();
+            stdin.flush().unwrap();
+            let response = next_for(Duration::from_secs(10));
+            assert_eq!(response["event"], "widget_preview.preferenceResponse");
+            assert_eq!(response["params"]["id"], id);
+            response["params"].clone()
+        };
+        let read_disk =
+            || serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap();
+        let success = json!({"type":"Success"});
+        assert_eq!(
+            rpc(1, "getPreference", json!({"key":"myKey"}))["error"]["code"],
+            200
         );
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        eprintln!("{}", stdout.trim());
-        stdout
-            .lines()
-            .find_map(|line| line.strip_prefix("target="))
-            .unwrap()
-            .to_owned()
-    };
+        assert!(fs::read(path).unwrap().is_empty());
+        for (start, value) in [(2, "foo"), (4, "bar")] {
+            assert_eq!(
+                rpc(start, "setPreference", json!({"key":"myKey","value":value}))["result"],
+                success
+            );
+            assert_eq!(
+                rpc(start + 1, "getPreference", json!({"key":"myKey"}))["result"],
+                json!({"type":"StringResponse","value":value})
+            );
+            assert_eq!(read_disk(), json!({"myKey":value}));
+        }
+        assert_eq!(
+            rpc(6, "setPreference", json!({"key":"flag","value":true}))["result"],
+            success
+        );
+        assert_eq!(
+            rpc(7, "getPreference", json!({"key":"flag"}))["result"],
+            json!({"type":"BoolResponse","value":true})
+        );
+        assert_eq!(read_disk(), json!({"myKey":"bar","flag":true}));
+        assert_eq!(
+            rpc(8, "setPreference", json!({"key":"myKey"}))["error"]["code"],
+            -32602
+        );
+        assert_eq!(rpc(9, "notAMethod", json!({}))["error"]["code"], -32601);
+        assert_eq!(
+            rpc(10, "setPreference", json!({"key":"myKey","value":null}))["result"],
+            success
+        );
+        assert_eq!(
+            rpc(11, "getPreference", json!({"key":"myKey"}))["error"]["code"],
+            200
+        );
+        assert_eq!(read_disk(), json!({"flag":true}));
+
+        // A malformed or oversized line must not contaminate the next
+        // frame. Write all three together while the same host is serving.
+        let stdin = child.0.stdin.as_mut().unwrap();
+        writeln!(stdin, "{{").unwrap();
+        writeln!(stdin, "{}", "x".repeat(64 * 1024 + 1)).unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            json!({"id":"next","method":"getPreference","params":{"key":"flag"}})
+        )
+        .unwrap();
+        stdin.flush().unwrap();
+        for code in [-32700, -32600] {
+            let invalid = next_for(Duration::from_secs(10));
+            assert_eq!(invalid["event"], "widget_preview.preferenceResponse");
+            assert_eq!(invalid["params"]["error"]["code"], code);
+            assert!(invalid["params"]["id"].is_null());
+        }
+        let good = next_for(Duration::from_secs(10));
+        assert_eq!(
+            good["params"],
+            json!({"id":"next","result":{"type":"BoolResponse","value":true}})
+        );
+
+        let reopened = incular_devtools::PreviewPreferences::open(path).unwrap();
+        assert_eq!(reopened.get("myKey"), None);
+        assert!(reopened.get_flag("flag", false).unwrap());
+        assert_eq!(get(&format!("{entry}app_bg.wasm")), old_wasm);
+        assert!(response("/preferences.json").0.starts_with("HTTP/1.1 404 "));
+    }
+
+    let browser_pixels =
+        |route: &str, color: &str, expected_target: Option<&str>, seed_location: Option<&str>| {
+            let mut command = Command::new("python3");
+            command
+                .env("PYTHONDONTWRITEBYTECODE", "1")
+                .arg(repo.join("audits/flutter-3.50.0-parity/check-cli-launched-preview-web.py"))
+                .arg(&profile_path)
+                .arg(url.join(route).unwrap().as_str())
+                .arg(color);
+            if let Some(expected) = expected_target {
+                command.arg(expected);
+            }
+            if let Some(suffix) = seed_location {
+                command.env("INCULAR_PREVIEW_TEST_LOCATION_SUFFIX", suffix);
+            }
+            let output = command.output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+                fs::read_to_string(&diagnostics).unwrap(),
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            eprintln!("{}", stdout.trim());
+            stdout
+                .lines()
+                .find_map(|line| line.strip_prefix("target="))
+                .unwrap()
+                .to_owned()
+        };
+
+    if let Some(card) = card {
+        assert_eq!(started["params"]["previewCount"], 0);
+        let target = browser_pixels(&entry, "empty", None, None);
+
+        put(&selected, "parts/selected_card.rs", &card);
+        fs::write(
+            &declaration,
+            r#"#[path = "../parts/selected_card.rs"] pub mod ui_cards;"#,
+        )
+        .unwrap();
+        let added = next();
+        assert_eq!(added["event"], "widget_preview.restarted", "{added}");
+        assert_eq!(added["params"]["previewCount"], 1);
+        assert_eq!(added["params"]["url"], url.as_str());
+        let registry_path = selected.join(".widget_preview/src/generated_previews.rs");
+        let generated = fs::read_to_string(&registry_path).unwrap();
+        assert!(generated.contains("use ::actual_library_name::ui_cards as _i1;"));
+        assert!(generated.contains("build: _i1::card"));
+        assert!(generated.contains("parts/selected_card.rs"));
+        let first = generation();
+        assert_ne!(first, entry);
+        let first_wasm = get(&format!("{first}app_bg.wasm"));
+        assert_ne!(first_wasm, old_wasm);
+        browser_pixels(&first, "113", Some(&target), None);
+
+        let path = selected.join("parts/selected_card.rs");
+        fs::write(&path, "incular::widget_preview! { invalid").unwrap();
+        let failure = next();
+        assert_eq!(
+            failure["event"], "widget_preview.restartFailed",
+            "{failure}"
+        );
+        assert_eq!(generation(), first);
+        assert_eq!(get(&format!("{first}app_bg.wasm")), first_wasm);
+        browser_pixels(&first, "113", Some(&target), None);
+
+        let changed = card
+            .replace("CLI selected", "Edited preview")
+            .replace("113, 9, 15", "129, 9, 15");
+        put(&selected, "parts/selected_card.tmp", &changed);
+        fs::rename(selected.join("parts/selected_card.tmp"), &path).unwrap();
+        let modified = next();
+        assert_eq!(modified["event"], "widget_preview.restarted", "{modified}");
+        assert_eq!(modified["params"]["previewCount"], 1);
+        let generated = fs::read_to_string(&registry_path).unwrap();
+        assert!(generated.contains("name: Some(\"Edited preview\")"));
+        assert!(!generated.contains("CLI selected"));
+        let second = generation();
+        assert_ne!(second, first);
+        browser_pixels(&second, "129", Some(&target), None);
+
+        fs::write(&declaration, "pub fn ordinary() {}").unwrap();
+        let removed = next();
+        assert_eq!(removed["event"], "widget_preview.restarted", "{removed}");
+        assert_eq!(removed["params"]["previewCount"], 0);
+        assert!(
+            !fs::read_to_string(&registry_path)
+                .unwrap()
+                .contains("::ui_cards")
+        );
+        let third = generation();
+        assert_ne!(third, second);
+        browser_pixels(&third, "empty", Some(&target), None);
+    }
 
     if restart_on_stdin {
-        let target = launch_browser.then(|| browser_pixels(&entry, 113, None));
+        const SETTINGS: &str = "?theme=light&backgroundColor=%23fafafa#active-preview";
+        let target = launch_browser.then(|| browser_pixels(&entry, "113", None, Some(SETTINGS)));
+        let scaffold = selected.join(".widget_preview");
+        let generated_files =
+            ["Cargo.toml", "src/lib.rs", "src/generated_previews.rs"].map(|file| {
+                let path = scaffold.join(file);
+                let clean = fs::read(&path).unwrap();
+                (path, clean)
+            });
         let card_file = selected.join("custom/cards.rs");
         let old_source = fs::read_to_string(&card_file).unwrap();
         let broken = old_source.replace("Color::rgba", "Color::no_such_color_constructor");
         assert_ne!(old_source, broken);
         fs::write(&card_file, broken).unwrap();
         fs::remove_dir_all(selected.join(".widget_preview")).unwrap();
-        child
-            .0
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(b"restart\n")
-            .unwrap();
+        let restart = |child: &mut Child, id: u32, line: &[u8]| {
+            let input = child.stdin.as_mut().unwrap();
+            if reload == MachineReload::Rpc {
+                writeln!(
+                    input,
+                    "{}",
+                    serde_json::json!({"id":id,"method":"hotRestartPreviewer"}),
+                )
+                .unwrap();
+                input.flush().unwrap();
+                let accepted = next_for(Duration::from_secs(10));
+                assert_eq!(accepted["event"], "widget_preview.controlResponse");
+                assert_eq!(
+                    accepted["params"],
+                    serde_json::json!({"id":id,"result":{"type":"Success"}}),
+                );
+            } else {
+                input.write_all(line).unwrap();
+            }
+        };
+        if reload == MachineReload::Rpc {
+            let input = child.0.stdin.as_mut().unwrap();
+            writeln!(
+                input,
+                "{}",
+                serde_json::json!({"id":0,"method":"hotRestartPreviewer","params":{"unexpected":true}}),
+            ).unwrap();
+            input.flush().unwrap();
+            let rejected = next_for(Duration::from_secs(10));
+            assert_eq!(rejected["event"], "widget_preview.controlResponse");
+            assert_eq!(rejected["params"]["id"], 0);
+            assert_eq!(rejected["params"]["error"]["code"], -32602);
+            assert_eq!(generation(), entry);
+        }
+        restart(&mut child.0, 1, b"restart\n");
         let failed = next();
         assert_eq!(failed["event"], "widget_preview.restartFailed", "{failed}");
         assert_eq!(failed["params"]["url"], url.as_str());
@@ -675,27 +1121,29 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
         );
 
         if let Some(target) = target.as_deref() {
-            browser_pixels(&entry, 113, Some(target));
+            browser_pixels(&format!("{entry}{SETTINGS}"), "113", Some(target), None);
         }
 
         let new_source = old_source.replace("113, 9, 15", "129, 9, 15");
         assert_ne!(new_source, old_source);
         fs::write(&card_file, new_source).unwrap();
+        // Preserve the scaffold's recorded version and input fingerprints.
+        // Existing but locally damaged generator-owned files must be restored.
+        for (path, _) in &generated_files {
+            fs::write(path, "[locally damaged generated file").unwrap();
+        }
         let new_index = WEB_INDEX.replace("custom preview", "rebuilt preview");
         put(&selected, "web/index.html", &new_index);
-        child
-            .0
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(b"restart\r\n")
-            .unwrap();
+        restart(&mut child.0, 2, b"restart\r\n");
         let restarted = next();
         assert_eq!(
             restarted["event"], "widget_preview.restarted",
             "{restarted}"
         );
         assert_eq!(restarted["params"]["url"], url.as_str());
+        for (path, clean) in &generated_files {
+            assert_eq!(&fs::read(path).unwrap(), clean, "{}", path.display());
+        }
         let current = generation();
         assert_ne!(entry, current);
         assert_eq!(get(&current), new_index.as_bytes());
@@ -708,20 +1156,32 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
             "publishing a replacement changed the previous generation"
         );
         if let Some(target) = target.as_deref() {
-            browser_pixels(&current, 129, Some(target));
+            browser_pixels(&format!("{current}{SETTINGS}"), "129", Some(target), None);
         }
     }
     assert!(child.0.try_wait().unwrap().is_none());
     assert!(!invocation.join(".widget_preview").exists());
     assert_eq!(fs::read(selected.join("Cargo.lock")).unwrap(), source_lock);
-    if launch_browser && !restart_on_stdin {
-        let output = Command::new("python3")
+    if launch_browser && reload == MachineReload::None {
+        let mut verify = Command::new("python3");
+        verify
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .arg(repo.join("audits/flutter-3.50.0-parity/check-cli-launched-preview-web.py"))
             .arg(&profile_path)
-            .arg(url.as_str())
-            .output()
-            .unwrap();
+            .arg(url.as_str());
+        if tall {
+            verify.arg("--reveal");
+        }
+        if search {
+            verify.arg("--search");
+        }
+        if empty {
+            verify.arg("--documentation");
+        }
+        if theme {
+            verify.arg("--theme");
+        }
+        let output = verify.output().unwrap();
         let stopped = child.0.try_wait().unwrap().is_none();
         if stopped {
             let status = Command::new("kill")
@@ -741,21 +1201,52 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
         );
         eprintln!("{}", String::from_utf8_lossy(&output.stdout).trim());
     }
+    if restart_on_stdin && let Some(path) = &preference_file {
+        let stdin = child.0.stdin.as_mut().unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            serde_json::json!({"id":"after","method":"getPreference","params":{"key":"flag"}}),
+        )
+        .unwrap();
+        stdin.flush().unwrap();
+        let response = next_for(Duration::from_secs(10));
+        assert_eq!(response["event"], "widget_preview.preferenceResponse");
+        assert_eq!(
+            response["params"],
+            serde_json::json!({"id":"after","result":{"type":"BoolResponse","value":true}}),
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap(),
+            serde_json::json!({"flag":true}),
+        );
+    }
+
     #[cfg(unix)]
-    if restart_on_stdin {
+    if reload != MachineReload::None {
         let status = Command::new("kill")
             .args(["-INT", &child.0.id().to_string()])
             .status()
             .unwrap();
         assert!(status.success());
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let now = std::time::Instant::now;
+        let close_deadline = now() + Duration::from_secs(10);
+        while TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok() {
+            assert!(
+                now() < close_deadline,
+                "preview server stayed open after Ctrl-C"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let deadline = now() + Duration::from_secs(if watching { 60 } else { 10 });
         let status = loop {
             if let Some(status) = child.0.try_wait().unwrap() {
                 break status;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "preview shutdown waited on stdin"
+                "preview did not shut down after Ctrl-C: {}",
+                fs::read_to_string(&diagnostics).unwrap()
             );
             std::thread::sleep(Duration::from_millis(20));
         };
@@ -767,6 +1258,11 @@ fn exercise_machine_start(launch_browser: bool, restart_on_stdin: bool) {
     }
     drop(child);
     reader.join().unwrap();
+    for line in lines.try_iter() {
+        let value: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+        assert_ne!(value[0]["event"], "widget_preview.started");
+        assert!(value[0]["params"].get("startupMillis").is_none());
+    }
 }
 
 #[cfg(unix)]
@@ -826,4 +1322,285 @@ fn command_without_a_browser_exits_before_generating_a_scaffold() {
         "{stderr}"
     );
     assert!(!root.path().join(".widget_preview").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn command_without_the_web_binding_tool_does_not_generate_or_build_a_scaffold() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    put(
+        root.path(),
+        "Cargo.toml",
+        "[package]\nname='no-binding-generator'\nversion='0.1.0'\nedition='2024'\n",
+    );
+    put(root.path(), "src/lib.rs", "pub fn demo() {}");
+    let cargo = std::env::var_os("CARGO").expect("Cargo supplies its path to the test");
+    let wrapper = root.path().join("cargo-probe");
+    fs::write(
+        &wrapper,
+        r#"#!/bin/sh
+if [ "$1" = locate-project ]; then
+    exec "$PREVIEW_REAL_CARGO" "$@"
+fi
+printf '%s\n' "$*" > "$PREVIEW_UNEXPECTED_CARGO_CALL"
+exit 23
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let recorded = root.path().join("unexpected-cargo");
+    let missing = root.path().join("missing-wasm-bindgen");
+    let output = Command::new(env!("CARGO_BIN_EXE_incular-preview"))
+        .current_dir(root.path())
+        .args(["start", "--web-server", "--machine", "--wasm-bindgen"])
+        .arg(&missing)
+        .env("CARGO", &wrapper)
+        .env("PREVIEW_REAL_CARGO", cargo)
+        .env("PREVIEW_UNEXPECTED_CARGO_CALL", &recorded)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        !recorded.exists(),
+        "no metadata or build may run before web preflight: {:?}",
+        fs::read_to_string(&recorded)
+    );
+    assert!(!root.path().join(".widget_preview").exists());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("could not run wasm-bindgen"), "{stderr}");
+    assert!(stderr.contains("wasm-bindgen-cli"), "{stderr}");
+    assert!(stderr.contains("missing-wasm-bindgen"), "{stderr}");
+    assert!(
+        !String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("widget_preview.started")
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn incompatible_binding_version_stops_before_cargo_compilation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let project = temp.path().join("selected");
+    make_project(
+        &project,
+        &repository.join("crates/incular"),
+        "selected-preview",
+        "Selected",
+        113,
+    );
+    let source_lock = fs::read(repository.join("Cargo.lock")).unwrap();
+    fs::write(project.join("Cargo.lock"), &source_lock).unwrap();
+    let manifest = temp.path().join("preview-host.toml");
+    fs::write(
+        &manifest,
+        web_manifest(&repository, &repository.join("crates/incular")),
+    )
+    .unwrap();
+    let cargo = std::env::var_os("CARGO").expect("Cargo supplies its path to the test");
+    let wrapper = temp.path().join("cargo-probe");
+    let recorded = temp.path().join("forbidden-compilation");
+    fs::write(
+        &wrapper,
+        r#"#!/bin/sh
+if [ "$1" = build ]; then
+    printf '%s\n' "$*" > "$PREVIEW_UNEXPECTED_BUILD"
+    exit 23
+fi
+exec "$PREVIEW_REAL_CARGO" "$@"
+"#,
+    )
+    .unwrap();
+    let bindgen = temp.path().join("wasm-bindgen");
+    fs::write(
+        &bindgen,
+        "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = --version ] || exit 24\nprintf 'wasm-bindgen 0.0.0\\n'\n",
+    )
+    .unwrap();
+    for path in [&wrapper, &bindgen] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    for locked in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_incular-preview"));
+        command
+            .current_dir(&project)
+            .args(["start", "--web-server", "--machine", "--wasm-bindgen"])
+            .arg(&bindgen)
+            .arg("--host-manifest")
+            .arg(&manifest)
+            .arg("--target-dir")
+            .arg(temp.path().join("target"))
+            .env("CARGO", &wrapper)
+            .env("PREVIEW_REAL_CARGO", &cargo)
+            .env("PREVIEW_UNEXPECTED_BUILD", &recorded);
+        if locked {
+            command.arg("--locked");
+        }
+        let output = command.output().unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(!output.status.success());
+        assert!(
+            !recorded.exists(),
+            "locked={locked}: expected a version error before compilation, got {stderr}"
+        );
+        assert!(
+            stderr.contains("preview requires wasm-bindgen "),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("the tool reports wasm-bindgen 0.0.0"),
+            "{stderr}"
+        );
+        assert!(
+            !String::from_utf8(output.stdout)
+                .unwrap()
+                .contains("widget_preview.started")
+        );
+        assert_eq!(fs::read(project.join("Cargo.lock")).unwrap(), source_lock);
+        assert!(project.join(".widget_preview/Cargo.lock").is_file());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn command_allows_online_only_when_requested_and_keeps_source_lock_untouched() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let framework = repository.join("crates/incular");
+    let project = temp.path().join("selected-preview");
+    make_project(&project, &framework, "selected-preview", "Selected", 113);
+    let source_lock = fs::read_to_string(repository.join("Cargo.lock")).unwrap();
+    let bindgen_version = source_lock
+        .split_once("name = \"wasm-bindgen\"\nversion = \"")
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0;
+    fs::write(project.join("Cargo.lock"), &source_lock).unwrap();
+    let manifest = temp.path().join("host.toml");
+    fs::write(&manifest, web_manifest(&repository, &framework)).unwrap();
+    let cargo = std::env::var_os("CARGO").expect("Cargo supplies its path to the test");
+    let shim = temp.path().join("record-cargo");
+    let log = temp.path().join("calls");
+    fs::write(
+        &shim,
+        r#"#!/bin/sh
+case "$1" in
+  locate-project|metadata|update|build) printf '%s\t%s\n' "$PWD" "$*" >> "$PREVIEW_RECORD" ;;
+esac
+if [ "$1" = build ]; then
+    printf 'stop after recording the locked compiler invocation\n' >&2
+    exit 23
+fi
+exec "$PREVIEW_REAL_CARGO" "$@"
+"#,
+    )
+    .unwrap();
+    let bindgen = temp.path().join("wasm-bindgen");
+    fs::write(
+        &bindgen,
+        format!("#!/bin/sh\nprintf 'wasm-bindgen {bindgen_version}\\n'\n"),
+    )
+    .unwrap();
+    for file in [&shim, &bindgen] {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_incular-preview"));
+        command
+            .current_dir(&project)
+            .args(["start", "--web-server", "--machine", "--no-watch"])
+            .arg("--wasm-bindgen")
+            .arg(&bindgen)
+            .arg("--host-manifest")
+            .arg(&manifest)
+            .arg("--target-dir")
+            .arg(temp.path().join("target"))
+            .env("CARGO", &shim)
+            // The opt-in permits, but does not override, Cargo's own policy.
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("PREVIEW_REAL_CARGO", &cargo)
+            .env("PREVIEW_RECORD", &log);
+        command
+    };
+
+    let invalid = command().args(["--offline", "--online"]).output().unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("cannot be combined"));
+    assert!(!project.join(".widget_preview").exists());
+    assert!(!log.exists());
+
+    for (flags, offline, locked) in [
+        (&[][..], true, false),
+        (&["--online"][..], false, false),
+        (&["--offline"][..], true, false),
+        (&["--online", "--locked"][..], false, true),
+    ] {
+        fs::write(&log, "").unwrap();
+        let output = command().args(flags).output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            errors.contains("stop after recording the locked compiler invocation"),
+            "{errors}"
+        );
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("widget_preview.started"));
+        assert_eq!(
+            fs::read_to_string(project.join("Cargo.lock")).unwrap(),
+            source_lock
+        );
+
+        let contents = fs::read_to_string(&log).unwrap();
+        let calls: Vec<_> = contents
+            .lines()
+            .map(|line| line.split_once('\t').unwrap())
+            .collect();
+        let (source_calls, calls): (Vec<_>, Vec<_>) = calls.into_iter().partition(|(_, args)| {
+            args.starts_with("locate-project ") || args.starts_with("metadata ")
+        });
+        assert_eq!(source_calls.len(), 2, "{contents}");
+        for (cwd, args) in &source_calls {
+            assert_eq!(Path::new(cwd), project);
+            assert!(
+                args.split_whitespace().any(|arg| arg == "--frozen"),
+                "{args}"
+            );
+            if args.starts_with("metadata ") {
+                assert!(
+                    args.split_whitespace().any(|arg| arg == "--no-deps"),
+                    "{args}"
+                );
+            }
+        }
+        assert_eq!(calls.len(), if locked { 1 } else { 2 }, "{contents}");
+        let scaffold = project.join(".widget_preview").canonicalize().unwrap();
+        assert!(scaffold.join("Cargo.lock").is_file());
+        assert!(
+            calls.iter().all(|(cwd, args)| {
+                Path::new(cwd) == scaffold
+                    && args.split_whitespace().any(|arg| arg == "--offline") == offline
+            }),
+            "{contents}"
+        );
+        if !locked {
+            assert!(calls[0].1.starts_with("update ") && calls[0].1.ends_with("--workspace"));
+        }
+        let (_, build) = calls.last().unwrap();
+        assert!(build.starts_with("build "));
+        assert!(build.contains("--locked --jobs 1 --lib --target wasm32-unknown-unknown"));
+    }
 }

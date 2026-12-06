@@ -51,6 +51,7 @@ mod batching;
 #[cfg(not(incular_d3d11))]
 mod built_in_shaders;
 mod compositor;
+mod compound_aa;
 mod constants;
 #[cfg(not(incular_d3d11))]
 mod convex_clip;
@@ -64,12 +65,18 @@ mod glyph_position;
 mod glyph_rasterizer;
 mod glyph_uploads;
 mod glyphs;
+#[cfg(not(incular_d3d11))]
+mod hard_curve;
 mod memory_report;
 mod pipelines;
 mod render_passes;
 mod render_plan;
 mod renderer;
 mod resources;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../shader_source.rs"]
+mod shader_source;
 mod surface;
 
 pub use batching::{BatchPlan, RectangleBatch, RectangleInstance};

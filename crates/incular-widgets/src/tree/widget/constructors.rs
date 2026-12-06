@@ -15,8 +15,11 @@ impl Widget {
                 node,
                 validation: Cell::new(0),
                 is_container: false,
+                is_raw_keyboard_listener: false,
                 #[cfg(feature = "devtools")]
                 inspector_source: None,
+                #[cfg(feature = "devtools")]
+                inspector_source_is_framework: false,
             })),
         }
     }
@@ -26,14 +29,31 @@ impl Widget {
     #[must_use]
     #[track_caller]
     pub fn track_inspector_source(self) -> Self {
+        self.track_creation_site(false)
+    }
+
+    /// Marks the actual source of a framework-created implementation node;
+    /// this is not the call site of the public composition or its child.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn track_framework_inspector_source(self) -> Self {
+        self.track_creation_site(true)
+    }
+
+    #[inline]
+    #[track_caller]
+    fn track_creation_site(self, framework: bool) -> Self {
         #[cfg(feature = "devtools")]
         {
             let mut widget = self;
-            widget.set_inspector_source(Some(std::panic::Location::caller()));
+            widget.set_inspector_source(Some(std::panic::Location::caller()), framework);
             widget
         }
         #[cfg(not(feature = "devtools"))]
-        self
+        {
+            let _ = framework;
+            self
+        }
     }
 
     #[cfg(feature = "devtools")]
@@ -42,13 +62,23 @@ impl Widget {
     }
 
     #[cfg(feature = "devtools")]
+    pub(crate) fn inspector_source_is_framework(&self) -> bool {
+        self.node
+            .as_ref()
+            .is_some_and(|node| node.inspector_source_is_framework)
+    }
+
+    #[cfg(feature = "devtools")]
     pub(in crate::tree) fn set_inspector_source(
         &mut self,
         location: Option<&'static std::panic::Location<'static>>,
+        framework: bool,
     ) {
-        if self.inspector_source() != location {
-            Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle"))
-                .inspector_source = location;
+        if self.inspector_source() != location || self.inspector_source_is_framework() != framework
+        {
+            let node = Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle"));
+            node.inspector_source = location;
+            node.inspector_source_is_framework = framework;
         }
     }
 
@@ -121,6 +151,7 @@ impl Widget {
         let incoming = other.node();
         if current.key != incoming.key
             || self.is_container_descriptor() != other.is_container_descriptor()
+            || self.is_raw_keyboard_listener() != other.is_raw_keyboard_listener()
         {
             return false;
         }
@@ -1040,36 +1071,21 @@ impl Widget {
                 semantics: None,
             })
         };
-        if let (Some(menu_builder), Some(handle_builder)) = (&builder, &handle_builder) {
+        if let Some(handle_builder) = handle_builder {
             return super::super::editable_overlays::with_region_accessories(
-                move |menu, handles| create(Some(menu), Some(handles)),
-                menu_builder.clone(),
-                handle_builder.clone(),
+                move |menu, handles| create(menu, Some(handles)),
+                builder,
+                handle_builder,
                 magnifier,
             );
         }
-        let with_handles = move |menu: Option<Rc<crate::context_menu::TextContextMenuState>>| {
-            if let Some(builder) = &handle_builder {
-                let create = create.clone();
-                crate::text_selection_handles::with_text_selection_handles(
-                    move |state| create(menu.clone(), Some(state)),
-                    crate::text_selection_handles::HandleOverlayBuilder::Individual(
-                        builder.clone(),
-                    ),
-                    None,
-                    magnifier.clone(),
-                )
-            } else {
-                create(menu, None)
-            }
-        };
         if let Some(builder) = builder {
             crate::context_menu::with_text_context_menu(
-                move |state| with_handles(Some(state)),
+                move |menu| create(Some(menu), None),
                 builder,
             )
         } else {
-            with_handles(None)
+            create(None, None)
         }
     }
     #[must_use]
@@ -1133,6 +1149,10 @@ impl Widget {
         self.semantic_properties_mut()
             .sliver_collection_index_excluded = true;
         self
+    }
+
+    pub(crate) fn omits_sliver_collection_index(&self) -> bool {
+        self.semantic_properties().sliver_collection_index_excluded
     }
 
     pub(crate) fn semantic_index(&self) -> Option<usize> {
@@ -1689,6 +1709,22 @@ impl Widget {
         })
     }
 
+    pub(crate) fn with_retained_dry_size(
+        self,
+        measure: impl Fn(Constraints) -> Option<Size> + 'static,
+    ) -> Self {
+        let WidgetKind::LayoutBuilder {
+            retained: Some(slot),
+            constraint_dependent: false,
+            ..
+        } = self.kind()
+        else {
+            unreachable!("a retained dry measurement belongs to a constraint-independent builder");
+        };
+        slot.set_dry_size(measure);
+        self
+    }
+
     /// A retained builder whose descriptor may be cloned across independent
     /// mounts. The attached state is created at the element, not shared by
     /// the immutable descriptor. Its builder is not constraint dependent.
@@ -2036,6 +2072,7 @@ impl Widget {
             kind: WidgetKind::SliverViewport {
                 config: Rc::new(SliverViewportConfig {
                     controller,
+                    retained_scroll_origin: Default::default(),
                     primary_selection: Default::default(),
                     uses_primary_scope: false,
                     primary_delegate: None,
@@ -2712,6 +2749,19 @@ impl Widget {
             .as_ref()
             .expect("live widget descriptor handle")
             .is_container
+    }
+
+    pub(crate) fn with_raw_keyboard_listener(mut self) -> Self {
+        Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle"))
+            .is_raw_keyboard_listener = true;
+        self
+    }
+
+    pub(in crate::tree) fn is_raw_keyboard_listener(&self) -> bool {
+        self.node
+            .as_ref()
+            .expect("live widget descriptor handle")
+            .is_raw_keyboard_listener
     }
 
     /// Name of the public descriptor used in ancestor-query diagnostics.

@@ -465,13 +465,18 @@ fn a_measured_header_moves_between_the_scrolling_pane_and_fixed_semantics() {
                 Size::new(800., 300.)
             )
         );
-        assert!(header.is_tagged(Viewport::use_two_pane_semantics_tag()));
+        let tagged = tree
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.children.contains(&header.id))
+            .unwrap();
+        assert!(tagged.is_tagged(Viewport::use_two_pane_semantics_tag()));
         assert_eq!(
-            header.is_tagged(Viewport::exclude_from_scrolling_tag()),
+            tagged.is_tagged(Viewport::exclude_from_scrolling_tag()),
             excluded
         );
-        assert_eq!(outer.children.contains(&header.id), excluded);
-        assert_eq!(pane.children.contains(&header.id), !excluded);
+        assert_eq!(outer.children.contains(&tagged.id), excluded);
+        assert_eq!(pane.children.contains(&tagged.id), !excluded);
         if let Some(id) = id {
             assert_eq!(header.id, id);
         }

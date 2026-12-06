@@ -351,3 +351,212 @@ fn cut_and_paste_follow_editability() {
     let _ = runtime.handle_input(InputEvent::Key(paste));
     assert_eq!(controller.text(), "hello");
 }
+
+#[test]
+fn a_retired_host_client_cannot_edit_or_submit_the_next_editor() {
+    use std::{cell::Cell, rc::Rc};
+
+    use incular_platform::TextInputCommand;
+    use incular_widgets::{Column, FocusNode, TextDirection};
+
+    let first_text = TextEditingController::with_text("a");
+    let next_text = TextEditingController::with_text("b");
+    let first = FocusNode::new();
+    let next = FocusNode::new();
+    let submissions = Rc::new(Cell::new(0));
+    let next_submissions = submissions.clone();
+    let mut runtime = Runtime::new(Widget::from(Column::new([
+        Widget::from(
+            EditableText::new(first_text.clone())
+                .focus_node(first.clone())
+                .text_direction(TextDirection::Ltr)
+                .size(Size::new(160., 30.)),
+        ),
+        Widget::from(
+            EditableText::new(next_text.clone())
+                .focus_node(next.clone())
+                .text_direction(TextDirection::Ltr)
+                .size(Size::new(160., 30.))
+                .on_submit(move |_| next_submissions.set(next_submissions.get() + 1)),
+        ),
+    ])))
+    .unwrap();
+    let bounds = Constraints::tight(Size::new(180., 100.));
+    let attached = |runtime: &mut Runtime| {
+        runtime
+            .take_text_input_commands()
+            .into_iter()
+            .find_map(|command| match command {
+                TextInputCommand::SetClient { configuration, .. } => Some(configuration.client),
+                _ => None,
+            })
+            .expect("host editor connection")
+    };
+
+    runtime.run_frame(bounds).unwrap();
+    first.request_focus();
+    runtime.run_frame(bounds).unwrap();
+    let old_client = attached(&mut runtime);
+    assert!(first.has_primary_focus());
+
+    next.request_focus();
+    runtime.run_frame(bounds).unwrap();
+    let current = attached(&mut runtime);
+    assert_ne!(old_client, current);
+    assert!(next.has_primary_focus());
+    let editing_state = |text: &str| TextInputState {
+        text: text.into(),
+        selection_start: text.len(),
+        selection_end: text.len(),
+        composing: None,
+    };
+
+    let mut ongoing = editing_state("b");
+    ongoing.composing = Some((0, 1));
+    let _ = runtime.handle_platform_event(PlatformEvent::TextEditingStateForClient {
+        client: current,
+        state: ongoing,
+    });
+    let current_composing = next_text.value().composing;
+    assert!(current_composing.is_some());
+
+    let _ = runtime.handle_platform_event(PlatformEvent::TextEditingStateForClient {
+        client: old_client,
+        state: editing_state("late"),
+    });
+    let _ = runtime.handle_platform_event(PlatformEvent::TextInputActionForClient {
+        client: old_client,
+        action: TextInputAction::Done,
+    });
+    assert_eq!(first_text.text(), "a");
+    assert_eq!(next_text.text(), "b");
+    assert_eq!(next_text.value().composing, current_composing);
+    assert_eq!(submissions.get(), 0);
+    assert!(next.has_primary_focus());
+
+    let _ = runtime.handle_platform_event(PlatformEvent::TextEditingStateForClient {
+        client: current,
+        state: editing_state("new🙂"),
+    });
+    assert_eq!(next_text.text(), "new🙂");
+    let _ = runtime.handle_platform_event(PlatformEvent::TextInputActionForClient {
+        client: current,
+        action: TextInputAction::Done,
+    });
+    assert_eq!(submissions.get(), 1);
+
+    first.request_focus();
+    runtime.run_frame(bounds).unwrap();
+    let reopened = attached(&mut runtime);
+    assert_ne!(old_client, reopened);
+    assert_ne!(current, reopened);
+    let _ = runtime.handle_platform_event(PlatformEvent::TextEditingStateForClient {
+        client: old_client,
+        state: editing_state("late on the same editor"),
+    });
+    assert_eq!(first_text.text(), "a");
+    let _ = runtime.handle_platform_event(PlatformEvent::TextEditingStateForClient {
+        client: reopened,
+        state: editing_state("fresh"),
+    });
+    assert_eq!(first_text.text(), "fresh");
+
+    // An IME or synthesized keyboard event must be checked after settling
+    // pending focus too. The widget focus changes before either event can
+    // be dispatched to the editor.
+    next.request_focus();
+    let _ = runtime.handle_platform_event(PlatformEvent::TextInputForClient {
+        client: reopened,
+        input: InputEvent::Ime(ImeEvent::Commit("late".into())),
+    });
+    let _ = runtime.handle_platform_event(PlatformEvent::TextInputForClient {
+        client: reopened,
+        input: InputEvent::Key(key_down(Code::Backspace)),
+    });
+    assert!(next.has_primary_focus());
+    assert_eq!(first_text.text(), "fresh");
+    assert_eq!(next_text.text(), "new🙂");
+    runtime.run_frame(bounds).unwrap();
+    let latest = attached(&mut runtime);
+    let _ = runtime.handle_platform_event(PlatformEvent::TextInputForClient {
+        client: latest,
+        input: InputEvent::Ime(ImeEvent::Commit("valid".into())),
+    });
+    assert!(next_text.text().contains("valid"));
+}
+
+#[test]
+fn routed_window_edits_keep_the_native_connection_identity() {
+    use incular_platform::{TextInputCommand, WindowEvent, WindowLifecycle};
+    use incular_runtime::Application;
+    use incular_widgets::{Column, FocusNode, TextDirection};
+
+    let a = TextEditingController::with_text("a");
+    let b = TextEditingController::with_text("b");
+    let a_focus = FocusNode::new();
+    let b_focus = FocusNode::new();
+    let field = |text: &TextEditingController, focus: &FocusNode| {
+        Widget::from(
+            EditableText::new(text.clone())
+                .focus_node(focus.clone())
+                .text_direction(TextDirection::Ltr)
+                .size(Size::new(160., 30.)),
+        )
+    };
+    let root = Widget::from(Column::new([field(&a, &a_focus), field(&b, &b_focus)]));
+    let mut app = Application::new(move |_| root.clone()).unwrap();
+    let window = app.primary_window();
+    let frame = |app: &mut Application| {
+        app.run_window_frame_at(
+            window,
+            Constraints::tight(Size::new(180., 100.)),
+            std::time::Instant::now(),
+        )
+        .unwrap();
+    };
+    app.handle_window_event(WindowEvent::lifecycle(window, WindowLifecycle::Focused));
+    frame(&mut app);
+    let connect = |app: &mut Application, focus: &FocusNode| {
+        focus.request_focus();
+        frame(app);
+        app.take_window_text_input_commands(window)
+            .into_iter()
+            .find_map(|command| match command {
+                TextInputCommand::SetClient { configuration, .. } => Some(configuration.client),
+                _ => None,
+            })
+            .expect("the window opens the editor's client")
+    };
+    let retired = connect(&mut app, &a_focus);
+    let current = connect(&mut app, &b_focus);
+    assert_ne!(retired, current);
+    for (client, proposed, expected) in [(retired, "late", "b"), (current, "accepted", "accepted")]
+    {
+        app.handle_window_event(WindowEvent::platform(
+            window,
+            PlatformEvent::TextEditingStateForClient {
+                client,
+                state: TextInputState {
+                    text: proposed.into(),
+                    selection_start: proposed.len(),
+                    selection_end: proposed.len(),
+                    composing: None,
+                },
+            },
+        ));
+        assert_eq!(a.text(), "a");
+        assert_eq!(b.text(), expected);
+        assert!(b_focus.has_primary_focus());
+    }
+    for (client, value, accepted) in [(retired, "late", false), (current, "fresh", true)] {
+        app.handle_window_event(WindowEvent::platform(
+            window,
+            PlatformEvent::TextInputForClient {
+                client,
+                input: InputEvent::Ime(ImeEvent::Commit(value.into())),
+            },
+        ));
+        assert_eq!(b.text().contains(value), accepted);
+        assert_eq!(a.text(), "a");
+    }
+}

@@ -618,6 +618,7 @@ pub struct TextFieldSpec {
     pub(crate) on_app_private_command: Option<AppPrivateCommandCallback>,
     pub(crate) content_insertion: Option<crate::ContentInsertionConfiguration>,
     pub(crate) multiline: bool,
+    pub(crate) center_single_line: bool,
     pub(crate) min_lines: Option<usize>,
     pub(crate) max_lines: Option<usize>,
     pub(crate) expands: bool,
@@ -979,6 +980,7 @@ pub(crate) enum WidgetKind {
     Constrained {
         constraints: Constraints,
         fill_axes: (bool, bool),
+        is_sized_box: bool,
         child: Option<Widget>,
     },
     Limited {
@@ -1074,10 +1076,12 @@ pub(crate) enum WidgetKind {
         alignment: crate::AlignmentGeometry,
         width_factor: Option<f32>,
         height_factor: Option<f32>,
+        is_center: bool,
         child: Option<Widget>,
     },
     Flex {
         axis: Axis,
+        fixed_axis: bool,
         main_axis_alignment: MainAxisAlignment,
         main_axis_size: MainAxisSize,
         cross_axis_alignment: CrossAxisAlignment,
@@ -1091,6 +1095,7 @@ pub(crate) enum WidgetKind {
     Flexible {
         flex: u32,
         fit: incular_config::FlexFit,
+        is_expanded: bool,
         child: Widget,
     },
     ListBody {
@@ -1130,6 +1135,7 @@ pub(crate) enum WidgetKind {
         text_direction: Option<TextDirection>,
         text_baseline: Option<incular_text::TextBaseline>,
         row_decoration_slots: Option<Rc<Vec<usize>>>,
+        sparse_grid: Option<Rc<crate::layout::table::SparseTableGrid>>,
         explicit_row_keys: Option<Rc<Vec<Option<incular_core::KeyHandle>>>>,
         children: Vec<Widget>,
     },
@@ -1226,6 +1232,8 @@ pub(crate) enum WidgetKind {
         reported_visible: Option<bool>,
         /// Synthetic sliver wraps can publish a ticker gate without a box scope.
         inherited_ticker: bool,
+        /// Synthetic sliver wrappers can change type without another retained node.
+        sliver_topology: Option<super::VisibilityRetentionTopology>,
         hidden: super::HiddenVisibility,
         child: Widget,
     },
@@ -1371,11 +1379,6 @@ pub(crate) enum WidgetKind {
         enabled: bool,
         child: Widget,
     },
-    Morphology {
-        filter: incular_rendering::Morphology,
-        enabled: bool,
-        child: Widget,
-    },
     ViewportStretch {
         axis: Axis,
         strength: f32,
@@ -1388,6 +1391,11 @@ pub(crate) enum WidgetKind {
         color: Color,
         shadow_only: bool,
         controller: Option<DropShadowController>,
+        child: Widget,
+    },
+    ImageFilterChain {
+        stages: Arc<[incular_rendering::ImageFilter]>,
+        enabled: bool,
         child: Widget,
     },
     ColorFiltered {
@@ -1412,6 +1420,7 @@ pub(crate) enum WidgetKind {
         matrix: Option<incular_core::Transform>,
         filter_config: Option<Arc<incular_rendering::ImageFilterConfig>>,
         backdrop_key: Option<incular_rendering::BackdropKey>,
+        grouped: bool,
         child: Option<Widget>,
     },
     AnnotatedRegion {

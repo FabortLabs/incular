@@ -66,11 +66,13 @@ fn mount_tight(
     root
 }
 
-/// Painted track and thumb rects in the scene's coordinates: the thumb is
-/// a picture at the origin of its own translated layer.
-fn thumb_rects(tree: &mut WidgetTree) -> Vec<incular_core::Rect> {
+/// These automatic-scrollbar fixtures paint white list rows. The neutral
+/// track and thumb are rectangular, unlike an explicitly rounded overlay.
+/// Rects are in the scene's coordinates: the thumb is a picture at the
+/// origin of its own translated layer.
+fn scrollbar_rect_fills(tree: &mut WidgetTree) -> Vec<(incular_core::Rect, Color)> {
     let mut offsets = vec![Offset::ZERO];
-    let mut rects = Vec::new();
+    let mut fills = Vec::new();
     for command in visible(&tree.paint()).commands() {
         let offset = *offsets.last().unwrap();
         match command {
@@ -80,14 +82,25 @@ fn thumb_rects(tree: &mut WidgetTree) -> Vec<incular_core::Rect> {
             PaintCommand::PopTransform => {
                 offsets.pop();
             }
-            PaintCommand::RRect { rrect, .. } => rects.push(incular_core::Rect::from_origin_size(
-                rrect.rect.origin + offset,
-                rrect.rect.size,
+            PaintCommand::Rect { rect, color } if *color != Color::WHITE => fills.push((
+                incular_core::Rect::from_origin_size(rect.origin + offset, rect.size),
+                *color,
             )),
+            PaintCommand::RRect {
+                brush: incular_rendering::Brush::Solid(color),
+                ..
+            } if *color != Color::WHITE => panic!("automatic scrollbar rounded a neutral fill"),
             _ => {}
         }
     }
-    rects
+    fills
+}
+
+fn thumb_rects(tree: &mut WidgetTree) -> Vec<incular_core::Rect> {
+    scrollbar_rect_fills(tree)
+        .into_iter()
+        .map(|(rect, _)| rect)
+        .collect()
 }
 
 fn grid_view() -> TwoDimensionalScrollView<incular_widgets::ChildVicinity> {
@@ -2141,21 +2154,12 @@ fn two_dimensional_delegate_and_constraints() {
     );
 }
 
-/// Alpha of the first painted thumb/track rrect, or `None` when nothing is
-/// painted (the scrollbar is fully transparent or not scrollable).
+/// Alpha of the first painted scrollbar fill, or `None` when hidden.
 fn painted_alpha(tree: &mut WidgetTree, now: Instant) -> Option<u8> {
     tree.update_compositor(now).expect("compositor");
-    tree.paint()
-        .expanded()
-        .commands()
-        .iter()
-        .find_map(|command| match command {
-            PaintCommand::RRect {
-                brush: incular_rendering::Brush::Solid(color),
-                ..
-            } => Some(color.alpha),
-            _ => None,
-        })
+    scrollbar_rect_fills(tree)
+        .first()
+        .map(|(_, color)| color.alpha)
 }
 
 fn ms(millis: u64) -> Duration {

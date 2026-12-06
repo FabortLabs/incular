@@ -39,8 +39,8 @@ pub use title::{
 pub use view::{
     AuxiliaryViewError, AuxiliaryViewHandle, AuxiliaryViewHost, AuxiliaryViewOutcome,
     AuxiliaryViewRequest, NoopAuxiliaryViewHost, View, ViewAnchor, ViewAnchorController,
-    ViewAnchorData, ViewAnchorSubscription, ViewController, ViewData, ViewEvent, ViewId,
-    ViewLifecycle, ViewMetrics, ViewSubscription,
+    ViewAnchorData, ViewAnchorSubscription, ViewCollection, ViewController, ViewData, ViewEvent,
+    ViewId, ViewLifecycle, ViewMetrics, ViewSubscription,
 };
 pub use window_chrome::{WindowDragRegion, WindowResizeRegion};
 

@@ -91,6 +91,11 @@ pub struct RSuperellipse {
     pub radii: [Size; 4],
 }
 
+pub(crate) enum RSuperellipsePrimitive {
+    Rect,
+    Oval,
+}
+
 impl RSuperellipse {
     #[must_use]
     pub fn new(rect: Rect, radii: [Size; 4]) -> Self {
@@ -134,8 +139,52 @@ impl RSuperellipse {
     #[must_use]
     pub fn to_path(self) -> crate::Path {
         let mut builder = crate::Path::builder();
-        builder.rounded_superellipse_elliptical(self.rect, self.radii);
+        builder.add_rsuperellipse(self);
         builder.build()
+    }
+
+    pub(crate) fn simple_primitive(self) -> Option<RSuperellipsePrimitive> {
+        let Size { width, height } = self.rect.size;
+        if width <= 0. || height <= 0. || !width.is_finite() || !height.is_finite() {
+            return None;
+        }
+        if self
+            .radii
+            .iter()
+            .any(|r| !r.width.is_finite() || !r.height.is_finite())
+            || self.radii.iter().all(|r| r.width <= 0. || r.height <= 0.)
+        {
+            return Some(RSuperellipsePrimitive::Rect);
+        }
+        let [tl, tr, br, bl] = self.radii.map(|r| {
+            if r.width <= 0. || r.height <= 0. {
+                Size::ZERO
+            } else {
+                r
+            }
+        });
+        let fit = |dim, a, b| {
+            if a + b > dim { dim / (a + b) } else { 1.0_f32 }
+        };
+        let scale = fit(width, tl.width, tr.width)
+            .min(fit(width, bl.width, br.width))
+            .min(fit(height, tl.height, bl.height))
+            .min(fit(height, tr.height, br.height));
+        // Match the pinned display-list builder's f32 classification.
+        // Path construction separately keeps the contour math in f64.
+        const TOLERANCE: f32 = 1e-3;
+        let near = |a: f32, b: f32| (a - b).abs() <= TOLERANCE;
+        let rx = tl.width * scale;
+        let ry = tl.height * scale;
+        if near(rx, width * 0.5)
+            && near(ry, height * 0.5)
+            && [tr, br, bl]
+                .into_iter()
+                .all(|radius| near(rx, radius.width * scale) && near(ry, radius.height * scale))
+        {
+            return Some(RSuperellipsePrimitive::Oval);
+        }
+        None
     }
 }
 

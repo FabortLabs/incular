@@ -44,3 +44,10 @@ fragment regardless of the position.
 
 Related: [`EditableText`](/docs/api/content/editable-text),
 [`Text`](/docs/api/content/text).
+
+
+To build a custom toolbar without reimplementing action availability and
+order, use `SelectableRegion::get_selectable_button_items` with the current
+`SelectionGeometry`, target platform, and action callbacks. Pass
+`None::<fn()>` if you do not provide a Share callback. The helper does not
+invoke callbacks or install visual controls.

@@ -8,11 +8,12 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use notify::{
     Config, ErrorKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
-    event::{CreateKind, ModifyKind, RemoveKind},
+    event::{CreateKind, MetadataKind, ModifyKind, RemoveKind},
 };
 use tokio::sync::{Notify, mpsc, watch};
 
@@ -44,47 +45,71 @@ struct Overflow {
     signal: Notify,
 }
 
+struct WatchBackend {
+    watcher: RecommendedWatcher,
+    events: mpsc::Receiver<notify::Result<Event>>,
+    overflow: Arc<Overflow>,
+}
+
+impl WatchBackend {
+    fn open() -> Result<Self, notify::Error> {
+        let (sender, events) = mpsc::channel(128);
+        let overflow = Arc::new(Overflow::default());
+        let signal = overflow.clone();
+        let watcher = RecommendedWatcher::new(
+            move |event| {
+                if matches!(
+                    sender.try_send(event),
+                    Err(mpsc::error::TrySendError::Full(_))
+                ) {
+                    signal.dropped.store(true, Ordering::Release);
+                    signal.signal.notify_one();
+                }
+            },
+            Config::default().with_follow_symlinks(false),
+        )?;
+        Ok(Self {
+            watcher,
+            events,
+            overflow,
+        })
+    }
+
+    fn watch(&mut self, path: &Path, recursive: bool) -> Result<(), notify::Error> {
+        let mode = if recursive {
+            RecursiveMode::Recursive
+        } else {
+            RecursiveMode::NonRecursive
+        };
+        self.watcher.watch(path, mode)
+    }
+}
+
 /// Watches only registered preview source directories and manifest parents.
 /// There is no application polling loop. Dropping it releases the backend.
 pub struct PreviewWatcher {
     scope: Arc<PreviewChangeScope>,
     routing: watch::Receiver<Arc<PreviewChangeScope>>,
-    watcher: RecommendedWatcher,
+    backend: WatchBackend,
     installed: BTreeMap<PathBuf, bool>,
     source_directories: BTreeSet<PathBuf>,
-    events: mpsc::Receiver<notify::Result<Event>>,
-    overflow: Arc<Overflow>,
     pending: VecDeque<PreviewChange>,
+    last_recovery: Option<Instant>,
 }
 
 impl PreviewWatcher {
     /// Starts a bounded native watcher for this router's current workspace.
     pub fn start(router: PreviewChangeRouter) -> Result<Self, PreviewWatchError> {
-        let (sender, events) = mpsc::channel(128);
-        let overflow = Arc::new(Overflow::default());
-        let signal = overflow.clone();
         let mut routing = router.subscribe();
         let scope = routing.borrow_and_update().clone();
         let mut stream = Self {
             scope,
             routing,
-            watcher: RecommendedWatcher::new(
-                move |event| {
-                    if matches!(
-                        sender.try_send(event),
-                        Err(mpsc::error::TrySendError::Full(_))
-                    ) {
-                        signal.dropped.store(true, Ordering::Release);
-                        signal.signal.notify_one();
-                    }
-                },
-                Config::default().with_follow_symlinks(false),
-            )?,
+            backend: WatchBackend::open()?,
             installed: BTreeMap::new(),
             source_directories: BTreeSet::new(),
-            events,
-            overflow,
             pending: VecDeque::new(),
+            last_recovery: None,
         };
         stream.refresh_after_gap()?;
         Ok(stream)
@@ -116,7 +141,7 @@ impl PreviewWatcher {
                 // rescan boundary instead of claiming a complete stream.
                 return Ok(Some(PreviewWatchUpdate::RescanRequired));
             }
-            if self.overflow.dropped.swap(false, Ordering::AcqRel) {
+            if self.backend.overflow.dropped.swap(false, Ordering::AcqRel) {
                 self.refresh_after_gap()?;
                 return Ok(Some(PreviewWatchUpdate::RescanRequired));
             }
@@ -127,14 +152,47 @@ impl PreviewWatcher {
             let event = tokio::select! {
                 biased;
                 _ = self.routing.changed(), if routing_open => continue,
-                _ = self.overflow.signal.notified() => continue,
-                event = self.events.recv() => event,
+                _ = self.backend.overflow.signal.notified() => continue,
+                event = self.backend.events.recv() => event,
             };
             let Some(event) = event else { return Ok(None) };
-            let event = event?;
+            let event = match event {
+                Ok(event) => event,
+                Err(error) if recoverable_backend_gap(&error) => {
+                    let now = Instant::now();
+                    if self
+                        .last_recovery
+                        .is_some_and(|last| now.duration_since(last) < Duration::from_secs(1))
+                    {
+                        return Err(error.into());
+                    }
+                    self.last_recovery = Some(now);
+                    self.reopen_after_backend_gap()?;
+                    return Ok(Some(PreviewWatchUpdate::RescanRequired));
+                }
+                Err(error) => return Err(error.into()),
+            };
             if event.need_rescan() {
                 self.refresh_after_gap()?;
                 return Ok(Some(PreviewWatchUpdate::RescanRequired));
+            }
+            if matches!(
+                event.kind,
+                EventKind::Modify(ModifyKind::Metadata(
+                    MetadataKind::Permissions | MetadataKind::Any
+                ))
+            ) {
+                // A permissions change can repair an unreadable candidate
+                // without modifying its bytes. Ignore ordinary metadata
+                // changes unless a manifest retry is waiting on the file.
+                for path in &event.paths {
+                    if let Some(change) = self.scope.route_retry_metadata(path)
+                        && !self.pending.contains(&change)
+                    {
+                        self.pending.push_back(change);
+                    }
+                }
+                continue;
             }
             if matches!(
                 event.kind,
@@ -143,7 +201,8 @@ impl PreviewWatcher {
                     | EventKind::Modify(ModifyKind::Name(_))
             ) {
                 let changed = if self.refresh_scope()? {
-                    self.refresh_source_directories()?
+                    self.refresh_source_directories()?;
+                    true
                 } else {
                     let mut changed = false;
                     for path in &event.paths {
@@ -186,6 +245,24 @@ impl PreviewWatcher {
                 }
             }
         }
+    }
+
+    fn reopen_after_backend_gap(&mut self) -> Result<(), PreviewWatchError> {
+        let installed = self.scope.watch_plan()?;
+        let mut backend = WatchBackend::open()?;
+        for (path, recursive) in &installed {
+            backend.watch(path, *recursive)?;
+        }
+        let stack = self.scope.source_roots().map(|path| (path, true)).collect();
+        let source_directories = self.collect_source_directories(stack)?;
+        // Install the whole replacement before dropping the old subscription.
+        // Its queued events no longer describe a complete stream; rescan
+        // from current source and keep only the replacement channel's events.
+        self.backend = backend;
+        self.installed = installed;
+        self.source_directories = source_directories;
+        self.pending.clear();
+        Ok(())
     }
 
     fn refresh_after_gap(&mut self) -> Result<(), PreviewWatchError> {
@@ -279,12 +356,7 @@ impl PreviewWatcher {
         }
         for (path, recursive) in &next {
             if self.installed.get(path) != Some(recursive) {
-                let mode = if *recursive {
-                    RecursiveMode::Recursive
-                } else {
-                    RecursiveMode::NonRecursive
-                };
-                self.watcher.watch(path, mode)?;
+                self.backend.watch(path, *recursive)?;
                 self.installed.insert(path.clone(), *recursive);
             }
         }
@@ -295,7 +367,7 @@ impl PreviewWatcher {
             .cloned()
             .collect();
         for path in stale {
-            if let Err(error) = self.watcher.unwatch(&path)
+            if let Err(error) = self.backend.watcher.unwatch(&path)
                 && !matches!(error.kind, ErrorKind::WatchNotFound)
             {
                 return Err(error.into());
@@ -305,3 +377,23 @@ impl PreviewWatcher {
         Ok(true)
     }
 }
+
+fn recoverable_backend_gap(error: &notify::Error) -> bool {
+    match &error.kind {
+        ErrorKind::PathNotFound | ErrorKind::WatchNotFound => true,
+        ErrorKind::Io(error) => matches!(
+            error.kind(),
+            io::ErrorKind::Interrupted
+                | io::ErrorKind::NotFound
+                | io::ErrorKind::BrokenPipe
+                | io::ErrorKind::UnexpectedEof
+        ),
+        _ => false,
+    }
+}
+
+// The fixture lives outside src and supplies callback faults at the receiver
+// boundary, without a test sender or fault path in the native backend.
+#[cfg(test)]
+#[path = "../tests/support/preview_watcher_backend.rs"]
+mod backend_recovery_tests;

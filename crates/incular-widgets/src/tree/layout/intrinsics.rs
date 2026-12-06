@@ -54,13 +54,31 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
             }
             | RenderKind::Opacity { .. }
             | RenderKind::BackdropFilter { .. }
+            | RenderKind::Blur { .. }
+            | RenderKind::ImageFilterChain { .. }
+            | RenderKind::ColorFiltered { .. }
+            | RenderKind::ShaderMask { .. }
+            | RenderKind::AnnotatedRegion { .. }
+            | RenderKind::Leader { .. }
+            | RenderKind::Follower { .. }
+            | RenderKind::Translate { .. }
             | RenderKind::Transform { .. }
+            | RenderKind::Scale { .. }
+            | RenderKind::Affine { .. }
+            | RenderKind::Rotation { .. }
+            | RenderKind::FittedBox { .. }
             | RenderKind::SizeObserver { .. }
             | RenderKind::AnimationTicker { .. }
             | RenderKind::ProxyLayout {
-                mode: ChildLayoutMode::SemanticAnnotation | ChildLayoutMode::TableCell(_),
+                mode: ChildLayoutMode::SemanticAnnotation
+                    | ChildLayoutMode::SemanticBlocker
+                    | ChildLayoutMode::TableCell(_)
+                    | ChildLayoutMode::IgnoreBaseline,
             }
             | RenderKind::ClipRect { .. }
+            | RenderKind::ClipRRect { .. }
+            | RenderKind::ClipOval { .. }
+            | RenderKind::ClipPath { .. }
             | RenderKind::Gesture
             | RenderKind::Flexible { .. }
             | RenderKind::RepaintBoundary
@@ -68,7 +86,103 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
     )
 }
 
+pub(super) fn stack_nonpositioned_constraints(fit: StackFit, bounds: Constraints) -> Constraints {
+    match fit {
+        StackFit::Loose => bounds.loosen(),
+        StackFit::Expand => Constraints::tight(bounds.biggest()),
+        StackFit::Passthrough => bounds,
+    }
+}
+
+pub(super) fn custom_intrinsic_bounds(axis: Axis, cross: f32) -> Constraints {
+    if !cross.is_finite() {
+        return Constraints::unbounded();
+    }
+    match axis {
+        Axis::Horizontal => Constraints::new(0., f32::INFINITY, cross, cross),
+        Axis::Vertical => Constraints::new(cross, cross, 0., f32::INFINITY),
+    }
+}
+
+pub(super) fn overflow_bar_intrinsic_extent<E>(
+    children: &[RenderObjectId],
+    spacing: f32,
+    overflow_spacing: f32,
+    axis: Axis,
+    kind: IntrinsicKind,
+    cross: f32,
+    mut measure: impl FnMut(RenderObjectId, Axis, IntrinsicKind, f32) -> Result<f32, E>,
+) -> Result<f32, E> {
+    let gaps = children.len().saturating_sub(1) as f64;
+    let mut width = 0.0_f64;
+    for &child in children {
+        // The vertical threshold uses the minimum possible row width,
+        // not the sum of the children's actual laid-out widths.
+        let width_kind = if axis.is_horizontal() {
+            kind
+        } else {
+            IntrinsicKind::Min
+        };
+        width += f64::from(measure(child, Axis::Horizontal, width_kind, f32::INFINITY)?);
+    }
+    width += f64::from(spacing) * gaps;
+    if axis.is_horizontal() {
+        return Ok(width as f32);
+    }
+    let overflow = width > f64::from(cross);
+    let mut height = 0.0_f64;
+    for &child in children {
+        let value = f64::from(measure(child, Axis::Vertical, kind, cross)?);
+        height = if overflow {
+            height + value
+        } else {
+            height.max(value)
+        };
+    }
+    if overflow {
+        height += f64::from(overflow_spacing) * gaps;
+    }
+    Ok(height as f32)
+}
+
 impl WidgetTree {
+    pub(super) fn empty_input_proxy_size(
+        &self,
+        id: RenderObjectId,
+        constraints: Constraints,
+    ) -> Size {
+        let expands = self
+            .element_for_render(id)
+            .and_then(|element| self.elements.get(element.0))
+            .is_some_and(|element| {
+                matches!(
+                    element.widget.kind(),
+                    WidgetKind::RawInput { child: None, .. },
+                )
+            });
+        if expands {
+            constraints.biggest()
+        } else {
+            constraints.smallest()
+        }
+    }
+
+    fn measure_unbuilt_retained_box(
+        &self,
+        id: RenderObjectId,
+        constraints: Constraints,
+    ) -> Option<Size> {
+        let element = self.elements.get(self.element_for_render(id)?.0)?;
+        let WidgetKind::LayoutBuilder {
+            retained: Some(slot),
+            ..
+        } = element.widget.kind()
+        else {
+            return None;
+        };
+        slot.dry_size(constraints)
+    }
+
     /// Whether this retained builder executes in response to layout bounds.
     /// Reactive build-only wrappers may share the arena representation but
     /// can safely measure their already-materialized child without rebuilding.
@@ -280,7 +394,14 @@ impl WidgetTree {
     /// Tests already-mounted Stack parent data without running any builder
     /// or measuring an overlay layer. Follow only the wrappers wet layout
     /// also treats as transparent to Stack positioning.
-    fn participates_in_stack_intrinsics(&self, mut child: RenderObjectId) -> bool {
+    pub(super) fn participates_in_stack_intrinsics(&self, child: RenderObjectId) -> bool {
+        self.dry_stack_position(child).is_none()
+    }
+
+    pub(super) fn dry_stack_position(
+        &self,
+        mut child: RenderObjectId,
+    ) -> Option<incular_layout::Positioned> {
         while self.forwards_container_parent_data(child) {
             let Some(node) = self.renders.get(child.0) else {
                 break;
@@ -290,9 +411,8 @@ impl WidgetTree {
             };
             child = next;
         }
-        !self
-            .stack_positioning_on(child)
-            .is_some_and(|position| position.is_positioned())
+        self.stack_positioning_on(child)
+            .filter(|position| position.is_positioned())
     }
 
     fn compute_dry_intrinsic_extent(
@@ -314,11 +434,39 @@ impl WidgetTree {
             RenderKind::Box { desired, .. } | RenderKind::Shape { desired, .. } => {
                 Some(axis.main_extent(*desired))
             }
+            RenderKind::SizedOverflow { size, .. } => Some(axis.main_extent(*size)),
+            // Overflow limits apply when laying out the child, not when
+            // asking it for a natural extent.
+            RenderKind::Overflow { .. } => child_extent(cross),
+            RenderKind::Fractional {
+                width_factor,
+                height_factor,
+                ..
+            } => {
+                let (main_factor, cross_factor) = match axis {
+                    Axis::Horizontal => (width_factor, height_factor),
+                    Axis::Vertical => (height_factor, width_factor),
+                };
+                let main_factor = main_factor.unwrap_or(1.);
+                if main_factor == 0. {
+                    return None;
+                }
+                let extent = child_extent(cross * cross_factor.unwrap_or(1.))? / main_factor;
+                extent.is_finite().then_some(extent)
+            }
             RenderKind::Decorated {
                 desired: None,
                 has_content: false,
                 ..
             } => Some(0.),
+            RenderKind::CustomLayout {
+                delegate:
+                    crate::custom_layout::CustomLayoutDelegate::Single(_)
+                    | crate::custom_layout::CustomLayoutDelegate::Multi(_)
+                    | crate::custom_layout::CustomLayoutDelegate::Flow(_),
+            } => self
+                .dry_layout_size(id, custom_intrinsic_bounds(axis, cross))
+                .map(|size| axis.main_extent(size)),
             RenderKind::Stack { .. } | RenderKind::IndexedStack { .. } => {
                 let mut extent = 0.0_f32;
                 for &child in &node.children {
@@ -333,6 +481,17 @@ impl WidgetTree {
             }
             // An all-null Positioned is an ordinary Stack child.
             RenderKind::Positioned { .. } => child_extent(cross),
+            RenderKind::Visibility {
+                visible,
+                maintain_size,
+                ..
+            } => {
+                if *visible || *maintain_size {
+                    child_extent(cross)
+                } else {
+                    Some(0.0)
+                }
+            }
             RenderKind::Flex {
                 flex,
                 text_baseline,
@@ -371,6 +530,7 @@ impl WidgetTree {
                 default_vertical_alignment,
                 text_direction,
                 row_decoration_slots,
+                sparse_grid,
                 ..
             } => {
                 let config = incular_layout::Table {
@@ -383,7 +543,13 @@ impl WidgetTree {
                     text_direction: *text_direction,
                 };
                 let count = row_decoration_slots.as_ref().map_or(0, |slots| slots.len());
-                self.dry_table_intrinsic_extent(&node.children[count..], &config, axis, kind, cross)
+                let cells = &node.children[count..];
+                let grid = crate::layout::table::TableSlots::new(
+                    *columns,
+                    cells.len(),
+                    sparse_grid.as_deref(),
+                );
+                self.dry_table_intrinsic_extent(cells, &config, grid, axis, kind, cross)
             }
             RenderKind::Text { .. } => match axis {
                 Axis::Horizontal => self.dry_paragraph_intrinsic_width(node, kind),
@@ -470,6 +636,25 @@ impl WidgetTree {
                 }
                 Some(extent)
             }
+            RenderKind::OverflowBar {
+                spacing,
+                overflow_spacing,
+                ..
+            } => overflow_bar_intrinsic_extent(
+                &node.children,
+                *spacing,
+                *overflow_spacing,
+                axis,
+                kind,
+                cross,
+                |child, axis, kind, cross| {
+                    with_recursive_tree_stack(|| {
+                        self.dry_intrinsic_extent(child, axis, kind, cross)
+                    })
+                    .ok_or(())
+                },
+            )
+            .ok(),
             RenderKind::Wrap { wrap, .. } => {
                 let constraints = match wrap.direction {
                     Axis::Horizontal => Constraints::at_most(cross, f32::INFINITY),
@@ -543,7 +728,12 @@ impl WidgetTree {
             RenderKind::LayoutBuilder
                 if self.layout_builder_uses_constraints(id) == Some(false) =>
             {
-                node.children.first().and_then(|_| child_extent(cross))
+                if node.children.is_empty() {
+                    return self
+                        .measure_unbuilt_retained_box(id, custom_intrinsic_bounds(axis, cross))
+                        .map(|size| axis.main_extent(size));
+                }
+                child_extent(cross)
             }
             RenderKind::InlineScale { scale } => {
                 if *scale == 0. {
@@ -580,6 +770,48 @@ impl WidgetTree {
             });
         }
         Ok(self.dry_layout_size(id, constraints))
+    }
+
+    pub(super) fn dry_intrinsic_proxy_child_constraints(
+        &self,
+        child: Option<RenderObjectId>,
+        mode: &ChildLayoutMode,
+        constraints: Constraints,
+    ) -> Option<Constraints> {
+        use incular_layout::round_intrinsic_step;
+
+        let Some(child) = child else {
+            return Some(constraints);
+        };
+        match *mode {
+            ChildLayoutMode::IntrinsicWidth {
+                step_width,
+                step_height,
+            } => {
+                let width = if constraints.min_width() == constraints.max_width() {
+                    None
+                } else {
+                    let extent = self.max_intrinsic_width(child, constraints.max_height())?;
+                    Some(round_intrinsic_step(extent, step_width))
+                };
+                let height = if let Some(step) = step_height {
+                    let extent = self.max_intrinsic_height(child, constraints.max_width())?;
+                    Some(round_intrinsic_step(extent, Some(step)))
+                } else {
+                    None
+                };
+                Some(constraints.tighten(width, height))
+            }
+            ChildLayoutMode::IntrinsicHeight => {
+                if constraints.min_height() == constraints.max_height() {
+                    return Some(constraints);
+                }
+                let height = self.max_intrinsic_height(child, constraints.max_width())?;
+                Some(constraints.tighten(None, Some(height)))
+            }
+            ChildLayoutMode::MaxIntrinsicSize { .. } => Some(constraints),
+            _ => None,
+        }
     }
 
     /// Computes a built-in box's dry size without laying out the mounted
@@ -639,6 +871,37 @@ impl WidgetTree {
                     .ok()?;
                 child(bounds).map(|size| constraints.constrain(size))
             }
+            RenderKind::ListBody { direction } => {
+                let axis = direction.axis();
+                let (cross, inner) = list_body_dry_constraints(axis, constraints)?;
+                let mut main = 0.;
+                for &child in &node.children {
+                    main += axis.main_extent(with_recursive_tree_stack(|| {
+                        self.dry_layout_size(child, inner)
+                    })?);
+                }
+                main.is_finite()
+                    .then(|| constraints.constrain(axis.size(main, cross)))
+            }
+            RenderKind::Overflow { fit, .. } => match fit {
+                OverflowBoxFit::Max => (constraints.is_width_bounded()
+                    && constraints.is_height_bounded())
+                .then(|| constraints.biggest()),
+                // Flutter intentionally dry-measures the child with the
+                // original bounds, not the inner bounds used by real layout.
+                OverflowBoxFit::DeferToChild => child(constraints),
+            },
+            RenderKind::SizedOverflow { size, .. } => Some(constraints.constrain(*size)),
+            RenderKind::Fractional {
+                width_factor,
+                height_factor,
+                ..
+            } => child(fractional_constraints(
+                constraints,
+                *width_factor,
+                *height_factor,
+            ))
+            .map(|size| constraints.constrain(size)),
             RenderKind::Flex {
                 flex,
                 text_baseline,
@@ -650,14 +913,115 @@ impl WidgetTree {
                 constraints,
                 incular_layout::AspectRatio::new(*ratio),
             ),
+            RenderKind::FittedBox { fit, .. } => {
+                if node.children.is_empty() {
+                    return Some(constraints.smallest());
+                }
+                let natural = child(Constraints::unbounded())?;
+                Some(fitted_box_layout_size(*fit, constraints, natural))
+            }
             RenderKind::Wrap { wrap, .. } => self.dry_wrap_size(&node.children, wrap, constraints),
+            RenderKind::OverflowBar {
+                spacing,
+                overflow_spacing,
+                alignment,
+                ..
+            } => {
+                if node.children.is_empty() {
+                    return Some(constraints.smallest());
+                }
+                let bounds = constraints.loosen();
+                let mut width = 0.0_f64;
+                let mut column_height = 0.0_f64;
+                let mut row_height = 0.0_f32;
+                for &child in &node.children {
+                    let size = with_recursive_tree_stack(|| self.dry_layout_size(child, bounds))?;
+                    width += f64::from(size.width);
+                    column_height += f64::from(size.height) + f64::from(*overflow_spacing);
+                    row_height = row_height.max(size.height);
+                }
+                width += f64::from(*spacing) * node.children.len().saturating_sub(1) as f64;
+                let max_width = constraints.max_width();
+                let desired = if width > f64::from(max_width) {
+                    Size::maybe_new(
+                        max_width,
+                        (column_height - f64::from(*overflow_spacing)) as f32,
+                    )?
+                } else {
+                    let row_width = if alignment.is_some() {
+                        max_width
+                    } else {
+                        width as f32
+                    };
+                    Size::maybe_new(row_width, row_height)?
+                };
+                Some(constraints.constrain(desired))
+            }
+            RenderKind::Stack { stack } => self.dry_stack_size(&node.children, *stack, constraints),
+            RenderKind::IndexedStack {
+                alignment,
+                fit,
+                clip_behavior,
+                ..
+            } => self.dry_stack_size(
+                &node.children,
+                incular_layout::Stack {
+                    alignment: *alignment,
+                    fit: *fit,
+                    clip_behavior: *clip_behavior,
+                },
+                constraints,
+            ),
+            // An all-unset Positioned participates like an ordinary child.
+            RenderKind::Positioned { .. } => child(constraints),
+            RenderKind::Gesture if node.children.is_empty() => {
+                Some(self.empty_input_proxy_size(id, constraints))
+            }
+            RenderKind::Visibility {
+                visible,
+                maintain_size,
+                ..
+            } => {
+                if *visible || *maintain_size {
+                    child(constraints).map(|size| constraints.constrain(size))
+                } else {
+                    Some(constraints.smallest())
+                }
+            }
             RenderKind::Text { .. } => self
                 .dry_paragraph_metrics(id, constraints)
                 .map(|(size, _)| size),
             RenderKind::TextField(field) => self.dry_editable_layout_size(node, field, constraints),
-            RenderKind::Baseline { .. } => self
+            RenderKind::Align { .. }
+            | RenderKind::Padding { .. }
+            | RenderKind::Baseline { .. }
+            | RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Single(_),
+            } => self
                 .dry_size_and_baseline(id, constraints, false)
                 .map(|(size, _)| size),
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Multi(delegate),
+            } => delegate
+                .get()
+                .get_dry_size(constraints)
+                .map(|size| constraints.constrain(size)),
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Flow(delegate),
+            } => delegate
+                .get()
+                .get_dry_size(constraints)
+                .map(|size| constraints.constrain(size)),
+            RenderKind::ProxyLayout {
+                mode:
+                    mode @ (ChildLayoutMode::IntrinsicWidth { .. }
+                    | ChildLayoutMode::IntrinsicHeight
+                    | ChildLayoutMode::MaxIntrinsicSize { .. }),
+            } => child(self.dry_intrinsic_proxy_child_constraints(
+                node.children.first().copied(),
+                mode,
+                constraints,
+            )?),
             RenderKind::ProxyLayout {
                 mode: ChildLayoutMode::QuarterTurns(turns),
             } => {
@@ -676,7 +1040,10 @@ impl WidgetTree {
             RenderKind::LayoutBuilder
                 if self.layout_builder_uses_constraints(id) == Some(false) =>
             {
-                node.children.first().and_then(|_| child(constraints))
+                if node.children.is_empty() {
+                    return self.measure_unbuilt_retained_box(id, constraints);
+                }
+                child(constraints)
             }
 
             RenderKind::InlineScale { scale } => {
@@ -686,6 +1053,40 @@ impl WidgetTree {
             kind if forwards_intrinsic_child(kind) => child(constraints),
             _ => None,
         }
+    }
+
+    fn dry_stack_size(
+        &self,
+        children: &[RenderObjectId],
+        stack: incular_layout::Stack,
+        constraints: Constraints,
+    ) -> Option<Size> {
+        let bounded = constraints.is_width_bounded() && constraints.is_height_bounded();
+        let bounds = stack_nonpositioned_constraints(stack.fit, constraints);
+        let mut intrinsic = Size::ZERO;
+        let mut has_non_positioned = false;
+        for &child in children {
+            if !self.participates_in_stack_intrinsics(child) {
+                continue;
+            }
+            if !bounded && stack.fit == StackFit::Expand {
+                return None;
+            }
+            has_non_positioned = true;
+            let size = with_recursive_tree_stack(|| self.dry_layout_size(child, bounds))?;
+            intrinsic.width = intrinsic.width.max(size.width);
+            intrinsic.height = intrinsic.height.max(size.height);
+        }
+        if !bounded && !has_non_positioned && !children.is_empty() {
+            return None;
+        }
+        Some(incular_layout::stack_size(
+            constraints,
+            &stack,
+            intrinsic,
+            has_non_positioned,
+            children.len(),
+        ))
     }
 
     pub(super) fn measure_table_cell_widths(&self, child: RenderObjectId) -> Option<[f32; 2]> {
@@ -701,17 +1102,18 @@ impl WidgetTree {
         &self,
         children: &[RenderObjectId],
         table: &incular_layout::Table,
+        grid: crate::layout::table::TableSlots<'_>,
         axis: Axis,
         kind: IntrinsicKind,
         cross: f32,
     ) -> Option<f32> {
-        if children.is_empty() {
+        if grid.row_count() == 0 {
             return Some(0.);
         }
         let columns = table.columns.max(1);
         let mut intrinsic = vec![[0.0_f32; 2]; columns];
         for (index, &child) in children.iter().enumerate() {
-            let column = index % columns;
+            let column = grid.column(index);
             if table.column_width(column).requires_intrinsic_measurement() {
                 let [min, max] = self.measure_table_cell_widths(child)?;
                 intrinsic[column][0] = intrinsic[column][0].max(min);
@@ -742,16 +1144,18 @@ impl WidgetTree {
         let widths =
             incular_layout::table_column_widths_from_intrinsics(constraints, &intrinsic, table);
         let mut height = 0.;
-        for row in children.chunks(columns) {
+        for row in grid.rows() {
             let mut row_height = 0.0_f32;
-            for (column, &child) in row.iter().enumerate() {
+            for index in row {
+                let child = children[index];
+                let column = grid.column(index);
                 let child_height =
                     with_recursive_tree_stack(|| self.max_intrinsic_height(child, widths[column]))?;
                 row_height = row_height.max(child_height);
             }
             height += row_height;
         }
-        Some(height + table.row_spacing.max(0.) * (children.len().div_ceil(columns) - 1) as f32)
+        Some(height + table.row_spacing.max(0.) * (grid.row_count() - 1) as f32)
     }
 
     fn dry_paragraph_intrinsic_width(&self, node: &RenderNode, kind: IntrinsicKind) -> Option<f32> {

@@ -3,6 +3,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     fmt,
+    future::Future,
     hash::{DefaultHasher, Hash, Hasher},
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     rc::Rc,
@@ -110,7 +111,26 @@ pub enum UserGestureEvent {
 /// Keeps a user-gesture observer registered with its navigator.
 #[must_use = "dropping the observer removes the gesture callback"]
 pub struct UserGestureObserver {
-    _callback: Rc<dyn Fn(UserGestureEvent)>,
+    _callback: ObserverLease<dyn Fn(UserGestureEvent)>,
+}
+
+// The lease exists only while a public token (or mount) exists. Dispatch
+// clones its inner callback, without extending the lease while it runs.
+// This lets a callback drop itself before a reentrant navigation.
+struct LeasedObserver<T: ?Sized>(Rc<T>);
+type ObserverLease<T> = Rc<LeasedObserver<T>>;
+type WeakObserverLease<T> = std::rc::Weak<LeasedObserver<T>>;
+
+impl<T: ?Sized> std::ops::Deref for LeasedObserver<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.0.as_ref()
+    }
+}
+
+fn active_observer<T: ?Sized>(weak: WeakObserverLease<T>) -> Option<Rc<T>> {
+    weak.upgrade().map(|lease| Rc::clone(&lease.0))
 }
 
 /// Decision supplied by a route-pop guard.
@@ -597,7 +617,7 @@ pub trait NavigatorObserverCallbacks {
 #[must_use]
 #[derive(Clone)]
 pub struct NavigatorObserver {
-    entry: Rc<NavigatorObserverEntry>,
+    entry: ObserverLease<NavigatorObserverEntry>,
 }
 
 impl NavigatorObserver {
@@ -613,11 +633,11 @@ impl NavigatorObserver {
 
     fn with_dispatch(dispatch: ObserverDispatch) -> Self {
         Self {
-            entry: Rc::new(NavigatorObserverEntry {
+            entry: Rc::new(LeasedObserver(Rc::new(NavigatorObserverEntry {
                 dispatch,
                 attachment: RefCell::new(None),
                 generation: std::cell::Cell::new(0),
-            }),
+            }))),
         }
     }
 
@@ -879,7 +899,7 @@ struct NavigatorState {
     request_focus: Option<bool>,
     clip_behavior: Option<Clip>,
     route_directional_traversal_edge_behavior: Option<TraversalEdgeBehavior>,
-    observers: Vec<std::rc::Weak<NavigatorObserverEntry>>,
+    observers: Vec<WeakObserverLease<NavigatorObserverEntry>>,
     scoped_hero_flights: Option<HeroFlights>,
     route_pair_observers: Vec<std::rc::Weak<RoutePairCallback>>,
     on_did_remove_page: Option<PageRemovalCallback>,
@@ -898,7 +918,7 @@ struct NavigatorState {
     /// The predictive back gesture the current route follows.
     back_gesture: crate::predictive_back::BackGestureState,
     user_gestures: u32,
-    gesture_observers: Vec<std::rc::Weak<dyn Fn(UserGestureEvent)>>,
+    gesture_observers: Vec<WeakObserverLease<dyn Fn(UserGestureEvent)>>,
     /// Keeps this navigator registered as a back gesture observer; dropped
     /// with the last clone, which unregisters it.
     back_gesture_registration: Option<incular_widgets::BackGestureObserverRegistration>,
@@ -908,6 +928,22 @@ struct NavigatorState {
 #[derive(Clone)]
 pub(crate) struct WeakNavigator(std::rc::Weak<RefCell<NavigatorState>>);
 
+impl PartialEq for WeakNavigator {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+impl Eq for WeakNavigator {}
+
+impl std::hash::Hash for WeakNavigator {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // The weak value reserves the allocation even after disposal. Its
+        // address is stable and no later navigator can reuse it in this key.
+        self.0.as_ptr().hash(state);
+    }
+}
+
 impl WeakNavigator {
     pub(crate) fn upgrade(&self) -> Option<Navigator> {
         self.0.upgrade().map(|state| Navigator { state })
@@ -915,6 +951,10 @@ impl WeakNavigator {
 
     pub(crate) fn points_to(&self, navigator: &Navigator) -> bool {
         self.0.as_ptr() == Rc::as_ptr(&navigator.state)
+    }
+
+    pub(crate) fn is_live(&self) -> bool {
+        self.0.strong_count() != 0
     }
 }
 
@@ -1159,13 +1199,9 @@ impl Navigator {
         let observers = {
             let mut state = self.state.borrow_mut();
             state.observers.retain(|entry| entry.strong_count() != 0);
-            state
-                .observers
-                .iter()
-                .filter_map(std::rc::Weak::upgrade)
-                .collect::<Vec<_>>()
+            state.observers.clone()
         };
-        for observer in observers {
+        for observer in observers.into_iter().filter_map(active_observer) {
             // Another observer may have reattached this handle during
             // delivery. Only its current owner can still notify it.
             let attached_here = observer
@@ -2214,6 +2250,10 @@ impl Navigator {
         route_index(&state, id).map(|index| state.routes[index].route.clone())
     }
 
+    pub(crate) fn contains_route(&self, id: RouteId) -> bool {
+        route_index(&self.state.borrow(), id).is_some()
+    }
+
     /// Returns the versioned persistence payload for the longest fully
     /// restorable stack prefix.
     ///
@@ -2642,16 +2682,106 @@ impl Navigator {
             .upgrade()
     }
 
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_mounted_will_pop_callbacks(&self) -> bool {
+        let scope = {
+            let state = self.state.borrow();
+            state
+                .routes
+                .last()
+                .and_then(|route| state.mounted_pop_scopes.get(&route.route.id))
+                .and_then(std::rc::Weak::upgrade)
+        };
+        scope.is_some_and(|scope| scope.has_will_pop_callbacks())
+    }
+
+    #[doc(hidden)]
+    pub fn owns_current_mounted_pop_scope(
+        &self,
+        scope: &Rc<incular_widgets::NavigationBackButtonDispatcher>,
+    ) -> bool {
+        let state = self.state.borrow();
+        state
+            .routes
+            .last()
+            .and_then(|route| state.mounted_pop_scopes.get(&route.route.id))
+            .is_some_and(|bound| bound.ptr_eq(&Rc::downgrade(scope)))
+    }
+
+    fn begin_will_pop_decision(
+        &self,
+    ) -> Option<impl Future<Output = Option<Navigator>> + 'static + use<>> {
+        let route = self.current()?.id;
+        let scope = self.mounted_pop_scope(route)?;
+        let scope_identity = Rc::downgrade(&scope);
+        let callbacks = scope.snapshot_will_pop()?;
+        let navigator = self.downgrade();
+        Some(async move {
+            if !callbacks.await {
+                return None;
+            }
+            let navigator = navigator.upgrade()?;
+            if navigator.current()?.id != route {
+                return None;
+            }
+            let current_scope = navigator.mounted_pop_scope(route)?;
+            Rc::ptr_eq(&current_scope, &scope_identity.upgrade()?).then_some(navigator)
+        })
+    }
+
+    /// Like `maybe_pop`, also awaiting a mounted WillPopScope when present.
+    pub async fn maybe_pop_async(&self) -> PopResult {
+        if let Some(decision) = self.begin_will_pop_decision() {
+            match decision.await {
+                Some(navigator) => navigator.pop_reporting_mounted_scope(true, &mut None),
+                None => PopResult::Blocked,
+            }
+        } else {
+            self.maybe_pop()
+        }
+    }
+
+    /// Awaits legacy vetoes while retaining the caller's typed result.
+    pub async fn maybe_pop_async_with_result<T: 'static>(&self, value: T) -> Result<Route, T> {
+        let type_mismatch = self.state.borrow().routes.last().is_some_and(|top| {
+            top.lifetime
+                .expected_pop_type()
+                .or_else(|| {
+                    top.page_based
+                        .then(|| top.route.page_pop_policy.result_type_info())
+                        .flatten()
+                })
+                .is_some_and(|expected| expected.id != TypeId::of::<T>())
+        });
+        if type_mismatch {
+            return Err(value);
+        }
+        if let Some(decision) = self.begin_will_pop_decision() {
+            return match decision.await {
+                Some(navigator) => navigator.pop_reporting_typed_result(true, value),
+                None => Err(value),
+            };
+        }
+        self.maybe_pop_with_result(value)
+    }
+
     /// Attempts a guarded pop. A mounted PopScope may reject it even
     /// when routes remain. A sole mounted route without a veto or local
     /// history bubbles rather than consuming Back.
     pub fn maybe_pop(&self) -> PopResult {
+        if self.has_mounted_will_pop_callbacks() {
+            return PopResult::Blocked;
+        }
         self.pop_reporting_mounted_scope(true, &mut None)
     }
 
     /// Attempts a guarded pop with a typed result. A veto, type mismatch
     /// or bubbling root returns the unchanged object to its caller.
     pub fn maybe_pop_with_result<T: 'static>(&self, value: T) -> Result<Route, T> {
+        if self.has_mounted_will_pop_callbacks() {
+            return Err(value);
+        }
         self.pop_reporting_typed_result(true, value)
     }
 
@@ -2703,6 +2833,9 @@ impl Navigator {
             };
             let diagnostic = diagnose_type_mismatch(method, &route, expected, &value);
             return Err(NavigatorPopResultError::TypeMismatch { value, diagnostic });
+        }
+        if respect_widget_veto && self.has_mounted_will_pop_callbacks() {
+            return Err(NavigatorPopResultError::NotPopped(value));
         }
         self.pop_reporting_typed_result(respect_widget_veto, value)
             .map_err(NavigatorPopResultError::NotPopped)
@@ -3609,7 +3742,8 @@ impl Navigator {
         &self,
         callback: impl Fn(UserGestureEvent) + 'static,
     ) -> UserGestureObserver {
-        let callback: Rc<dyn Fn(UserGestureEvent)> = Rc::new(callback);
+        let callback: ObserverLease<dyn Fn(UserGestureEvent)> =
+            Rc::new(LeasedObserver(Rc::new(callback)));
         self.state
             .borrow_mut()
             .gesture_observers
@@ -3677,21 +3811,13 @@ impl Navigator {
             state
                 .gesture_observers
                 .retain(|observer| observer.strong_count() != 0);
-            let mounted = state
-                .observers
-                .iter()
-                .filter_map(std::rc::Weak::upgrade)
-                .filter(|observer| matches!(&observer.dispatch, ObserverDispatch::Methods(_)))
-                .collect::<Vec<_>>();
-            let observers = state
-                .gesture_observers
-                .iter()
-                .filter_map(std::rc::Weak::upgrade)
-                .collect::<Vec<_>>();
-            (mounted, observers)
+            (state.observers.clone(), state.gesture_observers.clone())
         };
         let mut pending = None;
-        for observer in mounted {
+        for observer in mounted.into_iter().filter_map(active_observer) {
+            if !matches!(&observer.dispatch, ObserverDispatch::Methods(_)) {
+                continue;
+            }
             let attached_here = observer
                 .attachment
                 .borrow()
@@ -3701,7 +3827,7 @@ impl Navigator {
                 deliver_isolated(&mut pending, || observer.dispatch.user_gesture(&event));
             }
         }
-        for observer in observers {
+        for observer in observers.into_iter().filter_map(active_observer) {
             let event = event.clone();
             deliver_isolated(&mut pending, move || observer(event));
         }

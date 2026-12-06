@@ -5,10 +5,10 @@
 use super::*;
 
 mod debug_checks;
-pub(crate) use debug_checks::missing_widgets_localizations;
 pub use debug_checks::{
     debug_check_has_media_query, debug_check_has_table, debug_check_has_widgets_localizations,
 };
+pub(crate) use debug_checks::{missing_media_query, missing_widgets_localizations};
 use incular_config::{
     Brightness, DisplayFeature, InputCapabilities, Locale, LocaleResolver, RuntimeEnvironment,
     TextDirection,
@@ -432,6 +432,7 @@ struct ContextLocation<'a> {
     tree: &'a WidgetTree,
     element: ElementId,
     in_layout_build: bool,
+    raw_gesture_replacement: Option<&'a RefCell<Option<RawGestureLayoutReplacement>>>,
 }
 
 /// A borrowed context could not be recovered from a retained handle.
@@ -504,6 +505,24 @@ impl DisposableBuildContext {
     }
 }
 
+/// A layout-only recognizer replacement could not be applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RawGestureLayoutError {
+    /// The callback is not running as part of layout.
+    #[error(
+        "gesture recognizers can only be replaced during layout; otherwise rebuild the detector with new factories"
+    )]
+    OutsideLayout,
+    /// The callback has no enclosing mounted raw gesture detector.
+    #[error("the layout builder has no enclosing RawGestureDetector")]
+    NoDetector,
+}
+
+pub(super) struct RawGestureLayoutReplacement {
+    pub(super) detector: ElementId,
+    pub(super) factories: Vec<incular_gestures::ErasedGestureRecognizerFactory>,
+}
+
 pub(crate) type LayoutBuilderCallback = dyn for<'a> Fn(&BuildContext<'a>, Constraints) -> Widget;
 
 impl<'a> BuildContext<'a> {
@@ -527,10 +546,57 @@ impl<'a> BuildContext<'a> {
                 tree,
                 element,
                 in_layout_build: true,
+                raw_gesture_replacement: None,
             }),
             #[cfg(debug_assertions)]
             doing_build: true,
         }
+    }
+
+    pub(super) fn with_raw_gesture_replacement(
+        mut self,
+        pending: &'a RefCell<Option<RawGestureLayoutReplacement>>,
+    ) -> Self {
+        if let Some(location) = &mut self.location {
+            location.raw_gesture_replacement = Some(pending);
+        }
+        self
+    }
+
+    /// Temporarily replaces the nearest mounted raw detector's recognizers.
+    /// Call this from a constraint-dependent layout builder. The last request
+    /// in that callback applies before the frame is published, and a rebuild
+    /// of the detector restores its declared factory map.
+    pub fn replace_gesture_recognizers(
+        &self,
+        factories: impl IntoIterator<Item = incular_gestures::ErasedGestureRecognizerFactory>,
+    ) -> Result<(), RawGestureLayoutError> {
+        let pending = self
+            .location
+            .and_then(|location| location.raw_gesture_replacement)
+            .ok_or(RawGestureLayoutError::OutsideLayout)?;
+        let (detector, _) = self
+            .find_ancestor(false, |widget| {
+                matches!(widget.kind(), WidgetKind::RawInput { kind, .. }
+                if matches!(kind.as_ref(), RawInputKind::RawGestureDetector { .. }))
+            })
+            .ok_or(RawGestureLayoutError::NoDetector)?;
+        let mut ordered: Vec<incular_gestures::ErasedGestureRecognizerFactory> = Vec::new();
+        for factory in factories {
+            if let Some(index) = ordered
+                .iter()
+                .position(|old| old.type_id() == factory.type_id())
+            {
+                ordered[index] = factory;
+            } else {
+                ordered.push(factory);
+            }
+        }
+        pending.replace(Some(RawGestureLayoutReplacement {
+            detector,
+            factories: ordered,
+        }));
+        Ok(())
     }
 
     pub(super) fn for_dependency_effect(
@@ -544,6 +610,7 @@ impl<'a> BuildContext<'a> {
                 tree,
                 element,
                 in_layout_build: true,
+                raw_gesture_replacement: None,
             }),
             #[cfg(debug_assertions)]
             doing_build: false,
@@ -604,6 +671,7 @@ impl<'a> BuildContext<'a> {
                 tree,
                 element,
                 in_layout_build: false,
+                raw_gesture_replacement: None,
             }),
             #[cfg(debug_assertions)]
             doing_build: false,
@@ -743,32 +811,7 @@ impl<'a> BuildContext<'a> {
     #[must_use]
     pub fn find_render_object(&self) -> Option<RenderObjectId> {
         let ContextLocation { tree, element, .. } = self.location?;
-        let mut element = element;
-        loop {
-            let render = tree.find_render_object(element).ok()?;
-            let mounted = tree.elements.get(element.0)?;
-            let forwards = match mounted.widget.kind() {
-                WidgetKind::LayoutBuilder {
-                    constraint_dependent: false,
-                    environment,
-                    ..
-                } => !environment.as_ref().is_some_and(|scope| {
-                    scope.value_type() == std::any::TypeId::of::<crate::ViewController>()
-                }),
-                WidgetKind::AnimationTicker { .. }
-                | WidgetKind::Flexible { .. }
-                | WidgetKind::Positioned { .. }
-                | WidgetKind::LayoutId { .. } => true,
-                _ => false,
-            };
-            if !forwards {
-                return Some(render);
-            }
-            let [child] = mounted.children.as_slice() else {
-                return None;
-            };
-            element = *child;
-        }
+        tree.find_effective_render_object(element).ok().flatten()
     }
 
     /// Finds the nearest live render object on the ancestor element chain.
@@ -1030,6 +1073,13 @@ impl<'a> BuildContext<'a> {
         self.inner
             .depend::<RuntimeTargetPlatform>()
             .map_or_else(incular_config::TargetPlatform::current, |value| value.0)
+    }
+
+    /// Size-dependent painter regions are only materialized for a live
+    /// semantics owner. The epoch invalidates an old owner's cached regions
+    /// even when demand was dropped and renewed without an intervening layout.
+    pub(crate) fn painter_semantics_epoch(&self) -> Option<u64> {
+        self.location?.tree.observe_painter_semantics_demand()
     }
 
     pub(crate) fn feedback_target(&self) -> Option<Rc<crate::feedback::FeedbackTarget>> {

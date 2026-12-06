@@ -3,7 +3,9 @@ use incular_config::{Constraints, EdgeInsets, TextDirection};
 use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::{DisplayList, PaintCommand};
 use incular_runtime::Runtime;
-use incular_widgets::{Directionality, ListView, ScrollController, SizedBox, Text, Widget};
+use incular_widgets::{
+    Container, Directionality, ListView, ScrollController, SizedBox, Text, Widget,
+};
 use std::{cell::RefCell, rc::Rc};
 
 fn scene(child: impl Into<Widget>) -> Widget {
@@ -135,17 +137,30 @@ fn list_padding_tightly_sizes_the_cross_axis_and_places_the_first_child() {
 #[test]
 fn an_underfilled_list_has_content_but_no_scroll_range() {
     let controller = ScrollController::new();
-    let list = ListView::new(
-        (0..3_u64).map(|i| Widget::box_(Size::new(50., 100.), Color::BLACK).with_key(i)),
-    )
-    .add_automatic_keep_alives(false)
-    .controller(controller.clone());
+    let list =
+        ListView::new((0..3_u64).map(|i| Widget::from(Container::new().height(100.)).with_key(i)))
+            .add_automatic_keep_alives(false)
+            .controller(controller.clone());
     let mut runtime = Runtime::new(scene(list)).unwrap();
     frame(&mut runtime);
     let tree = runtime.tree();
+    let viewport = tree.sliver_viewport_diagnostics().expect("retained list");
+    assert_eq!(viewport.materialized_range, 0..3);
+    assert_eq!(viewport.materialized_item_count, 3);
+    assert_eq!(viewport.laid_out_item_indices, [0, 1, 2]);
+    assert!(viewport.kept_alive_item_indices.is_empty());
+    assert_eq!(viewport.viewport_extent, 600.);
+    assert_eq!(viewport.cache_extent, 250.);
+    assert_eq!(viewport.scroll_offset, 0.);
+    let viewport_owner = tree
+        .parent(tree.element_with_key(&0_u64.into()).unwrap())
+        .unwrap();
     for index in 0..3_u64 {
+        let row = tree.element_with_key(&index.into()).unwrap();
+        assert_eq!(tree.parent(row), Some(viewport_owner));
+        assert!(tree.render_compositing_layer(row).is_none());
         assert_eq!(
-            tree.element_bounds(tree.element_with_key(&index.into()).unwrap()),
+            tree.element_bounds(row),
             Some(Rect::from_origin_size(
                 Offset::new(0., index as f32 * 100.),
                 Size::new(800., 100.)

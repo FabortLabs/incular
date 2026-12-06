@@ -524,3 +524,35 @@ passed. The probe asserts sibling membership, not traversal
 order: in this fixture Flutter enumerated "after" first, while
 the native graph enumerated it last. No upstream registration
 credit was added for these authored comparisons.
+
+## Physical drags and the tagged header parent
+
+Both unchanged originals passed: `widgets/pinned_header_sliver_test.dart:250`
+and `widgets/sliver_resizing_header_test.dart:401`. An authored pinned
+Flutter trace and mounted Rust tests now also use actual touch input,
+not programmatic controller jumps. The 100px first child starts at
+y=0 and the header at y=100. Both headers reach y=0 after the first
+100px drag without being excluded from scrolling semantics. The
+second drag reaches offset 120 for the pinned header and 400 for
+the resizing header; both are then excluded. The resizing header
+keeps the exact 800×300 rectangle throughout, and the labeled node
+retains its identity on both implementations.
+
+Both renderers now put the two framework tags on a separate
+semantic parent of the visible label. In native layout that parent
+is a transparent, stable boundary; its label child does not receive
+the exclusion tag. The parent moves from the scrolling pane to the
+fixed outer pane only past the threshold. Both identities remain
+the same, and the header stays visible.
+
+A paint-only header still contributes one unlabeled tagged
+structural node after pinning, with no child and no action. The
+separate Flutter and native controls verify that this node is not
+omitted or confused with a user-facing control.
+
+A native-only control also changes a static resizing header between
+pinned, ordinary scrolling, and floating modes without replacing its
+element, label, or semantic parent. The two unchanged Flutter
+registrations now match the mounted Incular behavior for geometry
+and the tagged-parent relationship. Both originals, four authored
+pinned Flutter cases, and 31 focused native checks passed.

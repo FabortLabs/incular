@@ -51,14 +51,14 @@ settled frame, sends exactly one changed leaf with its existing
 accessibility identity and no removal or parent update. This does
 not graft a real operating-system view's accessibility children.
 
-The four Darwin before/after layout registrations are partial.
 An unlaid or zero-sized mounted view gets no framework pointer;
 the same ID gets Down and Up in its local coordinates once laid
-out. Flutter's positive assertion uses a Darwin reject callback,
-not the portable raw Pointer command. The multi-finger registration
-is also partial: normalized native events preserve the first
-finger's full translated stream after cancelling the second, but the
-test does not replay Flutter's raw engine add/remove packet format.
+out. The four Darwin originals instead exercise a global reject
+callback; the direct comparison below supersedes the partial
+normalized-pointer evidence. Normalized native events also
+preserve the first finger’s full translated stream after cancelling
+the second. The separate raw-packet comparison below pairs the
+original multi-finger registration.
 
 The three explicit rejectGesture registrations (:635, :666, :707)
 passed unchanged upstream and now pair at the typed host boundary.
@@ -164,3 +164,52 @@ by the same ID, skips duplicates, and sends nothing for uncreated or
 disposed IDs. All 15 focused native transport tests and the authored
 Flutter probe passed. This does not add a registration or claim
 stock Android compositor or IME support.
+
+
+## Original multi-finger device packets
+
+The unchanged pinned rendering original at :121 passed again.
+The retained test now sends the same three engine-style packets,
+rather than starting from already-converted pointer events. They
+add, press and remove pointer 1 without Up; add, press and cancel
+pointer 2; then add, move and remove pointer 1 without another
+Down. Both contacts use the same device identity and the records
+carry the original opaque embedder IDs.
+
+All nine records reach Incular's mounted input pipeline without a
+crash. A following fresh contact on the same device reaches the
+same view as exact Down, Move and Up commands, at the expected local
+positions and with the new pointer ID. This extra recovery control
+is separate from the original's no-crash assertion. All 22 focused
+host placement and packet delivery tests passed. The original
+now pairs at the mounted framework boundary; actual Android
+MotionEvent delivery and composition are not claimed.
+
+
+## Original Darwin global touch rejection
+
+All four unchanged pinned originals at :477, :509, :548 and :580
+passed. They send a default in-bounds Down directly through the
+global router, so the embedded view is not in the normal hit
+path. UIKit and AppKit count zero rejection calls before layout
+and one after layout for that same embedded view.
+
+The mounted native fixture acknowledges creation, checks that the
+render object needs layout, and sends the same missed Down through
+the global fallback. It receives no command. After real layout the
+same render and view produce one current-Darwin-gesture rejection;
+application hit delivery and a point exactly on the exterior edge
+produce none. The binary mock decodes the actual
+`flutter/platform_views` `rejectGesture` call and requires the
+map to contain only the view `id`, even when a retained command
+also carries a nonzero embedder ID. The fallback now applies to
+both Apple view kinds. The Android addressed-contact path still
+does not send a rejection when it lacks a native Down identity.
+
+These are four paired matches at the framework and mock-service
+boundary. The new codec adapter does not claim stock UIKit or AppKit
+integration, real native compositing, or a different renderer.
+
+All 25 focused runtime tests and three Android codec-isolation tests
+passed, including the existing rule that an unaddressed Android packet
+cannot enqueue a contact rejection.

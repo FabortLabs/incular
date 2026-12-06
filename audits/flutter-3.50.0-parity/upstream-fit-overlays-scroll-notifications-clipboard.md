@@ -317,3 +317,47 @@ INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 \
   -p incular --features vulkan --test flutter350_color_filter_sepia_raster \
   -- --test-threads=1
 ```
+
+## Non-mutating FittedBox size and baseline
+
+The authored `fitted_box_dry_layout_test.dart` measures a 100 × 50
+unconstrained child. With width tight at 200, ScaleDown gives 200 × 50;
+all other fits give 200 × 100. Under an 80 px maximum width all seven
+give 80 × 40. A 16 px FlutterTest glyph has a dry baseline of 12 even
+when the FittedBox is forced to 100 × 70; paint scaling is not part of
+its baseline calculation.
+
+The native dry path previously had no result for FittedBox. Dry and
+normal layout now use the same fit sizing calculation, and dry baseline
+uses the child's untransformed metric. Requests leave the child and
+parent geometry unchanged until actual layout. This authored comparison
+adds no original registration credit.
+
+The intrinsic queries are separate from the fitted dry layout.
+Both ScaleDown and Cover forward the cross extent to their child:
+an aspect-ratio child gives intrinsic width 60 at height 30,
+height 40 at width 80, and width 25 with an unbounded height.
+This also makes an intrinsic FittedBox reject a LayoutBuilder before
+running its callback, instead of laying it out to guess a size.
+All four authored Flutter checks and 23 focused native cases passed.
+
+## FittedBox clips its hit area separately from its paint
+
+Three authored pinned fixtures use real Listener events in a stack.
+An 80 × 40 child cover-fitted into a 40 × 40 box may paint beyond it
+with no clip, but all input outside the fitted box goes to the
+listener behind it. The leading edge is included and the trailing
+edge is excluded for both Clip.none and Clip.hardEdge.
+
+A containment fit leaves space around a narrow child. An inner
+Transform translates that child into the space, so two points inside
+the fitted box but outside the child's untransformed rectangle must
+still hit. The callbacks receive local x positions 0 and 3. The former
+native code did the opposite in these cases: it allowed cover-fit
+overflow to steal taps and rejected the inner translated listener.
+
+Both native retained hit paths now enforce the fitted box bounds and
+then defer to the child's own transformed hit. The native fixtures
+dispatch actual raw pointer events and assert listener order and local
+coordinates, not just paint bounds. The three pinned and eight focused native tests passed. The existing paint clipping path
+is unchanged. The authored cases add no original registration credit.

@@ -164,3 +164,75 @@ fn downward_viewport_matches_the_geometry_printed_in_the_reference_tree() {
         tree.render_id(tree.element_with_key(&key(2)).unwrap())
     );
 }
+
+#[test]
+fn viewport_diagnostics_read_the_live_axis_offset_and_center_without_subscribing() {
+    use incular_core::{DiagnosticsSerializationOptions, reactivity::TrackingGuard};
+    use incular_widgets::ViewportOffset;
+    use std::{cell::Cell, collections::BTreeMap, rc::Rc};
+
+    let properties = |tree: &WidgetTree| {
+        let id = tree.element_with_key(&PORT).unwrap();
+        let snapshot = tree.element_diagnostics(id).unwrap();
+        snapshot
+            .properties()
+            .iter()
+            .filter_map(|property| {
+                let json = property.to_json(DiagnosticsSerializationOptions::default(), &());
+                Some((
+                    json["name"].as_str()?.to_owned(),
+                    json["description"].as_str()?.to_owned(),
+                ))
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let (mut tree, position, _) = fixture(Axis::Vertical);
+    let first = properties(&tree);
+    assert!(first["renderObject"].starts_with("RenderViewport"));
+    for (name, value) in [
+        ("axisDirection", "down"),
+        ("crossAxisDirection", "right"),
+        ("anchor", "0"),
+        ("centerSliver", "0"),
+        ("scrollOffset", "0"),
+    ] {
+        assert_eq!(first[name], value, "{name}");
+    }
+    assert!(position.jump_to(900.));
+    frame(&mut tree);
+    let after = properties(&tree);
+    assert_eq!(after["renderObject"], first["renderObject"]);
+    assert_eq!(after["scrollOffset"], "900");
+
+    let fixed = ViewportOffset::fixed(-25.);
+    let scene = Directionality::new(
+        TextDirection::Rtl,
+        Widget::from(
+            Viewport::new([Box::new(SliverToBoxAdapter::new(Widget::box_(
+                Size::new(800., 150.),
+                Color::WHITE,
+            ))) as Box<dyn incular_widgets::Sliver>])
+            .anchor(0.5)
+            .offset(fixed),
+        )
+        .with_key(PORT),
+    );
+    let mut anchored = WidgetTree::new();
+    anchored.mount(scene.into()).unwrap();
+    frame(&mut anchored);
+    let reads = Rc::new(Cell::new(0));
+    let observed = reads.clone();
+    let _track = TrackingGuard::enter(move |_| observed.set(observed.get() + 1));
+    let snapshot = properties(&anchored);
+    assert_eq!(reads.get(), 0, "inspecting a view must not subscribe");
+    for (name, value) in [
+        ("axisDirection", "down"),
+        ("crossAxisDirection", "left"),
+        ("anchor", "0.5"),
+        ("centerSliver", "0"),
+        ("scrollOffset", "-25"),
+        ("fixedOffset", "true"),
+    ] {
+        assert_eq!(snapshot[name], value, "{name}");
+    }
+}

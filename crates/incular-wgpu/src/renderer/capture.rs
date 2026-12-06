@@ -193,6 +193,7 @@ impl WgpuRenderer {
         // LayerTree. A snapshot can come from another tree or crop, so
         // never read from or mutate the active window's layer caches.
         let saved_sources = std::mem::take(&mut self.offscreen_cache);
+        let saved_canvas_group_count = std::mem::take(&mut self.canvas_group_count);
         let saved_effects = std::mem::take(&mut self.effect_cache);
         let saved_backdrop_captures = std::mem::take(&mut self.backdrop_captures);
         let saved_backdrop_targets = std::mem::take(&mut self.backdrop_capture_targets);
@@ -203,6 +204,7 @@ impl WgpuRenderer {
             self.counters.effect_chain_cached_bytes,
         );
         let rasterized = self.raster_layer_image(scene);
+        self.canvas_group_count = saved_canvas_group_count;
         // Submitted GPU work owns the temporary textures until it is
         // finished. Recycle allocations for later submissions, not their
         // contents, and restore the foreground caches even on failure.
@@ -281,10 +283,25 @@ impl WgpuRenderer {
         scene: &incular_painting::LayerImageScene,
     ) -> Result<OffscreenTarget, RendererError> {
         let (width, height) = scene.physical_size();
-        let scale = scene.pixel_ratio() as f32;
+        self.raster_display_list(
+            scene.display_list(),
+            width,
+            height,
+            scene.pixel_ratio() as f32,
+            Transform::IDENTITY,
+        )
+    }
+
+    fn raster_display_list(
+        &mut self,
+        list: &DisplayList,
+        width: u32,
+        height: u32,
+        scale: f32,
+        world_to_target: Transform,
+    ) -> Result<OffscreenTarget, RendererError> {
         // The image shows its slots where they are now; the window's slot
         // table does not reach it.
-        let list = scene.display_list();
         let window_slots = std::mem::replace(
             &mut self.slots,
             SlotFrame::baking(list.slot_table(), incular_core::time::Instant::now()),
@@ -293,7 +310,7 @@ impl WgpuRenderer {
         let batches = self.lower_commands(
             list.commands(),
             scale,
-            Transform::IDENTITY,
+            world_to_target,
             ClipState::Unbounded,
         );
         self.slots = window_slots;
@@ -610,5 +627,187 @@ mod follower_source_cache {
         assert_eq!(renderer.counters.offscreen_group_cache_misses, misses + 1);
         assert_eq!(raster(&mut renderer, &mut tree).rgba8, moved.rgba8);
         assert_eq!(renderer.counters.offscreen_group_cache_hits, hits + 2);
+    }
+}
+
+#[cfg(all(test, target_os = "linux", not(incular_d3d11)))]
+mod flattened_scene_tests {
+    use super::*;
+    use incular_core::{Color, Size};
+    use incular_painting::{ColorFilter, ImageFilter, LayerTree, flutter_layer_opacity};
+
+    fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+        Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
+    }
+
+    fn picture(tree: &mut LayerTree, bounds: Rect, argb: u32) -> incular_painting::LayerId {
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect {
+            rect: bounds,
+            color: Color::from_argb32(argb),
+        });
+        tree.create_picture(list, bounds)
+    }
+
+    #[test]
+    fn a_flattened_unclipped_backdrop_fills_its_isolated_opacity_target() {
+        let expected = include_bytes!(
+            "../../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/backdrop-source-layer/parent-opacity-unclipped.rgba"
+        );
+        for (variant, mode) in [BlendMode::Src, BlendMode::Multiply]
+            .into_iter()
+            .enumerate()
+        {
+            let mut layers = LayerTree::new();
+            let root = layers.create_transform(Transform::IDENTITY);
+            let blue = picture(&mut layers, rect(0., 0., 16., 16.), 0xff0000ff);
+            let opacity = layers.create_opacity(flutter_layer_opacity(0.5));
+            let backdrop = layers.create_backdrop_filter(GaussianBlur::uniform(0.), mode, true);
+            let red = ColorFilter::mode(Color::from_argb32(0x80ff0000), BlendMode::Src).unwrap();
+            layers.update_backdrop_image_filter(backdrop, Some(ImageFilter::color(red)));
+            let marker = rect(7., 6., 3., 4.);
+            let green = picture(&mut layers, marker, 0xff00ff00);
+            let yellow = picture(&mut layers, marker, 0xffffff00);
+            layers.set_children(backdrop, vec![green]);
+            layers.set_children(opacity, vec![backdrop, yellow]);
+            layers.set_children(root, vec![blue, opacity]);
+            layers.set_root(root);
+            // Flatten directly, without OffsetLayer.toImage's extra cull rect.
+            let scene = layers.flatten();
+            assert!(
+                !scene
+                    .commands()
+                    .iter()
+                    .any(|op| matches!(op, PaintCommand::PushClip { .. }))
+            );
+            let Ok(mut renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {
+                assert!(
+                    std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none(),
+                    "wgpu adapter required"
+                );
+                return;
+            };
+            renderer.target_width = 16;
+            renderer.target_height = 16;
+            let output = renderer
+                .raster_display_list(&scene, 16, 16, 1., Transform::IDENTITY)
+                .unwrap();
+            let frame = renderer.owned_layer_image(output).read_rgba8().unwrap();
+            let expected = &expected[variant * 1024..(variant + 1) * 1024];
+            assert_eq!(frame.rgba8.len(), expected.len());
+            let difference = frame
+                .rgba8
+                .chunks_exact(4)
+                .zip(expected.chunks_exact(4))
+                .enumerate()
+                .find(|(_, (native, flutter))| native != flutter);
+            assert_eq!(difference, None, "direct unbounded backdrop {mode:?}");
+            let entry = renderer.offscreen_cache.get(&opacity).unwrap();
+            assert_eq!((entry.width, entry.height), (16, 16));
+
+            // Grow the target without replacing its layers or changing the
+            // child pictures. The newly reachable destination also receives
+            // the filter; the old backing cannot be reused as-is.
+            renderer.target_width = 24;
+            renderer.target_height = 20;
+            let grown = renderer
+                .raster_display_list(&scene, 24, 20, 1., Transform::IDENTITY)
+                .unwrap();
+            let grown = renderer.owned_layer_image(grown).read_rgba8().unwrap();
+            let corner = (18 * 24 + 22) * 4;
+            assert_eq!(grown.rgba8[corner..corner + 4], [255, 0, 0, 64]);
+            let entry = renderer.offscreen_cache.get(&opacity).unwrap();
+            assert_eq!((entry.width, entry.height), (24, 20));
+        }
+    }
+    #[test]
+    fn a_clipped_backdrop_preserves_its_receiving_rect_on_a_transparent_surface() {
+        let expected = include_bytes!(
+            "../../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/backdrop-source-layer/transparent-surface-clip.rgba"
+        );
+        for (variant, mode) in [BlendMode::SrcOver, BlendMode::Src].into_iter().enumerate() {
+            let mut layers = LayerTree::new();
+            let clip = layers.create_clip_rect(rect(3., 3., 10., 10.));
+            let backdrop = layers.create_backdrop_filter(GaussianBlur::uniform(0.), mode, true);
+            let red = ColorFilter::mode(Color::from_argb32(0x80ff0000), BlendMode::Src).unwrap();
+            layers.update_backdrop_image_filter(backdrop, Some(ImageFilter::color(red)));
+            let marker = picture(&mut layers, rect(7., 6., 3., 4.), 0xff00ff00);
+            layers.set_children(backdrop, vec![marker]);
+            layers.set_children(clip, vec![backdrop]);
+            layers.set_root(clip);
+            let Ok(mut renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {
+                assert!(
+                    std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none(),
+                    "wgpu adapter required"
+                );
+                return;
+            };
+            for (step, (x, y, enabled)) in [
+                (3., 3., true),
+                (1., 4., true),
+                (1., 4., false),
+                (1., 4., true),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(layers.update_clip(clip, rect(x, y, 10., 10.)), step == 1);
+                assert_eq!(
+                    layers.update_backdrop_filter(
+                        backdrop,
+                        GaussianBlur::uniform(0.),
+                        mode,
+                        enabled
+                    ),
+                    step >= 2,
+                );
+                let scene = layers.flatten();
+                let (origin, width, height) =
+                    if crate::compositor::commands_have_destination_blend(scene.commands()) {
+                        crate::compositor::destination_composition_scope(&scene, 1., 16, 16)
+                    } else {
+                        (Offset::ZERO, 16, 16)
+                    };
+                renderer.begin_backdrop_frame();
+                renderer.target_width = width;
+                renderer.target_height = height;
+                renderer.target_origin = origin;
+                let output = renderer
+                    .raster_display_list(
+                        &scene,
+                        width,
+                        height,
+                        1.,
+                        Transform::translation(Offset::ZERO - origin),
+                    )
+                    .unwrap();
+                let frame = renderer.owned_layer_image(output).read_rgba8().unwrap();
+                let mut actual = [0; 1024];
+                for y in 0..height as usize {
+                    let w = width as usize * 4;
+                    let start = ((y + origin.y as usize) * 16 + origin.x as usize) * 4;
+                    actual[start..start + w].copy_from_slice(&frame.rgba8[y * w..(y + 1) * w]);
+                }
+                let base = (variant * 4 + step) * 1024;
+                let expected = &expected[base..base + 1024];
+                let first = actual
+                    .chunks_exact(4)
+                    .zip(expected.chunks_exact(4))
+                    .enumerate()
+                    .find(|(_, (native, flutter))| native != flutter);
+                assert_eq!(
+                    first,
+                    None,
+                    "{mode:?} step {step} at composition scope {:?}",
+                    (origin, width, height)
+                );
+                let expected_scope = if enabled {
+                    (Offset::new(x, y), 10, 10)
+                } else {
+                    (Offset::ZERO, 16, 16)
+                };
+                assert_eq!((origin, width, height), expected_scope);
+            }
+        }
     }
 }

@@ -2,6 +2,7 @@
 
 use super::back_dispatch::{
     BackButtonDispatcher, BackDispatchReport, BackHandlerResult, BackRegistration, PopAttempt,
+    WillPopCallback,
 };
 use crate::app_shell::RouterScope;
 use crate::{
@@ -13,6 +14,7 @@ use serde_json::Value;
 use std::{
     any::Any,
     cell::{Cell, RefCell},
+    future::Future,
     rc::Rc,
 };
 
@@ -24,6 +26,52 @@ type PopHandler = Rc<dyn Fn() -> PopAttempt>;
 
 type BackCallback = Rc<dyn Fn() -> bool>;
 type InstallBackRegistration = Rc<dyn Fn(&BackButtonDispatcher) -> Option<BackRegistration>>;
+
+/// A retained legacy async veto for ordinary back navigation. Use PopScope
+/// when a synchronous decision is needed before a predictive gesture.
+#[derive(Clone)]
+pub struct WillPopScope {
+    child: Widget,
+    install: InstallBackRegistration,
+}
+
+impl WillPopScope {
+    #[must_use]
+    pub fn new<F>(on_will_pop: impl Fn() -> F + 'static, child: impl Into<Widget>) -> Self
+    where
+        F: Future<Output = bool> + 'static,
+    {
+        let on_will_pop: WillPopCallback = Rc::new(move || Box::pin(on_will_pop()));
+        Self {
+            child: child.into(),
+            install: Rc::new(move |dispatcher| {
+                Some(dispatcher.register_will_pop(on_will_pop.clone()))
+            }),
+        }
+    }
+
+    /// Retains the same scope widget without registering a veto.
+    #[must_use]
+    pub fn without_veto(child: impl Into<Widget>) -> Self {
+        Self {
+            child: child.into(),
+            install: Rc::new(|_| None),
+        }
+    }
+
+    /// Replaces the child without changing the callback registration.
+    #[must_use]
+    pub fn child(mut self, child: impl Into<Widget>) -> Self {
+        self.child = child.into();
+        self
+    }
+}
+
+impl From<WillPopScope> for Widget {
+    fn from(scope: WillPopScope) -> Self {
+        mount_back_registration(None, scope.install, None, scope.child)
+    }
+}
 
 struct MountedBackRegistration {
     binding: RefCell<Option<BackBinding>>,
@@ -113,6 +161,135 @@ fn mount_back_registration(
     )
 }
 
+/// A declarative form chooses exactly one route guard family.
+#[derive(Clone, Default)]
+pub(crate) enum FormPopConfiguration {
+    #[default]
+    None,
+    Modern {
+        can_pop: bool,
+        callback: Option<(bool, AnyPopCallback)>,
+    },
+    Legacy(WillPopCallback),
+}
+
+impl FormPopConfiguration {
+    fn modern(&mut self) -> (&mut bool, &mut Option<(bool, AnyPopCallback)>) {
+        if matches!(self, Self::None) {
+            *self = Self::Modern {
+                can_pop: true,
+                callback: None,
+            };
+        }
+        match self {
+            Self::Modern { can_pop, callback } => (can_pop, callback),
+            _ => panic!("Form on_will_pop cannot be combined with can_pop or a pop notification"),
+        }
+    }
+
+    pub(crate) fn set_can_pop(&mut self, value: bool) {
+        *self.modern().0 = value;
+    }
+
+    pub(crate) fn set_callback(&mut self, legacy_signature: bool, callback: AnyPopCallback) {
+        let slot = self.modern().1;
+        assert!(
+            slot.as_ref()
+                .is_none_or(|(old, _)| *old == legacy_signature),
+            "Form on_pop_invoked cannot be combined with a result-aware callback",
+        );
+        *slot = Some((legacy_signature, callback));
+    }
+
+    pub(crate) fn set_legacy<F>(&mut self, callback: impl Fn() -> F + 'static)
+    where
+        F: Future<Output = bool> + 'static,
+    {
+        assert!(
+            !matches!(self, Self::Modern { .. }),
+            "Form on_will_pop cannot be combined with can_pop or a pop notification",
+        );
+        *self = Self::Legacy(Rc::new(move || Box::pin(callback())));
+    }
+}
+
+enum FormPopMode {
+    Modern(PopScopeController),
+    Legacy(WillPopCallback),
+}
+
+struct FormPopBinding {
+    dispatcher: BackButtonDispatcher,
+    mode: FormPopMode,
+    _registration: BackRegistration,
+}
+
+#[derive(Default)]
+pub(crate) struct MountedFormPop(RefCell<Option<FormPopBinding>>);
+
+impl MountedFormPop {
+    pub(crate) fn clear(&self) {
+        drop(self.0.take());
+    }
+
+    pub(crate) fn update(&self, context: &crate::BuildContext<'_>, config: &FormPopConfiguration) {
+        if matches!(config, FormPopConfiguration::None) {
+            self.clear();
+            return;
+        }
+        let Some(dispatcher) = context.depend_on::<BackButtonDispatcher>() else {
+            self.clear();
+            return;
+        };
+        let old = self.0.take();
+        if let Some(old) = old {
+            let retained = old.dispatcher.same_dispatcher(&dispatcher)
+                && match (&old.mode, config) {
+                    (
+                        FormPopMode::Modern(controller),
+                        FormPopConfiguration::Modern { can_pop, callback },
+                    ) => {
+                        controller.replace_any_result_callback(
+                            callback.as_ref().map(|(_, callback)| callback.clone()),
+                        );
+                        controller.set_can_pop(*can_pop);
+                        true
+                    }
+                    (FormPopMode::Legacy(current), FormPopConfiguration::Legacy(next)) => {
+                        Rc::ptr_eq(current, next)
+                    }
+                    _ => false,
+                };
+            if retained {
+                self.0.replace(Some(old));
+                return;
+            }
+            drop(old);
+        }
+        let (mode, registration) = match config {
+            FormPopConfiguration::Modern { can_pop, callback } => {
+                let controller = PopScopeController::new();
+                controller.replace_any_result_callback(
+                    callback.as_ref().map(|(_, callback)| callback.clone()),
+                );
+                controller.set_can_pop(*can_pop);
+                let registration = controller.register(&dispatcher);
+                (FormPopMode::Modern(controller), registration)
+            }
+            FormPopConfiguration::Legacy(callback) => (
+                FormPopMode::Legacy(callback.clone()),
+                dispatcher.register_will_pop(callback.clone()),
+            ),
+            FormPopConfiguration::None => unreachable!("unconfigured forms have no route guard"),
+        };
+        self.0.replace(Some(FormPopBinding {
+            dispatcher,
+            mode,
+            _registration: registration,
+        }));
+    }
+}
+
 #[derive(Default)]
 struct PopScopeState {
     can_pop: bool,
@@ -177,8 +354,12 @@ impl PopScopeController {
         &self,
         callback: impl Fn(bool, Option<&dyn Any>) + 'static,
     ) {
+        self.replace_any_result_callback(Some(Rc::new(callback)));
+    }
+
+    fn replace_any_result_callback(&self, callback: Option<AnyPopCallback>) {
         let mut state = self.state.borrow_mut();
-        state.any_callback = Some(Rc::new(callback));
+        state.any_callback = callback;
         state.callback = None;
     }
 

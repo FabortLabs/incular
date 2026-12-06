@@ -171,6 +171,42 @@ impl WgpuRenderer {
             *peak = 0;
         }
     }
+    fn path_pipeline_for(&self, instance: &GpuPathInstance) -> &DeferredPipeline {
+        if instance.options[2] != 0. {
+            &self.convex_path_pipeline
+        } else {
+            &self.path_pipeline
+        }
+    }
+
+    fn filtered_path_pipeline_for(&self, filter: &SourcePaintFilter) -> &DeferredPipeline {
+        use incular_painting::PathCoverageBlend as Blend;
+        if filter.alpha_only {
+            return match filter.coverage_blend {
+                Blend::Source => &self.add_alpha_path_pipeline,
+                Blend::Clear | Blend::SourceIn => &self.erase_alpha_path_pipeline,
+                _ => unreachable!("coverage blend has no alpha-only pass"),
+            };
+        }
+        let mode = match filter.coverage_blend {
+            Blend::SourceOver => return &self.filtered_path_pipeline,
+            Blend::Clear | Blend::DestinationIn | Blend::DestinationOut => {
+                return &self.erase_path_pipeline;
+            }
+            Blend::DestinationOver => BlendMode::DstOver,
+            Blend::Source => BlendMode::Plus,
+            Blend::SourceIn => return &self.src_in_rgb_path_pipeline,
+            Blend::SourceAtop => BlendMode::SrcAtop,
+            Blend::DestinationAtop => return &self.dst_atop_rgb_path_pipeline,
+            Blend::Xor => BlendMode::Xor,
+        };
+        let index = crate::pipelines::COVERED_PATH_BLEND_MODES
+            .iter()
+            .position(|candidate| *candidate == mode)
+            .expect("covered path blend pipeline");
+        &self.covered_path_blend_pipelines[index]
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "encode_batches takes the full frame target and batch state; bundling them would add a per-frame struct without simplifying callers"
@@ -214,7 +250,20 @@ impl WgpuRenderer {
                     }
                     &self.rounded_rect_pipeline
                 }
-                DrawBatch::Path { .. } => &self.path_pipeline,
+                DrawBatch::Path {
+                    instance,
+                    filter,
+                    key,
+                    ..
+                } => {
+                    if key.kind == PathMeshKind::VertexList {
+                        &self.vertex_mesh_pipeline
+                    } else if let Some(filter) = filter {
+                        self.filtered_path_pipeline_for(filter)
+                    } else {
+                        self.path_pipeline_for(instance)
+                    }
+                }
                 DrawBatch::StencilRRect {
                     increment: true, ..
                 } => &self.stencil_rrect_increment_pipeline,
@@ -227,9 +276,7 @@ impl WgpuRenderer {
                 | DrawBatch::RetainedLayerImage { .. }
                 | DrawBatch::Filtered { .. }
                 | DrawBatch::Shadow { .. } => &self.composite_pipeline,
-                DrawBatch::Blend { mode, .. } if mode.requires_destination_read() => {
-                    &self.blend_pipeline
-                }
+                DrawBatch::Blend { .. } if batch_reads_destination(batch) => &self.blend_pipeline,
                 DrawBatch::Blend { mode, .. } => {
                     let Some(pipeline) = self
                         .fixed_blend_pipelines
@@ -542,25 +589,33 @@ impl WgpuRenderer {
                     clip: run_clip,
                     key,
                     gradient,
-                    ..
+                    instance,
+                    filter,
                 } => {
-                    // Repeated icons and glyph-like shapes lower to adjacent
-                    // batches over one cached mesh. Their instances are
-                    // contiguous in the path stream, so the run is one
-                    // instanced draw; instance order keeps their paint order.
+                    // Repeated icons, glyph-like shapes and convex scans lower
+                    // to adjacent batches over one cached mesh. Their
+                    // instances are contiguous in the path stream, so the run
+                    // is one instanced draw; instance order keeps their paint
+                    // order. A run shares one pipeline: no source filter, and
+                    // all convex scans or all plain meshes.
                     let mut count = 1_u32;
-                    while let Some(DrawBatch::Path {
-                        clip,
-                        key: next,
-                        gradient: next_gradient,
-                        ..
-                    }) = pending.peek()
-                        && clip == run_clip
-                        && next == key
-                        && next_gradient == gradient
-                    {
-                        pending.next();
-                        count += 1;
+                    if filter.is_none() {
+                        let convex = instance.options[2] != 0.;
+                        while let Some(DrawBatch::Path {
+                            clip,
+                            key: next,
+                            gradient: next_gradient,
+                            filter: None,
+                            instance: next_instance,
+                        }) = pending.peek()
+                            && clip == run_clip
+                            && next == key
+                            && next_gradient == gradient
+                            && (next_instance.options[2] != 0.) == convex
+                        {
+                            pending.next();
+                            count += 1;
+                        }
                     }
                     let start = path_offset;
                     path_offset += u64::from(count) * std::mem::size_of::<GpuPathInstance>() as u64;
@@ -573,8 +628,18 @@ impl WgpuRenderer {
                     let Some(mesh) = self.gpu_path_cache.get(key) else {
                         continue;
                     };
-                    pass.set_pipeline(self.path_pipeline.get_for(stenciled)?);
-                    pass.set_bind_group(0, gradient_bind_group, &[]);
+                    if key.kind == PathMeshKind::VertexList {
+                        pass.set_pipeline(self.vertex_mesh_pipeline.get_for(stenciled)?);
+                        pass.set_bind_group(0, gradient_bind_group, &[]);
+                    } else if let Some(filter) = filter {
+                        pass.set_pipeline(
+                            self.filtered_path_pipeline_for(filter).get_for(stenciled)?,
+                        );
+                        pass.set_bind_group(0, &filter.binding, &[]);
+                    } else {
+                        pass.set_pipeline(self.path_pipeline_for(instance).get_for(stenciled)?);
+                        pass.set_bind_group(0, gradient_bind_group, &[]);
+                    }
                     quad_bound = false;
                     pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                     pass.set_vertex_buffer(1, self.path_instances.slice(start..path_offset));
@@ -724,6 +789,7 @@ impl WgpuRenderer {
                     layer,
                     source,
                     mode,
+                    instance,
                     ..
                 } => {
                     let start = composite_offset;
@@ -745,7 +811,7 @@ impl WgpuRenderer {
                             (&entry.bind_group, &entry.target.color_view)
                         }
                     };
-                    if !mode.requires_destination_read() {
+                    if !batch_reads_destination(batch) {
                         let Some(pipeline) = self
                             .fixed_blend_pipelines
                             .get(porter_duff_pipeline_index(*mode))
@@ -792,6 +858,12 @@ impl WgpuRenderer {
                     });
                     pass.set_pipeline(self.blend_pipeline.get_for(stenciled)?);
                     pass.set_bind_group(0, &bind_group, &[]);
+                    #[cfg(not(incular_d3d11))]
+                    pass.set_bind_group(
+                        1,
+                        &clip_bindings.group,
+                        &[clip.soft_index() * clip_bindings.stride],
+                    );
                     if !quad_bound {
                         quad_bound = true;
                         pass.set_vertex_buffer(0, self.mesh.slice(..));
@@ -803,7 +875,11 @@ impl WgpuRenderer {
                         ),
                     );
                     pass.draw(0..6, 0..1);
-                    self.counters.blend_destination_read_draws += 1;
+                    if instance.options[3] == PRECISE_OPACITY_RESTORE {
+                        self.counters.offscreen_composite_draws += 1;
+                    } else {
+                        self.counters.blend_destination_read_draws += 1;
+                    }
                     draw_calls += 1;
                 }
                 _ => {}

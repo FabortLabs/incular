@@ -64,6 +64,7 @@ impl WidgetTree {
         }
         let haptic_feedback = HapticFeedbackSink::default();
         dependency_root.insert(haptic_feedback.clone());
+        dependency_root.insert(SelectionFocusActivity::default());
         let semantic_events = SemanticEventSink::default();
         dependency_root.insert(semantic_events.clone());
         let automatic_keep_alives = crate::advanced_slivers::AutomaticKeepAliveQueue::default();
@@ -77,6 +78,7 @@ impl WidgetTree {
             elements: Arena::new(),
             renders: Arena::new(),
             precise_sliver_placements: FastHashMap::default(),
+            paragraphs_with_omitted_children: FastHashSet::default(),
             root: None,
             diagnostics: Diagnostics::default(),
             #[cfg(debug_assertions)]
@@ -108,6 +110,7 @@ impl WidgetTree {
             content_sensitivity_host: SensitiveContentHost::new(),
             content_sensitivity_delivery: ContentSensitivityDelivery::Unmanaged,
             global_keys: super::global_keys::GlobalKeyRegistry::default(),
+            grid_tile_reflow: None,
             departures: super::departing::Departures::default(),
             view_transitions: Vec::new(),
             snapshot_boundaries: FastHashSet::default(),
@@ -141,8 +144,8 @@ impl WidgetTree {
             #[cfg(debug_assertions)]
             semantic_role_issues: Vec::new(),
             semantic_ids: FastHashMap::default(),
-            parked_inline_semantic_ids: FastHashMap::default(),
-            inline_semantic_parking_candidates: FastHashMap::default(),
+            parked_mounted_semantic_ids: FastHashMap::default(),
+            semantic_parking_candidates: FastHashMap::default(),
             semantic_reveal_bounds: FastHashMap::default(),
             semantic_point_order: FastHashMap::default(),
             semantic_bounds_insets: FastHashMap::default(),
@@ -157,6 +160,7 @@ impl WidgetTree {
             semantics_scratch: Default::default(),
             child_configuration_routes: Default::default(),
             semantics_enabled: true,
+            painter_semantics_demand: OnceCell::new(),
             semantic_pasteable_editor: None,
             paint_scratch: DisplayList::new(),
             proxy_repaint_regions: FastHashSet::default(),
@@ -164,6 +168,8 @@ impl WidgetTree {
             compositor_scratch: Vec::new(),
             lifted_scene: None,
             static_selections: FastHashMap::default(),
+            pending_pointer_selection_edges: FastHashMap::default(),
+            paragraph_word_origins: FastHashMap::default(),
             selection_keep_alives: FastHashMap::default(),
             keyboard_selection_carets: FastHashMap::default(),
             selection_paint_order: FastHashMap::default(),
@@ -177,6 +183,7 @@ impl WidgetTree {
             native_transient_bounds: None,
             native_transient_presentations: HashSet::new(),
             layout_overlay_popups: FastHashSet::default(),
+            projected_view_overlay_roots: FastHashSet::default(),
             view_space_overlay_roots: FastHashSet::default(),
             rendered_overlay_spaces: FastHashMap::default(),
             measured_overlay_declarations: FastHashMap::default(),
@@ -199,6 +206,8 @@ impl WidgetTree {
             updated_autofocus: Vec::new(),
             named_route_focus: focus::NamedRouteFocus::default(),
             hosted_focus_chain: HostedFocusChain::default(),
+            raw_observer_elements: BTreeSet::new(),
+            raw_listener_order: std::cell::Cell::new(0),
             focus_debug: focus::FocusDebug::default(),
             #[cfg(feature = "devtools")]
             deep_trace: None,
@@ -243,6 +252,15 @@ impl WidgetTree {
     ) -> bool {
         self.dependency_root
             .set(crate::app_shell::HostAuxiliaryViews(host))
+    }
+
+    /// Publishes whether selection should clear on a focus transfer.
+    /// The runtime updates this before focus observers hear a loss.
+    #[doc(hidden)]
+    pub fn set_selection_focus_active(&self, active: bool) {
+        if let Some(activity) = self.dependency_root.read::<SelectionFocusActivity>() {
+            activity.0.set(active);
+        }
     }
 
     /// Installs a window's platform sound service before mounting widgets.
@@ -599,6 +617,7 @@ impl WidgetTree {
         self.attach_overlay_portal_controllers()?;
         self.view_space_overlay_roots.clear();
         self.layout_overlay_popups.clear();
+        self.projected_view_overlay_roots.clear();
         let viewport_size =
             if self.environment.viewport.width > 0.0 && self.environment.viewport.height > 0.0 {
                 self.environment.viewport
@@ -864,6 +883,17 @@ impl WidgetTree {
                             .map_or(overlay_world, |inverse| inverse.then(overlay_world))
                     };
                     (Offset::ZERO, layer)
+                } else if self
+                    .render_id(stack)
+                    .is_some_and(|render| self.has_projective_paint_ancestor(render, true))
+                {
+                    // The implicit overlay is in view space, not inside the
+                    // declaring widget's projected texture. Adopt its layer at
+                    // the view root instead of trying to cancel perspective
+                    // with the affine compensation used below.
+                    self.view_space_overlay_roots.insert(popup_render);
+                    self.projected_view_overlay_roots.insert(popup_render);
+                    (viewport.origin, CoreTransform::translation(viewport.origin))
                 } else if let Some(inverse) = stack_world
                     .filter(|world| !world.is_translation())
                     .and_then(CoreTransform::inverse)
@@ -1324,11 +1354,15 @@ impl WidgetTree {
     }
 
     /// Returns open popup roots that cannot be reached by walking the
-    /// visible sliver's render children. Their anchors remain logically
-    /// mounted. Nested popups within such a root are already reachable
-    /// from that popup and must not be promoted again.
+    /// visible sliver's render children, plus implicit view-space popups
+    /// whose declarations are inside a projected scene. Their anchors remain
+    /// logically mounted. A nested popup only needs independent promotion
+    /// when it is itself parked or inside another projection.
     pub(super) fn detached_overlay_roots(&self) -> Vec<DetachedOverlayRoot> {
-        if self.tracked.transient_portals.is_empty() || self.tracked.sliver_viewports.is_empty() {
+        if self.tracked.transient_portals.is_empty()
+            || (self.tracked.sliver_viewports.is_empty()
+                && self.projected_view_overlay_roots.is_empty())
+        {
             return Vec::new();
         }
         let entries = self.ordered_transient_portal_entries();
@@ -1338,6 +1372,9 @@ impl WidgetTree {
             let Some(render) = self.render_id(*stack) else {
                 continue;
             };
+            let projected = self
+                .render_id(*popup)
+                .is_some_and(|render| self.projected_view_overlay_roots.contains(&render));
             let mut ancestor = Some(*stack);
             let mut parked = false;
             let mut cache_only = false;
@@ -1357,7 +1394,7 @@ impl WidgetTree {
                 }
                 ancestor = element.parent;
             }
-            if parked || cache_only {
+            if parked || cache_only || projected {
                 if self.render_id(*popup).is_some_and(|render| {
                     self.rendered_overlay_spaces
                         .get(&render)
@@ -1368,9 +1405,12 @@ impl WidgetTree {
                 detached.push(DetachedOverlayRoot {
                     stack: *stack,
                     popup: *popup,
-                    parent_world: self
-                        .render_world_transform(render)
-                        .then(self.child_content_transform(render)),
+                    parent_world: if projected {
+                        CoreTransform::IDENTITY
+                    } else {
+                        self.render_world_transform(render)
+                            .then(self.child_content_transform(render))
+                    },
                     parked,
                 });
             }
@@ -1890,6 +1930,7 @@ impl WidgetTree {
         id: ElementId,
         phase: TracePhase,
     ) -> Option<u32> {
+        self.deep_trace.as_ref()?;
         let target = crate::devtools::dev_id(self.tree_id(), id);
         self.deep_trace.as_mut()?.begin(target, phase)
     }
@@ -2147,8 +2188,13 @@ impl WidgetTree {
         self.semantic_ids
             .iter()
             .find_map(|(element, current)| {
-                (*current == node && !self.viewport_semantic_panes.contains_key(element))
-                    .then_some(*element)
+                (*current == node
+                    && (!self.viewport_semantic_panes.contains_key(element)
+                        || self
+                            .semantics
+                            .node(node)
+                            .is_some_and(|node| node.role == SemanticRole::ScrollView)))
+                .then_some(*element)
             })
             .or_else(|| {
                 self.viewport_semantic_panes
@@ -2267,6 +2313,67 @@ impl WidgetTree {
         parent.children.get(index).copied()
     }
 
+    /// Read the current direct parent data without materializing a cell.
+    /// A cell that is retained offscreen still has its data and keep-alive
+    /// request, but no offsets in the current layout.
+    #[must_use]
+    pub fn two_dimensional_cell_parent_data<T: 'static>(
+        &self,
+        viewport: ElementId,
+        vicinity: ChildVicinity,
+    ) -> Option<crate::TwoDimensionalCellParentData<'_, T>> {
+        use crate::advanced_scrolling::TwoDimensionalCellDataEntry;
+
+        let root = self.two_dimensional_child(viewport, vicinity)?;
+        let state = self
+            .renders
+            .get(self.render_id(viewport)?.0)?
+            .two_dimensional_state()?;
+        let layout = state.layout.as_ref()?.child(vicinity).map_or(
+            crate::TwoDimensionalViewportParentData {
+                vicinity: Some(vicinity),
+                visible: Some(false),
+                ..Default::default()
+            },
+            |child| child.parent_data(),
+        );
+        let mut mounted = self.elements.get(root.0)?;
+        if state
+            .viewport
+            .as_ref()?
+            .delegate()
+            .adds_repaint_boundaries()
+            && matches!(mounted.widget.kind(), WidgetKind::RepaintBoundary { .. })
+        {
+            // Only the delegate's own intervening boundary is transparent
+            // here. Do not find parent data on a nested layout's child.
+            mounted = self.elements.get(mounted.children.first()?.0)?;
+        }
+        let mut data = None;
+        while let Some(entry) = mounted
+            .widget
+            .environment_value::<TwoDimensionalCellDataEntry>()
+        {
+            if let Some(value) = entry.0.downcast_ref::<T>() {
+                data = Some(value);
+                break;
+            }
+            let Some(next) = mounted
+                .children
+                .first()
+                .and_then(|id| self.elements.get(id.0))
+            else {
+                break;
+            };
+            mounted = next;
+        }
+        Some(crate::TwoDimensionalCellParentData {
+            layout,
+            keep_alive: state.keep_alive.contains_key(&root),
+            data,
+        })
+    }
+
     #[must_use]
     pub fn children(&self, id: ElementId) -> Option<&[ElementId]> {
         self.elements.get(id.0).map(|e| e.children.as_slice())
@@ -2308,9 +2415,9 @@ impl WidgetTree {
         Some(&source.0)
     }
 
-    /// The explicitly tracked Rust creation site for this mounted element.
-    /// Does not infer a source for framework-generated widgets or reuse its
-    /// visual ancestor's preview location.
+    /// The tracked Rust creation site of the mounted descriptor, including
+    /// framework code that explicitly tracks a generated widget. This does
+    /// not borrow a location from an ancestor, descendant or preview.
     #[must_use]
     pub fn element_creation_site(
         &self,
@@ -2355,30 +2462,18 @@ impl WidgetTree {
     }
 
     fn diagnostic_widget_type(&self, element: &Element) -> &'static str {
-        match element.widget.kind() {
-            WidgetKind::Flex {
-                axis: Axis::Horizontal,
-                ..
-            } => "Row",
-            WidgetKind::Flex {
-                axis: Axis::Vertical,
-                ..
-            } => "Column",
-            _ => {
-                if let Some(scope) = element.environment_override.as_deref() {
-                    if scope.value.is::<TextDirection>() {
-                        return "Directionality";
-                    }
-                    if scope.value.is::<crate::MediaQueryData>() {
-                        return "MediaQuery";
-                    }
-                    if scope.value.is::<incular_gestures::FocusOrder>() {
-                        return "FocusTraversalOrder";
-                    }
-                }
-                element.widget.ancestry_diagnostic_name()
+        if let Some(scope) = element.environment_override.as_deref() {
+            if scope.value.is::<TextDirection>() {
+                return "Directionality";
+            }
+            if scope.value.is::<crate::MediaQueryData>() {
+                return "MediaQuery";
+            }
+            if scope.value.is::<incular_gestures::FocusOrder>() {
+                return "FocusTraversalOrder";
             }
         }
+        element.widget.ancestry_diagnostic_name()
     }
 
     fn diagnostic_widget_identity(&self, element: &Element) -> String {
@@ -2547,33 +2642,134 @@ impl WidgetTree {
                         ));
                         Some("_RenderColoredBox")
                     }
+                    RenderKind::Decorated {
+                        background,
+                        paint_position,
+                        ..
+                    } => {
+                        let position = match paint_position {
+                            crate::DecorationPosition::Background => "background",
+                            crate::DecorationPosition::Foreground => "foreground",
+                        };
+                        properties.push(describe(
+                            "decorationPosition",
+                            position.into(),
+                            DiagnosticLevel::Info,
+                        ));
+                        if let Some(Brush::Solid(color)) = background {
+                            let argb = color.to_argb32();
+                            properties.push(
+                                describe(
+                                    "decorationColor",
+                                    format!("Color(0x{argb:08x})"),
+                                    DiagnosticLevel::Info,
+                                )
+                                .with_detail("argb", argb),
+                            );
+                        }
+                        Some("RenderDecoratedBox")
+                    }
+                    RenderKind::SliverViewport { config } => {
+                        let (center, anchor) = config.delegate.diagnostic_center();
+                        properties.extend([
+                            describe(
+                                "axisDirection",
+                                format!("{:?}", config.effective_axis_direction())
+                                    .to_ascii_lowercase(),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "crossAxisDirection",
+                                format!("{:?}", config.effective_cross_axis_direction())
+                                    .to_ascii_lowercase(),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "scrollOffset",
+                                config.controller.diagnostic_pixels().to_string(),
+                                DiagnosticLevel::Info,
+                            ),
+                            flag(
+                                "fixedOffset",
+                                config.controller.is_fixed_viewport_offset(),
+                                DiagnosticLevel::Info,
+                            ),
+                        ]);
+                        if !config.shrink_wrap {
+                            properties.push(describe(
+                                "anchor",
+                                anchor.to_string(),
+                                DiagnosticLevel::Info,
+                            ));
+                            if let Some(center) = center {
+                                properties.push(describe(
+                                    "centerSliver",
+                                    center.to_string(),
+                                    DiagnosticLevel::Info,
+                                ));
+                            }
+                        }
+                        Some(if config.shrink_wrap {
+                            "RenderShrinkWrappingViewport"
+                        } else {
+                            "RenderViewport"
+                        })
+                    }
                     RenderKind::CustomLayout {
                         delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(_),
                     } => Some("SlottedRenderBox"),
                     RenderKind::Table {
                         columns,
                         row_decoration_slots,
+                        sparse_grid,
                         ..
                     } => {
                         let decorations =
                             row_decoration_slots.as_ref().map_or(0, |slots| slots.len());
                         let cells = render.children.len().saturating_sub(decorations);
+                        let grid = crate::layout::table::TableSlots::new(
+                            *columns,
+                            cells,
+                            sparse_grid.as_deref(),
+                        );
                         properties.extend([
                             describe("columns", columns.to_string(), DiagnosticLevel::Info),
-                            describe(
-                                "rows",
-                                cells.div_ceil((*columns).max(1)).to_string(),
-                                DiagnosticLevel::Info,
-                            ),
+                            describe("rows", grid.row_count().to_string(), DiagnosticLevel::Info),
                         ]);
                         Some("RenderTable")
                     }
                     RenderKind::Text {
                         text,
+                        style,
+                        align,
+                        text_direction,
                         width_policy,
                         max_lines,
+                        overflow,
                         ..
                     } => {
+                        // RenderKind's alignment is physical for shaping.
+                        // Inspect the owning descriptor and retained defaults
+                        // without subscribing or performing layout.
+                        let logical_align = match element.widget.kind() {
+                            WidgetKind::Text {
+                                align: requested,
+                                style_source,
+                                ..
+                            } => requested
+                                .or_else(|| {
+                                    if *style_source == super::specs::TextStyleSource::Inherited {
+                                        element
+                                            .render_context
+                                            .read::<crate::DefaultTextParagraph>()
+                                            .and_then(|defaults| defaults.align)
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or(TextAlign::Start),
+                            _ => *align,
+                        };
                         let wrapping = if width_policy.soft_wrap() {
                             "wrapping at box width"
                         } else {
@@ -2581,7 +2777,27 @@ impl WidgetTree {
                         };
                         properties.extend([
                             describe("text", text.clone(), DiagnosticLevel::Info),
+                            describe(
+                                "textAlign",
+                                format!("{logical_align:?}").to_ascii_lowercase(),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "resolvedTextAlign",
+                                format!("{align:?}").to_ascii_lowercase(),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "textDirection",
+                                format!("{text_direction:?}").to_ascii_lowercase(),
+                                DiagnosticLevel::Info,
+                            ),
                             describe("softWrap", wrapping.into(), DiagnosticLevel::Info),
+                            describe(
+                                "overflow",
+                                format!("{overflow:?}").to_ascii_lowercase(),
+                                DiagnosticLevel::Info,
+                            ),
                             describe(
                                 "maxLines",
                                 max_lines
@@ -2589,7 +2805,99 @@ impl WidgetTree {
                                 DiagnosticLevel::Info,
                             ),
                         ]);
+                        if let Some(locale) = &style.locale {
+                            properties.push(describe(
+                                "locale",
+                                locale.clone(),
+                                DiagnosticLevel::Info,
+                            ));
+                        }
                         Some("RenderParagraph")
+                    }
+                    RenderKind::TextField(field) => {
+                        // Inspect the editor without subscribing the caller
+                        // to caret, text, or scroll changes. The diagnostic
+                        // contains layout/configuration metadata, not text.
+                        let (selection, scroll) = {
+                            let _untracked = incular_core::reactivity::TrackingGuard::enter(|_| {});
+                            let selection = if field.obscure_text {
+                                "redacted".into()
+                            } else {
+                                let selection = field.controller.flutter_selection();
+                                if selection.base_offset < 0 || selection.extent_offset < 0 {
+                                    "null".into()
+                                } else {
+                                    format!(
+                                        "{} → {} (UTF-16)",
+                                        selection.base_offset, selection.extent_offset,
+                                    )
+                                }
+                            };
+                            let scroll = self
+                                .text_field_scroll_offset(id)
+                                .unwrap_or_else(|| field.scroll_offset(0., 0.));
+                            (selection, scroll)
+                        };
+                        let color = |color: Color| format!("Color(0x{:08x})", color.to_argb32());
+                        let lines = |lines: Option<usize>, absent: &str| {
+                            lines.map_or_else(|| absent.to_owned(), |lines| lines.to_string())
+                        };
+                        let height = match field.style.line_height {
+                            None | Some(incular_text::LineHeight::Normal) => "normal".into(),
+                            Some(incular_text::LineHeight::Multiplier(factor)) => {
+                                format!("{factor:?}x")
+                            }
+                            Some(incular_text::LineHeight::Absolute(pixels)) => {
+                                format!("{pixels:?}px")
+                            }
+                        };
+                        properties.extend([
+                            describe(
+                                "cursorColor",
+                                color(field.cursor_color),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "showCursor",
+                                field.show_cursor.to_string(),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "maxLines",
+                                lines(field.max_lines, "unlimited"),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "minLines",
+                                lines(field.min_lines, "null"),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "selectionColor",
+                                field.selection_color.map_or_else(|| "null".into(), color),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe("selection", selection, DiagnosticLevel::Info),
+                            describe(
+                                "scrollOffset",
+                                format!("({:?}, {:?})", scroll.x, scroll.y),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe(
+                                "fontSize",
+                                format!("{:?}", field.style.size),
+                                DiagnosticLevel::Info,
+                            ),
+                            describe("lineHeight", height, DiagnosticLevel::Info),
+                        ]);
+                        if let Some(locale) = &field.style.locale {
+                            properties.push(describe(
+                                "locale",
+                                locale.clone(),
+                                DiagnosticLevel::Info,
+                            ));
+                        }
+                        Some("RenderEditable")
                     }
                     RenderKind::Limited {
                         max_width,
@@ -2762,6 +3070,17 @@ impl WidgetTree {
                         .enumerate()
                         .map(|(slot, &child)| (Some(index), child, names.get(slot).cloned())),
                 );
+            } else if let WidgetKind::Table {
+                sparse_grid: Some(grid),
+                ..
+            } = element.widget.kind()
+            {
+                debug_assert_eq!(grid.coordinates().len(), element.children.len());
+                pending.extend(element.children.iter().zip(grid.coordinates()).map(
+                    |(&child, &(row, column))| {
+                        (Some(index), child, Some(format!("cell ({row}, {column})")))
+                    },
+                ));
             } else {
                 pending.extend(
                     element
@@ -3175,7 +3494,9 @@ impl WidgetTree {
     pub fn render_id(&self, id: ElementId) -> Option<RenderObjectId> {
         self.elements.get(id.0).map(|e| e.render)
     }
-    /// Finds a render object from an active, tree-local element ID.
+    /// Finds the directly owned render object of an active tree-local
+    /// element, including component proxy objects. To forward through
+    /// those proxies, use [`Self::find_effective_render_object`].
     /// Parked global elements and unmounted elements are rejected.
     pub fn find_render_object(
         &self,
@@ -3188,6 +3509,50 @@ impl WidgetTree {
             return Err(ElementRenderLookupError::AwaitingReattachment { element });
         }
         Ok(render)
+    }
+
+    /// Resolves the same effective render object as a mounted build context,
+    /// using a tree-local element ID without constructing a context.
+    ///
+    /// Component builders and parent-data wrappers forward to their one
+    /// live child. Layout builders with constraints and explicit views keep
+    /// their own render boundary. An active wrapper with no materialized
+    /// child returns `Ok(None)`; this query never builds or lays out a child.
+    ///
+    /// # Errors
+    ///
+    /// Unmounted elements and parked global-key elements return their
+    /// typed lifecycle error rather than resolving a stale render object.
+    pub fn find_effective_render_object(
+        &self,
+        element: ElementId,
+    ) -> Result<Option<RenderObjectId>, ElementRenderLookupError> {
+        let mut element = element;
+        loop {
+            let render = self.find_render_object(element)?;
+            let mounted = self.elements.get(element.0).expect("resolved live element");
+            let forwards = match mounted.widget.kind() {
+                WidgetKind::LayoutBuilder {
+                    constraint_dependent: false,
+                    environment,
+                    ..
+                } => !environment.as_ref().is_some_and(|scope| {
+                    scope.value_type() == std::any::TypeId::of::<crate::ViewController>()
+                }),
+                WidgetKind::AnimationTicker { .. }
+                | WidgetKind::Flexible { .. }
+                | WidgetKind::Positioned { .. }
+                | WidgetKind::LayoutId { .. } => true,
+                _ => false,
+            };
+            if !forwards {
+                return Ok(Some(render));
+            }
+            let [child] = mounted.children.as_slice() else {
+                return Ok(None);
+            };
+            element = *child;
+        }
     }
 
     /// Reports whether a mounted render object is waiting for layout.
@@ -3320,14 +3685,18 @@ impl WidgetTree {
         render.constraints.map(|_| render.size)
     }
 
-    /// Current world-space bounds for a mounted element. This is useful for
-    /// platform-neutral tooling and tests; it never exposes a render ID.
+    /// Current world-space bounds for a mounted element. Unplaced inline
+    /// widgets retain their layout size but do not have a world-space box.
+    /// This is useful for platform-neutral tooling and tests.
     #[must_use]
     pub fn element_bounds(&self, id: ElementId) -> Option<Rect> {
         let render = self.render_id(id)?;
+        if self.paint_path_has_omitted_inline_child(render) {
+            return None;
+        }
         let size = self.renders.get(render.0)?.size;
-        if self.has_projective_paint_ancestor(render) {
-            let matrix = self.render_world_paint_matrix(render);
+        if self.has_projective_paint_ancestor(render, true) {
+            let matrix = self.render_world_paint_matrix_with_wheel_projection(render, true);
             let values = matrix.columns();
             let (width, height) = (f64::from(size.width), f64::from(size.height));
             let weights = [
@@ -3352,6 +3721,31 @@ impl WidgetTree {
                 .transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size)),
         )
     }
+    fn host_rect_paint_clip(&self, id: RenderObjectId) -> Option<Rect> {
+        let render = self.renders.get(id.0)?;
+        // Default ClipRect already agrees with the ancestor layout bounds.
+        // Only a custom rectangular clip adds a tighter paint boundary.
+        let RenderKind::ClipRect {
+            clip_behavior,
+            clipper: Some(_),
+        } = render.object.kind()
+        else {
+            return None;
+        };
+        if *clip_behavior == Clip::None {
+            return None;
+        }
+        // Placement is synchronized after painting. Use the committed clip
+        // rather than invoking the application clipper a second time.
+        let (incular_rendering::LayerKind::ClipRect { rect, .. }, _) =
+            self.compositor.layer(render.object.layers.clip()?)?
+        else {
+            return None;
+        };
+        self.render_world_transform(id)
+            .try_transform_rect_bbox(*rect)
+    }
+
     /// Where every mounted [`PlatformViewSurface`](crate::PlatformViewSurface)
     /// with nonempty layout is, in element order, plus explicitly requested
     /// layoutless creations. The visible bounds clip a placed view to its
@@ -3394,21 +3788,23 @@ impl WidgetTree {
             let mut visible = laid_out.then_some(bounds);
             let mut ancestor = element.parent;
             while let (Some(parent), Some(rect)) = (ancestor, visible) {
-                if !self.frozen_snapshots.is_empty()
-                    && self
-                        .render_id(parent)
-                        .is_some_and(|render| self.frozen_snapshots.contains_key(&render))
-                {
+                let Some(parent_element) = self.elements.get(parent.0) else {
+                    break;
+                };
+                let render = parent_element.render;
+                if self.frozen_snapshots.contains_key(&render) {
                     visible = None;
                     break;
                 }
                 if let Some(parent_bounds) = self.element_bounds(parent) {
                     visible = rect.intersection(parent_bounds);
                 }
-                ancestor = self
-                    .elements
-                    .get(parent.0)
-                    .and_then(|element| element.parent);
+                if let Some(remaining) = visible
+                    && let Some(paint_clip) = self.host_rect_paint_clip(render)
+                {
+                    visible = remaining.intersection(paint_clip);
+                }
+                ancestor = parent_element.parent;
             }
             let mut placement = crate::PlatformViewPlacement {
                 controller: marker.controller.clone(),
@@ -3442,20 +3838,23 @@ impl WidgetTree {
         }
         placements
     }
-    /// The affine world transform and laid-out size of a mounted element's
-    /// render object, including scroll offsets and paint-only transforms
-    /// (Flutter `RenderBox.getTransformTo(null)` and `size`). Parity tooling
-    /// reads it; it never exposes a render ID.
-    /// Use [Self::element_paint_geometry] when perspective is possible.
+    /// The affine source geometry of a mounted render object, including
+    /// its size and scroll offset. A wheel row uses its unprojected slot
+    /// here so layout clients can reveal it before the wheel centers it.
+    /// Use [Self::element_paint_geometry] for projected paint geometry.
     #[doc(hidden)]
     #[must_use]
     pub fn element_geometry(&self, id: ElementId) -> Option<(CoreTransform, Size)> {
         let render = self.render_id(id)?;
-        if self.has_projective_paint_ancestor(render) {
+        if self.has_projective_paint_ancestor(render, false) {
             return None;
         }
         let size = self.renders.get(render.0)?.size;
-        Some((self.element_transform_to(id, None).ok()?, size))
+        let world = self
+            .resolve_element_transform(id, None)
+            .ok()?
+            .unwrap_or_else(|| CoreTransform::scale(0.));
+        Some((world, size))
     }
 
     /// The full paint matrix and last measured size, including perspective
@@ -3464,8 +3863,12 @@ impl WidgetTree {
     pub fn element_paint_geometry(&self, id: ElementId) -> Option<(incular_core::Matrix4, Size)> {
         let render = self.render_id(id)?;
         let node = self.renders.get(render.0)?;
-        node.constraints
-            .map(|_| (self.render_world_paint_matrix(render), node.size))
+        node.constraints.map(|_| {
+            (
+                self.render_world_paint_matrix_with_wheel_projection(render, true),
+                node.size,
+            )
+        })
     }
     #[must_use]
     #[cfg(feature = "devtools")]
@@ -3488,7 +3891,7 @@ impl WidgetTree {
         loop {
             let element = self.elements.get(id.0)?;
             let render = self.renders.get(element.render.0)?;
-            if let RenderKind::Flexible { flex, fit } = render.object.kind() {
+            if let RenderKind::Flexible { flex, fit, .. } = render.object.kind() {
                 return Some((id, *flex, *fit));
             }
             if !self.forwards_container_parent_data(element.render) {
@@ -3812,6 +4215,7 @@ impl WidgetTree {
                     self.gesture_semantic_callback(gesture, self.elements.get(gesture.0)?, action)
                 })
                 .or_else(|| self.merged_compatible_action_callback(id, action))
+                .or_else(|| self.merged_slider_action_callback(id, action))
         })
     }
     /// Returns the current bound handler for an explicitly bound semantic action.
@@ -3831,6 +4235,7 @@ impl WidgetTree {
             .semantic_properties()
             .callbacks
             .bound_callback(action)
+            .or_else(|| self.merged_bound_action_callback(id, action))
     }
 
     #[must_use]

@@ -152,3 +152,39 @@ the exact same payload. Actual removal retires the ID and releases the
 payload. A separately retained picture or already-published frame
 remains usable only for its own lifetime. Both cases are documented
 ownership differences, not leaks or claims of equivalent Dart handles.
+
+## A focused editor in a temporarily unlinked follower
+
+The [pinned relink probe](reference-probes/test/follower_editor_relink_focus_test.dart)
+removes only the keyed leader of a hidden-when-unlinked follower.
+The same editor retains focus, selection, and its keyboard client,
+and Backspace changes `draft` to `dft` while the follower is hidden.
+After an explicit blur, a tap at the former location cannot focus
+it while unlinked. Restoring the leader allows the first tap at
+(53, 31) to reopen input without replacing the editor. The pinned
+probe and 11 focused native checks passed. This authored comparison
+adds no original registration.
+
+A second pinned probe reads a 40 × 20 image with the leader at
+(8, 4), absent, at (20, 7), and absent again. The matching Vulkan
+wgpu test verifies every pixel: the 8 × 5 mark moves with its leader,
+and all pixels clear in both unlinked frames. There is no retained
+ink at either retired anchor. Both pinned probes and the required
+wgpu capture passed.
+
+Moving the live leader before unlinking also updates the platform
+editor transform to (65, 38) on the next frame, without replacing the
+input client, editor, or selection. Both the pinned channel log and
+native Flutter-compatible wire payload report that exact translation.
+Both authored probes and nine focused native checks passed.
+
+Removing that moved leader sends an updated text-input transform with
+zero translation on the next frame in both implementations. The
+editor stays focused with the same client and selection; only its
+reported geometry stops following the obsolete anchor. Both pinned
+probes and nine focused native follower and keyboard cases passed.
+
+Changing the same unlinked follower to show its fallback lets the
+first tap at (8, 8) focus the existing editor in both frameworks.
+It does not need a new leader to restore input at the layout slot.
+Both pinned probes and seven focused native tests passed.

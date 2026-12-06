@@ -67,3 +67,26 @@ pops the nested route once, leaving the outer route untouched. Once the
 inner navigator reaches its root, the next parent pop proceeds without
 another nested callback. Separate focused controls verified existing
 platform Back priority, explicit handler dispatchers, and mount teardown.
+
+## Inactive IndexedStack tabs
+
+The authored Android-policy `indexed_stack_navigator_back_test.dart`
+keeps a nested navigator mounted behind an IndexedStack. Its explicit
+handler is disabled when a different tab is picked or no child is
+selected. Flutter returns Back to the host in both conditions and
+keeps the nested detail mounted. Reselecting the tab restores Back
+ownership and the next Back pops its detail exactly once.
+
+Native previously reported that it owned Back while its tab was hidden
+and popped the hidden detail even though the handler was disabled. The
+mounted route scan now visits only the selected IndexedStack child,
+without changing widgets, layouts, or registrations in retained sibling
+tabs. Predictive updates also check the selected child along their
+previously captured scope's ancestor path: switching tabs during a swipe
+cancels the outgoing route's follower, so a late update or commit cannot
+retire the hidden page. A fresh swipe after reselecting works normally.
+
+The focused named and animated navigation, real dispatch and host
+ownership targets passed all 33 native tests. This is an authored
+ordinary Back comparison and native predictive-gesture check, not a
+separate original registration or a physical Android device run.

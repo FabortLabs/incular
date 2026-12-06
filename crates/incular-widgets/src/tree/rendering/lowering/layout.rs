@@ -192,9 +192,15 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
                 spacing: *spacing,
             },
         },
-        WidgetKind::Flexible { flex, fit, .. } => RenderKind::Flexible {
+        WidgetKind::Flexible {
+            flex,
+            fit,
+            is_expanded,
+            ..
+        } => RenderKind::Flexible {
             flex: *flex,
             fit: *fit,
+            is_expanded: *is_expanded,
         },
         WidgetKind::ListBody { axis, reverse, .. } => {
             let direction = match axis {
@@ -267,6 +273,7 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             text_direction,
             text_baseline,
             row_decoration_slots,
+            sparse_grid,
             ..
         } => RenderKind::Table {
             columns: *columns,
@@ -279,6 +286,7 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             text_direction: resolve_layout_direction(*text_direction, context),
             text_baseline: *text_baseline,
             row_decoration_slots: row_decoration_slots.clone(),
+            sparse_grid: sparse_grid.clone(),
         },
         WidgetKind::Stack {
             alignment,

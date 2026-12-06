@@ -176,7 +176,7 @@ fn mounted_apple_views_route_taps_with_each_hit_test_policy() {
                     [PointerPhase::Down, PointerPhase::Up],
                     "{target:?} {policy:?}"
                 );
-            } else if target == TargetPlatform::Ios {
+            } else {
                 assert_eq!(
                     commands,
                     [PlatformViewCommand::RejectGesture {
@@ -184,8 +184,6 @@ fn mounted_apple_views_route_taps_with_each_hit_test_policy() {
                         embedder_id: EMBEDDER_DOWN,
                     }]
                 );
-            } else {
-                assert!(commands.is_empty(), "{target:?} {policy:?}: {commands:?}");
             }
         }
     }
@@ -193,7 +191,10 @@ fn mounted_apple_views_route_taps_with_each_hit_test_policy() {
 
 #[test]
 fn mounted_apple_views_reject_the_original_touch_when_the_parent_drag_wins() {
-    for target in [TargetPlatform::Ios, TargetPlatform::MacOs] {
+    for (target, down_identity) in [TargetPlatform::Ios, TargetPlatform::MacOs]
+        .into_iter()
+        .flat_map(|target| [(target, EMBEDDER_DOWN), (target, 0)])
+    {
         let parent_drags = Rc::new(Cell::new(0));
         let native = incular_widgets::SizedBox::from_size(Size::new(200., 100.))
             .child(native_view(target, None));
@@ -206,7 +207,7 @@ fn mounted_apple_views_reject_the_original_touch_when_the_parent_drag_wins() {
         );
         let mut fixture = Fixture::new(target, root);
         fixture.complete_creation();
-        fixture.send(PointerDataChange::Down, 50., 0., EMBEDDER_DOWN);
+        fixture.send(PointerDataChange::Down, 50., 0., down_identity);
         assert!(
             fixture.take().is_empty(),
             "{target:?}: contested native down stays buffered"
@@ -214,13 +215,18 @@ fn mounted_apple_views_reject_the_original_touch_when_the_parent_drag_wins() {
         fixture.send(PointerDataChange::Move, 150., 100., 52);
         fixture.send(PointerDataChange::Up, 150., 0., 63);
         assert_eq!(parent_drags.get(), 1, "{target:?}");
+        let rejection = if down_identity == 0 {
+            PlatformViewCommand::RejectCurrentDarwinGesture { id: fixture.native }
+        } else {
+            PlatformViewCommand::RejectGesture {
+                id: fixture.native,
+                embedder_id: down_identity,
+            }
+        };
         assert_eq!(
             fixture.take(),
-            [PlatformViewCommand::RejectGesture {
-                id: fixture.native,
-                embedder_id: EMBEDDER_DOWN
-            }],
-            "{target:?}"
+            [rejection],
+            "{target:?}; Down identity {down_identity}"
         );
     }
 }
@@ -502,9 +508,405 @@ fn siblings_block_uikit_before_its_native_arena_joins() {
 
         fixture.send_at(PointerDataChange::Down, point, Offset::ZERO, 0);
         fixture.send_at(PointerDataChange::Up, point, Offset::ZERO, 65);
-        assert!(
-            fixture.take().is_empty(),
-            "zero is not an addressable native touch"
+        assert_eq!(
+            fixture.take(),
+            [PlatformViewCommand::RejectCurrentDarwinGesture { id: fixture.native }],
+            "Darwin rejects the current touch even without an Android-style gesture ID",
         );
     }
+}
+
+fn finish_darwin_command<T>(future: impl std::future::Future<Output = T>) -> T {
+    use std::{
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+    match pin!(future)
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
+        Poll::Ready(result) => result,
+        Poll::Pending => panic!("the mock Darwin transport completes immediately"),
+    }
+}
+
+#[test]
+fn darwin_global_pointer_rejection_requires_a_laid_out_surface() {
+    use incular_core::PointerDeviceKind;
+    use incular_platform::{
+        FlutterDarwinViewGestures, FlutterMockHandler, FlutterMockMessenger,
+        message_codecs::{MessageValue, MethodCall, StandardMethodCodec},
+    };
+    use incular_widgets::{
+        RawPointerEvent,
+        internal::{PointerHitTest, WidgetTree},
+    };
+
+    for target in [TargetPlatform::Ios, TargetPlatform::MacOs] {
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(native_view(target, None)).unwrap();
+        tree.layout(Constraints::tight(Size::ZERO)).unwrap();
+        let placements = tree.platform_view_placements();
+        let [placement] = placements.as_slice() else {
+            panic!("the mounted Darwin view queues layoutless creation");
+        };
+        let controller = placement.controller.clone();
+        assert!(matches!(
+            controller.take_commands().as_slice(),
+            [PlatformViewCommand::Create {
+                initial_layout: None,
+                ..
+            }]
+        ));
+        controller.acknowledge_creation();
+        tree.update(root, native_view(target, None)).unwrap();
+        assert!(controller.is_created());
+        let render = tree
+            .render_id(root)
+            .expect("the acknowledged surface mounted");
+        assert_eq!(tree.render_needs_layout(render), Some(true), "{target:?}");
+
+        let down = |point| {
+            RawPointerEvent::new(
+                0,
+                0,
+                PointerDeviceKind::Touch,
+                0,
+                point,
+                PointerPhase::Down,
+                Instant::now(),
+            )
+        };
+        let point = Offset::new(10., 10.);
+        // The Flutter rendering originals call the global router directly,
+        // so no render object received this contact through normal hit testing.
+        let no_hit = PointerHitTest::default();
+        tree.reject_unrouted_platform_view_touches(&no_hit, down(point));
+        assert!(
+            controller.take_commands().is_empty(),
+            "no laid-out surface: {target:?}"
+        );
+
+        tree.layout(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+        assert_eq!(tree.render_needs_layout(render), Some(false), "{target:?}");
+        let placed = tree.platform_view_placements();
+        assert_eq!(placed.len(), 1);
+        assert_eq!(placed[0].controller.id(), controller.id());
+        assert_eq!(placed[0].bounds.size, Size::new(100., 100.));
+        tree.reject_unrouted_platform_view_touches(&no_hit, down(point));
+        let commands = controller.take_commands();
+        assert_eq!(
+            commands,
+            [PlatformViewCommand::RejectCurrentDarwinGesture {
+                id: controller.id()
+            }],
+            "the Darwin host rejects its current touch even when the default event has no ID: {target:?}",
+        );
+
+        let calls = Rc::new(Cell::new(0));
+        let counted = calls.clone();
+        let mut messenger = FlutterMockMessenger::default();
+        let id = i64::try_from(controller.id().0).unwrap();
+        messenger.set_mock_message_handler(
+            "flutter/platform_views",
+            Some(FlutterMockHandler::binary(move |payload| {
+                assert_eq!(
+                    StandardMethodCodec::decode_method_call(&payload.unwrap()).unwrap(),
+                    MethodCall {
+                        method: "rejectGesture".into(),
+                        arguments: MessageValue::Map(vec![(
+                            MessageValue::String("id".into()),
+                            MessageValue::Int(id)
+                        ),]),
+                    },
+                );
+                counted.set(counted.get() + 1);
+                std::future::ready(Some(
+                    StandardMethodCodec::encode_success_envelope(&MessageValue::Null).unwrap(),
+                ))
+            })),
+        );
+        let mut host = FlutterDarwinViewGestures::new(messenger);
+        assert!(finish_darwin_command(host.dispatch_rejection(&commands[0])).unwrap());
+        assert_eq!(calls.get(), 1);
+        assert!(
+            finish_darwin_command(
+                host.dispatch_rejection(&PlatformViewCommand::RejectGesture {
+                    id: controller.id(),
+                    embedder_id: EMBEDDER_DOWN,
+                })
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            calls.get(),
+            2,
+            "Darwin never encodes an Android-style gestureId"
+        );
+
+        let hit = tree.pointer_hit_test(point);
+        tree.reject_unrouted_platform_view_touches(&hit, down(point));
+        tree.reject_unrouted_platform_view_touches(&no_hit, down(Offset::new(100., 10.)));
+        assert!(
+            controller.take_commands().is_empty(),
+            "routed and exterior controls: {target:?}"
+        );
+    }
+}
+
+#[test]
+fn accepted_uikit_pointer_sends_one_view_only_acceptance_to_the_native_interceptor() {
+    use incular_platform::{
+        FlutterDarwinViewGestures, FlutterMockHandler, FlutterMockMessenger,
+        message_codecs::{MessageValue, MethodCall, StandardMethodCodec},
+    };
+
+    for competitor in [false, true] {
+        let view = top_left(native_view(TargetPlatform::Ios, None));
+        let drag_count = Rc::new(Cell::new(0));
+        let scope = if competitor {
+            let recorded = drag_count.clone();
+            GestureDetector::new(view)
+                .on_vertical_drag_start(move |_| recorded.set(recorded.get() + 1))
+                .on_long_press(|| {})
+                .into()
+        } else {
+            view
+        };
+        let mut fixture = Fixture::new(TargetPlatform::Ios, scope);
+        fixture.complete_creation();
+        let native_id = fixture.native;
+        let calls = Rc::new(Cell::new(0));
+        let observed = calls.clone();
+        let mut messenger = FlutterMockMessenger::default();
+        messenger.set_mock_message_handler(
+            "flutter/platform_views",
+            Some(FlutterMockHandler::binary(move |bytes| {
+                assert_eq!(
+                    StandardMethodCodec::decode_method_call(&bytes.unwrap()).unwrap(),
+                    MethodCall {
+                        method: "acceptGesture".into(),
+                        arguments: MessageValue::Map(vec![(
+                            MessageValue::String("id".into()),
+                            MessageValue::Int(native_id.0.try_into().unwrap())
+                        )]),
+                    },
+                );
+                observed.set(observed.get() + 1);
+                std::future::ready(Some(
+                    StandardMethodCodec::encode_success_envelope(&MessageValue::Null).unwrap(),
+                ))
+            })),
+        );
+        let mut host = FlutterDarwinViewGestures::new(messenger);
+        fixture.send(PointerDataChange::Down, POINT.y, 0., EMBEDDER_DOWN);
+        let down = fixture.take();
+        for command in &down {
+            finish_darwin_command(host.dispatch_acceptance(command)).unwrap();
+        }
+        assert_eq!(calls.get(), usize::from(!competitor));
+        fixture.send(PointerDataChange::Up, POINT.y, 0., EMBEDDER_DOWN + 1);
+        let up = fixture.take();
+        for command in &up {
+            finish_darwin_command(host.dispatch_acceptance(command)).unwrap();
+        }
+        assert_eq!(
+            calls.get(),
+            1,
+            "each arena acceptance releases one native gesture"
+        );
+        assert_eq!(
+            down.len() + up.len(),
+            2,
+            "only one Down and one Up were forwarded"
+        );
+        assert_eq!(drag_count.get(), 0);
+    }
+}
+
+#[test]
+fn detaching_uikit_rejects_an_unaccepted_contact_before_dispose_without_echoing_release() {
+    for (competing_parent, host_cancelled, embedder_id) in [
+        (false, false, 0),
+        (true, false, 0),
+        (true, false, EMBEDDER_DOWN),
+        (true, true, 0),
+    ] {
+        let view = native_view(TargetPlatform::Ios, None);
+        let child = if competing_parent {
+            GestureDetector::new(view)
+                .on_vertical_drag_start(|_| {})
+                .on_long_press(|| {})
+                .into()
+        } else {
+            view
+        };
+        let mut fixture = Fixture::new(TargetPlatform::Ios, top_left(child));
+        fixture.complete_creation();
+
+        fixture.send(PointerDataChange::Down, POINT.y, 0., embedder_id);
+        let down = fixture.take();
+        if competing_parent {
+            assert!(down.is_empty());
+        } else {
+            assert!(
+                matches!(down.as_slice(), [PlatformViewCommand::Pointer { id, event }]
+                if *id == fixture.native && event.phase == PointerPhase::Down)
+            );
+        }
+        if host_cancelled {
+            fixture.send(PointerDataChange::Cancel, POINT.y, 0., 0);
+            assert!(
+                fixture.take().is_empty(),
+                "a host Cancel does not echo a rejection"
+            );
+        }
+
+        fixture
+            .runtime
+            .schedule_update(
+                fixture.runtime.tree().root().unwrap(),
+                top_left(incular_widgets::SizedBox::expand()),
+            )
+            .unwrap();
+        fixture
+            .runtime
+            .run_frame_at(Constraints::tight(WINDOW), fixture.now)
+            .unwrap();
+        let mut expected = Vec::new();
+        if competing_parent && !host_cancelled {
+            expected.push(if embedder_id == 0 {
+                PlatformViewCommand::RejectCurrentDarwinGesture { id: fixture.native }
+            } else {
+                PlatformViewCommand::RejectGesture {
+                    id: fixture.native,
+                    embedder_id,
+                }
+            });
+        }
+        expected.push(PlatformViewCommand::Dispose { id: fixture.native });
+        assert_eq!(
+            fixture.take(),
+            expected,
+            "competing parent: {competing_parent}, host cancelled: {host_cancelled}, embedder ID: {embedder_id}"
+        );
+        fixture.send(PointerDataChange::Up, POINT.y, 0., 0);
+        assert!(
+            fixture.take().is_empty(),
+            "a late release cannot reach a retired view"
+        );
+    }
+}
+
+#[test]
+fn replacing_uikit_factory_types_rejects_pending_touch_without_recreating_native_view() {
+    use incular_widgets::{
+        EagerGestureRecognizer, GestureRecognizerFactoryWithHandlers as Factory,
+    };
+
+    let constructed = Rc::new(Cell::new(0));
+    let tree = |eager: bool| {
+        let mut view = UiKitView::new("webview").layout_direction(TextDirection::Ltr);
+        if eager {
+            let constructed = constructed.clone();
+            view = view.gesture_recognizers([Factory::new(
+                move || {
+                    constructed.set(constructed.get() + 1);
+                    EagerGestureRecognizer::new()
+                },
+                |_| {},
+            )]);
+        }
+        top_left(
+            GestureDetector::new(view)
+                .on_vertical_drag_start(|_| {})
+                .on_long_press(|| {}),
+        )
+    };
+    let mut fixture = Fixture::new(TargetPlatform::Ios, tree(false));
+    fixture.complete_creation();
+    fixture.send(PointerDataChange::Down, POINT.y, 0., 0);
+    assert!(fixture.take().is_empty());
+
+    fixture
+        .runtime
+        .schedule_update(fixture.runtime.tree().root().unwrap(), tree(true))
+        .unwrap();
+    fixture
+        .runtime
+        .run_frame_at(Constraints::tight(WINDOW), fixture.now)
+        .unwrap();
+    assert_eq!(constructed.get(), 1);
+    assert_eq!(
+        fixture.take(),
+        [PlatformViewCommand::RejectCurrentDarwinGesture { id: fixture.native }]
+    );
+    fixture.send(PointerDataChange::Up, POINT.y, 0., 0);
+    assert!(
+        fixture.take().is_empty(),
+        "the old contact never enters the new recognizer"
+    );
+
+    fixture.send(PointerDataChange::Down, POINT.y, 0., 0);
+    assert!(matches!(
+        fixture.take().as_slice(), [PlatformViewCommand::Pointer { id, event }]
+        if *id == fixture.native && event.phase == PointerPhase::Down
+    ));
+    fixture.send(PointerDataChange::Up, POINT.y, 0., 0);
+    assert!(matches!(
+        fixture.take().as_slice(), [PlatformViewCommand::Pointer { id, event }]
+        if *id == fixture.native && event.phase == PointerPhase::Up
+    ));
+}
+
+#[test]
+fn changing_uikit_view_type_retires_its_held_touch_without_delivering_it_to_the_new_view() {
+    let tree = |view_type| {
+        top_left(
+            GestureDetector::new(
+                incular_widgets::SizedBox::from_size(Size::new(200., 100.))
+                    .child(UiKitView::new(view_type).layout_direction(TextDirection::Ltr)),
+            )
+            .on_vertical_drag_start(|_| {})
+            .on_long_press(|| {}),
+        )
+    };
+    let mut fixture = Fixture::new(TargetPlatform::Ios, tree("webview"));
+    fixture.complete_creation();
+    let old = fixture.native;
+    fixture.send(PointerDataChange::Down, POINT.y, 0., 0);
+    assert!(fixture.take().is_empty());
+
+    fixture
+        .runtime
+        .schedule_update(fixture.runtime.tree().root().unwrap(), tree("map"))
+        .unwrap();
+    fixture
+        .runtime
+        .run_frame_at(Constraints::tight(WINDOW), fixture.now)
+        .unwrap();
+    let swap = fixture.take();
+    let [
+        PlatformViewCommand::Create {
+            id: new, view_type, ..
+        },
+        PlatformViewCommand::RejectCurrentDarwinGesture { id: rejected },
+        PlatformViewCommand::Dispose { id: disposed },
+    ] = swap.as_slice()
+    else {
+        panic!("expected one creation and address-correct retirement: {swap:?}");
+    };
+    assert_eq!(view_type, "map");
+    assert_eq!((*rejected, *disposed), (old, old));
+    assert_ne!(*new, old);
+    fixture.native = *new;
+    fixture.complete_creation();
+
+    fixture.send(PointerDataChange::Up, POINT.y, 0., 0);
+    forwarded(&mut fixture, &[]);
+    fixture.send(PointerDataChange::Down, POINT.y, 0., 0);
+    forwarded(&mut fixture, &[]);
+    fixture.send(PointerDataChange::Up, POINT.y, 0., 0);
+    forwarded(&mut fixture, &[PointerPhase::Down, PointerPhase::Up]);
 }

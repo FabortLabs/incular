@@ -150,6 +150,36 @@ fn a_fresh_project_prepares_and_reuses_its_cargo_scaffold_then_repairs_missing_o
         "a repeat startup must not rewrite even byte-identical scaffold files",
     );
 
+    let damaged = generated.replace("preview-host", "preview-lost");
+    assert_ne!(damaged, generated);
+    assert_eq!(damaged.len(), generated.len());
+    fs::write(&host, damaged).unwrap();
+    assert_eq!(
+        manifest.prepare_cargo_scaffold(TEMPLATE).unwrap(),
+        PreviewRegeneration::Scaffold(PreviewScaffoldInvalidation::HostManifestChanged)
+    );
+    assert_eq!(fs::read_to_string(&host).unwrap(), generated);
+    assert_eq!(fs::read(manifest.path()).unwrap(), marker);
+
+    let mut legacy: serde_json::Value = serde_json::from_slice(&marker).unwrap();
+    assert!(
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("cargo-host-manifest-hash")
+            .is_some()
+    );
+    fs::write(manifest.path(), serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert_eq!(
+        manifest.prepare_cargo_scaffold(TEMPLATE).unwrap(),
+        PreviewRegeneration::Scaffold(PreviewScaffoldInvalidation::HostManifestChanged)
+    );
+    assert_eq!(fs::read(manifest.path()).unwrap(), marker);
+    assert_eq!(
+        manifest.prepare_cargo_scaffold(TEMPLATE).unwrap(),
+        PreviewRegeneration::None
+    );
+
     assert!(
         manifest
             .prepare_cargo_scaffold("this will not parse")

@@ -35,7 +35,9 @@ impl PaintFamily {
             | RenderKind::Image { .. }
             | RenderKind::TextField(_) => Self::Content,
 
-            RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. } => Self::Scrolling,
+            RenderKind::Scroll { .. }
+            | RenderKind::SliverViewport { .. }
+            | RenderKind::TwoDimensionalScrollView { .. } => Self::Scrolling,
             RenderKind::ShaderMask { .. } => Self::ShaderMask,
 
             RenderKind::Padding { .. }
@@ -76,7 +78,6 @@ impl PaintFamily {
             | RenderKind::ListWheelViewport { .. }
             | RenderKind::DraggableScrollableSheet { .. }
             | RenderKind::DraggableScrollableActuator { .. }
-            | RenderKind::TwoDimensionalScrollView { .. }
             | RenderKind::TwoDimensionalViewport { .. }
             | RenderKind::PersistentHeader { .. }
             | RenderKind::Translate { .. }
@@ -88,9 +89,9 @@ impl PaintFamily {
             | RenderKind::FittedBox { .. }
             | RenderKind::Opacity { .. }
             | RenderKind::Blur { .. }
-            | RenderKind::Morphology { .. }
             | RenderKind::ViewportStretch { .. }
             | RenderKind::DropShadow { .. }
+            | RenderKind::ImageFilterChain { .. }
             | RenderKind::ColorFiltered { .. }
             | RenderKind::Blend { .. }
             | RenderKind::BackdropFilter { .. }

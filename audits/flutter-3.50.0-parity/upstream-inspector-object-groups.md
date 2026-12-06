@@ -164,11 +164,8 @@ root changes nothing; URI removal of the matching plain root invalidates
 the cached positive result. No element, render, rebuild or layout
 changes are needed to classify the selection.
 
-:2067 remains partial. A generated native Padding has no application
-source and does not inherit its child's creation site, but Flutter's
-generated RichText carries its own framework file and can become
-local if that framework root is configured. Incular does not synthesize
-an equivalent extra RichText node or compiler-owned location.
+The generated framework child at :2067 is compared in
+[generated framework source locations](#generated-framework-source-locations).
 
 All five focused runtime selection tests passed with DevTools enabled.
 
@@ -186,9 +183,8 @@ creation location. All five focused DevTools selection tests passed.
 The five root-path cases are paired differences: native callers use
 typed root and selection operations and serialize a native snapshot;
 there is no Dart VM extension transport. The generated framework
-child case :3843 remains partial for the same reason as :2067: the
-native padding control has no automatic compiler-owned location that
-can later be attributed to a configured framework root.
+child case :3843 is compared in
+[generated framework source locations](#generated-framework-source-locations).
 
 ## Reclassification of live selected nodes across source roots
 
@@ -300,3 +296,27 @@ file, line and column. Only the local component receives the
 project marker. All ten focused native tests passed. The comparison
 is paired with a transport difference: Rust exposes the retained
 selection and its diagnostics, not a Dart VM navigation event.
+
+## Generated framework source locations
+
+Both unchanged pinned Flutter cases :2067 and :3843 passed. Their
+framework-generated RichText reports its own source file rather
+than the application's Text call site. Configuring only the app
+root leaves the selected generated node unmarked; configuring the
+framework root marks only the generated node. Both are marked once
+both roots are configured.
+
+The native fixture uses a real Padding created by Container lowering.
+Before this fix it had no recorded creation location. Tracked generated
+padding now reports the exact framework call site in
+`incular-widgets/src/layout/container.rs` and remains distinct from
+the tracked text below it. Reading and reclassifying either selected
+node does not rebuild or lay out the view. The no-DevTools production
+path does not store any provenance. This pairs both originals with an
+interface and implementation difference: the native framework records
+an explicitly tracked Rust location and serializes its typed inspector
+selection, not a Dart compiler-created RichText or VM service result.
+
+The missing-source assertion failed on the unchanged native parent.
+All 11 DevTools selection cases, three adjacent Container focus
+checks, and six no-DevTools selection cases passed after the fix.

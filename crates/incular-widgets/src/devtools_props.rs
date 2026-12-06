@@ -210,13 +210,22 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             out.push(number("spacing", *spacing, 0., 200., 1.));
             out.push(prop("childCount", DebugValue::Uint(children.len() as u64)));
         }
-        WidgetKind::Flexible { flex, fit, .. } => {
+        WidgetKind::Flexible {
+            flex,
+            fit,
+            is_expanded,
+            ..
+        } => {
             let mut factor = editable("flexFactor", DebugValue::Uint(u64::from(*flex)));
             factor.min = Some(0.);
             factor.max = Some(f64::from(u32::MAX));
             factor.step = Some(1.);
             out.push(factor);
-            out.push(choice("flexFit", format!("{fit:?}"), FLEX_FITS));
+            if *is_expanded {
+                out.push(prop("flexFit", DebugValue::Enum(format!("{fit:?}"))));
+            } else {
+                out.push(choice("flexFit", format!("{fit:?}"), FLEX_FITS));
+            }
         }
         WidgetKind::Wrap {
             axis,
@@ -249,6 +258,7 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             columns,
             children,
             row_decoration_slots,
+            sparse_grid,
             default_column_width,
             ..
         } => {
@@ -258,11 +268,13 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
                 .len()
                 .saturating_sub(row_decoration_slots.as_deref().map_or(0, Vec::len));
             let configured = (*columns).max(1);
-            let layout_columns = if count == 0 { 0 } else { configured };
+            let grid =
+                crate::layout::table::TableSlots::new(configured, count, sparse_grid.as_deref());
+            let layout_columns = if grid.row_count() == 0 { 0 } else { configured };
             for (name, count) in [
                 ("configuredColumns", configured),
                 ("columnCount", layout_columns),
-                ("rowCount", count.div_ceil(configured)),
+                ("rowCount", grid.row_count()),
                 ("cellCount", count),
             ] {
                 out.push(prop(name, DebugValue::Uint(count as u64)));
@@ -328,14 +340,20 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             }
         }
         WidgetKind::Align {
-            alignment, child, ..
+            alignment,
+            is_center,
+            child,
+            ..
         } => {
             let physical_name = match alignment {
                 crate::AlignmentGeometry::Physical(value) => alignment_name(*value),
                 _ => None,
             };
             match physical_name {
-                Some(name) => out.push(choice("alignment", name.to_owned(), ALIGNMENTS)),
+                Some(name) if !is_center => {
+                    out.push(choice("alignment", name.to_owned(), ALIGNMENTS));
+                }
+                Some(name) => out.push(prop("alignment", DebugValue::Enum(name.to_owned()))),
                 None => out.push(prop(
                     "alignment",
                     DebugValue::Enum(format!("{alignment:?}")),
@@ -417,6 +435,20 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
         } => {
             out.push(prop("sigmaX", DebugValue::Float(f64::from(*sigma_x))));
             out.push(prop("sigmaY", DebugValue::Float(f64::from(*sigma_y))));
+            summarize_child(&mut out, child);
+        }
+        WidgetKind::ImageFilterChain {
+            stages,
+            enabled,
+            child,
+        } => {
+            let filter = stages
+                .iter()
+                .map(incular_rendering::ImageFilter::debug_short_description)
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            out.push(prop("imageFilter", DebugValue::Str(filter)));
+            out.push(prop("enabled", DebugValue::Bool(*enabled)));
             summarize_child(&mut out, child);
         }
         WidgetKind::Translate {
@@ -668,13 +700,7 @@ fn brush_summary(brush: &incular_rendering::Brush) -> DebugValue {
 
 /// Display name for any widget kind (single source used by tree + props).
 pub fn kind_display_name(kind: &WidgetKind) -> String {
-    match kind {
-        WidgetKind::Flex { axis, .. } => match axis {
-            incular_config::Axis::Vertical => "Column".to_owned(),
-            incular_config::Axis::Horizontal => "Row".to_owned(),
-        },
-        _ => kind.structure().widget_type.name().to_owned(),
-    }
+    kind.structure().widget_type.name().to_owned()
 }
 
 #[cfg(test)]

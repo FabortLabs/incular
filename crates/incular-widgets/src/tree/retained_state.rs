@@ -8,12 +8,13 @@
 
 use std::{
     any::{Any, TypeId},
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
 };
 
-use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
+use incular_config::Constraints;
+use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails, Size};
 
 /// State kept by a retained builder across descriptor updates.
 pub(crate) trait RetainedState: Any {
@@ -29,17 +30,23 @@ pub(crate) trait RetainedState: Any {
     /// its retained global-key subtree activates under a new parent.
     const REBUILD_ON_REACTIVATION: bool = false;
 
+    /// State with a hook for reversible detachment from its parent.
+    const HAS_ATTACHMENT_HOOK: bool = false;
+
     /// The builder can publish dependency changes in place. Process its
     /// descendant invalidations after reconciliation, before layout uses caches.
     const FLUSH_DEPENDENCIES_AFTER_BUILD: bool = false;
 
     fn dispose(&self) {}
 
+    fn attachment_changed(&self, _attached: bool) {}
+
     /// The builder now runs under `revision`: bump it to rebuild.
     fn rebind_revision(&self, revision: Rc<Cell<u64>>);
 }
 
 type BuilderFactory = dyn Fn(Rc<RetainedSlot>) -> Rc<super::context::LayoutBuilderCallback>;
+type RetainedDrySize = dyn Fn(Constraints) -> Option<Size>;
 
 pub(crate) struct RetainedSlot {
     type_id: TypeId,
@@ -49,7 +56,9 @@ pub(crate) struct RetainedSlot {
     revision: Rc<Cell<u64>>,
     rebind: fn(&Rc<dyn Any>, Rc<Cell<u64>>),
     dispose: Option<fn(&dyn Any)>,
+    attachment_changed: Option<fn(&dyn Any, bool)>,
     factory: Option<Rc<BuilderFactory>>,
+    dry_size: OnceCell<Rc<RetainedDrySize>>,
     rebuild_before_layout: bool,
     rebuild_on_reactivation: bool,
     flush_dependencies_after_build: bool,
@@ -92,7 +101,13 @@ impl RetainedSlot {
                     state.dispose();
                 }
             }),
+            attachment_changed: S::HAS_ATTACHMENT_HOOK.then_some(|value, attached| {
+                if let Some(state) = value.downcast_ref::<S>() {
+                    state.attachment_changed(attached);
+                }
+            }),
             factory: None,
+            dry_size: OnceCell::new(),
             rebuild_before_layout: S::REBUILD_BEFORE_LAYOUT,
             rebuild_on_reactivation: S::REBUILD_ON_REACTIVATION,
             flush_dependencies_after_build: S::FLUSH_DEPENDENCIES_AFTER_BUILD,
@@ -123,7 +138,9 @@ impl RetainedSlot {
             revision: Rc::new(Cell::new(0)),
             rebind: self.rebind,
             dispose: self.dispose,
+            attachment_changed: self.attachment_changed,
             factory: Some(factory.clone()),
+            dry_size: self.dry_size.clone(),
             rebuild_before_layout: self.rebuild_before_layout,
             rebuild_on_reactivation: self.rebuild_on_reactivation,
             flush_dependencies_after_build: self.flush_dependencies_after_build,
@@ -134,6 +151,15 @@ impl RetainedSlot {
 
     pub(crate) fn rebuild_before_layout(&self) -> bool {
         self.rebuild_before_layout
+    }
+
+    pub(crate) fn set_dry_size(&self, measure: impl Fn(Constraints) -> Option<Size> + 'static) {
+        assert!(self.dry_size.set(Rc::new(measure)).is_ok());
+    }
+
+    pub(crate) fn dry_size(&self, constraints: Constraints) -> Option<Size> {
+        let measure = self.dry_size.get()?;
+        measure(constraints).map(|size| constraints.constrain(size))
     }
 
     pub(crate) fn rebuild_on_reactivation(&self) -> bool {
@@ -193,6 +219,31 @@ impl RetainedSlot {
             if let Some(value) = value {
                 dispose(&*value);
             }
+        }
+    }
+
+    pub(crate) fn change_attachment(&self, attached: bool) {
+        let Some(hook) = self.attachment_changed else {
+            return;
+        };
+        let value = self.value.borrow().clone();
+        if let Some(value) = value
+            && let Err(payload) = catch_unwind(AssertUnwindSafe(|| hook(&*value, attached)))
+        {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("mounted widget state attachment callback panicked");
+            FlutterError::report_error(
+                &FlutterErrorDetails::new(message)
+                    .library("widgets library")
+                    .context(ErrorDescription::new(if attached {
+                        "while activating mounted widget state"
+                    } else {
+                        "while deactivating mounted widget state"
+                    })),
+            );
         }
     }
 

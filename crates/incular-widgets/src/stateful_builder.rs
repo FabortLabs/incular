@@ -73,6 +73,13 @@ pub enum StateSetterError {
         "StateSetter called during build. Only the active builder or its descendants may request a rebuild. The state update ran, but did not schedule a rebuild."
     )]
     DuringBuild,
+
+    /// The closure ran, but a retained disposal callback was holding the
+    /// tree's lifecycle lock in this debug build.
+    #[error(
+        "StateSetter called while the widget tree was locked for disposal. The state update ran, but did not schedule a rebuild."
+    )]
+    DuringDisposal,
 }
 
 impl StateSetter {
@@ -85,8 +92,9 @@ impl StateSetter {
     /// Runs an update synchronously and requests a rebuild of this builder.
     ///
     /// Returns false without running the update when the builder is no
-    /// longer mounted. In debug builds an unrelated build may also prevent
-    /// scheduling after the closure runs. See [`Self::try_set_state`] to
+    /// longer mounted. In debug builds an unrelated build or a disposal
+    /// callback may prevent scheduling after the closure runs. See
+    /// [`Self::try_set_state`] to
     /// distinguish these outcomes.
     ///
     /// The callback returns unit. Await any asynchronous work before
@@ -113,6 +121,8 @@ impl StateSetter {
     /// Unmounted setters run no user code. In debug builds, updating an
     /// ancestor or unrelated element during a build runs the closure
     /// but returns [`StateSetterError::DuringBuild`] without invalidating it.
+    /// A disposal callback on that tree similarly rejects invalidation
+    /// with [`StateSetterError::DuringDisposal`].
     pub fn try_set_state(&self, update: impl FnOnce()) -> Result<(), StateSetterError> {
         let state = self
             .0
@@ -121,12 +131,12 @@ impl StateSetter {
             .ok_or(StateSetterError::Unmounted)?;
         update();
         #[cfg(debug_assertions)]
-        if state
+        if let Some(error) = state
             .location
             .get()
-            .is_some_and(|location| !location.can_invalidate())
+            .and_then(|location| location.rejection())
         {
-            return Err(StateSetterError::DuringBuild);
+            return Err(error);
         }
         if !state.building.get() {
             state.changes.notify();
@@ -260,12 +270,37 @@ impl Widget {
     }
 }
 
-struct MountedValue<T>(T);
+struct MountedValue<T> {
+    value: T,
+    hooks: Option<Rc<MountedValueHooks<T>>>,
+    attached: Cell<bool>,
+}
+
+struct MountedValueHooks<T> {
+    deactivate: fn(&T),
+    activate: Option<fn(&T)>,
+}
 
 impl<T: 'static> RetainedState for MountedValue<T> {
+    const HAS_ATTACHMENT_HOOK: bool = true;
     const REBUILD_ON_REACTIVATION: bool = true;
 
     fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+
+    fn attachment_changed(&self, attached: bool) {
+        if let Some(hooks) = &self.hooks
+            && self.attached.replace(attached) != attached
+        {
+            let callback = if attached {
+                hooks.activate
+            } else {
+                Some(hooks.deactivate)
+            };
+            if let Some(callback) = callback {
+                callback(&self.value);
+            }
+        }
+    }
 }
 
 /// A typed handle to one mounted widget's application-owned state.
@@ -282,7 +317,7 @@ impl<T> Clone for MountedState<T> {
 impl<T> MountedState<T> {
     #[must_use]
     pub fn value(&self) -> &T {
-        &self.0.0
+        &self.0.value
     }
 
     #[must_use]
@@ -312,9 +347,59 @@ impl Widget {
         init: impl Fn() -> T + 'static,
         build: impl for<'a> Fn(&T, &BuildContext<'a>) -> Self + 'static,
     ) -> Self {
+        Self::mounted_value_builder(init, build, None, None)
+    }
+
+    /// Allocates retained state and calls `deactivate` when its element
+    /// detaches, whether it is reparented in the same frame or removed.
+    /// The callback receives the live value, not an ancestor lookup
+    /// context. It can be called repeatedly across distinct attachments;
+    /// it is not a final destructor.
+    #[must_use]
+    pub fn with_mounted_value_and_deactivate<T: 'static>(
+        init: impl Fn() -> T + 'static,
+        build: impl for<'a> Fn(&T, &BuildContext<'a>) -> Self + 'static,
+        deactivate: fn(&T),
+    ) -> Self {
+        Self::mounted_value_builder(init, build, Some(deactivate), None)
+    }
+
+    /// Allocates a retained value with callbacks around attachment changes.
+    /// `activate` runs when the same element is adopted by a new parent, before
+    /// its next build. It does not run on first mount. `deactivate` runs both for
+    /// a move and for final detachment. Neither callback gets an ancestor
+    /// lookup context; do lookups in the builder after reattachment.
+    /// These callbacks belong to the mounted value and remain the same
+    /// when a compatible descriptor replaces its builder.
+    #[must_use]
+    pub fn with_mounted_value_lifecycle<T: 'static>(
+        init: impl Fn() -> T + 'static,
+        build: impl for<'a> Fn(&T, &BuildContext<'a>) -> Self + 'static,
+        deactivate: fn(&T),
+        activate: fn(&T),
+    ) -> Self {
+        Self::mounted_value_builder(init, build, Some(deactivate), Some(activate))
+    }
+
+    fn mounted_value_builder<T: 'static>(
+        init: impl Fn() -> T + 'static,
+        build: impl for<'a> Fn(&T, &BuildContext<'a>) -> Self + 'static,
+        deactivate: Option<fn(&T)>,
+        activate: Option<fn(&T)>,
+    ) -> Self {
+        let hooks = deactivate.map(|deactivate| {
+            Rc::new(MountedValueHooks {
+                deactivate,
+                activate,
+            })
+        });
         Self::mount_scoped_builder(
-            move |_| MountedValue(init()),
-            move |value, context| build(&value.0, context),
+            move |_| MountedValue {
+                value: init(),
+                hooks: hooks.clone(),
+                attached: Cell::new(true),
+            },
+            move |value, context| build(&value.value, context),
         )
     }
 }

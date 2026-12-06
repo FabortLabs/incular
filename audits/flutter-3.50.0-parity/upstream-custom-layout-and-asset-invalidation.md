@@ -44,3 +44,40 @@ The pinned authored control also changes the real no-child delegate and
 verifies retained element/render identity and no child callback. This
 supersedes the earlier partial comparison for :172. Eighteen focused
 native checks passed.
+
+## Explicit dry measurement for custom single-child layout
+
+The authored pinned `custom_single_child_dry_size_test.dart` gives the
+delegate nominal bounds of 50 × 40. A dry query under a tighter 32 × 25
+cap reports 32 × 25 without calling the child-constraint policy or
+changing the previously laid-out parent or its child. Flutter calls
+the delegate's ordinary size policy to do this.
+
+Incular exposes the same dry sizing geometry through the delegate's
+opt-in `get_dry_size`. The previously missing size query now uses that
+path without running the delegate's live size, layout, or placement
+callbacks. A delegate that declines dry measurement still returns
+no size, rather than speculatively executing application code.
+This authored comparison adds no original registration.
+
+The paired multi-child probe exercises the same two outer bounds.
+Only the dry size policy runs for a dry request; neither slot layout
+nor positioning runs. The new optional multi-child delegate hook
+mirrors the single-child hook and defaults to unavailable. An actual
+layout still visits its named slot once with the real delegate result.
+
+## Custom intrinsic queries do not perform a speculative layout
+
+The authored reference varies the cross-axis constraint given to a
+custom sizing delegate. At finite cross extents of 60 and 120 px, the
+queries return 30 px. An infinite cross extent stays unbounded rather
+than becoming a tight zero. An IntrinsicWidth wrapping the same live
+delegate sizes to 30 × 7.5, with only one real child layout.
+
+The native intrinsic query now offers the opt-in dry delegate those
+same bounds. If it declines during a live IntrinsicWidth or
+IntrinsicHeight layout, Incular queries only the delegate's size policy
+and does not run child sizing or placement until the actual layout.
+Explicit dry queries still never fall back to the live delegate.
+This authored case adds no original registration.
+All three pinned authored tests and 30 focused native tests passed.

@@ -164,3 +164,26 @@ all five original identities. The actual render participation agrees
 with those diagnostics. This compares the behavior Flutter's finder
 observes, not Dart's tester framework API. The two focused native
 targets passed all 22 tests.
+
+## Keyboard clients on retained editor tabs
+
+The authored pinned editor probe switches from a focused first tab to
+the second tab, then to no selection, then back to the first. Both
+mounted editors retain their identities and text. Each hidden editor
+clears its host connection once. Requesting Focus on an inactive tab
+does not open a client, and making it visible does not reopen one
+without a fresh request. The second editor accepts its own edit.
+
+Native compares those same focus and host commands, then sends a
+late edit for the first client while the second is active and verifies
+both texts are unchanged. With a collapsed selection and explicit
+caret colors, only the focused tab's caret appears in the display
+list when each editor is reselected and focused.
+
+The native invariant checker formerly reported an inactive editor's
+parked paint as a broken ancestor flag. It now checks the same child
+subset as the painter: excluded retained children may wait without
+dirtying the onstage parent, while visible children must still
+propagate their pending paint. No paint path was disabled or added.
+All 45 focused visibility, stack, keyboard and ListView repaint
+controls passed. This authored probe adds no registration credit.

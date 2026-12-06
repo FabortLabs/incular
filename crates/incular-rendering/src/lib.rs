@@ -1,6 +1,8 @@
 //! Renderer-neutral scene, canvas, display-list, and compositor primitives.
 
+mod atlas;
 mod backdrop;
+mod canvas_clip_bounds;
 mod color_space;
 mod composition_callbacks;
 mod compositor;
@@ -17,8 +19,11 @@ mod paths;
 mod rsuperellipse;
 mod selection;
 mod slots;
+mod vertices;
 mod viewport_constraints;
+pub use vertices::{VertexMode, Vertices, VerticesError};
 
+pub use atlas::{AtlasSprite, RSTransform, RawAtlasError};
 pub use backdrop::{
     BackdropCaptures, BackdropSample, backdrop_filter_is_active, backdrop_image_filter_executable,
     backdrop_matrix_sampling, backdrop_stage_is_active,
@@ -38,9 +43,10 @@ pub use compositor::{
 };
 pub use debug_paint::debug_paint_padding;
 pub use display_list::{
-    BackdropKey, BlurSampleBounds, Canvas, ClipCoverage, ClipIsolation, DisplayList, ImageSampling,
-    PaintCommand, PictureCacheHints, PictureRef, SceneRevision, SurfacePartitionId,
-    UnbalancedCanvas, expand_pictures,
+    BackdropKey, BlurSampleBounds, Canvas, CanvasImagePaint, CanvasLayerPaint, ClipCoverage,
+    ClipIsolation, ClipOp, DisplayList, ImageSampling, PaintCommand, PathCoverageBlend,
+    PictureCacheHints, PictureRef, PointMode, SceneRevision, SurfacePartitionId, UnbalancedCanvas,
+    expand_pictures,
 };
 pub use effects::{
     BlendMode, BlurProfile, ColorFilter, ColorFilterStage, ColorMatrix, DropShadowEffect, Effect,
@@ -63,7 +69,10 @@ pub use paint::{
 pub use painting_context::{InvalidPaintingContainer, PaintingContext};
 mod path_boolean;
 pub use path_boolean::{PathBooleanError, PathOperation};
-pub use paths::{EllipticalRRectClip, Path, PathBuilder, PathId};
+pub use paths::{
+    ArcToPointOptions, EllipticalRRectClip, Path, PathBuilder, PathId, PathMetric, PathMetrics,
+    PathTangent,
+};
 pub use rsuperellipse::rounded_superellipse_contains;
 pub use selection::{SelectionResult, SelectionUtils};
 pub use slots::{

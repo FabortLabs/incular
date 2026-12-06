@@ -136,8 +136,8 @@ pub(crate) fn install_listener(
         | WidgetKind::Affine { child, .. }
         | WidgetKind::Rotation { child, .. }
         | WidgetKind::Opacity { child, .. }
+        | WidgetKind::ImageFilterChain { child, .. }
         | WidgetKind::Blur { child, .. }
-        | WidgetKind::Morphology { child, .. }
         | WidgetKind::ViewportStretch { child, .. }
         | WidgetKind::DropShadow { child, .. }
         | WidgetKind::Blend { child, .. }
@@ -334,6 +334,13 @@ pub struct ReorderableList {
 
 impl ReorderableList {
     /// Creates a lazy reorderable list with `item_count` logical children.
+    ///
+    /// As with the sliver form, signed counts must be validated before construction.
+    ///
+    /// ```compile_fail,E0600
+    /// use incular_widgets::{ReorderableList, SizedBox};
+    /// let invalid = ReorderableList::new(-1, |_| SizedBox::shrink());
+    /// ```
     #[must_use]
     pub fn new<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where

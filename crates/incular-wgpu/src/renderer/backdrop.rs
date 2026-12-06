@@ -15,6 +15,9 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 
+// A lone backdrop Gaussian defaults to Mirror, unlike a subtree image filter.
+const BACKDROP_GAUSSIAN_TILE: incular_painting::TileMode = incular_painting::TileMode::Mirror;
+
 impl WgpuRenderer {
     /// Starts a frame: forgets the previous frame's captures and returns
     /// their textures to the pool.
@@ -76,12 +79,17 @@ impl WgpuRenderer {
             // A general filter runs each stage over the whole target, so
             // every stage reads and writes the same frame of pixels.
             (Some(filter), _) => {
+                let implicit_tile = if matches!(filter, incular_painting::ImageFilter::Blur(_)) {
+                    BACKDROP_GAUSSIAN_TILE
+                } else {
+                    incular_painting::TileMode::Decal
+                };
                 let mut stages = Vec::new();
                 for stage in filter.stages() {
                     stages.push(match stage {
                         incular_painting::ImageFilter::Blur(blur) => BackdropStage::Blur {
-                            blur,
-                            tile_mode: incular_painting::TileMode::Decal,
+                            blur: PlacedGaussian::for_placement(blur, transform),
+                            tile_mode: implicit_tile,
                             bounds: None,
                         },
                         incular_painting::ImageFilter::SampledBlur(sampled) => {
@@ -101,8 +109,16 @@ impl WgpuRenderer {
                                 }
                                 None => None,
                             };
+                            let blur = if bounds.is_some() {
+                                PlacedGaussian {
+                                    blur: sampled.blur.after_bounded_placement(transform),
+                                    axes: None,
+                                }
+                            } else {
+                                PlacedGaussian::for_placement(sampled.blur, transform)
+                            };
                             BackdropStage::Blur {
-                                blur: sampled.blur,
+                                blur,
                                 tile_mode: sampled.tile_mode,
                                 bounds,
                             }
@@ -166,16 +182,31 @@ impl WgpuRenderer {
                 )
             }
             (None, None) => {
-                let sigma_x = normalize_sigma(blur.sigma_x * scale);
-                let sigma_y = normalize_sigma(blur.sigma_y * scale);
+                let blur = PlacedGaussian::for_placement(blur, transform);
+                let [sigma_x, sigma_y] = blur.physical_sigma(scale);
                 let factor = choose_blur_downsample_factor(sigma_x.max(sigma_y));
-                let input = visible.expanded(
-                    blur_read_margin(sigma_x, factor),
-                    blur_read_margin(sigma_y, factor),
-                    factor,
-                    width,
-                    height,
-                );
+                let ([margin_x, margin_y], align) = if let Some([x_axis, y_axis]) = blur.axes {
+                    let [xx, yx] = directional_blur_margin(
+                        sigma_x,
+                        x_axis,
+                        choose_blur_downsample_factor(sigma_x),
+                    );
+                    let [xy, yy] = directional_blur_margin(
+                        sigma_y,
+                        y_axis,
+                        choose_blur_downsample_factor(sigma_y),
+                    );
+                    ([xx + xy, yx + yy], 1)
+                } else {
+                    (
+                        [
+                            blur_read_margin(sigma_x, factor),
+                            blur_read_margin(sigma_y, factor),
+                        ],
+                        factor,
+                    )
+                };
+                let input = visible.expanded(margin_x, margin_y, align, width, height);
                 (
                     BackdropOp::Blur(blur),
                     BackdropRegion {
@@ -211,6 +242,7 @@ impl WgpuRenderer {
                 sample,
                 op,
                 region,
+                group: None,
             },
             DrawBatch::Filtered {
                 clip: parent_clip,
@@ -218,6 +250,163 @@ impl WgpuRenderer {
                 instance: composite_instance(placed, target, scale, self.content_opacity),
             },
         ])
+    }
+
+    /// An isolated backdrop restores the filtered pixels and children as one
+    /// layer. The filter texture is filled in painter order, so only the
+    /// child display list can be prepared during lowering.
+    pub(super) fn lower_backdrop_restore_group(
+        &mut self,
+        stage: &mut [DrawBatch],
+        children: &[PaintCommand],
+        transform: Transform,
+        scale: f32,
+        clip: ClipState,
+        mode: BlendMode,
+    ) -> Result<(), RendererError> {
+        let [
+            DrawBatch::Backdrop {
+                layer,
+                region,
+                group,
+                ..
+            },
+            composite,
+        ] = stage
+        else {
+            return Ok(());
+        };
+        let layer = *layer;
+        let output = region.output;
+        let Some(bounds) = clip_device_region(clip, scale, self.target_width, self.target_height)
+        else {
+            return Ok(());
+        };
+        // A matrix or color stage can carry a full-window texture, but
+        // restoring and painting children needs only the receiving area.
+        let uv = [
+            (bounds.x - output.x) as f32 / output.width as f32,
+            (bounds.y - output.y) as f32 / output.height as f32,
+            (bounds.right() - output.x) as f32 / output.width as f32,
+            (bounds.bottom() - output.y) as f32 / output.height as f32,
+        ];
+        let offset = Offset::new(bounds.x as f32 / scale, bounds.y as f32 / scale);
+        let parent_origin = self.target_origin;
+        let origin = parent_origin + offset;
+        let placed = Placed::new(origin, bounds.width, bounds.height);
+        let parent = Placed::new(parent_origin, self.target_width, self.target_height);
+
+        let saved_target = (self.target_width, self.target_height, self.target_origin);
+        let saved_opacity = std::mem::replace(&mut self.content_opacity, 1.);
+        self.target_width = bounds.width;
+        self.target_height = bounds.height;
+        self.target_origin = origin;
+        self.offscreen_nesting_depth += 1;
+        self.next_backdrop_scope += 1;
+        let scope = std::mem::replace(&mut self.backdrop_scope, self.next_backdrop_scope);
+        let rendered = self.lower_commands(
+            children,
+            scale,
+            Transform::translation(Offset::ZERO - offset).then(transform),
+            ClipState::Unbounded,
+        );
+        self.target_width = saved_target.0;
+        self.target_height = saved_target.1;
+        self.target_origin = saved_target.2;
+        self.backdrop_scope = scope;
+        self.content_opacity = saved_opacity;
+        self.offscreen_nesting_depth -= 1;
+
+        let mut children = rendered?;
+        let mut instance = blend_instance(placed, parent, scale, mode);
+        instance.alpha[0] = saved_opacity;
+        let source = if batches_have_content(&children) {
+            let mut seed = composite_instance(placed, placed, scale, 1.);
+            seed.uv = uv;
+            children.insert(
+                0,
+                DrawBatch::Filtered {
+                    clip: ClipState::Unbounded,
+                    layer,
+                    instance: seed,
+                },
+            );
+            *group = Some(Box::new(crate::render_plan::BackdropRestoreGroup {
+                origin,
+                bounds,
+                batches: children,
+            }));
+            BlendSource::Group
+        } else {
+            self.release_opacity_sources(&[layer]);
+            instance.uv = uv;
+            BlendSource::Effect
+        };
+        *composite = DrawBatch::Blend {
+            clip,
+            layer,
+            source,
+            mode,
+            instance,
+        };
+        Ok(())
+    }
+
+    pub(super) fn render_backdrop_restore_group(
+        &mut self,
+        layer: incular_painting::LayerId,
+        group: &crate::render_plan::BackdropRestoreGroup,
+        scale: f32,
+    ) -> Result<(), RendererError> {
+        let label = "incular backdrop restore group";
+        let (width, height) = (group.bounds.width, group.bounds.height);
+        let reusable = self.offscreen_cache.get(&layer).is_some_and(|entry| {
+            entry.width == width
+                && entry.height == height
+                && entry.target.format == self.window_gpu.config.format
+                && entry.device_generation == self.device_generation
+        });
+        if !reusable {
+            self.release_opacity_sources(&[layer]);
+            let target = self.take_effect_temp(width, height);
+            let bind_group = self.create_composite_bind_group(&target, label);
+            let bytes = target.bytes();
+            self.offscreen_cache.insert(
+                layer,
+                OffscreenCacheEntry {
+                    target,
+                    bind_group,
+                    width,
+                    height,
+                    scale_factor_bits: scale.to_bits(),
+                    generation: 0,
+                    source_translation: None,
+                    mask_placement: None,
+                    matrix_glyph_ink: None,
+                    device_generation: self.device_generation,
+                    last_used_frame: self.counters.frames,
+                    bytes,
+                    revision: next_texture_revision(),
+                },
+            );
+            self.counters.offscreen_cached_bytes += bytes;
+            self.counters.offscreen_peak_cached_bytes = self
+                .counters
+                .offscreen_peak_cached_bytes
+                .max(self.counters.offscreen_cached_bytes);
+        }
+        if let Some(entry) = self.offscreen_cache.get_mut(&layer) {
+            entry.last_used_frame = self.counters.frames;
+            entry.revision = next_texture_revision();
+        }
+        let saved = (self.target_origin, self.target_width, self.target_height);
+        self.target_origin = group.origin;
+        self.target_width = width;
+        self.target_height = height;
+        let rendered =
+            self.render_cached_batches(&group.batches, scale, width, height, layer, label);
+        (self.target_origin, self.target_width, self.target_height) = saved;
+        rendered
     }
 
     /// Runs a `Backdrop` batch against `current`, the target as painted so
@@ -309,10 +498,7 @@ impl WgpuRenderer {
         let generation = u64::MAX - self.counters.frames;
         match op {
             BackdropOp::Blur(blur) => {
-                let sigma = [
-                    normalize_sigma(blur.sigma_x * scale),
-                    normalize_sigma(blur.sigma_y * scale),
-                ];
+                let sigma = blur.physical_sigma(scale);
                 let downsample_factor = choose_blur_downsample_factor(sigma[0].max(sigma[1]));
                 // Target pixels are the common frame; the capture holds
                 // `covered` of them.
@@ -324,11 +510,17 @@ impl WgpuRenderer {
                     input: region.input,
                     output: region.output,
                     sigma,
-                    tile_mode: incular_painting::TileMode::Decal,
+                    tile_mode: BACKDROP_GAUSSIAN_TILE,
+                    kernel_radii: None,
                     opaque_normalization: false,
                     downsample_factor,
                 };
-                let blurred = self.encode_blur(&mut passes, &job);
+                let blurred = match blur.axes {
+                    Some(axes) => {
+                        self.encode_directional_blur(&mut passes, &job, axes, [width, height])
+                    }
+                    None => self.encode_blur(&mut passes, &job),
+                };
                 self.submit_effect_passes(passes);
                 let (target, temps) = blurred?;
                 for temp in temps {
@@ -364,10 +556,7 @@ impl WgpuRenderer {
                             tile_mode,
                             bounds,
                         } => {
-                            let sigma = [
-                                normalize_sigma(blur.sigma_x * scale),
-                                normalize_sigma(blur.sigma_y * scale),
-                            ];
+                            let sigma = blur.physical_sigma(scale);
                             let mut blur_passes =
                                 self.begin_effect_passes("incular backdrop chain");
                             // Exact zero sigma returns the unmodified source, even for a
@@ -412,12 +601,21 @@ impl WgpuRenderer {
                                 } else {
                                     tile_mode
                                 },
+                                kernel_radii: None,
                                 opaque_normalization: masked.is_some(),
                                 downsample_factor: choose_blur_downsample_factor(
                                     sigma[0].max(sigma[1]),
                                 ),
                             };
-                            let blurred = self.encode_blur(&mut blur_passes, &job);
+                            let blurred = match blur.axes {
+                                Some(axes) => self.encode_directional_blur(
+                                    &mut blur_passes,
+                                    &job,
+                                    axes,
+                                    [width, height],
+                                ),
+                                None => self.encode_blur(&mut blur_passes, &job),
+                            };
                             self.submit_effect_passes(blur_passes);
                             if let Some(masked) = masked {
                                 self.recycle_effect_temp(masked);
@@ -452,6 +650,7 @@ impl WgpuRenderer {
                                 &input.color_view,
                                 &target.color_view,
                                 filter,
+                                1.,
                             )?;
                             self.counters.color_matrix_passes += 1;
                             target
@@ -513,7 +712,7 @@ impl WgpuRenderer {
                 sigma_x_bits: 0,
                 sigma_y_bits: 0,
                 matrix_bits,
-                stage_bits: [0; 6],
+                stage_bits: [0; 7],
                 device_generation: self.device_generation,
                 last_used_frame: self.counters.frames,
                 bytes,

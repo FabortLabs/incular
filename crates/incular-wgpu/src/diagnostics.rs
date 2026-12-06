@@ -232,6 +232,8 @@ pub struct GpuCounters {
     /// re-rendered. A cached group reuses its masked pixels.
     pub shader_mask_passes: u64,
     pub color_matrix_fused_composites: u64,
+    /// Destination texels copied for precise isolated UNORM8 opacity restores.
+    pub opacity_restore_destination_texels: u64,
     pub blend_fixed_function_draws: u64,
     pub blend_destination_read_draws: u64,
     pub blend_intermediate_target_creations: u64,
@@ -386,15 +388,10 @@ pub enum RendererError {
         "shader masks are not executed by this backend; remove the mask or await backend support"
     )]
     UnsupportedShaderMask,
-    /// A scene requested an active backdrop filter with a blend mode other
-    /// than `SrcOver`. Such a stage blends its whole layer (the filtered
-    /// backdrop and its child) into the parent, which the backend does not
-    /// isolate yet, so lowering fails the frame instead of drawing it
-    /// wrongly. `SrcOver` stages, and disabled or zero-sigma ones, execute.
-    /// Retained transport, hit testing, and semantics are unaffected.
-    #[error(
-        "backdrop filters with a blend mode other than srcOver are not executed by this backend; use srcOver or await backend support"
-    )]
+    /// The backend does not execute the requested backdrop blend mode.
+    /// SourceOver and disabled or zero-sigma stages are supported. The
+    /// native wgpu renderer also supports isolated Source, Multiply and Screen.
+    #[error("this backdrop filter blend mode is not supported by the backend")]
     UnsupportedBackdropFilter,
     #[error("opacity group target {width}x{height} exceeds GPU texture limit {limit}")]
     OffscreenTargetTooLarge { width: u32, height: u32, limit: u32 },
@@ -426,14 +423,22 @@ pub enum RendererError {
     SurfaceAcquisitionMismatch,
 }
 
+pub(crate) const fn supports_backdrop_blend(mode: BlendMode) -> bool {
+    matches!(mode, BlendMode::SrcOver)
+        || (!cfg!(incular_d3d11)
+            && matches!(
+                mode,
+                BlendMode::Src | BlendMode::Multiply | BlendMode::Screen
+            ))
+}
+
 /// Reports the explicit unsupported outcome for one flattened command:
 /// stages the backend cannot execute yet. Shader masks are not reported:
 /// every brush shader executes as a mask.
 /// Lowering consults this single decision site for every command, so hosts
 /// and tools can also query the support boundary without rendering. Returns `None` for everything
-/// the backend handles, including backdrop filters that blend with
-/// `SrcOver` and stages that pass through (disabled and zero-sigma backdrop
-/// filters).
+/// the backend handles, including supported backdrop blend modes and
+/// pass-through stages (disabled and zero-sigma backdrop filters).
 ///
 /// Limits: this examines one command only, not whether a whole scene
 /// will execute. It ignores traversal context, so a stage under a fully
@@ -459,7 +464,7 @@ pub fn unsupported_effect(command: &PaintCommand) -> Option<RendererError> {
                 matrix.as_deref().copied(),
                 image_filter.as_deref(),
             );
-            (active && *blend_mode != BlendMode::SrcOver)
+            (active && !supports_backdrop_blend(*blend_mode))
                 .then_some(RendererError::UnsupportedBackdropFilter)
         }
         _ => None,

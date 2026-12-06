@@ -2,15 +2,15 @@ use crate::compositor::LayerId;
 use crate::effects::{
     BlendMode, BlurProfile, ColorFilter, DropShadowEffect, GaussianBlur, ImageFilter, Morphology,
 };
-use crate::geometry::RRect;
+use crate::geometry::{RRect, RSuperellipse, RSuperellipsePrimitive};
 use crate::glyphs::GlyphRun;
 use crate::gradients::Brush;
-use crate::paint::{Border, FillRule, Paint, PaintStyle, Stroke};
+use crate::paint::{Border, FillRule, LineCap, Paint, PaintStyle, Stroke};
 use crate::paths::Path;
 use incular_config::Axis;
-use incular_core::{Color, IdGenerator, Matrix4, Rect, Size, Transform};
+use incular_core::{Color, IdGenerator, Matrix4, Offset, Rect, Size, Transform};
 use incular_image::ImageHandle;
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 /// Flutter's `BackdropKey`: backdrop filters sharing a key in one frame
 /// sample the backdrop once, as it is when the first of them is reached,
@@ -32,6 +32,14 @@ impl Default for BackdropKey {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// How a rectangle changes the current Canvas clip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ClipOp {
+    #[default]
+    Intersect,
+    Difference,
 }
 
 /// Coverage and compositing policy of an active clip.
@@ -101,6 +109,23 @@ pub struct BlurSampleBounds {
     pub stage: Arc<Transform>,
 }
 
+/// Direct path blend modes whose destination factor can be expressed
+/// using the path coverage and sampled source alpha.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PathCoverageBlend {
+    #[default]
+    SourceOver,
+    DestinationOut,
+    DestinationIn,
+    Clear,
+    DestinationOver,
+    Source,
+    SourceIn,
+    SourceAtop,
+    DestinationAtop,
+    Xor,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PaintCommand {
     /// Begins a retained subtree that may be detached to another presentation
@@ -120,9 +145,33 @@ pub enum PaintCommand {
         rect: Rect,
         color: Color,
     },
+    /// A solid `Canvas::draw_rect` fill, which follows a convex path's
+    /// scan conversion under a non-axis-aligned transform.
+    CanvasRect {
+        rect: Rect,
+        color: Color,
+    },
+    /// A solid source over the current target and clip, with no local geometry.
+    CanvasColor {
+        color: Color,
+        blend_mode: BlendMode,
+    },
+    /// A shader source over the active clip. The transform selects shader
+    /// coordinates, not the geometry that receives the paint.
+    CanvasShader {
+        brush: Brush,
+        filter: Option<Arc<ColorFilter>>,
+        blend_mode: BlendMode,
+    },
     /// A solid rectangle rasterized without fractional edge coverage.
     HardEdgeRect {
         rect: Rect,
+        color: Color,
+    },
+    /// A solid field behind a path in an isolated clip. The local bounds
+    /// enclose the clip geometry; they are not a second shape or mask.
+    ClipBacking {
+        bounds: Rect,
         color: Color,
     },
     RRect {
@@ -143,6 +192,23 @@ pub enum PaintCommand {
         brush: Brush,
         stroke: Stroke,
     },
+    /// Draws the same filled or stroked path without a fractional edge fringe.
+    HardEdgePath {
+        path: Arc<Path>,
+        brush: Brush,
+        fill_rule: FillRule,
+        stroke: Option<Stroke>,
+    },
+    /// Applies a source filter to the sampled brush before path coverage.
+    FilteredPath {
+        path: Arc<Path>,
+        brush: Brush,
+        filter: Arc<ColorFilter>,
+        fill_rule: FillRule,
+        stroke: Option<Stroke>,
+        blend: PathCoverageBlend,
+        is_anti_alias: bool,
+    },
     /// Source is image pixels; destination is local logical geometry.
     Image {
         image: ImageHandle,
@@ -153,6 +219,17 @@ pub enum PaintCommand {
         is_anti_alias: bool,
         /// Opacity of this draw, not of the composite of neighboring draws.
         opacity: f32,
+    },
+    /// Draws a tinted atlas sprite. The sampled image is the blend source,
+    /// the constant color is its destination, and opacity applies afterward.
+    TintedAtlasSprite {
+        image: ImageHandle,
+        source: Rect,
+        destination: Rect,
+        sampling: ImageSampling,
+        opacity: f32,
+        color: Color,
+        mode: BlendMode,
     },
     /// Draws an immutable layer recording through a retained GPU raster.
     /// The backend caches its texture independently of destination geometry.
@@ -170,6 +247,11 @@ pub enum PaintCommand {
     },
     PushClip {
         rect: Rect,
+    },
+    /// Subtracts the rectangle from the currently admitted area.
+    PushClipRectDifference {
+        rect: Rect,
+        is_anti_alias: bool,
     },
     PushClipRRect {
         rrect: RRect,
@@ -192,6 +274,23 @@ pub enum PaintCommand {
         isolation: Option<ClipIsolation>,
     },
     PopClip,
+    /// Hard-edged solid mesh; triangles retain their input draw order.
+    SolidVertices {
+        vertices: crate::Vertices,
+        color: Color,
+    },
+    /// A hard-edged mesh with interpolated premultiplied vertex colors.
+    ColoredVertices {
+        vertices: crate::Vertices,
+        opacity: u8,
+    },
+    /// A gradient shader mixed with vertex colors within the mesh source.
+    GradientVertices {
+        vertices: crate::Vertices,
+        shader: Brush,
+        color_blend: BlendMode,
+        opacity: u8,
+    },
     PushTransform {
         transform: Transform,
     },
@@ -206,6 +305,12 @@ pub enum PaintCommand {
     },
     /// Ends the most recent slot.
     PopSlot,
+    /// Begins an isolated Canvas layer in the current local space.
+    /// Ends at PopEffect, independently of retained layer generation.
+    PushCanvasLayer {
+        bounds: Option<Rect>,
+        paint: CanvasLayerPaint,
+    },
     /// Begins an isolated retained opacity group. The compositor renders the
     /// enclosed commands into a transparent target and applies `alpha` once
     /// when that target is composited back into its parent.
@@ -224,6 +329,9 @@ pub enum PaintCommand {
         profile: BlurProfile,
         tile_mode: crate::TileMode,
         sample_bounds: Option<BlurSampleBounds>,
+        /// Local Gaussian axes for a directionally placed unbounded blur.
+        /// Otherwise `blur` is already in the target's logical axes.
+        placement: Option<Arc<Transform>>,
         generation: u64,
         bounds: Rect,
     },
@@ -357,12 +465,63 @@ pub enum ImageSampling {
     /// Linear interpolation confined to the source rectangle's texels.
     /// Adjacent nine-slice patches must not bleed across their shared edges.
     LinearClamped,
+    /// Explicit premultiplied bilinear interpolation for direct Canvas draws.
+    /// Does not inherit the backend sampler's fractional weight precision.
+    LinearPrecise,
     Nearest,
     /// Linear filtering within and between mip levels when minifying.
     LinearMipmap,
     /// Mitchell-Netravali sampling of an image or isolated matrix source.
     MatrixCubic,
 }
+/// Paint applied once when restoring an isolated Canvas layer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasLayerPaint {
+    /// Source opacity before filtering the layer, rounded to eight-bit paint alpha.
+    pub opacity: f32,
+    /// A filter on the composited group, including transparent pixels.
+    pub color_filter: Option<ColorFilter>,
+    /// How the filtered source is combined with the previous canvas.
+    pub blend_mode: BlendMode,
+}
+
+impl Default for CanvasLayerPaint {
+    fn default() -> Self {
+        Self {
+            opacity: 1.,
+            color_filter: None,
+            blend_mode: BlendMode::SrcOver,
+        }
+    }
+}
+
+/// Source-over image paint for the high-level Canvas image draws.
+/// Defaults match a new Flutter Paint: nearest sampling, opaque paint
+/// alpha, no color filter, and an antialiased destination edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasImagePaint {
+    /// Texture resampling, separate from enclosing shape coverage.
+    pub sampling: ImageSampling,
+    /// Smooth coverage at the destination edge of a single image draw.
+    /// Nine-slices use hard shared edges between their patched regions.
+    pub is_anti_alias: bool,
+    /// Source opacity before the optional color filter.
+    pub opacity: f32,
+    /// Filter evaluated on each sampled image color, not on surrounding pixels.
+    pub color_filter: Option<ColorFilter>,
+}
+
+impl Default for CanvasImagePaint {
+    fn default() -> Self {
+        Self {
+            sampling: ImageSampling::Nearest,
+            is_anti_alias: true,
+            opacity: 1.,
+            color_filter: None,
+        }
+    }
+}
+
 /// Advisory raster-cache policy for one retained picture, independent
 /// of the operations it draws. A picture expected to change should not
 /// become a persistent raster just because it is complex.
@@ -454,6 +613,7 @@ pub struct DisplayList {
     revision: Option<SceneRevision>,
     /// Current state of the scene's slots; see [`DisplayList::slot_table`].
     slots: Option<Arc<crate::SlotTable>>,
+    recording_scope_imbalance: i32,
 }
 /// Process-unique identity a [`crate::LayerTree`] stamps on each scene it
 /// publishes. Two lists carrying the same revision record the same scene,
@@ -516,6 +676,42 @@ impl PaintCommand {
                 },
             ) => sa == sb && ba == bb && shared(a, b),
             (
+                Self::HardEdgePath {
+                    path: a,
+                    brush: ba,
+                    fill_rule: ra,
+                    stroke: sa,
+                },
+                Self::HardEdgePath {
+                    path: b,
+                    brush: bb,
+                    fill_rule: rb,
+                    stroke: sb,
+                },
+            ) => ra == rb && sa == sb && ba == bb && shared(a, b),
+            (
+                Self::FilteredPath {
+                    path: a,
+                    brush: ba,
+                    filter: fa,
+                    fill_rule: ra,
+                    stroke: sa,
+                    blend: ea,
+                    is_anti_alias: aa,
+                },
+                Self::FilteredPath {
+                    path: b,
+                    brush: bb,
+                    filter: fb,
+                    fill_rule: rb,
+                    stroke: sb,
+                    blend: eb,
+                    is_anti_alias: ab,
+                },
+            ) => {
+                fa == fb && ra == rb && sa == sb && ea == eb && aa == ab && ba == bb && shared(a, b)
+            }
+            (
                 Self::PushClipPath {
                     path: a,
                     fill_rule: ra,
@@ -551,6 +747,7 @@ impl DisplayList {
             picture_cache_hints: PictureCacheHints::NONE,
             revision: None,
             slots: None,
+            recording_scope_imbalance: 0,
         }
     }
 
@@ -579,6 +776,14 @@ impl DisplayList {
 
     pub(crate) fn set_slot_table(&mut self, slots: Option<Arc<crate::SlotTable>>) {
         self.slots = slots;
+    }
+
+    /// A positive count is the number of open saves closed by Canvas completion;
+    /// a negative count is the number of restores ignored at the initial frame.
+    /// It describes this recording, not balanced pictures replayed within it.
+    #[must_use]
+    pub const fn recording_scope_imbalance(&self) -> i32 {
+        self.recording_scope_imbalance
     }
 
     /// Returns the cache advisory attached to this individual recording.
@@ -643,6 +848,7 @@ impl DisplayList {
             picture_cache_hints: self.picture_cache_hints,
             revision: self.revision,
             slots: self.slots.clone(),
+            recording_scope_imbalance: self.recording_scope_imbalance,
         }
     }
     /// Makes room for `total` commands in one allocation, for a recording
@@ -993,6 +1199,7 @@ impl DisplayList {
             transform: Transform::translation(offset),
         });
         output.extend_from(self);
+        output.recording_scope_imbalance = self.recording_scope_imbalance;
         output.push(PaintCommand::PopTransform);
         output
             .retired_opacity_sources
@@ -1037,7 +1244,9 @@ impl DisplayList {
                     transforms.pop();
                 }
                 PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition => {}
-                PaintCommand::Rect { rect, color } | PaintCommand::HardEdgeRect { rect, color } => {
+                PaintCommand::Rect { rect, color }
+                | PaintCommand::CanvasRect { rect, color }
+                | PaintCommand::HardEdgeRect { rect, color } => {
                     if color.alpha != u8::MAX {
                         return false;
                     }
@@ -1079,6 +1288,7 @@ impl DisplayList {
         self.has_layer_images = false;
         self.has_pictures = false;
         self.picture_cache_hints = PictureCacheHints::NONE;
+        self.recording_scope_imbalance = 0;
         if let Some(commands) = self.commands.as_mut() {
             match std::sync::Arc::get_mut(commands) {
                 Some(unique) => unique.clear(),
@@ -1112,17 +1322,209 @@ impl std::fmt::Display for UnbalancedCanvas {
 
 impl std::error::Error for UnbalancedCanvas {}
 
+/// How a list of points is interpreted by `Canvas::draw_points`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointMode {
+    /// A mark at each point.
+    Points,
+    /// Independent pairs; an unmatched last point is ignored.
+    Lines,
+    /// A separate segment between each consecutive pair, without closing.
+    Polygon,
+}
+
 #[derive(Default)]
 pub struct Canvas {
     list: DisplayList,
-    saves: Vec<SaveKind>,
+    cull_rect: Option<Rect>,
+    saves: Vec<CanvasStateEntry>,
+    save_depth: usize,
+}
+#[derive(Clone, Copy)]
+struct CanvasStateEntry {
+    kind: SaveKind,
+    is_save: bool,
 }
 #[derive(Clone, Copy)]
 enum SaveKind {
+    Scope,
     Transform,
     Clip,
+    Layer,
 }
+fn decoded_image_rect(image: &ImageHandle) -> Rect {
+    let decoded = image.decoded();
+    Rect::from_origin_size(
+        Offset::ZERO,
+        Size::new(decoded.width() as f32, decoded.height() as f32),
+    )
+}
+
+fn drawable_image_rect(rect: Rect) -> bool {
+    rect.size.width > 0.
+        && rect.size.height > 0.
+        && rect.origin.x.is_finite()
+        && rect.origin.y.is_finite()
+        && (rect.origin.x + rect.size.width).is_finite()
+        && (rect.origin.y + rect.size.height).is_finite()
+}
+
+fn canvas_paint_brush(paint: &Paint) -> Cow<'_, Brush> {
+    if paint.blend_mode_value() == BlendMode::Clear {
+        return Cow::Owned(Brush::Solid(Color::WHITE));
+    }
+    let brush = paint.brush_value();
+    let (Brush::Solid(color), Some(filter)) = (brush, paint.color_filter_value()) else {
+        return Cow::Borrowed(brush);
+    };
+    if filter.is_identity() {
+        return Cow::Borrowed(brush);
+    }
+    // A constant brush can be filtered once before any coverage is
+    // evaluated. Filtering its rendered bounds instead would tint the
+    // transparent pixels outside the geometry.
+    let [r, g, b, a] = filter
+        .apply(crate::working_rgba(*color))
+        .map(|component| (component * 255.).round() as u8);
+    Cow::Owned(Brush::Solid(Color::rgba(r, g, b, a)))
+}
+
+fn canvas_shader_filter(paint: &Paint) -> Option<ColorFilter> {
+    match paint.brush_value() {
+        Brush::Solid(_) => None,
+        _ => paint
+            .color_filter_value()
+            .filter(|filter| !filter.is_identity()),
+    }
+}
+
+struct CanvasPathEffect {
+    filter: Arc<ColorFilter>,
+    blend: PathCoverageBlend,
+}
+
+fn canvas_coverage_blend(paint: &Paint) -> PathCoverageBlend {
+    match paint.blend_mode_value() {
+        BlendMode::DstOut => PathCoverageBlend::DestinationOut,
+        BlendMode::DstIn => PathCoverageBlend::DestinationIn,
+        BlendMode::Clear => PathCoverageBlend::Clear,
+        BlendMode::DstOver => PathCoverageBlend::DestinationOver,
+        BlendMode::Src => PathCoverageBlend::Source,
+        BlendMode::SrcIn => PathCoverageBlend::SourceIn,
+        BlendMode::SrcAtop => PathCoverageBlend::SourceAtop,
+        BlendMode::DstAtop => PathCoverageBlend::DestinationAtop,
+        BlendMode::Xor => PathCoverageBlend::Xor,
+        _ => PathCoverageBlend::SourceOver,
+    }
+}
+
+fn canvas_path_effect(paint: &Paint) -> Option<CanvasPathEffect> {
+    let blend = canvas_coverage_blend(paint);
+    let filter = if blend == PathCoverageBlend::Clear {
+        ColorFilter::identity()
+    } else {
+        canvas_shader_filter(paint)
+            .or_else(|| (blend != PathCoverageBlend::SourceOver).then(ColorFilter::identity))?
+    };
+    Some(CanvasPathEffect {
+        filter: Arc::new(filter),
+        blend,
+    })
+}
+
+fn canvas_needs_path_effect(paint: &Paint) -> bool {
+    canvas_coverage_blend(paint) != PathCoverageBlend::SourceOver
+        || canvas_shader_filter(paint).is_some()
+}
+
+fn sorted_canvas_rect(rect: Rect) -> Option<Rect> {
+    let a = rect.origin;
+    let b = a + Offset::new(rect.size.width, rect.size.height);
+    if ![a.x, a.y, b.x, b.y].into_iter().all(f32::is_finite) {
+        return None;
+    }
+    let low = Offset::new(a.x.min(b.x), a.y.min(b.y));
+    Some(Rect::from_origin_size(
+        low,
+        Size::maybe_new((a.x - b.x).abs(), (a.y - b.y).abs())?,
+    ))
+}
+
 impl Canvas {
+    /// Begins a recording with a destination-space culling hint.
+    /// It seeds the clip estimates without recording a physical clip.
+    #[must_use]
+    pub fn with_cull_rect(rect: Rect) -> Self {
+        Self {
+            cull_rect: Some(sorted_canvas_rect(rect).unwrap_or_default()),
+            ..Self::default()
+        }
+    }
+
+    fn inspected_clip(&self) -> (Rect, Transform) {
+        crate::canvas_clip_bounds::inspect(
+            self.list.commands(),
+            self.cull_rect
+                .unwrap_or(crate::canvas_clip_bounds::LARGEST_CLIP),
+        )
+    }
+
+    /// Returns a conservative bound on the active clip in destination space.
+    /// A nonempty result does not imply that any pixels survive a complex clip.
+    #[must_use]
+    pub fn destination_clip_bounds(&self) -> Rect {
+        self.inspected_clip().0
+    }
+
+    /// Returns the destination clip estimate mapped back to the current
+    /// local coordinate system. A singular transform has no local estimate.
+    #[must_use]
+    pub fn local_clip_bounds(&self) -> Rect {
+        let (bounds, transform) = self.inspected_clip();
+        if !crate::canvas_clip_bounds::nonempty(bounds) {
+            return Rect::default();
+        }
+        transform
+            .inverse()
+            .and_then(|inverse| inverse.try_transform_rect_bbox(bounds))
+            .unwrap_or_default()
+    }
+
+    /// Paints the current clip with a uniform color, ignoring the current
+    /// transform. The transform still applies when establishing the clip.
+    pub fn draw_color(&mut self, color: Color, blend_mode: BlendMode) {
+        if blend_mode != BlendMode::Dst && (blend_mode != BlendMode::SrcOver || color.alpha != 0) {
+            self.list
+                .push(PaintCommand::CanvasColor { color, blend_mode });
+        }
+    }
+
+    /// Fills the active clip with the paint. Stroke settings do not apply.
+    /// The current transform maps the shader, without moving the clip.
+    pub fn draw_paint(&mut self, paint: &Paint) {
+        let blend_mode = paint.blend_mode_value();
+        if blend_mode == BlendMode::Dst {
+            return;
+        }
+        let brush = canvas_paint_brush(paint);
+        if let Brush::Solid(color) = brush.as_ref() {
+            self.draw_color(*color, blend_mode);
+        } else {
+            self.list.push(PaintCommand::CanvasShader {
+                brush: brush.into_owned(),
+                filter: canvas_shader_filter(paint).map(Arc::new),
+                blend_mode,
+            });
+        }
+    }
+
+    /// Replays a picture recorded by another balanced Canvas in the
+    /// current transform and clip. It shares the current destination:
+    /// drawing a picture does not implicitly save an isolated layer.
+    pub fn draw_picture(&mut self, picture: &DisplayList) {
+        self.list.extend_from(picture);
+    }
+
     pub fn rect(&mut self, rect: Rect, color: Color) {
         self.list.push(PaintCommand::Rect { rect, color });
     }
@@ -1151,17 +1553,675 @@ impl Canvas {
     }
     /// Lowers a [`Paint`] to the existing renderer-neutral path command.
     ///
-    /// Blend and color-filter metadata remain available on the paint for a
-    /// compositor/backend that needs them; the retained path geometry itself
-    /// is never duplicated into a second command representation.
+    /// Color filtering happens before geometric coverage. Supported
+    /// Canvas blend modes affect only the path's covered pixels.
     pub fn draw_path(&mut self, path: Arc<Path>, paint: &Paint, fill_rule: FillRule) {
-        match paint.style_value() {
-            PaintStyle::Fill => self.fill_path(path, paint.brush_value().clone(), fill_rule),
-            PaintStyle::Stroke => {
-                self.stroke_path(path, paint.brush_value().clone(), paint.stroke_value())
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
+        self.record_painted_path(
+            path,
+            canvas_paint_brush(paint).into_owned(),
+            fill_rule,
+            (paint.style_value() == PaintStyle::Stroke).then(|| paint.stroke_value()),
+            canvas_path_effect(paint).as_ref(),
+            paint.is_anti_alias(),
+        );
+    }
+
+    fn record_painted_path(
+        &mut self,
+        path: Arc<Path>,
+        brush: Brush,
+        fill_rule: FillRule,
+        stroke: Option<Stroke>,
+        effect: Option<&CanvasPathEffect>,
+        is_anti_alias: bool,
+    ) {
+        if let Some(effect) = effect {
+            self.list.push(PaintCommand::FilteredPath {
+                path,
+                brush,
+                filter: Arc::clone(&effect.filter),
+                fill_rule,
+                stroke,
+                blend: effect.blend,
+                is_anti_alias,
+            });
+        } else if !is_anti_alias {
+            self.list.push(PaintCommand::HardEdgePath {
+                path,
+                brush,
+                fill_rule,
+                stroke,
+            });
+        } else if let Some(stroke) = stroke {
+            self.stroke_path(path, brush, stroke);
+        } else {
+            self.fill_path(path, brush, fill_rule);
+        }
+    }
+
+    /// Draws one segment. A line always uses the paint's stroke settings,
+    /// regardless of its shape style.
+    pub fn draw_line(&mut self, start: Offset, end: Offset, paint: &Paint) {
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
+        let filter = canvas_path_effect(paint);
+        self.draw_segment(
+            start,
+            end,
+            &canvas_paint_brush(paint),
+            paint.stroke_value(),
+            filter.as_ref(),
+            paint.is_anti_alias(),
+        );
+    }
+
+    /// Draws point marks or independent segments. In point mode, both
+    /// butt and square caps make square marks, as do zero-width strokes.
+    pub fn draw_points(&mut self, mode: PointMode, points: &[Offset], paint: &Paint) {
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
+        let brush = canvas_paint_brush(paint);
+        let filter = canvas_path_effect(paint);
+        let is_anti_alias = paint.is_anti_alias();
+        let mut stroke = paint.stroke_value();
+        match mode {
+            PointMode::Points => {
+                if stroke.width == 0. || stroke.cap == LineCap::Butt {
+                    stroke.cap = LineCap::Square;
+                }
+                for &at in points {
+                    self.record_segment(at, at, &brush, stroke, filter.as_ref(), is_anti_alias);
+                }
+            }
+            PointMode::Lines => {
+                for pair in points.as_chunks::<2>().0 {
+                    self.draw_segment(
+                        pair[0],
+                        pair[1],
+                        &brush,
+                        stroke,
+                        filter.as_ref(),
+                        is_anti_alias,
+                    );
+                }
+            }
+            PointMode::Polygon => {
+                for pair in points.windows(2) {
+                    self.draw_segment(
+                        pair[0],
+                        pair[1],
+                        &brush,
+                        stroke,
+                        filter.as_ref(),
+                        is_anti_alias,
+                    );
+                }
             }
         }
     }
+
+    fn draw_segment(
+        &mut self,
+        start: Offset,
+        end: Offset,
+        brush: &Brush,
+        mut stroke: Stroke,
+        effect: Option<&CanvasPathEffect>,
+        is_anti_alias: bool,
+    ) {
+        // Hairline line and polygon modes use butt behavior, unlike hairline stamps.
+        if stroke.width == 0. {
+            stroke.cap = LineCap::Butt;
+        }
+        self.record_segment(start, end, brush, stroke, effect, is_anti_alias);
+    }
+
+    fn record_segment(
+        &mut self,
+        start: Offset,
+        end: Offset,
+        brush: &Brush,
+        stroke: Stroke,
+        effect: Option<&CanvasPathEffect>,
+        is_anti_alias: bool,
+    ) {
+        if start == end && stroke.cap == LineCap::Butt
+            || ![start.x, start.y, end.x, end.y]
+                .into_iter()
+                .all(f32::is_finite)
+        {
+            return;
+        }
+        let mut path = Path::builder();
+        path.move_to(start).line_to(end);
+        self.record_painted_path(
+            Arc::new(path.build()),
+            brush.clone(),
+            FillRule::NonZero,
+            Some(stroke),
+            effect,
+            is_anti_alias,
+        );
+    }
+
+    /// Draws a filled or center-stroked rectangle. As with an oval,
+    /// reversed sides are sorted and a collapsed axis can still stroke.
+    pub fn draw_rect(&mut self, rect: Rect, paint: &Paint) {
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
+        let Some(rect) = sorted_canvas_rect(rect) else {
+            return;
+        };
+        if self.draw_collapsed_outline(rect, paint) {
+            return;
+        }
+        if paint.style_value() == PaintStyle::Fill && !canvas_needs_path_effect(paint) {
+            let brush = canvas_paint_brush(paint);
+            if let Brush::Solid(color) = brush.as_ref() {
+                let color = *color;
+                self.list.push(if paint.is_anti_alias() {
+                    PaintCommand::CanvasRect { rect, color }
+                } else {
+                    PaintCommand::HardEdgeRect { rect, color }
+                });
+                return;
+            }
+            if paint.is_anti_alias() {
+                self.rrect(
+                    RRect::new(rect, crate::CornerRadii::ZERO),
+                    brush.into_owned().relative_to(rect.origin),
+                );
+                return;
+            }
+        }
+        let mut path = Path::builder();
+        path.add_rect(rect);
+        self.draw_path(Arc::new(path.build()), paint, FillRule::NonZero);
+    }
+
+    fn draw_collapsed_outline(&mut self, rect: Rect, paint: &Paint) -> bool {
+        if rect.size.width > 0. && rect.size.height > 0. {
+            return false;
+        }
+        let start = rect.origin;
+        let end = start + Offset::new(rect.size.width, rect.size.height);
+        if paint.style_value() == PaintStyle::Stroke && start != end {
+            self.draw_segment(
+                start,
+                end,
+                &canvas_paint_brush(paint),
+                Stroke {
+                    cap: LineCap::Butt,
+                    ..paint.stroke_value()
+                },
+                canvas_path_effect(paint).as_ref(),
+                paint.is_anti_alias(),
+            );
+        }
+        true
+    }
+
+    /// Draws a rounded rectangle using the paint's fill or stroke style.
+    pub fn draw_rrect(&mut self, rounded: RRect, paint: &Paint) {
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
+        if rounded.radii.is_zero() {
+            self.draw_rect(rounded.rect, paint);
+        } else if paint.style_value() == PaintStyle::Fill
+            && paint.is_anti_alias()
+            && !canvas_needs_path_effect(paint)
+        {
+            self.rrect(
+                rounded,
+                canvas_paint_brush(paint)
+                    .into_owned()
+                    .relative_to(rounded.rect.origin),
+            );
+        } else if paint.style_value() == PaintStyle::Fill && !paint.is_anti_alias() {
+            let radii = rounded.radii.normalized(rounded.rect.size);
+            let radii = [
+                radii.top_left,
+                radii.top_right,
+                radii.bottom_right,
+                radii.bottom_left,
+            ]
+            .map(|r| [r, r]);
+            let path = Path::elliptical_rounded_rect(rounded.rect, radii);
+            self.draw_path(Arc::new(path), paint, FillRule::NonZero);
+        } else {
+            let mut path = Path::builder();
+            path.rounded_rect(rounded.rect, rounded.radii);
+            self.draw_path(Arc::new(path.build()), paint, FillRule::NonZero);
+        }
+    }
+
+    /// Draws the two rounded outlines with even-odd filling or with
+    /// both boundaries stroked. The inner bounds must fit in the outer
+    /// bounds; the rounded corners themselves are not a containment test.
+    pub fn draw_drrect(&mut self, outer: RRect, inner: RRect, paint: &Paint) {
+        let a = outer.rect;
+        let b = inner.rect;
+        if a.size.width <= 0. || a.size.height <= 0. {
+            return;
+        }
+        if b.size.width <= 0. || b.size.height <= 0. {
+            self.draw_rrect(outer, paint);
+            return;
+        }
+        if b.origin.x < a.origin.x
+            || b.origin.y < a.origin.y
+            || b.origin.x + b.size.width > a.origin.x + a.size.width
+            || b.origin.y + b.size.height > a.origin.y + a.size.height
+        {
+            return;
+        }
+        if outer == inner {
+            if paint.style_value() == PaintStyle::Stroke {
+                self.draw_rrect(outer, paint);
+            }
+            return;
+        }
+        let mut path = Path::builder();
+        path.rounded_rect(a, outer.radii);
+        path.rounded_rect(b, inner.radii);
+        self.draw_path(Arc::new(path.build()), paint, FillRule::EvenOdd);
+    }
+
+    /// Fills or strokes a rounded superellipse with independent corner radii.
+    pub fn draw_rsuperellipse(&mut self, shape: RSuperellipse, paint: &Paint) {
+        match shape.simple_primitive() {
+            Some(RSuperellipsePrimitive::Rect) => self.draw_rect(shape.rect, paint),
+            Some(RSuperellipsePrimitive::Oval) => self.draw_oval(shape.rect, paint),
+            None => self.draw_path(Arc::new(shape.to_path()), paint, FillRule::NonZero),
+        }
+    }
+
+    /// Draws a complete oval. Reversed input sides are sorted before
+    /// painting. A single collapsed axis can still produce a stroke.
+    pub fn draw_oval(&mut self, oval: Rect, paint: &Paint) {
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
+        let Some(oval) = sorted_canvas_rect(oval) else {
+            return;
+        };
+        if self.draw_collapsed_outline(oval, paint) {
+            return;
+        }
+        let mut path = Path::builder();
+        path.add_oval(oval);
+        self.draw_path(Arc::new(path.build()), paint, FillRule::NonZero);
+    }
+
+    /// Draws a circle with the given fill or stroke. Empty radii paint nothing.
+    pub fn draw_circle(&mut self, center: Offset, radius: f32, paint: &Paint) {
+        if !radius.is_finite() || radius <= 0. {
+            return;
+        }
+        let Some(size) = Size::maybe_new(radius * 2., radius * 2.) else {
+            return;
+        };
+        self.draw_oval(
+            Rect::from_origin_size(center - Offset::new(radius, radius), size),
+            paint,
+        );
+    }
+
+    /// Draws an oval arc with radians measured clockwise from the right.
+    /// With `use_center`, the arc includes both radii; otherwise only fill
+    /// implicitly crosses the chord and stroke draws the curved edge alone.
+    pub fn draw_arc(
+        &mut self,
+        oval: Rect,
+        start_angle: f32,
+        sweep_angle: f32,
+        use_center: bool,
+        paint: &Paint,
+    ) {
+        if paint.blend_mode_value() == BlendMode::Dst {
+            return;
+        }
+
+        if oval.size.width <= 0. || oval.size.height <= 0. {
+            return;
+        }
+        let raw_stroke = paint.stroke_value().width;
+        let wide_stroke = paint.style_value() == PaintStyle::Stroke
+            && raw_stroke > oval.size.width.max(oval.size.height);
+        let (oval, use_center) = if wide_stroke {
+            let radius = raw_stroke * 0.5;
+            let Some(size) =
+                Size::maybe_new(oval.size.width + raw_stroke, oval.size.height + raw_stroke)
+            else {
+                return;
+            };
+            (
+                Rect::from_origin_size(oval.origin - Offset::new(radius, radius), size),
+                true,
+            )
+        } else {
+            (oval, use_center)
+        };
+        let Some(path) = crate::paths::canvas_arc_path(
+            oval,
+            start_angle,
+            sweep_angle,
+            use_center,
+            wide_stroke || paint.style_value() == PaintStyle::Fill,
+        ) else {
+            return;
+        };
+        if wide_stroke {
+            self.draw_path(Arc::new(path), &paint.clone().fill(), FillRule::NonZero);
+        } else {
+            self.draw_path(Arc::new(path), paint, FillRule::NonZero);
+        }
+    }
+
+    /// Draws sprites from one atlas in painter order. Each sprite has a
+    /// hard geometric edge; sampling and paint opacity apply per sprite.
+    /// The texel is the source of the sprite color blend, and its optional
+    /// constant color is the destination. A cull rectangle is only a hint.
+    pub fn draw_atlas(
+        &mut self,
+        image: ImageHandle,
+        sprites: &[crate::AtlasSprite],
+        color_blend: BlendMode,
+        _cull_rect: Option<Rect>,
+        paint: CanvasImagePaint,
+    ) {
+        self.record_atlas(image, sprites.iter().copied(), color_blend, paint);
+    }
+
+    /// The packed atlas form: transforms are scale-cosine, scale-sine,
+    /// translation X and Y; sources are left, top, right and bottom in
+    /// decoded pixels. Optional colors are packed ARGB, one per sprite.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the argument list of Flutter's Canvas.drawRawAtlas"
+    )]
+    pub fn draw_raw_atlas(
+        &mut self,
+        image: ImageHandle,
+        transforms: &[f32],
+        sources: &[f32],
+        colors: Option<&[u32]>,
+        color_blend: BlendMode,
+        _cull_rect: Option<Rect>,
+        paint: CanvasImagePaint,
+    ) -> Result<(), crate::RawAtlasError> {
+        let sprites = crate::atlas::unpack_atlas_sprites(transforms, sources, colors)?;
+        self.record_atlas(image, sprites, color_blend, paint);
+        Ok(())
+    }
+
+    fn record_atlas(
+        &mut self,
+        image: ImageHandle,
+        sprites: impl IntoIterator<Item = crate::AtlasSprite>,
+        color_blend: BlendMode,
+        paint: CanvasImagePaint,
+    ) {
+        let paint = CanvasImagePaint {
+            is_anti_alias: false,
+            ..paint
+        };
+        for sprite in sprites {
+            let transform = sprite.transform().as_transform();
+            let source = sprite.source();
+            if !transform.has_drawable_area() || !drawable_image_rect(source) {
+                continue;
+            }
+            self.save_transform(transform);
+            self.draw_sampled_image(
+                image.clone(),
+                source,
+                Rect::from_origin_size(Offset::ZERO, source.size),
+                paint,
+                sprite
+                    .color()
+                    .filter(|_| color_blend != BlendMode::Src)
+                    .map(|color| (color, color_blend)),
+            );
+            self.restore();
+        }
+    }
+
+    /// Draws the decoded image at one logical unit per source pixel.
+    /// The handle's asset scale is not part of direct Canvas coordinates.
+    pub fn draw_image(&mut self, image: ImageHandle, offset: Offset, paint: CanvasImagePaint) {
+        let source = decoded_image_rect(&image);
+        let destination = Rect::from_origin_size(offset, source.size);
+        self.draw_image_rect(image, source, destination, paint);
+    }
+
+    /// Draws a source rectangle in decoded pixels. Out-of-image portions
+    /// leave the corresponding destination area untouched rather than
+    /// stretching the nearest edge texel to fill it.
+    pub fn draw_image_rect(
+        &mut self,
+        image: ImageHandle,
+        source: Rect,
+        destination: Rect,
+        paint: CanvasImagePaint,
+    ) {
+        self.draw_sampled_image(image, source, destination, paint, None);
+    }
+
+    fn draw_sampled_image(
+        &mut self,
+        image: ImageHandle,
+        source: Rect,
+        destination: Rect,
+        paint: CanvasImagePaint,
+        tint: Option<(Color, BlendMode)>,
+    ) {
+        if !drawable_image_rect(source) || !drawable_image_rect(destination) {
+            return;
+        }
+        let Some(inside) = source.intersection(decoded_image_rect(&image)) else {
+            return;
+        };
+        let destination = if source == inside {
+            destination
+        } else {
+            let map_axis = |from: f32, span: f32, start: f32, length: f32, lo: f32, width: f32| {
+                let map = |coordinate: f64| {
+                    f64::from(start)
+                        + (coordinate - f64::from(from)) / f64::from(span) * f64::from(length)
+                };
+                let lower = map(f64::from(lo));
+                let upper = map(f64::from(lo) + f64::from(width));
+                (lower as f32, (upper - lower) as f32)
+            };
+            let (x, width) = map_axis(
+                source.origin.x,
+                source.size.width,
+                destination.origin.x,
+                destination.size.width,
+                inside.origin.x,
+                inside.size.width,
+            );
+            let (y, height) = map_axis(
+                source.origin.y,
+                source.size.height,
+                destination.origin.y,
+                destination.size.height,
+                inside.origin.y,
+                inside.size.height,
+            );
+            Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
+        };
+        if drawable_image_rect(destination) {
+            let sampling = if paint.sampling == ImageSampling::Linear {
+                ImageSampling::LinearPrecise
+            } else {
+                paint.sampling
+            };
+            self.with_image_filter(paint.color_filter, |canvas| {
+                if let Some((color, mode)) = tint {
+                    canvas.list.push(PaintCommand::TintedAtlasSprite {
+                        image,
+                        source: inside,
+                        destination,
+                        sampling,
+                        opacity: paint.opacity,
+                        color,
+                        mode,
+                    });
+                } else {
+                    canvas.image_with_paint(
+                        image,
+                        inside,
+                        destination,
+                        sampling,
+                        paint.is_anti_alias,
+                        paint.opacity,
+                    );
+                }
+            });
+        }
+    }
+
+    /// Draws nine slices around a center rectangle in decoded pixels.
+    /// If the destination is too small, opposing borders shrink together
+    /// and the stretchable area on that axis disappears.
+    pub fn draw_image_nine(
+        &mut self,
+        image: ImageHandle,
+        center: Rect,
+        destination: Rect,
+        paint: CanvasImagePaint,
+    ) {
+        self.draw_image_nine_scaled(image, center, destination, 1., paint);
+    }
+
+    /// Density-aware variant used by widget image painters. The center is
+    /// expressed in logical image coordinates; `scale` is pixels per unit.
+    pub fn draw_image_nine_scaled(
+        &mut self,
+        image: ImageHandle,
+        center: Rect,
+        destination: Rect,
+        scale: f32,
+        paint: CanvasImagePaint,
+    ) {
+        if !drawable_image_rect(destination) || !scale.is_finite() || scale <= 0. {
+            return;
+        }
+        let image_rect = decoded_image_rect(&image);
+        let left = (center.origin.x * scale).round();
+        let top = (center.origin.y * scale).round();
+        let right = ((center.origin.x + center.size.width) * scale).round();
+        let bottom = ((center.origin.y + center.size.height) * scale).round();
+        let valid = 0. <= left
+            && left < right
+            && right <= image_rect.size.width
+            && 0. <= top
+            && top < bottom
+            && bottom <= image_rect.size.height;
+        if !valid {
+            // The software reference uses one full-image draw when
+            // the rounded center is empty or outside the decoded image.
+            self.draw_image_rect(
+                image,
+                image_rect,
+                destination,
+                CanvasImagePaint {
+                    is_anti_alias: false,
+                    ..paint
+                },
+            );
+            return;
+        }
+        let split = |start: f32, end: f32, total: f32, origin: f32, extent: f32| {
+            let (low, high) = (start / scale, (total - end) / scale);
+            let edge = origin + extent;
+            let (first, second) = if low + high >= extent && low + high > 0. {
+                let ratio = if (low + high).is_finite() {
+                    low / (low + high)
+                } else {
+                    start / (start + total - end)
+                };
+                let meeting = origin + extent * ratio;
+                (meeting, meeting)
+            } else {
+                let first = origin + low;
+                (first, (edge - high).max(first))
+            };
+            ([0., start, end, total], [origin, first, second, edge])
+        };
+        let (sx, dx) = split(
+            left,
+            right,
+            image_rect.size.width,
+            destination.origin.x,
+            destination.size.width,
+        );
+        let (sy, dy) = split(
+            top,
+            bottom,
+            image_rect.size.height,
+            destination.origin.y,
+            destination.size.height,
+        );
+        let sampling = if paint.sampling == ImageSampling::Nearest {
+            ImageSampling::Nearest
+        } else {
+            ImageSampling::LinearClamped
+        };
+        // The patches must meet on one hard edge. Independent geometric
+        // AA would make seams/translucent overlaps inside the same image.
+        self.with_image_filter(paint.color_filter, |canvas| {
+            for row in 0..3 {
+                for column in 0..3 {
+                    let source = Rect::from_origin_size(
+                        Offset::new(sx[column], sy[row]),
+                        Size::new(sx[column + 1] - sx[column], sy[row + 1] - sy[row]),
+                    );
+                    let target = Rect::from_origin_size(
+                        Offset::new(dx[column], dy[row]),
+                        Size::new(dx[column + 1] - dx[column], dy[row + 1] - dy[row]),
+                    );
+                    if drawable_image_rect(source) && drawable_image_rect(target) {
+                        canvas.image_with_paint(
+                            image.clone(),
+                            source,
+                            target,
+                            sampling,
+                            false,
+                            paint.opacity,
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    fn with_image_filter(&mut self, filter: Option<ColorFilter>, draw: impl FnOnce(&mut Self)) {
+        if let Some(filter) = filter.filter(|filter| !filter.is_identity()) {
+            self.list
+                .push(PaintCommand::PushImageColorFilter { filter });
+            draw(self);
+            self.list.push(PaintCommand::PopEffect);
+        } else {
+            draw(self);
+        }
+    }
+
     pub fn image(&mut self, image: ImageHandle, source: Rect, destination: Rect) {
         self.image_with_sampling(image, source, destination, ImageSampling::Linear);
     }
@@ -1215,31 +2275,278 @@ impl Canvas {
     pub fn clear_glyph_run(&mut self, run: Arc<GlyphRun>) {
         self.list.push(PaintCommand::ClearGlyphRun { run });
     }
+    /// Draws a validated triangle mesh with a uniform source-over color.
+    /// Hardware triangle coverage keeps shared edges from double-blending;
+    /// genuinely overlapping triangles still blend in the recorded order.
+    pub fn draw_solid_vertices(&mut self, vertices: &crate::Vertices, color: Color) {
+        if color.alpha != 0 && !vertices.triangle_indices().is_empty() {
+            self.list.push(PaintCommand::SolidVertices {
+                vertices: vertices.clone(),
+                color,
+            });
+        }
+    }
+    /// Interpolates premultiplied vertex colors and applies source opacity.
+    /// Blends each triangle source-over without a Paint shader.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the mesh does not have vertex colors.
+    pub fn draw_colored_vertices(
+        &mut self,
+        vertices: &crate::Vertices,
+        opacity: f32,
+    ) -> Result<(), crate::VerticesError> {
+        if vertices.colors().is_none() {
+            return Err(crate::VerticesError::MissingColors);
+        }
+        let opacity = (crate::normalize_opacity(opacity) * 255.).round() as u8;
+        if opacity != 0 && !vertices.triangle_indices().is_empty() {
+            self.list.push(PaintCommand::ColoredVertices {
+                vertices: vertices.clone(),
+                opacity,
+            });
+        }
+        Ok(())
+    }
+    /// Shades a triangle mesh with a linear gradient. With vertex colors,
+    /// `color_blend` combines the shader (source) and vertex color
+    /// (destination). The result is faded and drawn source-over.
+    pub fn draw_linear_gradient_vertices(
+        &mut self,
+        vertices: &crate::Vertices,
+        shader: crate::LinearGradient,
+        color_blend: BlendMode,
+        opacity: f32,
+    ) {
+        self.record_gradient_vertices(vertices, shader.into(), color_blend, opacity);
+    }
+
+    /// Shades a mesh with a linear, radial, or sweep gradient. The shader
+    /// is the source of `color_blend`; vertex color is its destination.
+    /// The resulting source is drawn source-over with the supplied opacity.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a solid brush is supplied instead of a gradient.
+    pub fn draw_gradient_vertices(
+        &mut self,
+        vertices: &crate::Vertices,
+        shader: Brush,
+        color_blend: BlendMode,
+        opacity: f32,
+    ) -> Result<(), crate::VerticesError> {
+        if matches!(shader, Brush::Solid(_)) {
+            return Err(crate::VerticesError::GradientRequired);
+        }
+        self.record_gradient_vertices(vertices, shader, color_blend, opacity);
+        Ok(())
+    }
+
+    fn record_gradient_vertices(
+        &mut self,
+        vertices: &crate::Vertices,
+        shader: Brush,
+        color_blend: BlendMode,
+        opacity: f32,
+    ) {
+        let opacity = (crate::normalize_opacity(opacity) * 255.).round() as u8;
+        if opacity != 0 && !vertices.triangle_indices().is_empty() {
+            self.list.push(PaintCommand::GradientVertices {
+                vertices: vertices.clone(),
+                shader,
+                color_blend,
+                opacity,
+            });
+        }
+    }
+    fn push_canvas_state(&mut self, kind: SaveKind, is_save: bool) {
+        self.saves.push(CanvasStateEntry { kind, is_save });
+        self.save_depth += usize::from(is_save);
+    }
+
+    /// Saves the caller's transform and clip together. Transform and clip
+    /// changes on this frame do not add more save levels.
+    pub fn save(&mut self) {
+        self.push_canvas_state(SaveKind::Scope, true);
+    }
+
+    /// Changes the current affine transform without adding a save.
+    pub fn transform_affine(&mut self, transform: Transform) {
+        self.push_canvas_state(SaveKind::Transform, false);
+        self.list.push(PaintCommand::PushTransform { transform });
+    }
+
+    /// Translates the current frame without adding a save.
+    pub fn translate(&mut self, dx: f32, dy: f32) {
+        self.transform_affine(Transform::translation(Offset::new(dx, dy)));
+    }
+
+    /// Scales both axes in the current local coordinate system.
+    pub fn scale(&mut self, factor: f32) {
+        self.transform_affine(Transform::scale(factor));
+    }
+
+    /// Scales the horizontal and vertical axes independently.
+    pub fn scale_non_uniform(&mut self, x: f32, y: f32) {
+        self.transform_affine(Transform::scale_non_uniform(x, y));
+    }
+
+    /// Rotates clockwise about the current local origin, in radians.
+    pub fn rotate(&mut self, radians: f32) {
+        self.transform_affine(Transform::rotation(radians));
+    }
+
+    /// Skews in local coordinates by horizontal and vertical factors.
+    pub fn skew(&mut self, x: f32, y: f32) {
+        self.transform_affine(Transform::skew(x, y));
+    }
+
+    /// Returns the affine transform active at this point in the recording.
+    /// Restored scopes and the internal transforms of a balanced picture
+    /// do not affect the result.
+    #[must_use]
+    pub fn current_transform(&self) -> Transform {
+        // Query on demand so ordinary recording does not duplicate the
+        // transform stack. Reading backward also avoids temporary storage.
+        let mut closed = 0_usize;
+        let mut current = Transform::IDENTITY;
+        for command in self.list.commands().iter().rev() {
+            match command {
+                PaintCommand::PopTransform => closed += 1,
+                PaintCommand::PushTransform { .. } if closed != 0 => closed -= 1,
+                PaintCommand::PushTransform { transform } => current = transform.then(current),
+                _ => {}
+            }
+        }
+        current
+    }
+
+    /// Changes the current rectangular clip without adding a save.
+    pub fn clip_rect(&mut self, rect: Rect, op: ClipOp, is_anti_alias: bool) {
+        self.record_clip_rect(rect, op, is_anti_alias, false);
+    }
+
     pub fn save_transform(&mut self, transform: Transform) {
-        self.saves.push(SaveKind::Transform);
+        self.push_canvas_state(SaveKind::Transform, true);
         self.list.push(PaintCommand::PushTransform { transform });
     }
     pub fn save_clip(&mut self, rect: Rect) {
-        self.saves.push(SaveKind::Clip);
-        self.list.push(PaintCommand::PushClip { rect });
+        self.record_clip_rect(rect, ClipOp::Intersect, false, true);
+    }
+    /// Saves a rectangular clip, either keeping or removing the rectangle.
+    /// Restore once to recover the previous clip.
+    pub fn save_clip_rect(&mut self, rect: Rect, op: ClipOp, is_anti_alias: bool) {
+        self.record_clip_rect(rect, op, is_anti_alias, true);
+    }
+
+    fn record_clip_rect(&mut self, rect: Rect, op: ClipOp, is_anti_alias: bool, is_save: bool) {
+        self.push_canvas_state(SaveKind::Clip, is_save);
+        self.list.push(match op {
+            ClipOp::Intersect if is_anti_alias => PaintCommand::PushClipRRect {
+                rrect: RRect::uniform(rect, 0.),
+                coverage: ClipCoverage::AntiAlias,
+                isolation: None,
+            },
+            ClipOp::Intersect => PaintCommand::PushClip { rect },
+            ClipOp::Difference => PaintCommand::PushClipRectDifference {
+                rect,
+                is_anti_alias,
+            },
+        });
     }
     /// Saves an antialiased rounded clip, the default of Flutter's Canvas.
     pub fn save_clip_rrect(&mut self, rrect: RRect) {
         self.save_clip_rrect_with_coverage(rrect, ClipCoverage::AntiAlias);
     }
     pub fn save_clip_rrect_with_coverage(&mut self, rrect: RRect, coverage: ClipCoverage) {
-        self.saves.push(SaveKind::Clip);
+        self.record_clip_rrect(rrect, coverage, true);
+    }
+
+    /// Intersects the current scope with a rounded rectangle without saving.
+    pub fn clip_rrect(&mut self, rrect: RRect, is_anti_alias: bool) {
+        self.record_clip_rrect(
+            rrect,
+            if is_anti_alias {
+                ClipCoverage::AntiAlias
+            } else {
+                ClipCoverage::HardEdge
+            },
+            false,
+        );
+    }
+
+    fn record_clip_rrect(&mut self, rrect: RRect, coverage: ClipCoverage, is_save: bool) {
+        self.push_canvas_state(SaveKind::Clip, is_save);
         self.list.push(PaintCommand::PushClipRRect {
             rrect,
             coverage,
             isolation: None,
         });
     }
+    /// Saves an antialiased rounded-superellipse clip.
+    pub fn save_clip_rsuperellipse(&mut self, shape: RSuperellipse) {
+        self.save_clip_rsuperellipse_with_coverage(shape, ClipCoverage::AntiAlias);
+    }
+
+    /// Saves a rounded-superellipse clip with explicit edge coverage.
+    pub fn save_clip_rsuperellipse_with_coverage(
+        &mut self,
+        shape: RSuperellipse,
+        coverage: ClipCoverage,
+    ) {
+        self.record_clip_rsuperellipse(shape, coverage, true);
+    }
+
+    /// Clips the current frame to an antialiased rounded superellipse without saving.
+    pub fn clip_rsuperellipse(&mut self, shape: RSuperellipse) {
+        self.clip_rsuperellipse_with_coverage(shape, ClipCoverage::AntiAlias);
+    }
+
+    /// Clips the current frame without saving, with explicit edge coverage.
+    pub fn clip_rsuperellipse_with_coverage(
+        &mut self,
+        shape: RSuperellipse,
+        coverage: ClipCoverage,
+    ) {
+        self.record_clip_rsuperellipse(shape, coverage, false);
+    }
+
+    fn record_clip_rsuperellipse(
+        &mut self,
+        shape: RSuperellipse,
+        coverage: ClipCoverage,
+        is_save: bool,
+    ) {
+        match shape.simple_primitive() {
+            Some(RSuperellipsePrimitive::Rect) if coverage == ClipCoverage::HardEdge => {
+                self.record_clip_rect(shape.rect, ClipOp::Intersect, false, is_save);
+            }
+            Some(RSuperellipsePrimitive::Rect) => {
+                self.record_clip_rrect(RRect::uniform(shape.rect, 0.), coverage, is_save);
+            }
+            Some(RSuperellipsePrimitive::Oval) => {
+                self.record_clip_oval(shape.rect, coverage, is_save);
+            }
+            None => self.record_clip_path(
+                Arc::new(shape.to_path()),
+                FillRule::NonZero,
+                coverage,
+                is_save,
+            ),
+        }
+    }
+
     pub fn save_clip_oval(&mut self, rect: Rect) {
         self.save_clip_oval_with_coverage(rect, ClipCoverage::HardEdge);
     }
+
     pub fn save_clip_oval_with_coverage(&mut self, rect: Rect, coverage: ClipCoverage) {
-        self.saves.push(SaveKind::Clip);
+        self.record_clip_oval(rect, coverage, true);
+    }
+
+    fn record_clip_oval(&mut self, rect: Rect, coverage: ClipCoverage, is_save: bool) {
+        self.push_canvas_state(SaveKind::Clip, is_save);
         self.list.push(PaintCommand::PushClipOval {
             rect,
             coverage,
@@ -1256,7 +2563,33 @@ impl Canvas {
         fill_rule: FillRule,
         coverage: ClipCoverage,
     ) {
-        self.saves.push(SaveKind::Clip);
+        self.record_clip_path(path, fill_rule, coverage, true);
+    }
+
+    /// Intersects the current scope with a path using its stored fill rule.
+    /// This does not create a separate save level.
+    pub fn clip_path(&mut self, path: Arc<Path>, is_anti_alias: bool) {
+        let fill_rule = path.fill_rule();
+        self.record_clip_path(
+            path,
+            fill_rule,
+            if is_anti_alias {
+                ClipCoverage::AntiAlias
+            } else {
+                ClipCoverage::HardEdge
+            },
+            false,
+        );
+    }
+
+    fn record_clip_path(
+        &mut self,
+        path: Arc<Path>,
+        fill_rule: FillRule,
+        coverage: ClipCoverage,
+        is_save: bool,
+    ) {
+        self.push_canvas_state(SaveKind::Clip, is_save);
         self.list.push(PaintCommand::PushClipPath {
             path,
             fill_rule,
@@ -1264,59 +2597,116 @@ impl Canvas {
             isolation: None,
         });
     }
-    /// Number of transform or clip saves that still need a matching restore.
+    /// Saves a source-over layer and applies opacity once when restored.
+    ///
+    /// Draws inside the group see a transparent destination rather than the
+    /// outer canvas. An optional local rectangle bounds the group's pixels;
+    /// it does not clip draws after the matching restore. Opacity is clamped
+    /// and rounded to Flutter's eight-bit paint alpha.
+    pub fn save_opacity_layer(&mut self, bounds: Option<Rect>, opacity: f32) {
+        self.save_layer(
+            bounds,
+            CanvasLayerPaint {
+                opacity,
+                ..CanvasLayerPaint::default()
+            },
+        );
+    }
+    /// Saves a layer. Restore fades its source, filters it, then blends it once.
+    pub fn save_layer(&mut self, bounds: Option<Rect>, mut paint: CanvasLayerPaint) {
+        paint.opacity = crate::flutter_layer_opacity(paint.opacity);
+        self.push_canvas_state(SaveKind::Layer, true);
+        self.list
+            .push(PaintCommand::PushCanvasLayer { bounds, paint });
+    }
+    /// Number of saves that still need a matching restore.
     #[must_use]
     pub const fn save_depth(&self) -> usize {
-        self.saves.len()
+        self.save_depth
     }
 
-    /// Pops the most recent save (transform or clip).
-    ///
-    /// # Panics
-    ///
-    /// Panics if there is no save to restore; use [`Self::try_restore`] for
-    /// untrusted input.
-    pub fn restore(&mut self) {
-        self.try_restore().expect("balanced canvas restore");
+    /// Number of saved frames including the initial Canvas state.
+    #[must_use]
+    pub const fn save_count(&self) -> usize {
+        self.save_depth + 1
     }
-    /// [`Self::restore`] returning an error instead of panicking.
+
+    /// Restores to a previous save count. Zero means the initial frame;
+    /// counts above the current count leave the Canvas unchanged.
+    pub fn restore_to_count(&mut self, count: usize) {
+        while self.save_count() > count.max(1) {
+            self.restore();
+        }
+    }
+
+    /// Restores the latest saved frame. At the initial frame it has no effect.
+    /// Use [Self::try_restore] to detect an extra restore.
+    pub fn restore(&mut self) {
+        if self.try_restore().is_err() {
+            self.list.recording_scope_imbalance =
+                self.list.recording_scope_imbalance.saturating_sub(1);
+        }
+    }
+
+    /// Restores a saved frame and diagnoses an unmatched restore.
     ///
     /// # Errors
     ///
     /// [`UnbalancedCanvas`] if there is no save to restore.
     pub fn try_restore(&mut self) -> Result<(), UnbalancedCanvas> {
-        let Some(kind) = self.saves.pop() else {
+        if self.save_depth == 0 {
             return Err(UnbalancedCanvas::RestoreWithoutSave);
-        };
+        }
+        while let Some(entry) = self.saves.pop() {
+            self.close_canvas_state(entry.kind);
+            if entry.is_save {
+                self.save_depth -= 1;
+                return Ok(());
+            }
+        }
+        unreachable!("nonzero Canvas save depth requires a save entry");
+    }
+
+    fn close_canvas_state(&mut self, kind: SaveKind) {
         match kind {
+            SaveKind::Scope => {}
             SaveKind::Transform => self.list.push(PaintCommand::PopTransform),
             SaveKind::Clip => self.list.push(PaintCommand::PopClip),
+            SaveKind::Layer => self.list.push(PaintCommand::PopEffect),
         }
-        Ok(())
     }
-    /// Finishes recording and returns the display list.
-    ///
-    /// # Panics
-    ///
-    /// Panics if a save has no matching restore; use [`Self::try_finish`]
-    /// for untrusted input.
+    /// Finishes recording, restoring open frames before returning the picture.
+    /// Use [Self::try_finish] to require explicit balance.
     #[must_use]
-    pub fn finish(self) -> DisplayList {
-        self.try_finish().expect("balanced display list")
+    pub fn finish(mut self) -> DisplayList {
+        if self.list.recording_scope_imbalance == 0 {
+            self.list.recording_scope_imbalance =
+                i32::try_from(self.save_depth).unwrap_or(i32::MAX);
+        }
+        self.restore_to_count(1);
+        self.finish_initial_frame()
     }
-    /// [`Self::finish`] returning an error instead of panicking.
-    ///
+
+    /// Finishes recording only if all saved frames were explicitly restored.
     /// # Errors
     ///
     /// [`UnbalancedCanvas`] if a save has no matching restore.
     pub fn try_finish(self) -> Result<DisplayList, UnbalancedCanvas> {
-        if self.saves.is_empty() {
-            Ok(self.list)
-        } else {
-            Err(UnbalancedCanvas::UnclosedSaves {
-                count: self.saves.len(),
-            })
+        if self.save_depth != 0 {
+            return Err(UnbalancedCanvas::UnclosedSaves {
+                count: self.save_depth,
+            });
         }
+        Ok(self.finish_initial_frame())
+    }
+
+    fn finish_initial_frame(mut self) -> DisplayList {
+        // Changes made in the initial frame last to the end of the
+        // recording, but cannot leak when the picture is replayed.
+        while let Some(entry) = self.saves.pop() {
+            self.close_canvas_state(entry.kind);
+        }
+        self.list
     }
 }
 

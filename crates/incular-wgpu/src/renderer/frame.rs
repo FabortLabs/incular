@@ -33,8 +33,11 @@ impl FrameTally {
             DrawBatch::StencilRRect { .. } | DrawBatch::StencilPath { .. }
         );
         self.has_destination_blend |= batch_reads_destination(batch);
-        self.reads_destination_in_blend |=
-            matches!(batch, DrawBatch::Blend { mode, .. } if mode.requires_destination_read());
+        self.reads_destination_in_blend |= matches!(
+            batch,
+            DrawBatch::Blend { instance, .. }
+                if instance.options[3] != PRECISE_OPACITY_RESTORE
+        ) && batch_reads_destination(batch);
         match batch {
             DrawBatch::Rectangles { clip, instances } if *clip != ClipState::Empty => {
                 self.rectangles += instances.len();
@@ -420,7 +423,7 @@ impl WgpuRenderer {
             if !batch_reads_destination(batch) {
                 continue;
             }
-            let plan = if let DrawBatch::Backdrop { layer, .. } = batch {
+            let plan = if let DrawBatch::Backdrop { layer, group, .. } = batch {
                 let plan = plans[next_plan];
                 next_plan += 1;
                 if plan.is_idle() {
@@ -430,6 +433,9 @@ impl WgpuRenderer {
                     self.counters.backdrop_results_reused += 1;
                     if let Some(entry) = self.effect_cache.get_mut(layer) {
                         entry.last_used_frame = self.counters.frames;
+                    }
+                    if let Some(group) = group {
+                        self.render_backdrop_restore_group(*layer, group, scale)?;
                     }
                     continue;
                 }
@@ -475,13 +481,13 @@ impl WgpuRenderer {
                     sample,
                     op,
                     region,
+                    group,
                 },
                 Some(plan),
             ) = (batch, plan)
             {
-                // The target as painted so far is the backdrop; the
-                // `Filtered` batch after this one draws the filtered copy
-                // into the same target, so nothing flips.
+                // The target as painted so far is the backdrop. A later
+                // batch restores the filtered copy or the isolated group.
                 let current = targets.current(current_first).clone();
                 self.execute_backdrop(
                     *layer,
@@ -494,6 +500,29 @@ impl WgpuRenderer {
                     height,
                     scale,
                 )?;
+                if let Some(group) = group {
+                    self.render_backdrop_restore_group(*layer, group, scale)?;
+                }
+                segment_start = index + 1;
+                continue;
+            }
+
+            #[cfg(not(incular_d3d11))]
+            if let DrawBatch::Blend { clip, instance, .. } = batch
+                && instance.options[3] == PRECISE_OPACITY_RESTORE
+            {
+                let current = targets.current(current_first).clone();
+                let (draws, text, copied) = self.render_precise_opacity_restore(
+                    batch,
+                    *clip,
+                    *instance,
+                    &active_stencils,
+                    &current,
+                    scale,
+                )?;
+                draw_calls += draws;
+                text_draw_calls += text;
+                passes += u32::from(copied);
                 segment_start = index + 1;
                 continue;
             }
@@ -571,6 +600,93 @@ impl WgpuRenderer {
         text_draw_calls += text;
         passes += 1;
         Ok((current_first, draw_calls, text_draw_calls, passes))
+    }
+
+    /// Renders the byte-exact restoration in place. Only the receiving
+    /// device pixels are copied out; neighboring content stays in the
+    /// original target and no full-frame ping-pong texture is needed.
+    #[cfg(not(incular_d3d11))]
+    fn render_precise_opacity_restore(
+        &mut self,
+        batch: &DrawBatch,
+        clip: ClipState,
+        instance: GpuCompositeInstance,
+        stencils: &[DrawBatch],
+        current: &OffscreenTarget,
+        scale: f32,
+    ) -> Result<(u32, u32, bool), RendererError> {
+        let (width, height) = (self.target_width, self.target_height);
+        let Some(visible) = clip_device_region(clip, scale, width, height) else {
+            return Ok((0, 0, false));
+        };
+        // These quads come from a device-rounded offscreen allocation.
+        let [x, y, w, h] = instance.rect;
+        let dx = |x: f32| (((x + 1.) * 0.5 * width as f32).round()) as u32;
+        let dy = |y: f32| (((1. - y) * 0.5 * height as f32).round()) as u32;
+        let x0 = dx(x).max(visible.x);
+        let y0 = dy(y).max(visible.y);
+        let x1 = dx(x + w).min(visible.right());
+        let y1 = dy(y + h).min(visible.bottom());
+        if x1 <= x0 || y1 <= y0 {
+            return Ok((0, 0, false));
+        }
+        let (copy_width, copy_height) = (x1 - x0, y1 - y0);
+        let snapshot = self.take_effect_temp(copy_width, copy_height);
+        let mut batch = batch.clone();
+        let DrawBatch::Blend { instance, .. } = &mut batch else {
+            unreachable!("an opacity restore is a blend");
+        };
+        instance.color = [x0 as f32, y0 as f32, 0., 0.];
+        instance.options[1] = copy_width as f32;
+        instance.options[2] = copy_height as f32;
+        let span = BatchSpan::new(stencils, std::slice::from_ref(&batch));
+        self.prepare_batch_capacity(span);
+        self.upload_instance_data(span, scale, width, height);
+        self.prepare_image_bind_groups(span);
+        let stencil = self.offscreen_stencil(current.width, current.height, span);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("incular precise opacity restore"),
+            });
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &current._color,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &snapshot._color,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: copy_width,
+                height: copy_height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let rendered = self.encode_batches(
+            &mut encoder,
+            &current.color_view,
+            stencil.as_ref(),
+            span,
+            width,
+            height,
+            scale,
+            wgpu::Color::TRANSPARENT,
+            Some(&snapshot.color_view),
+            true,
+        );
+        if rendered.is_ok() {
+            self.submit(encoder);
+            self.counters.opacity_restore_destination_texels +=
+                u64::from(copy_width) * u64::from(copy_height);
+        }
+        self.recycle_effect_temp(snapshot);
+        rendered.map(|(draws, text)| (draws, text, true))
     }
 
     #[expect(
@@ -672,6 +788,17 @@ impl WgpuRenderer {
         // Includes source retirement for this scene in the frame's counters.
         let before = self.counters;
         self.release_opacity_sources(list.retired_opacity_sources());
+        // These entries refer only to the previously submitted display list.
+        // Reuse the allocations, never their pixels or occurrence identity.
+        let canvas_group_count = std::mem::take(&mut self.canvas_group_count);
+        for index in 0..canvas_group_count {
+            let layer = incular_painting::LayerId::canvas_group(index);
+            self.release_opacity_sources(&[layer]);
+            if let Some(entry) = self.effect_cache.remove(&layer) {
+                self.remove_effect_cache_bytes(entry.bytes);
+                self.offscreen_target_pool.recycle(entry.target);
+            }
+        }
         if !self.retained_layer_images.is_empty() {
             self.retained_layer_images
                 .retain(|_, image| image.is_live());
@@ -1034,6 +1161,56 @@ mod opacity_source_lifetime {
     use super::*;
     use incular_core::Color;
     use incular_rendering::LayerTree;
+
+    #[test]
+    fn morphology_caches_follow_the_content_of_a_same_size_crop() {
+        use incular_rendering::MorphologyOp;
+
+        let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+            Ok(renderer) => renderer,
+            Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+                eprintln!("No GPU renderer for morphology cache check: {error}");
+                return;
+            }
+            Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+        };
+        renderer.target_width = 16;
+        renderer.target_height = 16;
+        let layer = LayerTree::new().create_transform(Transform::IDENTITY);
+        let tile = |x, y, width, height| {
+            Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
+        };
+        let commands = [PaintCommand::Rect {
+            rect: tile(3., 3., 4., 4.),
+            color: Color::WHITE,
+        }];
+        let render = |renderer: &mut WgpuRenderer, x| {
+            let group = LayerGroup {
+                commands: &commands,
+                scale: 1.,
+                layer,
+                generation: 42,
+                bounds: tile(-8. + x, -8., 32., 32.),
+                parent_clip: ClipState::Unbounded,
+                translation: Offset::new(x, 0.),
+            };
+            assert!(
+                renderer
+                    .lower_morphology_group(group, MorphologyOp::Dilate, [2, 2], None)
+                    .unwrap()
+                    .is_some()
+            );
+            let source = &renderer.offscreen_cache[&layer];
+            assert_eq!((source.width, source.height), (20, 20));
+            (source.revision, renderer.effect_cache[&layer].revision)
+        };
+        let first = render(&mut renderer, 0.);
+        assert_eq!(first, render(&mut renderer, 0.));
+        let moved = render(&mut renderer, 2.);
+        assert_ne!(first.0, moved.0);
+        assert_ne!(first.1, moved.1);
+        assert_eq!(moved, render(&mut renderer, 2.));
+    }
 
     #[test]
     fn withdrawn_opacity_sources_leave_the_live_window_cache_on_the_next_render_attempt() {

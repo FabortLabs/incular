@@ -404,3 +404,134 @@ fn empty_preview_toolbar_stays_usable_and_keeps_search_focus_at_every_reference_
     tap(&mut runtime, "preview.restart.host");
     assert_eq!(restart_count.get(), 1);
 }
+
+#[test]
+fn filtering_an_earlier_gallery_entry_does_not_remount_the_focused_preview() {
+    use incular_widgets::{
+        EditableText, TextEditingController, TextEditingValue,
+        widget_previews::{PreviewBuilder, PreviewGallery, PreviewGalleryEntry},
+    };
+
+    const RETAINED: &str = "preview-retained-editable";
+    let search = PreviewSearch::default();
+    let focus = FocusNode::new();
+    let editor = TextEditingController::new();
+    editor.set_value(TextEditingValue::new("draft"));
+    let entry = |name: &str, child| {
+        let mut preview = PreviewBuilder::new();
+        preview.name = Some(name.to_owned());
+        PreviewGalleryEntry::new(preview.build(), child)
+    };
+    let entries = [
+        entry("another", Text::new("Earlier preview").into()),
+        entry(
+            "editable",
+            Widget::from(EditableText::new(editor.clone()).focus_node(focus.clone()))
+                .with_key(RETAINED),
+        ),
+    ];
+    let gallery = Builder::new({
+        let search = search.clone();
+        move |_| {
+            let matcher = search.matcher();
+            PreviewGallery::new_keyed(
+                entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| {
+                        matcher.matches(entry.preview.group(), entry.preview.name(), "", "")
+                    })
+                    .map(|(index, entry)| (index as u64, entry.clone())),
+                "https://example.invalid",
+            )
+            .into()
+        }
+    });
+    let mut runtime =
+        Runtime::new(Directionality::new(TextDirection::Ltr, gallery).into()).unwrap();
+    let bounds = Constraints::tight(Size::new(400., 300.));
+    runtime.run_frame(bounds).unwrap();
+    let element = runtime.tree().element_with_key(&RETAINED.into()).unwrap();
+    focus.request_focus();
+    runtime.run_frame(bounds).unwrap();
+    assert!(focus.has_focus());
+
+    // Establish a caret after focusing: some platforms select the draft on focus.
+    let caret = TextSelection::collapsed(5);
+    editor.set_selection(caret);
+    search.set_query("editable");
+    runtime.run_frame(bounds).unwrap();
+    assert_eq!(
+        runtime.tree().element_with_key(&RETAINED.into()),
+        Some(element)
+    );
+    assert!(focus.has_focus());
+    assert_eq!(editor.text(), "draft");
+
+    search.clear();
+    runtime.run_frame(bounds).unwrap();
+    assert_eq!(
+        runtime.tree().element_with_key(&RETAINED.into()),
+        Some(element)
+    );
+    assert!(focus.has_focus());
+    assert_eq!(editor.selection(), caret);
+    let _ = runtime.handle_input(InputEvent::Text("!".to_owned()));
+    assert_eq!(editor.text(), "draft!");
+}
+
+#[test]
+fn preview_viewport_below_search_toolbar_routes_wheel_to_tall_gallery() {
+    use incular_widgets::{
+        ConstrainedBox, Expanded, LayoutBuilder, ScrollController, SingleChildScrollView, SizedBox,
+        widget_previews::{PreviewBuilder, PreviewGallery, PreviewGalleryEntry},
+    };
+    let scroll = ScrollController::new();
+    let controller = scroll.clone();
+    let viewport = Builder::new(move |_| {
+        let gallery = PreviewGallery::new(
+            [PreviewGalleryEntry::new(
+                PreviewBuilder::new().build(),
+                SizedBox::new().height(920.),
+            )],
+            "https://example.invalid",
+        );
+        let controller = controller.clone();
+        LayoutBuilder::new(move |_, bounds| {
+            let content = ConstrainedBox::new(
+                Constraints::new(
+                    bounds.max_width(),
+                    bounds.max_width(),
+                    bounds.min_height(),
+                    f32::INFINITY,
+                ),
+                gallery.clone(),
+            );
+            SingleChildScrollView::new(content)
+                .controller(controller.clone())
+                .into()
+        })
+        .into()
+    });
+    let root = Directionality::new(
+        TextDirection::Ltr,
+        Column::new([
+            Widget::from(SizedBox::new().height(32.)),
+            Expanded::new(viewport).into(),
+        ]),
+    );
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    let bounds = Constraints::tight(Size::new(800., 600.));
+    runtime.run_frame(bounds).unwrap();
+    assert_eq!(scroll.viewport_extent(), 568.);
+    assert!(
+        scroll.max_offset() >= 352.,
+        "gallery content was clipped before scrolling"
+    );
+    let _ = runtime.handle_input(InputEvent::ScrollAt {
+        position: Offset::new(400., 300.),
+        delta: Offset::new(0., 1200.),
+    });
+    runtime.run_frame(bounds).unwrap();
+    assert_eq!(scroll.offset(), scroll.max_offset());
+}

@@ -227,3 +227,39 @@ INCULAR_FLUTTER_TEST_FONT_PATH=/path/to/FlutterTest.ttf \
   cargo test --locked --offline -j1 -p incular-wgpu --features vulkan \
   --lib embedded_flutter_test_square_device_phase_control -- --test-threads=1
 ```
+
+### Independent check of the two TrueType interpreter conventions
+
+A repeat of the unchanged Linux width case after the Canvas compositing
+changes retained exactly 1,007,160 of 1,008,000 matching editor-band
+pixels. The 840 differences are still glyph-edge samples; the highlight
+bounds remain (0,847)–(546,984) on both sides. Replaying the unchanged
+height case gives 1,007,412 of 1,008,000 exact samples and 588 differences
+confined to the same two glyph-edge rows, with matching selection bounds.
+
+On the same embedded FlutterTest font, the independent FreeType 2.13.3
+probe rasterizes `H` at 42 ppem. It checks every sample, not only the
+bitmap dimensions: interpreter 35 produces 42 × 42 solid samples;
+interpreter 40 produces 42 × 43, with two alpha-128 outer rows and
+41 solid rows. The observed Flutter golden matches the first mask
+shape; the existing Incular mask matches the second in row structure.
+This diagnostic does not inspect Flutter's internal interpreter flag.
+
+The [OpenType instruction specification](https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#measure-point-size)
+defines `MPS` in 26.6 point units, as Skrifa implements it. [FreeType's
+legacy interpreter](https://github.com/freetype/freetype/blob/VER-2-13-3/src/truetype/ttinterp.c#L2451-L2474)
+returns integer pixels per em for this instruction instead. The
+comparison therefore does not justify globally replacing the
+spec-compliant behavior. A production fix would need a deliberate
+legacy interpreter mode and regressions on normal fonts. The
+diagnostic is not linked into Incular and does not change wgpu or
+either original disposition.
+
+```sh
+p=audits/flutter-3.50.0-parity
+font=/path/to/FlutterTest-embedded.ttf # use the font extracted by the replay above
+cc -Wall -Wextra -Werror $(pkg-config --cflags freetype2) \
+  "$p/probe-freetype-selection-glyph.c" $(pkg-config --libs freetype2) \
+  -o /tmp/incular-selection-glyph
+/tmp/incular-selection-glyph "$font"
+```

@@ -925,3 +925,135 @@ The [long press mask recheck](upstream-current-route-aspect-and-long-press.md#lo
 repairs a historical mismatch: changing buttons before the hold
 deadline cancels the pending long press without affecting the next
 press or an already accepted hold.
+
+## Live worktree progress
+
+- 5 December 2026. Compared 8,645 of 8,856 original Flutter registrations
+  (97.62%), with 7,998 matches. The bounded foreground blur scale and
+  quarter-turn fix passed pinned Flutter and mounted Vulkan checks. This
+  was an additional probe, so the registration counts are unchanged.
+  Next, investigate bounded diagonal placement against Impeller.
+
+- 5 December 2026. Compared 8,645 of 8,856 original registrations (97.62%),
+  with 7,998 matches. Pinned Flutter and mounted Vulkan verified the
+  [bounded foreground diagonal fix](upstream-image-filter-lifecycle.md#bounded-foreground-gaussian-under-diagonal-placement).
+  The foreground and backdrop probes reproduced clear corner samples in
+  Incular where Impeller produced a halo. Both fixes passed pinned
+  Flutter and Vulkan, with 33 focused Rust checks passing across mounted
+  filters, filter configuration, and shader readback. Docs lint and type
+  checks passed. The original counts are unchanged.
+
+- 5 December 2026. Started the remaining bounded halo-edge comparison.
+  The existing half-alpha red and opaque blue control records matching
+  color exclusion and normalization, with a wider extent in Incular.
+  Pinned six additional Impeller scanlines. A radius-only change
+  regressed sigma 3 and a previously matched neighboring-color edge,
+  so the exact halo remains open. Next, diagnose the Shader Model 5
+  build failure blocking default Windows renderer comparisons.
+
+- 5 December 2026. Compared 8,645 of 8,856 original registrations (97.62%),
+  with 7,998 matches. The default Windows D3D11 renderer now builds,
+  and every emitted Shader Model 5 entry point passes the native compiler.
+  Both the Hello and Canvas layers examples opened without a renderer
+  error in the final runs. Vulkan coverage and filter checks passed.
+  Next, isolate three Canvas image color-byte differences reproduced on
+  Windows Vulkan with the branch's original shaders.
+
+- 5 December 2026. The Windows formatter now checks large packages in
+  batches. The check completed within Windows' command-line length
+  limit and reported existing formatting drift. The native
+  shader recheck and 33 focused Vulkan shader, coverage, sampling, and
+  difference-clip tests passed. Workspace Clippy and rustdoc still
+  report the existing `incular-core` lint failures and `incular-assets`
+  broken documentation links.
+
+- 5 December 2026. DX12 reproduced the same three baseline Canvas image
+  byte differences as Vulkan. Premultiplying in the ordinary image
+  fragment shader produced the same output. These authored cases are
+  outside the original tally.
+
+- 5 December 2026. A real browser smoke run caught zero WebGL2 frames
+  because the clip layout required a fragment storage buffer. The
+  browser renderer now packs the same clip records into an unsigned
+  texture. Quarter-row search, mip-chain sampling, and interpolation
+  also use WebGL2-compatible operations. Canvas layers presented on
+  WebGPU and WebGL2 after these fixes. Native D3D11 shader compilation,
+  workspace check, and 40 targeted Vulkan shader, coverage, and
+  projective tests passed.
+
+- 6 December 2026. The final browser smoke run presented one WebGPU
+  frame and eleven WebGL2 frames, with nonblank Canvas layers captures.
+  Windows Vulkan still differed in four vertex pixel comparisons
+  with the original native interpolation. The next renderer comparison
+  is the vertex color and texture-coordinate rounding in those cases.
+
+- 6 December 2026. Compared 8,645 of 8,856 original registrations (97.62%),
+  with 7,998 matches. The unshaded vertex-color rounding fix matches
+  three fresh Flutter fixture frames on both Windows Vulkan and DX12.
+  Next, compare the ordinary Canvas image pixel with matched coverage
+  and a two-level red difference.
+
+- 6 December 2026. The fractional Canvas image edge fix matches all
+  4,800 fixture pixels on both Windows Vulkan and DX12. The three
+  Vulkan image-edge checks passed. The original-case tally is 8,645
+  compared and 7,998 matches. Next, isolate the two atlas Overlay
+  bytes against a fresh Flutter capture.
+
+- 6 December 2026. Atlas Overlay now matches the two previously
+  differing red bytes. Windows Vulkan and DX12 match all 3,520 atlas
+  pixels from the fresh Flutter capture. The original-case tally is
+  8,645 compared and 7,998 matches. Next, test byte rounding after
+  shader dither in the remaining shaded vertex comparisons.
+
+- 6 December 2026. The shaded vertex rounding fix passed all seven
+  vertex tests on Windows Vulkan and DX12. The three fresh Flutter
+  captures matched 4,864 fixture pixels. Original registrations remain
+  at 8,645 of 8,856 compared (97.62%), with 7,998 matches.
+
+- 6 December 2026. Pushed nine parity commits through `1528e5689`
+  to `origin/flutter-3.50-parity`. The audit still covers 8,645 of
+  8,856 original cases (97.62%), with 7,998 matches. The next probe
+  separates bounded blur's halo edge from the source snapshot's
+  pixel alignment and the position of its sampling rectangle.
+
+- 6 December 2026. Pixel-aligned bounded foreground blur now matches four
+  exact Flutter halo scanlines and the offset red-blue sampling-rectangle
+  case. The pinned Impeller probe, focused Vulkan tests, D3D11 shader
+  validation, WebGPU and WebGL2 example smoke checks, and the workspace
+  compile check passed. These authored probes leave the original tally at
+  8,645 of 8,856 compared (97.62%), with 7,998 matches. Next is fractional
+  source placement, where Impeller's halo shifts by a pixel at a half-pixel
+  origin.
+
+- 6 December 2026. Full-resolution bounded blur now keeps the fractional
+  snapshot origin and matches the five Flutter placement positions for
+  each of the four exact scanlines. Pinned Impeller passed the bounded
+  probe and Flutter's default test renderer passed both placement tests.
+  The separate unbounded scaled Gaussian control varies by one alpha
+  level under Impeller. The original tally remains 8,645 of 8,856
+  compared (97.62%), with 7,998 matches. Next are the wider bounded halos,
+  starting with sigma 5 through 12 across the first downsample transition.
+
+- 6 December 2026. Applied the calibrated sigma before selecting the
+  full-resolution bounded blur path. The paired tests now compare 40 exact
+  scanlines across four sigmas, two source widths, and five placements.
+  Original coverage remains 8,645 of 8,856 (97.62%), with 7,998 matches.
+  At sigma 6 a four-pixel source shows a wider halo on Incular, x13 through
+  x50 versus x20 through x43 on Flutter. Wider kernels now have reference
+  scanlines at sigma 6, 8, and 12 to guide the downsample work.
+
+- 6 December 2026. Pushed the three bounded foreground blur follow-ups
+  through 08697b0ae to origin/flutter-3.50-parity. The original centered
+  and translated Flutter widget blur registrations were already paired
+  matches. The current probes cover bounded raster behavior absent from
+  those registrations. The paired tally remains 8,645 of 8,856 (97.62%),
+  with 7,998 matches. Work continues on the downsampled halo.
+
+- 6 December 2026. Bounded foreground blur now matches eight downsampled
+  Flutter scanlines at sigma 6, 8, and 12 across integral and half-pixel
+  placements. The sigma-6 halo with a four-pixel source reduces from
+  x13..50 to the reference x20..43. Half- and quarter-resolution paths
+  mask the four prefilter taps before convolving, then expand the
+  normalized output. The audit still has 8,645 of 8,856 original cases
+  compared (97.62%), with 7,998 matches. Next are the wider 1/8 and 1/16
+  paths, where Impeller changes the tap count.

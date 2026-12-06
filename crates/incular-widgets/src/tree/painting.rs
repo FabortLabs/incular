@@ -48,6 +48,71 @@ mod paint_phase_tests {
     }
 
     #[test]
+    fn reentry_of_a_dirty_retained_child_does_not_reuse_its_old_picture() {
+        use crate::{RepaintBoundary, Row};
+
+        let mut tree = WidgetTree::new();
+        let directory = std::env::temp_dir().join(format!(
+            "incular-reentrant-paint-child-{}",
+            std::process::id()
+        ));
+        tree.set_recursion_report_directory(&directory);
+        let red = Color::rgba(190, 20, 30, 255);
+        let blue = Color::rgba(30, 60, 190, 255);
+        let target = |color| Widget::box_(Size::new(30., 20.), color).with_key("target");
+        let left = RepaintBoundary::new(target(Color::WHITE));
+        let right = RepaintBoundary::new(Widget::box_(Size::new(20., 20.), blue));
+        tree.mount(
+            Row::new([Widget::from(left), right.into()])
+                .text_direction(TextDirection::Ltr)
+                .into(),
+        )
+        .unwrap();
+        let viewport = Constraints::tight(Size::new(100., 40.));
+        tree.layout(viewport).unwrap();
+        let initial = tree.paint();
+        let element = tree.element_with_key(&"target".into()).unwrap();
+        let render = tree.render_id(element).unwrap();
+        let painted = |list: &DisplayList| {
+            list.commands()
+                .iter()
+                .filter_map(|command| match command {
+                    PaintCommand::Rect { color, .. } => Some(*color),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(painted(&initial), [Color::WHITE, blue]);
+
+        tree.update(element, target(red)).unwrap();
+        tree.layout(viewport).unwrap();
+        let constraints = tree
+            .render_live(render, "test painter is still mounted")
+            .constraints;
+        let failure = catch_unwind(AssertUnwindSafe(|| {
+            let _active = tree.guard_render(FramePhase::Paint, render, constraints);
+            let _ = tree.paint();
+        }));
+        assert!(failure.is_err());
+        let report = tree.last_recursion_report().expect("structured report");
+        assert_eq!(report.phase, FramePhase::Paint);
+        assert!(report.reentered);
+        assert!(
+            report
+                .repeated_node
+                .contains(&format!("RenderObjectId({:?})", render.0))
+        );
+        assert!(!report.backtrace.is_empty());
+
+        let corrected = tree.paint();
+        assert_eq!(painted(&corrected), [red, blue]);
+        assert_eq!(tree.render_id(element), Some(render));
+        assert_eq!(painted(&tree.paint()), [red, blue]);
+        tree.verify_invariants().unwrap();
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
     fn a_retained_boundary_paints_without_an_external_compositing_bits_step() {
         let mut tree = WidgetTree::new();
         tree.mount(
@@ -70,8 +135,7 @@ mod paint_phase_tests {
 
 use super::rendering::{image_fit_rects_scaled, image_repeat_destinations};
 use super::text::{
-    selection_rects, text_field_caret_geometry, text_field_content_top, text_field_display_offset,
-    with_text_field_display,
+    selection_rects, text_field_content_top, text_field_display_offset, with_text_field_display,
 };
 
 /// A zero-paint viewport keeps its laid-out children but submits none.
@@ -90,7 +154,7 @@ pub(super) fn children_hidden_by_empty_extent(node: &RenderNode) -> bool {
 
 /// The paintable subset. Hidden viewport, IndexedStack and paragraph
 /// children keep retained state and pending paint until reattached.
-fn visible_paint_children(node: &RenderNode) -> &[RenderObjectId] {
+pub(super) fn visible_paint_children(node: &RenderNode) -> &[RenderObjectId] {
     if children_hidden_by_empty_extent(node) {
         &[]
     } else if let Some(order) = node
@@ -414,7 +478,7 @@ fn editable_pointer_annotation<'a>(
     let layout = node.text_layout()?;
     let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
     let top = text_field_content_top(
-        field.multiline,
+        field,
         node.size.height,
         layout.metrics.line_height,
         field.content_padding,
@@ -908,6 +972,35 @@ impl WidgetTree {
         }
         let layer = repaint_boundary_layer(node)?;
         let bounds = Rect::from_origin_size(Offset::ZERO, node.size);
+        self.compositor
+            .record_offset_layer_for_image(layer, bounds, pixel_ratio)
+    }
+
+    /// Records the entire last painted view without inserting a repaint
+    /// boundary or advancing the frame. Native surfaces outside the retained
+    /// compositor are not part of this recording.
+    #[must_use]
+    pub fn record_painted_view_for_image(
+        &mut self,
+        pixel_ratio: f64,
+    ) -> Option<incular_rendering::LayerImageScene> {
+        let render = self.render_id(self.root?)?;
+        let node = self.renders.get(render.0)?;
+        if !node.participates_in_paint()
+            || node.geometry.constraints.is_none()
+            || node.dirty.contains(DirtyFlags::LAYOUT)
+            || node.subtree_needs_paint
+        {
+            return None;
+        }
+        let viewport = self.environment().viewport;
+        let size = if viewport.width > 0. && viewport.height > 0. {
+            viewport
+        } else {
+            node.size
+        };
+        let layer = self.compositor.root()?;
+        let bounds = Rect::from_origin_size(Offset::ZERO, size);
         self.compositor
             .record_offset_layer_for_image(layer, bounds, pixel_ratio)
     }
@@ -1472,8 +1565,8 @@ impl WidgetTree {
         })
     }
 
-    /// UIKit's interceptor receives a native down even when another
-    /// framework surface covers the view. Decline that addressed contact
+    /// The Darwin interceptor receives a native down even when another
+    /// framework surface covers the view. Decline that current contact
     /// before it can reach the native gesture recognizer behind the cover.
     #[doc(hidden)]
     pub fn reject_unrouted_platform_view_touches(
@@ -1483,7 +1576,6 @@ impl WidgetTree {
     ) {
         if event.phase != incular_core::PointerPhase::Down
             || event.kind != incular_core::PointerDeviceKind::Touch
-            || event.embedder_id == 0
         {
             return;
         }
@@ -1528,7 +1620,9 @@ impl WidgetTree {
                     half_open_hit(render.size, Offset::new(local.x as f32, local.y as f32))
                 })
             {
-                marker.controller.reject_gesture(event.embedder_id);
+                marker
+                    .controller
+                    .reject_intercepted_darwin_touch(event.embedder_id);
             }
         }
     }
@@ -1775,7 +1869,7 @@ impl WidgetTree {
             id,
             &hit_children,
             node.wheel_state(),
-            point,
+            self.matrix_scroll_child_point(node, point, current, child_origin),
             child_origin,
             want_target,
             precise,
@@ -2049,7 +2143,9 @@ impl WidgetTree {
             }
             RenderKind::FittedBox { .. } => !self.fitted_content_is_visible(id),
             RenderKind::Transform { .. } => {
-                flow_child_hidden(kind) || self.hides_transform_paint(id)
+                flow_child_hidden(kind)
+                    || kind.collapses_source_matrix_paint()
+                    || self.hides_transform_paint(id)
             }
             RenderKind::Affine { .. } | RenderKind::Scale { .. } | RenderKind::Rotation { .. } => {
                 self.hides_transform_paint(id)
@@ -2611,7 +2707,20 @@ impl WidgetTree {
         self.render_live_mut(id, "retained render must remain live")
             .dirty
             .remove(DirtyFlags::PAINT);
-        if let Some(layer) = picture_layer {
+        if matches!(&*kind, RenderKind::TwoDimensionalScrollView { .. }) {
+            let node = self
+                .renders
+                .get_mut(id.0)
+                .expect("painted grid must remain live");
+            if node
+                .object
+                .layers
+                .update_grid_edge_picture(&mut self.compositor, &picture, bounds)
+                && let Some(element) = self.element_for_render(id)
+            {
+                self.sync_render_children(element);
+            }
+        } else if let Some(layer) = picture_layer {
             self.compositor
                 .update_picture_if_changed(layer, &picture, bounds);
         }
@@ -2975,12 +3084,9 @@ impl WidgetTree {
         indicator.paint_glow(cache, size);
     }
 
-    /// A scroll view's scrollbar as it paints now: geometry, corner radius,
-    /// and the faded track and thumb colors.
-    fn scrollbar_paint(
-        &self,
-        id: RenderObjectId,
-    ) -> Option<(ScrollbarGeometry, f32, Color, Color)> {
+    /// A scroll view's scrollbar as it paints now: geometry and the faded
+    /// track and thumb colors.
+    fn scrollbar_paint(&self, id: RenderObjectId) -> Option<(ScrollbarGeometry, Color, Color)> {
         // The same geometry pointer handling uses: along the scroll axis, and
         // absent where the scroll behavior gives the view no scrollbar.
         let (controller, geometry) = self.scrollbar_local_geometry(id)?;
@@ -2998,23 +3104,22 @@ impl WidgetTree {
             alpha: (f32::from(color.alpha) * opacity).round() as u8,
             ..color
         };
-        Some((
-            geometry,
-            style.width * 0.5,
-            faded(style.track_color),
-            faded(style.thumb_color),
-        ))
+        Some((geometry, faded(style.track_color), faded(style.thumb_color)))
     }
 
     /// Paints a scroll view's scrollbar track into its picture. The thumb
     /// lives on its own layer ([`Self::sync_scrollbar_thumb`]).
+    ///
+    /// The neutral desktop ScrollBehavior creates a RawScrollbar without a
+    /// radius or shape. Rounded thumbs belong to explicitly styled controls
+    /// and must not change this decoration's edges.
     pub(super) fn paint_scrollbar(&self, id: RenderObjectId, cache: &mut DisplayList) {
-        if let Some((geometry, radius, track, _)) = self.scrollbar_paint(id)
+        if let Some((geometry, track, _)) = self.scrollbar_paint(id)
             && track.alpha > 0
         {
-            cache.push(PaintCommand::RRect {
-                rrect: RRect::uniform(geometry.track, radius),
-                brush: track.into(),
+            cache.push(PaintCommand::Rect {
+                rect: geometry.track,
+                color: track,
             });
         }
     }
@@ -3022,7 +3127,7 @@ impl WidgetTree {
     /// Whether a scroll view's scrollbar paints a track now.
     pub(super) fn scrollbar_track_visible(&self, id: RenderObjectId) -> bool {
         self.scrollbar_paint(id)
-            .is_some_and(|(_, _, track, _)| track.alpha > 0)
+            .is_some_and(|(_, track, _)| track.alpha > 0)
     }
 
     /// Moves a scroll view's scrollbar thumb layer to where the thumb is
@@ -3032,9 +3137,8 @@ impl WidgetTree {
             .scrollbar_paint(id)
             .filter(|(.., thumb)| thumb.alpha > 0)
             .map(
-                |(geometry, radius, _, color)| crate::render_object::ScrollbarThumbPaint {
+                |(geometry, _, color)| crate::render_object::ScrollbarThumbPaint {
                     rect: geometry.thumb,
-                    radius,
                     color,
                 },
             );
@@ -3308,9 +3412,10 @@ impl WidgetTree {
             kind => hit_child_origin(kind, current),
         };
         let hit_children = self.hit_children(id, node);
+        let children_point = self.matrix_scroll_child_point(node, point, current, child_origin);
         for child in hit_children.iter().rev() {
             let Some(child_point) =
-                wheel_child_hit_point(node.wheel_state(), *child, point, child_origin)
+                wheel_child_hit_point(node.wheel_state(), *child, children_point, child_origin)
             else {
                 continue;
             };
@@ -3351,7 +3456,8 @@ impl WidgetTree {
             }
         }
         if matches!(node.object.kind(), RenderKind::Positioned { .. })
-            || delegates_transformed_hits(node.object.kind())
+            || (delegates_transformed_hits(node.object.kind())
+                && !matches!(node.object.kind(), RenderKind::FittedBox { .. }))
         {
             return false;
         }
@@ -3400,11 +3506,11 @@ impl WidgetTree {
                     f64::from(local.x),
                     f64::from(local.y),
                 ))?;
-                let values = matrix.columns();
-                let w = values[3] * position.x + values[7] * position.y + values[15];
+                // Like Flutter's inverse planar hit map, either finite
+                // nonzero divisor is valid. Camera clipping is paint-only;
+                // unproject_xy_plane already rejects the inverse horizon.
                 let local = Offset::new(position.x as f32, position.y as f32);
-                return (w > 0. && local.x.is_finite() && local.y.is_finite())
-                    .then_some((local, false));
+                return (local.x.is_finite() && local.y.is_finite()).then_some((local, false));
             }
             let transform = self.child_content_transform(id);
             let unprojected = transform.inverse_transform_point(local)?;
@@ -3422,12 +3528,21 @@ impl WidgetTree {
         } else {
             local
         };
-        // Flutter RenderTransform forwards the hit without testing its
-        // own box, even when transformHitTests is false. A child Transform
-        // can move its real target outside that box. Other specialized
-        // render objects keep their explicit box/overflow policy.
-        if matches!(kind, RenderKind::Transform { .. }) {
+        // Flutter's RenderTransform and RenderFollowerLayer delegate the
+        // hit to the child without imposing a layout rectangle. A nested
+        // transform can move its actual target outside that rectangle.
+        if matches!(
+            kind,
+            RenderKind::Transform { .. } | RenderKind::Follower { .. }
+        ) {
             return Some((local, false));
+        }
+        if matches!(kind, RenderKind::FittedBox { .. }) {
+            let child = self.renders.get(node.children.first()?.0)?;
+            // FittedBox first gates on its own layout rectangle, then lets
+            // the child decide the hit in mapped coordinates. The child
+            // can itself transform content beyond its ordinary rectangle.
+            return (child.size.width > 0. && child.size.height > 0.).then_some((local, false));
         }
         let child_size = node
             .children
@@ -3515,10 +3630,26 @@ impl WidgetTree {
                     }
                     _ => hit_child_origin(kind, current),
                 };
+                point = self.matrix_scroll_child_point(node, point, current, origin);
                 point = wheel_child_hit_point(node.wheel_state(), next, point, origin)?;
             }
         }
         None
+    }
+
+    /// Keep the ordinary viewport's own hit surface stationary, but give
+    /// its child visitor the inverse of the affine transform used by paint.
+    /// The shader-based warp deliberately never takes this path.
+    fn matrix_scroll_child_point(
+        &self,
+        node: &RenderNode,
+        point: Offset,
+        viewport: Offset,
+        plain_child_origin: Offset,
+    ) -> Offset {
+        self.automatic_matrix_content(node)
+            .and_then(|matrix| matrix.inverse_transform_point(point - viewport))
+            .map_or(point, |local| local + plain_child_origin)
     }
 
     /// The same coordinate path used by hit testing, not by paint.
@@ -3554,7 +3685,9 @@ impl WidgetTree {
             current = parent;
             node = self.renders.get(parent.0)?;
             let origin = self.hit_origin(parent, node, Offset::ZERO);
-            let to_parent = if hit_test_transforms_children(node.object.kind()) {
+            let to_parent = if let Some(matrix) = self.automatic_matrix_content(node) {
+                CoreTransform::translation(origin).then(matrix)
+            } else if hit_test_transforms_children(node.object.kind()) {
                 CoreTransform::translation(origin).then(self.child_content_transform(parent))
             } else {
                 CoreTransform::translation(hit_child_origin(node.object.kind(), origin))
@@ -3785,13 +3918,54 @@ impl WidgetTree {
         // The thumb runs along the scroll axis: a horizontal view gets a
         // horizontal thumb on its bottom edge, a reversed one starts at the
         // far end of the track.
-        let mut geometry = scrollbar_geometry_for_axis(
-            node.size,
-            &controller,
-            controller.scrollbar_style(),
-            axis,
-            reverse,
-        );
+        let style = controller.scrollbar_style();
+        let padding = behavior.automatic_scrollbar_padding;
+        let mut geometry = if padding == incular_config::EdgeInsets::ZERO {
+            let mut geometry =
+                scrollbar_geometry_for_axis(node.size, &controller, style, axis, reverse);
+            if behavior.vertical_scrollbar_on_left {
+                geometry.track.origin.x = 0.;
+                geometry.thumb.origin.x = 0.;
+            }
+            geometry
+        } else {
+            use crate::advanced_scrolling::raw_scrollbar::{RawScrollbarStyle, scrollbar_geometry};
+            use incular_config::AxisDirection;
+            let mut metrics = controller.metrics();
+            metrics.axis_direction = match (axis, reverse) {
+                (incular_config::Axis::Vertical, false) => AxisDirection::Down,
+                (incular_config::Axis::Vertical, true) => AxisDirection::Up,
+                (incular_config::Axis::Horizontal, false) => AxisDirection::Right,
+                (incular_config::Axis::Horizontal, true) => AxisDirection::Left,
+            };
+            let padded = scrollbar_geometry(
+                metrics,
+                controller.content_extent(),
+                RawScrollbarStyle {
+                    thickness: style.width.min(axis.cross_extent(node.size)).max(0.),
+                    min_thumb_extent: style.min_thumb_extent,
+                    min_overscroll_thumb_extent: style.min_thumb_extent,
+                    padding: Some(padding.into()),
+                    ..RawScrollbarStyle::default()
+                },
+                if behavior.vertical_scrollbar_on_left {
+                    TextDirection::Rtl
+                } else {
+                    TextDirection::Ltr
+                },
+                node.size,
+            );
+            ScrollbarGeometry {
+                visible: padded.visible,
+                track: padded.track,
+                thumb: padded.thumb,
+                min_scroll_extent: padded.min_scroll_extent,
+                max_scroll_extent: padded.max_scroll_extent,
+                thumb_travel: padded.thumb_travel,
+                axis,
+                reverse,
+            }
+        };
         // Flutter's `ScrollBehavior.buildScrollbar`: only desktop platforms,
         // and only while the behavior keeps scrollbars, get one; Material's
         // gives horizontal scroll views none.
@@ -3940,6 +4114,12 @@ fn retained_self_hit(kind: Option<&WidgetKind>) -> bool {
             // no hit child, must not intercept the retained tap target.
             match kind.mouse_region_opaque() {
                 Some(opaque) => opaque && kind.hit_test_behavior() == Opaque,
+                // A translucent RawGestureDetector still gets its raw
+                // entry, but with no hit child it does not block a painted
+                // sibling's ordinary gesture (e.g. the route barrier).
+                None if matches!(kind.as_ref(), RawInputKind::RawGestureDetector { .. }) => {
+                    kind.hit_test_behavior() == Opaque
+                }
                 None => kind.hit_test_behavior() != DeferToChild,
             }
         }
@@ -3979,9 +4159,7 @@ fn hit_child_origin(kind: &RenderKind, current: Offset) -> Offset {
             reverse,
             ..
         } => current + scroll_translation(controller, *axis, *reverse),
-        RenderKind::SliverViewport { config } => {
-            current + scroll_translation(&config.controller, config.axis, config.reverse)
-        }
+        RenderKind::SliverViewport { config } => current + sliver_scroll_translation(config),
         _ => current,
     }
 }
@@ -4077,15 +4255,24 @@ fn painted_bounds(commands: &[PaintCommand], size: Size) -> Rect {
     for command in incular_rendering::expand_pictures(commands) {
         let transform = transforms[depth];
         let local = match command {
-            PaintCommand::Rect { rect, .. } | PaintCommand::HardEdgeRect { rect, .. } => {
-                Some(*rect)
-            }
+            PaintCommand::Rect { rect, .. }
+            | PaintCommand::CanvasRect { rect, .. }
+            | PaintCommand::HardEdgeRect { rect, .. }
+            | PaintCommand::ClipBacking { bounds: rect, .. } => Some(*rect),
             PaintCommand::RRect { rrect, .. } | PaintCommand::Border { rrect, .. } => {
                 Some(rrect.rect)
             }
             PaintCommand::LayerImage { destination, .. } => Some(*destination),
-            PaintCommand::FillPath { path, .. } => path.tight_bounds(),
-            PaintCommand::StrokePath { path, stroke, .. } => path.tight_bounds().map(|rect| {
+            PaintCommand::FillPath { path, .. }
+            | PaintCommand::HardEdgePath {
+                path, stroke: None, ..
+            } => path.tight_bounds(),
+            PaintCommand::StrokePath { path, stroke, .. }
+            | PaintCommand::HardEdgePath {
+                path,
+                stroke: Some(stroke),
+                ..
+            } => path.tight_bounds().map(|rect| {
                 let margin = stroke.width.max(0.) * 0.5 * stroke.miter_limit.max(1.);
                 Rect::from_origin_size(
                     Offset::new(rect.origin.x - margin, rect.origin.y - margin),

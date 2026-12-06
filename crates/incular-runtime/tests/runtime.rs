@@ -281,22 +281,33 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
                 transforms.pop();
             }
             PaintCommand::Rect { rect: bounds, .. }
-            | PaintCommand::HardEdgeRect { rect: bounds, .. } => {
+            | PaintCommand::HardEdgeRect { rect: bounds, .. }
+            | PaintCommand::CanvasRect { rect: bounds, .. } => {
                 rect = Some(bounds.origin + *transforms.last().unwrap());
             }
             PaintCommand::GlyphRun { run, .. } => {
                 glyph = Some(run.origin + *transforms.last().unwrap());
             }
             PaintCommand::Image { .. }
+            | PaintCommand::CanvasColor { .. }
+            | PaintCommand::CanvasShader { .. }
+            | PaintCommand::ClipBacking { .. }
+            | PaintCommand::TintedAtlasSprite { .. }
             | PaintCommand::LayerImage { .. }
             | PaintCommand::ClearGlyphRun { .. }
             | PaintCommand::PushSurfacePartition { .. }
             | PaintCommand::PopSurfacePartition
             | PaintCommand::RRect { .. }
             | PaintCommand::Border { .. }
+            | PaintCommand::SolidVertices { .. }
+            | PaintCommand::ColoredVertices { .. }
+            | PaintCommand::GradientVertices { .. }
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
+            | PaintCommand::HardEdgePath { .. }
+            | PaintCommand::FilteredPath { .. }
             | PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRectDifference { .. }
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipOval { .. }
             | PaintCommand::PushClipPath { .. }
@@ -310,6 +321,7 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
             | PaintCommand::PushColorFilter { .. }
             | PaintCommand::PushImageColorFilter { .. }
             | PaintCommand::PushImageOpacity { .. }
+            | PaintCommand::PushCanvasLayer { .. }
             | PaintCommand::PushBlend { .. }
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }

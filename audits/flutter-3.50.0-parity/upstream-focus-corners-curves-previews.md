@@ -204,3 +204,19 @@ offer that separate public lifecycle. The case is now a paired API
 difference. The neighboring detachment test now verifies the explicit
 scope anchor, not the outer widget's element ID. All 13 selected native
 focus tests passed.
+
+### A disabled scope discards a queued request from an editor
+
+The authored pinned case requests focus before the EditableText mounts,
+then adds it under a FocusScope that disallows descendant focus. The
+previous sibling stays focused. Enabling the scope does not replay the
+rejected request; a fresh request focuses the editor and lets it receive
+the supplied text.
+
+The mounted Incular test verifies the same sequence, retains the exact
+editor element through reenabling, and sends actual text input before
+and after the fresh request. Only the input after focus reaches the
+field. An older test looking up the scope's focus node now queries the
+actual internal anchor rather than its enclosing wrapper. One pinned
+reference and nine focused native checks passed; this is authored
+coverage, not an additional upstream registration.

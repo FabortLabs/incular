@@ -35,7 +35,9 @@ impl BatchPlan {
             match command {
                 // `expand_pictures` yields each shared picture's commands.
                 PaintCommand::Picture { .. } => {}
-                PaintCommand::Rect { rect, color } | PaintCommand::HardEdgeRect { rect, color } => {
+                PaintCommand::Rect { rect, color }
+                | PaintCommand::CanvasRect { rect, color }
+                | PaintCommand::HardEdgeRect { rect, color } => {
                     current.instances.push(RectangleInstance {
                         rect: transforms
                             .last()
@@ -58,16 +60,26 @@ impl BatchPlan {
                     }
                 }
                 PaintCommand::Image { .. }
+                | PaintCommand::CanvasColor { .. }
+                | PaintCommand::CanvasShader { .. }
+                | PaintCommand::TintedAtlasSprite { .. }
                 | PaintCommand::LayerImage { .. }
+                | PaintCommand::ClipBacking { .. }
                 | PaintCommand::PushSurfacePartition { .. }
                 | PaintCommand::PushSlot { .. }
                 | PaintCommand::PopSlot
                 | PaintCommand::PopSurfacePartition
                 | PaintCommand::RRect { .. }
                 | PaintCommand::Border { .. }
+                | PaintCommand::SolidVertices { .. }
+                | PaintCommand::ColoredVertices { .. }
+                | PaintCommand::GradientVertices { .. }
                 | PaintCommand::FillPath { .. }
+                | PaintCommand::HardEdgePath { .. }
+                | PaintCommand::FilteredPath { .. }
                 | PaintCommand::StrokePath { .. }
                 | PaintCommand::PushClip { .. }
+                | PaintCommand::PushClipRectDifference { .. }
                 | PaintCommand::PushClipRRect { .. }
                 | PaintCommand::PushClipOval { .. }
                 | PaintCommand::PushClipPath { .. }
@@ -83,6 +95,7 @@ impl BatchPlan {
                 | PaintCommand::PushColorFilter { .. }
                 | PaintCommand::PushImageColorFilter { .. }
                 | PaintCommand::PushImageOpacity { .. }
+                | PaintCommand::PushCanvasLayer { .. }
                 | PaintCommand::PushBlend { .. }
                 | PaintCommand::PushShaderMask { .. }
                 | PaintCommand::PushBackdropFilter { .. }

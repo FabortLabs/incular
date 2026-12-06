@@ -76,3 +76,67 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_navigator_observer_mount --test flutter350_navigator_user_gesture \
   -- --test-threads=1
 ```
+
+## Native observer tokens removed during delivery
+
+The subscription token is Incular's native API, not Dart's widget-owned
+observer list. In the native regression, an early push or user-gesture
+callback drops the last token for a later callback. The later callback
+used to receive the already-dispatched event, even though its public
+subscription was gone. A callback that dropped its own last token could
+also be called by a nested push or gesture stop before it returned.
+
+Dispatch now keeps a weak snapshot of the subscriptions and holds only
+the callback being invoked. A real cloned token still keeps the
+subscription alive. Unaffected observers retain their dispatch order,
+including nested commits and first-start/final-stop gestures. This is a
+native lifetime correction; it adds no original registration credit.
+
+Both unchanged pinned observer cases and 27 focused native tests passed.
+
+## All-route observers uncover before notifying a pop
+
+The pinned authored `RouteObserver<ModalRoute<void>>` sees a popup
+cover a page. On close, the page's `didPopNext` precedes the popup's
+`didPop`. The native all-route observer previously reversed those
+callbacks because it waited for a separate active-route event to
+notify the uncovered route. A nested native push from the popup's
+callback could suppress the uncover notification entirely.
+
+The native observer now delivers both notifications from the committed
+pop and its captured predecessor. The ordinary popup comparison matches
+Flutter, and the native reentry control records uncover, pop, then
+covering push in order. A native pop of the last route still notifies
+that route without inventing a predecessor. The typed page-only
+observer and the original registration count are unchanged.
+
+The pinned popup probe and 19 focused native checks passed.
+
+For the native all-route attachment, calling `attach` again with the
+same live navigator is idempotent, including through a cloned observer.
+Previously three attachments delivered three cover and three uncover
+callbacks. The retained attachment now delivers one of each, without
+replaying the home route or clearing its listener.
+
+All 20 focused native observer checks passed.
+
+## Independent navigators with matching local route IDs
+
+Incular's native all-route observer can attach to several navigators.
+Both test navigators have a first route with the same local ID. Before
+the fix, covering and uncovering the right navigator's home sent
+callbacks to the left navigator's subscriber. The subscription now
+stays with the navigator that owned the route when it was registered.
+
+Use `subscribe_on(navigator, listener, route)` when more than one
+attached navigator owns the same local ID. An ambiguous bare
+`subscribe(listener, route)` does not guess an owner. Pending
+subscriptions made before attachment still bind without replaying
+their initial push callback. The native check covers duplicate
+subscription, unsubscribe, a disposed navigator, and both actual
+popup transitions. Dart's typed page observer still supplies a
+separate ordinary single-owner control; this native extension does
+not add a paired registration.
+
+The three unchanged page observer controls and 23 focused native
+checks passed.

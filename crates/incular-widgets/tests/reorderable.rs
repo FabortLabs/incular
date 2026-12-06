@@ -853,6 +853,25 @@ fn zero_count_builds_no_reorder_rows_and_leaves_neighboring_slivers_at_exact_off
 }
 
 #[test]
+fn reorderable_zero_count_never_reads_items_or_creates_a_scroll_range() {
+    let rejected_signed_value = usize::try_from(-1_i32);
+    assert!(rejected_signed_value.is_err());
+    let scroll = ScrollController::new();
+    let list = ReorderableList::new(usize::try_from(0_i32).unwrap(), |_| -> Widget {
+        panic!("the item builder must not run for an empty reorderable list")
+    })
+    .controller(scroll.clone());
+    let order = list.reorder_controller();
+    let mut tree = WidgetTree::new();
+    tree.mount(list.into()).unwrap();
+    tree.layout(Constraints::tight(Size::new(100., 160.)))
+        .unwrap();
+    assert!(order.order().is_empty());
+    assert_eq!(scroll.max_offset(), 0.);
+    assert_eq!(scroll.viewport_extent(), 160.);
+}
+
+#[test]
 fn reorderable_and_both_drag_listeners_layout_at_zero_area() {
     use incular_widgets::{Center, Directionality, SizedBox, Text, TextDirection};
     let list: Widget = ReorderableList::new(3, |_| Text::new("X"))

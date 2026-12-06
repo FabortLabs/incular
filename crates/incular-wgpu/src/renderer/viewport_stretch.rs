@@ -91,6 +91,7 @@ impl WgpuRenderer {
             source.width,
             source.height,
             0,
+            0,
         ];
         if let Some(entry) = self.effect_cache.get_mut(&layer)
             && entry.source_generation == generation

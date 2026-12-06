@@ -49,20 +49,21 @@ use incular_accessibility::{
 use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::time::Instant;
 use incular_core::{
-    ErrorDescription, FlutterError, FlutterErrorDetails, InputEvent, RestorationKey,
+    ErrorDescription, FlutterError, FlutterErrorDetails, InputEvent, KeyboardEvent, Offset,
+    RestorationKey,
 };
 use incular_platform::{
     ApplicationActivation, Clipboard, DisplayId, DisplaySnapshot, ExternalDragEvent,
     ExternalDragResponse, FileDialogError, FileDialogOutcome, FileDialogRequest,
     FileDialogRequestId, LaunchActivation, NativeOperationCompletion, NativeRequestId,
     PlatformCapabilities, PlatformEvent, PlatformLifecycle, PlatformOperationError,
-    PlatformOperationErrorKind, PlatformOperationResult, SingleInstancePolicy, TextInputCommand,
-    WindowCommand, WindowEvent, WindowEventKind, WindowFocusDirection, WindowFocusEvent, WindowId,
-    WindowLifecycle, WindowOperation, WindowOptions,
+    PlatformOperationErrorKind, PlatformOperationResult, SingleInstancePolicy, TextInputClientId,
+    TextInputCommand, WindowCommand, WindowEvent, WindowEventKind, WindowFocusDirection,
+    WindowFocusEvent, WindowId, WindowLifecycle, WindowOperation, WindowOptions,
 };
 use incular_rendering::DisplayList;
 use incular_widgets::internal::{Key, MouseCursor, PlatformMenuBinding, TreeError};
-use incular_widgets::{RouteInformation, RouteInformationProvider, Widget};
+use incular_widgets::{RouteInformation, RouteInformationProvider, View, ViewCollection, Widget};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -81,6 +82,27 @@ pub enum SemanticViewLookupError {
         view: WindowId,
         node: incular_semantics::SemanticNodeId,
     },
+}
+
+/// An application root that explicitly owns its views.
+#[derive(Clone, Debug)]
+pub enum ApplicationViewRoot {
+    /// One view, mounted in the primary host.
+    View(View),
+    /// A collection of independently owned views, which may be empty.
+    Collection(ViewCollection),
+}
+
+impl From<View> for ApplicationViewRoot {
+    fn from(view: View) -> Self {
+        Self::View(view)
+    }
+}
+
+impl From<ViewCollection> for ApplicationViewRoot {
+    fn from(collection: ViewCollection) -> Self {
+        Self::Collection(collection)
+    }
 }
 
 type WindowFocusHandler = dyn Fn(WindowFocusEvent);
@@ -242,6 +264,27 @@ impl Application {
             | WindowError::ApplicationStopped => {
                 unreachable!("default application options are valid while constructing")
             }
+        })
+    }
+
+    /// Starts an application with a retained builder for explicit views.
+    ///
+    /// Return a [`View`], a [`ViewCollection`], or an [`ApplicationViewRoot`]
+    /// when the builder switches between them. Unlike [`Self::new`], this
+    /// entry point rejects a bare rendering widget at compile time.
+    /// An empty collection keeps the primary host but paints no content.
+    ///
+    /// ```compile_fail,E0277
+    /// use incular_runtime::Application;
+    /// use incular_widgets::SizedBox;
+    /// let _ = Application::with_explicit_views(|_| SizedBox::shrink());
+    /// ```
+    pub fn with_explicit_views<R: Into<ApplicationViewRoot>>(
+        mut build: impl FnMut(&mut BuildContext) -> R + 'static,
+    ) -> Result<Self, TreeError> {
+        Self::new(move |context| match build(context).into() {
+            ApplicationViewRoot::View(view) => view.into(),
+            ApplicationViewRoot::Collection(collection) => collection.into(),
         })
     }
 
@@ -583,6 +626,28 @@ impl Application {
             .collect()
     }
 
+    /// Queries retained pointer geometry in one window's logical coordinates.
+    ///
+    /// A live window returns a hit result even if the point misses its
+    /// content. A missing, foreign, or retired window returns `None`. This
+    /// does not deliver input, change focus, or run layout.
+    #[must_use]
+    pub fn hit_test_in_view(
+        &self,
+        window_id: WindowId,
+        point: Offset,
+    ) -> Option<crate::PointerHitTest> {
+        let registry = self.registry.borrow();
+        let record = registry.get(window_id)?;
+        if matches!(
+            record.lifecycle,
+            WindowLifecycle::Closing | WindowLifecycle::Closed
+        ) {
+            return None;
+        }
+        Some(record.runtime.tree().pointer_hit_test(point))
+    }
+
     /// The host placement policy for this exact live auxiliary window.
     #[doc(hidden)]
     #[must_use]
@@ -885,6 +950,14 @@ impl Application {
             .collect()
     }
 
+    /// Changes only when the retained window set changes, including when
+    /// a replacement takes the same slot as a closed window.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_window_membership_revision(&self) -> u64 {
+        let registry = self.registry.borrow();
+        registry.windows_created + registry.windows_closed
+    }
+
     /// Extracts one window's retained widget tree for DevTools.  The method
     /// performs no layout, paint, or allocation proportional to the entire
     /// application beyond the explicit bounded protocol snapshot.
@@ -969,6 +1042,20 @@ impl Application {
             let element = tree.devtools_resolve_id(id).ok_or(ErrorCode::StaleId)?;
             inspect(tree, element)
         })?
+    }
+
+    /// Cheap selected-node sample for the Inspector's live layout refresh.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_window_node_state(
+        &self,
+        window: incular_devtools_protocol::DevWindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+    ) -> Option<incular_devtools_protocol::ElementState> {
+        self.devtools_inspect_mounted(window, id, |tree, element| {
+            tree.devtools_element_state(element)
+                .ok_or(incular_devtools_protocol::ErrorCode::StaleId)
+        })
+        .ok()
     }
 
     /// Returns curated details for a live DevTools element id, rejecting stale
@@ -1863,20 +1950,13 @@ impl Application {
                     }
                 });
             }
-            WindowEventKind::Platform(PlatformEvent::TextInputAction(action)) => {
-                let _ = self.with_window_mut(window_id, |record| {
-                    record.input_events = record.input_events.wrapping_add(1);
-                    let _ = record.runtime.handle_text_input_action(action);
-                });
-            }
-            WindowEventKind::Platform(PlatformEvent::TextEditingState(state)) => {
-                let _ = self.with_window_mut(window_id, |record| {
-                    record.input_events = record.input_events.wrapping_add(1);
-                    record.runtime.handle_text_editing_state(state);
-                });
-            }
             WindowEventKind::Platform(
-                event @ (PlatformEvent::RequestExistingTextInputState
+                event @ (PlatformEvent::TextInputAction(_)
+                | PlatformEvent::TextEditingState(_)
+                | PlatformEvent::TextEditingStateForClient { .. }
+                | PlatformEvent::TextInputActionForClient { .. }
+                | PlatformEvent::TextInputForClient { .. }
+                | PlatformEvent::RequestExistingTextInputState
                 | PlatformEvent::TextInputConnectionClosed(_)
                 | PlatformEvent::PlatformView(_)),
             ) => {
@@ -2071,6 +2151,29 @@ impl Application {
         .unwrap_or(false)
     }
 
+    /// Routes an input method key to its live editor. Returns true when the
+    /// framework handled it or the host must discard a retired connection's key.
+    #[doc(hidden)]
+    pub fn handle_window_ime_key(
+        &mut self,
+        window_id: WindowId,
+        client: TextInputClientId,
+        event: KeyboardEvent,
+    ) -> bool {
+        self.with_window_mut(window_id, |record| {
+            record.input_events = record.input_events.wrapping_add(1);
+            record.runtime.dispatch_ime_key(client, event)
+        })
+        .unwrap_or(true)
+    }
+
+    /// Drains a deferred back request that should continue at the native host.
+    #[doc(hidden)]
+    pub fn take_window_deferred_host_back(&mut self, window_id: WindowId) -> bool {
+        self.with_window_mut(window_id, |record| record.runtime.take_deferred_host_back())
+            .unwrap_or(false)
+    }
+
     /// Reads Back availability from the mounted tree of exactly one view.
     #[must_use]
     pub fn window_framework_handles_back(&self, window_id: WindowId) -> bool {
@@ -2218,6 +2321,18 @@ impl Application {
         });
     }
 
+    /// Delivers a successful text-processing result to its originating window.
+    pub fn complete_window_process_text_result(
+        &mut self,
+        window_id: WindowId,
+        token: u64,
+        text: Option<String>,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.complete_process_text_result(token, text);
+        });
+    }
+
     /// Sets the status and navigation bar style of one native window, as Flutter's
     /// `SystemChrome.setSystemUIOverlayStyle`. Hosts without system bars drop it.
     pub fn set_window_system_ui_overlay_style(
@@ -2261,6 +2376,7 @@ impl Application {
     ) -> bool {
         let Some(retired) = self.with_window_mut(window_id, |record| {
             record.fallback_content_sensitivity = sensitivity;
+            record.unknown_native_content_sensitivity = false;
             record.requested_content_sensitivity = Some(sensitivity);
             record.applied_content_sensitivity = Some(sensitivity);
             let retired = record.pending_content_sensitivity.take();
@@ -2442,6 +2558,8 @@ impl Application {
                                     .map(|_| record.fallback_content_sensitivity)
                             });
                             if let Some(sensitivity) = desired
+                                && (!record.unknown_native_content_sensitivity
+                                    || sensitivity == incular_config::ContentSensitivity::Sensitive)
                                 && record.requested_content_sensitivity != Some(sensitivity)
                                 && record.pending_content_sensitivity.is_none()
                             {
@@ -2584,9 +2702,9 @@ impl Application {
         update
     }
 
-    /// Receives an already validated native semantic request for exactly one
-    /// window. It uses the ordinary retained runtime action dispatcher, so
-    /// native callbacks never mutate widget/controller state directly.
+    /// Receives a native semantic request for exactly one window. The
+    /// retained dispatcher checks live input focus before a built-in text
+    /// edit, since the previous native announcement may be out of date.
     pub fn dispatch_accessibility_action(
         &mut self,
         window_id: WindowId,
@@ -2596,7 +2714,7 @@ impl Application {
             !record.metrics.physical_size.is_zero()
                 && record
                     .runtime
-                    .dispatch_semantic_action(request.node, request.action)
+                    .dispatch_native_semantic_action(request.node, request.action)
         })
         .unwrap_or(false)
     }
@@ -3194,6 +3312,7 @@ impl Application {
                                     tracks_content_sensitivity = true;
                                 } else if scoped.is_none() {
                                     record.fallback_content_sensitivity = *sensitivity;
+                                    record.unknown_native_content_sensitivity = false;
                                 }
                                 record.requested_content_sensitivity = Some(*sensitivity);
                             }
@@ -3689,6 +3808,7 @@ impl Application {
                 Ok(()) => {
                     if request.sets_fallback {
                         record.fallback_content_sensitivity = request.policy;
+                        record.unknown_native_content_sensitivity = false;
                     }
                     Some(request.policy)
                 }

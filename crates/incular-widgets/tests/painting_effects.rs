@@ -247,6 +247,23 @@ fn image_filter_reuses_the_same_layer_after_sigma_changes() {
         blur_stage(&mut tree),
         Some((layer, GaussianBlur::uniform(10.)))
     );
+
+    tree.update(root, ImageFiltered::blur(7., Placeholder::new()).into())
+        .unwrap();
+    tree.layout(constraints).unwrap();
+    assert_eq!(tree.render_id(root), render);
+    assert_eq!(
+        blur_stage(&mut tree),
+        Some((layer, GaussianBlur::uniform(7.)))
+    );
+
+    tree.update(root, build(12.)).unwrap();
+    tree.layout(constraints).unwrap();
+    assert_eq!(tree.render_id(root), render);
+    assert_eq!(
+        blur_stage(&mut tree),
+        Some((layer, GaussianBlur::uniform(12.)))
+    );
 }
 
 #[test]

@@ -394,11 +394,61 @@ pub(crate) enum RawScrollbarPart {
     Track,
 }
 
+/// Press-relative motion in the traversable part of the track. Its origin
+/// does not include media padding, so moving the track under a held pointer
+/// cannot be mistaken for a gesture sample.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ThumbDragMotion {
+    start_pointer: f32,
+    pub(crate) last_pointer: f32,
+    start_track_offset: f64,
+}
+
+impl ThumbDragMotion {
+    pub(crate) fn new(pointer: f32, pixels: f32, range: f64, travel: f32) -> Self {
+        let start_track_offset = if range > 0. {
+            f64::from(pixels) / range * f64::from(travel)
+        } else {
+            0.
+        };
+        Self {
+            start_pointer: pointer,
+            last_pointer: pointer,
+            start_track_offset,
+        }
+    }
+
+    pub(crate) fn target(
+        self,
+        pointer: f32,
+        reverse: bool,
+        range: f64,
+        travel: f32,
+        previous: f32,
+    ) -> Option<f32> {
+        if pointer == self.last_pointer || range <= 0. || travel <= 0. {
+            return None;
+        }
+        let direction = if reverse { -1. } else { 1. };
+        let total = f64::from((pointer - self.start_pointer) * direction);
+        let step = f64::from((pointer - self.last_pointer) * direction);
+        let scale = range / f64::from(travel);
+        let mapped = ((self.start_track_offset + total) * scale) as f32;
+        // If changing travel would reverse the drag, use only the latest
+        // pointer step from the current offset.
+        Some(
+            if total > 0. && mapped < previous || total < 0. && mapped > previous {
+                (f64::from(previous) + step * scale) as f32
+            } else {
+                mapped
+            },
+        )
+    }
+}
+
 #[derive(Debug)]
 struct ThumbDrag {
-    start_pointer: f32,
-    last_pointer: f32,
-    start_track_offset: f64,
+    motion: ThumbDragMotion,
     velocity_tracker: Option<VelocityTracker>,
     /// The bracket this drag owns. Release closes exactly this activity;
     /// a newer takeover makes the token stale so cleanup stays silent.
@@ -1133,20 +1183,15 @@ impl RawScrollbar {
         let start_pointer = self.resolved_axis().main_extent_of(point);
         let range = f64::from(geometry.scroll_range());
         let metrics = self.controller.metrics();
-        let start_track_offset = if range > 0. {
-            f64::from(
+        self.drag = Some(ThumbDrag {
+            motion: ThumbDragMotion::new(
+                start_pointer,
                 metrics
                     .pixels
                     .clamp(geometry.min_scroll_extent, geometry.max_scroll_extent),
-            ) / range
-                * f64::from(geometry.thumb_travel)
-        } else {
-            0.
-        };
-        self.drag = Some(ThumbDrag {
-            start_pointer,
-            last_pointer: start_pointer,
-            start_track_offset,
+                range,
+                geometry.thumb_travel,
+            ),
             velocity_tracker: None,
             activity: self
                 .controller
@@ -1234,27 +1279,18 @@ impl RawScrollbar {
             metrics.pixels,
             metrics.min_scroll_extent,
             metrics.max_scroll_extent,
-        ) || point_main == drag.last_pointer
-        {
+        ) {
             return false;
         }
-        let direction = if metrics.axis_direction.is_reversed() {
-            -1.
-        } else {
-            1.
-        };
-        let total = f64::from((point_main - drag.start_pointer) * direction);
-        let step = f64::from((point_main - drag.last_pointer) * direction);
-        let scale = f64::from(geometry.scroll_range()) / f64::from(geometry.thumb_travel);
         let previous = metrics.pixels;
-        let mapped = ((drag.start_track_offset + total) * scale) as f32;
-        // The track-to-content ratio can shrink under an active drag. If
-        // the new absolute target moves against the gesture, advance from
-        // the current content position using only this pointer step.
-        let mut target = if total > 0. && mapped < previous || total < 0. && mapped > previous {
-            (f64::from(previous) + step * scale) as f32
-        } else {
-            mapped
+        let Some(mut target) = drag.motion.target(
+            point_main,
+            metrics.axis_direction.is_reversed(),
+            f64::from(geometry.scroll_range()),
+            geometry.thumb_travel,
+            previous,
+        ) else {
+            return false;
         };
         let allows_overscroll = matches!(
             self.target_platform,
@@ -1264,7 +1300,11 @@ impl RawScrollbar {
             target = target.clamp(geometry.min_scroll_extent, geometry.max_scroll_extent);
         }
         if target != previous {
-            self.drag.as_mut().expect("live thumb drag").last_pointer = point_main;
+            self.drag
+                .as_mut()
+                .expect("live thumb drag")
+                .motion
+                .last_pointer = point_main;
         }
         // Keep the press-time activity in control. A jump to an out-of-range
         // value would start the spring before the user's thumb was released.
@@ -1484,7 +1524,7 @@ pub(super) fn track_inner_edge(
     }
 }
 
-pub(super) fn scrollbar_geometry(
+pub(crate) fn scrollbar_geometry(
     metrics: ScrollMetrics,
     content_extent: f32,
     style: RawScrollbarStyle,

@@ -275,7 +275,8 @@ impl Container {
             let effective_padding = value.padding.unwrap_or(EdgeInsetsGeometry::ZERO)
                 + shape.shape.dimensions_geometry();
             if needs_padding(effective_padding) {
-                current = Padding::new(effective_padding, current).into();
+                current = Widget::from(Padding::new(effective_padding, current))
+                    .track_framework_inspector_source();
             }
             if value.clip_behavior != Clip::None {
                 current = crate::painting_effects::container_shape_clip(
@@ -299,11 +300,13 @@ impl Container {
             if let Some(border) = box_decoration.and_then(|box_| box_.custom_border.clone()) {
                 // Resolve the custom geometry after mounting the same
                 // Padding; do not wrap the child's tree in a scope builder.
-                current = Padding::new(effective_padding, current)
-                    .with_custom_border(border)
-                    .into();
+                current = Widget::from(
+                    Padding::new(effective_padding, current).with_custom_border(border),
+                )
+                .track_framework_inspector_source();
             } else if needs_padding(effective_padding) {
-                current = Padding::new(effective_padding, current).into();
+                current = Widget::from(Padding::new(effective_padding, current))
+                    .track_framework_inspector_source();
             }
             // Clip only the child, not a decoration's shadow or outside stroke.
             if value.clip_behavior != Clip::None {
@@ -399,7 +402,8 @@ impl Container {
         if let Some(margin) = value.margin
             && needs_padding(margin)
         {
-            current = Padding::new(margin, current).into();
+            current =
+                Widget::from(Padding::new(margin, current)).track_framework_inspector_source();
         }
 
         // 6. Transform

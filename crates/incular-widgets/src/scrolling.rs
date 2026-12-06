@@ -142,12 +142,12 @@ mod grid_geometry;
 mod sliver_lists;
 mod sliver_semantics;
 
-#[doc(hidden)]
-pub use geometry::SliverKeepAliveSource;
 pub(crate) use geometry::{
     MediaAxisPadding, PrimaryScrollSelection, SliverAxisResolution, SliverKeyboardDismissal,
     SliverRevealGeometry, SliverViewportDelegate, SliverViewportLayout, sliver_paint_slots,
 };
+#[doc(hidden)]
+pub use geometry::{PackedGridReport, SliverKeepAliveSource};
 pub use geometry::{
     RenderSliver, ScrollCacheExtent, SliverChildId, SliverChildLayout, SliverChildPlacement,
     SliverLayout, SliverMultiBoxAdaptorParentData, SliverPaddingExtents, SliverPaintOrder,
@@ -170,7 +170,7 @@ use layout::{
 };
 pub(crate) use layout::{
     adopt_reconciled_measurement, invalidate_transferred_measurement,
-    sliver_anchors_its_own_measurements,
+    sliver_uses_explicit_scroll_corrections,
 };
 
 pub use child_delegates::{

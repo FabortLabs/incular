@@ -282,8 +282,11 @@ impl MetricAttachment {
         }) || !new
             .metric_attachment
             .is_some_and(|live| live.id == self.id && !live.viewport_published && !live.page_view)
+            || old.open_leading_extent
             || old.open_trailing_extent
             || new.pending_restored_offset.is_some()
+            || old.fixed_viewport_offset
+            || new.fixed_viewport_offset
         {
             return false;
         }
@@ -295,6 +298,7 @@ impl MetricAttachment {
         new.viewport_extent = old.viewport_extent;
         new.min_offset = old.min_offset;
         new.max_offset = old.max_offset;
+        new.open_leading_extent = false;
         new.open_trailing_extent = false;
         new.notification_context = old.notification_context;
         new.last_physics = old.last_physics;
@@ -335,11 +339,14 @@ impl MetricAttachment {
                 Some(ViewportMetricsUpdate {
                     content: state.content_extent,
                     leading: (-state.min_offset).max(0.),
+                    trailing: None,
                     viewport: state.viewport_extent,
                     physics,
                     context: state.notification_context,
                     fixed_item_extent: None,
+                    open_leading_extent: false,
                     open_trailing_extent: false,
+                    correct_on_box_resize: false,
                     position_handoff: Some(ViewportPositionHandoff::Page(page)),
                 })
             });
@@ -396,7 +403,7 @@ impl MetricAttachment {
                     {
                         state.drive_delegate = None;
                     }
-                    state.pending_page_snap = false;
+                    state.pending_idle_snap = false;
                     state.cached_zero_page = None;
                     // Do not leave an awaitable request stranded in the
                     // detached position. Legacy untracked requests keep
@@ -477,6 +484,9 @@ pub struct ViewportMetricsUpdate {
     /// `-leading` (Flutter `minScrollExtent`). Zero for a viewport whose
     /// content starts at its leading edge.
     pub leading: f32,
+    /// Measures the forward run independently of the reverse estimate.
+    #[doc(hidden)]
+    pub trailing: Option<f32>,
     /// Viewport extent.
     pub viewport: f32,
     /// Range policy applied to the axis.
@@ -486,10 +496,16 @@ pub struct ViewportMetricsUpdate {
     pub context: Option<(Axis, bool)>,
     /// The fixed size of one item, for a fixed-extent position.
     pub fixed_item_extent: Option<f32>,
+    /// Whether the leading end is not yet known.
+    #[doc(hidden)]
+    pub open_leading_extent: bool,
     /// Whether the trailing end is not yet known. The finite content value
     /// still governs indexable geometry and physical controller limits.
     #[doc(hidden)]
     pub open_trailing_extent: bool,
+    /// The box viewport corrects its pixels before dimension policy on resize.
+    #[doc(hidden)]
+    pub correct_on_box_resize: bool,
     /// Existing position of a retained viewport that is changing controller.
     pub position_handoff: Option<ViewportPositionHandoff>,
 }
@@ -520,11 +536,14 @@ impl ViewportMetricsUpdate {
         Self {
             content,
             leading: 0.,
+            trailing: None,
             viewport,
             physics,
             context: None,
             fixed_item_extent: None,
+            open_leading_extent: false,
             open_trailing_extent: false,
+            correct_on_box_resize: false,
             position_handoff: None,
         }
     }
@@ -543,11 +562,14 @@ impl ViewportMetricsUpdate {
         Self {
             content,
             leading: 0.,
+            trailing: None,
             viewport,
             physics,
             context: Some((axis, reverse)),
             fixed_item_extent: None,
+            open_leading_extent: false,
             open_trailing_extent: false,
+            correct_on_box_resize: false,
             position_handoff: None,
         }
     }
@@ -561,6 +583,15 @@ impl ViewportMetricsUpdate {
         self
     }
 
+    /// Publishes an open leading end through metrics without changing
+    /// the finite physical seek bounds.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_open_leading_extent(mut self, open: bool) -> Self {
+        self.open_leading_extent = open;
+        self
+    }
+
     /// Publishes an open trailing end through metrics without treating
     /// infinity as a finite index or paint extent.
     #[doc(hidden)]
@@ -570,11 +601,28 @@ impl ViewportMetricsUpdate {
         self
     }
 
+    /// Distinguishes the single-child box layout correction from sliver range adjustment.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_box_resize_correction(mut self, owns_box_position: bool) -> Self {
+        self.correct_on_box_resize = owns_box_position;
+        self
+    }
+
     /// Continues a retained position in pixels or pages through a controller replacement.
     #[doc(hidden)]
     #[must_use]
     pub fn with_position_handoff(mut self, handoff: Option<ViewportPositionHandoff>) -> Self {
         self.position_handoff = handoff;
+        self
+    }
+
+    /// Supplies the forward extent without losing precision when a much
+    /// larger reverse estimate already contributes to total content.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_trailing(mut self, trailing: f32) -> Self {
+        self.trailing = Some(trailing);
         self
     }
 

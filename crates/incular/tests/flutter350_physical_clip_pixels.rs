@@ -46,7 +46,7 @@ fn fixture(path: bool, clip: Option<Clip>, rotation: f32) -> Widget {
     .into()
 }
 
-fn compare_original(path: bool, mode: Option<Clip>, pixels: &[u8]) {
+fn compare_original(path: bool, mode: Option<Clip>, pixels: &[u8]) -> Option<String> {
     macro_rules! original {
         ($shape:literal, $mode:literal) => {
             include_bytes!(concat!(
@@ -86,6 +86,7 @@ fn compare_original(path: bool, mode: Option<Clip>, pixels: &[u8]) {
     assert_eq!(pixels.len(), expected.len());
     let (sin, cos) = 1_f64.sin_cos();
     let mut count = 0;
+    let mut visible = 0;
     let mut max = 0;
     let mut sum = 0;
     for (i, (actual, expected)) in pixels
@@ -119,17 +120,18 @@ fn compare_original(path: bool, mode: Option<Clip>, pixels: &[u8]) {
             i / 300,
         );
         count += 1;
+        visible += usize::from(actual.iter().zip(expected).any(|(a, b)| a.abs_diff(*b) > 1));
         for (a, b) in actual.iter().zip(expected) {
             let delta = a.abs_diff(*b);
             max = max.max(delta);
             sum += usize::from(delta);
         }
     }
-    eprintln!("path={path}, mode={mode:?}: differing pixels {count}, max {max}, sum {sum}");
-    assert!(
-        count <= budgets.0 && max <= budgets.1 && sum <= budgets.2,
-        "path={path}, mode={mode:?}: ({count}, {max}, {sum}) exceeds {budgets:?}",
+    eprintln!(
+        "path={path}, mode={mode:?}: differing pixels {count}, visible {visible}, max {max}, sum {sum}"
     );
+    (count > budgets.0 || max > budgets.1 || sum > budgets.2)
+        .then(|| format!("path={path}, mode={mode:?}: ({count}, {max}, {sum}) exceeds {budgets:?}"))
 }
 
 #[test]
@@ -169,8 +171,10 @@ fn physical_clip_modes_have_the_pinned_corner_and_center_pixels() {
                     .unwrap();
                 let pixels = renderer.capture_layer_image(&scene).unwrap();
                 assert_eq!((pixels.width, pixels.height), (300, 300));
-                if rotation == 1. {
-                    compare_original(path, mode, &pixels.rgba8);
+                if rotation == 1.
+                    && let Some(error) = compare_original(path, mode, &pixels.rgba8)
+                {
+                    mismatches.push(error);
                 }
                 assert_eq!(&pixels.rgba8[..4], [255; 4], "{path} {rotation} {mode:?}");
                 let center = 4 * (150 * 300 + 150);

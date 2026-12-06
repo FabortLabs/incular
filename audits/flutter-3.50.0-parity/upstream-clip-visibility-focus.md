@@ -160,6 +160,14 @@ clip only with a child and retain their original render IDs through
 the full sequence. Both pinned authored and 52 focused Rust tests
 pass; the original comparison count is unchanged.
 
+`ClipRSuperellipse` now supports the same optional child. The additional
+authored pair keeps a 40×40 render object through empty, attached, empty,
+unclipped attachment, and hard-edge attachment states. The retained
+typed clip layer exists only while a child is painted and clipping is
+enabled; the child still paints in `Clip::None`. All three pinned probes
+and 28 focused native clip and layer tests passed, with no change to
+the original-registration tally.
+
 ## Custom clipper notifications
 
 Pinned original :788 and the Rust port both start with the clip at
@@ -298,3 +306,106 @@ The regenerated valid-flags matrix still exercises both constructors,
 size, focus, paint, hit testing, and semantics. All 24 focused native
 checks and the pinned global-key retention probe passed. No new
 upstream registration was added.
+
+## The text-input client follows retained editor focus
+
+The pinned authored probe hides the same mounted EditableText with
+state retention on. With the default focus policy Flutter clears the
+text-input client exactly once, retains the editor state, and does not
+open another client when shown again. A fresh focus request opens the
+new connection. With focusability explicitly retained, the client
+stays attached throughout the hide and show sequence.
+
+The native runtime matches both paths. It checks the unchanged
+element, old client ID on the clear, a distinct ID on the next
+connection, and real host-supplied editing state afterward. Both
+pinned cases and 15 focused native checks passed. These are authored
+text-input cases, separate from the original keyboard-listener cases.
+
+## Offstage dry measurement and baseline on reveal
+
+The authored pinned `offstage_dry_layout_test.dart` shows that hidden
+Offstage returns the incoming minimum size (5 × 8 here), reports zero
+intrinsic dimensions, and exposes no baseline without measuring its
+child. A normal real layout still measures the retained hidden child
+once. Revealing the same FlutterTest text gives a 16 × 16 size and a
+12 px baseline, both absent from the hidden parent; re-hiding clears
+the parent's baseline without remounting the text.
+
+The native dry queries now follow that boundary, and a visible
+retained wrapper forwards the child's real baseline, including
+its baseline policy. Hidden wrappers that explicitly preserve space
+continue to measure like a visible box. This is a geometry change;
+focus retention, pointer routing and rendering policy are unchanged.
+This authored comparison adds no original registration credit.
+
+## Ordinary clips do not change text baselines
+
+The authored pinned `proxy_baselines_test.dart` compares rectangle,
+rounded rectangle, oval and path clips using 16 px FlutterTest text.
+The measured child remains 16 × 16 with baseline 12 in every clip
+mode, including no clip and antialiasing with a save layer. Both live
+and dry baseline queries agree, with the same retained clip object
+across mode changes.
+
+Incular now forwards the child's real and dry baseline through
+these clip proxies. Changing a clip remains a paint/hit policy
+rather than a reason to recalculate its text layout. The dry size
+and intrinsic queries pass through the same child. This authored
+comparison does not add original registration credit.
+Both authored pinned checks and 44 focused native checks passed; the
+clip baseline test was rerun with all four modes.
+
+## Pointer scopes and repaint boundaries preserve layout metrics
+
+The authored pinned proxy tests show that an empty Listener or
+MouseRegion reports the full bounded size (100 × 80), not the
+4 × 7 minimum. A real glyph under Listener, MouseRegion,
+IgnorePointer, AbsorbPointer or RepaintBoundary measures 16 × 16
+with baseline 12 in both dry and actual layout.
+
+Native empty input proxies now share their dry and real sizing
+policy. The childed input and repaint wrappers preserve both
+baseline metrics. Hit routing, semantics and retained layer ownership
+are unchanged. Four authored Flutter checks and 53 focused native
+checks passed. No original registration credit was added.
+
+## Opacity does not shift a baseline-aligned row
+
+The authored pinned proxy fixture fades 32 px text beside 16 px
+text across alpha 1, 0.5, 0, then 1. The retained row stays
+48 × 32 with baseline 24, placing the shorter text 12 px down.
+Incular's dry row already agreed, but its live Opacity proxy had
+discarded the taller child's baseline and left the sibling at y=0.
+The live proxy now preserves the child's baseline across the fade
+without changing compositor, hit, or semantics behavior. Five
+authored Flutter checks and 54 focused native tests passed. No
+original registration credit was added.
+
+Paint-only translation, scaling, rotation, and the corresponding
+scale and rotation transitions also retain their child's original
+16 × 16 layout and baseline 12. The actual query previously lost the
+baseline even when the dry query could find it. Both query paths now
+preserve the untransformed baseline; the paint transform still takes
+effect independently. Six pinned authored and 58 focused native
+checks passed. No original registration was added.
+
+A composed Offstage, clip, transform, opacity and repaint chain also
+preserves a custom child's separate alphabetic and ideographic
+baselines. Changing the ideographic value 20 → absent → 22 never
+changes alphabetic 10 or substitutes it for a missing policy.
+Seven pinned authored checks and 20 targeted native cases passed.
+
+ColoredBox, DecoratedBox and BackdropFilter also forward both
+baseline policies from the content, not from decoration or filter
+geometry. The pinned proxy probe checks a 16 × 40 box with actual
+and dry alphabetic 10 and ideographic 20. Incular previously
+dropped the colored child's baseline and substituted the
+alphabetic value through the decorated and backdrop proxies.
+Their actual queries now keep the two measurements distinct.
+
+The same probe now includes image blur, composed image filters and
+color filtering. They preserve the unchanged 16 × 40 box and both
+text baseline policies without changing the filtering or paint
+path. Pinned Flutter and targeted native layout/paint checks passed.
+This measures layout and baseline behavior, not filtered pixels.

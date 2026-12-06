@@ -38,10 +38,19 @@ rule for the neutral Text widget.
 
 Pinned :48, :89, :111, and :129 passed. Rust checks that both lookups
 read the closest real scope, that the optional form returns no value
-when unscoped, and that the strict form fails with the intended
-diagnostic instead of inventing media data. :48 is partial because
-Rust has a panic with the diagnostic rather than FlutterError's
-full ownership chain and View hint.
+when unscoped, and that the strict form fails instead of inventing media
+data.
+
+The unchanged :48 passed again. Native strict lookup now uses the
+mounted error description: the same summary, requesting Builder,
+ownership-chain prefix, and View hint are asserted. The additional
+nested width-lookup probe names the actual Column ancestor, and a
+valid inner scope still wins. `MediaQuery::try_of` returns the same
+structured diagnostic without panicking; optional getters still return
+no value in the unscoped fixture despite real host dimensions. This is
+a paired difference only for delivering an error as a Rust panic or
+typed result instead of a Dart exception. All 23 focused lookup, aspect,
+and host View controls passed.
 
 The authored pinned `media_query_dimensions_reference_test.dart`
 and paired Rust target verify eight strict/optional subscribers.

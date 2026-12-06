@@ -1,13 +1,25 @@
 use super::super::{
-    intrinsics::{IntrinsicKind, LayoutBuilderMeasure, forwards_intrinsic_child},
+    intrinsics::{
+        IntrinsicKind, LayoutBuilderMeasure, custom_intrinsic_bounds, forwards_intrinsic_child,
+        overflow_bar_intrinsic_extent,
+    },
     *,
 };
 use crate::tree::widget::aligned_child_offset;
 
-fn invalid_constraint_transform(error: incular_config::ConstraintError) -> TreeError {
+fn invalid_constraint_transform(error: ConstraintMappingError) -> TreeError {
+    use std::fmt::Write as _;
+
+    let mut reason = format!(
+        "transformed constraints are not normalized: {:?} (incoming bounds: {:?})",
+        error.cause, error.input,
+    );
+    if let Some(source) = error.declared_at {
+        let _ = write!(reason, "\nconstraint transform declared at {source}");
+    }
     TreeError::InvalidWidgetConfiguration {
         widget: "ConstraintsTransformBox",
-        reason: format!("transformed constraints are not normalized: {error:?}"),
+        reason,
     }
 }
 
@@ -45,6 +57,49 @@ impl WidgetTree {
         }
         let node = self.render_live(child, "intrinsic child remains live");
         let (sum, gap, child_probe) = match node.object.kind() {
+            RenderKind::Visibility {
+                visible,
+                maintain_size,
+                ..
+            } => {
+                if !*visible && !*maintain_size {
+                    return Ok(0.0);
+                }
+                let Some(&grandchild) = node.children.first() else {
+                    return Ok(0.0);
+                };
+                return with_recursive_tree_stack(|| {
+                    self.probe_intrinsic_extent(grandchild, dimension, probe)
+                });
+            }
+            RenderKind::CustomLayout {
+                delegate:
+                    delegate @ (crate::custom_layout::CustomLayoutDelegate::Single(_)
+                    | crate::custom_layout::CustomLayoutDelegate::Multi(_)
+                    | crate::custom_layout::CustomLayoutDelegate::Flow(_)),
+            } => {
+                use crate::custom_layout::CustomLayoutDelegate;
+                let cross = if dimension.is_horizontal() {
+                    probe.max_height()
+                } else {
+                    probe.max_width()
+                };
+                if let Some(extent) =
+                    self.dry_intrinsic_extent(child, dimension, IntrinsicKind::Max, cross)
+                {
+                    return Ok(extent);
+                }
+                // The live intrinsic query can use the size delegate, but
+                // must not run child constraints or placement speculatively.
+                let bounds = custom_intrinsic_bounds(dimension, cross);
+                let size = self.call_preview_layout(|| match delegate {
+                    CustomLayoutDelegate::Single(delegate) => delegate.get().get_size(bounds),
+                    CustomLayoutDelegate::Multi(delegate) => delegate.get().get_size(bounds),
+                    CustomLayoutDelegate::Flow(delegate) => delegate.get().get_size(bounds),
+                    _ => unreachable!("only parent-sized custom delegates are measured here"),
+                })?;
+                return Ok(dimension.main_extent(bounds.constrain(size)));
+            }
             RenderKind::Flex { flex, .. } if flex.direction == dimension => {
                 // Passing an infinite main-axis constraint to real layout
                 // would incorrectly reject Expanded before it is measured.
@@ -72,12 +127,42 @@ impl WidgetTree {
             RenderKind::ProxyLayout {
                 mode: ChildLayoutMode::MaxIntrinsicSize { maximum, .. },
             } => return Ok(dimension.main_extent(*maximum)),
-            // Alignment can expand the row, but cannot expand intrinsic width.
-            RenderKind::OverflowBar { spacing, .. } if dimension == Axis::Horizontal => (
-                true,
-                *spacing,
-                Constraints::at_most(f32::INFINITY, f32::INFINITY),
-            ),
+            RenderKind::OverflowBar {
+                spacing,
+                overflow_spacing,
+                ..
+            } => {
+                let cross = if dimension.is_horizontal() {
+                    probe.max_height()
+                } else {
+                    probe.max_width()
+                };
+                let (spacing, overflow_spacing) = (*spacing, *overflow_spacing);
+                let children = node.children.clone();
+                return overflow_bar_intrinsic_extent(
+                    &children,
+                    spacing,
+                    overflow_spacing,
+                    dimension,
+                    IntrinsicKind::Max,
+                    cross,
+                    |child, axis, kind, cross| {
+                        with_recursive_tree_stack(|| {
+                            if let Some(extent) =
+                                self.dry_intrinsic_extent(child, axis, kind, cross)
+                            {
+                                return Ok(extent);
+                            }
+                            let bounds = if axis.is_horizontal() {
+                                Constraints::at_most(f32::INFINITY, cross)
+                            } else {
+                                Constraints::at_most(cross, f32::INFINITY)
+                            };
+                            self.probe_intrinsic_extent(child, axis, bounds)
+                        })
+                    },
+                );
+            }
             // Flutter RenderWrap's parallel maximum intrinsic is the
             // sum of unconstrained child maxima, without inter-item
             // spacing. The perpendicular query uses the run layout.
@@ -101,10 +186,29 @@ impl WidgetTree {
                         .size,
                 ));
             }
-            RenderKind::Text { .. }
-            | RenderKind::InlineScale { .. }
-            | RenderKind::Stack { .. }
-            | RenderKind::IndexedStack { .. } => {
+            RenderKind::Stack { .. } | RenderKind::IndexedStack { .. } => {
+                let cross = dimension.cross_extent(probe.biggest());
+                if let Some(extent) =
+                    self.dry_intrinsic_extent(child, dimension, IntrinsicKind::Max, cross)
+                {
+                    return Ok(extent);
+                }
+                // Measuring the whole stack with temporary layout constraints
+                // can execute a LayoutBuilder that could not answer a dry
+                // query. Probe only the children contributing to its size.
+                let children = node.children.clone();
+                let mut extent = 0.0_f32;
+                for grandchild in children {
+                    if self.participates_in_stack_intrinsics(grandchild) {
+                        let natural = with_recursive_tree_stack(|| {
+                            self.probe_intrinsic_extent(grandchild, dimension, probe)
+                        })?;
+                        extent = extent.max(natural);
+                    }
+                }
+                return Ok(extent);
+            }
+            RenderKind::Text { .. } | RenderKind::InlineScale { .. } => {
                 let cross = match dimension {
                     Axis::Horizontal => probe.max_height(),
                     Axis::Vertical => probe.max_width(),
@@ -215,7 +319,9 @@ impl WidgetTree {
                     self.probe_intrinsic_extent(grandchild, dimension, probe)
                 });
             }
-            kind if forwards_intrinsic_child(kind) => {
+            kind if forwards_intrinsic_child(kind)
+                || matches!(kind, RenderKind::Positioned { .. }) =>
+            {
                 let Some(&grandchild) = node.children.first() else {
                     return Ok(0.0);
                 };
@@ -280,15 +386,7 @@ impl WidgetTree {
                 )
             }
             RenderKind::Colored { .. } => {
-                if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints)?;
-                    let size = self
-                        .render_live(child, "colored child must remain live")
-                        .size;
-                    (constraints.constrain(size), ChildOffsets::One(Offset::ZERO))
-                } else {
-                    (constraints.smallest(), ChildOffsets::default())
-                }
+                self.layout_baseline_proxy(id, children.first().copied(), constraints)?
             }
             RenderKind::Decorated {
                 desired,
@@ -299,25 +397,26 @@ impl WidgetTree {
                 let mut offsets = ChildOffsets::default();
                 let mut children = children.iter().copied();
                 // The content alone determines the geometry of the proxy box.
-                let (child_size, baseline) = if has_content && let Some(child) = children.next() {
-                    let bounds = match desired {
-                        Some(size) if has_paint_child => {
-                            Constraints::tight(constraints.constrain(size))
-                        }
-                        Some(_) => constraints.loosen(),
-                        None => constraints,
+                let (child_size, (alphabetic, ideographic)) =
+                    if has_content && let Some(child) = children.next() {
+                        let bounds = match desired {
+                            Some(size) if has_paint_child => {
+                                Constraints::tight(constraints.constrain(size))
+                            }
+                            Some(_) => constraints.loosen(),
+                            None => constraints,
+                        };
+                        self.layout_render(child, bounds)?;
+                        offsets.push(Offset::ZERO);
+                        let content = self.render_live(child, "decorated content must remain live");
+                        (content.size, content.shifted_baseline_metrics(0.0))
+                    } else {
+                        (Size::ZERO, (None, None))
                     };
-                    self.layout_render(child, bounds)?;
-                    offsets.push(Offset::ZERO);
-                    let content = self.render_live(child, "decorated content must remain live");
-                    (content.size, content.baseline)
-                } else {
-                    (Size::ZERO, None)
-                };
                 // RenderDecoratedBox is a proxy for the content baseline,
                 // not the painter's geometry or a stale removed child.
                 self.render_live_mut(id, "decorated render must remain live")
-                    .baseline = baseline;
+                    .set_baseline_metrics(alphabetic, ideographic);
                 let wanted = desired.unwrap_or(child_size);
                 let size = constraints.constrain(Size::new(
                     wanted.width.max(child_size.width),
@@ -426,14 +525,15 @@ impl WidgetTree {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, child_constraints)?;
                     let child = self.render_live(child, "retained render must remain live");
-                    let (size, baseline) = (child.size, child.baseline);
+                    let size = child.size;
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(0.);
                     // RenderConstrainedBox proxies its child without a placement offset.
                     self.render_live_mut(id, "constrained render must remain live")
-                        .baseline = baseline;
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (constraints.constrain(size), ChildOffsets::One(Offset::ZERO))
                 } else {
                     self.render_live_mut(id, "constrained render must remain live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     (
                         child_constraints.constrain(Size::ZERO),
                         ChildOffsets::default(),
@@ -448,11 +548,15 @@ impl WidgetTree {
                     limited_child_constraints(constraints, max_width, max_height);
                 if let Some(&child) = children.first() {
                     self.layout_render(child, child_constraints)?;
-                    let size = self
-                        .render_live(child, "retained render must remain live")
-                        .size;
+                    let child = self.render_live(child, "limited child must remain live");
+                    let size = child.size;
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(0.);
+                    self.render_live_mut(id, "limited render must remain live")
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (constraints.constrain(size), ChildOffsets::One(Offset::ZERO))
                 } else {
+                    self.render_live_mut(id, "limited render must remain live")
+                        .set_baseline_metrics(None, None);
                     (
                         child_constraints.constrain(Size::ZERO),
                         ChildOffsets::default(),
@@ -501,13 +605,13 @@ impl WidgetTree {
                     let child_size = child.size;
                     let size = fit_size(child_size);
                     let offset = aligned_child_offset(alignment, size, child_size);
-                    let baseline = child.baseline.map(|local| offset.y + local);
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(offset.y);
                     self.render_live_mut(id, "overflow render must remain live")
-                        .baseline = baseline;
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (size, ChildOffsets::One(offset))
                 } else {
                     self.render_live_mut(id, "overflow render must remain live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     (fit_size(Size::ZERO), ChildOffsets::default())
                 }
             }
@@ -519,13 +623,13 @@ impl WidgetTree {
                     self.layout_render(child, constraints)?;
                     let child = self.render_live(child, "sized overflow child must remain live");
                     let offset = aligned_child_offset(alignment, size, child.size);
-                    let baseline = child.baseline.map(|local| offset.y + local);
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(offset.y);
                     self.render_live_mut(id, "sized overflow render must remain live")
-                        .baseline = baseline;
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (size, ChildOffsets::One(offset))
                 } else {
                     self.render_live_mut(id, "sized overflow render must remain live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     (size, ChildOffsets::default())
                 }
             }
@@ -547,19 +651,24 @@ impl WidgetTree {
                         .map_err(invalid_constraint_transform)?;
                     self.layout_render(child, child_constraints)?;
                     let child = self.render_live(child, "retained render must remain live");
-                    Some((child.size, child.baseline))
+                    let size = constraints.constrain(child.size);
+                    let offset = aligned_child_offset(alignment, size, child.size);
+                    Some((
+                        size,
+                        child.size,
+                        offset,
+                        child.shifted_baseline_metrics(offset.y),
+                    ))
                 } else {
                     None
                 };
                 let node = self.render_live_mut(id, "overflow proxy must remain live");
-                if let Some((child_size, baseline)) = measured {
-                    let size = constraints.constrain(child_size);
-                    let offset = aligned_child_offset(alignment, size, child_size);
+                if let Some((size, child_size, offset, (alphabetic, ideographic))) = measured {
                     let overflows = offset.x < 0.
                         || offset.y < 0.
                         || offset.x + child_size.width > size.width
                         || offset.y + child_size.height > size.height;
-                    node.baseline = baseline.map(|baseline| baseline + offset.y);
+                    node.set_baseline_metrics(alphabetic, ideographic);
                     node.object.layers.set_layout_overflow(overflows);
                     if overflows
                         && clip_behavior == Clip::None
@@ -570,7 +679,7 @@ impl WidgetTree {
                     }
                     (size, ChildOffsets::One(offset))
                 } else {
-                    node.baseline = None;
+                    node.set_baseline_metrics(None, None);
                     node.object.layers.set_layout_overflow(false);
                     (constraints.constrain(Size::ZERO), ChildOffsets::default())
                 }
@@ -585,17 +694,18 @@ impl WidgetTree {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, child_constraints)?;
                     let child = self.render_live(child, "fractional child must remain live");
-                    let (child_size, child_baseline) = (child.size, child.baseline);
+                    let child_size = child.size;
                     // `RenderFractionallySizedOverflowBox`: the box takes the
                     // constrained child size and `alignChild` places the child.
                     let size = constraints.constrain(child_size);
                     let offset = aligned_child_offset(alignment, size, child_size);
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(offset.y);
                     self.render_live_mut(id, "fractional render must remain live")
-                        .baseline = child_baseline.map(|local| local + offset.y);
+                        .set_baseline_metrics(alphabetic, ideographic);
                     (size, ChildOffsets::One(offset))
                 } else {
                     self.render_live_mut(id, "fractional render must remain live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     (
                         constraints.constrain(child_constraints.smallest()),
                         ChildOffsets::default(),
@@ -640,23 +750,12 @@ impl WidgetTree {
             // A ticker is a frame source, not a render object in Flutter: its
             // child lays out exactly as if the ticker were absent.
             RenderKind::AnimationTicker { .. } => {
-                if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints)?;
-                    let child = self.render_live(child, "ticker child remains live");
-                    let (size, baseline) = (constraints.constrain(child.size), child.baseline);
-                    self.render_live_mut(id, "animation ticker remains live")
-                        .baseline = baseline;
-                    (size, ChildOffsets::One(Offset::ZERO))
-                } else {
-                    self.render_live_mut(id, "animation ticker remains live")
-                        .baseline = None;
-                    (constraints.smallest(), ChildOffsets::default())
-                }
+                self.layout_baseline_proxy(id, children.first().copied(), constraints)?
             }
             RenderKind::ProxyLayout { mode } => {
                 let Some(&child) = children.first() else {
                     self.render_live_mut(id, "childless layout proxy remains live")
-                        .baseline = None;
+                        .set_baseline_metrics(None, None);
                     return Ok((constraints.smallest(), ChildOffsets::default()));
                 };
                 match mode {
@@ -689,12 +788,11 @@ impl WidgetTree {
                         } else {
                             None
                         };
-                        self.layout_render(child, constraints.tighten(width, height))?;
-                        let child = self.render_live(child, "intrinsic child must remain live");
-                        let (size, baseline) = (child.size, child.baseline);
-                        self.render_live_mut(id, "intrinsic render must remain live")
-                            .baseline = baseline;
-                        (size, ChildOffsets::One(Offset::ZERO))
+                        self.layout_baseline_proxy(
+                            id,
+                            Some(child),
+                            constraints.tighten(width, height),
+                        )?
                     }
                     ChildLayoutMode::IntrinsicHeight => {
                         // `RenderIntrinsicHeight`: the child keeps the incoming
@@ -716,23 +814,13 @@ impl WidgetTree {
                                 )?;
                                 constraints.tighten(None, Some(natural))
                             };
-                        self.layout_render(child, child_constraints)?;
-                        let child = self.render_live(child, "intrinsic child must remain live");
-                        let (size, baseline) = (child.size, child.baseline);
-                        self.render_live_mut(id, "intrinsic render must remain live")
-                            .baseline = baseline;
-                        (size, ChildOffsets::One(Offset::ZERO))
+                        self.layout_baseline_proxy(id, Some(child), child_constraints)?
                     }
                     ChildLayoutMode::MaxIntrinsicSize { .. }
                     | ChildLayoutMode::SemanticAnnotation
                     | ChildLayoutMode::SemanticBlocker
                     | ChildLayoutMode::TableCell(_) => {
-                        self.layout_render(child, constraints)?;
-                        let child = self.render_live(child, "proxy child remains live");
-                        let (size, baseline) = (child.size, child.baseline);
-                        self.render_live_mut(id, "layout proxy remains live")
-                            .baseline = baseline;
-                        (size, ChildOffsets::One(Offset::ZERO))
+                        self.layout_baseline_proxy(id, Some(child), constraints)?
                     }
                     ChildLayoutMode::IgnoreBaseline => {
                         self.layout_render(child, constraints)?;
@@ -740,10 +828,12 @@ impl WidgetTree {
                             .render_live(child, "baseline-ignored child must remain live")
                             .size;
                         self.render_live_mut(id, "IgnoreBaseline must remain live")
-                            .baseline = None;
+                            .set_baseline_metrics(None, None);
                         (size, ChildOffsets::One(Offset::ZERO))
                     }
                     ChildLayoutMode::QuarterTurns(turns) if turns.rem_euclid(2) == 0 => {
+                        self.render_live_mut(id, "rotated box remains live")
+                            .set_baseline_metrics(None, None);
                         self.layout_render(child, constraints)?;
                         let size = self
                             .render_live(child, "retained render must remain live")
@@ -751,6 +841,8 @@ impl WidgetTree {
                         (size, ChildOffsets::One(Offset::ZERO))
                     }
                     ChildLayoutMode::QuarterTurns(_) => {
+                        self.render_live_mut(id, "rotated box remains live")
+                            .set_baseline_metrics(None, None);
                         // `RenderRotatedBox`: odd turns lay the child out with
                         // flipped constraints and report swapped dimensions. The
                         // child is centered so its rotation pivot is the box center.
@@ -785,43 +877,35 @@ impl WidgetTree {
             | RenderKind::SelectionListener
             | RenderKind::IndexedSemantics
             | RenderKind::SemanticsDebugger { .. } => {
+                let preserves_baseline = matches!(
+                    kind,
+                    RenderKind::Gesture
+                        | RenderKind::RepaintBoundary
+                        | RenderKind::ConditionalRepaintBoundary { .. },
+                );
                 if let Some(&child) = children.first() {
                     // Proxies pass their constraints through, as Flutter's
                     // `RenderProxyBox` does.
                     self.layout_render(child, constraints)?;
-                    let size = constraints.constrain(
-                        self.render_live(child, "retained render must remain live")
-                            .size,
-                    );
+                    let child = self.render_live(child, "retained render must remain live");
+                    let size = constraints.constrain(child.size);
+                    if preserves_baseline {
+                        let (alphabetic, ideographic) = child.shifted_baseline_metrics(0.0);
+                        self.render_live_mut(id, "baseline proxy remains live")
+                            .set_baseline_metrics(alphabetic, ideographic);
+                    }
                     (size, ChildOffsets::One(Offset::ZERO))
                 } else {
-                    let expands = self
-                        .element_for_render(id)
-                        .and_then(|element| self.elements.get(element.0))
-                        .is_some_and(|element| {
-                            matches!(
-                                element.widget.kind(),
-                                WidgetKind::RawInput { child: None, .. }
-                            )
-                        });
-                    if expands {
-                        let width = if constraints.max_width().is_finite() {
-                            constraints.max_width()
-                        } else {
-                            constraints.min_width()
-                        };
-                        let height = if constraints.max_height().is_finite() {
-                            constraints.max_height()
-                        } else {
-                            constraints.min_height()
-                        };
-                        (
-                            constraints.constrain(Size::new(width, height)),
-                            ChildOffsets::default(),
-                        )
-                    } else {
-                        (constraints.constrain(Size::ZERO), ChildOffsets::default())
+                    if preserves_baseline {
+                        self.render_live_mut(id, "baseline proxy remains live")
+                            .set_baseline_metrics(None, None);
                     }
+                    let size = if matches!(kind, RenderKind::Gesture) {
+                        self.empty_input_proxy_size(id, constraints)
+                    } else {
+                        constraints.smallest()
+                    };
+                    (size, ChildOffsets::default())
                 }
             }
             RenderKind::PersistentHeader { .. } => {

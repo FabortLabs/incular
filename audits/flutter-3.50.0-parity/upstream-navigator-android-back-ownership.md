@@ -96,10 +96,15 @@ clear the replacement's bridge. A replacement can claim a still-active
 retained route once it becomes ready, without replaying any detached
 choices.
 
-The four focused bridge tests exercise the actual lifecycle-code decoder,
-startup and detachment suppression, register/release edges, reattachment,
-and unchanged predictive gesture samples. The 12 adjacent mounted
-runtime tests also passed. This is a partial match: the native bridge samples committed route state and coalesces duplicate
-values, while Flutter's widget dispatches each navigation notification
-to the method channel. This does not certify real Android callback timing
-or a complete mounted `NavigationNotification` counterpart.
+Five focused bridge tests passed. The new integrated Linux test feeds
+the actual Android bridge a mounted WidgetsApp's Back ownership after
+real frames. It changes the root veto before the Activity is ready,
+when resumed, when inactive, while detached, and again after replacement.
+Unattached changes are silent; each attached ownership transition
+publishes once and duplicate frames do not publish. The new Activity
+receives the current mounted veto rather than replaying old changes.
+
+The unchanged :946 passed again. It is a paired difference for
+transport and coalescing: native queries committed route state, while
+Flutter forwards navigation notifications to the method channel.
+This does not certify physical Android callback timing.

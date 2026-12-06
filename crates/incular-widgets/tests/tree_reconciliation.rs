@@ -89,22 +89,37 @@ fn render_reverse_index_tracks_unmount_and_arena_slot_reuse() {
 
 #[test]
 fn duplicate_local_keys_are_rejected() {
-    let mut tree = WidgetTree::new();
-    assert_eq!(
-        tree.mount(
-            incular_widgets::Row::new(vec![box_(1), box_(1)])
-                .text_direction(incular_widgets::TextDirection::Ltr)
-                .into()
-        )
-        .unwrap_err(),
-        TreeError::DuplicateKey {
-            key: Key::Value(1),
-            parent: None,
-            parent_description: Some(
-                "Flex(direction: horizontal, mainAxisAlignment: start, crossAxisAlignment: center, textDirection: ltr)".into(),
-            ),
-        }
-    );
+    use incular_widgets::{Flex, Row, TextDirection};
+
+    let children = || [box_(1), box_(1)];
+    for (name, widget) in [
+        (
+            "Row",
+            Widget::from(Row::new(children()).text_direction(TextDirection::Ltr)),
+        ),
+        (
+            "Flex",
+            Flex::new(incular_config::Axis::Horizontal, children())
+                .text_direction(TextDirection::Ltr)
+                .into(),
+        ),
+    ] {
+        let mut tree = WidgetTree::new();
+        assert_eq!(
+            tree.mount(widget).unwrap_err(),
+            TreeError::DuplicateKey {
+                key: Key::Value(1),
+                parent: None,
+                parent_description: Some(
+                    format!(
+                        "{name}(direction: horizontal, mainAxisAlignment: start, crossAxisAlignment: center, textDirection: ltr)"
+                    )
+                    .into_boxed_str(),
+                ),
+            }
+        );
+        assert_eq!(tree.element_count(), 0, "duplicate children never mount");
+    }
 }
 
 #[test]

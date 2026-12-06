@@ -17,7 +17,6 @@ impl WgpuRenderer {
     ) -> Result<Option<DrawBatch>, RendererError> {
         let LayerGroup {
             layer,
-            generation,
             scale,
             parent_clip,
             ..
@@ -53,18 +52,47 @@ impl WgpuRenderer {
                 );
                 (Offset::ZERO, clip, Some(inverse), source?)
             } else {
+                // Extrema are evaluated on the target's integer grid. Keep
+                // the full sampling reach outside it, but not distant ink
+                // that cannot contribute even at the output boundary.
+                let [rx, ry] = radii.map(|radius| radius as f32 / scale);
+                let required = Rect::from_origin_size(
+                    parent_rect.origin - Offset::new(rx, ry),
+                    Size::new(
+                        parent_rect.size.width + 2. * rx,
+                        parent_rect.size.height + 2. * ry,
+                    ),
+                );
+                let Some(bounds) = group.bounds.intersection(required) else {
+                    return Ok(None);
+                };
+                let scan = crate::compound_aa::CompoundStrokeSource::from_commands(
+                    group.commands,
+                    Transform::translation(self.target_origin + group.translation),
+                    scale,
+                );
+                let bounds = match &scan {
+                    Some(scan) => {
+                        let Some(bounds) = bounds.intersection(scan.bounds) else {
+                            return Ok(None);
+                        };
+                        bounds
+                    }
+                    None => bounds,
+                };
+                group.bounds = bounds;
                 (
                     self.target_origin,
                     parent_rect,
                     None,
-                    self.lower_source_group(group)?,
+                    self.lower_source_group_with_scan(group, scan.as_ref(), false)?,
                 )
             };
         let Some(source) = source else {
             return Ok(None);
         };
-        // Keep the unclipped retained input: neighbouring samples outside
-        // the target can still contribute to visible edge pixels.
+        // The input may still extend beyond the target: neighbouring samples
+        // there contribute to visible edge pixels.
         let input = pixel_origin(source.origin, grid_origin, scale);
         let source_size = [source.width, source.height];
         let reach = radii.map(|r| i64::from(r) * if op == MorphologyOp::Dilate { 1 } else { -1 });
@@ -155,9 +183,11 @@ impl WgpuRenderer {
             source.width,
             source.height,
             u32::from(sampling.is_some()),
+            0,
         ];
+        let source_revision = self.offscreen_cache[&layer].revision;
         if let Some(entry) = self.effect_cache.get_mut(&layer)
-            && entry.source_generation == generation
+            && entry.source_generation == source_revision
             && entry.width == width
             && entry.height == height
             && entry.scale_factor_bits == scale.to_bits()
@@ -205,7 +235,7 @@ impl WgpuRenderer {
                     width,
                     height,
                     scale_factor_bits: scale.to_bits(),
-                    source_generation: generation,
+                    source_generation: source_revision,
                     sigma_x_bits: 0,
                     sigma_y_bits: 0,
                     matrix_bits,

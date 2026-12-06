@@ -1733,6 +1733,7 @@ impl Lerp for BoxSweepGradient {
 /// An immutable description of how to paint a box.
 #[derive(Clone, Debug, Default, PartialEq, TypedBuilder)]
 pub struct BoxDecoration {
+    /// Background fill color, or paint opacity when a gradient supplies the RGB.
     #[builder(default, setter(strip_option))]
     pub color: Option<Color>,
     #[builder(default, setter(strip_option))]

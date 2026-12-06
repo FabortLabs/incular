@@ -14,9 +14,37 @@ files. A symlink fixture also confirms that an unrelated project is
 never written through the preview path. All 14 focused native
 scaffold, metadata, and dependency tests passed.
 
-This remains partial: the new host entry point checks the Cargo host
-manifest and its input fingerprint, not every source or browser asset
-in the Flutter scaffold. It does not launch the previewer. The separate
-pinned tooling attempt for disabled web and no web target reached
-dependency setup for the first case but timed out before a result; no
-launch-outcome credit is claimed for that run.
+That initial comparison stopped before browser launch. The live test
+below covers all generator-owned build inputs in Incular's browser
+scaffold. The unrelated earlier disabled-web startup attempt timed out
+in dependency setup; this verification does not count that attempt.
+
+## Damaged generated files in a running browser preview
+
+A focused CLI-launched Chromium test left the SDK, project and
+template fingerprints unchanged but damaged all three owned files:
+the scaffold Cargo.toml, its WebGPU entrypoint, and the registry.
+Before the fix the restart still used the damaged manifest and
+failed while parsing TOML. The original WebGPU gallery and its
+pixels remained available.
+
+Preparation now checks the bytes of the generated Cargo manifest
+as well as the inputs. The stored fingerprint covers the exact
+output the generator produced. Older metadata without an output
+fingerprint is refreshed once. A same-length edit is detected,
+unchanged files keep their original modification times, and a
+repair does not overwrite an existing Cargo lock. The entrypoint
+and registry already compared their contents directly.
+
+The real restart test restores all three files byte for byte,
+keeps the previous browser generation intact, and paints all 680
+updated preview pixels in the original WebGPU tab. The native
+project, scaffold, and dependency targets also passed (22 focused
+tests).
+
+This pairs a difference. The pinned smoke fixture checks its
+checked-in scaffold against all shipped Flutter templates and
+fails on drift. Incular owns a different Cargo/WebGPU scaffold and
+repairs its generated files during preparation rather than
+expecting the user to update them. User-owned browser input files
+remain separate from those generator-owned outputs.

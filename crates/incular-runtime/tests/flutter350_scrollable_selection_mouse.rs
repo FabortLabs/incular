@@ -126,12 +126,13 @@ impl ListSelection {
                 pointer: 1,
                 device: 1,
                 kind: PointerDeviceKind::Mouse,
-                buttons: if phase == PointerPhase::Up {
+                buttons: if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
                     0
                 } else {
                     PRIMARY_POINTER_BUTTON
                 },
-                button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+                button: matches!(phase, PointerPhase::Down | PointerPhase::Up)
+                    .then_some(PRIMARY_POINTER_BUTTON),
                 phase,
                 position,
                 sample: Default::default(),
@@ -553,6 +554,58 @@ fn releasing_a_selection_drag_stops_mid_extent_edge_scrolling() {
     assert_eq!(scene.scroll.offset(), stopped);
 }
 
+#[test]
+fn canceling_a_mouse_selection_drag_stops_edge_scrolling_and_clears_the_range() {
+    use std::{cell::RefCell, rc::Rc};
+
+    let scroll = ScrollController::new();
+    let selection = SelectionAreaController::new();
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    selection.set_selection_changed_listener({
+        let changes = changes.clone();
+        move |content| {
+            changes
+                .borrow_mut()
+                .push(content.map(|value| value.plain_text))
+        }
+    });
+    let region = SelectableRegion::new(list(Axis::Vertical, 100, 48., scroll.clone(), false))
+        .controller(selection.clone());
+    let mut scene = ListSelection::mount_region(region, scroll, selection);
+    scene.press(1);
+    let outside = Offset::new(400., 620.);
+    scene.pointer_at(PointerPhase::Move, outside);
+    scene.frame();
+    scene.advance(100);
+    let before = scene.scroll.offset();
+    let selected = scene.selection.selected_text();
+    assert!(before > 0. && before < scene.scroll.max_offset());
+    assert!(selected.starts_with("em 0"), "{selected:?}");
+    changes.borrow_mut().clear();
+
+    scene.pointer_at(PointerPhase::Cancel, outside);
+    scene.advance(33);
+    scene.advance(33);
+    let stopped = scene.scroll.offset();
+    assert!((0. ..=20.).contains(&(stopped - before)));
+    assert_eq!(scene.selection.selection().range, None);
+    assert_eq!(&*changes.borrow(), &[None]);
+    changes.borrow_mut().clear();
+    scene.advance(100);
+    scene.advance(300);
+    assert_eq!(scene.scroll.offset(), stopped);
+    assert!(changes.borrow().is_empty());
+
+    let next = scene.caret(4, 2, 0.);
+    scene.pointer_at(PointerPhase::Down, next);
+    scene.pointer_at(PointerPhase::Up, next);
+    scene.frame();
+    assert!(scene.selection.selected_text().is_empty());
+    scene.expect(4, Some((2, 2)));
+    assert_eq!(&*changes.borrow(), &[Some(String::new())]);
+    assert_eq!(scene.scroll.offset(), stopped);
+}
+
 fn check_keyboard_selection(axis: Axis, reverse: bool, platform: TargetPlatform) {
     let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
         return;
@@ -817,18 +870,56 @@ fn touch_pointer(scene: &mut ListSelection, phase: PointerPhase, position: Offse
             pointer: 1,
             device: 1,
             kind: PointerDeviceKind::Touch,
-            buttons: if phase == PointerPhase::Up {
+            buttons: if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
                 0
             } else {
                 PRIMARY_POINTER_BUTTON
             },
-            button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+            button: matches!(phase, PointerPhase::Down | PointerPhase::Up)
+                .then_some(PRIMARY_POINTER_BUTTON),
             phase,
             position,
             sample: Default::default(),
         },
         scene.now,
     );
+}
+
+#[test]
+fn canceling_a_touch_long_press_keeps_the_selected_word() {
+    use std::{cell::RefCell, rc::Rc};
+
+    let text =
+        Widget::from(Text::new("Item zero").style(TextStyle::new().font_size(20.))).with_key(0_u64);
+    let mut scene = ListSelection::mount_scene(
+        Align::new(Alignment::TOP_LEFT, text),
+        ScrollController::new(),
+    );
+    scene
+        .runtime
+        .set_text_target_platform(TargetPlatform::Android);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    scene.selection.set_selection_changed_listener({
+        let changes = changes.clone();
+        move |content| {
+            changes
+                .borrow_mut()
+                .push(content.map(|value| value.plain_text))
+        }
+    });
+    let at = scene.caret(0, 2, 10.);
+    touch_pointer(&mut scene, PointerPhase::Down, at);
+    scene.advance(500);
+    assert_eq!(scene.selection.selected_text(), "Item");
+    let range = scene.selection.selection().range;
+    assert!(range.is_some());
+    changes.borrow_mut().clear();
+
+    touch_pointer(&mut scene, PointerPhase::Cancel, at);
+    scene.advance(400);
+    assert_eq!(scene.selection.selection().range, range);
+    assert_eq!(scene.selection.selected_text(), "Item");
+    assert!(changes.borrow().is_empty());
 }
 
 #[test]
@@ -1124,4 +1215,286 @@ fn releasing_the_start_handle_stops_the_viewport_mid_extent() {
 #[test]
 fn releasing_the_end_handle_stops_the_viewport_mid_extent() {
     drag_selection_handle_through_viewport(false, false);
+}
+
+fn check_selected_middle_rows_retained(mut scene: ListSelection) {
+    scene.press(1);
+    scene.drag(0, 4, 0.);
+    scene.frame();
+    scene.drag(3, 3, 0.);
+    scene.finish(3, 3, 0.);
+    let spans = [(2, 6), (0, 6), (0, 6), (0, 3)];
+    let original: [_; 4] = std::array::from_fn(|index| scene.item(index as u64));
+    for (index, span) in spans.into_iter().enumerate() {
+        scene.expect(index as u64, Some(span));
+    }
+    let expected_text = "em 0Item 1Item 2Ite";
+    assert_eq!(scene.selection.selected_text(), expected_text);
+    let unselected = scene.item(4);
+
+    assert!(scene.scroll.jump_to(1500.));
+    scene.frame();
+    assert!(!scene.runtime.tree().element_exists(unselected));
+    for (index, id) in original.into_iter().enumerate() {
+        assert_eq!(
+            scene
+                .runtime
+                .tree()
+                .element_with_key(&(index as u64).into()),
+            Some(id),
+            "selected Item {index} unmounted while outside the cache"
+        );
+    }
+    assert_eq!(scene.selection.selected_text(), expected_text);
+    let tree = scene.runtime.tree();
+    for index in 0..original.len() {
+        let point = Offset::new(20., 48. * index as f32 + 6.);
+        let hit = tree
+            .hit_test(point)
+            .and_then(|id| tree.element_for_render(id));
+        assert!(hit.is_none_or(|id| !original.contains(&id)));
+    }
+
+    assert!(scene.scroll.jump_to(0.));
+    scene.frame();
+    for (index, span) in spans.into_iter().enumerate() {
+        assert_eq!(scene.item(index as u64), original[index]);
+        scene.expect(index as u64, Some(span));
+    }
+    assert_eq!(scene.selection.selected_text(), expected_text);
+
+    assert!(scene.scroll.jump_to(1500.));
+    scene.frame();
+    assert!(
+        scene
+            .runtime
+            .tree_mut()
+            .selectable_text_clear_selection(original[0])
+    );
+    scene.frame();
+    assert_eq!(scene.scroll.offset(), 1500.);
+    assert!(scene.selection.selected_text().is_empty());
+    assert!(
+        original
+            .into_iter()
+            .all(|id| !scene.runtime.tree().element_exists(id)),
+        "clearing the selection must release parked rows without scrolling again"
+    );
+}
+
+#[test]
+fn selected_middle_rows_survive_scrolling_out_and_return() {
+    check_selected_middle_rows_retained(ListSelection::mount_with(Axis::Vertical, 50, 48.));
+}
+
+#[test]
+fn selected_middle_cells_survive_scrolling_out_of_a_two_axis_viewport() {
+    use incular_widgets::{CacheExtentStyle, TwoDimensionalChildDelegate, TwoDimensionalViewport};
+
+    let scroll = ScrollController::new();
+    let delegate = TwoDimensionalChildDelegate::new(50, 1, |vicinity| {
+        let index = vicinity.y_index;
+        let text =
+            Widget::from(Text::new(format!("Item {index}")).style(TextStyle::new().font_size(20.)))
+                .with_key(index as u64);
+        Some(Align::new(Alignment::TOP_LEFT, text).into())
+    });
+    let mut grid = TwoDimensionalViewport::new(
+        delegate,
+        ScrollController::new(),
+        scroll.clone(),
+        48.,
+        SIZE.width,
+    );
+    grid.set_cache_extent(0., CacheExtentStyle::Pixels);
+    check_selected_middle_rows_retained(ListSelection::mount_scene(grid, scroll));
+}
+
+#[test]
+fn long_edge_drag_releases_parked_rows_when_the_range_contracts() {
+    const ROWS: u64 = 64;
+    let mut scene = ListSelection::mount_with(Axis::Vertical, ROWS as usize, 48.);
+    let live_rows = |scene: &ListSelection| {
+        (0..ROWS)
+            .filter(|&row| scene.runtime.tree().element_with_key(&row.into()).is_some())
+            .count()
+    };
+    let initial = live_rows(&scene);
+    assert!((12..32).contains(&initial));
+    let wall_start = std::time::Instant::now();
+    let anchor = scene.item(0);
+    scene.press(1);
+    scene.drag(0, 4, 0.);
+    scene.frame();
+
+    let bottom = Offset::new(800., 620.);
+    scene.pointer_at(PointerPhase::Move, bottom);
+    let max = scene.scroll.max_offset();
+    for _ in 0..200 {
+        if scene.scroll.offset() == max {
+            break;
+        }
+        scene.advance(1000);
+    }
+    assert_eq!(scene.scroll.offset(), max);
+    assert_eq!(live_rows(&scene), ROWS as usize);
+    assert_eq!(anchor, scene.item(0));
+    assert!(
+        scene.selection.selected_text().contains("Item 31"),
+        "a parked interior row remains in the copied content"
+    );
+    scene.expect(31, Some((0, 7)));
+
+    let top = Offset::new(0., -20.);
+    scene.pointer_at(PointerPhase::Move, top);
+    for _ in 0..200 {
+        if scene.scroll.offset() == 0. {
+            break;
+        }
+        scene.advance(1000);
+    }
+    assert_eq!(scene.scroll.offset(), 0.);
+    scene.drag(2, 4, 0.);
+    scene.finish(2, 4, 0.);
+    scene.frame();
+    assert_eq!(live_rows(&scene), initial);
+    assert_eq!(anchor, scene.item(0));
+    assert_eq!(scene.selection.selected_text(), "em 0Item 1Item");
+    assert!(
+        scene
+            .runtime
+            .tree()
+            .element_with_key(&31_u64.into())
+            .is_none(),
+        "contracting the selection releases an already parked row"
+    );
+
+    assert!(
+        scene
+            .runtime
+            .tree_mut()
+            .selectable_text_clear_selection(anchor)
+    );
+    assert!(scene.scroll.jump_to(max));
+    scene.frame();
+    assert!(scene.selection.selected_text().is_empty());
+    assert!(!scene.runtime.tree().element_exists(anchor));
+    let cleared = live_rows(&scene);
+    assert!(cleared < 32);
+    eprintln!(
+        "retained lazy rows: initial {initial}, extended {ROWS}, contracted {initial}, cleared {cleared}; elapsed {:?}",
+        wall_start.elapsed()
+    );
+}
+
+#[test]
+fn moving_region_keeps_the_same_keyboard_column() {
+    use incular_widgets::{SelectedContentRange, Transform};
+    use std::{cell::Cell, rc::Rc};
+
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    const FONT: &str = "FlutterTest moving selection region";
+    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    let text = Widget::from(
+        Text::new("abcdefghi\njklmnopqr\nstuvwxyz0")
+            .style(TextStyle::new().font_size(14.).font_family(FONT)),
+    )
+    .with_key("moving text");
+    let selection = SelectionAreaController::new();
+    let region = Widget::from(SelectableRegion::new(text).controller(selection.clone()))
+        .with_key("moving region");
+    let shift = Rc::new(Cell::new(0.));
+    let revision = Rc::new(Cell::new(0));
+    let moving = Widget::stateful_builder(revision.clone(), {
+        let shift = shift.clone();
+        move |_| {
+            Transform::new(
+                incular_core::Transform::translation(Offset::new(shift.get(), 0.)),
+                region.clone(),
+            )
+            .into()
+        }
+    });
+    let mut runtime = Runtime::new(
+        Align::new(
+            Alignment::TOP_LEFT,
+            Directionality::new(TextDirection::Ltr, moving),
+        )
+        .into(),
+    )
+    .unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Linux);
+    let mut scene = ListSelection {
+        runtime,
+        scroll: ScrollController::new(),
+        selection,
+        now: Instant::now(),
+    };
+    scene.frame();
+    let paragraph = scene
+        .runtime
+        .tree()
+        .element_with_key(&"moving text".into())
+        .unwrap();
+    let area = scene
+        .runtime
+        .tree()
+        .element_with_key(&"moving region".into())
+        .unwrap();
+    scene.pointer_at(PointerPhase::Down, Offset::new(14., 7.));
+    scene.frame();
+    scene.pointer_at(PointerPhase::Move, Offset::new(42., 7.));
+    scene.frame();
+    scene.pointer_at(PointerPhase::Up, Offset::new(42., 7.));
+    scene.frame();
+    assert_eq!(
+        scene.selection.selection().range,
+        Some(SelectedContentRange::new(1, 3))
+    );
+
+    let down = |scene: &mut ListSelection| {
+        let mut event =
+            KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::ArrowDown), Code::ArrowDown);
+        event.modifiers = Modifiers::SHIFT;
+        let _ = scene
+            .runtime
+            .handle_input_at(InputEvent::Key(event), scene.now);
+        scene.frame();
+    };
+    down(&mut scene);
+    assert_eq!(
+        scene.selection.selection().range,
+        Some(SelectedContentRange::new(1, 13))
+    );
+    shift.set(28.);
+    revision.set(1);
+    scene.frame();
+    assert_eq!(
+        scene.runtime.tree().element_with_key(&"moving text".into()),
+        Some(paragraph)
+    );
+    assert_eq!(
+        scene
+            .runtime
+            .tree()
+            .element_with_key(&"moving region".into()),
+        Some(area)
+    );
+    assert_eq!(
+        scene
+            .runtime
+            .tree()
+            .element_bounds(paragraph)
+            .unwrap()
+            .origin
+            .x,
+        28.
+    );
+    down(&mut scene);
+    assert_eq!(
+        scene.selection.selection().range,
+        Some(SelectedContentRange::new(1, 23))
+    );
 }

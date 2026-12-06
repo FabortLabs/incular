@@ -39,3 +39,34 @@ fn fitted_box_reports_and_clears_the_real_untransformed_child_baseline() {
         assert_eq!(tree.baseline(retained), baseline);
     }
 }
+
+#[test]
+fn dry_baseline_is_the_unscaled_baseline_of_the_unconstrained_child() {
+    use incular_text::TextEngine;
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let family = "Pinned Flutter FittedBox";
+    let mut engine = TextEngine::with_system_fonts(false);
+    assert!(engine.register_font_bytes_as(family, std::fs::read(font).unwrap()));
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let root = tree
+        .mount(
+            FittedBox::new(
+                Text::new("a")
+                    .text_direction(TextDirection::Ltr)
+                    .style(TextStyle::new().font_family(family).font_size(16.)),
+            )
+            .into(),
+        )
+        .unwrap();
+    let id = tree.render_id(root).unwrap();
+    let bounds = Constraints::tight(Size::new(100., 70.));
+    assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(100., 70.)));
+    assert_eq!(tree.dry_alphabetic_baseline(id, bounds), Some(12.));
+    assert_eq!(tree.element_layout_size(root), None);
+    tree.layout(bounds).unwrap();
+    assert_eq!(tree.baseline(id), Some(12.));
+    assert!(!tree.content_transform(id).unwrap().is_translation());
+}

@@ -199,6 +199,16 @@ fn capture(
         pass.set_scissor_rect(x, y, width, height);
         pass.set_pipeline(pipelines.blend_pipeline.get_for(stenciled).unwrap());
         pass.set_bind_group(0, &bindings, &[]);
+        #[cfg(not(incular_d3d11))]
+        let no_soft_clip = crate::pipelines::SoftClipTable::new(
+            device,
+            &pipelines.soft_clip_layout,
+            1,
+            &crate::pipelines::create_slot_buffer(device),
+        )
+        .bindings;
+        #[cfg(not(incular_d3d11))]
+        pass.set_bind_group(1, &no_soft_clip.group, &[0]);
         pass.set_vertex_buffer(1, blend.slice(..));
         pass.draw(0..6, 0..1);
     }

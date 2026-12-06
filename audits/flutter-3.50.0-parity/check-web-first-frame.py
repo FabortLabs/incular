@@ -125,14 +125,14 @@ def animation_turns(browser, session, count):
     )
 
 
-def presented_pixel(browser, session):
+def presented_pixel(browser, session, x=20, y=20):
     # Queue.submit alone can succeed before Chromium discovers an
     # unusable canvas device. Require its work and a real browser crop.
     evaluate(browser, session, "window.lastCanvasQueue.onSubmittedWorkDone()", promise=True)
     animation_turns(browser, session, 5)
     screenshot = browser.call(
         "Page.captureScreenshot",
-        {"format": "png", "clip": {"x": 20, "y": 20, "width": 1, "height": 1, "scale": 1}},
+        {"format": "png", "clip": {"x": x, "y": y, "width": 1, "height": 1, "scale": 1}},
         session=session,
     )
     _, _, rows, _ = smoke.decode_png(base64.b64decode(screenshot["data"]))

@@ -10,12 +10,12 @@ Immediate recorder producing a [`DisplayList`](/docs/api/painting/canvas). `rest
 | Group | Commands |
 | --- | --- |
 | Shapes | `rect`, `rrect`, `border` |
-| Paths | `fill_path`, `stroke_path`, `draw_path` |
-| Images | `image`, `image_with_sampling` |
+| Paths | `fill_path`, `stroke_path`, `draw_path`, `draw_solid_vertices` |
+| Images | `draw_image`, `draw_image_rect`, `draw_image_nine`, `draw_atlas`, `draw_raw_atlas`, `image`, `image_with_sampling` |
 | Text | `glyph_run` |
-| Clips | `save_clip`, `save_clip_rrect`, `save_clip_oval`, `save_clip_path` |
+| Clips | `save_clip`, `save_clip_rect`, `save_clip_rrect`, `save_clip_oval`, `save_clip_path` |
 | Transforms | `save_transform` |
-| Stack | `restore`, `finish` |
+| Stack | `save_layer`, `save_opacity_layer`, `restore`, `finish` |
 
 ## Drawing
 
@@ -58,14 +58,66 @@ fn main() {
 }
 ```
 
-[`FillRule`](/docs/api/painting/paint): `NonZero` / `EvenOdd`. [`ImageSampling`](/docs/api/painting/canvas): `Linear` (default) /
-`Nearest`.
+[`FillRule`](/docs/api/painting/paint): `NonZero` / `EvenOdd`.
+
+## Triangle meshes
+
+Create a `Vertices` mesh from positions and optional 16-bit indices. Set
+`VertexMode` to `Triangles`, `TriangleStrip`, or `TriangleFan`. Drawing
+with `draw_solid_vertices` uses hard triangle edges and one source-over
+color. Shared edges are covered once, while overlapping triangle interiors
+still blend in order. Use `Vertices::with_colors` and
+`draw_colored_vertices` to interpolate the vertex colors and their alpha.
+To apply a gradient shader, call `draw_gradient_vertices` with a gradient
+brush. For a linear shader, `draw_linear_gradient_vertices` is a shortcut.
+Its `color_blend` combines the gradient as source with the interpolated
+vertex color as destination. The result is faded and drawn source-over.
+Use `with_texture_coordinates` to sample the shader separately from the
+mesh positions. Without vertex colors, the gradient is drawn directly.
+
+## Images
+
+Use `draw_image` to draw at the decoded image size, `draw_image_rect` to draw
+a source region into a destination, or `draw_image_nine` to stretch an image
+while keeping its borders. Source and center rectangles use decoded image
+pixels; destination geometry uses local logical units. When the requested
+source crosses the image edge, `draw_image_rect` leaves the corresponding
+destination area untouched.
+
+`CanvasImagePaint::default()` uses nearest sampling, an antialiased edge,
+and opaque paint. Set `sampling`, `opacity`, or `color_filter` to change the
+draw. The nine-slice patches use shared hard edges so that the borders meet
+without an antialiased seam. The low-level `image` command still defaults
+to linear sampling and a hard edge.
+
+For a sprite atlas, give each `AtlasSprite` a decoded-pixel source rectangle
+and an `RSTransform`. `RSTransform::from_components` places the chosen
+sprite-local anchor at the destination after applying rotation and scale.
+`draw_atlas` paints sprites in input order. An optional sprite color is the
+destination of the color blend, with the sampled texel as its source.
+Paint opacity and filtering apply after that blend. `draw_raw_atlas` takes
+four floats per transform, four edges per source, and optional packed ARGB
+colors; malformed arrays append no commands.
 
 ## Save and restore
 
 `save_transform`, `save_clip`, `save_clip_rrect`, `save_clip_oval`,
-`save_clip_path` push state that `restore()` pops — the painter above could
-wrap its rect in a save/restore pair without changing the result.
+`save_clip_path` push state that `restore()` pops. Use
+`save_clip_rect(rect, ClipOp::Intersect, true)` for an antialiased rectangular
+intersection, or `ClipOp::Difference` to cut the rectangle out of the current
+clip while keeping the surrounding area. Pass `false` for a hard edge and
+call `restore()` once to recover the previous clip.
+
+`save_opacity_layer(Some(bounds), opacity)` draws into an isolated group,
+then applies opacity once when restored. Overlapping children do not get
+faded individually. Pass `None` to omit the local bounds. The group uses
+source-over compositing. Use `save_layer(bounds, paint)` with a
+`CanvasLayerPaint` to set a layer-wide color filter or a different blend mode.
+Restore fades the group's source, filters it, then blends it with the
+previous canvas. The default blend mode is `BlendMode::SrcOver`. A filter
+or blend that changes the output where the source is transparent uses the
+previous clip rather than the bounds hint. For example, restoring an empty
+`BlendMode::Src` layer clears that clip.
 
 ## DisplayList and CustomPaint
 

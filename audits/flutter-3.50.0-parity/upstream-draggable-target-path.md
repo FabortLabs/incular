@@ -346,3 +346,41 @@ child and feedback. A compile-fail check confirms it is not implicitly
 assignable to an ordinary Draggable, whereas Flutter's long-press
 descriptor subclasses Draggable. The seven native runtime tests and
 one type check passed. Both represent deliberate differences.
+
+## Source callbacks after a rebuild during a drag
+
+Four authored pinned probes rebuild the same source from payload 1 to
+payload 2 while a pointer is held. The replacement child follows the
+live configuration, but the active feedback and eventual drop retain
+the initial avatar and payload 1. Further motion and a mounted drop
+call the updated handlers, not the copies present when the drag
+started. Removing the source after the rebuild suppresses its update
+and end callbacks, while the updated completion or cancellation still
+runs once. In the accepted case the target still receives payload 1.
+
+Incular previously restored the ordinary source child and invoked
+its old update, end, and cancellation closures. The active count and
+callback set now belong to the mounted source; the pointer's avatar
+still keeps its original payload and feedback. Both accepted and
+canceled native controls check the callback sequence with and without
+detaching the source. The four pinned probes and 28 focused native
+checks passed. These are authored cases, not additional upstream
+registrations.
+
+## Rebuilding a target that already received a drag
+
+Four authored pinned probes change a mounted target's acceptance
+predicate and callbacks after a real pointer enters. The active drag
+stays in the same candidate or rejected list, and the rebuilt child
+still sees its payload. Continued motion, leaving and dropping use the
+new handlers. The changed predicate applies only after leaving and
+re-entering; it does not retroactively reject or approve an existing
+entry.
+
+Incular previously rebuilt those hover lists from empty state and
+still called the old target's move or leave handler. Mounted targets
+now own the hover lists and current callbacks independently of their
+descriptors. Callback arguments are collected before invoking the app
+builder. All four pinned cases and 23 focused native checks passed,
+including overlap, routing, detached targets and the neighboring
+draggable rebuild cases. There is no new original registration credit.

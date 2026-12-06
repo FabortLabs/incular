@@ -9,12 +9,19 @@ build, then the same identity across resize and native focus changes.
 Reusing a native slot creates a different view identity. An explicit
 nested View still wins, and a LookupBoundary still hides the host view.
 
-The pumped-view registration at :38 pairs; :18 remains partial
-because `Application::new` leaves the nested Builder to the first
-host frame rather than executing that widget synchronously as this
-Flutter test binding does. The host timing distinction is not
-papered over by the presence of a provider. All 22 focused native
-tests passed, including neighboring view focus and metrics.
+The pumped-view registration at :38 pairs. The :18 startup path
+is a paired timing difference: the pinned Flutter test binding
+already resolves both View lookups after `runApp`, before a pump.
+Native application registration and a host metrics event run no
+descendant widget code. The first committed frame runs both lookups
+once against the actual primary view. The fixture replaces provisional
+120 × 80 options with the host's 640 × 400 physical metrics at 2×
+before that frame; the widget sees 320 × 200 logical pixels, not
+the provisional values. A quiet frame does not rebuild it.
+
+Both unchanged Flutter startup originals and 27 focused native
+view, window-focus, and root-lifetime tests passed. No production
+code changed.
 
 ## Primary window identity across applications in one process
 

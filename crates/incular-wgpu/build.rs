@@ -5,6 +5,7 @@ use std::{env, fs, path::PathBuf};
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(incular_d3d11)");
+    let web = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32");
     let native = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && env::var_os("CARGO_FEATURE_D3D11").is_some()
         && ["DX12", "VULKAN", "GL", "GPU_PROFILING"]
@@ -22,6 +23,9 @@ fn main() {
     println!("cargo:rerun-if-changed=src/image_mitchell.wgsl");
     println!("cargo:rerun-if-changed=src/image_sampling.wgsl");
     println!("cargo:rerun-if-changed=src/gradient_sample.wgsl");
+    println!("cargo:rerun-if-changed=src/gradient_geometry.wgsl");
+    println!("cargo:rerun-if-changed=src/gradient_dither.wgsl");
+    println!("cargo:rerun-if-changed=src/convex_scan_coverage.wgsl");
     println!("cargo:rerun-if-changed=src/color_filter_math.wgsl");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"));
     let mut paths: Vec<_> = fs::read_dir(&source_dir)
@@ -54,7 +58,7 @@ fn main() {
                 .expect("write D3D11 shader");
             writeln!(native_bindings,r#"pub(crate) const {}: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/{name}.hlsl"));"#,name.to_ascii_uppercase()).expect("write to String");
         }
-        let source = shader_source::with_soft_clip(name, base, native);
+        let source = shader_source::with_soft_clip(name, base, native, web);
         let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| {
             panic!("{}: {}", path.display(), error.emit_to_string(&source))
         });

@@ -40,6 +40,16 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         self
     }
 
+    fn window_system_alert(
+        &self,
+        _window: &std::sync::Arc<winit::window::Window>,
+    ) -> Option<Box<dyn Fn()>> {
+        Some(Box::new(|| {
+            // SAFETY: the desktop host calls this on AppKit's main thread.
+            unsafe { objc2_app_kit::NSBeep() };
+        }))
+    }
+
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {
         self.environment.preferences()
     }

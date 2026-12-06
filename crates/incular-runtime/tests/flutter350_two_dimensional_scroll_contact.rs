@@ -650,3 +650,365 @@ fn explicit_horizontal_clamp_preserves_inherited_vertical_bounce() {
         assert_eq!((x.offset(), y.offset()), (0., 0.));
     }
 }
+
+#[test]
+fn grid_contacts_follow_arena_ownership_when_both_ranges_disappear() {
+    use incular_core::DragStartBehavior;
+    use incular_widgets::{ScrollController, ScrollPhysics};
+
+    for (start_x, start_y, active, tappable, stationary, closed_move) in [
+        (0., 0., false, false, false, 0.),
+        (160., 120., false, false, false, 0.),
+        (160., 120., true, true, false, 0.),
+        (160., 120., false, true, false, 0.),
+        (160., 120., false, true, true, 0.),
+        (160., 120., false, true, false, 4.),
+        (160., 120., false, true, false, 40.),
+    ] {
+        for mode in [DiagonalDragBehavior::None, DiagonalDragBehavior::Free] {
+            if closed_move != 0. && mode != DiagonalDragBehavior::Free {
+                continue;
+            }
+            let taps = Rc::new(std::cell::Cell::new(0));
+            let x = ScrollController::new();
+            let y = ScrollController::new();
+            let build = |large| {
+                let (rows, columns) = if large { (6, 7) } else { (3, 4) };
+                let taps = taps.clone();
+                let mut view = TwoDimensionalScrollView::with_controllers(
+                    TwoDimensionalChildDelegate::new(rows, columns, move |vicinity| {
+                        let taps = taps.clone();
+                        let body = SizedBox::square(CELL);
+                        let cell = if tappable {
+                            Widget::from(
+                                GestureDetector::new(body)
+                                    .behavior(incular_widgets::HitTestBehavior::Opaque)
+                                    .on_tap(move || taps.set(taps.get() + 1)),
+                            )
+                        } else {
+                            Widget::from(body)
+                        };
+                        Some(if vicinity == ChildVicinity::new(1, 1) {
+                            cell.with_key("grid-cell-survives-two-axis-resize")
+                        } else {
+                            cell
+                        })
+                    }),
+                    x.clone(),
+                    y.clone(),
+                    CELL,
+                    CELL,
+                )
+                .drag_start_behavior(DragStartBehavior::Down);
+                view.scrollable_mut().set_diagonal_drag_behavior(mode);
+                view.scrollable_mut()
+                    .set_axis_physics(Axis::Horizontal, Some(ScrollPhysics::CLAMPING));
+                view.scrollable_mut()
+                    .set_axis_physics(Axis::Vertical, Some(ScrollPhysics::CLAMPING));
+                Widget::from(Directionality::new(TextDirection::Ltr, view))
+            };
+            let mut contact = Contact {
+                runtime: Runtime::new(build(true)).unwrap(),
+                start: Instant::now(),
+                last_time: 0,
+                pointer: 1,
+            };
+            contact.frame(0);
+            let root = contact.runtime.tree().root().unwrap();
+            let positions = (x.attachment_id(), y.attachment_id());
+            assert!(positions.0.is_some() && positions.1.is_some());
+            let point = Offset::new(240., 200.);
+            let end = Offset::new(208., 192.);
+            let offsets = || (x.offset(), y.offset());
+            if (start_x, start_y) != (0., 0.) {
+                x.jump_to(start_x);
+                y.jump_to(start_y);
+                contact.frame(16);
+            }
+            assert_eq!(offsets(), (start_x, start_y));
+            let cell_key = "grid-cell-survives-two-axis-resize".into();
+            let cell = contact.runtime.tree().element_with_key(&cell_key).unwrap();
+            assert_eq!(
+                contact.runtime.tree().element_bounds(cell).unwrap().origin,
+                Offset::new(200. - start_x, 200. - start_y),
+            );
+            contact.touch(PointerPhase::Down, point, 1);
+            let mut current = point;
+            if active {
+                current = current - Offset::new(40., 10.);
+                contact.touch(PointerPhase::Move, current, 15);
+                contact.frame(0);
+                assert_eq!(
+                    offsets(),
+                    if mode == DiagonalDragBehavior::None {
+                        (200., 120.)
+                    } else {
+                        (200., 130.)
+                    }
+                );
+            }
+            for (large, expected) in [(false, 0.), (true, 600.)] {
+                contact.runtime.schedule_update(root, build(large)).unwrap();
+                contact.frame(16);
+                assert_eq!((x.max_offset(), y.max_offset()), (expected, expected));
+                assert_eq!(offsets(), (0., 0.));
+                assert_eq!((x.attachment_id(), y.attachment_id()), positions);
+                assert_eq!(
+                    contact.runtime.tree().element_with_key(&cell_key),
+                    Some(cell)
+                );
+                assert_eq!(
+                    contact.runtime.tree().element_bounds(cell).unwrap().origin,
+                    Offset::new(200., 200.),
+                );
+                if !large && closed_move != 0. {
+                    current = current - Offset::new(closed_move, 0.);
+                    contact.touch(PointerPhase::Move, current, 24);
+                    contact.frame(0);
+                    assert_eq!(offsets(), (0., 0.));
+                    assert_eq!(taps.get(), 0);
+                }
+            }
+            if stationary {
+                contact.touch(PointerPhase::Up, point, 200);
+                contact.frame(16);
+                assert_eq!(offsets(), (0., 0.));
+                assert_eq!(taps.get(), 1, "{mode:?}: stationary child tap");
+                continue;
+            }
+            // Four pixels is below the default touch slop; forty is above.
+            let resumes =
+                !active && tappable && closed_move < 18. && mode == DiagonalDragBehavior::Free;
+            current = current - Offset::new(32., 8.);
+            contact.touch(PointerPhase::Move, current, 20);
+            contact.frame(1);
+            assert_eq!(
+                offsets(),
+                if resumes {
+                    (32. + closed_move, 8.)
+                } else {
+                    (0., 0.)
+                },
+                "{mode:?}, active={active}, tappable={tappable}, closed_move={closed_move}: first move"
+            );
+            current = current - Offset::new(38., 12.);
+            contact.touch(PointerPhase::Move, current, 10);
+            contact.frame(0);
+            let settled = if resumes {
+                (70. + closed_move, 20.)
+            } else {
+                (0., 0.)
+            };
+            assert_eq!(offsets(), settled, "{mode:?}: second move");
+            contact.touch(PointerPhase::Up, current, if resumes { 320 } else { 4 });
+            for _ in 0..15 {
+                contact.frame(16);
+                assert_eq!(offsets(), settled, "{mode:?}: fling on release");
+                assert_eq!((x.activity_velocity(), y.activity_velocity()), (0., 0.));
+            }
+            assert_eq!(taps.get(), 0, "{mode:?}: a retired drag must not tap");
+            contact.pointer += 1;
+            contact.touch(PointerPhase::Down, point, 1);
+            contact.touch(PointerPhase::Move, end, 20);
+            contact.frame(1);
+            let dy = if mode == DiagonalDragBehavior::None {
+                0.
+            } else {
+                8.
+            };
+            let expected = (settled.0 + 32., settled.1 + dy);
+            assert_eq!(
+                offsets(),
+                expected,
+                "{mode:?}: a fresh contact still scrolls"
+            );
+            contact.touch(PointerPhase::Up, end, 200);
+            contact.frame(16);
+            assert_eq!(taps.get(), 0);
+            if tappable {
+                contact.tap(Offset::new(240., 220.));
+                assert_eq!(taps.get(), 1, "{mode:?}: subsequent taps still work");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_nonzero_grid_contact_observes_one_axis_shrink_and_return() {
+    use incular_core::DragStartBehavior;
+    use incular_widgets::{ScrollController, ScrollPhysics};
+
+    for (mode, tappable, from_down) in [DiagonalDragBehavior::None, DiagonalDragBehavior::Free]
+        .into_iter()
+        .flat_map(|mode| [(mode, false, true), (mode, true, true), (mode, true, false)])
+    {
+        let taps = Rc::new(std::cell::Cell::new(0));
+        let x = ScrollController::new();
+        let y = ScrollController::new();
+        let build = |large| {
+            let rows = 6;
+            let columns = if large { 7 } else { 4 };
+            let taps = taps.clone();
+            let mut view = TwoDimensionalScrollView::with_controllers(
+                TwoDimensionalChildDelegate::new(rows, columns, move |vicinity| {
+                    let body = SizedBox::square(CELL);
+                    let cell: Widget = if tappable {
+                        let taps = taps.clone();
+                        GestureDetector::new(body)
+                            .behavior(incular_widgets::HitTestBehavior::Opaque)
+                            .on_tap(move || taps.set(taps.get() + 1))
+                            .into()
+                    } else {
+                        body.into()
+                    };
+                    Some(if vicinity == ChildVicinity::new(1, 1) {
+                        cell.with_key("preserved-grid-cell")
+                    } else {
+                        cell
+                    })
+                }),
+                x.clone(),
+                y.clone(),
+                CELL,
+                CELL,
+            );
+            if from_down {
+                view = view.drag_start_behavior(DragStartBehavior::Down);
+            }
+            view.scrollable_mut().set_diagonal_drag_behavior(mode);
+            view.scrollable_mut()
+                .set_axis_physics(Axis::Horizontal, Some(ScrollPhysics::CLAMPING));
+            view.scrollable_mut()
+                .set_axis_physics(Axis::Vertical, Some(ScrollPhysics::CLAMPING));
+            Widget::from(Directionality::new(TextDirection::Ltr, view))
+        };
+        let mut contact = Contact {
+            runtime: Runtime::new(build(true)).unwrap(),
+            start: Instant::now(),
+            last_time: 0,
+            pointer: 1,
+        };
+        contact.frame(0);
+        let root = contact.runtime.tree().root().unwrap();
+        let positions = (x.attachment_id(), y.attachment_id());
+        assert!(positions.0.is_some() && positions.1.is_some());
+        let point = Offset::new(240., 200.);
+        let end = Offset::new(208., 192.);
+        let offsets = || (x.offset(), y.offset());
+        x.jump_to(140.);
+        y.jump_to(100.);
+        contact.frame(16);
+        assert_eq!(offsets(), (140., 100.));
+        let key = "preserved-grid-cell".into();
+        let cell = contact.runtime.tree().element_with_key(&key).unwrap();
+        assert_eq!(
+            contact.runtime.tree().element_bounds(cell).unwrap().origin,
+            Offset::new(60., 100.)
+        );
+        contact.touch(PointerPhase::Down, point, 1);
+        let mut samples = Vec::new();
+        for (large, expected) in [(false, 0.), (true, 600.)] {
+            contact.runtime.schedule_update(root, build(large)).unwrap();
+            contact.frame(16);
+            assert_eq!((x.max_offset(), y.max_offset()), (expected, 600.));
+            assert_eq!((x.attachment_id(), y.attachment_id()), positions);
+            assert_eq!(contact.runtime.tree().element_with_key(&key), Some(cell));
+            assert_eq!(
+                contact.runtime.tree().element_bounds(cell).unwrap().origin,
+                Offset::new(200., 100.)
+            );
+            samples.push(offsets());
+        }
+        contact.touch(PointerPhase::Move, end, 70);
+        contact.frame(1);
+        samples.push(offsets());
+        let second = Offset::new(176., 168.);
+        contact.touch(PointerPhase::Move, second, 20);
+        contact.frame(1);
+        samples.push(offsets());
+        contact.touch(PointerPhase::Up, second, 310);
+        contact.frame(16);
+        samples.push(offsets());
+        contact.pointer += 1;
+        contact.touch(PointerPhase::Down, point, 1);
+        contact.touch(PointerPhase::Move, end, 20);
+        contact.frame(1);
+        samples.push(offsets());
+        contact.touch(PointerPhase::Up, end, 380);
+        let (first, second, fresh) = match (mode, tappable, from_down) {
+            (DiagonalDragBehavior::None, _, true) => ((0., 108.), (0., 132.), (32., 132.)),
+            (DiagonalDragBehavior::None, _, false) => ((0., 100.), (0., 124.), (0., 124.)),
+            (DiagonalDragBehavior::Free, true, true) => ((32., 108.), (64., 132.), (96., 140.)),
+            (DiagonalDragBehavior::Free, true, false) => ((0., 100.), (32., 124.), (32., 124.)),
+            _ => ((0., 100.), (0., 100.), (32., 108.)),
+        };
+        let expected = [(0., 100.), (0., 100.), first, second, second, fresh];
+        assert_eq!(
+            samples, expected,
+            "{mode:?}, tappable={tappable}, from_down={from_down}"
+        );
+        assert_eq!(taps.get(), 0);
+    }
+}
+
+#[test]
+fn rearming_a_free_pan_does_not_cancel_the_pressed_cell() {
+    use incular_core::DragStartBehavior;
+    use incular_widgets::{ScrollController, ScrollPhysics};
+    use std::cell::Cell;
+
+    let x = ScrollController::new();
+    let y = ScrollController::new();
+    let taps = Rc::new(Cell::new(0));
+    let scene = |columns| {
+        let counter = taps.clone();
+        let delegate = TwoDimensionalChildDelegate::new(6, columns, move |vicinity| {
+            let body = SizedBox::square(CELL);
+            Some(if vicinity == ChildVicinity::new(1, 1) {
+                let counter = counter.clone();
+                Widget::from(
+                    GestureDetector::new(body)
+                        .behavior(incular_widgets::HitTestBehavior::Opaque)
+                        .on_tap(move || counter.set(counter.get() + 1)),
+                )
+                .with_key("still-pressed-cell")
+            } else {
+                body.into()
+            })
+        });
+        let mut view =
+            TwoDimensionalScrollView::with_controllers(delegate, x.clone(), y.clone(), CELL, CELL)
+                .drag_start_behavior(DragStartBehavior::Down);
+        view.scrollable_mut()
+            .set_diagonal_drag_behavior(DiagonalDragBehavior::Free);
+        view.scrollable_mut()
+            .set_physics(ScrollPhysics::CLAMPING, ScrollPhysics::CLAMPING);
+        Widget::from(Directionality::new(TextDirection::Ltr, view))
+    };
+    let mut contact = Contact {
+        runtime: Runtime::new(scene(7)).unwrap(),
+        start: Instant::now(),
+        last_time: 0,
+        pointer: 1,
+    };
+    contact.frame(0);
+    let root = contact.runtime.tree().root().unwrap();
+    let key = "still-pressed-cell".into();
+    let cell = contact.runtime.tree().element_with_key(&key).unwrap();
+    let point = Offset::new(300., 300.);
+    contact.touch(PointerPhase::Down, point, 1);
+    for columns in [4, 7] {
+        contact
+            .runtime
+            .schedule_update(root, scene(columns))
+            .unwrap();
+        contact.frame(16);
+        assert_eq!(x.max_offset(), (columns - 4) as f32 * CELL);
+        assert_eq!(contact.runtime.tree().element_with_key(&key), Some(cell));
+    }
+    assert_eq!(taps.get(), 0);
+    contact.touch(PointerPhase::Up, point, 20);
+    contact.frame(16);
+    assert_eq!(taps.get(), 1);
+    assert_eq!((x.offset(), y.offset()), (0., 0.));
+}

@@ -125,6 +125,7 @@ mod scrolling;
 mod selection;
 mod selection_container;
 mod selection_listener;
+mod selection_surface;
 mod semantic_child_configurations;
 mod semantics;
 mod semantics_announcement_host;
@@ -179,11 +180,12 @@ pub use advanced_scrolling::{
     ListWheelScrollView, ListWheelViewport, RawScrollbar, RawScrollbarGeometry,
     RawScrollbarOrientation, RawScrollbarStyle, ScrollbarCursorState, ScrollbarPaintError,
     ScrollbarPainter, ScrollbarPainterStyle, SignedWheelLayout, SignedWheelViewport,
-    TwoDimensionalChildDelegate, TwoDimensionalChildLayout, TwoDimensionalConfigError,
-    TwoDimensionalConstraints, TwoDimensionalScrollDelta, TwoDimensionalScrollView,
-    TwoDimensionalScrollable, TwoDimensionalScrollableState, TwoDimensionalViewport,
-    TwoDimensionalViewportLayout, TwoDimensionalViewportParentData, WheelChildDelegate,
-    WheelChildLayout, WheelConfigError, WheelLayout, WheelMatrix, WheelProjection,
+    TwoDimensionalCellData, TwoDimensionalCellParentData, TwoDimensionalChildDelegate,
+    TwoDimensionalChildLayout, TwoDimensionalConfigError, TwoDimensionalConstraints,
+    TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable,
+    TwoDimensionalScrollableState, TwoDimensionalViewport, TwoDimensionalViewportLayout,
+    TwoDimensionalViewportParentData, WheelChildDelegate, WheelChildLayout, WheelConfigError,
+    WheelLayout, WheelMatrix, WheelProjection,
 };
 pub use advanced_slivers::{
     AnimatedGrid, AnimatedGridController, AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase,
@@ -217,8 +219,8 @@ pub use app_shell::{
     RouteInformationSubscription, RouteWork, Router, RouterConfig, RouterData, RouterDelegate,
     RouterDelegateListener, RouterDelegateSubscription, RouterError, RouterHistory,
     StringRouteInformationParser, Title, TitleController, TitleData, TitleError, View, ViewAnchor,
-    ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewController, ViewData,
-    ViewEvent, ViewId, ViewLifecycle, ViewMetrics, ViewSubscription, WidgetsApp,
+    ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewCollection, ViewController,
+    ViewData, ViewEvent, ViewId, ViewLifecycle, ViewMetrics, ViewSubscription, WidgetsApp,
     WidgetsAppController, WidgetsAppData, WidgetsAppRouterOptions, WindowChromeSink,
     WindowDragRegion, WindowPositioner, WindowPositionerAnchor,
     WindowPositionerConstraintAdjustment, WindowResizeRegion, WindowScope, WindowScopeData,
@@ -402,7 +404,7 @@ pub use incular_scroll::{
     ScrollMetricsNotification, ScrollNotification, ScrollNotificationContext,
     ScrollNotificationSubscription, ScrollNotificationType, ScrollPhysics,
     ScrollViewKeyboardDismissBehavior, SliverConstraints, SliverGrowthDirection,
-    SliverLayoutDimensions, SliverUserScrollDirection, TrackingScrollController,
+    SliverLayoutDimensions, SliverUserScrollDirection, TrackingScrollController, ViewportOffset,
 };
 pub use incular_semantics::{
     AccessibilityFocusBlockType, SemanticValidationResult, SemanticsInputType,
@@ -424,15 +426,16 @@ pub use interactive_viewer::{
     InteractiveViewer, InteractiveViewerViewport, PanAxis, TransformationController,
 };
 pub use layout::{
-    Align, AspectRatio, Baseline, Builder, Center, ClipOval, ClipPath, ClipRRect, ClipReclip,
-    ClipRect, ClipShape, ColoredBox, Column, ConstrainedBox, ConstraintsTransformBox,
+    Align, AspectRatio, Baseline, Builder, Center, ClipDelegate, ClipOval, ClipPath, ClipRRect,
+    ClipReclip, ClipRect, ClipShape, ColoredBox, Column, ConstrainedBox, ConstraintsTransformBox,
     ConstraintsTransformPreset, Container, CustomClipper, CustomPaint, CustomPaintCacheHintError,
     Expanded, FittedBox, Flex, Flexible, FractionalTranslation, FractionallySizedBox, IndexedStack,
     IntrinsicHeight, IntrinsicWidth, KeyedSubtree, LayoutBuilder, LimitedBox, MaxIntrinsicSize,
     NavigationToolbar, Offstage, OverflowBar, OverflowBarAlignment, OverflowBox, OverflowBoxFit,
     Padding, Placeholder, Positioned, PreferredSize, RepaintBoundary, RotatedBox, Row, SizedBox,
-    SizedOverflowBox, Spacer, Stack, Table, TableCell, TableCellVerticalAlignment,
-    TableColumnWidth, TableRow, TableRowLengthError, UnconstrainedBox, Visibility, Wrap,
+    SizedOverflowBox, Spacer, SparseTableError, Stack, Table, TableCell,
+    TableCellVerticalAlignment, TableColumnWidth, TableRow, TableRowLengthError, UnconstrainedBox,
+    Visibility, Wrap,
 };
 pub use magnifier::{
     MagnifierBuilder, MagnifierController, MagnifierDecoration, MagnifierInfo, MagnifierScaleError,
@@ -447,7 +450,7 @@ pub use navigation::{
     BackRegistration, ModalBarrier, NavigatorPopHandler, NavigatorPopHandlerController,
     OptionalColorAnimation, PageStorage, PageStorageBucket, PageStorageIdentifier, PageStorageKey,
     PopAttempt, PopScope, PopScopeController, RestorationScopeUnavailable, RootRestorationScope,
-    RootRestorationState, UnmanagedRestorationScope, current_page_storage_bucket,
+    RootRestorationState, UnmanagedRestorationScope, WillPopScope, current_page_storage_bucket,
     current_restoration_scope, require_restoration_scope,
 };
 pub use navigation_scopes::{OverlayHost, OverlayPortal, OverlayPortalController};
@@ -467,11 +470,11 @@ pub use painting_effects::{
     DecoratedShapeBox, DecorationImage, DecorationImageErrorHandler, DecorationImageSource,
     DecorationPosition, EllipticalRoundedRect, GridPaper, ImageFiltered, ImageIcon, LinearBorder,
     LinearBorderEdge, NotchedShape, OutlinedBorder, OutlinedBorderLerpError, OvalBorder,
-    PhysicalModel, PhysicalShape, Radius, RawImage, RoundedCircleOutline, RoundedRectangleBorder,
-    RoundedSuperellipseBorder, SemanticsBuilder, ShapeBorder, ShapeBorderClipper, ShapeDecoration,
-    SnapshotController, SnapshotMode, SnapshotPainter, SnapshotPainterHandle, SnapshotWidget,
-    StadiumBorder, StarBorder, StarBorderError, StarBorderUpdate, TableBorder, TileMode,
-    lerp_outlined_border, lerp_shape_border,
+    PhysicalModel, PhysicalShape, PhysicalShapeClipper, Radius, RawImage, RoundedCircleOutline,
+    RoundedRectangleBorder, RoundedSuperellipseBorder, SemanticsBuilder, ShapeBorder,
+    ShapeBorderClipper, ShapeDecoration, SnapshotController, SnapshotMode, SnapshotPainter,
+    SnapshotPainterHandle, SnapshotWidget, StadiumBorder, StarBorder, StarBorderError,
+    StarBorderUpdate, TableBorder, TileMode, lerp_outlined_border, lerp_shape_border,
 };
 pub use platform_view::{
     AndroidView, AppKitView, PlatformViewController, PlatformViewCreationParams,
@@ -568,6 +571,7 @@ pub use selection_listener::SelectionListener;
 pub use selection_overlay::{
     SelectionOverlay, SelectionOverlayControls, SelectionOverlayDrag, SelectionOverlayEndpoint,
 };
+pub use selection_surface::{Selectable, SelectableSurface};
 pub use semantic_child_configurations::ChildSemanticsConfigurationsDelegate;
 pub use semantics::{BlockSemantics, ExcludeSemantics, MergeSemantics, Semantics};
 pub use semantics_announcement_host::{SemanticsAnnouncementError, SemanticsAnnouncementHost};
@@ -615,7 +619,7 @@ pub use tree::{
     TextInputActionHint, TextInputTypeHint, ToolbarOptions, Transform, TransformScaleError,
     TranslationController, Widget,
 };
-pub use tree::{DisposableBuildContext, DisposableBuildContextError};
+pub use tree::{DisposableBuildContext, DisposableBuildContextError, RawGestureLayoutError};
 pub use tree::{
     FloatingCaretGeometry, StackParentData, TextEditingCallback, TextEditingCallbackError,
 };

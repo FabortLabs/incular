@@ -140,6 +140,58 @@ mod tests {
     }
 
     #[test]
+    fn back_registration_follows_committed_route_ownership_only_while_attached() {
+        use incular_config::Constraints;
+        use incular_core::Size;
+        use incular_platform::PlatformEvent;
+        use incular_runtime::Runtime;
+        use incular_widgets::{PopScope, SizedBox, WidgetsApp};
+
+        let guard = PopScope::new(SizedBox::expand()).can_pop(true);
+        let current = guard.controller();
+        let mut runtime = Runtime::new(WidgetsApp::new(guard).into()).unwrap();
+        let mut bridge = BackOwnership::default();
+        let bounds = Constraints::tight(Size::new(320., 240.));
+
+        let after_frame = |runtime: &mut Runtime, bridge: &mut BackOwnership| {
+            runtime.run_frame(bounds).unwrap();
+            let handles = runtime.framework_handles_back();
+            (handles, bridge.update(handles))
+        };
+        let change_lifecycle = |runtime: &mut Runtime, bridge: &mut BackOwnership, state| {
+            if let Some(event) = bridge.on_activity_lifecycle(state) {
+                let _ = runtime.handle_platform_event(PlatformEvent::Lifecycle(event));
+            }
+        };
+
+        current.set_can_pop(false);
+        assert_eq!(after_frame(&mut runtime, &mut bridge), (true, None));
+        current.set_can_pop(true);
+        assert_eq!(after_frame(&mut runtime, &mut bridge), (false, None));
+        for state in [0, 1] {
+            change_lifecycle(&mut runtime, &mut bridge, state);
+            assert_eq!(after_frame(&mut runtime, &mut bridge), (false, None));
+            current.set_can_pop(false);
+            assert_eq!(after_frame(&mut runtime, &mut bridge), (true, Some(true)));
+            assert_eq!(after_frame(&mut runtime, &mut bridge), (true, None));
+            current.set_can_pop(true);
+            assert_eq!(after_frame(&mut runtime, &mut bridge), (false, Some(false)));
+        }
+
+        change_lifecycle(&mut runtime, &mut bridge, 3);
+        current.set_can_pop(false);
+        assert_eq!(after_frame(&mut runtime, &mut bridge), (true, None));
+        current.set_can_pop(true);
+        assert_eq!(after_frame(&mut runtime, &mut bridge), (false, None));
+        current.set_can_pop(false);
+        assert_eq!(after_frame(&mut runtime, &mut bridge), (true, None));
+
+        change_lifecycle(&mut runtime, &mut bridge, 0);
+        assert_eq!(after_frame(&mut runtime, &mut bridge), (true, Some(true)));
+        assert_eq!(after_frame(&mut runtime, &mut bridge), (true, None));
+    }
+
+    #[test]
     fn native_phases_preserve_progress_edge_and_logical_coordinates() {
         for (phase, expected) in [
             (0, BackGestureEvent::Start as fn(_) -> _),

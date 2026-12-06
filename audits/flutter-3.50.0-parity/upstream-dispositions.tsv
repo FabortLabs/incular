@@ -108,7 +108,7 @@ packages/flutter/test/animation/animation_controller_test.dart	59	Can set value 
 packages/flutter/test/animation/animation_controller_test.dart	92	Receives status callbacks for forward and reverse	paired-match	upstream-animation-controller-comparisons.md#current-zero-duration-statusvalue-recheck
 packages/flutter/test/animation/animation_controller_test.dart	415	lastElapsedDuration control test	paired-match	upstream-animation-controller-comparisons.md
 packages/flutter/test/animation/animation_controller_test.dart	726	setting value directly sets correct status	paired-match	upstream-animation-controller-comparisons.md
-packages/flutter/test/widgets/view_test.dart	18	Widgets running with runApp can find View	partial-match	upstream-implicit-host-view.md
+packages/flutter/test/widgets/view_test.dart	18	Widgets running with runApp can find View	paired-mismatch	upstream-implicit-host-view.md
 packages/flutter/test/widgets/view_test.dart	38	Widgets running with pumpWidget can find View	paired-match	upstream-implicit-host-view.md
 packages/flutter/test/widgets/view_test.dart	444	RenderView does not use size of child if constraints are tight	paired-match	upstream-render-view-sizing.md
 packages/flutter/test/widgets/view_test.dart	462	RenderView sizes itself to child if constraints allow it (unconstrained)	paired-match	upstream-render-view-sizing.md
@@ -354,10 +354,10 @@ packages/flutter/test/rendering/flex_test.dart	494	MainAxisAlignment.spaceBetwee
 packages/flutter/test/rendering/flex_test.dart	914	children with no baselines are top-aligned	paired-match	upstream-repeat-focus-restoration-flex-and-image-filter.md
 packages/flutter/test/rendering/flex_test.dart	1256	Negative RenderFlex.spacing throws an exception	paired-match	upstream-flex-retained-placement.md#negative-spacing
 packages/flutter/test/widgets/baseline_test.dart	115	Baseline does not crash at zero area	paired-match	upstream-repeat-focus-restoration-flex-and-image-filter.md
-packages/flutter/test/widgets/image_filter_test.dart	20	Image filter - blur	partial-match	upstream-image-filter-config.md#original-subtree-filter-captures
-packages/flutter/test/widgets/image_filter_test.dart	32	Image filter - blur with offset	partial-match	upstream-image-filter-config.md#original-subtree-filter-captures
-packages/flutter/test/widgets/image_filter_test.dart	49	Image filter - dilate	partial-match	upstream-image-filter-config.md#original-subtree-filter-captures
-packages/flutter/test/widgets/image_filter_test.dart	61	Image filter - erode	partial-match	upstream-image-filter-config.md#original-subtree-filter-captures
+packages/flutter/test/widgets/image_filter_test.dart	20	Image filter - blur	paired-match	upstream-image-filter-config.md#original-centered-blur-and-clipped-translated-source
+packages/flutter/test/widgets/image_filter_test.dart	32	Image filter - blur with offset	paired-match	upstream-image-filter-config.md#original-translated-blur-raster-match
+packages/flutter/test/widgets/image_filter_test.dart	49	Image filter - dilate	paired-match	upstream-image-filter-config.md#original-dilation-and-erosion-raster-matches
+packages/flutter/test/widgets/image_filter_test.dart	61	Image filter - erode	paired-match	upstream-image-filter-config.md#original-dilation-and-erosion-raster-matches
 packages/flutter/test/widgets/image_filter_test.dart	104	Image filter - matrix	partial-match	upstream-repeat-focus-restoration-flex-and-image-filter.md#full-original-matrix-captures-and-transparent-edges
 packages/flutter/test/widgets/image_filter_test.dart	158	Image filter - enabled and disabled	paired-match	upstream-image-filter-lifecycle.md
 packages/flutter/test/widgets/raw_tooltip_test.dart	573	RawTooltip dismiss countdown begins on long press release	paired-match	upstream-raw-tooltip-trigger-and-hold.md#current-mounted-deadline-behavior
@@ -373,8 +373,8 @@ packages/flutter/test/animation/tween_test.dart	211	CurveTween	paired-match	upst
 packages/flutter/test/widgets/transform_test.dart	19	Transform origin	paired-match	upstream-tween-transform-and-lifecycle.md
 packages/flutter/test/widgets/transform_test.dart	165	Transform offset + alignment	paired-match	upstream-tween-transform-and-lifecycle.md
 packages/flutter/test/widgets/stateful_component_test.dart	60	Don't rebuild subwidgets	paired-match	upstream-tween-transform-and-lifecycle.md
-packages/flutter/test/widgets/stateful_components_test.dart	47	resync stateful widget	partial-match	upstream-tween-transform-and-lifecycle.md
-packages/flutter/test/widgets/framework_test.dart	1776	Widget and State properties are nulled out when unmounted	partial-match	upstream-tween-transform-and-lifecycle.md
+packages/flutter/test/widgets/stateful_components_test.dart	47	resync stateful widget	paired-match	upstream-tween-transform-and-lifecycle.md#mounted-state-resync-and-unmount
+packages/flutter/test/widgets/framework_test.dart	1776	Widget and State properties are nulled out when unmounted	paired-mismatch	upstream-tween-transform-and-lifecycle.md#mounted-state-resync-and-unmount
 packages/flutter/test/widgets/app_lifecycle_listener_test.dart	91	listens to AppLifecycleState	paired-match	upstream-full-app-lifecycle.md
 packages/flutter/test/widgets/app_lifecycle_listener_test.dart	124	Triggers correct state transition callbacks	paired-match	upstream-full-app-lifecycle.md
 packages/flutter/test/widgets/raw_tooltip_test.dart	1186	Tooltip can be dismissed by escape key	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#current-rawtooltip-escape-routing
@@ -482,9 +482,9 @@ packages/flutter/test/widgets/custom_multi_child_layout_test.dart	320	layoutChil
 packages/flutter/test/widgets/custom_multi_child_layout_test.dart	388	performLayout did not layout a child	paired-match	upstream-multi-child-layout-contract.md#current-child-slot-validation
 packages/flutter/test/widgets/custom_multi_child_layout_test.dart	410	performLayout did not layout multiple child	paired-match	upstream-multi-child-layout-contract.md#current-child-slot-validation
 packages/flutter/test/widgets/custom_multi_child_layout_test.dart	435	CustomMultiChildLayout does not crash at zero area	paired-match	upstream-multi-child-layout-contract.md
-packages/flutter/test/widgets/custom_multi_child_layout_test.dart	308	layoutChild on non existent child	partial-match	upstream-multi-child-layout-contract.md
-packages/flutter/test/widgets/custom_multi_child_layout_test.dart	332	layoutChild on invalid size constraint	partial-match	upstream-multi-child-layout-contract.md
-packages/flutter/test/widgets/custom_multi_child_layout_test.dart	351	positionChild on non existent child	partial-match	upstream-multi-child-layout-contract.md
+packages/flutter/test/widgets/custom_multi_child_layout_test.dart	308	layoutChild on non existent child	paired-mismatch	upstream-multi-child-layout-contract.md
+packages/flutter/test/widgets/custom_multi_child_layout_test.dart	332	layoutChild on invalid size constraint	paired-mismatch	upstream-multi-child-layout-contract.md
+packages/flutter/test/widgets/custom_multi_child_layout_test.dart	351	positionChild on non existent child	paired-mismatch	upstream-multi-child-layout-contract.md
 packages/flutter/test/widgets/custom_multi_child_layout_test.dart	363	_callPerformLayout on child that doesn't have id	paired-match	upstream-multi-child-layout-contract.md#current-child-slot-validation
 packages/flutter/test/widgets/wrap_test.dart	644	Shrink-wrapping Wrap test	paired-match	upstream-wrap-constraints-and-intrinsic-height.md
 packages/flutter/test/widgets/wrap_test.dart	787	Visual overflow generates a clip	paired-match	upstream-wrap-constraints-and-intrinsic-height.md
@@ -590,7 +590,7 @@ packages/flutter/test/widgets/stack_test.dart	459	PositionedDirectional control 
 packages/flutter/test/widgets/stack_test.dart	494	Can change the text direction of a Stack	paired-match	upstream-stack.md#directional-positioning-and-empty-parent-data
 packages/flutter/test/widgets/stack_test.dart	500	Alignment with partially-positioned children	paired-match	upstream-stack.md#directional-positioning-and-empty-parent-data
 packages/flutter/test/widgets/stack_test.dart	726	Stack error messages	paired-mismatch	upstream-stack-parent-data.md
-packages/flutter/test/widgets/stack_test.dart	760	Stack does not crash at zero area	partial-match	upstream-stack.md
+packages/flutter/test/widgets/stack_test.dart	760	Stack does not crash at zero area	paired-match	upstream-stack.md
 packages/flutter/test/animation/animation_style_test.dart	12	copyWith, ==, hashCode basics	paired-match	upstream-animation-style.md#style-copy-and-hashing
 packages/flutter/test/animation/animation_style_test.dart	17	AnimationStyle.copyWith() overrides all properties	paired-match	upstream-animation-style.md
 packages/flutter/test/animation/animation_style_test.dart	36	AnimationStyle.merge() fills in null properties	paired-match	upstream-animation-style.md
@@ -653,7 +653,7 @@ packages/flutter/test/widgets/sliver_fill_remaining_test.dart	1175	child without
 packages/flutter/test/widgets/sliver_fill_remaining_test.dart	1198	child with size is overridden and sized by extent	paired-match	upstream-sliver-fill-remaining.md#actual-drag-and-exact-alignment-recheck
 packages/flutter/test/widgets/sliver_fill_remaining_test.dart	1233	extent is overridden by child size if precedingScrollExtent > viewportMainAxisExtent	paired-match	upstream-sliver-fill-remaining.md#actual-drag-and-exact-alignment-recheck
 packages/flutter/test/widgets/sliver_fill_remaining_test.dart	1283	child has no size and precedingScrollExtent > viewportMainAxisExtent	paired-match	upstream-sliver-fill-remaining.md#zero-height-fill-visibility-versus-painted-pixels
-packages/flutter/test/widgets/sliver_fill_viewport_test.dart	12	SliverFillViewport control test	partial-match	upstream-sliver-fill-viewport.md
+packages/flutter/test/widgets/sliver_fill_viewport_test.dart	12	SliverFillViewport control test	paired-mismatch	upstream-sliver-fill-viewport.md#pointer-driven-page-placement
 packages/flutter/test/widgets/sliver_fill_viewport_test.dart	174	SliverFillViewport padding test	paired-match	upstream-sliver-fill-viewport.md
 packages/flutter/test/widgets/sliver_fill_viewport_test.dart	212	SliverFillViewport semantics respects allowImplicitScrolling	paired-match	upstream-sliver-fill-viewport.md#excluding-cached-pages-when-implicit-scrolling-is-disabled
 packages/flutter/test/widgets/page_view_test.dart	32	PageView.builder respects findChildIndexCallback	paired-match	upstream-page-view-resize.md
@@ -1320,7 +1320,7 @@ packages/flutter/test/widgets/display_feature_sub_screen_test.dart	196	with size
 packages/flutter/test/widgets/display_feature_sub_screen_test.dart	227	DisplayFeatureSubScreen does not crash at zero area	paired-match	upstream-display-features.md
 packages/flutter/test/widgets/media_query_test.dart	1518	MediaQuery.removeDisplayFeatures removes specified display features and padding	paired-match	upstream-display-features.md
 packages/flutter/test/widgets/media_query_test.dart	1598	MediaQuery.removePadding only removes specified display features and padding	paired-match	upstream-display-features.md
-packages/flutter/test/widgets/media_query_test.dart	48	MediaQuery does not have a default	partial-match	upstream-media-query-scale.md#ancestor-lookup-and-individual-dimensions
+packages/flutter/test/widgets/media_query_test.dart	48	MediaQuery does not have a default	paired-mismatch	upstream-media-query-scale.md#ancestor-lookup-and-individual-dimensions
 packages/flutter/test/widgets/media_query_test.dart	89	MediaQuery.of finds a MediaQueryData when there is one	paired-match	upstream-media-query-scale.md#ancestor-lookup-and-individual-dimensions
 packages/flutter/test/widgets/media_query_test.dart	111	MediaQuery.maybeOf defaults to null	paired-match	upstream-media-query-scale.md#ancestor-lookup-and-individual-dimensions
 packages/flutter/test/widgets/media_query_test.dart	129	MediaQuery.maybeOf finds a MediaQueryData when there is one	paired-match	upstream-media-query-scale.md#ancestor-lookup-and-individual-dimensions
@@ -1489,7 +1489,7 @@ packages/flutter/test/widgets/table_test.dart	1026	Single-row Table does not cra
 packages/flutter/test/widgets/table_test.dart	1068	Table reuse the semantics nodes for cell wrappers	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#retained-table-accessibility
 packages/flutter/test/rendering/table_test.dart	379	TableRows with different constraints, but vertically with intrinsicHeight	paired-match	upstream-table-direction-rows-and-intrinsics.md#intrinsic-row-height-and-per-cell-alignment
 packages/flutter/test/widgets/table_test.dart	923	Set defaultVerticalAlignment to intrinsic height and check their heights	paired-match	upstream-table-direction-rows-and-intrinsics.md#intrinsic-row-height-and-per-cell-alignment
-packages/flutter/test/widgets/sliver_visibility_test.dart	35	SliverVisibility	partial-match	upstream-sliver-visibility.md
+packages/flutter/test/widgets/sliver_visibility_test.dart	35	SliverVisibility	paired-match	upstream-sliver-visibility.md#full-matrix-and-retention-topology
 packages/flutter/test/widgets/heroes_test.dart	732	Default Hero animation is fastOutSlowIn	paired-match	frame-hero-return-flight.md
 packages/flutter/test/widgets/heroes_test.dart	3400	Default popped hero uses fastOutSlowIn curve	paired-match	frame-hero-return-flight.md
 packages/flutter/test/widgets/heroes_test.dart	2013	Pop interrupts push, reverses flight	paired-match	frame-hero-return-flight.md#interrupted-push
@@ -1591,7 +1591,7 @@ packages/flutter/test/painting/text_scaler_test.dart	86	ClampedScaler asserts	pa
 packages/flutter/test/painting/text_style_test.dart	340	TextStyle using package font	paired-match	upstream-text-run-style-projection.md
 packages/flutter/test/painting/text_style_test.dart	375	TextStyle package font merge	paired-match	upstream-package-fonts.md
 packages/flutter/test/painting/text_style_test.dart	400	TextStyle font family fallback	paired-match	upstream-text-run-style-projection.md
-packages/flutter/test/painting/text_style_test.dart	506	TextStyle foreground and color combos	paired-mismatch	upstream-text-paint.md#mounted-foreground-color-readback
+packages/flutter/test/painting/text_style_test.dart	506	TextStyle foreground and color combos	paired-match	upstream-text-paint.md#the-declared-color-is-nullable
 packages/flutter/test/painting/text_style_test.dart	547	backgroundColor	paired-match	upstream-text-run-style-projection.md
 packages/flutter/test/painting/text_style_test.dart	562	TextStyle background and backgroundColor combos	paired-match	upstream-text-paint.md#solid-run-backgrounds
 packages/flutter/test/painting/text_style_test.dart	743	lerpFontVariations	paired-match	upstream-text-paint.md#variable-font-axes-during-animation
@@ -1848,7 +1848,7 @@ packages/flutter/test/widgets/modal_barrier_test.dart	883	will not pop when give
 packages/flutter/test/widgets/modal_barrier_test.dart	525	prevents hover interactions with widgets behind it	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#barrier-semantics-hover-and-cursor
 packages/flutter/test/widgets/modal_barrier_test.dart	573	does not prevent interactions with translucent widgets in front of it	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#barrier-semantics-hover-and-cursor
 packages/flutter/test/widgets/modal_barrier_test.dart	600	does not prevent hover interactions with widgets in front of it	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#barrier-semantics-hover-and-cursor
-packages/flutter/test/widgets/modal_barrier_test.dart	630	plays system alert sound when user tries to dismiss it	partial-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#window-bound-system-sound-requests
+packages/flutter/test/widgets/modal_barrier_test.dart	630	plays system alert sound when user tries to dismiss it	paired-mismatch	upstream-tooltip-escape-modal-keys-and-path-bounds.md#full-alert-request-through-a-compatible-host
 packages/flutter/test/widgets/modal_barrier_test.dart	910	Undismissible AnimatedModalBarrier hidden in semantic tree	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#barrier-semantics-hover-and-cursor
 packages/flutter/test/widgets/modal_barrier_test.dart	922	Dismissible AnimatedModalBarrier includes button in semantic tree on iOS, macOS and android	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#platform-specific-modal-semantics
 packages/flutter/test/widgets/modal_barrier_test.dart	954	AnimatedModalBarrier does not crash at zero area	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#barrier-semantics-hover-and-cursor
@@ -1859,7 +1859,7 @@ packages/flutter/test/widgets/modal_barrier_test.dart	67	prevents hover interact
 packages/flutter/test/widgets/modal_barrier_test.dart	91	does not prevent interactions with widgets in front of it	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#non-animated-modalbarrier
 packages/flutter/test/widgets/modal_barrier_test.dart	105	does not prevent interactions with translucent widgets in front of it	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#non-animated-modalbarrier
 packages/flutter/test/widgets/modal_barrier_test.dart	132	does not prevent hover interactions with widgets in front of it	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#non-animated-modalbarrier
-packages/flutter/test/widgets/modal_barrier_test.dart	159	plays system alert sound when user tries to dismiss it	partial-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#window-bound-system-sound-requests
+packages/flutter/test/widgets/modal_barrier_test.dart	159	plays system alert sound when user tries to dismiss it	paired-mismatch	upstream-tooltip-escape-modal-keys-and-path-bounds.md#full-alert-request-through-a-compatible-host
 packages/flutter/test/widgets/modal_barrier_test.dart	191	pops the Navigator when dismissed by primary tap	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#non-animated-modalbarrier
 packages/flutter/test/widgets/modal_barrier_test.dart	222	pops the Navigator when dismissed by non-primary tap	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#non-animated-modalbarrier
 packages/flutter/test/widgets/modal_barrier_test.dart	258	may pop the Navigator when competing with other gestures	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#non-animated-modalbarrier
@@ -2034,8 +2034,8 @@ packages/flutter/test/widgets/sliver_semantics_widget_test.dart	2385	SliverSeman
 packages/flutter/test/widgets/sliver_semantics_widget_test.dart	2421	SliverSemantics blocking user interaction on a merged child with Semantics widget	paired-match	upstream-sliver-semantics.md#complete-action-inventory-and-blocked-action-conflicts
 packages/flutter/test/widgets/sliver_semantics_widget_test.dart	2453	SliverSemantics does not merge conflicting actions even if one of them is blocked	paired-match	upstream-sliver-semantics.md#complete-action-inventory-and-blocked-action-conflicts
 packages/flutter/test/widgets/sliver_semantics_widget_test.dart	2494	SliverSemantics does not merge conflicting actions even if one of them is blocked with Semantics widget	paired-match	upstream-sliver-semantics.md#complete-action-inventory-and-blocked-action-conflicts
-packages/flutter/test/widgets/pinned_header_sliver_test.dart	250	PinnedHeaderSliver: presence of RenderViewport.excludeFromScrolling tag when pinned	partial-match	upstream-sliver-semantics.md#pinnedheadersliver-pane-migration
-packages/flutter/test/widgets/sliver_resizing_header_test.dart	401	SliverResizingHeader: presence of RenderViewport.excludeFromScrolling tag when pinned	partial-match	upstream-sliver-semantics.md#resizing-and-persistent-header-policies
+packages/flutter/test/widgets/pinned_header_sliver_test.dart	250	PinnedHeaderSliver: presence of RenderViewport.excludeFromScrolling tag when pinned	paired-match	upstream-sliver-semantics.md#physical-drags-and-the-tagged-header-parent
+packages/flutter/test/widgets/sliver_resizing_header_test.dart	401	SliverResizingHeader: presence of RenderViewport.excludeFromScrolling tag when pinned	paired-match	upstream-sliver-semantics.md#physical-drags-and-the-tagged-header-parent
 packages/flutter_tools/test/commands.shard/hermetic/widget_preview/lsp_preview_detector_test.dart	107	reports preview reload timing when files are modified	paired-match	upstream-widget-previews-runtime.md#reload-completion-retries-and-timing
 packages/flutter_tools/test/commands.shard/hermetic/widget_preview/lsp_preview_detector_test.dart	125	does not report preview reload timing when pubspec.yaml is modified	paired-match	upstream-widget-previews-runtime.md#reload-completion-retries-and-timing
 packages/flutter_tools/test/commands.shard/hermetic/widget_preview/lsp_preview_detector_test.dart	139	does not report preview reload timing when non-Dart file is modified	paired-match	upstream-widget-previews-runtime.md#reload-completion-retries-and-timing
@@ -2419,7 +2419,7 @@ packages/flutter/test/widgets/sliver_clip_rect_test.dart	457	respects half-width
 packages/flutter/test/widgets/sliver_clip_rect_test.dart	495	respects half-height clipper with reverse axis	paired-match	upstream-sliver-clipping.md#custom-boundaries-and-rounded-hit-edges
 packages/flutter/test/widgets/sliver_clip_rrect_test.dart	73	hit test respects border radius	paired-match	upstream-sliver-clipping.md#custom-boundaries-and-rounded-hit-edges
 packages/flutter/test/widgets/sliver_clip_rrect_test.dart	361	custom clipper boundaries are not incorrectly expanded during overlap	paired-match	upstream-sliver-clipping.md#custom-boundaries-and-rounded-hit-edges
-packages/flutter/test/widgets/custom_painter_test.dart	795	does not rebuild when shouldRebuildSemantics is false	partial-match	upstream-custom-paint.md#independent-paint-and-accessibility-invalidation
+packages/flutter/test/widgets/custom_painter_test.dart	795	does not rebuild when shouldRebuildSemantics is false	paired-mismatch	upstream-custom-paint.md#independent-paint-and-accessibility-invalidation
 packages/flutter/test/widgets/custom_painter_test.dart	27	builds no semantics by default	paired-match	upstream-custom-paint.md#pinned-custom-painter-semantics-structure
 packages/flutter/test/widgets/custom_painter_test.dart	37	provides foreground semantics	paired-match	upstream-custom-paint.md#pinned-custom-painter-semantics-structure
 packages/flutter/test/widgets/custom_painter_test.dart	75	provides background semantics	paired-match	upstream-custom-paint.md#pinned-custom-painter-semantics-structure
@@ -2428,7 +2428,7 @@ packages/flutter/test/widgets/custom_painter_test.dart	293	provides semantic rol
 packages/flutter/test/widgets/custom_painter_test.dart	336	provides semantic validation result	paired-match	upstream-custom-paint.md#region-metadata-enablement-and-retained-identities
 packages/flutter/test/widgets/custom_painter_test.dart	381	Can toggle semantics on, off, on without crash	paired-match	upstream-custom-paint.md#region-metadata-enablement-and-retained-identities
 packages/flutter/test/widgets/custom_painter_test.dart	725	complains about duplicate keys	paired-match	upstream-custom-paint.md#region-metadata-enablement-and-retained-identities
-packages/flutter/test/widgets/custom_painter_test.dart	765	rebuilds semantics upon resize	partial-match	upstream-custom-paint.md#region-metadata-enablement-and-retained-identities
+packages/flutter/test/widgets/custom_painter_test.dart	765	rebuilds semantics upon resize	paired-mismatch	upstream-custom-paint.md#region-metadata-enablement-and-retained-identities
 packages/flutter/test/widgets/custom_painter_test.dart	828	description	paired-match	upstream-custom-paint.md#region-metadata-enablement-and-retained-identities
 packages/flutter/test/widgets/custom_painter_test.dart	425	Supports all actions	paired-match	upstream-custom-paint.md#dispatching-a-painted-regions-accessibility-actions
 packages/flutter/test/widgets/custom_painter_test.dart	171	'applies $SemanticsProperties'	paired-match	upstream-custom-paint.md#painter-property-replacement
@@ -2443,7 +2443,7 @@ packages/flutter/test/rendering/image_test.dart	154	Null image sizing	paired-mat
 packages/flutter/test/rendering/image_test.dart	229	RenderImage disposes its image	paired-mismatch	upstream-render-image-lifetime.md#live-defaults-and-disposal-beyond-the-dart-diagnostic-surface
 packages/flutter/test/rendering/image_test.dart	246	RenderImage does not dispose its image if setting the same image twice	paired-mismatch	upstream-render-image-lifetime.md#live-defaults-and-disposal-beyond-the-dart-diagnostic-surface
 packages/flutter/test/rendering/image_test.dart	264	Render image disposes its image when it is disposed	paired-mismatch	upstream-render-image-lifetime.md#live-defaults-and-disposal-beyond-the-dart-diagnostic-surface
-packages/flutter/test/widgets/basic_test.dart	24	properties	partial-match	upstream-raw-image-blend.md#retaining-the-source-effects-with-the-render-object
+packages/flutter/test/widgets/basic_test.dart	24	properties	paired-mismatch	upstream-raw-image-blend.md#diagnostic-labels-and-animation-backed-rawimage-opacity
 packages/flutter/test/rendering/image_test.dart	210	update image colorBlendMode	paired-match	upstream-raw-image-blend.md#round-trip-of-the-configured-tint-blend-mode
 packages/flutter/test/widgets/routes_test.dart	2051	requestFocus can be updated	paired-match	upstream-route-focus-scopes.md#explicit-route-and-dialog-focus
 packages/flutter/test/widgets/routes_test.dart	2776	requestFocus works correctly in showGeneralDialog.	paired-match	upstream-route-focus-scopes.md#explicit-route-and-dialog-focus
@@ -2686,7 +2686,7 @@ packages/flutter/test/animation/curves_test.dart	193	Invalid transform parameter
 packages/flutter/test/animation/animation_controller_test.dart	429	toString control test	paired-match	upstream-animation-controller-disposal.md#live-controller-descriptions-and-disposal-guards
 packages/flutter/test/animation/animation_controller_test.dart	1074	AnimationController methods assert _ticker is not null	paired-match	upstream-animation-controller-disposal.md#live-controller-descriptions-and-disposal-guards
 packages/flutter/test/animation/animations_test.dart	251	CurvedAnimation with bogus curve	paired-match	upstream-curve-lifetimes-and-shapes.md#custom-curve-endpoints
-packages/flutter/test/rendering/editable_intrinsics_test.dart	12	editable intrinsics	partial-match	upstream-editable-intrinsics.md
+packages/flutter/test/rendering/editable_intrinsics_test.dart	12	editable intrinsics	paired-mismatch	upstream-editable-intrinsics.md#diagnostics-before-an-editors-first-layout
 packages/flutter/test/rendering/editable_intrinsics_test.dart	54	textScaler affects intrinsics	paired-match	upstream-editable-intrinsics.md
 packages/flutter/test/rendering/editable_intrinsics_test.dart	70	maxLines affects intrinsics	paired-match	upstream-editable-intrinsics.md
 packages/flutter/test/rendering/editable_intrinsics_test.dart	90	strutStyle affects intrinsics	paired-match	upstream-editable-intrinsics.md
@@ -2809,7 +2809,7 @@ packages/flutter/test/painting/border_radius_test.dart	348	BorderRadiusDirection
 packages/flutter/test/painting/border_radius_test.dart	363	resolve method throws detailed error when TextDirection is null	paired-match	upstream-border-radius-direction.md
 packages/flutter/test/painting/border_rtl_test.dart	977	BoxDecoration.border takes a BorderDirectional	paired-match	upstream-logical-box-border-decoration.md#public-padding-and-a-start-only-border
 packages/flutter/test/rendering/repaint_boundary_test.dart	13	nested repaint boundaries - smoke test	paired-match	upstream-repaint-boundary-updates.md
-packages/flutter/test/rendering/repaint_boundary_test.dart	32	Repaint boundary can get new parent after markNeedsCompositingBitsUpdate	partial-match	upstream-repaint-boundary-updates.md
+packages/flutter/test/rendering/repaint_boundary_test.dart	32	Repaint boundary can get new parent after markNeedsCompositingBitsUpdate	paired-mismatch	upstream-repaint-boundary-updates.md
 packages/flutter/test/services/text_input_test.dart	259	Invalid TextRange fails loudly when being converted to JSON	paired-match	upstream-full-text-input-channel.md
 packages/flutter/test/widgets/transitions_test.dart	42	decoration test	paired-match	upstream-decorated-box-transition.md#linear-eased-and-zero-area-originals
 packages/flutter/test/widgets/transitions_test.dart	86	animations work with curves test	paired-match	upstream-decorated-box-transition.md#linear-eased-and-zero-area-originals
@@ -2877,7 +2877,7 @@ packages/flutter/test/widgets/semantics_test.dart	1343	Semantics widgets without
 packages/flutter/test/widgets/semantics_test.dart	1385	Semantics widgets that are transformed are sorted properly	paired-match	upstream-ordinary-semantics-traversal.md
 packages/flutter/test/widgets/semantics_test.dart	1432	Semantics widgets without sort orders are sorted properly when no Directionality is present	paired-match	upstream-ordinary-semantics-traversal.md
 packages/flutter/test/widgets/semantics_test.dart	2460	Semantics geometry can scroll to reveal hidden children in a scrollable container	paired-match	upstream-box-semantics-scroll-reveal.md
-packages/flutter/test/widgets/semantics_test.dart	21	Semantics shutdown and restart	partial-match	upstream-semantics-tags.md#application-semantics-shutdown-and-restart
+packages/flutter/test/widgets/semantics_test.dart	21	Semantics shutdown and restart	paired-mismatch	upstream-semantics-tags.md#application-semantics-shutdown-and-restart
 packages/flutter/test/widgets/semantics_test.dart	54	Semantics tag only applies to immediate child	paired-match	upstream-semantics-tags.md#immediate-list-tags-stop-before-a-nested-scroll-boundary
 packages/flutter/test/widgets/semantics_test.dart	429	Semantics tagForChildren works	paired-match	upstream-semantics-tags.md#immediate-list-tags-stop-before-a-nested-scroll-boundary
 packages/flutter/test/painting/colors_test.dart	168	HSVColor lerps hue along the shortest arc.	paired-match	color-clamp-comparisons.md#hue-interpolation-remediation
@@ -3485,7 +3485,7 @@ packages/flutter/test/widgets/app_test.dart	409	WidgetsApp.router router config 
 packages/flutter/test/widgets/app_test.dart	352	WidgetsApp.router throw if route information provider is provided but no route information parser	paired-match	upstream-widgets-app-focus-scope.md#route-information-defaults-and-invalid-configurations
 packages/flutter/test/widgets/app_test.dart	446	WidgetsApp.router has correct default	paired-match	upstream-widgets-app-focus-scope.md#route-information-defaults-and-invalid-configurations
 packages/flutter/test/semantics/semantics_test.dart	1064	SemanticsConfiguration accessibilityFocusBlockType does not mark hasBeenAnnotated when unchanged	paired-match	upstream-semantics-hit-test.md#default-focus-blocking-is-not-an-annotation
-packages/flutter_tools/test/commands.shard/hermetic/widget_preview/regress_176018_test.dart	46	creates dependency_overrides for previewed project dependencies	partial-match	upstream-widget-previews-runtime.md#local-package-dependencies-in-the-generated-preview-scaffold
+packages/flutter_tools/test/commands.shard/hermetic/widget_preview/regress_176018_test.dart	46	creates dependency_overrides for previewed project dependencies	paired-mismatch	upstream-widget-previews-runtime.md#local-package-dependencies-in-the-generated-preview-scaffold
 packages/flutter/test/painting/colors_test.dart	135	HSVColor lerps hue correctly.	paired-match	color-clamp-comparisons.md#exact-bytes-during-hsl-and-hsv-interpolation
 packages/flutter/test/painting/colors_test.dart	209	HSVColor lerps saturation correctly.	paired-match	color-clamp-comparisons.md#exact-bytes-during-hsl-and-hsv-interpolation
 packages/flutter/test/painting/colors_test.dart	235	HSVColor lerps value correctly.	paired-match	color-clamp-comparisons.md#exact-bytes-during-hsl-and-hsv-interpolation
@@ -3642,7 +3642,7 @@ packages/flutter/test/widgets/animated_size_test.dart	324	works wrapped in Intri
 packages/flutter/test/widgets/animated_size_test.dart	166	tracks unstable child, then resumes animation when child stabilizes	paired-match	upstream-animated-size-lifecycle.md#observing-the-mounted-size-phase
 packages/flutter/test/widgets/animated_size_test.dart	251	resyncs its animation controller	paired-match	upstream-animated-size-lifecycle.md
 packages/flutter/test/widgets/animated_size_test.dart	386	re-attach with interrupted animation	paired-match	upstream-animated-size-lifecycle.md
-packages/flutter/test/widgets/animated_size_test.dart	456	disposes animation and controller	partial-match	upstream-animated-size-lifecycle.md
+packages/flutter/test/widgets/animated_size_test.dart	456	disposes animation and controller	paired-mismatch	upstream-animated-size-lifecycle.md#disposing-the-mounted-controller
 packages/flutter/test/widgets/animated_positioned_test.dart	9	AnimatedPositioned.fromRect control test	paired-match	upstream-animated-positioned.md
 packages/flutter/test/widgets/animated_positioned_test.dart	295	AnimatedPositioned - interrupted animation (VISUAL)	paired-match	upstream-animated-positioned.md
 packages/flutter/test/widgets/animated_positioned_test.dart	378	AnimatedPositioned - switching variables (VISUAL)	paired-match	upstream-animated-positioned.md
@@ -3674,7 +3674,7 @@ packages/flutter/test/widgets/context_menu_button_item_test.dart	39	items create
 packages/flutter/test/widgets/context_menu_button_item_test.dart	46	copyWith accepts type or kind	paired-match	upstream-context-menu-button-kind.md
 packages/flutter/test/widgets/context_menu_button_item_test.dart	53	switches on kind work with constant patterns	paired-match	upstream-context-menu-button-kind.md
 packages/flutter/test/widgets/selectable_region_test.dart	5698	Selection behavior when clicking the `Share` button on Android	paired-match	upstream-selectable-region-share.md
-packages/flutter/test/widgets/selectable_region_test.dart	5761	builds the correct button items	partial-match	upstream-selectable-region-share.md
+packages/flutter/test/widgets/selectable_region_test.dart	5761	builds the correct button items	paired-match	upstream-selectable-region-share.md
 packages/flutter/test/widgets/automatic_keep_alive_test.dart	219	AutomaticKeepAlive double	paired-match	upstream-automatic-keep-alive.md
 packages/flutter/test/widgets/automatic_keep_alive_test.dart	63	AutomaticKeepAlive with ListView with itemExtent	paired-match	upstream-automatic-keep-alive.md#default-listview-and-gridview-delegates
 packages/flutter/test/widgets/automatic_keep_alive_test.dart	111	AutomaticKeepAlive with ListView without itemExtent	paired-match	upstream-automatic-keep-alive.md#default-listview-and-gridview-delegates
@@ -3981,7 +3981,7 @@ packages/flutter/test/painting/image_cache_binding_test.dart	15	PaintingBinding 
 packages/flutter/test/painting/image_provider_resize_image_test.dart	25	Two identical instances should be equal and have same hashCode	paired-match	upstream-resized-cache-identity.md#shared-provider-value-and-hash
 packages/flutter/test/painting/decoration_test.dart	161	Decoration equality	paired-match	upstream-decoration-values.md#box-decoration-equality-and-hashes
 packages/flutter/test/gestures/drag_test.dart	1596	Drag details	paired-match	upstream-drag-details-diagnostics.md
-packages/flutter/test/widgets/custom_scroll_view_test.dart	10	CustomScrollView.center update test 1	partial-match	upstream-keyed-custom-scroll-view.md
+packages/flutter/test/widgets/custom_scroll_view_test.dart	10	CustomScrollView.center update test 1	paired-match	upstream-keyed-custom-scroll-view.md#reactive-replacement-behind-the-existing-center-key
 packages/flutter/test/widgets/custom_scroll_view_test.dart	49	CustomScrollView.center update test 2	paired-match	upstream-keyed-custom-scroll-view.md
 packages/flutter/test/widgets/custom_scroll_view_test.dart	78	CustomScrollView.center	paired-match	upstream-keyed-custom-scroll-view.md
 packages/flutter/test/widgets/custom_scroll_view_test.dart	106	CustomScrollView.center	paired-match	upstream-keyed-custom-scroll-view.md
@@ -4035,11 +4035,11 @@ packages/flutter/test/rendering/view_test.dart	57	does not replace the root laye
 packages/flutter/test/rendering/view_test.dart	104	Config can be set and changed after instantiation without calling prepareInitialFrame first	paired-match	upstream-view-configuration.md#resizing-and-pre-layout-configuration
 packages/flutter/test/rendering/view_test.dart	121	Constraints are derived from configuration	paired-mismatch	upstream-view-configuration.md#ratio-only-layer-ownership-and-cold-constraints
 packages/flutter/test/rendering/multi_view_binding_test.dart	13	Adding/removing renderviews updates renderViews getter	paired-match	upstream-multi-view-binding.md
-packages/flutter/test/rendering/multi_view_binding_test.dart	30	illegal add/remove renderviews	partial-match	upstream-multi-view-binding.md
+packages/flutter/test/rendering/multi_view_binding_test.dart	30	illegal add/remove renderviews	paired-mismatch	upstream-multi-view-binding.md#invalid-registration-changes-keep-the-previously-attached-view
 packages/flutter/test/rendering/multi_view_binding_test.dart	52	changing metrics updates configuration	paired-match	upstream-multi-view-binding.md
 packages/flutter/test/rendering/multi_view_binding_test.dart	72	semantics actions are performed on the right view	paired-match	upstream-multi-view-binding.md
 packages/flutter/test/rendering/multi_view_binding_test.dart	107	all registered renderviews are asked to composite frame	partial-match	upstream-multi-view-binding.md
-packages/flutter/test/rendering/multi_view_binding_test.dart	147	hit-testing reaches the right view	partial-match	upstream-multi-view-binding.md
+packages/flutter/test/rendering/multi_view_binding_test.dart	147	hit-testing reaches the right view	paired-mismatch	upstream-multi-view-binding.md#read-only-hit-testing-in-one-native-view
 packages/flutter/test/widgets/view_test.dart	516	ViewFocusEvents cause unfocusing and refocusing	paired-match	upstream-window-focus-binding.md#focus-entry-into-a-retained-view
 packages/flutter/test/widgets/view_test.dart	567	ViewFocusEvent with an undefined direction keeps the focused child	paired-match	upstream-window-focus-binding.md#focus-entry-into-a-retained-view
 packages/flutter/test/widgets/view_test.dart	622	ViewFocusEvent with a forward direction moves focus to the first child	paired-match	upstream-window-focus-binding.md#focus-entry-into-a-retained-view
@@ -4098,7 +4098,7 @@ packages/flutter/test/widgets/basic_test.dart	962	UnconstrainedBox toString	pair
 packages/flutter/test/widgets/basic_test.dart	980	UnconstrainedBox can set and update clipBehavior	paired-match	upstream-constraints-transform.md
 packages/flutter/test/widgets/basic_test.dart	991	UnconstrainedBox warns only when clipBehavior is Clip.none	paired-match	upstream-constraints-transform.md
 packages/flutter/test/widgets/basic_test.dart	1058	toString	paired-match	upstream-constraints-transform.md#constraint-transform-labels
-packages/flutter/test/widgets/basic_test.dart	118	properties	partial-match	upstream-physical-surfaces.md
+packages/flutter/test/widgets/basic_test.dart	118	properties	paired-mismatch	upstream-physical-surfaces.md#layout-sized-shape-border-clippers
 packages/flutter/test/widgets/basic_test.dart	134	hit test	paired-match	upstream-physical-surfaces.md
 packages/flutter/test/widgets/basic_test.dart	1414	IgnorePointer ignores pointers	paired-match	upstream-box-block-user-actions.md
 packages/flutter/test/widgets/basic_test.dart	1512	does not change semantics when not ignoring	paired-match	upstream-box-block-user-actions.md
@@ -4216,7 +4216,7 @@ packages/flutter/test/widgets/editable_text_test.dart	14881	pasting with the key
 packages/flutter/test/widgets/editable_text_test.dart	14154	Cursor does not jump after undo	paired-match	undo-history-comparisons.md#immediate-undo-after-the-first-insertion
 packages/flutter/test/widgets/editable_text_test.dart	16888	replacing puts cursor at the end of the word	paired-match	upstream-spell-check-toolbar.md#replacement-caret-policy
 packages/flutter/test/widgets/editable_text_scribble_test.dart	34	selection rects re-sent when refocused	paired-match	upstream-scribble-selection-geometry.md#focus-and-connection-lifetime
-packages/flutter/test/widgets/editable_text_scribble_test.dart	496	selection rects are sent when they change	partial-match	upstream-scribble-selection-geometry.md#visibility-platform-gates-and-geometry-changes
+packages/flutter/test/widgets/editable_text_scribble_test.dart	496	selection rects are sent when they change	paired-match	upstream-scribble-selection-geometry.md#visibility-platform-gates-and-geometry-changes
 packages/flutter/test/widgets/editable_text_scribble_test.dart	654	selection rects are not sent if stylusHandwritingEnabled is false	paired-match	upstream-scribble-selection-geometry.md#visibility-platform-gates-and-geometry-changes
 packages/flutter/test/widgets/editable_text_scribble_test.dart	700	selection rects sent even when character corners are outside of paintBounds	paired-match	upstream-scribble-selection-geometry.md#visibility-platform-gates-and-geometry-changes
 packages/flutter/test/widgets/editable_text_scribble_test.dart	134	Selection changes during Scribble interaction should have the scribble cause	paired-match	upstream-scribble-selection-geometry.md#selection-change-cause-during-a-handwriting-interaction
@@ -4848,11 +4848,11 @@ packages/flutter/test/widgets/actions_test.dart	1878	Make an overridable action 
 packages/flutter/test/widgets/actions_test.dart	2002	Override non-context overridable Actions with a ContextAction	paired-match	upstream-action-overrides.md
 packages/flutter/test/widgets/actions_test.dart	2066	Override a ContextAction with a regular Action	paired-match	upstream-action-overrides.md
 packages/flutter/test/widgets/actions_test.dart	1940	Overriding Actions can change the intent	paired-match	upstream-action-overrides.md#subscribed-lookups-and-delegated-intent-data
-packages/flutter/test/rendering/slivers_test.dart	56	RenderViewport basic test - down	partial-match	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/slivers_test.dart	56	RenderViewport basic test - down	paired-mismatch	upstream-basic-viewport-directions.md#retained-viewport-configuration-diagnostics
 packages/flutter/test/rendering/slivers_test.dart	213	RenderViewport basic test - up	paired-match	upstream-basic-viewport-directions.md
 packages/flutter/test/rendering/slivers_test.dart	274	RenderViewport basic test - right	paired-match	upstream-basic-viewport-directions.md#adapter-paint-origins-and-diagnostic-geometry
 packages/flutter/test/rendering/slivers_test.dart	358	RenderViewport basic test - left	paired-match	upstream-basic-viewport-directions.md
-packages/flutter/test/rendering/slivers_test.dart	416	RenderShrinkWrappingViewport basic test - no children	partial-match	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/slivers_test.dart	416	RenderShrinkWrappingViewport basic test - no children	paired-mismatch	upstream-basic-viewport-directions.md#fixed-position-for-raw-viewports
 packages/flutter/test/rendering/slivers_test.dart	427	RenderShrinkWrappingViewport basic test - down	paired-match	upstream-basic-viewport-directions.md
 packages/flutter/test/rendering/slivers_test.dart	486	RenderShrinkWrappingViewport basic test - up	paired-match	upstream-basic-viewport-directions.md
 packages/flutter/test/rendering/slivers_test.dart	540	RenderShrinkWrappingViewport basic test - right	paired-match	upstream-basic-viewport-directions.md
@@ -5065,7 +5065,7 @@ packages/flutter/test/rendering/slivers_test.dart	1025	SliverLayoutDimensions ha
 packages/flutter/test/rendering/slivers_test.dart	814	SliverHitTestResult wrapping HitTestResult	paired-match	upstream-sliver-hit-test-result.md
 packages/flutter/test/rendering/slivers_test.dart	840	addWithAxisOffset	paired-match	upstream-sliver-hit-test-result.md
 packages/flutter/test/rendering/slivers_test.dart	916	addWithAxisOffset with non zero paintOffset	paired-match	upstream-sliver-hit-test-result.md
-packages/flutter/test/rendering/slivers_test.dart	15	RenderViewport basic test - no children	partial-match	upstream-basic-viewport-directions.md#empty-raw-viewports-pass-input-through
+packages/flutter/test/rendering/slivers_test.dart	15	RenderViewport basic test - no children	paired-mismatch	upstream-basic-viewport-directions.md#fixed-position-for-raw-viewports
 packages/flutter/test/widgets/list_view_test.dart	974	itemExtentBuilder should respect item count	paired-match	upstream-live-sliver-layout-extents.md
 packages/flutter/test/widgets/list_view_test.dart	1190	ListView.separated itemExtentBuilder works with different extents for items and separators	paired-match	upstream-live-sliver-layout-extents.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1341	ReorderableList passes itemExtentBuilder to SliverReorderableList	paired-match	upstream-reorderable-live-extents.md
@@ -5132,7 +5132,7 @@ packages/flutter/test/widgets/text_test.dart	1491	WidgetSpans with no semantic i
 packages/flutter/test/widgets/text_test.dart	1551	WidgetSpans with no semantic information are elided from semantics - case 4	paired-match	upstream-widget-span-scaling.md#inline-semantics-elision
 packages/flutter/test/painting/text_painter_test.dart	397	TextPainter caret Devanagari test, full strength	reference-skipped	upstream-text-painter.md#registered-but-disabled-originals
 packages/flutter/test/painting/text_painter_test.dart	1007	TextPainter intrinsic dimensions	reference-skipped	upstream-text-painter.md#registered-but-disabled-originals
-packages/flutter/test/rendering/paragraph_test.dart	578	toStringDeep	reference-ran-incular-open	upstream-render-paragraph-debug-hooks.md
+packages/flutter/test/rendering/paragraph_test.dart	578	toStringDeep	paired-mismatch	upstream-render-paragraph-debug-hooks.md
 packages/flutter/test/rendering/paragraph_test.dart	1622	asserts when boxes length exceeds childCount	reference-ran-incular-open	upstream-render-paragraph-debug-hooks.md
 packages/flutter/test/rendering/paragraph_test.dart	1657	does not assert when boxes length is less than or equal to childCount	partial-match	upstream-render-paragraph-debug-hooks.md
 packages/flutter/test/painting/star_border_test.dart	112	StarBorder basic geometry	paired-match	upstream-star-border-raster.md#original-star-and-polygon-parameter-frames-at-3
@@ -5498,7 +5498,7 @@ packages/flutter/test/widgets/platform_view_test.dart	3540	PlatformViewRenderBox
 packages/flutter/test/widgets/platform_view_test.dart	3566	PlatformViewSurface rebuilt with same gestureRecognizers	paired-match	upstream-platform-view-layout-and-hover.md#common-surface-gesture-parity-and-factory-lifetime
 packages/flutter/test/widgets/platform_view_test.dart	22	Create Android view	paired-match	upstream-platform-view-layout-and-hover.md#androidview-owns-host-creation-direction-identity-and-disposal
 packages/flutter/test/widgets/platform_view_test.dart	107	Create Android view with params	paired-match	upstream-platform-view-layout-and-hover.md#androidview-owns-host-creation-direction-identity-and-disposal
-packages/flutter/test/widgets/platform_view_test.dart	166	Resize Android view	reference-ran-incular-open	upstream-platform-view-layout-and-hover.md#androidview-owns-host-creation-direction-identity-and-disposal
+packages/flutter/test/widgets/platform_view_test.dart	166	Resize Android view	paired-mismatch	upstream-platform-view-layout-and-hover.md#resizing-the-same-mounted-android-view
 packages/flutter/test/widgets/platform_view_test.dart	224	Change Android view type	paired-match	upstream-platform-view-layout-and-hover.md#androidview-owns-host-creation-direction-identity-and-disposal
 packages/flutter/test/widgets/platform_view_test.dart	262	Dispose Android view	paired-match	upstream-platform-view-layout-and-hover.md#androidview-owns-host-creation-direction-identity-and-disposal
 packages/flutter/test/widgets/platform_view_test.dart	536	Android view directionality	paired-match	upstream-platform-view-layout-and-hover.md#androidview-owns-host-creation-direction-identity-and-disposal
@@ -5840,7 +5840,7 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	3565	'$SliverOverlapA
 packages/flutter/test/widgets/nested_scroll_view_test.dart	906	NestedScrollView and internal scrolling	scope-excluded	upstream-nested-scope-exclusions.md
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2790	SliverAppBar.medium collapses in NestedScrollView	scope-excluded	upstream-nested-scope-exclusions.md
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2875	SliverAppBar.large collapses in NestedScrollView	scope-excluded	upstream-nested-scope-exclusions.md
-dev/integration_tests/widget_preview_scaffold/test/dtd_services_test.dart	122	'can set and retreive values from $PersistentPreferences'	partial-match	upstream-preview-preferences.md
+dev/integration_tests/widget_preview_scaffold/test/dtd_services_test.dart	122	'can set and retreive values from $PersistentPreferences'	paired-mismatch	upstream-preview-preferences.md#settings-through-a-running-preview-process
 packages/flutter/test/rendering/debug_test.dart	15	Describe transform control test	paired-match	upstream-render-transform-diagnostics.md
 packages/flutter/test/rendering/debug_test.dart	26	transform property test	paired-match	upstream-render-transform-diagnostics.md
 packages/flutter/test/rendering/debug_test.dart	248	debugCheckHasBoundedAxis warns for vertical and horizontal axis	paired-match	upstream-render-transform-diagnostics.md#unbounded-viewport-axis-diagnostics
@@ -5897,7 +5897,7 @@ packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1821	ListWheelScr
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1924	ListWheelScrollView allows for horizontal drags on its children	paired-match	upstream-list-wheel-defaults.md#horizontal-page-gestures-inside-the-wheel
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1878	ListWheelScrollView allows taps for on its children	paired-match	upstream-list-wheel-defaults.md#mounted-projected-row-painting-and-taps
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	2022	ListWheelScrollView creates only one opacity layer for all children	paired-match	upstream-list-wheel-defaults.md#magnifier-bands-and-grouped-opacity
-packages/flutter/test/rendering/table_test.dart	63	Table test: combinations	partial-match	upstream-table-direction-rows-and-intrinsics.md#default-text-cells-nested-render-depth-and-sparse-sizing
+packages/flutter/test/rendering/table_test.dart	63	Table test: combinations	paired-mismatch	upstream-table-direction-rows-and-intrinsics.md#default-text-cells-nested-render-depth-and-sparse-sizing
 packages/flutter/test/widgets/table_test.dart	51	Table widget - control test	paired-match	upstream-table-direction-rows-and-intrinsics.md#default-text-cells-nested-render-depth-and-sparse-sizing
 packages/flutter/test/widgets/table_test.dart	79	Table widget calculate depth	paired-match	upstream-table-direction-rows-and-intrinsics.md#default-text-cells-nested-render-depth-and-sparse-sizing
 packages/flutter/test/widgets/flex_test.dart	73	Flexible defaults to loose	paired-match	upstream-flex-retained-placement.md#flexible-defaults-zero-area-and-fractional-allocation
@@ -5948,7 +5948,7 @@ packages/flutter/test/foundation/service_extensions_test.dart	363	Service extens
 packages/flutter/test/foundation/service_extensions_test.dart	382	Service extensions - debugDumpSemanticsTreeInInverseHitTestOrder	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
 packages/flutter/test/foundation/service_extensions_test.dart	545	Service extensions - invertOversizedImages	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
 packages/flutter/test/foundation/service_extensions_test.dart	1214	Service extensions - debugDisableOpacityLayers	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
-packages/flutter/test/foundation/service_extensions_test.dart	1359	Service extensions - timeDilation	partial-match	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
+packages/flutter/test/foundation/service_extensions_test.dart	1359	Service extensions - timeDilation	paired-mismatch	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
 packages/flutter/test/rendering/slivers_layout_test.dart	24	RenderViewport basic test - impact of layout	paired-match	upstream-viewport-relayout-boundary.md
 packages/flutter/test/rendering/debug_test.dart	203	debugDisableOpacity keeps things in the right spot	paired-match	upstream-render-debug-switches.md
 packages/flutter/test/rendering/debug_test.dart	224	debugAssertAllRenderVarsUnset warns when debugProfileLayoutsEnabled set	paired-match	upstream-render-debug-switches.md
@@ -6063,7 +6063,7 @@ packages/flutter/test/rendering/layers_test.dart	408	mutating PictureLayer field
 packages/flutter/test/rendering/layers_test.dart	993	Layer types that support rasterization	paired-mismatch	upstream-render-layer-resource-lifetimes.md
 packages/flutter/test/widgets/navigator_and_layers_test.dart	28	Do we paint when coming back from a navigation	paired-match	upstream-navigator-return-paint.md
 packages/flutter/test/widgets/navigator_replacement_test.dart	11	Back during pushReplacement	paired-match	upstream-navigator-replacement-paint.md
-packages/flutter/test/widgets/navigator_replacement_test.dart	47	notifies appropriately	partial-match	upstream-navigator-bulk-replacement.md
+packages/flutter/test/widgets/navigator_replacement_test.dart	47	notifies appropriately	paired-match	upstream-navigator-bulk-replacement.md#named-route-observer-callback-order
 packages/flutter/test/widgets/navigator_replacement_test.dart	124	triggers page transition animation for pushed route	paired-match	upstream-navigator-bulk-replacement.md
 packages/flutter/test/widgets/navigator_replacement_test.dart	153	Hero transition triggers when preceding route contains hero, and predicate route does not	paired-match	upstream-navigator-bulk-replacement.md
 packages/flutter/test/widgets/navigator_replacement_test.dart	195	Hero transition does not trigger when preceding route does not contain hero, but predicate route does	paired-match	upstream-navigator-bulk-replacement.md
@@ -6085,11 +6085,11 @@ packages/flutter/test/services/platform_views_test.dart	433	doesn't set Android 
 packages/flutter/test/services/platform_views_test.dart	604	create iOS views	paired-match	upstream-platform-view-host-placement.md
 packages/flutter/test/services/platform_views_test.dart	642	dispose iOS view	paired-match	upstream-platform-view-host-placement.md
 packages/flutter/test/rendering/platform_view_test.dart	52	send semantics update if id is changed	paired-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
-packages/flutter/test/rendering/platform_view_test.dart	121	multi-finger touch test	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
-packages/flutter/test/rendering/platform_view_test.dart	477	RenderUiKitView does not handle pointer events when not laid out	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
-packages/flutter/test/rendering/platform_view_test.dart	509	RenderUiKitView handles pointer events when laid out	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
-packages/flutter/test/rendering/platform_view_test.dart	548	RenderAppKitView does not handle pointer events when not laid out	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
-packages/flutter/test/rendering/platform_view_test.dart	580	RenderAppKitView handles pointer events when laid out	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
+packages/flutter/test/rendering/platform_view_test.dart	121	multi-finger touch test	paired-match	upstream-platform-view-host-placement.md#original-multi-finger-device-packets
+packages/flutter/test/rendering/platform_view_test.dart	477	RenderUiKitView does not handle pointer events when not laid out	paired-match	upstream-platform-view-host-placement.md#original-darwin-global-touch-rejection
+packages/flutter/test/rendering/platform_view_test.dart	509	RenderUiKitView handles pointer events when laid out	paired-match	upstream-platform-view-host-placement.md#original-darwin-global-touch-rejection
+packages/flutter/test/rendering/platform_view_test.dart	548	RenderAppKitView does not handle pointer events when not laid out	paired-match	upstream-platform-view-host-placement.md#original-darwin-global-touch-rejection
+packages/flutter/test/rendering/platform_view_test.dart	580	RenderAppKitView handles pointer events when laid out	paired-match	upstream-platform-view-host-placement.md#original-darwin-global-touch-rejection
 packages/flutter/test/rendering/platform_view_test.dart	619	PlatformViewRenderBox has transparent hitTestBehavior in semantics	paired-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
 packages/flutter/test/rendering/platform_view_test.dart	635	rejectGesture invokes rejectGesture on the controller	paired-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
 packages/flutter/test/rendering/platform_view_test.dart	666	rejectGesture passes pointer embedderId to rejectGesture	paired-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
@@ -6201,8 +6201,8 @@ packages/flutter/test/widgets/navigator_test.dart	3150	Navigator.maybeOf throws 
 packages/flutter/test/widgets/navigator_test.dart	3159	Navigator.maybeOf works when there is no navigator	paired-match	upstream-navigator-context.md
 packages/flutter/test/widgets/navigator_test.dart	3167	Navigator.maybeOf able to handle input context is a navigator context	paired-match	upstream-navigator-context.md
 packages/flutter/test/widgets/navigator_test.dart	3178	Navigator.maybeOf able to handle input context is a navigator context - root navigator	paired-match	upstream-navigator-context.md
-packages/flutter/test/widgets/pop_scope_test.dart	366	identical PopScopes	partial-match	upstream-pop-scope-mounted-lifetime.md
-packages/flutter/test/widgets/pop_scope_test.dart	415	nested navigators with PopScope(canPop: false) in between keeps setFrameworkHandlesBack true	partial-match	upstream-pop-scope-mounted-lifetime.md
+packages/flutter/test/widgets/pop_scope_test.dart	366	identical PopScopes	paired-mismatch	upstream-pop-scope-mounted-lifetime.md#native-back-ownership-with-duplicate-or-nested-guards
+packages/flutter/test/widgets/pop_scope_test.dart	415	nested navigators with PopScope(canPop: false) in between keeps setFrameworkHandlesBack true	paired-mismatch	upstream-pop-scope-mounted-lifetime.md#native-back-ownership-with-duplicate-or-nested-guards
 packages/flutter/test/widgets/pop_scope_test.dart	40	toggling canPop on root route allows/prevents backs	paired-match	upstream-pop-scope-mounted-lifetime.md#live-secondary-toggle-and-back-ownership
 packages/flutter/test/widgets/pop_scope_test.dart	321	removing PopScope from the tree removes its effect on navigation	paired-match	upstream-pop-scope-mounted-lifetime.md#live-secondary-toggle-and-back-ownership
 packages/flutter/test/widgets/pop_scope_test.dart	79	pop scope can receive result	paired-match	upstream-pop-scope-mounted-lifetime.md#results-from-programmatic-pop-attempts
@@ -6259,7 +6259,7 @@ packages/flutter/test/widgets/routes_test.dart	2149	outgoing route does not rece
 packages/flutter/test/widgets/routes_test.dart	2198	outgoing route does not receive a delegated transition from a route with the same un-snapshotted transition	paired-match	upstream-route-transition-endpoints.md#design-neutral-delegated-transitions
 packages/flutter/test/widgets/routes_test.dart	2254	a received transition animates the same as a non-received transition	partial-match	upstream-route-transition-endpoints.md#design-neutral-delegated-transitions
 packages/flutter/test/widgets/routes_test.dart	2674	with no WillPopScope	paired-match	upstream-navigator-availability.md
-packages/flutter/test/widgets/routes_test.dart	2705	with WillPopScope	partial-match	upstream-navigator-availability.md
+packages/flutter/test/widgets/routes_test.dart	2705	with WillPopScope	paired-match	upstream-navigator-availability.md#legacy-asynchronous-willpopscope
 packages/flutter/test/widgets/routes_test.dart	123	Route settings	paired-match	upstream-route-settings.md
 packages/flutter/test/widgets/routes_test.dart	128	Route settings arguments	paired-match	upstream-route-settings.md
 packages/flutter/test/painting/decoration_test.dart	491	Decoration.lerp with unrelated decorations	paired-match	upstream-flutter-logo-decoration.md
@@ -6278,7 +6278,7 @@ packages/flutter/test/painting/system_fonts_test.dart	142	CupertinoDatePicker re
 packages/flutter/test/painting/system_fonts_test.dart	173	RangeSlider relayout upon system fonts changes more than once	scope-excluded	upstream-painting-design-system-exclusions.md
 packages/flutter/test/painting/system_fonts_test.dart	200	Slider relayout upon system fonts changes	scope-excluded	upstream-painting-design-system-exclusions.md
 packages/flutter/test/painting/system_fonts_test.dart	245	TimePicker relayout upon system fonts changes	scope-excluded	upstream-painting-design-system-exclusions.md
-packages/flutter/test/painting/flutter_logo_test.dart	85	Flutter Logo golden test	paired-mismatch	upstream-flutter-logo-decoration.md#full-default-golden-measured-raster-mismatch
+packages/flutter/test/painting/flutter_logo_test.dart	85	Flutter Logo golden test	paired-match	upstream-flutter-logo-decoration.md#complete-default-golden-now-matches
 packages/flutter/test/widgets/row_test.dart	31	Row with one Flexible child - no textDirection	paired-match	upstream-row-column.md#row
 packages/flutter/test/widgets/row_test.dart	66	Row with default main axis parameters - no textDirection	paired-match	upstream-row-column.md#row
 packages/flutter/test/widgets/row_test.dart	101	Row with MainAxisAlignment.center - no textDirection	paired-match	upstream-row-column.md#row
@@ -6328,7 +6328,7 @@ packages/flutter/test/widgets/column_test.dart	750	Column and MainAxisSize.min	p
 packages/flutter/test/widgets/column_test.dart	789	Column MainAxisSize.min layout at zero size	paired-match	upstream-row-column.md#column
 packages/flutter/test/widgets/column_test.dart	809	Default Column.spacing value	paired-match	upstream-row-column.md#column
 packages/flutter/test/widgets/column_test.dart	817	Can update Column.spacing value	paired-match	upstream-row-column.md#column
-dev/integration_tests/widget_preview_scaffold/test/dtd_services_test.dart	78	'handles ${WidgetPreviewDtdServices.kHotRestartPreviewer} invocations'	partial-match	upstream-preview-preferences.md#native-restart-and-inspector-address
+dev/integration_tests/widget_preview_scaffold/test/dtd_services_test.dart	78	'handles ${WidgetPreviewDtdServices.kHotRestartPreviewer} invocations'	paired-mismatch	upstream-preview-preferences.md#correlated-requests-reach-the-live-restart-handler
 dev/integration_tests/widget_preview_scaffold/test/dtd_services_test.dart	100	'handles ${WidgetPreviewDtdServices.kGetDevToolsUri} invocation'	partial-match	upstream-preview-preferences.md#native-restart-and-inspector-address
 packages/flutter/test/widgets/fade_in_image_test.dart	114	animates an uncached image	paired-match	upstream-fade-in-image-transitions.md
 packages/flutter/test/widgets/fade_in_image_test.dart	166	FadeInImage's image obeys gapless playback	paired-match	upstream-fade-in-image-transitions.md#gapless-provider-changes
@@ -6364,7 +6364,7 @@ packages/flutter/test/widgets/framework_test.dart	28	UniqueKey control test	pair
 packages/flutter/test/widgets/framework_test.dart	72	GlobalKey correct case 1 - can move global key from container widget to layoutbuilder	paired-match	upstream-framework-widget-keys.md
 packages/flutter/test/widgets/framework_test.dart	111	GlobalKey correct case 2 - can move global key from layoutbuilder to container widget	paired-match	upstream-framework-widget-keys.md
 packages/flutter/test/widgets/framework_test.dart	374	GlobalKey duplication 1 - double appearance	paired-match	upstream-framework-widget-keys.md
-packages/flutter/test/widgets/framework_test.dart	1111	GlobalKey - detach and re-attach child to different parents	partial-match	upstream-framework-widget-keys.md#recreating-a-sliver-child
+packages/flutter/test/widgets/framework_test.dart	1111	GlobalKey - detach and re-attach child to different parents	paired-match	upstream-framework-widget-keys.md#recreating-a-sliver-child
 packages/flutter/test/widgets/sliver_main_axis_group_test.dart	18	SliverMainAxisGroup is laid out properly	paired-match	upstream-sliver-main-axis-group.md
 packages/flutter/test/widgets/sliver_main_axis_group_test.dart	96	SliverMainAxisGroup is laid out properly when reversed	paired-match	upstream-sliver-main-axis-group.md
 packages/flutter/test/widgets/sliver_main_axis_group_test.dart	177	SliverMainAxisGroup is laid out properly when horizontal	paired-match	upstream-sliver-main-axis-group.md
@@ -6719,7 +6719,7 @@ packages/flutter/test/foundation/isolates_test.dart	213	with valid message	paire
 packages/flutter/test/foundation/isolates_test.dart	216	with invalid message	partial-match	upstream-foundation-compute.md
 packages/flutter/test/foundation/isolates_test.dart	219	with valid error	paired-match	upstream-foundation-compute.md
 packages/flutter/test/foundation/isolates_test.dart	222	with invalid error	partial-match	upstream-foundation-compute.md
-packages/flutter/test/foundation/service_extensions_test.dart	839	Service extensions - evict	partial-match	upstream-foundation-diagnostics.md#repaint-rainbow-performance-overlay-and-structured-cache-eviction
+packages/flutter/test/foundation/service_extensions_test.dart	839	Service extensions - evict	paired-mismatch	upstream-foundation-diagnostics.md#named-eviction-on-the-actual-root-asset-bundle
 packages/flutter/test/foundation/service_extensions_test.dart	1020	Service extensions - repaintRainbow	partial-match	upstream-foundation-diagnostics.md#repaint-rainbow-performance-overlay-and-structured-cache-eviction
 packages/flutter/test/foundation/service_extensions_test.dart	1309	Service extensions - showPerformanceOverlay	partial-match	upstream-foundation-diagnostics.md#repaint-rainbow-performance-overlay-and-structured-cache-eviction
 packages/flutter/test/foundation/service_extensions_test.dart	281	Service extensions - debugDumpApp	partial-match	upstream-foundation-diagnostics.md#app-render-and-layer-tree-diagnostics-reassemble
@@ -6757,7 +6757,7 @@ packages/flutter/test/rendering/object_test.dart	173	ContainerParentDataMixin re
 packages/flutter/test/rendering/object_test.dart	378	RenderObject.dispose sets debugDisposed to true	partial-match	upstream-render-object-lifecycle.md
 packages/flutter/test/rendering/object_test.dart	516	ContainerParentDataMixin asserts parentData type	partial-match	upstream-render-object-lifecycle.md
 packages/flutter/test/rendering/object_test.dart	535	PictureRecorder getter	paired-mismatch	upstream-render-object-lifecycle.md
-packages/flutter/test/rendering/non_normalized_constraints_test.dart	38	Stack parsing in non-normalized constraints error	partial-match	upstream-render-layout-edge-cases.md
+packages/flutter/test/rendering/non_normalized_constraints_test.dart	38	Stack parsing in non-normalized constraints error	paired-mismatch	upstream-render-layout-edge-cases.md#source-location-for-invalid-constraint-mapping
 packages/flutter/test/rendering/performance_overlay_test.dart	9	RenderPerformanceOverlay intrinsic height respects optionsMask	paired-match	upstream-render-layout-edge-cases.md
 packages/flutter/test/rendering/table_border_test.dart	114	TableBorder.lerp identical a,b	paired-match	upstream-render-layout-edge-cases.md
 packages/flutter/test/rendering/dynamic_intrinsics_test.dart	112	Intrinsic checks are turned on	reference-ran-incular-open	upstream-render-layout-edge-cases.md
@@ -6779,7 +6779,7 @@ packages/flutter/test/rendering/pipeline_owner_tree_test.dart	146	parent's rende
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	215	parent's render objects do semantics before child's render objects	paired-mismatch	upstream-pipeline-owner-attachment.md#mounted-layout-visits-and-diagnostic-output
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	97	child cannot dirty parent's render object during flushLayout	paired-mismatch	upstream-pipeline-owner-phase-order.md#verified-work-guard-and-owner-model-differences
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	183	child paint cannot dirty parent's render object	paired-mismatch	upstream-pipeline-owner-phase-order.md#verified-work-guard-and-owner-model-differences
-packages/flutter/test/rendering/pipeline_owner_tree_test.dart	257	child cannot mark parent's render object dirty during flushSemantics	reference-ran-incular-open	upstream-pipeline-owner-attachment.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	257	child cannot mark parent's render object dirty during flushSemantics	paired-mismatch	upstream-pipeline-owner-attachment.md#cross-owner-semantics-writes
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	556	cannot attach when already attached	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	573	attach does not request visual update if nothing is dirty	paired-match	upstream-pipeline-owner-attachment.md
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	584	cannot detach when not attached	paired-mismatch	upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation
@@ -6814,14 +6814,14 @@ packages/flutter/test/rendering/layers_test.dart	429	mutating PerformanceOverlay
 packages/flutter/test/rendering/layers_test.dart	593	Layer.dispose disposes the engineLayer	paired-mismatch	upstream-render-layer-resource-lifetimes.md
 packages/flutter/test/rendering/layers_test.dart	603	Layer.engineLayer (set) disposes the engineLayer	paired-mismatch	upstream-render-layer-resource-lifetimes.md
 packages/flutter/test/rendering/layers_test.dart	630	LayerHandle disposes the layer	paired-mismatch	upstream-render-layer-resource-lifetimes.md
-packages/flutter/test/rendering/paint_error_test.dart	17	reentrant paint error	partial-match	upstream-render-mutation-and-paint-guards.md
-packages/flutter/test/rendering/paint_error_test.dart	67	needsCompositingBitsUpdate paint error	partial-mismatch	upstream-render-mutation-and-paint-guards.md
-packages/flutter/test/rendering/mutations_test.dart	40	moving children	partial-match	upstream-render-mutation-and-paint-guards.md
+packages/flutter/test/rendering/paint_error_test.dart	17	reentrant paint error	paired-mismatch	upstream-render-mutation-and-paint-guards.md
+packages/flutter/test/rendering/paint_error_test.dart	67	needsCompositingBitsUpdate paint error	paired-mismatch	upstream-render-mutation-and-paint-guards.md
+packages/flutter/test/rendering/mutations_test.dart	40	moving children	paired-mismatch	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	101	on disposed render objects	paired-mismatch	upstream-render-mutation-and-paint-guards.md
-packages/flutter/test/rendering/mutations_test.dart	123	marking itself dirty in performLayout	reference-ran-incular-open	upstream-render-mutation-and-paint-guards.md
-packages/flutter/test/rendering/mutations_test.dart	147	marking a sibling dirty in performLayout	reference-ran-incular-open	upstream-render-mutation-and-paint-guards.md
-packages/flutter/test/rendering/mutations_test.dart	176	marking a descendant dirty in performLayout	reference-ran-incular-open	upstream-render-mutation-and-paint-guards.md
-packages/flutter/test/rendering/mutations_test.dart	196	marking an out-of-band mutation in performLayout	reference-ran-incular-open	upstream-render-mutation-and-paint-guards.md
+packages/flutter/test/rendering/mutations_test.dart	123	marking itself dirty in performLayout	paired-mismatch	upstream-render-mutation-and-paint-guards.md#layout-requests-while-a-delegate-is-running
+packages/flutter/test/rendering/mutations_test.dart	147	marking a sibling dirty in performLayout	paired-mismatch	upstream-render-mutation-and-paint-guards.md#layout-requests-while-a-delegate-is-running
+packages/flutter/test/rendering/mutations_test.dart	176	marking a descendant dirty in performLayout	paired-mismatch	upstream-render-mutation-and-paint-guards.md#layout-requests-while-a-delegate-is-running
+packages/flutter/test/rendering/mutations_test.dart	196	marking an out-of-band mutation in performLayout	paired-mismatch	upstream-render-mutation-and-paint-guards.md#layout-requests-while-a-delegate-is-running
 packages/flutter/test/rendering/cached_intrinsics_test.dart	208	Asserts when a RenderBox cannot compute dry baseline	paired-mismatch	upstream-render-dry-baseline-and-web-first-frame.md
 packages/flutter/test/rendering/cached_intrinsics_test.dart	238	Catches inconsistencies between computeDryBaseline and computeDistanceToActualBaseline	paired-mismatch	upstream-render-dry-baseline-and-web-first-frame.md
 packages/flutter/test/rendering/cached_intrinsics_test.dart	261	Accessing RenderBox.size in computeDryBaseline is not allowed	paired-mismatch	upstream-render-dry-baseline-and-web-first-frame.md
@@ -6830,7 +6830,7 @@ packages/flutter/test/rendering/aligning_shifted_box_baseline_test.dart	13	Dropd
 packages/flutter/test/rendering/first_frame_test.dart	16	Flutter dispatches first frame event on the web only	paired-mismatch	upstream-render-dry-baseline-and-web-first-frame.md#browser-first-frame-readiness-after-webgpu-submission
 packages/flutter/test/rendering/error_test.dart	13	test draw error paragraph	paired-mismatch	upstream-render-error-box.md#automatic-fallback-after-a-real-build-failure
 packages/flutter/test/rendering/wrap_test.dart	13	Wrap test; toStringDeep	paired-mismatch	upstream-render-final-diagnostics.md#cold-wrap-inspector-defaults
-packages/flutter/test/rendering/flex_test.dart	1235	Can call methods that check overflow even if overflow value is not set	partial-match	upstream-render-final-diagnostics.md
+packages/flutter/test/rendering/flex_test.dart	1235	Can call methods that check overflow even if overflow value is not set	paired-mismatch	upstream-render-final-diagnostics.md#rejected-flex-direction-and-clean-overflow-recovery
 packages/flutter/test/rendering/proxy_box_test.dart	735	RenderObject with repaint boundary asserts when a composited layer is replaced during layer property update	partial-match	upstream-render-final-diagnostics.md
 packages/flutter/test/rendering/proxy_box_test.dart	754	RenderObject with repaint boundary asserts when a composited layer is replaced during painting	partial-match	upstream-render-final-diagnostics.md
 packages/flutter/test/rendering/proxy_box_test.dart	772	RenderObject with repaint boundary asserts when a composited layer tries to update its own offset	partial-match	upstream-render-final-diagnostics.md
@@ -6852,9 +6852,9 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2841	Does not t
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1987	use cacheExtentStyle	paired-match	upstream-two-dimensional-viewport-resize.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2086	correctly resizes dimensions	paired-match	upstream-two-dimensional-viewport-resize.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2110	Rebuilds when delegate changes	paired-match	upstream-two-dimensional-viewport-resize.md
-packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2307	will not rebuild a child if it can be reused	partial-match	upstream-two-dimensional-viewport-resize.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2307	will not rebuild a child if it can be reused	paired-mismatch	upstream-two-dimensional-viewport-resize.md#cache-entry-on-either-axis
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	216	builder delegate supports automatic keep alive - default true	paired-match	upstream-two-dimensional-keep-alive.md
-packages/flutter/test/widgets/two_dimensional_viewport_test.dart	288	Keep alive works with additional parent data widgets	partial-match	upstream-two-dimensional-keep-alive.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	288	Keep alive works with additional parent data widgets	paired-match	upstream-two-dimensional-keep-alive.md#independent-layout-data-and-a-live-retention-request
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	390	builder delegate will not add automatic keep alives	paired-match	upstream-two-dimensional-keep-alive.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	587	list delegate supports automatic keep alive - default true	paired-match	upstream-two-dimensional-keep-alive.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	655	Ensure KeepAlive widget is not held onto when it no longer should be kept alive offscreen	paired-match	upstream-two-dimensional-keep-alive.md
@@ -6897,7 +6897,7 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1708	getters	pa
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	186	throws an error when builder throws	paired-match	upstream-two-dimensional-delegate-and-render-contracts.md#mounted-cell-builder-failure
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	212	shouldRebuild	paired-match	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	567	shouldRebuild	paired-match	upstream-two-dimensional-delegate-and-render-contracts.md
-packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1047	Inner Scrollables receive the correct details from TwoDimensionalScrollable	partial-match	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1047	Inner Scrollables receive the correct details from TwoDimensionalScrollable	paired-mismatch	upstream-two-dimensional-delegate-and-render-contracts.md#automatic-horizontal-and-vertical-stretch-clips
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1583	TwoDimensionalViewportParentData	paired-mismatch	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2254	asserts vicinity is valid when children are asked to build	paired-mismatch	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2286	asserts that content dimensions have been applied	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
@@ -6907,7 +6907,7 @@ packages/flutter/test/widgets/image_test.dart	760	Image.memory control test	pair
 packages/flutter/test/widgets/image_test.dart	766	Image color and colorBlend parameters	paired-match	upstream-provider-image-paint-options.md
 packages/flutter/test/widgets/image_test.dart	780	Image opacity parameter	paired-match	upstream-provider-image-paint-options.md
 packages/flutter/test/widgets/image_test.dart	2965	Animated GIFs do not require layout for subsequent frames	paired-match	upstream-animated-gif-layout.md
-packages/flutter/test/widgets/image_test.dart	2893	Image.file throws a non-implemented error on web	partial-match	upstream-image-constructor-cache-size.md#native-and-web-file-availability
+packages/flutter/test/widgets/image_test.dart	2893	Image.file throws a non-implemented error on web	paired-mismatch	upstream-image-constructor-cache-size.md#native-and-web-file-availability
 packages/flutter/test/widgets/image_test.dart	2909	Image.network forwards useLogicalCacheSize to ResizeImage	paired-match	upstream-image-constructor-cache-size.md
 packages/flutter/test/widgets/image_test.dart	2925	Image.asset forwards useLogicalCacheSize to ResizeImage	paired-match	upstream-image-constructor-cache-size.md
 packages/flutter/test/widgets/image_test.dart	2941	Image.memory forwards useLogicalCacheSize to ResizeImage	paired-match	upstream-image-constructor-cache-size.md
@@ -6948,7 +6948,7 @@ packages/flutter/test/widgets/image_test.dart	2270	Verify Image resets its Image
 packages/flutter/test/widgets/image_test.dart	2296	Verify Image resets its ErrorListeners	paired-mismatch	upstream-image-grid-and-source-handoff.md
 packages/flutter/test/widgets/image_test.dart	2322	Image defers loading while fast scrolling	paired-match	upstream-image-grid-and-source-handoff.md
 packages/flutter/test/widgets/image_test.dart	2657	Image opacity	paired-match	upstream-provider-image-opacity-raster.md
-packages/flutter/test/widgets/image_test.dart	2652	Rotated images	paired-mismatch	upstream-provider-image-edge-and-debug-raster.md#rotated-image-edges
+packages/flutter/test/widgets/image_test.dart	2652	Rotated images	paired-match	upstream-provider-image-edge-and-debug-raster.md#exact-hard-and-antialiased-original
 packages/flutter/test/widgets/image_test.dart	2859	Failed image loads in debug mode	paired-match	upstream-provider-image-edge-and-debug-raster.md#missing-asset-while-debugging
 packages/flutter/test/widgets/windowing_test.dart	458	Window does not throw	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window
 packages/flutter/test/widgets/windowing_test.dart	1981	Can access WindowScope.isDestroyedOf for regular windows	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window
@@ -6974,22 +6974,22 @@ packages/flutter/test/widgets/windowing_test.dart	598	Can access WindowScope.may
 packages/flutter/test/widgets/windowing_test.dart	618	Can access WindowScope.maybeOf for tooltip windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
 packages/flutter/test/widgets/windowing_test.dart	640	Can access WindowScope.maybeOf for popup windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
 packages/flutter/test/widgets/windowing_test.dart	660	Can access WindowScope.maybeOf for satellite windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
-packages/flutter/test/widgets/windowing_test.dart	704	Can access WindowScope.contentSizeOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	726	Can access WindowScope.contentSizeOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	748	Can access WindowScope.contentSizeOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	770	Can access WindowScope.contentSizeOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	814	Can access WindowScope.maybeContentSizeOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	836	Can access WindowScope.maybeContentSizeOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	858	Can access WindowScope.maybeContentSizeOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	880	Can access WindowScope.maybeContentSizeOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	924	Can access WindowScope.titleOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	944	Can access WindowScope.titleOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	966	Can access WindowScope.titleOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	986	Can access WindowScope.titleOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1030	Can access WindowScope.maybeTitleOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1052	Can access WindowScope.maybeTitleOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1074	Can access WindowScope.maybeTitleOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1096	Can access WindowScope.maybeTitleOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	704	Can access WindowScope.contentSizeOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-content-size-reads
+packages/flutter/test/widgets/windowing_test.dart	726	Can access WindowScope.contentSizeOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-content-size-reads
+packages/flutter/test/widgets/windowing_test.dart	748	Can access WindowScope.contentSizeOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-content-size-reads
+packages/flutter/test/widgets/windowing_test.dart	770	Can access WindowScope.contentSizeOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-content-size-reads
+packages/flutter/test/widgets/windowing_test.dart	814	Can access WindowScope.maybeContentSizeOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-content-size-reads
+packages/flutter/test/widgets/windowing_test.dart	836	Can access WindowScope.maybeContentSizeOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-content-size-reads
+packages/flutter/test/widgets/windowing_test.dart	858	Can access WindowScope.maybeContentSizeOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-content-size-reads
+packages/flutter/test/widgets/windowing_test.dart	880	Can access WindowScope.maybeContentSizeOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-content-size-reads
+packages/flutter/test/widgets/windowing_test.dart	924	Can access WindowScope.titleOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-title-reads
+packages/flutter/test/widgets/windowing_test.dart	944	Can access WindowScope.titleOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-title-reads
+packages/flutter/test/widgets/windowing_test.dart	966	Can access WindowScope.titleOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-title-reads
+packages/flutter/test/widgets/windowing_test.dart	986	Can access WindowScope.titleOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-title-reads
+packages/flutter/test/widgets/windowing_test.dart	1030	Can access WindowScope.maybeTitleOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-title-reads
+packages/flutter/test/widgets/windowing_test.dart	1052	Can access WindowScope.maybeTitleOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-title-reads
+packages/flutter/test/widgets/windowing_test.dart	1074	Can access WindowScope.maybeTitleOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-title-reads
+packages/flutter/test/widgets/windowing_test.dart	1096	Can access WindowScope.maybeTitleOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-title-reads
 packages/flutter/test/widgets/windowing_test.dart	1140	Can access WindowScope.isActivatedOf for dialog windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
 packages/flutter/test/widgets/windowing_test.dart	1162	Can access WindowScope.isActivatedOf for tooltip windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
 packages/flutter/test/widgets/windowing_test.dart	1184	Can access WindowScope.isActivatedOf for popup windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
@@ -6999,28 +6999,28 @@ packages/flutter/test/widgets/windowing_test.dart	1250	Can access WindowScope.ma
 packages/flutter/test/widgets/windowing_test.dart	1272	Can access WindowScope.maybeIsActivatedOf for tooltip windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
 packages/flutter/test/widgets/windowing_test.dart	1294	Can access WindowScope.maybeIsActivatedOf for popup windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
 packages/flutter/test/widgets/windowing_test.dart	1316	Can access WindowScope.maybeIsActivatedOf for satellite windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
-packages/flutter/test/widgets/windowing_test.dart	1360	Can access WindowScope.isMinimizedOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1382	Can access WindowScope.isMinimizedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1404	Can access WindowScope.isMinimizedOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1448	Can access WindowScope.maybeIsMinimizedOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1470	Can access WindowScope.maybeIsMinimizedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1492	Can access WindowScope.maybeIsMinimizedOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1536	Can access WindowScope.isMaximizedOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1558	Can access WindowScope.isMaximizedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1580	Can access WindowScope.isMaximizedOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1602	Can access WindowScope.isMaximizedOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1646	Can access WindowScope.maybeIsMaximizedOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1668	Can access WindowScope.maybeIsMaximizedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1690	Can access WindowScope.maybeIsMaximizedOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1712	Can access WindowScope.maybeIsMaximizedOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1756	Can access WindowScope.isFullscreenOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1778	Can access WindowScope.isFullscreenOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1800	Can access WindowScope.isFullscreenOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1822	Can access WindowScope.isFullscreenOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1866	Can access WindowScope.maybeIsFullscreenOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1888	Can access WindowScope.maybeIsFullscreenOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1910	Can access WindowScope.maybeIsFullscreenOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1932	Can access WindowScope.maybeIsFullscreenOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1360	Can access WindowScope.isMinimizedOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1382	Can access WindowScope.isMinimizedOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1404	Can access WindowScope.isMinimizedOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1448	Can access WindowScope.maybeIsMinimizedOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1470	Can access WindowScope.maybeIsMinimizedOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1492	Can access WindowScope.maybeIsMinimizedOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1536	Can access WindowScope.isMaximizedOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1558	Can access WindowScope.isMaximizedOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1580	Can access WindowScope.isMaximizedOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1602	Can access WindowScope.isMaximizedOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1646	Can access WindowScope.maybeIsMaximizedOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1668	Can access WindowScope.maybeIsMaximizedOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1690	Can access WindowScope.maybeIsMaximizedOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1712	Can access WindowScope.maybeIsMaximizedOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1756	Can access WindowScope.isFullscreenOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1778	Can access WindowScope.isFullscreenOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1800	Can access WindowScope.isFullscreenOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1822	Can access WindowScope.isFullscreenOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1866	Can access WindowScope.maybeIsFullscreenOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1888	Can access WindowScope.maybeIsFullscreenOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1910	Can access WindowScope.maybeIsFullscreenOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
+packages/flutter/test/widgets/windowing_test.dart	1932	Can access WindowScope.maybeIsFullscreenOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
 packages/flutter/test/widgets/windowing_test.dart	2003	Can access WindowScope.isDestroyedOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
 packages/flutter/test/widgets/windowing_test.dart	2025	Can access WindowScope.isDestroyedOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
 packages/flutter/test/widgets/windowing_test.dart	2047	Can access WindowScope.isDestroyedOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
@@ -7152,7 +7152,7 @@ packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	1456	Fling 
 packages/flutter/test/widgets/reorderable_list_test.dart	401	SliverReorderableList, items inherit DefaultTextStyle, IconTheme	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	505	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	561	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md
-packages/flutter/test/widgets/reorderable_list_test.dart	266	negative itemCount should assert	partial-match	upstream-reorderable-construction.md
+packages/flutter/test/widgets/reorderable_list_test.dart	266	negative itemCount should assert	paired-mismatch	upstream-reorderable-construction.md#negative-and-zero-counts
 packages/flutter/test/widgets/reorderable_list_test.dart	1153	SliverReorderableList asserts if neither onReorder and onReorderItem are provided	paired-mismatch	upstream-reorderable-construction.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1162	SliverReorderableList asserts if both onReorder and onReorderItem are provided	paired-mismatch	upstream-reorderable-construction.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1293	ReorderableList asserts if neither onReorder and onReorderItem are provided	paired-mismatch	upstream-reorderable-construction.md
@@ -7210,19 +7210,19 @@ packages/flutter/test/widgets/editable_text_test.dart	16820	material spell check
 packages/flutter/test/widgets/editable_text_test.dart	3052	can dynamically disable select all option in toolbar - cupertino	scope-excluded	upstream-editable-controls-and-routes.md
 packages/flutter/test/widgets/editable_text_test.dart	9851	Deleting text with keyboard backspace does not trigger assertion on CupertinoPageRoute	paired-match	upstream-editable-controls-and-routes.md
 packages/flutter/test/widgets/editable_text_test.dart	15789	selectionControls can be updated	paired-match	upstream-editable-controls-and-routes.md
-dev/integration_tests/widget_preview_scaffold/test/template_change_detection_smoke_test.dart	13	Widget Preview Scaffold template change detection	partial-match	upstream-preview-cargo-template-recovery.md
-packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	42	Newly added previews are detected (LSP)	partial-match	upstream-preview-source-discovery.md
-packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	87	Removed previews are detected (LSP)	partial-match	upstream-preview-source-discovery.md
-packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	161	Modified previews are detected (LSP)	partial-match	upstream-preview-source-discovery.md
-packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	236	Previews within libraries with parts are detected (LSP)	partial-match	upstream-preview-source-discovery.md
+dev/integration_tests/widget_preview_scaffold/test/template_change_detection_smoke_test.dart	13	Widget Preview Scaffold template change detection	paired-mismatch	upstream-preview-cargo-template-recovery.md#damaged-generated-files-in-a-running-browser-preview
+packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	42	Newly added previews are detected (LSP)	paired-mismatch	upstream-preview-source-discovery.md#adding-and-removing-a-preview-while-the-browser-stays-open
+packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	87	Removed previews are detected (LSP)	paired-mismatch	upstream-preview-source-discovery.md#adding-and-removing-a-preview-while-the-browser-stays-open
+packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	161	Modified previews are detected (LSP)	paired-match	upstream-preview-source-discovery.md#editing-a-published-preview-name
+packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	236	Previews within libraries with parts are detected (LSP)	paired-match	upstream-preview-source-discovery.md#automatic-publication-in-a-running-webgpu-gallery
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	554	start succeeds when no .dart_tool/ directory exists	paired-mismatch	upstream-preview-project-startup.md#preparing-source-factories-at-startup
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	579	start creates .dart_tool/widget_preview_scaffold	paired-mismatch	upstream-preview-project-startup.md#preparing-source-factories-at-startup
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	683	start creates .dart_tool/widget_preview_scaffold in the CWD	paired-mismatch	upstream-preview-project-startup.md#preparing-source-factories-at-startup
-packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	737	'start finds existing previews and injects them into ${PreviewCodeGenerator.getGeneratedPreviewFilePath(fs)}'	partial-match	upstream-preview-project-startup.md#preparing-source-factories-at-startup
+packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	737	'start finds existing previews and injects them into ${PreviewCodeGenerator.getGeneratedPreviewFilePath(fs)}'	paired-mismatch	upstream-preview-project-startup.md#cli-startup-with-a-local-timing-sample
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	793	'start finds existing previews in the CWD and injects them into ${PreviewCodeGenerator.getGeneratedPreviewFilePath(fs)}'	paired-mismatch	upstream-preview-project-startup.md#preparing-source-factories-at-startup
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	853	'start finds existing previews in the provided directory and injects them into ${PreviewCodeGenerator.getGeneratedPreviewFilePath(fs)}'	paired-mismatch	upstream-preview-project-startup.md#preparing-source-factories-at-startup
-packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	905	'start finds existing previews and injects them into ${PreviewCodeGenerator.getGeneratedPreviewFilePath(fs)}'	partial-match	upstream-preview-project-startup.md#preparing-source-factories-at-startup
-packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	937	'start finds existing previews in the CWD and injects them into ${PreviewCodeGenerator.getGeneratedPreviewFilePath(fs)}'	partial-match	upstream-preview-project-startup.md#preparing-source-factories-at-startup
+packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	905	'start finds existing previews and injects them into ${PreviewCodeGenerator.getGeneratedPreviewFilePath(fs)}'	paired-mismatch	upstream-preview-project-startup.md#cli-startup-with-a-local-timing-sample
+packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	937	'start finds existing previews in the CWD and injects them into ${PreviewCodeGenerator.getGeneratedPreviewFilePath(fs)}'	paired-mismatch	upstream-preview-project-startup.md#cli-startup-with-a-local-timing-sample
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	973	'start finds existing previews in the provided directory and injects them into ${PreviewCodeGenerator.getGeneratedPreviewFilePath(fs)}'	paired-mismatch	upstream-preview-project-startup.md#preparing-source-factories-at-startup
 packages/flutter/test/widgets/dismissible_test.dart	263	Horizontal drag triggers dismiss scrollDirection=vertical	paired-match	upstream-dismissible-list-axis.md
 packages/flutter/test/widgets/dismissible_test.dart	280	Horizontal fling triggers dismiss scrollDirection=vertical	paired-match	upstream-dismissible-list-axis.md
@@ -7325,7 +7325,7 @@ packages/flutter/test/widgets/scroll_physics_test.dart	302	ClampingScrollPhysics
 packages/flutter/test/widgets/scroll_physics_test.dart	353	PageScrollPhysics work with NestedScrollView	paired-match	upstream-scroll-physics.md#position-reconfiguration
 packages/flutter/test/widgets/scroll_physics_test.dart	439	ScrollPhysics updates position when shouldUpdate returns true	paired-mismatch	upstream-scroll-physics.md#position-reconfiguration
 packages/flutter/test/widgets/scroll_physics_test.dart	479	BouncingScrollPhysics updates position when decelerationRate changes	paired-mismatch	upstream-scroll-physics.md#position-reconfiguration
-packages/flutter/test/widgets/scroll_physics_test.dart	538	ScrollPhysics.shouldUpdate handles parent change to physics with covariant parameter without TypeError	reference-ran-incular-open	upstream-scroll-physics.md#position-reconfiguration
+packages/flutter/test/widgets/scroll_physics_test.dart	538	ScrollPhysics.shouldUpdate handles parent change to physics with covariant parameter without TypeError	paired-mismatch	upstream-scroll-physics.md#position-reconfiguration
 packages/flutter/test/widgets/scroll_physics_test.dart	570	ScrollPhysics.shouldUpdate returns false immediately for identical instances	paired-match	upstream-scroll-physics.md#position-reconfiguration
 packages/flutter/test/widgets/range_maintaining_scroll_physics_test.dart	59	shrink listview	paired-match	upstream-range-maintaining-scroll.md#shrinking-lists-with-live-or-idle-input
 packages/flutter/test/widgets/range_maintaining_scroll_physics_test.dart	106	shrink listview while dragging	paired-match	upstream-range-maintaining-scroll.md#shrinking-lists-with-live-or-idle-input
@@ -7384,7 +7384,7 @@ packages/flutter/test/widgets/scrollable_test.dart	1411	Two panel semantics is a
 packages/flutter/test/widgets/scrollable_test.dart	1798	Scrollable short-circuits shouldUpdate when physics reference is identical	paired-mismatch	upstream-scrollable-semantics-lifecycle.md
 packages/flutter/test/widgets/list_view_test.dart	149	ListView default control	paired-match	upstream-list-view-cache-lifecycle.md
 packages/flutter/test/widgets/list_view_test.dart	158	ListView itemExtent control test	paired-match	upstream-list-view-cache-lifecycle.md
-packages/flutter/test/widgets/list_view_test.dart	202	ListView large scroll jump	paired-mismatch	upstream-list-view-cache-lifecycle.md
+packages/flutter/test/widgets/list_view_test.dart	202	ListView large scroll jump	paired-match	upstream-list-view-cache-lifecycle.md
 packages/flutter/test/widgets/list_view_test.dart	283	ListView can build out of underflow	paired-match	upstream-list-view-cache-lifecycle.md
 packages/flutter/test/widgets/list_view_test.dart	334	ListView can build out of overflow padding	paired-match	upstream-list-view-cache-lifecycle.md
 packages/flutter/test/widgets/list_view_test.dart	520	ListView clips if overflow is smaller than cacheExtent	paired-match	upstream-list-view-cache-lifecycle.md#clip-requests-and-changing-axis
@@ -7396,7 +7396,7 @@ packages/flutter/test/widgets/list_view_test.dart	244	ListView large scroll jump
 packages/flutter/test/widgets/list_view_test.dart	371	ListView with shrink wrap in bounded context correctly uses cache extent	paired-match	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
 packages/flutter/test/widgets/list_view_test.dart	406	ListView hidden items should stay hidden if their semantics are updated	paired-match	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
 packages/flutter/test/widgets/list_view_test.dart	492	ListView automatically pad MediaQuery on axis	paired-match	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
-packages/flutter/test/widgets/list_view_test.dart	827	ListView.horizontal has implicit scrolling by default	paired-mismatch	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
+packages/flutter/test/widgets/list_view_test.dart	827	ListView.horizontal has implicit scrolling by default	paired-match	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
 packages/flutter/test/widgets/list_view_test.dart	547	ListView allows touch on children when reaching an edge and over-scrolling / settling	paired-match	upstream-list-view-input-and-extents.md
 packages/flutter/test/widgets/list_view_test.dart	640	ListView absorbs touch to stop scrolling when not at the edge	paired-match	upstream-list-view-input-and-extents.md
 packages/flutter/test/widgets/list_view_test.dart	706	Horizontal ListView, when over-scrolled at the end allows touches on children	paired-match	upstream-list-view-input-and-extents.md
@@ -7489,7 +7489,7 @@ packages/flutter/test/widgets/sliver_persistent_header_test.dart	812	SliverPersi
 packages/flutter/test/widgets/sliver_persistent_header_test.dart	36	_SliverScrollingPersistentHeader should update stretchConfiguration	paired-match	upstream-persistent-header-placement.md#updating-mounted-header-settings
 packages/flutter/test/widgets/sliver_persistent_header_test.dart	70	_SliverPinnedPersistentHeader should update stretchConfiguration	paired-match	upstream-persistent-header-placement.md#updating-mounted-header-settings
 packages/flutter/test/widgets/sliver_persistent_header_test.dart	105	_SliverPinnedPersistentHeader should update showOnScreenConfiguration	paired-match	upstream-persistent-header-placement.md#updating-mounted-header-settings
-packages/flutter/test/widgets/sliver_persistent_header_test.dart	484	SliverPersistentHeader - toStringDeep of maxExtent that throws	reference-ran-incular-open	upstream-persistent-header-placement.md#open-dart-diagnostics-comparison
+packages/flutter/test/widgets/sliver_persistent_header_test.dart	484	SliverPersistentHeader - toStringDeep of maxExtent that throws	paired-mismatch	upstream-persistent-header-placement.md#diagnostics-without-reentering-the-header-delegate
 packages/flutter/test/widgets/scrollable_restoration_test.dart	10	CustomScrollView restoration	paired-match	upstream-scrollable-restoration.md#customscrollview-and-natural-sliver-rows
 packages/flutter/test/widgets/scrollable_restoration_test.dart	31	ListView restoration	paired-match	upstream-scrollable-restoration.md#static-and-custom-listview-constructors
 packages/flutter/test/widgets/scrollable_restoration_test.dart	48	ListView.builder restoration	paired-match	upstream-scrollable-restoration.md#static-and-custom-listview-constructors
@@ -7720,8 +7720,8 @@ packages/flutter/test/widgets/ensure_visible_test.dart	808	ListView ensureVisibl
 packages/flutter/test/widgets/ensure_visible_test.dart	884	ListView ensureVisible Axis.horizontal reverse	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
 packages/flutter/test/widgets/ensure_visible_test.dart	967	ensureVisible	paired-match	upstream-viewport-reveal.md#reversed-shrink-wrapped-and-centered-ensurevisible
 packages/flutter/test/widgets/grid_view_test.dart	49	Empty GridView	paired-match	upstream-grid-view-geometry-and-laziness.md
-packages/flutter/test/widgets/grid_view_test.dart	273	GridView - change crossAxisCount	paired-mismatch	upstream-grid-view-geometry-and-laziness.md
-packages/flutter/test/widgets/grid_view_test.dart	372	GridView - change maxChildCrossAxisExtent	paired-mismatch	upstream-grid-view-geometry-and-laziness.md
+packages/flutter/test/widgets/grid_view_test.dart	273	GridView - change crossAxisCount	paired-match	upstream-grid-view-geometry-and-laziness.md#replacing-child-descriptors-before-cache-eviction
+packages/flutter/test/widgets/grid_view_test.dart	372	GridView - change maxChildCrossAxisExtent	paired-match	upstream-grid-view-geometry-and-laziness.md#replacing-child-descriptors-before-cache-eviction
 packages/flutter/test/widgets/grid_view_test.dart	445	One-line GridView paints	paired-match	upstream-grid-view-geometry-and-laziness.md
 packages/flutter/test/widgets/grid_view_test.dart	525	GridView.builder control test	paired-match	upstream-grid-view-geometry-and-laziness.md
 packages/flutter/test/widgets/grid_view_test.dart	544	GridView.builder with undefined itemCount	paired-match	upstream-grid-view-geometry-and-laziness.md
@@ -7736,7 +7736,7 @@ packages/flutter/test/widgets/list_view_viewporting_test.dart	486	ListView shoul
 packages/flutter/test/widgets/list_view_viewporting_test.dart	517	ListView should paint with rtl	paired-match	upstream-list-viewport-paint.md
 packages/flutter/test/widgets/list_view_viewporting_test.dart	253	ListView reinvoke builders	paired-match	upstream-list-viewport-lifecycle.md
 packages/flutter/test/widgets/list_view_viewporting_test.dart	292	ListView padding	paired-match	upstream-list-viewport-lifecycle.md
-packages/flutter/test/widgets/list_view_viewporting_test.dart	319	ListView underflow extents	partial-match	upstream-list-viewport-lifecycle.md
+packages/flutter/test/widgets/list_view_viewporting_test.dart	319	ListView underflow extents	paired-mismatch	upstream-list-viewport-lifecycle.md#underfilled-list-rows-and-layer-ownership
 packages/flutter/test/widgets/list_view_relayout_test.dart	10	Nested ListView with shrinkWrap	paired-match	upstream-list-view-relayout.md
 packages/flutter/test/widgets/list_view_relayout_test.dart	25	Underflowing ListView should relayout for additional children	paired-match	upstream-list-view-relayout.md
 packages/flutter/test/widgets/list_view_relayout_test.dart	52	Underflowing ListView contentExtent should track additional children	paired-match	upstream-list-view-relayout.md
@@ -7790,7 +7790,7 @@ packages/flutter/test/widgets/gesture_detector_test.dart	1187	constructor duplic
 packages/flutter/test/widgets/gesture_detector_test.dart	1086	when default	paired-match	upstream-raw-gesture-diagnostics.md
 packages/flutter/test/widgets/gesture_detector_test.dart	1100	should show gestures, custom semantics and behavior	paired-mismatch	upstream-raw-gesture-diagnostics.md
 packages/flutter/test/widgets/gesture_detector_test.dart	1140	should not show semantics when excludeFromSemantics is true	paired-match	upstream-raw-gesture-diagnostics.md
-packages/flutter/test/widgets/gesture_detector_test.dart	1210	replaceGestureRecognizers not during layout	reference-ran-incular-open	upstream-raw-gesture-diagnostics.md
+packages/flutter/test/widgets/gesture_detector_test.dart	1210	replaceGestureRecognizers not during layout	paired-mismatch	upstream-raw-gesture-diagnostics.md#layout-only-recognizer-replacement
 packages/flutter/test/widgets/slivers_keepalive_test.dart	9	Sliver with keep alive without key - should dispose after reordering	paired-match	upstream-sliver-keepalive-offscreen-reorder.md
 packages/flutter/test/widgets/slivers_keepalive_test.dart	34	Sliver without keep alive without key - should dispose after reordering	paired-match	upstream-sliver-keepalive-offscreen-reorder.md
 packages/flutter/test/widgets/slivers_keepalive_test.dart	59	Sliver without keep alive with key - should dispose after reordering	paired-match	upstream-sliver-keepalive-offscreen-reorder.md
@@ -7857,8 +7857,8 @@ packages/flutter/test/widgets/semantics_debugger_test.dart	392	SemanticsDebugger
 packages/flutter/test/widgets/semantics_debugger_test.dart	466	SemanticsDebugger ignores duplicated label and tooltip for Android	paired-match	upstream-semantics-debugger-basics.md#checkbox-behavior-and-label-formatting
 packages/flutter/test/widgets/semantics_debugger_test.dart	488	SemanticsDebugger textfield	paired-match	upstream-semantics-debugger-basics.md#checkbox-behavior-and-label-formatting
 packages/flutter/test/widgets/semantics_debugger_test.dart	534	SemanticsDebugger label for rtl.	paired-match	upstream-semantics-debugger-basics.md#checkbox-behavior-and-label-formatting
-packages/flutter/test/widgets/scroll_physics_test.dart	43	ScrollPhysics applyTo()	reference-ran-incular-open	upstream-scroll-physics.md#composed-policies-and-shorthand-behavior
-packages/flutter/test/widgets/scroll_physics_test.dart	67	ScrollPhysics subclasses applyTo()	partial-match	upstream-scroll-physics.md#mixed-clamping-and-bouncing-precedence
+packages/flutter/test/widgets/scroll_physics_test.dart	43	ScrollPhysics applyTo()	paired-mismatch	upstream-scroll-physics.md#custom-policy-order-and-flattened-ancestry
+packages/flutter/test/widgets/scroll_physics_test.dart	67	ScrollPhysics subclasses applyTo()	paired-mismatch	upstream-scroll-physics.md#stock-order-precedence
 packages/flutter/test/widgets/scroll_physics_test.dart	576	ScrollPhysics.shouldUpdate evaluates non-identical instances correctly	paired-mismatch	upstream-scroll-physics.md#composed-policies-and-shorthand-behavior
 packages/flutter/test/widgets/scroll_physics_test.dart	593	ScrollPhysics supports shorthands for AlwaysScrollableScrollPhysics	paired-match	upstream-scroll-physics.md#composed-policies-and-shorthand-behavior
 packages/flutter/test/widgets/scroll_physics_test.dart	605	ScrollPhysics supports shorthands for BouncingScrollPhysics	paired-match	upstream-scroll-physics.md#composed-policies-and-shorthand-behavior
@@ -7877,7 +7877,7 @@ packages/flutter/test/widgets/interactive_viewer_test.dart	620	Scaling automatic
 packages/flutter/test/widgets/interactive_viewer_test.dart	702	Scaling automatically causes a centering translation even when alignPanAxis is set	paired-match	upstream-interactive-viewer-signals.md#fling-pinch-centering-and-inertia-lifetime
 packages/flutter/test/widgets/interactive_viewer_test.dart	1492	interactionEndFrictionCoefficient	paired-match	upstream-interactive-viewer-signals.md#fling-pinch-centering-and-inertia-lifetime
 packages/flutter/test/widgets/interactive_viewer_test.dart	1700	Scaling inertia	paired-match	upstream-interactive-viewer-signals.md#fling-pinch-centering-and-inertia-lifetime
-packages/flutter/test/widgets/interactive_viewer_test.dart	1739	does not accumulate listeners	partial-match	upstream-interactive-viewer-signals.md#fling-pinch-centering-and-inertia-lifetime
+packages/flutter/test/widgets/interactive_viewer_test.dart	1739	does not accumulate listeners	paired-match	upstream-interactive-viewer-signals.md#fling-pinch-centering-and-inertia-lifetime
 packages/flutter/test/widgets/overlay_layout_builder_test.dart	12	Basic test	paired-match	upstream-overlay-layout-builder.md#complete-layout-info
 packages/flutter/test/widgets/overlay_layout_builder_test.dart	87	child changes size	paired-match	upstream-overlay-layout-builder.md
 packages/flutter/test/widgets/overlay_layout_builder_test.dart	138	builder callback is called when OverlayPortal rebuilds	paired-match	upstream-overlay-layout-builder.md
@@ -7900,7 +7900,7 @@ packages/flutter/test/widgets/system_context_menu_test.dart	658	IOSSystemContext
 packages/flutter/test/widgets/system_context_menu_test.dart	667	when supportsShowingSystemContextMenu is false, isSupported is false	paired-match	upstream-system-context-menu.md#ios-item-data-and-capability-query
 packages/flutter/test/widgets/system_context_menu_test.dart	695	when supportsShowingSystemContextMenu is true and the platform is iOS, isSupported is true	paired-match	upstream-system-context-menu.md#ios-item-data-and-capability-query
 packages/flutter/test/widgets/system_context_menu_test.dart	35	asserts when built on an unsupported device	paired-mismatch	upstream-system-context-menu.md#native-editor-capability-guard
-packages/flutter/test/widgets/system_context_menu_test.dart	65	asserts when built on web	reference-skipped	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
+packages/flutter/test/widgets/system_context_menu_test.dart	65	asserts when built on web	paired-mismatch	upstream-system-context-menu.md#browser-hosted-ios-does-not-open-a-native-menu
 packages/flutter/test/widgets/system_context_menu_test.dart	113	can be shown and hidden like a normal context menu	partial-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
 packages/flutter/test/widgets/system_context_menu_test.dart	148	can customize the menu items	paired-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
 packages/flutter/test/widgets/system_context_menu_test.dart	227	passing empty items builds the widget but doesn't show the system context menu	partial-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
@@ -7913,18 +7913,18 @@ packages/flutter/test/widgets/system_context_menu_test.dart	780	can use custom m
 packages/flutter/test/widgets/system_context_menu_test.dart	907	system context menu auto-closes after custom action	paired-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
 packages/flutter/test/widgets/system_context_menu_test.dart	979	can trigger custom menu action through platform channel message	paired-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
 packages/flutter/test/widgets/system_context_menu_test.dart	1054	two TextFields can have different custom SystemContextMenu items	paired-match	upstream-system-context-menu.md#explicit-items-and-menu-lifecycle
-packages/flutter/test/widgets/selectable_region_test.dart	233	mouse selection single click sends correct events	partial-match	upstream-selectable-region-pointer-events.md
-packages/flutter/test/widgets/selectable_region_test.dart	272	mouse double click sends select-word event	partial-match	upstream-selectable-region-pointer-events.md
-packages/flutter/test/widgets/selectable_region_test.dart	302	touch double click sends select-word event	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	233	mouse selection single click sends correct events	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable
+packages/flutter/test/widgets/selectable_region_test.dart	272	mouse double click sends select-word event	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable
+packages/flutter/test/widgets/selectable_region_test.dart	302	touch double click sends select-word event	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable
 packages/flutter/test/widgets/selectable_region_test.dart	329	Does not crash when using Navigator pages	paired-match	upstream-selectable-region-pointer-events.md
-packages/flutter/test/widgets/selectable_region_test.dart	356	can draw handles when they are at rect boundaries	partial-match	upstream-selectable-region-pointer-events.md
-packages/flutter/test/widgets/selectable_region_test.dart	385	touch does not accept drag	partial-match	upstream-selectable-region-pointer-events.md
-packages/flutter/test/widgets/selectable_region_test.dart	715	mouse single-click selection collapses the selection	partial-match	upstream-selectable-region-pointer-events.md
-packages/flutter/test/widgets/selectable_region_test.dart	751	touch long press sends select-word event	partial-match	upstream-selectable-region-pointer-events.md
-packages/flutter/test/widgets/selectable_region_test.dart	859	touch long press and drag sends correct events	partial-match	upstream-selectable-region-pointer-events.md
-packages/flutter/test/widgets/selectable_region_test.dart	891	touch long press cancel does not send ClearSelectionEvent	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	356	can draw handles when they are at rect boundaries	paired-match	upstream-selectable-region-pointer-events.md#layer-links-at-a-custom-surfaces-physical-edges
+packages/flutter/test/widgets/selectable_region_test.dart	385	touch does not accept drag	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable
+packages/flutter/test/widgets/selectable_region_test.dart	715	mouse single-click selection collapses the selection	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable
+packages/flutter/test/widgets/selectable_region_test.dart	751	touch long press sends select-word event	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable
+packages/flutter/test/widgets/selectable_region_test.dart	859	touch long press and drag sends correct events	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable
+packages/flutter/test/widgets/selectable_region_test.dart	891	touch long press cancel does not send ClearSelectionEvent	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable
 packages/flutter/test/widgets/selectable_region_test.dart	919	scrolling after the selection does not send ClearSelectionEvent	paired-match	upstream-selectable-region-pointer-events.md
-packages/flutter/test/widgets/selectable_region_test.dart	960	mouse long press does not send select-word event	partial-match	upstream-selectable-region-pointer-events.md
+packages/flutter/test/widgets/selectable_region_test.dart	960	mouse long press does not send select-word event	paired-match	upstream-selectable-region-pointer-events.md#actual-pointer-events-delivered-to-a-custom-selectable
 packages/flutter/test/widgets/selectable_region_test.dart	989	SelectableRegion does not crash at zero area	paired-match	upstream-selectable-region-pointer-events.md
 packages/flutter/test/widgets/rich_text_test.dart	240	RichText propagates devicePixelRatio	paired-match	upstream-rich-text-defaults.md#device-pixel-ratio
 packages/flutter/test/widgets/rich_text_test.dart	268	RichText propagates devicePixelRatio from View	paired-match	upstream-rich-text-defaults.md#device-pixel-ratio
@@ -7943,7 +7943,7 @@ packages/flutter/test/widgets/semantics_tester_test.dart	230	includesNodeWith ac
 packages/flutter/test/widgets/semantics_tester_test.dart	249	includesNodeWith accepts attributed fields and hint alone	paired-match	upstream-semantic-tree-inspection.md
 packages/flutter/test/widgets/container_test.dart	635	getClipPath() works for lots of kinds of decorations	paired-mismatch	upstream-container-decoration-clips.md
 packages/flutter/test/widgets/container_test.dart	66	has reasonable default diagnostics	paired-match	upstream-container-render-diagnostics.md
-packages/flutter/test/widgets/container_test.dart	75	has expected info diagnostics	partial-match	upstream-container-render-diagnostics.md
+packages/flutter/test/widgets/container_test.dart	75	has expected info diagnostics	paired-mismatch	upstream-container-render-diagnostics.md#info-level-colors-and-geometry
 packages/flutter/test/widgets/container_test.dart	140	has expected debug diagnostics	partial-match	upstream-container-render-diagnostics.md
 packages/flutter/test/widgets/container_test.dart	244	has expected fine diagnostics	partial-match	upstream-container-render-diagnostics.md
 packages/flutter/test/widgets/container_test.dart	374	has expected hidden diagnostics	partial-match	upstream-container-render-diagnostics.md
@@ -8016,7 +8016,7 @@ packages/flutter/test/widgets/accessibility_evaluations_test.dart	107	passes for
 packages/flutter/test/widgets/accessibility_evaluations_test.dart	129	fails for low contrast	paired-match	upstream-accessibility-contrast.md
 packages/flutter/test/widgets/accessibility_evaluations_service_extension_test.dart	41	accessibilityEvaluations service extension returns violations for MinimumTapTargetEvaluation	paired-match	upstream-accessibility-evaluation-service.md
 packages/flutter/test/widgets/accessibility_evaluations_service_extension_test.dart	80	accessibilityEvaluations service extension returns violations for LabeledTapTargetEvaluation	paired-match	upstream-accessibility-evaluation-service.md
-packages/flutter/test/widgets/accessibility_evaluations_service_extension_test.dart	116	accessibilityEvaluations service extension returns violations for MinimumTextContrastEvaluation	partial-match	upstream-accessibility-evaluation-service.md
+packages/flutter/test/widgets/accessibility_evaluations_service_extension_test.dart	116	accessibilityEvaluations service extension returns violations for MinimumTextContrastEvaluation	paired-mismatch	upstream-accessibility-evaluation-service.md#text-contrast-captures-the-retained-view
 packages/flutter/test/widgets/accessibility_evaluations_service_extension_test.dart	164	accessibilityEvaluations service extension returns empty lists when no violations	paired-match	upstream-accessibility-evaluation-service.md
 packages/flutter/test/widgets/accessibility_evaluations_service_extension_test.dart	206	accessibilityEvaluations service extension honors targetSize parameter	paired-match	upstream-accessibility-evaluation-service.md
 packages/flutter/test/widgets/accessibility_evaluations_service_extension_test.dart	248	accessibilityEvaluations service extension returns error when type is missing	paired-match	upstream-accessibility-evaluation-service.md
@@ -8046,7 +8046,7 @@ packages/flutter/test/widgets/framework_test.dart	1523	StatefulWidget	partial-ma
 packages/flutter/test/widgets/framework_test.dart	1592	RenderObjectWidget	reference-ran-incular-open	upstream-build-context-phase.md
 packages/flutter/test/widgets/framework_test.dart	1755	BuildOwner.globalKeyCount keeps track of in-use global keys	paired-match	upstream-retained-render-lifecycle.md
 packages/flutter/test/widgets/framework_test.dart	1906	RenderObjectElement.unmount disposes of its renderObject	paired-match	upstream-retained-render-lifecycle.md
-packages/flutter/test/widgets/framework_test.dart	1920	Getting the render object of an unmounted element throws	partial-match	upstream-retained-render-lifecycle.md
+packages/flutter/test/widgets/framework_test.dart	1920	Getting the render object of an unmounted element throws	paired-mismatch	upstream-retained-render-lifecycle.md#effective-render-lookup-after-stateful-disposal
 packages/flutter/test/widgets/framework_test.dart	1948	Elements use the identity hashCode	partial-match	upstream-retained-render-lifecycle.md
 packages/flutter/test/widgets/inherited_model_test.dart	71	InheritedModel basics	paired-match	upstream-inherited-model-scopes.md
 packages/flutter/test/widgets/inherited_model_test.dart	191	Looking up an non existent InheritedModel ancestor returns null	paired-match	upstream-inherited-model-scopes.md
@@ -8127,7 +8127,7 @@ packages/flutter/test/widgets/app_test.dart	208	push unknown route when onUnknow
 packages/flutter/test/widgets/app_test.dart	778	WidgetsApp reports an exception if the selected locale isn't supported	paired-match	upstream-widgets-app-context.md#locale-resolution-callbacks
 packages/flutter/test/widgets/app_test.dart	382	WidgetsApp.router throw if route configuration is provided along with other delegate	paired-match	upstream-widgets-app-context.md#router-input-exclusivity
 packages/flutter/test/widgets/app_test.dart	151	Title is not created if title is not passed and kIsWeb	paired-match	upstream-widgets-app-context.md#untitled-apps-preserve-the-browser-hosts-title
-packages/flutter/test/widgets/app_test.dart	946	WidgetsApp calls setFrameworkHandlesBack only when app is ready	partial-match	upstream-navigator-android-back-ownership.md#activity-readiness-and-predictive-back-publication
+packages/flutter/test/widgets/app_test.dart	946	WidgetsApp calls setFrameworkHandlesBack only when app is ready	paired-mismatch	upstream-navigator-android-back-ownership.md#activity-readiness-and-predictive-back-publication
 packages/flutter/test/widgets/widget_inspector_test.dart	286	WidgetInspector does not crash at zero area	paired-match	upstream-widget-inspector-geometry.md#collapsed-and-zero-area-inspector-targets
 packages/flutter/test/widgets/widget_inspector_test.dart	587	WidgetInspector non-invertible transform regression test	paired-match	upstream-widget-inspector-geometry.md#collapsed-and-zero-area-inspector-targets
 packages/flutter/test/widgets/scrollable_semantics_traversal_order_test.dart	12	Traversal Order of SliverList	paired-match	upstream-scrollable-semantics-traversal.md#exact-fixtures
@@ -8165,7 +8165,7 @@ packages/flutter/test/widgets/reparent_state_test.dart	123	can reparent state wi
 packages/flutter/test/widgets/reparent_state_test.dart	182	can with scrollable list	paired-match	upstream-reparent-state.md
 packages/flutter/test/widgets/reparent_state_test.dart	215	Reparent during update children	paired-match	upstream-reparent-state.md
 packages/flutter/test/widgets/reparent_state_test.dart	258	Reparent to child during update children	paired-match	upstream-reparent-state.md
-packages/flutter/test/widgets/reparent_state_test.dart	330	Deactivate implies build	partial-match	upstream-reparent-state.md#simultaneous-moves-and-the-activation-rebuild
+packages/flutter/test/widgets/reparent_state_test.dart	330	Deactivate implies build	paired-match	upstream-reparent-state.md#simultaneous-moves-and-the-activation-rebuild
 packages/flutter/test/widgets/reparent_state_test.dart	348	Reparenting with multiple moves	paired-match	upstream-reparent-state.md#simultaneous-moves-and-the-activation-rebuild
 packages/flutter/test/widgets/scrollable_of_test.dart	127	Scrollable.of() dependent rebuilds when Scrollable position changes	paired-match	upstream-scrollable-axis-lookup.md
 packages/flutter/test/widgets/scrollable_of_test.dart	172	Scrollable.of() is possible using ScrollNotification context	paired-mismatch	upstream-scrollable-axis-lookup.md
@@ -8182,7 +8182,7 @@ packages/flutter/test/widgets/editable_text_scribe_test.dart	112	when Scribe is 
 packages/flutter/test/widgets/editable_text_scribe_test.dart	139	tap down event must be from a stylus in order to start handwriting	paired-match	upstream-editable-scribe-routing.md
 packages/flutter/test/widgets/editable_text_scribe_test.dart	162	tap down event on a collapsed selection handle is handled by the handle and does not start handwriting	paired-match	upstream-editable-scribe-routing.md
 packages/flutter/test/widgets/editable_text_scribe_test.dart	207	tap down event on the end selection handle is handled by the handle and does not start handwriting	paired-match	upstream-editable-scribe-routing.md
-packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	26	asserts the axis directions do not conflict with one another	partial-match	upstream-two-dimensional-scroll-contact.md#mounted-direction-and-drag-configuration
+packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	26	asserts the axis directions do not conflict with one another	paired-mismatch	upstream-two-dimensional-scroll-contact.md#mounted-direction-and-drag-configuration
 packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	325	TwoDimensionalScrollable receives the correct details from TwoDimensionalScrollView	paired-match	upstream-two-dimensional-scroll-contact.md#mounted-direction-and-drag-configuration
 packages/flutter/test/widgets/text_golden_test.dart	31	Centered text	paired-mismatch	upstream-original-text-goldens.md
 packages/flutter/test/widgets/text_golden_test.dart	153	Text Background	paired-mismatch	upstream-original-text-goldens.md
@@ -8228,7 +8228,7 @@ packages/flutter/test/widgets/animated_positioned_test.dart	23	AnimatedPositione
 packages/flutter/test/widgets/animated_positioned_test.dart	111	AnimatedPositionedDirectional - basics (LTR)	paired-mismatch	upstream-animated-positioned.md#retained-stack-parent-data-diagnostics
 packages/flutter/test/widgets/animated_positioned_test.dart	203	AnimatedPositionedDirectional - basics (RTL)	paired-mismatch	upstream-animated-positioned.md#retained-stack-parent-data-diagnostics
 packages/flutter/test/widgets/obscured_animated_image_test.dart	20	Obscured image does not animate	paired-match	upstream-image-playback.md#obscured-named-route
-packages/flutter/test/widgets/animated_container_test.dart	27	AnimatedContainer control test	partial-match	upstream-animated-container.md
+packages/flutter/test/widgets/animated_container_test.dart	27	AnimatedContainer control test	paired-mismatch	upstream-animated-container.md#mounted-fill-and-diagnostics-throughout-a-retarget
 packages/flutter/test/widgets/widget_states_controller_test.dart	10	WidgetStatesController constructor	paired-match	upstream-widget-state-property.md#widgetstatescontroller
 packages/flutter/test/widgets/widget_states_controller_test.dart	18	WidgetStatesController dispatches memory events	paired-match	upstream-widget-state-property.md#widgetstatescontroller
 packages/flutter/test/widgets/widget_states_controller_test.dart	25	WidgetStatesController update, listener	paired-match	upstream-widget-state-property.md#widgetstatescontroller
@@ -8401,7 +8401,7 @@ packages/flutter/test/widgets/async_lifecycle_test.dart	55	async onInit throws F
 packages/flutter/test/widgets/async_lifecycle_test.dart	66	async didUpdateWidget throws FlutterError	partial-match	upstream-build-scope-lifecycle.md
 packages/flutter/test/widgets/build_scope_test.dart	134	Legal times for setState	partial-match	upstream-build-scope-lifecycle.md
 packages/flutter/test/widgets/build_scope_test.dart	161	Setting parent state during build is forbidden	paired-mismatch	upstream-build-scope-lifecycle.md#mounted-invalidation-boundary
-packages/flutter/test/widgets/build_scope_test.dart	167	Setting state during dispose is forbidden	partial-match	upstream-build-scope-lifecycle.md
+packages/flutter/test/widgets/build_scope_test.dart	167	Setting state during dispose is forbidden	paired-mismatch	upstream-build-scope-lifecycle.md#updates-from-disposal-callbacks
 packages/flutter/test/widgets/build_scope_test.dart	179	Dirty element list sort order	paired-match	upstream-build-scope-lifecycle.md
 packages/flutter/test/widgets/tree_shape_test.dart	19	Providing a RenderObjectWidget directly to the RootWidget fails	paired-mismatch	upstream-view-tree-shape.md
 packages/flutter/test/widgets/tree_shape_test.dart	37	Moving a RenderObjectWidget to the RootWidget via GlobalKey fails	paired-mismatch	upstream-view-tree-shape.md
@@ -8482,7 +8482,7 @@ packages/flutter/test/widgets/global_keys_duplicated_test.dart	12	GlobalKey chil
 packages/flutter/test/widgets/global_keys_duplicated_test.dart	30	GlobalKey children of two nodes - A	paired-match	upstream-global-key-duplicates.md#duplicate-globalobjectkeys-under-identical-and-different-parents
 packages/flutter/test/widgets/global_keys_duplicated_test.dart	52	GlobalKey children of two different nodes - B	paired-match	upstream-global-key-duplicates.md#duplicate-globalobjectkeys-under-identical-and-different-parents
 packages/flutter/test/widgets/global_keys_duplicated_test.dart	81	GlobalKey children of two nodes - C	paired-mismatch	upstream-global-key-duplicates.md#duplicate-globalobjectkeys-under-identical-and-different-parents
-packages/flutter/test/widgets/sliver_cross_axis_group_test.dart	428	Assertion error when SliverExpanded is used outside of SliverCrossAxisGroup	paired-mismatch	upstream-sliver-cross-axis-group.md#exhausted-lanes-and-the-exact-paint-boundary
+packages/flutter/test/widgets/sliver_cross_axis_group_test.dart	428	Assertion error when SliverExpanded is used outside of SliverCrossAxisGroup	paired-match	upstream-sliver-cross-axis-group.md#exhausted-lanes-and-the-exact-paint-boundary
 packages/flutter/test/widgets/sliver_cross_axis_group_test.dart	588	Assertion error when constrained widget runs out of cross axis extent	paired-match	upstream-sliver-cross-axis-group.md#exhausted-lanes-and-the-exact-paint-boundary
 packages/flutter/test/widgets/sliver_cross_axis_group_test.dart	628	Assertion error when expanded widget runs out of cross axis extent	paired-match	upstream-sliver-cross-axis-group.md#exhausted-lanes-and-the-exact-paint-boundary
 packages/flutter/test/widgets/sliver_cross_axis_group_test.dart	1013	SliverCrossAxisGroup skips painting invisible children	paired-mismatch	upstream-sliver-cross-axis-group.md#exhausted-lanes-and-the-exact-paint-boundary
@@ -8547,11 +8547,11 @@ packages/flutter/test/widgets/shadow_test.dart	294	'elevation $elevation'	paired
 packages/flutter/test/widgets/widget_span_test.dart	9	WidgetSpan codeUnitAt	paired-match	upstream-widget-span.md
 packages/flutter/test/widgets/widget_span_test.dart	26	WidgetSpan.extractFromInlineSpan applies the correct scaling factor	paired-match	upstream-widget-span.md#per-font-size-inline-scaling
 packages/flutter/test/widgets/tree_shape_test.dart	218	View can be moved to the top of the widget tree view GlobalKey	paired-match	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors
-packages/flutter/test/widgets/tree_shape_test.dart	246	ViewCollection can be used at the top of the widget tree	reference-ran-incular-open	upstream-view-tree-shape.md#viewcollection-reference-only-topology
-packages/flutter/test/widgets/tree_shape_test.dart	259	ViewCollection cannot be used inside a View	reference-ran-incular-open	upstream-view-tree-shape.md#viewcollection-reference-only-topology
-packages/flutter/test/widgets/tree_shape_test.dart	278	ViewCollection can be used as ViewAnchor.view	reference-ran-incular-open	upstream-view-tree-shape.md#viewcollection-reference-only-topology
-packages/flutter/test/widgets/tree_shape_test.dart	291	ViewCollection cannot have render object widgets as children	reference-ran-incular-open	upstream-view-tree-shape.md#viewcollection-reference-only-topology
-packages/flutter/test/widgets/tree_shape_test.dart	311	Views can be moved in and out of ViewCollections via GlobalKey	reference-ran-incular-open	upstream-view-tree-shape.md#viewcollection-reference-only-topology
+packages/flutter/test/widgets/tree_shape_test.dart	246	ViewCollection can be used at the top of the widget tree	paired-mismatch	upstream-view-tree-shape.md#a-root-view-collection-owns-independent-windows
+packages/flutter/test/widgets/tree_shape_test.dart	259	ViewCollection cannot be used inside a View	paired-mismatch	upstream-view-tree-shape.md#a-root-view-collection-owns-independent-windows
+packages/flutter/test/widgets/tree_shape_test.dart	278	ViewCollection can be used as ViewAnchor.view	paired-mismatch	upstream-view-tree-shape.md#an-anchored-collection-preserves-the-surrounding-view
+packages/flutter/test/widgets/tree_shape_test.dart	291	ViewCollection cannot have render object widgets as children	paired-mismatch	upstream-view-tree-shape.md#a-root-view-collection-owns-independent-windows
+packages/flutter/test/widgets/tree_shape_test.dart	311	Views can be moved in and out of ViewCollections via GlobalKey	paired-mismatch	upstream-view-tree-shape.md#moving-a-view-across-a-nested-collection-boundary
 packages/flutter/test/widgets/tree_shape_test.dart	628	Can move stuff out of a view that is moving itself, stuff ends up before view	paired-match	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors
 packages/flutter/test/widgets/tree_shape_test.dart	700	Can move stuff out of a view that is moving itself, stuff ends up after view	paired-match	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors
 packages/flutter/test/widgets/tree_shape_test.dart	772	Can globalkey move down the tree from a view that is going away	paired-mismatch	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors
@@ -8589,7 +8589,7 @@ packages/flutter/test/widgets/platform_view_test.dart	4237	Platform views respec
 packages/flutter_tools/test/commands.shard/hermetic/widget_preview/preview_detector/preview_detector_regression_173895_test.dart	63	regression test https://github.com/flutter/flutter/issues/173895	reference-skipped	upstream-widget-previews-runtime.md
 packages/flutter_tools/test/commands.shard/hermetic/widget_preview/preview_pubspec_builder_test.dart	51	can create a pubspec.yaml for the preview scaffold including root project deferred components	reference-ran-incular-open	upstream-widget-previews-runtime.md
 dev/integration_tests/widget_preview_scaffold/test/widget_inspector_service_override_test.dart	12	'Ensure $WidgetPreviewScaffoldInspectorService is initialized correctly'	paired-mismatch	upstream-widget-previews-runtime.md
-packages/flutter/test/widgets/widget_inspector_test.dart	5390	ext.flutter.inspector.getLayoutExplorerNode for RenderBox with BoxParentData	partial-match	upstream-widget-inspector-geometry.md#layout-explorer-reads-retained-flex-parent-data
+packages/flutter/test/widgets/widget_inspector_test.dart	5390	ext.flutter.inspector.getLayoutExplorerNode for RenderBox with BoxParentData	paired-mismatch	upstream-widget-inspector-geometry.md#layout-explorer-reads-retained-flex-parent-data
 packages/flutter/test/widgets/widget_inspector_test.dart	5439	ext.flutter.inspector.getLayoutExplorerNode does not throw for unmounted widget	paired-match	upstream-widget-inspector-geometry.md#layout-explorer-reads-retained-flex-parent-data
 packages/flutter/test/widgets/widget_inspector_test.dart	5465	getLayoutExplorerNode omits flexFactor when flex is null	paired-match	upstream-widget-inspector-geometry.md#layout-explorer-reads-retained-flex-parent-data
 packages/flutter/test/widgets/widget_inspector_test.dart	5503	ext.flutter.inspector.getLayoutExplorerNode for RenderBox with FlexParentData	paired-mismatch	upstream-widget-inspector-geometry.md#layout-explorer-reads-retained-flex-parent-data
@@ -8603,7 +8603,7 @@ packages/flutter/test/widgets/widget_inspector_test.dart	3230	clearCandidates pr
 packages/flutter/test/widgets/sensitive_content_error_handling_test.dart	21	when SensitiveContentService.setContentSensitivity fails, SensitiveContentHost.register throws FlutterError but still updates calculatedContentSensitivity	paired-mismatch	upstream-sensitive-content-host.md#rejected-native-policy-changes-and-retained-registrations
 packages/flutter/test/widgets/sensitive_content_error_handling_test.dart	57	when SensitiveContentService.setContentSensitivity fails, SensitiveContentHost.unregister throws FlutterError when no SensitiveContent widgets are left in the tree	paired-mismatch	upstream-sensitive-content-host.md#rejected-native-policy-changes-and-retained-registrations
 packages/flutter/test/widgets/sensitive_content_error_handling_test.dart	91	when SensitiveContentService.setContentSensitivity fails, SensitiveContentHost.unregister throws FlutterError and still updates calculatedContentSensitivity when there are SensitiveContent widgets left in the tree	paired-mismatch	upstream-sensitive-content-host.md#rejected-native-policy-changes-and-retained-registrations
-packages/flutter/test/widgets/sensitive_content_unknown_test.dart	11	when SensitiveContentService.getContentSensitivity returns ContentSensitivity.unknown, FlutterError is thrown and the fallback ContentSensitivity is notSensitive	reference-ran-incular-open	upstream-sensitive-content-host.md#rejected-native-policy-changes-and-retained-registrations
+packages/flutter/test/widgets/sensitive_content_unknown_test.dart	11	when SensitiveContentService.getContentSensitivity returns ContentSensitivity.unknown, FlutterError is thrown and the fallback ContentSensitivity is notSensitive	paired-match	upstream-sensitive-content-host.md#unknown-android-sensitivity-reported-by-the-host
 packages/flutter/test/widgets/status_transitions_test.dart	18	Status transition control test	paired-match	upstream-status-transition-widget.md
 packages/flutter/test/widgets/positioned_test.dart	43	Can animate position data	paired-match	upstream-status-transition-widget.md#positioned-transitions-and-successful-interruption-at-the-endpoint
 packages/flutter/test/widgets/two_dimensional_scroll_view_test.dart	130	Properly assigns the PrimaryScrollController to the main axis on the correct platform	paired-mismatch	upstream-two-dimensional-primary.md
@@ -8642,7 +8642,7 @@ packages/flutter/test/widgets/widget_inspector_test.dart	3150	ext.flutter.inspec
 packages/flutter/test/widgets/widget_inspector_test.dart	3198	receives notifications when selection changes	paired-match	upstream-inspector-object-groups.md#inspector-selection-notifications
 packages/flutter/test/widgets/linked_scroll_view_test.dart	386	LinkedScrollController - 1	paired-match	upstream-linked-scroll-positions.md
 packages/flutter/test/widgets/linked_scroll_view_test.dart	464	LinkedScrollController - 2	paired-match	upstream-linked-scroll-positions.md
-packages/flutter/test/widgets/keep_alive_test.dart	42	KeepAlive debugTypicalAncestorWidgetClass	reference-ran-incular-open	upstream-keep-alive-diagnostics.md
+packages/flutter/test/widgets/keep_alive_test.dart	42	KeepAlive debugTypicalAncestorWidgetClass	paired-match	upstream-keep-alive-diagnostics.md#typical-ancestor-diagnostic
 packages/flutter/test/widgets/keep_alive_test.dart	196	KeepAlive render tree description	paired-mismatch	upstream-keep-alive-diagnostics.md
 packages/flutter/test/widgets/widget_inspector_test.dart	6332	devToolsInspectorUri test	paired-match	upstream-inspector-object-groups.md#devtools-inspector-deep-links
 packages/flutter/test/widgets/widget_inspector_test.dart	6343	DevToolsDeepLinkProperty test	paired-match	upstream-inspector-object-groups.md#devtools-inspector-deep-links
@@ -8660,7 +8660,7 @@ packages/flutter/test/widgets/framework_test.dart	1711	debugFillProperties sorts
 packages/flutter/test/widgets/framework_test.dart	1352	Element diagnostics	paired-mismatch	upstream-inherited-diagnostics.md#mounted-element-layout-diagnostics
 packages/flutter/test/widgets/framework_test.dart	1698	Can access debugFillProperties without _LateInitializationError	reference-ran-incular-open	upstream-inherited-diagnostics.md#mounted-element-layout-diagnostics
 packages/flutter/test/widgets/framework_test.dart	1393	scheduleBuild while debugBuildingDirtyElements is true	paired-mismatch	upstream-build-during-frame.md
-packages/flutter/test/widgets/view_test.dart	143	ViewCollection may start with zero views	reference-ran-incular-open	upstream-view-tree-shape.md#independent-view-branches-and-anchor-removal
+packages/flutter/test/widgets/view_test.dart	143	ViewCollection may start with zero views	paired-match	upstream-view-tree-shape.md#a-root-view-collection-owns-independent-windows
 packages/flutter/test/widgets/view_test.dart	147	ViewAnchor.child does not see surrounding view	paired-mismatch	upstream-view-tree-shape.md#independent-view-branches-and-anchor-removal
 packages/flutter/test/widgets/view_test.dart	197	visitChildren of ViewAnchor visits both children	paired-mismatch	upstream-view-tree-shape.md#independent-view-branches-and-anchor-removal
 packages/flutter/test/widgets/view_test.dart	332	correctly switches between view configurations	reference-ran-incular-open	upstream-view-tree-shape.md#independent-view-branches-and-anchor-removal
@@ -8673,7 +8673,7 @@ packages/flutter/test/widgets/page_transitions_builder_test.dart	257	FadeUpwards
 packages/flutter/test/widgets/page_transitions_builder_test.dart	325	PageTransitionsTheme override builds a _OpenUpwardsPageTransition	scope-excluded	upstream-custom-page-transition-builder.md
 packages/flutter/test/widgets/page_transitions_builder_test.dart	375	OpenUpwardsPageTransitionsBuilder test	scope-excluded	upstream-custom-page-transition-builder.md
 packages/flutter/test/widgets/page_transitions_builder_test.dart	448	OpenUpwardsPageTransitionsBuilder test with Material PageTransitionTheme	scope-excluded	upstream-custom-page-transition-builder.md
-packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	466	Flutter Web is disabled	reference-ran-incular-open	upstream-preview-startup-web-targets.md
+packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	466	Flutter Web is disabled	paired-mismatch	upstream-preview-startup-web-targets.md
 packages/flutter/test/widgets/slotted_render_object_widget_test.dart	15	SlottedRenderObjectWidget test	paired-match	upstream-slotted-render-object.md
 packages/flutter/test/widgets/slotted_render_object_widget_test.dart	107	nameForSlot	paired-mismatch	upstream-slotted-render-object.md
 packages/flutter/test/widgets/slotted_render_object_widget_test.dart	114	key reparenting	paired-match	upstream-slotted-render-object.md
@@ -8691,21 +8691,21 @@ packages/flutter/test/widgets/widget_inspector_test.dart	2007	does not have crea
 packages/flutter/test/widgets/widget_inspector_test.dart	2022	has createdByLocalProject when the pubRootDirectory is prefixed with file://	paired-mismatch	upstream-inspector-object-groups.md#live-selected-widget-roots
 packages/flutter/test/widgets/widget_inspector_test.dart	2037	does not have createdByLocalProject when thePubRootDirectory has a different suffix	paired-mismatch	upstream-inspector-object-groups.md#live-selected-widget-roots
 packages/flutter/test/widgets/widget_inspector_test.dart	2052	has createdByLocalProject even if another pubRootDirectory does not match	paired-mismatch	upstream-inspector-object-groups.md#live-selected-widget-roots
-packages/flutter/test/widgets/widget_inspector_test.dart	2067	widget is part of core framework and is the child of a widget in the package pubRootDirectories	partial-mismatch	upstream-inspector-object-groups.md#live-selected-widget-roots
+packages/flutter/test/widgets/widget_inspector_test.dart	2067	widget is part of core framework and is the child of a widget in the package pubRootDirectories	paired-mismatch	upstream-inspector-object-groups.md#generated-framework-source-locations
 packages/flutter/test/widgets/binding_attach_root_widget_test.dart	11	attachRootWidget will schedule a frame	paired-mismatch	upstream-first-frame-deferral.md#first-frame-acknowledgment-and-root-attachment
 packages/flutter/test/widgets/binding_first_frame_developer_test.dart	12	first frame callback sets the default UserTag	reference-ran-incular-open	upstream-first-frame-deferral.md#first-frame-acknowledgment-and-root-attachment
 packages/flutter/test/widgets/binding_first_frame_rasterized_test.dart	12	Deferred frames will trigger the first frame callback	paired-mismatch	upstream-first-frame-deferral.md#first-frame-acknowledgment-and-root-attachment
-packages/flutter/test/widgets/framework_test.dart	2005	BuildScope segregates dirty elements	reference-ran-incular-open	upstream-build-scope-lifecycle.md#explicit-duplicate-scheduling-and-lifecycle-boundaries
-packages/flutter/test/widgets/framework_test.dart	2052	reparenting Element to another BuildScope	reference-ran-incular-open	upstream-build-scope-lifecycle.md#explicit-duplicate-scheduling-and-lifecycle-boundaries
+packages/flutter/test/widgets/framework_test.dart	2005	BuildScope segregates dirty elements	paired-mismatch	upstream-build-scope-lifecycle.md#independent-dirty-queues-and-keyed-layout-handoff
+packages/flutter/test/widgets/framework_test.dart	2052	reparenting Element to another BuildScope	paired-mismatch	upstream-build-scope-lifecycle.md#independent-dirty-queues-and-keyed-layout-handoff
 packages/flutter/test/widgets/framework_test.dart	2089	Calling scheduleBuildFor on an Element already in dirty list throws	paired-mismatch	upstream-build-scope-lifecycle.md#explicit-duplicate-scheduling-and-lifecycle-boundaries
-packages/flutter/test/widgets/framework_test.dart	2109	widget is not active if throw in deactivated	reference-ran-incular-open	upstream-build-scope-lifecycle.md#explicit-duplicate-scheduling-and-lifecycle-boundaries
-packages/flutter/test/widgets/framework_test.dart	2130	widget is not active if throw in activated	reference-ran-incular-open	upstream-build-scope-lifecycle.md#explicit-duplicate-scheduling-and-lifecycle-boundaries
+packages/flutter/test/widgets/framework_test.dart	2109	widget is not active if throw in deactivated	paired-mismatch	upstream-build-scope-lifecycle.md#retained-attachment-callbacks
+packages/flutter/test/widgets/framework_test.dart	2130	widget is not active if throw in activated	paired-mismatch	upstream-build-scope-lifecycle.md#retained-attachment-callbacks
 packages/flutter/test/widgets/multi_view_binding_test.dart	11	runApp uses deprecated pipelineOwner and renderView	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
 packages/flutter/test/widgets/multi_view_binding_test.dart	25	can manually attach RootWidget to build owner	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
 packages/flutter/test/widgets/multi_view_binding_test.dart	41	runApp throws if given a View	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
-packages/flutter/test/widgets/multi_view_binding_test.dart	58	runWidget throws if not given a View	reference-ran-incular-open	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
+packages/flutter/test/widgets/multi_view_binding_test.dart	58	runWidget throws if not given a View	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
 packages/flutter/test/widgets/multi_view_binding_test.dart	70	runWidget does not throw if given a View	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
-packages/flutter/test/widgets/multi_view_binding_test.dart	75	can call runWidget with an empty ViewCollection	reference-ran-incular-open	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
+packages/flutter/test/widgets/multi_view_binding_test.dart	75	can call runWidget with an empty ViewCollection	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
 packages/flutter/test/widgets/texture_test.dart	10	Texture with freeze set to true	paired-mismatch	upstream-external-texture-widget.md
 packages/flutter/test/widgets/texture_test.dart	37	Texture with default FilterQuality	paired-mismatch	upstream-external-texture-widget.md
 packages/flutter/test/widgets/texture_test.dart	64	Texture with FilterQuality.none	paired-mismatch	upstream-external-texture-widget.md
@@ -8715,7 +8715,7 @@ packages/flutter/test/widgets/widget_inspector_test.dart	3760	does not have crea
 packages/flutter/test/widgets/widget_inspector_test.dart	3781	has createdByLocalProject if the pubRootDirectory is prefixed with file://	paired-mismatch	upstream-inspector-object-groups.md#serialized-source-for-the-selected-element
 packages/flutter/test/widgets/widget_inspector_test.dart	3801	does not have createdByLocalProject if the pubRootDirectory has a different suffix	paired-mismatch	upstream-inspector-object-groups.md#serialized-source-for-the-selected-element
 packages/flutter/test/widgets/widget_inspector_test.dart	3822	has createdByLocalProject if at least one of the pubRootDirectories matches	paired-mismatch	upstream-inspector-object-groups.md#serialized-source-for-the-selected-element
-packages/flutter/test/widgets/widget_inspector_test.dart	3843	widget is part of core framework and is the child of a widget in the package pubRootDirectories	partial-mismatch	upstream-inspector-object-groups.md#serialized-source-for-the-selected-element
+packages/flutter/test/widgets/widget_inspector_test.dart	3843	widget is part of core framework and is the child of a widget in the package pubRootDirectories	paired-mismatch	upstream-inspector-object-groups.md#generated-framework-source-locations
 packages/flutter/test/widgets/html_element_view_test.dart	61	Create HTML view	paired-match	upstream-embedded-view-composition.md#registered-view-factory-lifecycle
 packages/flutter/test/widgets/html_element_view_test.dart	79	Create HTML view with PlatformViewCreatedCallback	paired-match	upstream-embedded-view-composition.md#registered-view-factory-lifecycle
 packages/flutter/test/widgets/html_element_view_test.dart	112	Create HTML view with creation params	paired-match	upstream-embedded-view-composition.md#registered-view-factory-lifecycle
@@ -8745,8 +8745,8 @@ packages/flutter/test/widgets/reparent_state_harder_test.dart	82	Handle GlobalKe
 packages/flutter/test/widgets/shader_mask_test.dart	50	Bounds rect includes offset visual inspection	paired-match	upstream-widget-shader-mask-offset.md#original-mirrored-radial-goldens
 packages/flutter/test/widgets/page_transitions_test.dart	19	Check onstage/offstage handling around transitions	paired-match	upstream-forward-route-transitions.md#onstage-visibility-around-a-temporary-overlay
 packages/flutter/test/widgets/table_test.dart	709	Table widget diagnostics	paired-mismatch	upstream-table-widget-diagnostics.md
-packages/flutter/test/widgets/view_test.dart	226	visitChildren of ViewCollection visits all children	reference-ran-incular-open	upstream-view-tree-shape.md#collection-traversal-and-render-lookup
-packages/flutter/test/widgets/view_test.dart	281	ancestors of ViewCollection get null for renderObject	reference-ran-incular-open	upstream-view-tree-shape.md#collection-traversal-and-render-lookup
+packages/flutter/test/widgets/view_test.dart	226	visitChildren of ViewCollection visits all children	paired-mismatch	upstream-view-tree-shape.md#collection-traversal-and-render-lookup
+packages/flutter/test/widgets/view_test.dart	281	ancestors of ViewCollection get null for renderObject	paired-mismatch	upstream-view-tree-shape.md#collection-traversal-and-render-lookup
 packages/flutter/test/widgets/multi_view_parent_data_test.dart	11	Hot reload does not crash if ViewAnchor is used between ParentDataWidget and the render object it is applied to	paired-match	upstream-view-tree-shape.md#positioned-parent-data-across-an-anchor-rebuild
 packages/flutter/test/widgets/performance_overlay_test.dart	9	Performance overlay smoke test	paired-match	upstream-standalone-performance-overlay.md
 packages/flutter/test/widgets/scroll_aware_image_provider_test.dart	51	Two identical instances should be equal and have same hashCode	paired-match	upstream-scroll-aware-warm-images.md#hash-identity-for-independently-wrapped-providers
@@ -8790,7 +8790,7 @@ packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_previ
 packages/flutter/test/widgets/widget_inspector_test.dart	968	On-device selection test	paired-mismatch	upstream-widget-inspector-geometry.md#on-device-pick-reaches-the-connected-inspector
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1086	always starts with Chrome when available.	paired-match	upstream-preview-startup-web-targets.md
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1113	starts with Edge if Chrome is not available.	paired-match	upstream-preview-startup-web-targets.md
-packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1006	invokes pub in online and offline modes	reference-ran-incular-open	upstream-preview-startup-web-targets.md
+packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	1006	invokes pub in online and offline modes	paired-mismatch	upstream-preview-startup-web-targets.md#online-and-offline-dependency-preparation
 packages/flutter/test/widgets/widget_inspector_test.dart	1061	Exit select mode button	paired-mismatch	upstream-widget-inspector-geometry.md#exiting-on-device-selection
 packages/flutter/test/widgets/widget_inspector_test.dart	1121	[LTR] Move button group to the right then left	reference-ran-incular-open	upstream-widget-inspector-geometry.md#exiting-on-device-selection
 packages/flutter/test/widgets/widget_inspector_test.dart	1166	[RTL] Move button group to the left then right	reference-ran-incular-open	upstream-widget-inspector-geometry.md#exiting-on-device-selection
@@ -8828,7 +8828,7 @@ packages/flutter/test/widgets/widget_inspector_test.dart	4327	does not match whe
 packages/flutter/test/widgets/widget_inspector_test.dart	4347	has createdByLocalProject when the pubRootDirectory is prefixed with file://	paired-mismatch	upstream-inspector-object-groups.md#root-changes-through-inspector-service-extensions
 packages/flutter/test/widgets/widget_inspector_test.dart	4368	can handle consecutive calls to add	paired-mismatch	upstream-inspector-object-groups.md#root-changes-through-inspector-service-extensions
 packages/flutter/test/widgets/widget_inspector_test.dart	4389	can handle removing an unrelated pubRootDirectory	paired-mismatch	upstream-inspector-object-groups.md#root-changes-through-inspector-service-extensions
-packages/flutter_tools/test/integration.shard/widget_preview_legacy_test.dart	29	Newly added previews are detected (Legacy)	partial-match	upstream-preview-startup-web-targets.md#legacy-hot-reload-after-adding-a-preview-file
+packages/flutter_tools/test/integration.shard/widget_preview_legacy_test.dart	29	Newly added previews are detected (Legacy)	paired-mismatch	upstream-preview-startup-web-targets.md#legacy-hot-reload-after-adding-a-preview-file
 packages/flutter_tools/test/integration.shard/widget_preview_smoke_test.dart	62	runs flutter pub get in widget_preview_scaffold if widget_preview_scaffold/.dart_tool doesn't exist	paired-mismatch	upstream-preview-startup-web-targets.md#recover-missing-generated-dependency-configuration
 packages/flutter_tools/test/integration.shard/widget_preview_smoke_test.dart	99	can connect to an existing DTD instance	reference-ran-incular-open	upstream-preview-startup-web-targets.md#connect-to-an-existing-tooling-daemon
 packages/flutter/test/widgets/widget_inspector_test.dart	2382	for an Element in the local project	paired-mismatch	upstream-inspector-object-groups.md#programmatic-selection-retains-the-actual-origin
@@ -8851,7 +8851,7 @@ packages/flutter/test/widgets/widget_inspector_test.dart	1428	test transformDebu
 packages/flutter/test/widgets/widget_inspector_test.dart	1498	test transformDebugCreator will add DevToolsDeepLinkProperty for overflow errors	reference-ran-incular-open	upstream-widget-inspector-geometry.md#flutter-diagnostic-transforms-and-source-keyed-work-profiling
 packages/flutter/test/widgets/widget_inspector_test.dart	1538	test transformDebugCreator will not add DevToolsDeepLinkProperty for non-overflow errors	reference-ran-incular-open	upstream-widget-inspector-geometry.md#flutter-diagnostic-transforms-and-source-keyed-work-profiling
 packages/flutter/test/widgets/widget_inspector_test.dart	1575	test transformDebugCreator will not add DevToolsDeepLinkProperty if devtoolsServerAddress is unavailable	reference-ran-incular-open	upstream-widget-inspector-geometry.md#flutter-diagnostic-transforms-and-source-keyed-work-profiling
-packages/flutter/test/widgets/widget_inspector_test.dart	4429	ext.flutter.inspector.trackRebuildDirtyWidgets with tear-offs	reference-ran-incular-open	upstream-widget-inspector-geometry.md#flutter-diagnostic-transforms-and-source-keyed-work-profiling
+packages/flutter/test/widgets/widget_inspector_test.dart	4429	ext.flutter.inspector.trackRebuildDirtyWidgets with tear-offs	paired-mismatch	upstream-widget-inspector-geometry.md#flutter-diagnostic-transforms-and-source-keyed-work-profiling
 packages/flutter/test/widgets/widget_inspector_test.dart	4456	ext.flutter.inspector.widgetLocationIdMap	partial-match	upstream-widget-inspector-geometry.md#flutter-diagnostic-transforms-and-source-keyed-work-profiling
 packages/flutter/test/widgets/widget_inspector_test.dart	4502	ext.flutter.inspector.trackRebuildDirtyWidgets	partial-match	upstream-widget-inspector-geometry.md#flutter-diagnostic-transforms-and-source-keyed-work-profiling
 packages/flutter/test/widgets/widget_inspector_test.dart	4724	ext.flutter.inspector.trackRepaintWidgets	partial-match	upstream-widget-inspector-geometry.md#flutter-diagnostic-transforms-and-source-keyed-work-profiling

@@ -254,3 +254,59 @@ fn late_window_and_keyboard_metrics_do_not_address_an_unmounted_editor() {
     );
     assert!(controls.take_platform_calls().is_empty());
 }
+
+#[test]
+fn embedded_flutter_host_keeps_the_projective_entries_on_a_caret_geometry_update() {
+    use incular_config::Alignment;
+    use incular_core::Matrix4;
+    use incular_widgets::{Align, Transform};
+
+    let editor = Widget::from(
+        EditableText::new(TextEditingController::with_text("input"))
+            .text_direction(TextDirection::Ltr),
+    )
+    .with_key("projective editor");
+    let scene = |strength| {
+        let mut matrix = *Matrix4::IDENTITY.columns();
+        matrix[7] = strength;
+        let box_ = SizedBox::new()
+            .width(400.)
+            .height(32.)
+            .child(editor.clone());
+        let transform = Transform::from_matrix4(Matrix4::from_columns(matrix), box_).unwrap();
+        Widget::from(Align::new(Alignment::TOP_LEFT, transform))
+    };
+    let view = Constraints::tight(Size::new(800., 600.));
+    let mut runtime = Runtime::new(scene(0.01)).unwrap();
+    runtime.run_frame(view).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let mut controls = FlutterTextInputControls::new(false);
+    let client = show(&mut runtime, &mut controls, None, "projective editor");
+    let old = geometry(&controls.take_platform_calls()).clone();
+    assert_eq!(old["width"], json!(400.));
+    assert_eq!(old["height"], json!(32.));
+    assert_eq!(old["transform"][7], json!(0.01));
+
+    runtime.schedule_update(root, scene(0.02)).unwrap();
+    runtime.run_frame(view).unwrap();
+    assert_eq!(
+        runtime.flutter_text_input_configuration().unwrap().0,
+        client
+    );
+    assert!(
+        runtime
+            .publish_flutter_text_input_snapshot(&mut controls)
+            .unwrap()
+    );
+    let changed = controls.take_platform_calls();
+    assert_eq!(changed.len(), 1);
+    let mut expected = old;
+    expected["transform"][7] = json!(0.02);
+    assert_eq!(geometry(&changed), &expected);
+    assert!(
+        !runtime
+            .publish_flutter_text_input_snapshot(&mut controls)
+            .unwrap()
+    );
+    assert!(controls.take_platform_calls().is_empty());
+}

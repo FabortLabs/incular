@@ -436,15 +436,34 @@ mod tracked_project_roots {
             Some(true)
         );
 
-        // Generated padding is mounted but has no inherited creation site.
+        // The generated node has its own framework call site. It must
+        // never inherit the application's tracked child's location.
         let padding = FlutterInspectorTarget::for_element(&runtime, padding).unwrap();
         assert!(selection.set_selection(&runtime, Some(padding)).unwrap());
         let generated = details(&runtime, &selection, &roots);
-        assert!(generated.get("creationLocation").is_none());
+        let location = generated
+            .get("creationLocation")
+            .expect("Container padding records its own creation site");
+        let framework_source = location["file"].as_str().unwrap();
+        assert!(framework_source.ends_with("incular-widgets/src/layout/container.rs"));
+        assert!(location["line"].as_u64().unwrap() > 0);
+        assert!(location["column"].as_u64().unwrap() > 0);
         assert!(generated.get("createdByLocalProject").is_none());
         assert_eq!(
             selection.selected_element_is_local(&runtime, &roots),
             Some(false)
+        );
+        assert_eq!(
+            selection.selected_element_is_local(&runtime, &FlutterInspectorProjectRoots::default()),
+            Some(false),
+            "framework nodes are not app-authored by default",
+        );
+        let framework_root = framework_source.rsplit_once("/src/").unwrap().0;
+        roots.reset();
+        roots.add([framework_root]);
+        assert_eq!(
+            details(&runtime, &selection, &roots)["createdByLocalProject"],
+            true
         );
         assert!(
             selection
@@ -453,8 +472,21 @@ mod tracked_project_roots {
         );
         assert_eq!(
             selection.selected_element_is_local(&runtime, &roots),
+            Some(false)
+        );
+        roots.add([root]);
+        assert_eq!(
+            selection.selected_element_is_local(&runtime, &roots),
             Some(true)
         );
+        assert_eq!(
+            details(&runtime, &selection, &roots)["createdByLocalProject"],
+            true
+        );
+        assert!(selection.set_selection(&runtime, Some(padding)).unwrap());
+        let generated = details(&runtime, &selection, &roots);
+        assert_eq!(generated["createdByLocalProject"], true);
+        assert_eq!(generated["creationLocation"]["file"], framework_source);
         assert_eq!(runtime.tree().render_id(label), render);
         let after = runtime.tree().diagnostics();
         assert_eq!(after.layouts, before.layouts);

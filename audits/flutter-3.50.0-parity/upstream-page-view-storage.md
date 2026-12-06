@@ -61,3 +61,13 @@ of queued motion by a same-position jump, and viewport teardown.
 Detached Rust controllers return `None`, rather than asserting.
 
 Forty-five focused native animation, controller, ownership, and attachment tests passed.
+
+## Custom page indexes
+
+The pinned `sliver_delegate_optional_indexes_test.dart` probe and native
+`sliver_child_delegates` test jump through three mounted pages with implicit
+scrolling enabled and generated indexes disabled. Only the selected
+page's label is exposed at each stop. The scroll owner reports indexes
+none → 42 → none, retains no explicit child-count announcement, and
+reports offsets 0, 100 and 200. This supplementary comparison does not
+add a separate original registration.

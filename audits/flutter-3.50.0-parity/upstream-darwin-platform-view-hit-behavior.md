@@ -58,3 +58,94 @@ UiKitView, not a substitute recognizer on a bare controller.
   produce no rejection. Non-UIKit hosts do not run this interceptor
   rule. The frame-space behavior is checked through actual typed
   packets, not an iOS-device assertion.
+
+
+The [direct global-router comparison](upstream-platform-view-host-placement.md#original-darwin-global-touch-rejection)
+separately verifies the four rendering layout originals and the
+view-ID-only Darwin wire call. It is not a rerun of the skipped
+AppKit widget tests.
+
+## Native acceptance wire detail
+
+The unchanged UIKit defaults and claim-after-release originals at
+:1750 and :2074 passed again. The native bridge now interprets a
+forwarded Down as arena acceptance and emits one `acceptGesture`
+call on `flutter/platform_views`. The StandardMethodCodec mock
+requires just the view ID. Up and other samples send no additional
+acceptance. An uncontested press accepts on Down; the test with a
+parent vertical drag and long press accepts on release, without
+starting the parent drag.
+
+All 17 focused runtime checks passed. The optional transport is a
+mock-host comparison, not an Apple-device claim. Both originals were
+already paired, so no new original registration was counted.
+
+## A losing touch without a separately addressed Down
+
+The UIKit loser original at :1908 and the repeated UIKit fixture
+in the AppKit group at :2784 passed again. The retained native
+comparison exercises both Apple widget types with an addressed and
+an unaddressed Down. When the parent vertical drag wins, no buffered
+touch reaches the view. The address-bearing command retains the
+original Down ID; an unaddressed Darwin contact instead rejects the
+view's current gesture. Neither route sends a second rejection on
+release. Android still cannot reject an unaddressed native contact.
+
+All 30 focused runtime packet, platform host, and recognizer tests
+passed. The AppKit case here uses a mock host, not a claim about a
+real NSView gesture recognizer. Both Flutter originals were already
+paired; this recheck does not change the coverage count.
+
+## Removing a UIKit view during a held touch
+
+Two authored, pinned UIKit widget probes exercise the order of the
+actual platform-channel calls. A previously accepted press sends only
+`dispose` when the widget is removed. If a competing parent has kept
+the touch unresolved, removal sends `rejectGesture` before `dispose`.
+A later release sends nothing in either case.
+
+The mounted Incular view previously sent only Dispose for the
+unresolved touch. Removing its Flutter-side route now rejects the
+pending contact before disposing the view. The native fixture checks
+the addressed and unaddressed forms, and confirms that a contact the
+host has already cancelled is not rejected again. Neither a previously
+accepted touch nor a late release produces an additional rejection.
+
+All 27 focused runtime tests passed. These are mock platform-host
+checks, not Apple-device runs or new original registration credit.
+
+## Replacing recognizer types while a touch is held
+
+A separate authored Flutter probe adds an eager recognizer to a
+mounted UIKit view while its parent is still competing for a press.
+The existing view ID gets one `rejectGesture`; the new recognizer
+does not receive the old release. The next press produces exactly one
+`acceptGesture` with that same ID.
+
+Incular initially discarded the old buffered press silently. The
+reconfigured arena now rejects it before retiring its own recognizers.
+The native fixture also verifies one new recognizer, no new native
+view, empty output for the old release, and the fresh accepted touch's
+Down and Up. Rebuilding with the same recognizer types still keeps the
+old team and its touches.
+
+All 28 focused native cases and the new pinned Flutter probe passed.
+This mock-host comparison does not add original registration credit.
+
+## Changing the native view type during a held touch
+
+Three unchanged Flutter registrations rechecked UIKit/AppKit view
+replacement and rebuilding with the same recognizer types. An authored
+UIKit probe holds an unresolved touch while the view changes from
+`webview` to `map`. Rejection is still addressed to the old view.
+Releasing the old contact is silent; a new contact is accepted by the
+new view. Flutter's channel sequence is dispose old, create new,
+reject old. Incular's typed host receives create new, reject old,
+dispose old, so the host can act on the rejection before disposal.
+
+The native test acknowledges the new view and requires its visible
+placement before releasing the stale touch. Only the fresh contact
+forwards Down and Up. All 21 focused native cases and the authored
+Flutter probe passed. The original cases were already paired; this
+adds a lifecycle regression, not original registration credit or an
+Apple-device result.

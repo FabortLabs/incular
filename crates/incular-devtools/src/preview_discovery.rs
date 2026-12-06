@@ -1,13 +1,13 @@
 //! Static discovery for explicitly marked widget factories in Cargo libraries.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use syn::{
-    Attribute, Block, Ident, Item, LitStr, Token, Visibility,
+    Attribute, Block, Expr, ExprLit, Ident, Item, Lit, LitStr, Meta, Token, Visibility,
     parse::{Parse, ParseStream},
 };
 
@@ -53,14 +53,24 @@ pub enum PreviewDiscoveryError {
 /// Supply the Cargo package name, Rust library target (also the generated
 /// host dependency name), package directory, and absolute or package-relative
 /// library entry path. Only explicit `incular::widget_preview!` invocations
-/// reachable through ordinary public modules are discovered. Conditional
-/// compilation, custom module paths, and reexports require compiler-backed
-/// discovery; this conservative scanner does not guess their results.
+/// reachable through public modules are discovered, including unconditional
+/// literal paths inside the package. Conditional compilation and reexports
+/// require compiler-backed discovery; this scanner does not guess their results.
 pub fn discover_library_previews(
     package: &str,
     library: &str,
     package_root: &Path,
     entry: &Path,
+) -> Result<Vec<DiscoveredPreview>, PreviewDiscoveryError> {
+    discover_library_previews_tracking(package, library, package_root, entry, &mut BTreeSet::new())
+}
+
+pub(crate) fn discover_library_previews_tracking(
+    package: &str,
+    library: &str,
+    package_root: &Path,
+    entry: &Path,
+    sources: &mut BTreeSet<PathBuf>,
 ) -> Result<Vec<DiscoveredPreview>, PreviewDiscoveryError> {
     if !valid_identifier(library) {
         return Err(PreviewDiscoveryError::InvalidLibrary(library.into()));
@@ -72,6 +82,7 @@ pub fn discover_library_previews(
         package,
         root,
         active: HashSet::new(),
+        sources,
         previews: Vec::new(),
     };
     scanner.file(&entry, &directory, library)?;
@@ -101,6 +112,25 @@ fn conditional(attrs: &[Attribute]) -> bool {
     attrs
         .iter()
         .any(|a| a.path().is_ident("cfg") || a.path().is_ident("cfg_attr"))
+}
+
+fn explicit_module_path(attrs: &[Attribute]) -> syn::Result<Option<PathBuf>> {
+    let Some(attr) = attrs.iter().find(|attr| attr.path().is_ident("path")) else {
+        return Ok(None);
+    };
+    if let Meta::NameValue(meta) = &attr.meta
+        && let Expr::Lit(ExprLit {
+            lit: Lit::Str(literal),
+            ..
+        }) = &meta.value
+    {
+        Ok(Some(PathBuf::from(literal.value())))
+    } else {
+        Err(syn::Error::new_spanned(
+            attr,
+            "module path must be a string literal",
+        ))
+    }
 }
 
 struct Factory {
@@ -134,6 +164,7 @@ struct Scanner<'a> {
     package: &'a str,
     root: PathBuf,
     active: HashSet<PathBuf>,
+    sources: &'a mut BTreeSet<PathBuf>,
     previews: Vec<DiscoveredPreview>,
 }
 
@@ -144,17 +175,47 @@ impl Scanner<'_> {
         directory: &Path,
         namespace: &str,
     ) -> Result<(), PreviewDiscoveryError> {
-        let path = canonical(spelling)?;
+        let path = match spelling.canonicalize() {
+            Ok(path) => path,
+            Err(error) => {
+                if error.kind() == io::ErrorKind::NotFound {
+                    self.track_missing(spelling);
+                }
+                return Err(read_error(spelling, error));
+            }
+        };
         if !path.starts_with(&self.root) || !self.active.insert(path.clone()) {
             return Err(PreviewDiscoveryError::InvalidSource(path));
         }
+        self.sources.insert(path.clone());
         let text = fs::read_to_string(&path).map_err(|source| read_error(&path, source))?;
         let file = syn::parse_file(&text).map_err(|source| syntax_error(&path, source))?;
         if !conditional(&file.attrs) {
-            self.items(&file.items, &path, directory, namespace)?;
+            // Explicit paths written directly in a file start at that file's
+            // parent, even when its conventional child modules live below it.
+            let file_dir = spelling.parent().unwrap_or(&self.root).to_path_buf();
+            self.items(&file.items, &path, directory, &file_dir, namespace)?;
         }
         self.active.remove(&path);
         Ok(())
+    }
+
+    // A newly declared file may arrive after its parent or the declaration.
+    // Check its existing ancestor before allowing the watcher to wait for it.
+    fn track_missing(&mut self, spelling: &Path) {
+        for parent in spelling.ancestors().skip(1) {
+            if let Ok(base) = parent.canonicalize() {
+                let relative = spelling.strip_prefix(parent).expect("source ancestor");
+                if base.starts_with(&self.root)
+                    && relative
+                        .components()
+                        .all(|part| matches!(part, Component::Normal(_)))
+                {
+                    self.sources.insert(base.join(relative));
+                }
+                break;
+            }
+        }
     }
 
     fn items(
@@ -162,6 +223,7 @@ impl Scanner<'_> {
         items: &[Item],
         path: &Path,
         directory: &Path,
+        explicit_base: &Path,
         namespace: &str,
     ) -> Result<(), PreviewDiscoveryError> {
         for item in items {
@@ -202,17 +264,29 @@ impl Scanner<'_> {
                 }
                 Item::Mod(module)
                     if matches!(module.vis, Visibility::Public(_))
-                        && !conditional(&module.attrs)
-                        && !module.attrs.iter().any(|attr| attr.path().is_ident("path")) =>
+                        && !conditional(&module.attrs) =>
                 {
                     let name = module.ident.to_string();
                     if !valid_identifier(&name) {
                         continue;
                     }
                     let namespace = format!("{namespace}::{name}");
+                    let explicit = explicit_module_path(&module.attrs)
+                        .map_err(|error| syntax_error(path, error))?;
                     let nested_dir = directory.join(&name);
                     if let Some((_, items)) = &module.content {
-                        self.items(items, path, &nested_dir, &namespace)?;
+                        // Inside inline modules, paths are relative to the
+                        // module directory, not directly to the source file.
+                        let nested_dir = explicit.map_or(nested_dir, |dir| explicit_base.join(dir));
+                        self.items(items, path, &nested_dir, &nested_dir, &namespace)?;
+                        continue;
+                    }
+                    if let Some(explicit) = explicit {
+                        let selected = explicit_base.join(explicit);
+                        // Like mod.rs, a file chosen by #[path] resolves
+                        // conventional children beside itself.
+                        let child_dir = selected.parent().unwrap_or(explicit_base);
+                        self.file(&selected, child_dir, &namespace)?;
                         continue;
                     }
                     let flat = directory.join(format!("{name}.rs"));
@@ -222,7 +296,11 @@ impl Scanner<'_> {
                     let selected = match (exists(&flat)?, exists(&nested)?) {
                         (true, true) => return Err(PreviewDiscoveryError::AmbiguousModule(flat)),
                         (_, true) => &nested,
-                        (_, false) => &flat,
+                        (true, false) => &flat,
+                        (false, false) => {
+                            self.track_missing(&nested);
+                            &flat
+                        }
                     };
                     self.file(selected, &nested_dir, &namespace)?;
                 }

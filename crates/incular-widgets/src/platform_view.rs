@@ -348,6 +348,29 @@ impl PlatformViewController {
         self.state.intercepts_native_touches.get() && self.is_created()
     }
 
+    pub(crate) fn reject_intercepted_darwin_touch(&self, embedder_id: u64) {
+        debug_assert!(self.intercepts_native_touches());
+        // The Darwin interceptor rejects its current gesture. Flutter's
+        // global route can do this even for a down with no embedder ID.
+        if embedder_id == 0 {
+            self.queue(PlatformViewCommand::RejectCurrentDarwinGesture { id: self.id() });
+        } else {
+            self.reject_gesture(embedder_id);
+        }
+    }
+
+    fn reset_gestures(&self) -> BTreeMap<u64, PlatformPointer> {
+        let contacts = std::mem::take(&mut *self.state.gestures.borrow_mut());
+        // A retired Darwin arena rejects its unresolved contacts, whether
+        // the view is leaving the tree or the recognizer types changed.
+        if self.intercepts_native_touches() {
+            for contact in contacts.values().filter(|contact| !contact.forwarded) {
+                self.reject_intercepted_darwin_touch(contact.down_embedder_id);
+            }
+        }
+        contacts
+    }
+
     /// Rejects a host gesture whose Down packet supplied a nonzero embedder
     /// identity. An unknown identity cannot address a native contact.
     pub fn reject_gesture(&self, embedder_id: u64) {
@@ -391,10 +414,11 @@ impl PlatformViewController {
     /// dropped. A view disposed before the host received its `Create` never
     /// reaches the host.
     pub fn dispose(&self) {
-        if self.state.disposed.replace(true) {
+        if self.is_disposed() {
             return;
         }
-        self.state.gestures.borrow_mut().clear();
+        drop(self.reset_gestures());
+        self.state.disposed.set(true);
         self.state.on_created.borrow_mut().take();
         self.state.created_listeners.borrow_mut().clear();
         let mut commands = self.state.commands.borrow_mut();
@@ -608,11 +632,7 @@ impl PlatformArenaRecognizer {
                 .iter()
                 .all(|factory| self.members.iter().any(|(id, _)| *id == factory.type_id()));
         if self.controller != *controller || !same_types {
-            let pointers = {
-                let mut contacts = self.controller.state.gestures.borrow_mut();
-                std::mem::take(&mut *contacts)
-            };
-            for pointer in pointers.into_keys() {
+            for pointer in self.controller.reset_gestures().into_keys() {
                 self.reject_members(pointer);
             }
             self.controller = controller.clone();
@@ -757,18 +777,31 @@ impl GestureRecognizer for PlatformArenaRecognizer {
         let removed = self.controller.state.gestures.borrow_mut().remove(&pointer);
         self.reject_members(pointer);
         if let Some(contact) = removed.filter(|contact| !contact.forwarded) {
-            self.controller.reject_gesture(contact.down_embedder_id);
+            if self.controller.intercepts_native_touches() {
+                self.controller
+                    .reject_intercepted_darwin_touch(contact.down_embedder_id);
+            } else {
+                self.controller.reject_gesture(contact.down_embedder_id);
+            }
         }
     }
 
     fn cancel_pointer(&mut self, pointer: u64) {
-        // Cancellation came from the host itself; it needs no rejection.
-        self.controller.state.gestures.borrow_mut().remove(&pointer);
+        // The raw listener removes an actual host Cancel before arena
+        // routing. A remaining contact was interrupted by the framework
+        // instead (e.g. when the mounted gesture route disappears).
+        let interrupted = self.controller.state.gestures.borrow_mut().remove(&pointer);
         self.reject_members(pointer);
+        if let Some(contact) = interrupted.filter(|contact| !contact.forwarded)
+            && self.controller.intercepts_native_touches()
+        {
+            self.controller
+                .reject_intercepted_darwin_touch(contact.down_embedder_id);
+        }
     }
 
     fn dispose(&mut self) {
-        self.controller.state.gestures.borrow_mut().clear();
+        drop(self.controller.reset_gestures());
         self.dispose_members();
     }
 
@@ -942,7 +975,7 @@ impl OwnedPlatformView {
                     controller
                         .state
                         .intercepts_native_touches
-                        .set(KIND == UIKIT_VIEW);
+                        .set(KIND != ANDROID_VIEW);
                     let on_created = value.on_platform_view_created.clone();
                     if let Some(changed) = mounted.creation_changed.clone() {
                         controller

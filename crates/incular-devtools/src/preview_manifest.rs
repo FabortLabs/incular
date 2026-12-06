@@ -46,6 +46,9 @@ pub enum PreviewScaffoldInvalidation {
     /// The generated Cargo host manifest is missing.
     #[error("the Cargo preview host manifest is missing")]
     MissingHostManifest,
+    /// The cached output differs from the generated Cargo manifest.
+    #[error("the generated Cargo preview host manifest changed")]
+    HostManifestChanged,
     /// The shipped preview host template no longer matches the generated copy.
     #[error("the Cargo preview host template changed")]
     HostTemplateChanged,
@@ -104,6 +107,7 @@ impl PreviewManifest {
     pub const VERSION: &str = "1";
     const PROJECT_HASHES: &str = "project-manifest-hashes";
     const HOST_TEMPLATE_HASH: &str = "cargo-host-template-hash";
+    const HOST_MANIFEST_HASH: &str = "cargo-host-manifest-hash";
 
     /// Binds the host's scaffold to an SDK identity and root Cargo.toml.
     #[must_use]
@@ -137,6 +141,13 @@ impl PreviewManifest {
         &self,
         host_template: &str,
     ) -> Result<(), crate::preview_dependencies::PreviewDependenciesError> {
+        self.write_cargo_output(host_template).map(|_| ())
+    }
+
+    fn write_cargo_output(
+        &self,
+        host_template: &str,
+    ) -> Result<String, crate::preview_dependencies::PreviewDependenciesError> {
         let projects = std::iter::once(self.root_manifest.as_path()).chain(
             self.members
                 .iter()
@@ -152,8 +163,8 @@ impl PreviewManifest {
 
     /// Creates or refreshes the Cargo portion of a preview scaffold.
     /// Reopening an unchanged scaffold does not rewrite its manifest or
-    /// metadata. A lost generated Cargo.toml or changed host template is
-    /// repaired independently of the project's own dependency changes.
+    /// metadata. A missing or changed generated Cargo.toml and a changed
+    /// host template are repaired independently of project dependencies.
     /// A missing host lock can use the workspace's existing lock as a seed.
     pub fn prepare_cargo_scaffold(
         &self,
@@ -206,18 +217,33 @@ impl PreviewManifest {
                     work = PreviewRegeneration::Scaffold(
                         PreviewScaffoldInvalidation::HostTemplateChanged,
                     );
+                } else {
+                    let expected = cached
+                        .as_ref()
+                        .and_then(|manifest| manifest.get(Self::HOST_MANIFEST_HASH))
+                        .and_then(Value::as_str);
+                    let generated = fs::read(&host).map_err(|error| Self::io(&host, error))?;
+                    let actual = fingerprint(generated.into_iter());
+                    if expected != Some(actual.as_str()) {
+                        // Older metadata without an output digest is repaired once.
+                        work = PreviewRegeneration::Scaffold(
+                            PreviewScaffoldInvalidation::HostManifestChanged,
+                        );
+                    }
                 }
             }
         }
         if work != PreviewRegeneration::None {
+            // Record the exact bytes this build emitted, not a second disk
+            // read that might already belong to another preview process.
+            let generated = self.write_cargo_output(host_template)?;
             let metadata = json!({
                 "version": Self::VERSION,
                 "sdk-version": self.sdk_version,
                 Self::PROJECT_HASHES: self.project_hashes()?,
                 Self::HOST_TEMPLATE_HASH: template_hash,
+                Self::HOST_MANIFEST_HASH: fingerprint(generated.bytes()),
             });
-            // Record the new inputs only after the Cargo write succeeds.
-            self.write_scaffold_dependencies(host_template)?;
             self.write_manifest(&metadata)?;
         }
         self.seed_host_lockfile(&host_lock)?;

@@ -286,7 +286,14 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
             },
             "crossAxisAlignment",
         ) => set(cross_axis_alignment, parse_cross_axis(enum_name(value)?)?),
-        (WidgetKind::Flexible { fit, .. }, "flexFit") => {
+        (
+            WidgetKind::Flexible {
+                fit,
+                is_expanded: false,
+                ..
+            },
+            "flexFit",
+        ) => {
             let next = match enum_name(value)? {
                 "Loose" => FlexFit::Loose,
                 "Tight" => FlexFit::Tight,
@@ -314,9 +321,14 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
         (WidgetKind::Wrap { run_spacing, .. }, "runSpacing") => {
             set(run_spacing, non_negative(value)?.min(4096.))
         }
-        (WidgetKind::Align { alignment, .. }, "alignment") => {
-            set(alignment, parse_alignment(enum_name(value)?)?.into())
-        }
+        (
+            WidgetKind::Align {
+                alignment,
+                is_center: false,
+                ..
+            },
+            "alignment",
+        ) => set(alignment, parse_alignment(enum_name(value)?)?.into()),
         (
             WidgetKind::Opacity {
                 alpha,

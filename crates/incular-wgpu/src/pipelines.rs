@@ -72,7 +72,7 @@ pub(crate) struct GpuPathInstance {
     pub(crate) affine: [f32; 4],
     /// Physical-space translation `[e, f]`; `zw` hold homogeneous W coefficients for a projected stroke.
     pub(crate) translation: [f32; 4],
-    /// Target width/height; z is W's constant term for projection, w is the sweep sample scale.
+    /// Target width/height; z is the hard-edge flag (or W's constant term on projected strokes), w is the sweep sample scale.
     pub(crate) surface: [f32; 4],
     pub(crate) color: [f32; 4],
     pub(crate) gradient: [f32; 4],
@@ -83,6 +83,14 @@ pub(crate) struct GpuPathInstance {
     /// zero outside every slot.
     pub(crate) slot: u32,
 }
+impl GpuPathInstance {
+    pub(crate) fn hard_edges(mut self, snap_device_coordinates: bool) -> Self {
+        debug_assert!(self.options[1] >= 0.);
+        self.surface[2] = if snap_device_coordinates { 2. } else { 1. };
+        self
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuCompositeInstance {
@@ -109,7 +117,9 @@ pub(crate) struct GpuSoftClip {
     /// Corner radii, or inverse unit-ellipse matrix for an affine ellipse.
     pub(crate) radii: [f32; 4],
     /// Parent index and shape tag (0 rounded, 1 ellipse, 2 rect,
-    /// 3 affine ellipse, 4 convex path), then path plane range if present.
+    /// 3 affine ellipse, 4 convex half-planes, 5 elliptical rounded rect,
+    /// 6 scan-converted convex path, 7 simple polygon, 8 rectangle pair,
+    /// 9 fixed straight scan, 10â€“12 rectangle holes, 13 fixed oval scan).
     pub(crate) link: [u32; 4],
 }
 
@@ -321,11 +331,20 @@ pub(crate) struct GpuBlurParams {
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct GpuColorMatrixParams {
     pub(crate) matrix: [f32; 20],
-    /// Stage code, blend mode, enclosing image opacity bits (zero for the
-    /// offscreen filter), and padding.
+    /// Stage code, blend mode, shader-specific opacity bits, and a
+    /// shader-specific mask.
     pub(crate) stage: [u32; 4],
     /// The premultiplied blend source of a blend stage.
     pub(crate) color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct GpuImageColorParams {
+    /// For image draws, stage.w encodes the atlas blend mode plus one.
+    pub(crate) paint: GpuColorMatrixParams,
+    /// The premultiplied destination of a sprite's pre-paint color blend.
+    pub(crate) atlas_color: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -334,6 +353,7 @@ pub(crate) struct BlurKernelKey {
     /// Quantized Gaussian sigma bits or the integer coverage-mask window.
     pub(crate) strength: u32,
     pub(crate) downsample_factor: u32,
+    pub(crate) radius: Option<u32>,
 }
 #[derive(Clone, Debug)]
 pub(crate) struct BlurKernel {
@@ -345,7 +365,10 @@ pub(crate) struct BlurKernel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PathMeshKind {
     Fill(FillRule),
+    /// A finer outline for fills drawn above two device pixels per path unit.
+    DetailedFill(FillRule),
     HardEdgeRect,
+    VertexList,
     Stroke {
         width: u32,
         cap: LineCap,
@@ -354,6 +377,7 @@ pub(crate) enum PathMeshKind {
         // Linear local-to-device transform for one-pixel hairlines.
         // Translation cannot change the stroke mesh.
         device_linear: Option<[u64; 4]>,
+        extend_concave_fringe: bool,
     },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -414,6 +438,15 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) rounded_rect_pipeline: DeferredPipeline,
     pub(crate) square_rect_pipeline: DeferredPipeline,
     pub(crate) path_pipeline: DeferredPipeline,
+    pub(crate) vertex_mesh_pipeline: DeferredPipeline,
+    pub(crate) filtered_path_pipeline: DeferredPipeline,
+    pub(crate) erase_path_pipeline: DeferredPipeline,
+    pub(crate) src_in_rgb_path_pipeline: DeferredPipeline,
+    pub(crate) erase_alpha_path_pipeline: DeferredPipeline,
+    pub(crate) dst_atop_rgb_path_pipeline: DeferredPipeline,
+    pub(crate) add_alpha_path_pipeline: DeferredPipeline,
+    pub(crate) covered_path_blend_pipelines: [DeferredPipeline; 4],
+    pub(crate) convex_path_pipeline: DeferredPipeline,
     pub(crate) composite_pipeline: DeferredPipeline,
     pub(crate) straight_alpha_present_pipeline: DeferredPipeline,
     pub(crate) fixed_blend_pipelines: Vec<DeferredPipeline>,
@@ -457,6 +490,14 @@ impl SharedPipelineResources {
             &self.rounded_rect_pipeline,
             &self.square_rect_pipeline,
             &self.path_pipeline,
+            &self.vertex_mesh_pipeline,
+            &self.filtered_path_pipeline,
+            &self.erase_path_pipeline,
+            &self.src_in_rgb_path_pipeline,
+            &self.erase_alpha_path_pipeline,
+            &self.dst_atop_rgb_path_pipeline,
+            &self.add_alpha_path_pipeline,
+            &self.convex_path_pipeline,
             &self.composite_pipeline,
             &self.straight_alpha_present_pipeline,
             &self.blur_pipeline,
@@ -470,6 +511,7 @@ impl SharedPipelineResources {
         ]
         .into_iter()
         .chain(self.fixed_blend_pipelines.iter())
+        .chain(self.covered_path_blend_pipelines.iter())
         .filter(|pipeline| pipeline.is_created())
         .count()
     }
@@ -489,6 +531,14 @@ impl From<ClipStencilDirection> for wgpu::StencilOperation {
     }
 }
 
+// Plus is used internally to add the covered source after a Src mask pass.
+pub(crate) const COVERED_PATH_BLEND_MODES: [BlendMode; 4] = [
+    BlendMode::DstOver,
+    BlendMode::SrcAtop,
+    BlendMode::Xor,
+    BlendMode::Plus,
+];
+
 /// Identifies exactly one production render pipeline class. This enum is the
 /// registry of deferred descriptors the renderer retains per target format.
 /// Each entry in [`pipeline_contracts`] supplies the complete GPU state used
@@ -506,6 +556,16 @@ pub(crate) enum PipelineClass {
     SquareRect,
     /// Retained tessellated geometry: Kurbo paths filled/stroked through Lyon.
     Path,
+    FilteredPath,
+    ErasePath,
+    SrcInRgbPath,
+    EraseAlphaPath,
+    DstAtopRgbPath,
+    AddAlphaPath,
+    CoveredPathBlend(BlendMode),
+    /// Analytic device-pixel coverage of a small solid convex polygon.
+    ConvexPath,
+    VertexMesh,
     /// Offscreen group composite (opacity, drop shadows).
     Composite,
     /// Premultiplied retained scene -> straight-alpha native presentation.
@@ -548,6 +608,7 @@ pub(crate) enum VertexStreams {
     ImageInstances,
     RRectInstances,
     PathInstances,
+    VertexMeshInstances,
     CompositeInstances,
 }
 
@@ -675,7 +736,7 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             shader: IMAGE_SHADER,
             resources: ResourceSet::Images,
             streams: VertexStreams::ImageInstances,
-            blend: ColorBlend::StraightAlpha,
+            blend: ColorBlend::PremultipliedAlpha,
             stencil: StencilRequirement::ContentEqualKeep,
             color_writes: wgpu::ColorWrites::ALL,
         },
@@ -686,7 +747,7 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             shader: FILTERED_IMAGE_SHADER,
             resources: ResourceSet::ColorMatrixUniforms,
             streams: VertexStreams::ImageInstances,
-            blend: ColorBlend::StraightAlpha,
+            blend: ColorBlend::PremultipliedAlpha,
             stencil: StencilRequirement::ContentEqualKeep,
             color_writes: wgpu::ColorWrites::ALL,
         },
@@ -713,10 +774,106 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             color_writes: wgpu::ColorWrites::ALL,
         },
         PipelineContract {
+            class: PipelineClass::VertexMesh,
+            label: "incular Canvas triangle mesh",
+            shader_module_label: "incular Canvas triangle scan",
+            shader: VERTEX_MESH_SHADER,
+            resources: ResourceSet::Gradients,
+            streams: VertexStreams::VertexMeshInstances,
+            blend: ColorBlend::PremultipliedAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
             class: PipelineClass::Path,
             label: "incular retained path pipeline",
             shader_module_label: "incular retained path shader",
             shader: PATH_SHADER,
+            resources: ResourceSet::Gradients,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::FilteredPath,
+            label: "incular filtered path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::ErasePath,
+            label: "incular destination-out path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            // DstOut ignores source RGB, so the shared straight-color
+            // shader is suitable. Its alpha already includes coverage.
+            blend: ColorBlend::FixedPorterDuff(BlendMode::DstOut),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::SrcInRgbPath,
+            label: "incular source-in RGB path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            // SrcAtop's RGB factors are DstAlpha, OneMinusSrcAlpha.
+            // Shader alpha here represents coverage, not source opacity.
+            blend: ColorBlend::FixedPorterDuff(BlendMode::SrcAtop),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::RED
+                | wgpu::ColorWrites::GREEN
+                | wgpu::ColorWrites::BLUE,
+        },
+        PipelineContract {
+            class: PipelineClass::EraseAlphaPath,
+            label: "incular erase alpha-only path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::FixedPorterDuff(BlendMode::DstOut),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALPHA,
+        },
+        PipelineContract {
+            class: PipelineClass::DstAtopRgbPath,
+            label: "incular destination-atop RGB path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::FixedPorterDuff(BlendMode::DstAtop),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::RED
+                | wgpu::ColorWrites::GREEN
+                | wgpu::ColorWrites::BLUE,
+        },
+        PipelineContract {
+            class: PipelineClass::AddAlphaPath,
+            label: "incular add alpha-only path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::FixedPorterDuff(BlendMode::Plus),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALPHA,
+        },
+        PipelineContract {
+            class: PipelineClass::ConvexPath,
+            label: "incular analytic convex path pipeline",
+            shader_module_label: "incular analytic convex path shader",
+            shader: CONVEX_PATH_SHADER,
             resources: ResourceSet::Gradients,
             streams: VertexStreams::PathInstances,
             blend: ColorBlend::StraightAlpha,
@@ -790,6 +947,17 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             color_writes: wgpu::ColorWrites::ALL,
         },
     ];
+    contracts.extend(COVERED_PATH_BLEND_MODES.map(|mode| PipelineContract {
+        class: PipelineClass::CoveredPathBlend(mode),
+        label: "incular covered path blend pipeline",
+        shader_module_label: "incular filtered path shader",
+        shader: FILTERED_PATH_SHADER,
+        resources: ResourceSet::ColorMatrixUniforms,
+        streams: VertexStreams::PathInstances,
+        blend: ColorBlend::FixedPorterDuff(mode),
+        stencil: StencilRequirement::ContentEqualKeep,
+        color_writes: wgpu::ColorWrites::ALL,
+    }));
     contracts.extend(PORTER_DUFF_BLEND_MODES.map(|mode| PipelineContract {
         class: PipelineClass::FixedBlend(mode),
         label: "incular fixed-function blend pipeline",
@@ -1013,6 +1181,12 @@ pub(crate) fn stream_layouts(
         VertexStreams::PathInstances => {
             vec![Some(path_vertex_layout()), Some(path_instance_layout())]
         }
+        VertexStreams::VertexMeshInstances => {
+            vec![
+                Some(vertex_mesh_layout()),
+                Some(vertex_mesh_instance_layout()),
+            ]
+        }
         VertexStreams::CompositeInstances => {
             vec![Some(quad_layout()), Some(composite_layout())]
         }
@@ -1129,7 +1303,17 @@ pub(crate) fn create_contract_pipeline(
                 | PipelineClass::RoundedRect
                 | PipelineClass::SquareRect
                 | PipelineClass::Path
+                | PipelineClass::FilteredPath
+                | PipelineClass::ErasePath
+                | PipelineClass::SrcInRgbPath
+                | PipelineClass::EraseAlphaPath
+                | PipelineClass::DstAtopRgbPath
+                | PipelineClass::AddAlphaPath
+                | PipelineClass::CoveredPathBlend(_)
+                | PipelineClass::ConvexPath
+                | PipelineClass::VertexMesh
                 | PipelineClass::Composite
+                | PipelineClass::DestinationBlend
         );
         let bindings = [bind_group, Some(layouts.soft_clip)];
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1346,6 +1530,16 @@ pub(crate) async fn create_shared_pipeline_resources(
     let rounded_rect_pipeline = take_pipeline(PipelineClass::RoundedRect);
     let square_rect_pipeline = take_pipeline(PipelineClass::SquareRect);
     let path_pipeline = take_pipeline(PipelineClass::Path);
+    let vertex_mesh_pipeline = take_pipeline(PipelineClass::VertexMesh);
+    let filtered_path_pipeline = take_pipeline(PipelineClass::FilteredPath);
+    let erase_path_pipeline = take_pipeline(PipelineClass::ErasePath);
+    let src_in_rgb_path_pipeline = take_pipeline(PipelineClass::SrcInRgbPath);
+    let erase_alpha_path_pipeline = take_pipeline(PipelineClass::EraseAlphaPath);
+    let dst_atop_rgb_path_pipeline = take_pipeline(PipelineClass::DstAtopRgbPath);
+    let add_alpha_path_pipeline = take_pipeline(PipelineClass::AddAlphaPath);
+    let covered_path_blend_pipelines =
+        COVERED_PATH_BLEND_MODES.map(|mode| take_pipeline(PipelineClass::CoveredPathBlend(mode)));
+    let convex_path_pipeline = take_pipeline(PipelineClass::ConvexPath);
     let composite_pipeline = take_pipeline(PipelineClass::Composite);
     let straight_alpha_present_pipeline = take_pipeline(PipelineClass::StraightAlphaPresent);
     let fixed_blend_pipelines: Vec<_> = PORTER_DUFF_BLEND_MODES
@@ -1375,6 +1569,15 @@ pub(crate) async fn create_shared_pipeline_resources(
         rounded_rect_pipeline,
         square_rect_pipeline,
         path_pipeline,
+        vertex_mesh_pipeline,
+        filtered_path_pipeline,
+        erase_path_pipeline,
+        src_in_rgb_path_pipeline,
+        erase_alpha_path_pipeline,
+        dst_atop_rgb_path_pipeline,
+        add_alpha_path_pipeline,
+        covered_path_blend_pipelines,
+        convex_path_pipeline,
         composite_pipeline,
         straight_alpha_present_pipeline,
         fixed_blend_pipelines,
@@ -1519,6 +1722,23 @@ pub(crate) fn quad_layout() -> wgpu::VertexBufferLayout<'static> {
         }],
     }
 }
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct GpuVertexMesh {
+    pub(crate) corner: [f32; 2],
+    pub(crate) points: [[f32; 2]; 3],
+    pub(crate) colors: [u32; 3],
+    pub(crate) texture: [[f32; 2]; 3],
+}
+
+pub(crate) fn vertex_mesh_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0 => Float32x2, 8 => Float32x2, 9 => Float32x2, 10 => Float32x2, 11 => Uint32x3, 12 => Float32x4, 13 => Float32x2];
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<GpuVertexMesh>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &ATTRIBUTES,
+    }
+}
 /// Retained path vertices: position, antialiasing extrusion and coverage
 /// (`PathMesh::gpu_vertices`). The extrusion and coverage sit past the
 /// instance attributes so path and clip-mask shaders share one layout.
@@ -1621,6 +1841,24 @@ pub(crate) fn path_instance_layout() -> wgpu::VertexBufferLayout<'static> {
             f32x4_attr!(GpuPathInstance, options, 6),
             f32x4_attr!(GpuPathInstance, gradient_ext, 7),
             slot_attr!(GpuPathInstance, 10),
+        ],
+    }
+}
+/// The path instance stream without its slot: the Canvas triangle mesh
+/// uses locations 8 and up for its own vertices and never moves with a
+/// compositor slot.
+pub(crate) fn vertex_mesh_instance_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<GpuPathInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &[
+            f32x4_attr!(GpuPathInstance, affine, 1),
+            f32x4_attr!(GpuPathInstance, translation, 2),
+            f32x4_attr!(GpuPathInstance, surface, 3),
+            f32x4_attr!(GpuPathInstance, color, 4),
+            f32x4_attr!(GpuPathInstance, gradient, 5),
+            f32x4_attr!(GpuPathInstance, options, 6),
+            f32x4_attr!(GpuPathInstance, gradient_ext, 7),
         ],
     }
 }
@@ -1772,6 +2010,22 @@ pub(crate) fn gradient_texture_upload(
     stops: &incular_painting::GradientStops,
     max_dimension: u32,
 ) -> GradientTextureUpload {
+    if let [first, last] = stops.as_slice()
+        && first.offset == 0.
+        && last.offset == 1.
+        && max_dimension >= 2
+        && [first.color.red, first.color.green, first.color.blue]
+            == [last.color.red, last.color.green, last.color.blue]
+    {
+        // A constant hue with changing alpha is already linear between its
+        // two texels. Baking and filtering an intermediate RGBA8 ramp
+        // quantizes alpha twice, while a two-texel lookup weights it once.
+        let rgba = |c: incular_core::Color| [c.red, c.green, c.blue, c.alpha];
+        return GradientTextureUpload {
+            pixels: vec![rgba(first.color), rgba(last.color)],
+            size: [2, 1],
+        };
+    }
     let count = stops.as_slice().len();
     if stops.has_repeated_offsets()
         && max_dimension >= 2

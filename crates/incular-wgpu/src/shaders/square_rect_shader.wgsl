@@ -6,21 +6,23 @@
 
 // Everything but `local` is constant across an instance's quad, so it is
 // passed flat: no per-fragment interpolation, and the exact instance value.
-struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f32>, @location(1) @interpolate(flat) radii: vec4<f32>, @location(2) @interpolate(flat) a: vec4<f32>, @location(3) @interpolate(flat) gradient: vec4<f32>, @location(4) @interpolate(flat) options: vec4<f32>, @location(5) @interpolate(flat) gradient_ext: vec4<f32>, @location(6) @interpolate(flat) hard: f32, @location(7) @interpolate(flat) device_rect: vec3<f32> };
+struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f32>, @location(1) @interpolate(flat) radii: vec4<f32>, @location(2) @interpolate(flat) a: vec4<f32>, @location(3) @interpolate(flat) gradient: vec4<f32>, @location(4) @interpolate(flat) options: vec4<f32>, @location(5) @interpolate(flat) gradient_ext: vec4<f32>, @location(6) @interpolate(flat) hard: f32, @location(7) @interpolate(flat) device_rect: vec3<f32>, @location(8) @interpolate(flat) device_to_local: vec4<f32> };
 @group(0) @binding(0) var gradient_lut: texture_2d<f32>;
 @group(0) @binding(1) var gradient_sampler: sampler;
 // The quad grows one device unit past the shape so the outer half of the
 // one-pixel analytic edge ramp is rasterized (Skia's analytic rect/rrect AA).
 @vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) affine: vec4<f32>, @location(3) instance_translation: vec4<f32>, @location(4) surface: vec4<f32>, @location(5) radii: vec4<f32>, @location(6) a: vec4<f32>, @location(7) b: vec4<f32>, @location(8) gradient: vec4<f32>, @location(9) options: vec4<f32>, @location(10) gradient_ext: vec4<f32>, @location(11) slot: u32) -> Out { var o: Out; let translation = vec4<f32>(instance_translation.xy + slot_motion(slot).offset, instance_translation.zw); let device=options.zw; let per_unit=select(vec2(0.),rect.zw/max(device,vec2(1e-6)),device>vec2(0.)); var pad=vec2(select(1.,0.,surface.z>0.));
+  o.device_to_local = vec4(0.);
   if (surface.w == 3.) {
     // Inverse image of one device pixel in local coordinates. Conservatively
     // include the complete fringe even under downscaling or shear.
     let axis_x = affine.xy * per_unit.x;
     let axis_y = affine.zw * per_unit.y;
-    let determinant = abs(axis_x.x * axis_y.y - axis_x.y * axis_y.x);
+    let determinant = axis_x.x * axis_y.y - axis_x.y * axis_y.x;
+    o.device_to_local = vec4(axis_y.y, -axis_x.y, -axis_y.x, axis_x.x) / determinant;
     pad = max(
         vec2(1.),
-        (vec2(abs(axis_y.y) + abs(axis_y.x), abs(axis_x.y) + abs(axis_x.x))) * (0.5 / determinant),
+        (vec2(abs(axis_y.y) + abs(axis_y.x), abs(axis_x.y) + abs(axis_x.x))) * (0.5 / abs(determinant)),
     );
   }
   let q=quad*(device+2.*pad)-pad; let local=rect.xy+q*per_unit; let p=vec2<f32>(affine.x*local.x+affine.z*local.y+translation.x,affine.y*local.x+affine.w*local.y+translation.y); o.position=vec4(p.x/surface.x*2.-1.,1.-p.y/surface.y*2.,0.,1.); o.local=q; o.radii=radii; o.a=a; o.gradient=gradient; o.options=options; o.gradient_ext=gradient_ext; o.hard=surface.z;
@@ -153,20 +155,6 @@ fn affine_rectangle_coverage(local: vec2<f32>, size: vec2<f32>, dx: vec2<f32>, d
     return clamp(.5 * abs(twice_area) / max(pixel_area, 1e-9), 0., 1.);
 }
 
-// Apply the 8×8 ordered dither in this mask target, not in window
-// coordinates. The perturbation is less than half a destination byte.
-fn dither_mask_gradient(color: vec4<f32>, point: vec2<f32>) -> vec4<f32> {
-    if (color.a == 0.) { return color; }
-    let x = u32(point.x);
-    let y = u32(point.y) ^ x;
-    let rank = ((y & 1u) << 5u) | ((x & 1u) << 4u) |
-        ((y & 2u) << 2u) | ((x & 2u) << 1u) |
-        ((y & 4u) >> 1u) | ((x & 4u) >> 2u);
-    let adjustment = (f32(rank) - 31.5) / (64. * 255.);
-    let premul = clamp(color.rgb * color.a + adjustment, vec3(0.), vec3(color.a));
-    return vec4(premul / color.a, color.a);
-}
-
 fn draw_color(i: Out) -> vec4<f32> { let size=i.options.zw; let width=i.options.y; let dx=dpdx(i.local); let dy=dpdy(i.local); let unit=max(length(abs(dx)+abs(dy))*.70710678,1e-4); let box_cov=axis_coverage(i.local.x,size.x,unit)*axis_coverage(i.local.y,size.y,unit); var edge=box_cov; if(width>0.) { let inner_size=max(size-vec2(2.*width),vec2(0.)); let inner_box=axis_coverage(i.local.x-width,inner_size.x,unit)*axis_coverage(i.local.y-width,inner_size.y,unit); edge=max(box_cov-inner_box,0.); }
   if (i.device_rect.z == 1.) {
     // Only used by translated fill rectangles. Fixed-function rasterizer
@@ -179,7 +167,14 @@ fn draw_color(i: Out) -> vec4<f32> { let size=i.options.zw; let width=i.options.
     edge = min(floor(coverage * 256. + 0.5), 255.) / 255.;
   }
   if (i.device_rect.z == 3.) {
-    edge = affine_rectangle_coverage(i.local, size, dx, dy);
+    // Use the exact inverse of the submitted affine at the physical pixel
+    // center. Rasterizer interpolation and derivatives can perturb small
+    // corner coverages or disagree across the quad's triangle seam.
+    let p = i.position.xy - i.device_rect.xy;
+    let inverse_x = i.device_to_local.xy;
+    let inverse_y = i.device_to_local.zw;
+    let local = p.x * inverse_x + p.y * inverse_y;
+    edge = affine_rectangle_coverage(local, size, inverse_x, inverse_y);
   }
   // Solid fills, the common case, never touch the gradient texture.
   var color=i.a;
@@ -189,7 +184,7 @@ fn draw_color(i: Out) -> vec4<f32> { let size=i.options.zw; let width=i.options.
     let sample = select(i.local, i.position.xy - i.device_rect.xy, i.device_rect.z == 2.);
     color = gradient_sample(sample, i.options.x, i.gradient, i.gradient_ext, i.hard > 1.);
     if (i.hard > 1.) {
-        color = dither_mask_gradient(color, i.position.xy);
+        color = dither_gradient_rgb(color, i.position.xy);
     }
   }
   return vec4(color.rgb,color.a*select(edge,1.,i.hard>0.)); }

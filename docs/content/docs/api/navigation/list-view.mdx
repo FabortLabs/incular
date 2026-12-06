@@ -61,6 +61,11 @@ fn main() {
       type: 'f32',
       default: '256.0',
     },
+    add_repaint_boundaries: {
+      description: 'Isolate repainting of each materialized item or separator',
+      type: 'bool',
+      default: 'false',
+    },
     item_extent: {
       description: 'Fixed row height; enables direct range math',
       type: 'Option<f32>',
@@ -72,6 +77,12 @@ fn main() {
 Defaults: `scroll_direction` from `WidgetDefaults`, `reverse = false`,
 `shrink_wrap = false`. For lazy variable extents see
 [`SliverList`](/docs/api/navigation/sliver-list).
+
+Use `.add_repaint_boundaries(true)` when individual rows repaint frequently.
+Unlike Flutter, Incular's built-in lists default to sharing layers. For
+`ListView::custom`, configure repaint boundaries on the child delegate.
+If you use explicit `KeepAlive` as sliver parent data, leave automatic
+repaint boundaries off and put `RepaintBoundary` inside the kept row.
 
 Related: [`GridView`](/docs/api/navigation/grid-view),
 [`ScrollController`](/docs/api/navigation/scroll-controller).

@@ -44,8 +44,14 @@ fn local_request_keeps_then_disposes_an_offscreen_child() {
         runtime.run_frame(view).unwrap();
         let key = Key::from(0_u64);
         let target = runtime.tree().element_with_key(&key).unwrap();
+        let layouts_before_enabling = runtime.tree().diagnostics().layouts;
         runtime.schedule_update(target, tile(0, true)).unwrap();
         runtime.run_frame(view).unwrap();
+        assert_eq!(
+            runtime.tree().diagnostics().layouts,
+            layouts_before_enabling,
+            "enabling a live request should not relayout: fixed={fixed} grid={grid}",
+        );
         assert!(controller.jump_to(300.));
         runtime.run_frame(view).unwrap();
         assert_eq!(

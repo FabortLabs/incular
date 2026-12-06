@@ -715,11 +715,55 @@ impl WidgetTree {
         }
     }
 
+    pub(super) fn active_gesture_factories(
+        &self,
+        element: ElementId,
+    ) -> Option<&[ErasedGestureRecognizerFactory]> {
+        self.input
+            .layout_gesture_factories
+            .get(&element)
+            .map(Vec::as_slice)
+            .or_else(|| {
+                self.raw_input_kind(element)
+                    .and_then(RawInputKind::factory_map)
+            })
+    }
+
+    pub(super) fn apply_layout_gesture_replacement(
+        &mut self,
+        replacement: super::context::RawGestureLayoutReplacement,
+    ) {
+        let element = replacement.detector;
+        if self
+            .raw_input_kind(element)
+            .and_then(RawInputKind::factory_map)
+            .is_none()
+        {
+            return;
+        }
+        self.sync_raw_gesture_factories(element, Some(replacement.factories.clone()));
+        self.input
+            .layout_gesture_factories
+            .insert(element, replacement.factories);
+        if let Some(render) = self.render_id(element) {
+            self.mark_render_semantics(render, SemanticsDirty::Subtree);
+        }
+    }
+
     pub(super) fn sync_raw_input_state(&mut self, element: ElementId) {
+        self.input.layout_gesture_factories.remove(&element);
         let factories = self
             .raw_input_kind(element)
             .and_then(RawInputKind::factory_map)
             .map(ToOwned::to_owned);
+        self.sync_raw_gesture_factories(element, factories);
+    }
+
+    fn sync_raw_gesture_factories(
+        &mut self,
+        element: ElementId,
+        factories: Option<Vec<ErasedGestureRecognizerFactory>>,
+    ) {
         let Some(factories) = factories else {
             self.cancel_raw_streams_for_element(element);
             if let Some(mut recognizers) = self.input.raw_recognizers.remove(&element) {
@@ -746,7 +790,7 @@ impl WidgetTree {
             .map(|(key, _)| *key)
             .collect::<Vec<_>>();
         for key in streams_with_removed_recognizers {
-            self.cancel_raw_gesture_stream(key, true);
+            self.retire_removed_raw_members(key, element, &next_types);
         }
 
         let mut previous = self
@@ -774,6 +818,58 @@ impl WidgetTree {
             recognizer.dispose();
         }
         self.input.raw_recognizers.insert(element, next);
+    }
+
+    // Updating a factory map disposes only the recognizers that left it.
+    // An existing winner or contender must keep its event route, including
+    // a recognizer on the same element with a different factory type.
+    fn retire_removed_raw_members(
+        &mut self,
+        key: GestureArenaKey,
+        element: ElementId,
+        next_types: &HashSet<std::any::TypeId>,
+    ) {
+        let Some(active) = self.input.raw_gesture_streams.get_mut(&key) else {
+            return;
+        };
+        let mut recognizers = self.input.raw_recognizers.get_mut(&element);
+        let arena = &mut self.input.gesture_arena;
+        let eager = active.eager_down.as_ref().map(|entry| entry.0);
+        let mut retired_eager = false;
+        active.members.retain(|member| {
+            if member.element != element || next_types.contains(&member.type_id) {
+                return true;
+            }
+            retired_eager |= eager == Some(member.member);
+            let was_pending =
+                arena.disposition(key, member.member) == Some(GestureDisposition::Pending);
+            // Reject only a pending entry; disposing a winner does not revive
+            // candidates already rejected by its win.
+            arena.reject(key, member.member);
+            if !member.cancelled
+                && let Some(recognizer) = recognizers
+                    .as_deref_mut()
+                    .and_then(|recognizers| recognizers.get_mut(&member.type_id))
+            {
+                match key.source {
+                    incular_gestures::GestureArenaSource::Pointer { pointer, .. } => {
+                        if was_pending {
+                            recognizer.reject_pointer(pointer);
+                        } else {
+                            recognizer.cancel_pointer(pointer);
+                        }
+                    }
+                    _ => recognizer.cancel(),
+                }
+            }
+            false
+        });
+        if retired_eager {
+            active.eager_down = None;
+        }
+        if active.members.is_empty() {
+            self.remove_raw_gesture_stream(key);
+        }
     }
 
     fn raw_input_kind(&self, element: ElementId) -> Option<&RawInputKind> {
@@ -839,17 +935,18 @@ impl WidgetTree {
         element: ElementId,
     ) -> Option<RawGestureDetectorDiagnostics> {
         let RawInputKind::RawGestureDetector {
-            factories,
             semantics,
             behavior,
             behavior_explicit,
             exclude_from_semantics,
+            ..
         } = self.raw_input_kind(element)?
         else {
             return None;
         };
         let recognizers = self.input.raw_recognizers.get(&element);
-        let names = factories
+        let names = self
+            .active_gesture_factories(element)?
             .iter()
             .filter_map(|factory| {
                 recognizers?
@@ -1443,8 +1540,7 @@ impl WidgetTree {
         for &id in hit {
             if !out.contains(&id)
                 && self
-                    .raw_input_kind(id)
-                    .and_then(RawInputKind::factory_map)
+                    .active_gesture_factories(id)
                     .is_some_and(|factories| !factories.is_empty())
             {
                 out.push(id);
@@ -1471,13 +1567,29 @@ impl WidgetTree {
             let mut rejected = Vec::new();
             for element in elements {
                 let factories = self
-                    .elements
-                    .get(element.0)
-                    .and_then(|entry| match entry.widget.kind() {
-                        WidgetKind::RawInput { kind, .. } => kind.factory_map(),
-                        _ => None,
+                    .input
+                    .layout_gesture_factories
+                    .get(&element)
+                    .map(Vec::as_slice)
+                    .or_else(|| {
+                        self.elements
+                            .get(element.0)
+                            .and_then(|entry| match entry.widget.kind() {
+                                WidgetKind::RawInput { kind, .. } => kind.factory_map(),
+                                _ => None,
+                            })
                     })
                     .unwrap_or(&[]);
+                let mapping = self
+                    .input
+                    .raw_recognizers
+                    .get(&element)
+                    .filter(|recognizers| {
+                        recognizers
+                            .values()
+                            .any(|recognizer| recognizer.uses_raw_hit_transform())
+                    })
+                    .and_then(|_| self.listener_hit_transform(element));
                 for factory in factories {
                     let type_id = factory.type_id();
                     let Some(recognizer) = self
@@ -1489,6 +1601,9 @@ impl WidgetTree {
                         continue;
                     };
                     let member = self.input.gesture_arena.add(key, false);
+                    if recognizer.uses_raw_hit_transform() {
+                        recognizer.set_raw_hit_transform(event.pointer, mapping.clone());
+                    }
                     let decision = recognizer.observe_raw(event);
                     active.members.push(ActiveRawGestureMember {
                         element,
@@ -1796,6 +1911,7 @@ impl WidgetTree {
         if detached_span {
             self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
         }
+        self.input.layout_gesture_factories.remove(&element);
         if let Some(mut recognizers) = self.input.raw_recognizers.remove(&element) {
             for recognizer in recognizers.values_mut() {
                 recognizer.dispose();

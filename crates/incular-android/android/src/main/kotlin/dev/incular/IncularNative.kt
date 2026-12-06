@@ -93,15 +93,20 @@ internal object IncularNative {
     @JvmStatic external fun nativeLifecycle(state: Int)
 
     /** The keyboard's mirror after an edit; a composing start of -1 means none. */
-    @JvmStatic external fun nativeEditingState(text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int)
+    @JvmStatic external fun nativeEditingState(client: Long, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int)
 
     /** The keyboard's action key, an `EditorInfo.IME_ACTION_*` value. */
-    @JvmStatic external fun nativeEditorAction(action: Int)
+    @JvmStatic external fun nativeEditorAction(client: Long, action: Int)
 
     /** A hardware key; returns whether Incular took it. */
     @JvmStatic external fun nativeKey(
         down: Boolean, keyCode: Int, unicode: Int, metaState: Int, repeat: Boolean,
         flags: Int, deviceId: Int,
+    ): Boolean
+
+    /** Horizontal key from the current IME, before adapter-local editing. */
+    @JvmStatic external fun nativeImeHorizontalKey(
+        client: Long, left: Boolean, down: Boolean, metaState: Int, repeat: Boolean,
     ): Boolean
 
     /** The back button; returns false when the app did not use it and the activity should finish. */
@@ -157,8 +162,14 @@ internal object IncularNative {
         activity?.applySystemUiOverlayStyle(statusIcons, navIcons, statusColor, navColor, flags)
     }
 
-    @JvmStatic fun showTextInput(inputType: Int, imeOptions: Int, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int, languageTags: String?) {
-        input?.attach(inputType, imeOptions, text, selStart, selEnd, compStart, compEnd, languageTags)
+    @JvmStatic fun finishAfterDeferredBack() {
+        activity?.finish()
+    }
+
+    internal fun isCurrentInput(view: IncularInputView): Boolean = input === view
+
+    @JvmStatic fun showTextInput(client: Long, inputType: Int, imeOptions: Int, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int, languageTags: String?) {
+        input?.attach(client, inputType, imeOptions, text, selStart, selEnd, compStart, compEnd, languageTags)
     }
 
     @JvmStatic fun updateTextInput(text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int) {

@@ -141,9 +141,11 @@ pub fn scrollbar_geometry_for_axis(
         Axis::Vertical => (size.height, size.width),
         Axis::Horizontal => (size.width, size.height),
     };
+    let metrics = controller.metrics();
     if !viewport.is_finite()
         || !content.is_finite()
-        || !controller.metrics().max_scroll_extent.is_finite()
+        || !metrics.min_scroll_extent.is_finite()
+        || !metrics.max_scroll_extent.is_finite()
         || content <= viewport
         || viewport <= 0.
         || !main.is_finite()

@@ -27,15 +27,16 @@ pub use feedback::MobileFeedback;
 
 use incular_config::Constraints;
 use incular_core::{
-    InputEvent, Offset, PointerDeviceKind, PointerPhase, PointerSampleMetadata, StylusMetadata,
+    InputEvent, KeyboardEvent, Offset, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
+    StylusMetadata,
     time::{Duration, Instant},
 };
 use incular_host::HostSurface;
 use incular_platform::{
     CapabilitySupport, Clipboard, NativeOperationCompletion, PhysicalSize, PlatformCapabilities,
     PlatformEvent, PlatformLifecycle, PlatformOperationError, SystemUiOverlayStyle,
-    TextInputCommand, WindowCommand, WindowEvent, WindowId, WindowLifecycle, WindowMetrics,
-    WindowOptions,
+    TextInputClientId, TextInputCommand, WindowCommand, WindowEvent, WindowId, WindowLifecycle,
+    WindowMetrics, WindowOptions,
 };
 use incular_runtime::{Application, NativeWindowCommand, RuntimeWake};
 use incular_wgpu::{SharedGpuContext, WindowSurfaceTarget};
@@ -323,12 +324,28 @@ impl MobileEngine {
         }
     }
 
+    /// Offers a soft keyboard key to its client before the native fallback.
+    pub fn ime_key(&mut self, client: TextInputClientId, event: KeyboardEvent) -> bool {
+        self.window.as_ref().is_none_or(|window| {
+            self.application
+                .handle_window_ime_key(window.id, client, event)
+        })
+    }
+
     /// The system back button. Returns `false` when nothing in the app used
     /// it; the shell then leaves the app, as Flutter's `SystemNavigator.pop`.
     pub fn back_button(&mut self) -> bool {
         self.window
             .as_ref()
             .is_some_and(|window| self.application.handle_window_back_button(window.id))
+    }
+
+    /// Whether an earlier Back waited for a route's decision and now bubbles
+    /// out of the app. The shell owns the fallback, as for an immediate Back.
+    pub fn take_deferred_host_back(&mut self) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(|window| self.application.take_window_deferred_host_back(window.id))
     }
 
     /// Whether the mounted framework will consume a Back action.
@@ -386,6 +403,14 @@ impl MobileEngine {
         if let Some(window) = self.window.as_ref() {
             self.application
                 .complete_window_process_text_request(window.id, token, succeeded);
+        }
+    }
+
+    /// Delivers a successful result for a text-processing request on this surface.
+    pub fn complete_process_text_result(&mut self, token: u64, text: Option<String>) {
+        if let Some(window) = self.window.as_ref() {
+            self.application
+                .complete_window_process_text_result(window.id, token, text);
         }
     }
 

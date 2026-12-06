@@ -47,7 +47,8 @@ pub use images::{ImageFiltered, ImageIcon, RawImage};
 pub(crate) use layers::DebugDisablePhysicalShadows;
 pub(crate) use layers::SnapshotConfig;
 pub use layers::{
-    ClipRSuperellipse, GridPaper, PhysicalModel, PhysicalShape, SnapshotMode, SnapshotWidget,
+    ClipRSuperellipse, GridPaper, PhysicalModel, PhysicalShape, PhysicalShapeClipper, SnapshotMode,
+    SnapshotWidget,
 };
 pub use shape_borders::{
     BeveledRectangleBorder, BorderComposition, CircleBorder, CompoundBorder,

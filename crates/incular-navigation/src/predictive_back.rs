@@ -33,6 +33,9 @@ impl Navigator {
     #[must_use]
     pub fn mounted_dispatch_back(&self) -> incular_widgets::BackHandlerResult {
         use incular_widgets::{BackHandlerResult, PopAttempt};
+        if self.has_mounted_will_pop_callbacks() {
+            return BackHandlerResult::from_pop(PopAttempt::blocked());
+        }
         let attempt = match self.pop_without_mounted_observers() {
             Ok(crate::PopResult::Popped(_)) => PopAttempt::popped(None),
             Ok(crate::PopResult::HandledLocally) => PopAttempt::rejected(),
@@ -68,6 +71,7 @@ impl Navigator {
         };
         self.can_pop()
             && !self.current_page_blocks_pop()
+            && !self.has_mounted_will_pop_callbacks()
             && !self.will_handle_pop_internally(route.id)
             && route
                 .transition

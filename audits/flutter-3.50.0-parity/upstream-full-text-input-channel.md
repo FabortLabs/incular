@@ -150,3 +150,62 @@ continue to use the existing UTF-8 path.
 All 37 focused native tests and both pinned authored tests passed.
 No original registration was credited, and Cut and Paste behavior
 were not changed.
+
+## Retired host clients after changing editors
+
+A pinned authored test opens editor A and then B, and delivers A's
+late whole editing state and Done action through the actual Flutter
+text-input channel. Neither field changes, B keeps focus, and no
+submission fires. B's current client can still edit and submit,
+including a value ending in a surrogate pair.
+
+The portable runtime now offers equivalent connection-scoped platform
+events in addition to the existing ownerless desktop forms. It rejects
+a retired client before altering editing state or handling an IME
+action. The mounted native test exercises the same two-editor
+handoff and confirms the active client still works. This verifies the
+runtime boundary, not delivery from a real Android keyboard.
+
+### Android mirror ownership
+
+The Android embedding passes the configured client ID through JNI
+and captures it when creating the input connection. Replacing or
+restarting a connection retires its adapter and, before replacing
+the text, separates the new editable buffer from any old reference.
+Old adapters cannot mutate, submit, move selection, or use the
+clipboard on behalf of the replacement editor. A state or action
+that reaches Rust is still checked against the owning window's
+current client. The ownerless desktop path is unchanged.
+
+The pinned and native tests also keep B's live composing range when
+A's old batch arrives. Native coverage checks the routed application
+event and returning to A with a fresh ID. The pinned probe and
+22 focused Rust tests passed. Kotlin 2.1.0 compiled against Android
+API 35, the resulting JVM descriptors matched the JNI signatures,
+and the Rust Android crate passed its ARM64 target check with
+NDK r27c. This does not establish physical-device IME scheduling
+or behavior.
+
+
+### Browser queues and DOM attachment replacement
+
+The real Chromium textarea probe queues an edit while editor A owns
+the browser connection, then moves the mounted Wasm runtime's focus
+to B before draining input. Before the fix, B's selected value was
+replaced with `late`. The queue now tags synthesized key and IME
+events with their text client, and the runtime settles pending focus
+before deciding whether that client still owns the editor.
+
+The browser uses a distinct hidden textarea for a new attachment ID
+and removes the retired element's handlers. A delayed composition end
+dispatched to A's old textarea cannot affect B. B still accepts regular
+typing and its own completed composition. Read-only reconfiguration of
+the same client retains its DOM element, focus, and selection policy.
+The browser probe dispatches delayed events to the real DOM adapter; it
+does not claim to reproduce the timing of a particular OS keyboard.
+
+The unchanged authored stale-channel probe also passed on pinned
+Flutter Web, and 23 focused Rust input and read-only cases passed.
+The native window-route test checks both a retired and a current
+queued IME event. These are authored results, separate from the
+upstream registration count.

@@ -142,9 +142,22 @@ fn distant_fixed_extent_jumps_build_only_the_new_cache_window_on_layout() {
     controller.jump_to(975.);
     assert!(log.borrow().is_empty());
     frame(&mut tree, at + Duration::from_millis(32));
-    // Native reconciliation creates the same five elements in logical
-    // order; Flutter creates them in reverse when walking cache backwards.
-    assert_eq!(std::mem::take(&mut *log.borrow_mut()), [3, 4, 5, 6, 7]);
+    assert_eq!(std::mem::take(&mut *log.borrow_mut()), [7, 6, 5, 4, 3]);
+
+    controller.jump_to(3200.);
+    assert!(log.borrow().is_empty());
+    frame(&mut tree, at + Duration::from_millis(48));
+    assert_eq!(
+        std::mem::take(&mut *log.borrow_mut()),
+        [14, 15, 16, 17, 18, 19]
+    );
+
+    // Without a retained child to prepend to, even a backward jump
+    // starts at the first index and builds forwards.
+    controller.jump_to(75.);
+    assert!(log.borrow().is_empty());
+    frame(&mut tree, at + Duration::from_millis(64));
+    assert_eq!(std::mem::take(&mut *log.borrow_mut()), [0, 1, 2, 3, 4]);
 }
 
 #[test]
@@ -361,14 +374,103 @@ fn horizontal_underfull_list_still_publishes_an_implicit_scroll_pane() {
     assert_eq!(controller.metrics().viewport_dimension, 800.);
     assert_eq!(controller.max_offset(), 0.);
     let semantic_tree = tree.semantics();
-    let node = semantic_tree
-        .iter()
-        .find_map(|(_, node)| {
-            (node.role == Role::ScrollView && node.state.has_implicit_scrolling).then_some(node)
-        })
-        .expect("implicit scrolling survives a fitting child");
-    // Native semantics omit the otherwise empty Scrollable wrappers.
-    assert!(semantic_tree.roots().contains(&node.id));
+    let viewport = semantic_tree.node(semantic_tree.root().unwrap()).unwrap();
+    assert_eq!(viewport.role, Role::GenericContainer);
+    assert!(viewport.actions.is_empty());
+    assert!(!viewport.state.has_implicit_scrolling);
+    let [owner] = viewport.children.as_slice() else {
+        panic!("the viewport owns exactly one scroll pane");
+    };
+    let owner = semantic_tree.node(*owner).unwrap();
+    assert_eq!(owner.role, Role::ScrollView);
+    assert!(owner.state.has_implicit_scrolling);
+    assert!(owner.actions.is_empty(), "an underfull list cannot scroll");
+    let metrics = owner.state.scroll_metrics.unwrap();
+    assert_eq!(metrics.child_count, Some(1));
+    assert_eq!(metrics.first_visible_index, Some(0));
+    assert_eq!(metrics.offset, 0.);
+    assert_eq!(metrics.minimum, 0.);
+    assert_eq!(metrics.maximum, 0.);
+    let [item] = owner.children.as_slice() else {
+        panic!("the blank indexed row remains a structural child");
+    };
+    let item = semantic_tree.node(*item).unwrap();
+    assert_eq!(item.role, Role::GenericContainer);
+    assert!(item.label.is_none() && item.actions.is_empty() && item.children.is_empty());
+    assert_eq!(item.state.item_index, Some(0));
+    assert_eq!(
+        item.bounds,
+        incular_core::Rect::from_origin_size(Offset::new(0., 200.), Size::new(100., 200.))
+    );
+}
+
+#[test]
+fn growing_a_horizontal_list_retains_its_scroll_owner_and_reports_the_visible_index() {
+    use incular_config::Axis;
+    use incular_semantics::{Role, SemanticActionKind};
+
+    let controller = ScrollController::new();
+    let scene = |count| {
+        let rows = (0..count)
+            .map(|index| {
+                let item = SizedBox::new().height(100.);
+                if index == 0 {
+                    Widget::from(item)
+                } else {
+                    item.child(Text::new(format!("item {index}"))).into()
+                }
+            })
+            .collect::<Vec<_>>();
+        direction(Center::new(
+            SizedBox::new().height(200.).child(
+                ListView::new(rows)
+                    .scroll_direction(Axis::Horizontal)
+                    .item_extent(100.)
+                    .controller(controller.clone()),
+            ),
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(1)).unwrap();
+    let owner_id = |tree: &WidgetTree| {
+        let semantics = tree.semantics();
+        let viewport = semantics.node(semantics.root().unwrap()).unwrap();
+        assert!(viewport.actions.is_empty());
+        let [child] = viewport.children.as_slice() else {
+            panic!("the viewport has exactly one action owner");
+        };
+        assert_eq!(semantics.node(*child).unwrap().role, Role::ScrollView);
+        *child
+    };
+    let now = Instant::now();
+    frame(&mut tree, now);
+    tree.update_semantics();
+    let owner = owner_id(&tree);
+    assert!(tree.semantics().node(owner).unwrap().actions.is_empty());
+
+    tree.update(root, scene(12)).unwrap();
+    frame(&mut tree, now + Duration::from_millis(16));
+    tree.update_semantics();
+    assert_eq!(owner_id(&tree), owner);
+    let active = tree.semantics().node(owner).unwrap();
+    assert!(active.actions.contains(&SemanticActionKind::ScrollLeft));
+    assert!(!active.actions.contains(&SemanticActionKind::ScrollRight));
+    assert_eq!(
+        active.state.scroll_metrics.unwrap().first_visible_index,
+        Some(0)
+    );
+
+    assert!(controller.jump_to(400.));
+    frame(&mut tree, now + Duration::from_millis(32));
+    tree.update_semantics();
+    assert_eq!(owner_id(&tree), owner);
+    let active = tree.semantics().node(owner).unwrap();
+    assert!(!active.actions.contains(&SemanticActionKind::ScrollLeft));
+    assert!(active.actions.contains(&SemanticActionKind::ScrollRight));
+    assert_eq!(
+        active.state.scroll_metrics.unwrap().first_visible_index,
+        Some(4)
+    );
 }
 
 #[test]

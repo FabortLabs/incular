@@ -698,6 +698,8 @@ pub struct SemanticState {
     pub validation_result: SemanticValidationResult,
     /// Whether the user must provide a value.
     pub required: bool,
+    /// Whether the author explicitly declared a required or optional value.
+    pub has_required_state: bool,
     /// Numeric range/value metadata used by sliders, meters, and progress
     /// indicators. Values stay floating point because Flutter controls do.
     pub numeric_value: Option<f64>,
@@ -864,6 +866,22 @@ impl SemanticState {
         }
     }
 
+    /// Retains the distinction between unspecified and explicitly optional.
+    #[must_use]
+    pub const fn required_state(&self) -> Option<bool> {
+        // Legacy direct writes of true still declare a required value.
+        if self.has_required_state || self.required {
+            Some(self.required)
+        } else {
+            None
+        }
+    }
+
+    pub const fn set_required_state(&mut self, value: Option<bool>) {
+        self.has_required_state = value.is_some();
+        self.required = matches!(value, Some(true));
+    }
+
     /// Updates both the declared flag and the effective input state.
     pub const fn set_enabled_state(&mut self, value: Option<bool>) {
         self.has_enabled_state = value.is_some();
@@ -905,6 +923,7 @@ impl Default for SemanticState {
             invalid: false,
             validation_result: SemanticValidationResult::None,
             required: false,
+            has_required_state: false,
             numeric_value: None,
             numeric_min: None,
             numeric_max: None,

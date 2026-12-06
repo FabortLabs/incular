@@ -63,7 +63,7 @@ impl From<f32> for ScrollCacheExtent {
 /// Stable identity for a child materialized by a sliver.
 ///
 /// The low 32 bits are owned by the leaf sliver. The high 32 bits contain a
-/// compact stack of eight-bit group scopes, with the innermost scope in the
+/// compact stack of eight-bit group scopes, with the outermost scope in the
 /// least-significant byte. Keeping the scope path in the ID means nested main
 /// and cross-axis groups cannot accidentally reuse each other's child state.
 /// The top 65,536 local values are semantics anchors; the next two
@@ -105,6 +105,10 @@ impl SliverChildId {
         scope
             .checked_sub(1)
             .map_or(usize::MAX, |value| value as usize)
+    }
+
+    pub(crate) const fn scope_path(self) -> u32 {
+        (self.0 >> 32) as u32
     }
 
     pub(super) fn local(self) -> Self {
@@ -158,7 +162,8 @@ pub struct SliverChildLayout {
     /// retained identity than their collection position.
     pub semantic_index: Option<usize>,
     /// Main-axis content offset before the viewport scroll transform.
-    pub offset: f32,
+    /// Keep precision through translation back into the visible window.
+    pub offset: f64,
     /// Cross-axis content offset.
     pub cross_offset: f32,
     /// Box constraints used when the retained child is laid out.
@@ -204,7 +209,7 @@ impl SliverChildLayout {
                 .id
                 .item_index()
                 .and_then(|index| isize::try_from(index).ok()),
-            layout_offset: Some(self.offset),
+            layout_offset: Some(self.offset as f32),
             keep_alive: self.widget.keep_alive_request(),
         }
     }
@@ -268,11 +273,34 @@ pub struct SliverPaddingExtents {
     pub after: f32,
 }
 
+/// Grid-specific reconciliation data, scoped like its real sliver children.
+#[doc(hidden)]
+pub struct PackedGridReport {
+    pub(crate) path: SliverChildId,
+    pub(crate) identity: u64,
+    pub(crate) columns: usize,
+    pub(crate) rebuilds: Vec<(usize, Widget)>,
+    pub(crate) moves: Vec<(usize, usize)>,
+}
+
 /// Retained sliver protocol. Implementations receive viewport constraints and
 /// return geometry plus only the children needed for the current paint/cache
 /// interval. This is the analogue of Flutter's `RenderSliver` contract.
 pub trait RenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout;
+
+    /// Regular grid paths, identities and packing widths. Paths use the
+    /// same nesting as child IDs, without the leaf row number. A packing
+    /// width of zero denotes independently owned tiles.
+    #[doc(hidden)]
+    fn packed_grids(&self, _out: &mut Vec<super::PackedGridReport>) {}
+
+    /// Whether mounted children are inserted backwards before a retained
+    /// leading child, independently of the final layout order.
+    #[doc(hidden)]
+    fn mounts_prepended_children_in_reverse(&self) -> bool {
+        false
+    }
 
     /// Whether the latest layout has yet to discover the trailing extent.
     #[doc(hidden)]
@@ -515,8 +543,37 @@ impl SliverRevealGeometry {
     }
 }
 
+/// Apply the same parent scope as the group's real child layout.
+pub(super) fn append_scoped_packed_grids(
+    sliver: &dyn RenderSliver,
+    scope: usize,
+    out: &mut Vec<super::PackedGridReport>,
+) {
+    let start = out.len();
+    sliver.packed_grids(out);
+    for grid in &mut out[start..] {
+        grid.path = SliverChildId::scoped(scope, grid.path);
+    }
+}
+
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
+    /// Regular grid paths, identities and packing widths in scope-path order.
+    fn packed_grids(&self, _out: &mut Vec<super::PackedGridReport>) {}
+
+    fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {
+        false
+    }
+
+    /// The active center slot and anchor for retained diagnostics.
+    fn diagnostic_center(&self) -> (Option<usize>, f32) {
+        (None, 0.)
+    }
+
+    fn has_open_leading_extent(&self) -> bool {
+        false
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         false
     }
@@ -695,6 +752,9 @@ pub(crate) enum SliverAxisResolution {
 #[derive(Clone)]
 pub struct SliverViewportConfig {
     pub(crate) controller: ScrollController,
+    /// Origin of the current laid-out rows; translating within the retained
+    /// cache uses the same origin without touching child layout.
+    pub(crate) retained_scroll_origin: std::cell::Cell<f32>,
     pub(crate) primary_selection: PrimaryScrollSelection,
     pub(crate) uses_primary_scope: bool,
     pub(crate) primary_delegate: Option<Rc<ControllerSliverDelegate>>,
@@ -805,6 +865,29 @@ pub(crate) enum SliverKeyboardDismissal {
 }
 
 impl SliverViewportConfig {
+    pub(crate) const fn effective_axis_direction(&self) -> AxisDirection {
+        match (self.axis, self.reverse) {
+            (Axis::Vertical, false) => AxisDirection::Down,
+            (Axis::Vertical, true) => AxisDirection::Up,
+            (Axis::Horizontal, false) => AxisDirection::Right,
+            (Axis::Horizontal, true) => AxisDirection::Left,
+        }
+    }
+
+    pub(crate) fn effective_cross_axis_direction(&self) -> AxisDirection {
+        self.cross_axis_direction.unwrap_or_else(|| {
+            if self.axis.is_vertical() {
+                if self.text_direction == Some(TextDirection::Rtl) {
+                    AxisDirection::Left
+                } else {
+                    AxisDirection::Right
+                }
+            } else {
+                AxisDirection::Down
+            }
+        })
+    }
+
     /// The viewport's configured prefetch extent (not the resolved length).
     #[must_use]
     pub const fn scroll_cache_extent(&self) -> ScrollCacheExtent {

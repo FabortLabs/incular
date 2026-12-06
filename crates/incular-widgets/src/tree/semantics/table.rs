@@ -21,9 +21,9 @@ impl TableSemanticWrappers {
     }
 }
 
-#[derive(Default)]
 struct Cell {
     geometry: Rect,
+    measurement: incular_layout::TableChild,
     raw_ids: Vec<SemanticNodeId>,
     explicit: bool,
 }
@@ -45,12 +45,15 @@ impl WidgetTree {
             text_direction,
             row_spacing,
             ref row_decoration_slots,
+            ref sparse_grid,
+            default_vertical_alignment,
             ..
         } = *render.object.kind()
         else {
             return;
         };
         let columns = columns.max(1);
+        let sparse_grid = sparse_grid.clone();
         let table_width = render.size.width;
         let world = self.render_world_transform(entry.render);
         let reveal_rows = !self.pointer_actions_blocked(table)
@@ -60,15 +63,30 @@ impl WidgetTree {
                 .any(|(_, _, _, _, physics)| physics.allows_implicit_scrolling());
         let decorations = row_decoration_slots.as_ref().map_or(0, |slots| slots.len());
         let cell_elements = &entry.children[decorations..];
+        let grid = crate::layout::table::TableSlots::new(
+            columns,
+            cell_elements.len(),
+            sparse_grid.as_deref(),
+        );
         let mut slots = FastHashMap::default();
         let mut cells = Vec::with_capacity(cell_elements.len());
         for &id in cell_elements {
             let node = self.element_live(id, "table cell stays mounted");
             let render = self.render_live(node.render, "table cell render stays mounted");
             slots.insert(id, cells.len());
+            let mut measurement = incular_layout::TableChild::new(render.size);
+            measurement.baseline = render.baseline;
+            if let RenderKind::ProxyLayout {
+                mode: ChildLayoutMode::TableCell(alignment),
+            } = render.object.kind()
+            {
+                measurement.vertical_alignment = *alignment;
+            }
             cells.push(Cell {
                 geometry: Rect::from_origin_size(render.offset, render.size),
-                ..Cell::default()
+                measurement,
+                raw_ids: Vec::new(),
+                explicit: false,
             });
         }
         for &(_, _, raw_element) in raw_edges {
@@ -112,16 +130,20 @@ impl WidgetTree {
         let kept_from = changes.kept.len();
         let rtl = text_direction == TextDirection::Rtl;
         let mut y = 0.0;
-        for (row_index, row) in cells.chunks_mut(columns).enumerate() {
-            let height = row
-                .iter()
-                .map(|cell| cell.geometry.size.height)
-                .fold(0.0, f32::max);
+        for (row_index, range) in grid.rows().enumerate() {
+            let row = &mut cells[range.clone()];
+            let height = incular_layout::table_row_metrics(
+                row.iter().map(|cell| cell.measurement),
+                default_vertical_alignment,
+            )
+            .0;
             if height > 0. {
-                let mut columns = Vec::new();
+                let mut semantic_columns = Vec::new();
                 for visual in 0..row.len() {
-                    let column = if rtl { row.len() - visual - 1 } else { visual };
-                    let cell = &mut row[column];
+                    let local = if rtl { row.len() - visual - 1 } else { visual };
+                    let column = grid.column(range.start + local);
+                    let visual_slot = if rtl { columns - column - 1 } else { column };
+                    let cell = &mut row[local];
                     if cell.geometry.size.width <= 0. {
                         changes.dropped.append(&mut cell.raw_ids);
                         continue;
@@ -132,14 +154,14 @@ impl WidgetTree {
                     if cell.explicit
                         && let [id] = cell.raw_ids.as_slice()
                     {
-                        columns.push(*id);
+                        semantic_columns.push(*id);
                         continue;
                     }
                     let bounds = world.transform_rect_bbox(Rect::from_origin_size(
                         Offset::new(cell.geometry.origin.x, y),
                         Size::new(cell.geometry.size.width, height),
                     ));
-                    let index = (row_index, visual);
+                    let index = (row_index, visual_slot);
                     let id = write_wrapper(
                         &mut self.semantics,
                         wrappers.cells.get(&index).copied(),
@@ -150,10 +172,10 @@ impl WidgetTree {
                         &mut changes.detached,
                     );
                     wrappers.cells.insert(index, id);
-                    columns.push(id);
+                    semantic_columns.push(id);
                     changes.kept.push(id);
                 }
-                if !columns.is_empty() {
+                if !semantic_columns.is_empty() {
                     let bounds = world.transform_rect_bbox(Rect::from_origin_size(
                         Offset::new(0.0, y),
                         Size::new(table_width, height),
@@ -164,7 +186,7 @@ impl WidgetTree {
                         SemanticRole::Row,
                         reveal_rows,
                         bounds,
-                        columns,
+                        semantic_columns,
                         &mut changes.detached,
                     );
                     wrappers.rows.insert(row_index, id);

@@ -1,7 +1,7 @@
 //! Passive window-level subscriptions for the legacy raw-key route.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     rc::{Rc, Weak},
 };
@@ -12,10 +12,16 @@ use incular_core::{
 };
 use incular_widgets::{
     RawKeyDelivery, RawKeyEvent, RawKeyPlatformData, RawKeyboardListenerError, RawKeyboardModifier,
-    RawKeyboardSide,
+    RawKeyboardSide, internal::WidgetTree,
 };
 
-type Listener = Rc<dyn Fn(&RawKeyEvent)>;
+struct Registration<F: ?Sized> {
+    order: u64,
+    active: Cell<bool>,
+    callback: F,
+}
+
+type Listener = Rc<Registration<dyn Fn(&RawKeyEvent)>>;
 type List = RefCell<Rc<Vec<Listener>>>;
 
 #[derive(Default)]
@@ -24,10 +30,15 @@ pub(crate) struct RawKeyboardListeners(Option<Rc<List>>);
 impl RawKeyboardListeners {
     pub(crate) fn add(
         &mut self,
+        order: u64,
         listener: impl Fn(&RawKeyEvent) + 'static,
     ) -> RawKeyboardSubscription {
         let listeners = self.0.get_or_insert_with(Rc::default);
-        let listener: Listener = Rc::new(listener);
+        let listener: Listener = Rc::new(Registration {
+            order,
+            active: Cell::new(true),
+            callback: listener,
+        });
         Rc::make_mut(&mut listeners.borrow_mut()).push(listener.clone());
         RawKeyboardSubscription {
             listener,
@@ -37,15 +48,15 @@ impl RawKeyboardListeners {
 
     pub(crate) fn dispatch(
         &self,
+        tree: &WidgetTree,
         event: &KeyboardEvent,
         delivery: RawKeyDelivery<'_>,
         mut report: impl FnMut(RawKeyboardListenerError),
     ) {
-        let Some(registry) = &self.0 else {
-            return;
-        };
-        let listeners = registry.borrow().clone();
-        if listeners.is_empty() {
+        let registry = self.0.as_ref().map(|registry| registry.borrow().clone());
+        let listeners = registry.as_deref().map_or(&[][..], Vec::as_slice);
+        let mounted = tree.hosted_raw_observers();
+        if listeners.is_empty() && mounted.is_empty() {
             return;
         }
         let portable;
@@ -57,8 +68,25 @@ impl RawKeyboardListeners {
                 &portable
             }
         };
-        for listener in listeners.iter() {
-            if let Some(error) = RawKeyboardListenerError::catch(raw, || listener(raw)) {
+        let mut mounted = mounted.iter().peekable();
+        for listener in listeners {
+            while mounted.peek().is_some_and(|entry| entry.0 < listener.order) {
+                let &(_, id) = mounted.next().expect("peeked mounted raw listener");
+                if let Some(error) = tree.notify_hosted_raw_observer(id, raw) {
+                    report(error);
+                }
+            }
+            // A snapshot fixes the order, but a raw listener removed
+            // before its turn must not receive this event.
+            if listener.active.get()
+                && let Some(error) =
+                    RawKeyboardListenerError::catch(raw, || (listener.callback)(raw))
+            {
+                report(error);
+            }
+        }
+        for &(_, id) in mounted {
+            if let Some(error) = tree.notify_hosted_raw_observer(id, raw) {
                 report(error);
             }
         }
@@ -75,6 +103,7 @@ pub struct RawKeyboardSubscription {
 
 impl Drop for RawKeyboardSubscription {
     fn drop(&mut self) {
+        self.listener.active.set(false);
         if let Some(registry) = self.registry.upgrade() {
             Rc::make_mut(&mut registry.borrow_mut())
                 .retain(|listener| !Rc::ptr_eq(listener, &self.listener));

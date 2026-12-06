@@ -351,3 +351,62 @@ fn intrinsic_parents_look_through_align_to_the_childs_reported_extent() {
     let intrinsic_height = mount(Center::new(IntrinsicHeight::new(alignment())), VIEW);
     assert_eq!(bounds(&intrinsic_height).size, Size::new(27.5, 100.));
 }
+
+#[test]
+fn sized_box_and_constrained_box_are_distinct_without_changing_the_constraints() {
+    use incular_core::Offset;
+    use incular_widgets::{Center, ConstrainedBox, GlobalKey, SizedBox, Widget, internal::Key};
+
+    let global = Key::from(GlobalKey::new());
+    for (child_key, should_graft) in [(Key::from("local"), false), (global, true)] {
+        let scene = |sized, width| -> Widget {
+            let leaf = Widget::from(SizedBox::shrink()).with_key(child_key.clone());
+            let boxer: Widget = if sized {
+                SizedBox::new().width(width).height(20.).child(leaf).into()
+            } else {
+                ConstrainedBox::new(Constraints::tight(Size::new(width, 20.)), leaf).into()
+            };
+            Center::new(boxer.with_key("box-parent")).into()
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene(true, 40.)).unwrap();
+        let mut prior = None;
+        let mut names = Vec::new();
+        for (step, (sized, width, switches_type)) in [
+            (true, 40., false),
+            (true, 60., false),
+            (false, 60., true),
+            (false, 40., false),
+            (true, 40., true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if step != 0 {
+                tree.update(root, scene(sized, width)).unwrap();
+            }
+            tree.layout(Constraints::tight(Size::new(800., 600.)))
+                .unwrap();
+            let child = tree.element_with_key(&child_key).unwrap();
+            let bounds = tree.element_bounds(child).unwrap();
+            let parent = tree.element_with_key(&Key::from("box-parent")).unwrap();
+            names.push(tree.element_widget(parent).unwrap().debug_type_name());
+            assert_eq!(bounds.origin, Offset::new((800. - width) / 2., 290.));
+            assert_eq!(bounds.size, Size::new(width, 20.));
+            if let Some(previous) = prior {
+                assert_eq!(child != previous, switches_type && !should_graft);
+            }
+            prior = Some(child);
+        }
+        assert_eq!(
+            names,
+            [
+                "SizedBox",
+                "SizedBox",
+                "ConstrainedBox",
+                "ConstrainedBox",
+                "SizedBox"
+            ]
+        );
+    }
+}

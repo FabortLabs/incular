@@ -11,6 +11,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
 }
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
   let sample = textureSampleLevel(source, source_sampler, input.uv, 0.);
-  let filtered = filter_color(sample, params);
+  let opacity = select(1., bitcast<f32>(params.stage.z), params.stage.w != 0u);
+  let filtered = filter_color(sample * opacity, params);
   return vec4<f32>(filtered.rgb * filtered.a, filtered.a);
 }

@@ -3,10 +3,21 @@
 Pinned `widget_preview_test.dart:466` passed with the Flutter SDK's
 test feature flag disabled, using a writable isolated HOME and pub cache.
 It emits the specific instruction to enable Flutter Web and does not
-record preview launch timing. Incular has preview project, source and
-host components, but has no corresponding Flutter-style browser
-launcher or web enablement flag. This registration is reference-only,
-not a comparison with the native preview UI.
+record preview launch timing. Incular has no equivalent SDK web flag,
+but now checks its required WebAssembly binding generator before
+starting Cargo metadata or generating a web preview scaffold. A real
+machine-mode CLI test with a missing `--wasm-bindgen` executable
+verifies that only read-only project location is allowed, no scaffold
+is created, no started event is emitted, and the error identifies the
+missing tool and recommends installing `wasm-bindgen-cli`. Unlike
+Flutter's launch timing, Incular's initializing event can still be
+emitted. This is a paired difference, not a match of feature flags
+or event schemas. If the tool exists but reports an incompatible version,
+the CLI compares it to the generated workspace lock before invoking the
+compiler. Both the default offline lock reconciliation and `--locked`
+reject the mismatch without a build, a started event, or a change to the
+source project's lockfile. The version is queried once and reused when
+checking the lock again during packaging before generating bindings.
 
 The first browser-target run stopped during Dart package resolution.
 The shallow checkout was at the right source commit, but Flutter
@@ -34,15 +45,32 @@ match the original :1086 and :1113 assertions. The no-browser case is
 a paired difference because the native error recommends its own
 `--web-server` command rather than Flutter's installation instructions.
 
-The original dependency-install case (:1006) also passed. The
-fixture started with real online Dart Pub, cleaned its generated
-scaffold, and started it again with `--pub --offline`. It verifies
-both subprocess invocations, including the presence or absence of
-the offline flag. Incular's preview discovery deliberately uses
-offline Cargo metadata and has no matching two-mode web-preview
-command. This is a reference-only result.
+## Online and offline dependency preparation
 
-The successful isolated reference command was:
+The unchanged dependency-install original (:1006) passed again. Flutter
+starts with online Dart Pub, cleans its generated scaffold, and repeats
+with `--pub --offline`. It checks that the actual invocations only
+contain the offline flag in the second run.
+
+Incular keeps the safe offline default and now accepts explicit
+`--offline` or `--online`. The latter allows, but does not override, the
+configured Cargo network policy. The two choices cannot be combined.
+The setting follows the isolated preview Cargo update and the locked
+one-job WASM build at startup and on either kind of rebuild. Source
+workspace location and metadata remain frozen, and the project's lockfile
+does not change. `--locked` skips generated-lock reconciliation in either
+mode. The real CLI test runs the isolated Cargo update under a test-wide
+offline Cargo setting and records the final compiler invocation before
+starting it. It checks both modes, the default, conflicting flags, source
+discovery arguments, and unchanged source lock bytes.
+
+This is a paired difference: the dependency commands and defaults are
+different, and the native test does not claim to fetch online packages or
+start a browser. It verifies where the selected policy reaches Cargo.
+
+The exact dependency-mode original can be repeated with
+`flutter widget-preview invokes pub in online and offline modes` as the
+test name. The isolated disabled-web command is:
 
 ```bash
 HOME="$PWD/.tmp/dot-home" PUB_CACHE="$PWD/.tmp/pub-cache" \
@@ -195,25 +223,27 @@ this production path; authored browser probes add no registration credit.
 
 ## Legacy hot reload after adding a preview file
 
-The exact upstream `widget_preview_legacy_test.dart:29` hit its
-120-second initial readiness deadline in the cloud run, while the
-framework was still compiling the preview. It never added the new
-file, so that run does not verify the watcher.
+The first run of exact upstream `widget_preview_legacy_test.dart:29`
+hit the 120-second initial readiness deadline before adding the file.
+The unchanged registration subsequently passed on pinned Flutter in
+actual headless Chromium. It reached “Done loading previews,” wrote the
+new annotated Dart file, observed the legacy change notification, and
+read `myNewPreview` in the newly generated registry.
 
-A separate [authored offline probe](reference-probes/run-legacy-preview-add.py)
-ran the pinned legacy detector and real headless Chrome to a ready,
-empty preview. It then created an annotated Dart source file and
-observed both the real reload request and the factory being inserted
-into the generated registry. The probe stops after scheduling the
-reload; it does not verify recompilation to a new browser frame.
+The earlier [authored offline probe](reference-probes/run-legacy-preview-add.py)
+also saw the reload request and registry update. It did not establish that
+the unchanged registration had passed; the exact run above does.
 
-The native counterpart checks an actual watched Rust module addition,
-then observes the generated registry at the moment its host receives
-HotReload. This is a partial comparison. The authored offline replay
-is not the unchanged Flutter registration or a claim about the
-original startup timeout.
+The Incular [live watcher comparison](upstream-preview-source-discovery.md#adding-and-removing-a-preview-while-the-browser-stays-open)
+starts with no factories, adds a watched public module, and verifies that
+the generated registry identifies its live factory before the successful
+rebuild event. The same WebGPU tab visibly paints all 680 expected pixels.
+This is a paired difference. Flutter's legacy Dart detector accepts a new
+standalone source under `lib`; Incular's Cargo library requires a public
+module declaration and uses native file notifications rather than Dart's
+legacy analysis path.
 
-The four focused source-scaffold tests and six watcher tests passed.
+The four focused source-scaffold tests and six watcher tests also passed.
 
 ## Recover missing generated dependency configuration
 
@@ -318,3 +348,41 @@ requests hot restart through the Dart Tooling Daemon and observes a
 second scaffold connection. Incular requests it through its CLI and
 observes a new browser first frame in the original tab. Native does
 not implement the Dart Tooling Daemon or claim its event schema.
+
+## Scroll through the actual browser gallery
+
+Flutter's production `WidgetPreviews` renders its groups in a vertical
+`ListView.builder`. Incular's generated WebGPU host previously mounted
+the gallery column directly. The real Chromium regression starts with a
+920-pixel-tall blue preview and a small red preview below the viewport.
+The first card was visible, but sending a wheel event did not reveal
+any pixels of the last card.
+
+The generated host now mounts the neutral gallery in a vertical scroll
+view with its own retained controller. It keeps the gallery aligned to
+the viewport width rather than letting the short gallery adopt an
+intrinsic width. Without that width constraint the one-card control
+lost one fully colored 20-pixel edge column (660 instead of 680 pixels).
+The ordinary one-card control and the tall gallery now both render all
+680 sentinel pixels in the actual CLI-launched Chromium tab; the tall
+case exposes them only after the wheel input and never navigates or
+loads a replacement tab. No design-system UI or additional original
+Flutter registration is credited by this replay.
+
+## Keep preview URL settings through generation changes
+
+The reloadable listener previously dropped the entry query when it
+redirected to an immutable bundle. Its browser update hook also
+replaced the path without retaining the current query or bookmark.
+The listener now forwards a valid query on its own generation redirect.
+The browser hook carries the same tab's query and fragment only after
+confirming a new generation on the same origin.
+
+The five focused loopback tests pass; the new case checks the query
+on both GET and HEAD redirects and follows it to the expected document.
+The real CLI-launched Chromium restart regression seeds the theme
+parameters and fragment once, then verifies the same browser target
+and full address after both a failed build and a successful rebuild.
+It also checks the old and new WebGPU card pixels. This is URL state
+preservation, not a claim that the themed content has been applied
+or an additional original Flutter registration.

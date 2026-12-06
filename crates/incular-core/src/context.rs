@@ -498,6 +498,14 @@ impl BuildContext {
         }
     }
 
+    /// Whether both consumers resolve inherited values from the same scope.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn shares_environment_with(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.environment, &other.environment)
+            && Rc::ptr_eq(&self.tracker, &other.tracker)
+    }
+
     /// Creates an explicit inherited lookup boundary for another consumer.
     /// Values above this point are not visible, while dependency invalidation
     /// remains in the same retained-tree tracker.

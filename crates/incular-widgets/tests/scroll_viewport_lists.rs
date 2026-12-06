@@ -125,47 +125,58 @@ fn list_view_builder_defaults_match_new() {
 
 #[test]
 fn scrollable_builds_viewport_from_builder() {
-    // The builder receives the resolved controller: jumping it scrolls the
-    // built viewport, whether the controller is supplied or defaulted.
-    let controller = ScrollController::new();
-    let mut tree = WidgetTree::new();
-    let root = mount_tight(
-        &mut tree,
-        Scrollable::new(|controller: &ScrollController| {
-            Viewport::new(slivers(20)).controller(controller.clone())
-        })
-        .controller(controller.clone())
-        .into(),
-        100.,
-        100.,
-    );
-    let origin_of = |tree: &WidgetTree, kid: incular_widgets::internal::ElementId| {
-        tree.render_origin(tree.render_id(kid).expect("render"))
-    };
-    let kids = tree.children(root).expect("items").to_vec();
-    assert_eq!(origin_of(&tree, kids[0]), Offset::new(0., 0.));
-    // Variable-extent estimates make the initial range approximate, but it
-    // always covers at least the first measured item.
-    assert!(controller.max_offset() >= 40.);
-    assert!(controller.jump_to(40.));
-    tree.layout(Constraints::tight(Size::new(100., 100.)))
-        .expect("layout");
-    // Flutter 3.41.7 rendering/viewport.dart defaultCacheExtent = 250.0: an item scrolled
-    // 40px out of view stays built inside the 250px cache, while the retained second item
-    // moves by exactly the offset. The builder, controller, and viewport agree.
-    assert_eq!(controller.offset(), 40.);
-    assert!(tree.element_exists(kids[0]));
-    assert_eq!(origin_of(&tree, kids[0]), Offset::new(0., -40.));
-    assert!(tree.element_exists(kids[1]));
-    assert_eq!(origin_of(&tree, kids[1]), Offset::new(0., 0.));
-    // Scrolling beyond the cache window (items end at 40px; the window starts at
-    // 400 - 250 = 150px) releases the scrolled-out items.
-    assert!(controller.jump_to(400.));
-    tree.layout(Constraints::tight(Size::new(100., 100.)))
-        .expect("layout");
-    assert_eq!(controller.offset(), 400.);
-    assert!(!tree.element_exists(kids[0]));
-    assert!(!tree.element_exists(kids[1]));
+    for supplied in [true, false] {
+        let built = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let first = Key::Value(800_000);
+        let second = Key::Value(800_001);
+        let mut view = Scrollable::new({
+            let built = built.clone();
+            move |controller: &ScrollController| {
+                *built.borrow_mut() = Some(controller.clone());
+                Viewport::new(vec![Box::new(SliverList::builder(20, |index| {
+                    Widget::box_(Size::new(80., 40.), Color::WHITE)
+                        .with_key(Key::Value(800_000 + index as u64))
+                })) as Box<dyn Sliver>])
+                .controller(controller.clone())
+            }
+        });
+        let passed = ScrollController::new();
+        if supplied {
+            view = view.controller(passed.clone());
+        }
+        let mut tree = WidgetTree::new();
+        mount_tight(&mut tree, view.into(), 100., 100.);
+        let controller = built
+            .borrow()
+            .clone()
+            .expect("builder receives the position");
+        if supplied {
+            assert_eq!(controller, passed);
+        }
+        let origin_of = |tree: &WidgetTree, child| tree.element_bounds(child).unwrap().origin;
+        let first_tile = tree.element_with_key(&first).expect("first real row");
+        let second_tile = tree.element_with_key(&second).expect("second real row");
+        assert_eq!(origin_of(&tree, first_tile), Offset::ZERO);
+        assert_eq!(origin_of(&tree, second_tile), Offset::new(0., 40.));
+        assert!(controller.max_offset() >= 40.);
+        assert!(controller.jump_to(40.));
+        tree.layout(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+        assert_eq!(controller.offset(), 40.);
+        assert_eq!(tree.element_with_key(&first), Some(first_tile));
+        assert_eq!(tree.element_with_key(&second), Some(second_tile));
+        assert_eq!(origin_of(&tree, first_tile), Offset::new(0., -40.));
+        assert_eq!(origin_of(&tree, second_tile), Offset::ZERO);
+
+        // At 400 the leading edge of the default 250px cache is 150,
+        // beyond both the first and second rows.
+        assert!(controller.jump_to(400.));
+        tree.layout(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+        assert_eq!(controller.offset(), 400.);
+        assert!(!tree.element_exists(first_tile));
+        assert!(!tree.element_exists(second_tile));
+    }
 }
 
 #[test]
@@ -1737,8 +1748,8 @@ fn touch_drag_cancel_closes_bracket() {
 }
 
 #[test]
-fn touch_drag_replacement_cancels_captured_tenure() {
-    use incular_core::PointerPhase::{Down, Move, Up};
+fn touch_drag_replacement_keeps_the_original_contact_on_the_mounted_position() {
+    use incular_core::PointerPhase::{Cancel, Down, Move};
     use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     let controller = ScrollController::new();
     let replacement = ScrollController::new();
@@ -1758,6 +1769,7 @@ fn touch_drag_replacement_cancels_captured_tenure() {
             false
         }
     });
+    let (replacement_events, _replacement_subscription) = listen(&replacement);
     touch(&mut tree, 1, Offset::new(50., 30.), Down, 0);
     touch(&mut tree, 1, Offset::new(50., 52.), Move, 10);
     tree.update(
@@ -1768,34 +1780,44 @@ fn touch_drag_replacement_cancels_captured_tenure() {
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
     let old_offset = controller.offset();
+    assert_eq!(old_offset, 78.);
+    assert_eq!(replacement.offset(), old_offset);
+    assert!(replacement.is_scrolling());
+    assert!(replacement_events.borrow().is_empty());
     let new_lease = controller
         .try_attach(incular_scroll::MetricOwner::of_tree(999))
         .unwrap();
     let new_activity = controller.start_owned_activity(incular_scroll::ActivityOrigin::Wheel);
     touch(&mut tree, 1, Offset::new(50., 74.), Move, 20);
-    touch(&mut tree, 1, Offset::new(50., 74.), Up, 30);
-    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
-    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag) and the move to
-    // y=52 updates. The replacement ends the captured tenure, and the stale stream's later
-    // moves and release stay silent.
+    assert_eq!(replacement.offset(), 56.);
+    touch(&mut tree, 1, Offset::new(50., 74.), Cancel, 120);
+
+    // Flutter keeps the same mounted drag position: the old observer stops
+    // at its last update (plus the unrelated Start we explicitly opened),
+    // and the replacement receives no new Start for the original finger.
     assert_eq!(
         events.borrow().as_slice(),
         &[
             Start,
             UserScroll,
             incular_scroll::ScrollNotificationType::Update,
-            End,
-            UserScroll,
             Start
+        ]
+    );
+    assert_eq!(
+        replacement_events.borrow().as_slice(),
+        &[
+            incular_scroll::ScrollNotificationType::Update,
+            End,
+            UserScroll
         ]
     );
     assert_eq!(controller.offset(), old_offset);
     assert!(new_activity.is_current());
     new_activity.finish();
     drop(new_lease);
-    assert_eq!(replacement.offset(), 0.);
-    assert!(replacement.begin_activity());
-    assert!(replacement.end_activity());
+    assert_eq!(replacement.offset(), 56.);
+    assert!(!replacement.is_scrolling());
 }
 
 #[test]
@@ -2468,13 +2490,11 @@ fn fling_interrupted_by_bounds_change_between_ticks() {
 }
 
 #[test]
-fn fling_interrupted_by_controller_replacement() {
-    // Swapping the viewport's controller mid-fling ends the old
-    // tenure through the replacement path; the orphaned driver finds
-    // a stale token at the next pump and drops silently — no second
-    // End, nothing written anywhere.
+fn released_fling_continues_on_the_mounted_position_after_controller_replacement() {
+    // Flutter's compatible controller swap changes the observing handle,
+    // not its mounted ballistic position or notification bracket.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::End;
+    use incular_scroll::ScrollNotificationType::{End, Start};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let replacement = ScrollController::new();
@@ -2493,12 +2513,14 @@ fn fling_interrupted_by_controller_replacement() {
             false
         }
     });
+    let (replacement_events, _replacement_subscription) = listen(&replacement);
     let base = Instant::now();
     fling_touch(&mut tree, base, 7, Offset::new(50., 70.), Down, 0);
     fling_touch(&mut tree, base, 7, Offset::new(50., 50.), Move, 10);
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 20);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
     assert!(tree.pump_scroll_flings(base + Duration::from_millis(46), false));
+    let swapped_at = controller.offset();
     tree.update(
         root,
         Column::new(vec![sized_viewport(replacement.clone(), 200., 100., 300.)]).into(),
@@ -2506,15 +2528,36 @@ fn fling_interrupted_by_controller_replacement() {
     .expect("update");
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
-    assert!(
-        !tree.pump_scroll_flings(base + Duration::from_millis(62), false),
-        "orphaned driver retains nothing"
+    assert_eq!(replacement.offset(), swapped_at);
+    assert!(replacement.is_scrolling());
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(62), false));
+    assert!(replacement.offset() > swapped_at);
+    assert_eq!(controller.offset(), swapped_at);
+    for millis in [250, 500, 1000, 5000] {
+        tree.pump_scroll_flings(base + Duration::from_millis(millis), false);
+    }
+    assert!(!replacement.is_scrolling());
+    assert_eq!(
+        events.borrow().iter().filter(|kind| **kind == End).count(),
+        0
     );
-    let kinds = events.borrow();
-    assert_eq!(kinds.iter().filter(|kind| **kind == End).count(), 1);
-    assert_eq!(replacement.offset(), 0.);
-    assert!(replacement.begin_activity());
-    assert!(replacement.end_activity());
+    let replacement_events = replacement_events.borrow();
+    assert_eq!(
+        replacement_events
+            .iter()
+            .filter(|kind| **kind == Start)
+            .count(),
+        0
+    );
+    assert_eq!(
+        replacement_events
+            .iter()
+            .filter(|kind| **kind == End)
+            .count(),
+        1
+    );
+    assert_eq!(controller.offset(), swapped_at);
+    assert_eq!(replacement.offset(), 200.);
 }
 
 #[test]
@@ -3151,6 +3194,334 @@ fn nested_drag_partial_then_boundary_spills_outward() {
         outer_events.borrow().as_slice(),
         &[Start, Update, Update, End]
     );
+}
+
+fn square_nested_viewports(
+    outer: ScrollController,
+    inner: ScrollController,
+    axis: Axis,
+    reverse: bool,
+    physics: ScrollPhysics,
+) -> Widget {
+    use incular_widgets::Stack;
+    let inner_view: Widget =
+        SingleChildScrollView::new(Widget::box_(Size::new(150., 300.), Color::WHITE))
+            .controller(inner)
+            .into();
+    let fixed: Widget = SizedBox::from_dimensions(Some(150.), Some(150.), Some(inner_view)).into();
+    SingleChildScrollView::new(Stack::new([
+        Widget::box_(Size::new(350., 350.), Color::WHITE),
+        fixed,
+    ]))
+    .scroll_direction(axis)
+    .reverse(reverse)
+    .physics(physics)
+    .controller(outer)
+    .into()
+}
+
+#[test]
+fn nested_drag_drops_an_outer_route_that_changes_axis() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+    use incular_scroll::ScrollNotificationType::{End, Metrics, Start, Update};
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let view = |axis| {
+        square_nested_viewports(
+            outer.clone(),
+            inner.clone(),
+            axis,
+            false,
+            ScrollPhysics::clamping(),
+        )
+    };
+    let mut tree = WidgetTree::new();
+    let root = mount_tight(&mut tree, view(Axis::Vertical), 200., 200.);
+    assert!(inner.jump_to(140.));
+    let (outer_events, _guard) = listen(&outer);
+    touch(&mut tree, 1, Offset::new(90., 70.), Down, 0);
+    touch(&mut tree, 1, Offset::new(90., 48.), Move, 10);
+    touch(&mut tree, 1, Offset::new(90., 26.), Move, 20);
+    assert_eq!(inner.offset(), 150.);
+    assert_eq!(
+        outer.offset(),
+        12.,
+        "the original same-axis route accepts the remainder"
+    );
+    assert_eq!(outer_events.borrow().as_slice(), &[Start, Update]);
+    let inner_activity = inner.current_activity_id().expect("inner drag started");
+
+    tree.update(root, view(Axis::Horizontal))
+        .expect("reorient outer");
+    tree.layout(Constraints::tight(Size::new(200., 200.)))
+        .expect("layout");
+    assert_eq!(inner.current_activity_id(), Some(inner_activity));
+    assert_eq!(
+        outer.viewport_axis_context(),
+        Some((Axis::Horizontal, false))
+    );
+    let horizontal_offset = outer.offset();
+    assert_eq!(inner.max_offset(), 150., "same cross-axis constraints");
+    assert!(outer.max_offset() > horizontal_offset + 25.);
+
+    assert_eq!(
+        outer_events
+            .borrow()
+            .iter()
+            .copied()
+            .filter(|kind| *kind != Metrics)
+            .collect::<Vec<_>>(),
+        [Start, Update, End],
+        "retiring the ancestor's route balances its activity immediately"
+    );
+    assert!(outer.current_activity_id().is_none());
+    touch(&mut tree, 1, Offset::new(90., 4.), Move, 30);
+    assert_eq!(
+        outer.offset(),
+        horizontal_offset,
+        "vertical remainder cannot scroll a horizontal ancestor"
+    );
+    touch(&mut tree, 1, Offset::new(90., 29.), Move, 40);
+    assert_eq!(
+        inner.offset(),
+        125.,
+        "the still-captured inner drag can move back"
+    );
+    assert_eq!(inner.current_activity_id(), Some(inner_activity));
+    touch(&mut tree, 1, Offset::new(90., 29.), Up, 2_000);
+    assert!(inner.current_activity_id().is_none());
+    assert!(outer.current_activity_id().is_none());
+
+    touch(&mut tree, 2, Offset::new(90., 70.), Down, 3_000);
+    touch(&mut tree, 2, Offset::new(65., 70.), Move, 3_010);
+    touch(&mut tree, 2, Offset::new(40., 70.), Move, 3_020);
+    touch(&mut tree, 2, Offset::new(40., 70.), Up, 5_000);
+    assert_eq!(
+        outer.offset(),
+        horizontal_offset + 25.,
+        "a fresh horizontal drag still works"
+    );
+}
+
+#[test]
+fn pending_nested_cross_drag_cannot_drive_a_reoriented_ancestor() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+
+    for restore_old_axis in [false, true] {
+        let outer = ScrollController::new();
+        let inner = ScrollController::new();
+        let view = |axis| {
+            square_nested_viewports(
+                outer.clone(),
+                inner.clone(),
+                axis,
+                false,
+                ScrollPhysics::clamping(),
+            )
+        };
+        let mut tree = WidgetTree::new();
+        let root = mount_tight(&mut tree, view(Axis::Horizontal), 200., 200.);
+
+        touch(&mut tree, 1, Offset::new(90., 70.), Down, 0);
+        tree.update(root, view(Axis::Vertical))
+            .expect("reorient outer");
+        let constraints = Constraints::tight(Size::new(200., 200.));
+        tree.layout(constraints).expect("layout");
+        if restore_old_axis {
+            tree.update(root, view(Axis::Horizontal))
+                .expect("restore axis");
+            tree.layout(constraints).expect("layout");
+        }
+        assert!(outer.max_offset() > 50.);
+        let offset = outer.offset();
+
+        touch(&mut tree, 1, Offset::new(65., 70.), Move, 10);
+        touch(&mut tree, 1, Offset::new(40., 70.), Move, 20);
+        assert_eq!(
+            outer.offset(),
+            offset,
+            "the press-time horizontal route was retired"
+        );
+        assert_eq!(inner.offset(), 0.);
+        touch(&mut tree, 1, Offset::new(40., 70.), Up, 2_000);
+        assert!(outer.current_activity_id().is_none());
+
+        if restore_old_axis {
+            touch(&mut tree, 2, Offset::new(90., 70.), Down, 3_000);
+            touch(&mut tree, 2, Offset::new(65., 70.), Move, 3_010);
+            touch(&mut tree, 2, Offset::new(40., 70.), Move, 3_020);
+            touch(&mut tree, 2, Offset::new(40., 70.), Up, 5_000);
+            assert_eq!(
+                outer.offset(),
+                offset + 25.,
+                "the current route accepts a fresh contact"
+            );
+        }
+    }
+}
+
+#[test]
+fn live_nested_remainder_uses_the_ancestors_current_direction() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let view = |reverse| {
+        square_nested_viewports(
+            outer.clone(),
+            inner.clone(),
+            Axis::Vertical,
+            reverse,
+            ScrollPhysics::clamping(),
+        )
+    };
+    let mut tree = WidgetTree::new();
+    let root = mount_tight(&mut tree, view(false), 200., 200.);
+    assert!(inner.jump_to(140.));
+    touch(&mut tree, 1, Offset::new(90., 70.), Down, 0);
+    touch(&mut tree, 1, Offset::new(90., 48.), Move, 10);
+    touch(&mut tree, 1, Offset::new(90., 26.), Move, 20);
+    assert_eq!(inner.offset(), 150.);
+    assert_eq!(outer.offset(), 12.);
+    let outer_activity = outer
+        .current_activity_id()
+        .expect("parent owns the remainder");
+    let inner_activity = inner.current_activity_id().expect("child owns the gesture");
+    let constraints = Constraints::tight(Size::new(200., 200.));
+
+    for (reverse, y, expected) in [(true, 18., 4.), (false, 10., 12.)] {
+        tree.update(root, view(reverse)).expect("change direction");
+        tree.layout(constraints).expect("layout");
+        assert_eq!(
+            outer.viewport_axis_context(),
+            Some((Axis::Vertical, reverse))
+        );
+        touch(
+            &mut tree,
+            1,
+            Offset::new(90., y),
+            Move,
+            if reverse { 30 } else { 40 },
+        );
+        assert_eq!(
+            outer.offset(),
+            expected,
+            "remaining motion follows the live parent direction"
+        );
+        assert_eq!(inner.offset(), 150.);
+        assert_eq!(outer.current_activity_id(), Some(outer_activity));
+        assert_eq!(inner.current_activity_id(), Some(inner_activity));
+    }
+    touch(&mut tree, 1, Offset::new(90., 10.), Up, 2_000);
+    assert!(inner.current_activity_id().is_none());
+    assert!(outer.current_activity_id().is_none());
+}
+
+#[test]
+fn nested_drag_drops_a_live_ancestor_when_user_scrolling_is_disabled() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+
+    for move_while_disabled in [true, false] {
+        let outer = ScrollController::new();
+        let inner = ScrollController::new();
+        let view = |physics| {
+            square_nested_viewports(outer.clone(), inner.clone(), Axis::Vertical, false, physics)
+        };
+        let enabled = ScrollPhysics::clamping();
+        let disabled = enabled.never_scrollable();
+        let constraints = Constraints::tight(Size::new(200., 200.));
+        let mut tree = WidgetTree::new();
+        let root = mount_tight(&mut tree, view(enabled), 200., 200.);
+        assert!(inner.jump_to(140.));
+        touch(&mut tree, 1, Offset::new(90., 90.), Down, 0);
+        touch(&mut tree, 1, Offset::new(90., 68.), Move, 10);
+        touch(&mut tree, 1, Offset::new(90., 46.), Move, 20);
+        assert_eq!(inner.offset(), 150.);
+        assert_eq!(outer.offset(), 12.);
+        let inner_activity = inner.current_activity_id().expect("inner activity");
+        assert!(outer.current_activity_id().is_some());
+
+        tree.update(root, view(disabled))
+            .expect("disable user scrolling");
+        tree.layout(constraints).expect("layout");
+        assert!(!outer.accepts_viewport_drag());
+        assert!(
+            outer.current_activity_id().is_none(),
+            "disabling ends the ancestor activity immediately"
+        );
+        if move_while_disabled {
+            touch(&mut tree, 1, Offset::new(90., 24.), Move, 30);
+            assert_eq!(
+                outer.offset(),
+                12.,
+                "disabled parent must not take a remainder"
+            );
+        }
+        assert_eq!(inner.current_activity_id(), Some(inner_activity));
+
+        tree.update(root, view(enabled))
+            .expect("restore user scrolling");
+        tree.layout(constraints).expect("layout");
+        touch(&mut tree, 1, Offset::new(90., 2.), Move, 40);
+        assert_eq!(
+            outer.offset(),
+            12.,
+            "restoring policy must not revive the old route"
+        );
+        touch(&mut tree, 1, Offset::new(90., 2.), Up, 2_000);
+
+        touch(&mut tree, 2, Offset::new(90., 90.), Down, 3_000);
+        touch(&mut tree, 2, Offset::new(90., 68.), Move, 3_010);
+        touch(&mut tree, 2, Offset::new(90., 46.), Move, 3_020);
+        touch(&mut tree, 2, Offset::new(90., 46.), Up, 5_000);
+        assert_eq!(
+            outer.offset(),
+            34.,
+            "a fresh contact can share the remainder"
+        );
+    }
+}
+
+#[test]
+fn disabling_user_scroll_finishes_a_direct_drag_before_another_event() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+
+    let controller = ScrollController::new();
+    let view = |physics| {
+        SingleChildScrollView::new(Widget::box_(Size::new(100., 500.), Color::WHITE))
+            .physics(physics)
+            .controller(controller.clone())
+            .into()
+    };
+    let enabled = ScrollPhysics::clamping();
+    let disabled = enabled.never_scrollable();
+    let mut tree = WidgetTree::new();
+    let root = mount_tight(&mut tree, view(enabled), 100., 200.);
+    let constraints = Constraints::tight(Size::new(100., 200.));
+    assert!(controller.jump_to(40.));
+
+    touch(&mut tree, 1, Offset::new(50., 130.), Down, 0);
+    touch(&mut tree, 1, Offset::new(50., 108.), Move, 10);
+    touch(&mut tree, 1, Offset::new(50., 86.), Move, 20);
+    assert_eq!(controller.offset(), 84.);
+    assert!(controller.current_activity_id().is_some());
+    tree.update(root, view(disabled)).expect("disable");
+    tree.layout(constraints).expect("disabled layout");
+    assert!(controller.current_activity_id().is_none());
+
+    tree.update(root, view(enabled)).expect("enable");
+    tree.layout(constraints).expect("enabled layout");
+    touch(&mut tree, 1, Offset::new(50., 64.), Move, 30);
+    touch(&mut tree, 1, Offset::new(50., 64.), Up, 2_000);
+    assert_eq!(controller.offset(), 84.);
+    assert!(controller.current_activity_id().is_none());
+
+    touch(&mut tree, 2, Offset::new(50., 130.), Down, 3_000);
+    touch(&mut tree, 2, Offset::new(50., 108.), Move, 3_010);
+    touch(&mut tree, 2, Offset::new(50., 86.), Move, 3_020);
+    touch(&mut tree, 2, Offset::new(50., 86.), Up, 5_000);
+    assert_eq!(controller.offset(), 128.);
 }
 
 #[test]
@@ -4144,9 +4515,8 @@ fn lazy_head_removal_during_drag_stays_lazy_and_coherent() {
 
 #[test]
 fn list_shrink_during_fling_ends_tenure_coherently() {
-    // A fling in flight over slivers meets a shrink: layout clamps the
-    // offset, the next pump sees the mismatch and closes the tenure
-    // without overwriting, and paint/hit stay coherent at the clamp.
+    // A retained sliver viewport leaves live ballistic pixels alone on
+    // the shrink frame and retargets the motion to the new trailing edge.
     use incular_core::PointerPhase::{Down, Move, Up};
     use incular_scroll::ScrollNotificationType::End;
     use std::time::{Duration, Instant};
@@ -4180,17 +4550,28 @@ fn list_shrink_during_fling_ends_tenure_coherently() {
     // scroll (40) before the fling carries it further.
     let flung = controller.offset();
     assert!(flung > 40.);
-    // Three rows (120 px) give a 20 px range, below the flung offset, so layout clamps it.
+    // Three rows (120 px) give a 20 px range, below the flung offset.
     tree.update(root, forty_px_rows(3).controller(controller.clone()).into())
         .expect("update");
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
-    assert_eq!(controller.offset(), 20., "layout clamps to the new range");
-    assert!(
-        !tree.pump_scroll_flings(base + Duration::from_millis(62), false),
-        "interrupted tenure retains nothing"
+    assert_eq!(controller.max_offset(), 20.);
+    assert_eq!(
+        controller.offset(),
+        flung,
+        "the sliver keeps the live sample during layout"
     );
+    assert!(controller.is_scrolling());
+    tree.update_compositor(base + Duration::from_millis(46))
+        .unwrap();
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(62), false));
+    let first_spring_sample = controller.offset();
+    assert!(first_spring_sample < flung && first_spring_sample > 20.);
+    for millis in [78, 178, 278, 1278] {
+        tree.pump_scroll_flings(base + Duration::from_millis(millis), false);
+    }
     assert_eq!(controller.offset(), 20.);
+    assert!(!controller.is_scrolling());
     assert_eq!(ends.get(), 1);
     let kids = tree.children(root).expect("items").to_vec();
     assert!(!kids.is_empty());

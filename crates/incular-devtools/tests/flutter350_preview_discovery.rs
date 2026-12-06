@@ -36,7 +36,7 @@ fn explicit_factories_are_reported_with_public_module_path_and_source_position()
 pub mod gallery;
 mod private;
 #[cfg(test)] pub mod tests;
-#[path = "unexpanded.rs"] pub mod custom;
+#[cfg_attr(not(test), path = "unexpanded.rs")] pub mod custom;
 pub mod inline { pub mod samples; }
 pub fn ordinary() {}
 const EXAMPLE: &str = "incular::widget_preview! { pub fn quoted() { todo!() } }";
@@ -98,6 +98,180 @@ incular::widget_preview! { pub fn root_sample() { todo!() } }
 }
 
 #[test]
+fn explicit_paths_use_rust_module_resolution_and_physical_source_locations() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "src/lib.rs",
+        r#"
+#[path = "custom/renamed.rs"]
+pub mod alias;
+pub mod regular;
+#[path = "shifted"]
+pub mod inline { #[path = "renamed.rs"] pub mod alias; }
+#[cfg(any())]
+#[path = "missing.rs"]
+pub mod inactive;
+"#,
+    );
+    put(
+        root,
+        "src/custom/renamed.rs",
+        r#"
+pub mod ordinary;
+#[path = "parallel.rs"]
+pub mod sibling;
+pub mod inner { #[path = "nested.rs"] pub mod child; }
+"#,
+    );
+    put(
+        root,
+        "src/regular.rs",
+        r#"
+#[path = "parallel.rs"] pub mod selected;
+pub mod inline { #[path = "nested.rs"] pub mod child; }
+#[path = "shifted_again"] pub mod other { pub mod conventional; }
+"#,
+    );
+    let expected = [
+        ("alias::ordinary", "src/custom/ordinary.rs", "first"),
+        ("alias::sibling", "src/custom/parallel.rs", "second"),
+        ("alias::inner::child", "src/custom/inner/nested.rs", "third"),
+        ("regular::selected", "src/parallel.rs", "fourth"),
+        (
+            "regular::inline::child",
+            "src/regular/inline/nested.rs",
+            "fifth",
+        ),
+        (
+            "regular::other::conventional",
+            "src/shifted_again/conventional.rs",
+            "sixth",
+        ),
+        ("inline::alias", "src/shifted/renamed.rs", "seventh"),
+    ];
+    for (_, path, function) in expected {
+        put(
+            root,
+            path,
+            &format!(
+                "// source location\nincular::widget_preview! {{\n    pub fn {function}() {{ \"{function}\" }}\n}}"
+            ),
+        );
+    }
+
+    let previews = scan(root).unwrap();
+    assert_eq!(previews.len(), expected.len());
+    for (preview, (namespace, path, function)) in previews.iter().zip(expected) {
+        assert_eq!(
+            preview.library,
+            PreviewNamespace::Package(format!("example_lib::{namespace}"))
+        );
+        assert_eq!(preview.function, function);
+        assert_eq!((preview.line, preview.column), (3, 12));
+        assert_eq!(
+            url::Url::parse(&preview.source_uri)
+                .unwrap()
+                .to_file_path()
+                .unwrap(),
+            root.join(path).canonicalize().unwrap()
+        );
+    }
+
+    // Invoke the compiler in the integration run so the scanner cannot agree
+    // with a hand-written expectation that is not actually reachable in Rust.
+    if let Some(rustc) = std::env::var_os("INCULAR_PREVIEW_RUSTC_SMOKE") {
+        let header = r#"
+extern crate self as incular;
+extern crate self as example_lib;
+pub mod widgets { pub type Widget = &'static str; }
+pub mod widget_previews {
+    #[derive(Default)]
+    pub struct PreviewBuilder {
+        pub name: Option<String>,
+        pub source_location: Option<PreviewSourceLocation>,
+    }
+    impl PreviewBuilder {
+        pub fn new() -> Self { Self::default() }
+        pub fn build(self) -> Self { self }
+    }
+    pub struct PreviewSourceLocation { pub uri: String, pub line: Option<u32>, pub column: Option<u32> }
+    pub struct PreviewGalleryEntry(pub PreviewBuilder, pub crate::widgets::Widget);
+    impl PreviewGalleryEntry {
+        pub fn new(preview: PreviewBuilder, widget: crate::widgets::Widget) -> Self {
+            Self(preview, widget)
+        }
+    }
+}
+#[macro_export]
+macro_rules! widget_preview {
+    (pub fn $function:ident() $body:block) => { pub fn $function() -> crate::widgets::Widget $body };
+}
+"#;
+        let library = root.join("src/lib.rs");
+        let declarations = fs::read_to_string(&library).unwrap();
+        let registry = generate_preview_registry([], &previews).unwrap();
+        let mut program = format!("{header}{declarations}\n{registry}\nfn main() {{\n");
+        program.push_str(&format!(
+            "assert_eq!(PREVIEWS.len(), {});\n",
+            expected.len()
+        ));
+        for (index, (_, _, function)) in expected.iter().enumerate() {
+            program.push_str(&format!(
+                "assert_eq!(PREVIEWS[{index}].gallery_entry().1, {function:?});\n"
+            ));
+        }
+        program.push_str("}\n");
+        fs::write(&library, program).unwrap();
+        let binary = root.join(if cfg!(windows) { "smoke.exe" } else { "smoke" });
+        let compile = std::process::Command::new(rustc)
+            .args(["--edition=2024", "--crate-name", "example_lib"])
+            .arg(&library)
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(
+            compile.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compile.stderr)
+        );
+        let run = std::process::Command::new(binary).output().unwrap();
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+}
+
+#[test]
+fn incomplete_invalid_or_cyclic_explicit_paths_fail_the_snapshot() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "src/lib.rs",
+        r#"#[path = "missing.rs"] pub mod child;"#,
+    );
+    assert!(matches!(
+        scan(root),
+        Err(PreviewDiscoveryError::Read { .. })
+    ));
+    put(root, "src/lib.rs", r#"#[path = "lib.rs"] pub mod child;"#);
+    assert!(matches!(
+        scan(root),
+        Err(PreviewDiscoveryError::InvalidSource(_))
+    ));
+    put(root, "src/lib.rs", r#"#[path = 12] pub mod child;"#);
+    assert!(matches!(
+        scan(root),
+        Err(PreviewDiscoveryError::Syntax { .. })
+    ));
+}
+
+#[test]
 fn an_incomplete_or_ambiguous_public_module_is_not_a_successful_snapshot() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -135,15 +309,22 @@ fn discovery_does_not_read_a_module_symlink_that_leaves_its_package() {
     let package = root.join("package");
     put(&package, "src/lib.rs", "pub mod linked;");
     std::os::unix::fs::symlink(root.join("outside.rs"), package.join("src/linked.rs")).unwrap();
-    assert!(matches!(
-        scan(&package),
-        Err(PreviewDiscoveryError::InvalidSource(_))
-    ));
+    for declaration in [
+        "pub mod linked;",
+        r#"#[path = "linked.rs"] pub mod alias;"#,
+        r#"#[path = "../../outside.rs"] pub mod escape;"#,
+    ] {
+        put(&package, "src/lib.rs", declaration);
+        assert!(matches!(
+            scan(&package),
+            Err(PreviewDiscoveryError::InvalidSource(_))
+        ));
+    }
 }
 
 #[cfg(feature = "preview-watch")]
 #[tokio::test]
-async fn native_events_discover_added_changed_and_removed_previews() {
+async fn native_events_discover_added_changed_and_removed_previews_at_explicit_paths() {
     use incular_devtools::{
         preview_changes::PreviewChange,
         preview_manifest::PreviewManifest,
@@ -158,15 +339,19 @@ async fn native_events_discover_added_changed_and_removed_previews() {
         "Cargo.toml",
         "[package]\nname='example-package'\nversion='0.1.0'\n[lib]\nname='example_lib'",
     );
-    put(&root, "src/lib.rs", "pub mod samples;");
-    put(&root, "src/samples.rs", "pub fn ordinary() {}");
+    put(
+        &root,
+        "src/lib.rs",
+        r#"#[path = "panels/samples.rs"] pub mod samples;"#,
+    );
+    put(&root, "src/panels/samples.rs", "pub fn ordinary() {}");
     let manifest = PreviewManifest::new(
         root.join(".widget_preview"),
         "pinned",
         root.join("Cargo.toml"),
     );
     let mut watcher = PreviewWatcher::start(manifest.change_router().unwrap()).unwrap();
-    let source = root.join("src/samples.rs");
+    let source = root.join("src/panels/samples.rs");
     assert!(scan(&root).unwrap().is_empty());
     for (content, expected) in [
         (
@@ -180,8 +365,8 @@ async fn native_events_discover_added_changed_and_removed_previews() {
         ("pub fn ordinary() {}", None),
     ] {
         // Save by atomic replacement, as many editors do.
-        put(&root, "src/samples.tmp", content);
-        fs::rename(root.join("src/samples.tmp"), &source).unwrap();
+        put(&root, "src/panels/samples.tmp", content);
+        fs::rename(root.join("src/panels/samples.tmp"), &source).unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 if watcher.next_update().await.unwrap().unwrap()

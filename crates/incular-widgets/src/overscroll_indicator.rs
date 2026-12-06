@@ -1207,6 +1207,10 @@ impl ScrollOverscrollIndicator {
             || self.glow.trailing.is_active()
     }
 
+    pub(crate) fn axis(&self) -> Axis {
+        axis_of(self.axis_direction.get())
+    }
+
     fn stretch_strength(&self) -> (Axis, f32) {
         let direction = self.axis_direction.get();
         let overscroll = self.stretch.overscroll.get();
@@ -1228,8 +1232,8 @@ impl ScrollOverscrollIndicator {
         .then(|| self.stretch_strength())
     }
 
-    /// The desktop matrix fallback, anchored at the pulled edge.
-    /// Paint-only: layout and hit testing keep the plain scroll translation.
+    /// The affine fallback, anchored at the pulled edge. It does not
+    /// change layout. Once painted, its matrix also places hit targets.
     pub(crate) fn stretch_transform(&self, viewport: Size) -> Option<CoreTransform> {
         if !matches!(
             self.style.get(),

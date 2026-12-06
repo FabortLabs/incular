@@ -8,7 +8,7 @@ updates at 0.9, 0.8 and 0.7. Both boundary elements and render IDs
 stay stable. A separate painted control also verifies the order
 and number of changing opacity scopes in the published display list.
 
-Case 32 stays partial. The native fixture invalidates paint under a
+Case :32 is a paired interface difference. The native fixture invalidates paint under a
 boundary, moves it from a top-level Stack to a 50-pixel padding wrapper
 before the next layout, and verifies the original render ID, new origin,
 and new paint rather than stale content. This covers retained invalidation
@@ -84,6 +84,26 @@ The native counterpart queues the pending layer refresh before both
 moves, checks the same render, layer and origins, and reads the actual
 paint commands. Only black under alpha 128 appears at the padded
 position, and only white without opacity appears after the return.
-Both probes and all seven focused native repaint cases passed. Case :32
-remains partial because the two invalidation APIs are distinct; the
-authored probes do not add original registration credit.
+Both probes and all seven focused native repaint cases passed. The two invalidation APIs are distinct. This test also guards opacity-layers;
+the exact painted-footprint comparison below completes the pairing.
+
+
+## Exact pixels when a pending boundary moves
+
+The unchanged :32 original and an authored pinned capture both passed.
+Starting with a 16 × 16 blue picture, the still-live repaint boundary is
+moved to (50, 50) and becomes red, then returns to (0, 0) and becomes
+green. All 14,400 pixels of each frame are checked: only the intended
+picture is opaque, without a border or any stale paint at its old position.
+The boundary reuses its render and layer through both moves.
+
+The actual WGPU Vulkan capture matches every pinned pixel. In Rust the
+pending composited-layer refresh is consumed on both moves; this is not
+a reproduction of the separate, externally settable Dart compositing bit.
+Software Vulkan was used for native GPU API validation.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe boundary_reparent_pixels_test.dart
+INCULAR_WGPU_REQUIRE_GPU=1 WGPU_BACKEND=vulkan cargo test --locked --offline -j1 \
+  -p incular-desktop --test flutter350_boundary_reparent_pixels -- --test-threads=1
+```

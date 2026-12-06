@@ -2016,6 +2016,7 @@ impl From<RawKeyboardListener> for Widget {
             callbacks: Box::new(callbacks),
             child,
         })
+        .with_raw_keyboard_listener()
     }
 }
 

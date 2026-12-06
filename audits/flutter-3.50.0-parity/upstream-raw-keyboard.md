@@ -157,3 +157,48 @@ families to both sides. The original GLFW and GTK payload equality
 registrations (:2687, :2939) also agree with the native value comparison:
 numeric fields and the Linux toolkit participate in equality. All ten
 focused native dispatch and modifier controls passed.
+
+## Removing a listener before its turn
+
+The authored `raw_keyboard_listener_removal_test.dart` removes the
+second of three raw listeners from the first listener's callback.
+Only the first and third receive that same key-down and its later
+key-up in both Flutter key transit modes. The unchanged native
+snapshot incorrectly sent the key-down to the removed listener.
+
+Each native subscription now marks its own registration inactive
+before removing it from the live list. The dispatch snapshot still
+fixes event order, but skips inactive entries. No per-callback list
+scan is needed; independently registered duplicates remain distinct.
+The modern hardware path intentionally keeps its current event
+snapshot: a removed modern handler sees the current down but not
+the next up. This comparison adds no original registration.
+Three pinned variants and all 22 focused native tests passed.
+
+## Mounted and window listeners share chronological registration
+
+The authored pinned `nested_raw_keyboard_order_test.dart` registers
+one window callback before focus and one after two nested listeners
+gain focus. The exact down and up traces are early, outer, inner,
+late. When focus moves to outer, inner leaves the list; when inner
+regains focus, it joins after late without moving outer.
+
+The native baseline dispatched the innermost widget first, then
+the outer widget and both window callbacks. The hosted focus
+chain now preserves each existing registration and merges new ones
+in the same sequence as window callbacks. Raw observers still run
+before consuming focus handlers; typed-only events do not trigger
+these listeners. The authored pinned test and 23 focused native
+checks passed. This does not add an original registration.
+
+A second authored case starts a focused raw listener with no callback,
+adds a global listener, then supplies, replaces, clears and restores
+the mounted callback. Only the current callback runs, ahead of the
+later global listener, and it remains silent while unset. The native
+baseline put the first supplied callback after the global listener.
+The retained descriptor now keeps its chronological registration
+even when its callback is temporarily absent. No callback is invoked
+or copied for a silent registration. This adds no original credit.
+Both authored Flutter checks, the three unchanged raw dispatch variants,
+and all 24 focused native keyboard checks passed. The memory and six
+structural performance contracts also passed.

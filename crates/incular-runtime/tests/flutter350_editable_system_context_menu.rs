@@ -999,3 +999,122 @@ fn mounted_editor_toolbar_republishes_live_anchor_without_another_show_request()
     frame(&mut runtime);
     send(&mut runtime, 0);
 }
+
+#[test]
+fn a_browser_hosted_ios_editor_rejects_the_system_menu_without_losing_input() {
+    use incular_config::TargetPlatform;
+    use incular_platform::{CheckedSystemContextMenuError, SystemContextMenuItem};
+
+    let text = TextEditingController::with_text("one two three");
+    let editor = Align::new(Alignment::TOP_LEFT, ios_editor(&text, false, false));
+    let mut runtime = Runtime::new(with_ios_capability(editor).into()).unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Ios);
+    runtime.set_browser_text_input(true);
+    frame(&mut runtime);
+    focus_by_press(&mut runtime);
+    let focus = runtime.focused_element().unwrap();
+    let client = runtime.flutter_text_input_configuration().unwrap().0;
+    let selection = TextSelection::new(0, 3);
+    text.set_selection(selection);
+    frame(&mut runtime);
+
+    let owner = SystemContextMenuController::new();
+    let mut menus = SystemContextMenus::default();
+    assert!(!runtime.supports_system_context_menu_for_field(focus));
+    assert!(matches!(
+        runtime.show_focused_system_context_menu_checked(
+            &mut menus,
+            &owner,
+            Some(vec![SystemContextMenuItem::Copy]),
+        ),
+        Err(CheckedSystemContextMenuError::Unsupported)
+    ));
+    assert!(matches!(
+        runtime.show_mounted_system_context_menu(),
+        Err(CheckedSystemContextMenuError::Unsupported)
+    ));
+    assert!(runtime.take_system_context_menu_commands().is_empty());
+    assert!(!menus.is_visible(&owner));
+    assert_eq!(runtime.focused_element(), Some(focus));
+    assert_eq!(
+        runtime.flutter_text_input_configuration().unwrap().0,
+        client
+    );
+    assert_eq!(text.selection(), selection);
+
+    // Even the same mounted iOS field can opt into the native menu only
+    // when the browser text-input host contract is no longer in effect.
+    runtime.set_browser_text_input(false);
+    assert!(runtime.supports_system_context_menu_for_field(focus));
+    assert!(runtime.show_mounted_system_context_menu().is_ok());
+    assert_eq!(runtime.take_system_context_menu_commands().len(), 1);
+}
+
+#[test]
+fn changing_from_native_to_browser_text_input_retires_an_idle_system_menu_immediately() {
+    use incular_config::TargetPlatform;
+    use incular_platform::CheckedSystemContextMenuError;
+
+    let text = TextEditingController::with_text("one two three");
+    let editor = Align::new(Alignment::TOP_LEFT, ios_editor(&text, false, false));
+    let mut runtime = Runtime::new(with_ios_capability(editor).into()).unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Ios);
+    frame(&mut runtime);
+    focus_by_press(&mut runtime);
+    let focus = runtime.focused_element().unwrap();
+    let client = runtime.flutter_text_input_configuration().unwrap().0;
+    let selection = TextSelection::new(0, 3);
+    text.set_selection(selection);
+    frame(&mut runtime);
+
+    let mut wire = Wire::default();
+    let mut flush = |runtime: &mut Runtime| {
+        for command in runtime.take_system_context_menu_commands() {
+            wire.send(command);
+        }
+        std::mem::take(&mut wire.0)
+    };
+    runtime.show_mounted_system_context_menu().unwrap();
+    frame(&mut runtime);
+    let calls = flush(&mut runtime);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].method, "ContextMenu.showSystemContextMenu");
+    assert!(flush(&mut runtime).is_empty());
+    assert!(!runtime.frame_requested());
+
+    runtime.set_browser_text_input(true);
+    assert!(runtime.frame_requested());
+    let calls = flush(&mut runtime);
+    assert_eq!(
+        calls.len(),
+        1,
+        "retire the native menu without waiting for a new frame"
+    );
+    assert_eq!(calls[0].method, "ContextMenu.hideSystemContextMenu");
+    assert_eq!(runtime.focused_element(), Some(focus));
+    assert_eq!(
+        runtime.flutter_text_input_configuration().unwrap().0,
+        client
+    );
+    assert_eq!(text.selection(), selection);
+
+    runtime.set_browser_text_input(true);
+    text.set_selection(TextSelection::new(4, 7));
+    frame(&mut runtime);
+    assert!(flush(&mut runtime).is_empty());
+    assert!(matches!(
+        runtime.show_mounted_system_context_menu(),
+        Err(CheckedSystemContextMenuError::Unsupported)
+    ));
+
+    runtime.set_browser_text_input(false);
+    frame(&mut runtime);
+    assert!(
+        flush(&mut runtime).is_empty(),
+        "don't reopen the old menu automatically"
+    );
+    runtime.show_mounted_system_context_menu().unwrap();
+    let calls = flush(&mut runtime);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].method, "ContextMenu.showSystemContextMenu");
+}

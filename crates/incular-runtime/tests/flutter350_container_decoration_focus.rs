@@ -159,3 +159,95 @@ fn exercise(directional: bool) {
     assert_eq!(text.text(), "dft");
     assert_eq!(text.selection(), TextSelection::collapsed(1));
 }
+
+#[test]
+fn changing_gradient_paint_alpha_keeps_the_focused_editor_and_client() {
+    use incular_rendering::{GradientStops, LinearGradient};
+
+    let focus = FocusNode::new();
+    let text = TextEditingController::with_text("draft");
+    let key = "gradient editor".into();
+    let ramp = LinearGradient::new(
+        Offset::ZERO,
+        Offset::new(200., 0.),
+        GradientStops::even(&[Color::WHITE, Color::BLACK]),
+    );
+    let scene = |alpha, foreground| {
+        let decoration = BoxDecoration::new()
+            .color(Color::rgba(255, 0, 0, alpha))
+            .gradient(ramp.clone());
+        let editor = Widget::from(
+            EditableText::new(text.clone())
+                .focus_node(focus.clone())
+                .text_direction(TextDirection::Ltr),
+        )
+        .with_key("gradient editor");
+        let container = Container::new()
+            .width(200.)
+            .height(36.)
+            .padding(EdgeInsets::all(4.))
+            .child(editor);
+        let container = if foreground {
+            container.foreground_decoration(decoration)
+        } else {
+            container.decoration(decoration)
+        };
+        Directionality::new(
+            TextDirection::Ltr,
+            Align::new(Alignment::TOP_LEFT, container),
+        )
+        .into()
+    };
+    let bounds = Constraints::tight(Size::new(320., 240.));
+    let mut runtime = Runtime::new(scene(255, false)).unwrap();
+    runtime.run_frame(bounds).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let editor = runtime.tree().element_with_key(&key).unwrap();
+    let render = runtime.tree().render_id(editor).unwrap();
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let _ = runtime.handle_input(InputEvent::Pointer {
+            phase,
+            position: Offset::new(20., 16.),
+        });
+    }
+    runtime.run_frame(bounds).unwrap();
+    let client = runtime.flutter_text_input_configuration().unwrap().0;
+    runtime.take_text_input_commands();
+    let range = TextSelection::new(1, 3);
+    text.set_selection(range);
+    for (alpha, foreground) in [
+        (128, true),
+        (0, false),
+        (255, true),
+        (128, false),
+        (255, false),
+    ] {
+        runtime
+            .schedule_update(root, scene(alpha, foreground))
+            .unwrap();
+        runtime.run_frame(bounds).unwrap();
+        assert_eq!(runtime.tree().element_with_key(&key), Some(editor));
+        assert_eq!(runtime.tree().render_id(editor), Some(render));
+        assert_eq!(runtime.focused_element(), Some(editor));
+        assert!(focus.has_primary_focus());
+        assert_eq!(
+            runtime.flutter_text_input_configuration().unwrap().0,
+            client
+        );
+        assert_eq!(text.selection(), range);
+        assert!(
+            !runtime
+                .take_text_input_commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    TextInputCommand::SetClient { .. }
+                        | TextInputCommand::Hide { .. }
+                        | TextInputCommand::Clear { .. }
+                ))
+        );
+    }
+    let key = KeyboardKey::Named(NamedKey::Backspace);
+    assert!(runtime.dispatch_keyboard_event(KeyboardEvent::key_down(key, Code::Backspace)));
+    assert_eq!(text.text(), "dft");
+}

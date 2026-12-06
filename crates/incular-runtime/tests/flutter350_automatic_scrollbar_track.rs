@@ -112,3 +112,173 @@ fn automatic_track_motion_or_cancel_does_not_restart_an_accepted_page() {
         assert_eq!(scene.controller.offset(), 500.);
     }
 }
+
+#[test]
+fn a_live_direction_change_moves_the_thumb_and_its_pointer_owner() {
+    use incular_widgets::{CustomScrollView, Sliver, SliverToBoxAdapter};
+
+    for use_sliver in [false, true] {
+        let controller = ScrollController::new();
+        let child = || Widget::box_(Size::new(80., 480.), Color::WHITE);
+        let view = if use_sliver {
+            Widget::from(
+                CustomScrollView::new([
+                    Box::new(SliverToBoxAdapter::new(child())) as Box<dyn Sliver>
+                ])
+                .controller(controller.clone()),
+            )
+        } else {
+            Widget::from(SingleChildScrollView::new(child()).controller(controller.clone()))
+        }
+        .with_key("viewport");
+        let build = |direction| {
+            Directionality::new(
+                direction,
+                ScrollConfiguration::new(view.clone())
+                    .behavior(ScrollBehavior::new().platform(TargetPlatform::Linux)),
+            )
+            .into()
+        };
+        let mut runtime = Runtime::new(build(TextDirection::Ltr)).unwrap();
+        let size = Constraints::tight(Size::new(80., 96.));
+        let origin = Instant::now();
+        runtime.run_frame_at(size, origin).unwrap();
+        assert!(controller.jump_to(20.));
+        runtime
+            .run_frame_at(size, origin + Duration::from_millis(1))
+            .unwrap();
+        runtime
+            .run_frame_at(size, origin + Duration::from_millis(401))
+            .unwrap();
+        let id = runtime.tree().element_with_key(&"viewport".into()).unwrap();
+
+        let root = runtime.tree().root().unwrap();
+        runtime
+            .schedule_update(root, build(TextDirection::Rtl))
+            .unwrap();
+        runtime
+            .run_frame_at(size, origin + Duration::from_millis(402))
+            .unwrap();
+        assert_eq!(
+            runtime.tree().element_with_key(&"viewport".into()),
+            Some(id)
+        );
+        assert_eq!(controller.offset(), 20.);
+
+        let pointer = |runtime: &mut Runtime, phase, x, y| {
+            runtime.tree_mut().automatic_scrollbar_pointer_with_kind(
+                phase,
+                Offset::new(x, y),
+                PointerDeviceKind::Touch,
+            )
+        };
+        assert!(!pointer(&mut runtime, PointerPhase::Down, 77., 12.));
+        assert!(pointer(&mut runtime, PointerPhase::Down, 3., 12.));
+        assert!(runtime.tree().scrollbar_drag_diagnostics().active);
+        assert!(pointer(&mut runtime, PointerPhase::Move, 3., 22.));
+        assert!(controller.offset() > 20.);
+        assert!(pointer(&mut runtime, PointerPhase::Up, 3., 22.));
+        assert!(!runtime.tree().scrollbar_drag_diagnostics().active);
+    }
+}
+
+#[test]
+fn a_held_thumb_tracks_pointer_delta_when_its_track_moves() {
+    use incular_config::{Axis, EdgeInsets};
+    use incular_core::PRIMARY_POINTER_BUTTON;
+    use incular_widgets::{
+        CustomScrollView, MediaQuery, MediaQueryData, RawPointerEvent, Sliver, SliverToBoxAdapter,
+    };
+
+    for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+        let scroll = ScrollController::new();
+        let viewport = Size::new(96., 80.);
+        let constraints = Constraints::tight(viewport);
+        let view = CustomScrollView::new([Box::new(SliverToBoxAdapter::new(Widget::box_(
+            Size::new(480., 80.),
+            Color::WHITE,
+        ))) as Box<dyn Sliver>])
+        .scroll_direction(Axis::Horizontal)
+        .controller(scroll.clone());
+        let desktop = ScrollConfiguration::new(view)
+            .behavior(ScrollBehavior::new().platform(TargetPlatform::Linux));
+        let initial = EdgeInsets {
+            left: 8.,
+            top: 4.,
+            right: 12.,
+            bottom: 6.,
+        };
+        let shifted = EdgeInsets {
+            left: 16.,
+            right: 4.,
+            ..initial
+        };
+        let build = |padding| {
+            Directionality::new(
+                direction,
+                MediaQuery::new(
+                    MediaQueryData {
+                        viewport,
+                        safe_insets: padding,
+                        view_padding: padding,
+                        ..Default::default()
+                    },
+                    desktop.clone(),
+                ),
+            )
+            .into()
+        };
+
+        let now = Instant::now();
+        let time = |ms| now + Duration::from_millis(ms);
+        let mut runtime = Runtime::new(build(initial)).unwrap();
+        runtime.run_frame_at(constraints, time(0)).unwrap();
+        assert!(scroll.jump_to(96.));
+        runtime.run_frame_at(constraints, time(1)).unwrap();
+        runtime.run_frame_at(constraints, time(401)).unwrap();
+        let rtl = direction == TextDirection::Rtl;
+        let start = if rtl { 60. } else { 30. };
+        let sign = if rtl { -1. } else { 1. };
+        let contact = |runtime: &mut Runtime, phase, x, ms| {
+            runtime.handle_raw_pointer_event(
+                RawPointerEvent::new(
+                    1,
+                    0,
+                    PointerDeviceKind::Mouse,
+                    if phase == PointerPhase::Up {
+                        0
+                    } else {
+                        PRIMARY_POINTER_BUTTON
+                    },
+                    Offset::new(x, 70.),
+                    phase,
+                    time(ms),
+                )
+                .with_button(
+                    matches!(phase, PointerPhase::Down | PointerPhase::Up)
+                        .then_some(PRIMARY_POINTER_BUTTON),
+                ),
+            );
+            runtime.run_frame_at(constraints, time(ms)).unwrap();
+        };
+        contact(&mut runtime, PointerPhase::Down, start, 402);
+        assert!(runtime.tree().scrollbar_drag_diagnostics().active);
+        contact(&mut runtime, PointerPhase::Move, start + sign * 14.5, 410);
+        assert_eq!(scroll.offset(), 192.);
+        let root = runtime.tree().root().unwrap();
+        runtime.schedule_update(root, build(shifted)).unwrap();
+        runtime.run_frame_at(constraints, time(415)).unwrap();
+        assert_eq!(scroll.offset(), 192.);
+        assert!(runtime.tree().scrollbar_drag_diagnostics().active);
+        contact(&mut runtime, PointerPhase::Move, start + sign * 15.5, 420);
+        let expected = 192. + 384. / 58.;
+        assert!(
+            (scroll.offset() - expected).abs() < 0.0001,
+            "{direction:?}: {}",
+            scroll.offset()
+        );
+        contact(&mut runtime, PointerPhase::Up, start + sign * 15.5, 425);
+        assert!((scroll.offset() - expected).abs() < 0.0001);
+        assert!(!runtime.tree().scrollbar_drag_diagnostics().active);
+    }
+}

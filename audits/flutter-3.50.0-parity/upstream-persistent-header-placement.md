@@ -90,12 +90,74 @@ The pinned :36, :70, and :105 originals and both supplemental
 Native evidence: 13 persistent-header, 30 resizing-header, 4 floating-header,
 and 23 snap-header tests, all focused.
 
-## Open Dart diagnostics comparison
+## Delegate build timing and standalone viewports
 
-The pinned :484 original passed. It replaces a live delegate getter
-with one that throws during `toStringDeep`, then requires an inline
-`EXCEPTION (FlutterError)` property while the render-tree dump continues.
-Incular currently supplies persistent header extent numbers directly
-rather than callable property getters, and has no equivalent Dart-style
-render-tree dump. The normal pinned layout has been compared; the
-exception-isolation and diagnostic output are not paired.
+The pinned authored probe creates the persistent header descriptor
+without executing its delegate. Layout calls it once with (0, false);
+scrolling to 37 pixels calls it once with (37, false), preserving the
+child and taking its height from 200 to 163 pixels. A cross-axis relayout
+at 500 pixels remeasures the same child without another delegate call.
+
+Incular used to call the app during descriptor construction and call it
+again on layout. In its standalone Sliver viewport, the initial
+descriptor was then rendered as a fixed header instead of retaining the
+delegate. Both mounted Rust paths now use the actual layout callback
+and keep its last descriptor for an unchanged shrink/overlap pair.
+Fresh delegate descriptors and child measurement invalidation can
+rebuild it. The pinned authored probe and all 16 persistent header
+widget cases passed; this is not an additional upstream registration.
+
+## Short children in scrolling persistent headers
+
+The authored pinned probe gives an unpinned, nonfloating header a
+200-pixel scroll extent and a 30-pixel child. The child stays 30 pixels
+tall and a physical tap in the gap at y=40 does not reach it. After a
+190-pixel scroll, the same child is at y=−20, the body starts at y=10,
+and only the visible 10 pixels accept header taps. The available scroll
+range remains 400 pixels throughout.
+
+The native child previously stretched to 200 pixels. It now receives
+a maximum main-axis constraint and contributes its measured size to
+the child position, without changing logical scroll extent. The native
+checks assert actual hit targets at y=10 and y=40, then y=5 and y=15.
+Existing full-height examples now request their intended size explicitly
+in the fixtures, as the Flutter delegates do. All 17 focused persistent
+header checks passed. This comparison is authored and does not change
+coverage totals; it does not change pinned or floating child sizing.
+
+## Short children in pinned and floating headers
+
+The same authored comparison starts at 190 pixels with a 30-pixel
+child in three additional modes. The body remains at y=10 and the
+maximum scroll offset at 400. A plain floating header places the child
+at y=−20; pinned and floating-pinned headers place it at y=0 and accept
+the tap at y=20 above the body. None accepts a tap at y=35.
+
+All three native baselines stretched the child to 80 pixels. The
+plain floating header also shifted it to y=−70. The layout cap
+now preserves the measured child in these modes. A floating-pinned
+header still reserves its minimum paint extent separately from the
+child's actual hit region. This comparison does not exercise invalid
+geometry from an undersized pinned child at zero scroll. It adds
+no upstream registration credit.
+
+## Diagnostics without reentering the header delegate
+
+The unchanged pinned :484 passed. Flutter's getter throws after
+layout; the render-tree dump still contains the committed 200 px
+sliver geometry and child and prints an inline
+`EXCEPTION (FlutterError)` for the failing property.
+
+The mounted Incular fixture uses the same 100–200 px pinned
+extents in an 800 × 600 viewport. It verifies 200 px scroll,
+paint, max-paint, and cache extents, a 100 px obstruction, and
+the same painted 800 × 200 child at (0, 0). The test then arms
+the live Rust header builder to panic if called again and
+requests the actual retained diagnostic subtree twice. Both
+reports include the mounted child and its measured size. They
+do not execute layout or builds, move the child, or invalidate
+the display list. All 21 focused native header tests passed.
+
+This is a paired diagnostic difference. Incular takes typed
+extent values rather than invoking Dart-style overridable
+getters, so there is no exception sentinel for the property.

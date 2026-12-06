@@ -62,6 +62,8 @@ fn affine_oval_edge_has_partial_symmetric_coverage_on_the_gpu() {
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let source = concat!(
         include_str!("../src/clip_math.wgsl"),
+        "const CONVEX_SCAN_POINTS = 8u;\n",
+        include_str!("../src/convex_scan_coverage.wgsl"),
         include_str!("../src/soft_clip.wgsl"),
         r#"
         @vertex

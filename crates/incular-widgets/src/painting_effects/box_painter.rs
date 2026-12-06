@@ -50,6 +50,7 @@ impl BoxDecoration {
         !self.box_shadow.is_empty()
             || self.background_blend_mode.is_some()
             || self.has_aligned_gradient()
+            || (self.gradient.is_some() && self.color.is_some_and(|color| color.alpha != 255))
             || self.directional_border.is_some()
             || self.custom_border.is_some()
             || self.shape == BoxShape::Circle
@@ -123,9 +124,14 @@ impl BoxDecoration {
         rect: Rect,
         aligned: Option<Brush>,
     ) -> Option<DisplayList> {
-        let brush = aligned
-            .or_else(|| self.gradient.clone())
-            .or_else(|| self.color.map(Brush::Solid))?;
+        let gradient = aligned.or_else(|| self.gradient.clone());
+        // With a shader Flutter ignores the paint's RGB, but its alpha
+        // fades the interpolated source. Do not prequantize each stop.
+        let alpha = gradient
+            .as_ref()
+            .and(self.color)
+            .map_or(255, |color| color.alpha);
+        let brush = gradient.or_else(|| self.color.map(Brush::Solid))?;
         let adjusted = match self.border.filter(|_| self.custom_border.is_none()) {
             Some(border) => {
                 let adjusted_side = |side: BorderSide| {
@@ -148,7 +154,13 @@ impl BoxDecoration {
             None => rect,
         };
         let mut canvas = Canvas::default();
+        if alpha != 255 {
+            canvas.save_opacity_layer(Some(adjusted), f32::from(alpha) / 255.);
+        }
         self.fill_box(&mut canvas, adjusted, brush);
+        if alpha != 255 {
+            canvas.restore();
+        }
         Some(canvas.finish())
     }
 
@@ -1350,7 +1362,7 @@ fn circle_rect(center: Offset, radius: f32) -> Rect {
 
 fn circle_path(center: Offset, radius: f32) -> Path {
     let mut builder = Path::builder();
-    builder.rounded_rect(circle_rect(center, radius), CornerRadii::uniform(radius));
+    builder.add_oval(circle_rect(center, radius));
     builder.build()
 }
 
@@ -1487,97 +1499,6 @@ fn image_tile_rects(output: Rect, fundamental: Rect, repeat: crate::ImageRepeat)
     tiles
 }
 
-/// Skia `drawImageNine`: corners unscaled (one decoded pixel is `1 / scale`
-/// logical pixels), edges stretched along one axis, the center along both.
-/// Corners that do not fit shrink proportionally.
-fn paint_nine(
-    canvas: &mut Canvas,
-    paint: &ImagePaint,
-    center: Rect,
-    destination: Rect,
-    pixels: Size,
-) {
-    let scale = paint.scale.max(0.001);
-    // Flutter rounds the scaled center's four edges to decoded pixels.
-    let left = (center.origin.x * scale).round();
-    let top = (center.origin.y * scale).round();
-    let right = ((center.origin.x + center.size.width) * scale).round();
-    let bottom = ((center.origin.y + center.size.height) * scale).round();
-    if left < 0.0 || top < 0.0 || right > pixels.width || bottom > pixels.height {
-        // The pinned Flutter software rasterizer falls back to a whole-image
-        // draw when any edge of the center is outside the decoded bitmap.
-        canvas.image_with_paint(
-            paint.image.clone(),
-            Rect::from_origin_size(Offset::ZERO, pixels),
-            destination,
-            paint.sampling,
-            false,
-            paint.opacity,
-        );
-        return;
-    }
-    let split = |start: f32, end: f32, total: f32, origin: f32, extent: f32| {
-        let (low, high) = (start / scale, (total - end) / scale);
-        let edge = origin + extent;
-        let (first, second) = if low + high >= extent && low + high > 0.0 {
-            // The borders meet at one shared edge. Computing each side
-            // separately can put them out of order by a rounding unit.
-            let split = origin + extent * (low / (low + high));
-            (split, split)
-        } else {
-            let first = origin + low;
-            (first, (edge - high).max(first))
-        };
-        ([0.0, start, end, total], [origin, first, second, edge])
-    };
-    let (sx, dx) = split(
-        left,
-        right,
-        pixels.width,
-        destination.origin.x,
-        destination.size.width,
-    );
-    let (sy, dy) = split(
-        top,
-        bottom,
-        pixels.height,
-        destination.origin.y,
-        destination.size.height,
-    );
-    // A nine-slice edge stretches only its own source texels. Texture
-    // filtering must not sample a neighboring patch just across that edge.
-    let sampling = match paint.sampling {
-        incular_rendering::ImageSampling::Nearest => incular_rendering::ImageSampling::Nearest,
-        _ => incular_rendering::ImageSampling::LinearClamped,
-    };
-    for row in 0..3 {
-        for column in 0..3 {
-            let source = Rect::from_origin_size(
-                Offset::new(sx[column], sy[row]),
-                Size::new(sx[column + 1] - sx[column], sy[row + 1] - sy[row]),
-            );
-            let target = Rect::from_origin_size(
-                Offset::new(dx[column], dy[row]),
-                Size::new(dx[column + 1] - dx[column], dy[row + 1] - dy[row]),
-            );
-            if source.size.width > 0.0
-                && source.size.height > 0.0
-                && target.size.width > 0.0
-                && target.size.height > 0.0
-            {
-                canvas.image_with_paint(
-                    paint.image.clone(),
-                    source,
-                    target,
-                    sampling,
-                    false,
-                    paint.opacity,
-                );
-            }
-        }
-    }
-}
-
 /// Flutter `paintImage` into `rect`, with nine-slicing and the horizontal
 /// flip of `matchTextDirection`.
 pub(crate) fn paint_image(paint: &ImagePaint, rect: Rect) -> DisplayList {
@@ -1690,7 +1611,18 @@ pub(crate) fn paint_image(paint: &ImagePaint, rect: Rect) -> DisplayList {
                 paint.opacity,
             );
         }
-        Some(center) => paint_nine(&mut canvas, paint, center, tile, pixels),
+        Some(center) => canvas.draw_image_nine_scaled(
+            paint.image.clone(),
+            center,
+            tile,
+            scale,
+            incular_rendering::CanvasImagePaint {
+                sampling: paint.sampling,
+                is_anti_alias: false,
+                opacity: paint.opacity,
+                color_filter: None,
+            },
+        ),
     };
     if repeat == crate::ImageRepeat::NoRepeat {
         paint_tile(destination_rect);

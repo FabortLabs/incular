@@ -8,7 +8,8 @@ impl WidgetTree {
     /// Finds the explicit navigator scopes in this view, deepest branch
     /// first. Covered and noncurrent routes no longer participate even if
     /// their elements and their navigator states remain mounted. The
-    /// scan only runs after an actual unhandled back action.
+    /// selected child of an IndexedStack is the only active branch even
+    /// while its siblings keep their navigator state.
     #[doc(hidden)]
     pub fn active_pop_scopes<T>(
         &self,
@@ -42,7 +43,12 @@ impl WidgetTree {
             if let Some(scope) = scope.and_then(&mut select) {
                 pending.push(Visit::Leave(id, scope));
             }
-            pending.extend(element.children.iter().copied().map(Visit::Enter));
+            pending.extend(
+                Self::pop_branch_children(element)
+                    .iter()
+                    .copied()
+                    .map(Visit::Enter),
+            );
         }
         active
     }
@@ -61,6 +67,7 @@ impl WidgetTree {
             return false;
         }
         let mut parent = Some(scope);
+        let mut descendant = None;
         while let Some(id) = parent {
             let Some(element) = self.elements.get(id.0) else {
                 return false;
@@ -68,9 +75,25 @@ impl WidgetTree {
             if !Self::pop_branch_is_current(element) {
                 return false;
             }
+            if let Some(child) = descendant
+                && matches!(element.widget.kind(), WidgetKind::IndexedStack { .. })
+                && !Self::pop_branch_children(element).contains(&child)
+            {
+                return false;
+            }
+            descendant = Some(id);
             parent = element.parent;
         }
         true
+    }
+
+    fn pop_branch_children(element: &super::Element) -> &[ElementId] {
+        match element.widget.kind() {
+            WidgetKind::IndexedStack { index, .. } => index
+                .and_then(|slot| element.children.get(slot))
+                .map_or(&[], std::slice::from_ref),
+            _ => &element.children,
+        }
     }
 
     fn pop_branch_is_current(element: &super::Element) -> bool {

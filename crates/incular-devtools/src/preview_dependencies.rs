@@ -119,7 +119,7 @@ pub(crate) fn write_from_template<'a>(
     output: &Path,
     template: &str,
     projects: impl IntoIterator<Item = &'a Path>,
-) -> Result<(), PreviewDependenciesError> {
+) -> Result<String, PreviewDependenciesError> {
     let mut packages = BTreeMap::new();
     for project in projects {
         let path = std::path::absolute(project)?;
@@ -177,5 +177,5 @@ pub(crate) fn write_from_template<'a>(
     let mut file = tempfile::NamedTempFile::new_in(directory)?;
     file.write_all(body.as_bytes())?;
     file.persist(output).map_err(|error| error.error)?;
-    Ok(())
+    Ok(body)
 }

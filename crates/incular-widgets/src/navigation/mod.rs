@@ -24,8 +24,9 @@ pub use page_storage::{
 };
 pub use pop_scopes::{
     BackButtonListener, NavigatorPopHandler, NavigatorPopHandlerController, PopScope,
-    PopScopeController,
+    PopScopeController, WillPopScope,
 };
+pub(crate) use pop_scopes::{FormPopConfiguration, MountedFormPop};
 pub(crate) use restoration::{RestorationEnvironment, render_restoration_scope};
 pub use restoration::{
     RestorationScopeUnavailable, RootRestorationScope, RootRestorationState,

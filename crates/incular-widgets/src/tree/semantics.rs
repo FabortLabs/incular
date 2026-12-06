@@ -72,6 +72,8 @@ struct MergedSemanticSummary {
     label: String,
     label_attributes: Vec<StringAttribute>,
     routed_value: Option<Box<AttributedString>>,
+    slider_values: Option<Box<MergedSliderValues>>,
+    text_editor: MergedTextEditor,
     direction: Option<TextDirection>,
     heading: Option<u8>,
     validation: SemanticValidationResult,
@@ -81,18 +83,52 @@ struct MergedSemanticSummary {
     focus_block: AccessibilityFocusBlockType,
     custom_actions: Vec<CustomSemanticsActionId>,
     has_custom_callback: bool,
-    standard_actions: u16,
+    standard_actions: u32,
     enabled: Option<bool>,
     checked: Option<CheckedState>,
     selected: Option<bool>,
     expanded: Option<bool>,
     toggled: Option<bool>,
+    required: Option<bool>,
     focusable: bool,
     focused: bool,
     keyboard_focus_action: bool,
     hit_test: SemanticsHitTestBehavior,
     tags: Vec<incular_semantics::SemanticsTag>,
 }
+
+#[derive(Default)]
+enum MergedTextEditor {
+    #[default]
+    Absent,
+    Single(ElementId),
+    Ambiguous,
+}
+
+impl MergedTextEditor {
+    fn add(&mut self, editor: ElementId) {
+        *self = match self {
+            Self::Absent => Self::Single(editor),
+            Self::Single(_) | Self::Ambiguous => Self::Ambiguous,
+        };
+    }
+
+    fn unique(&self) -> Option<ElementId> {
+        match *self {
+            Self::Single(editor) => Some(editor),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct MergedSliderValues {
+    increased: Option<AttributedString>,
+    decreased: Option<AttributedString>,
+}
+
+const MERGED_SLIDER_ACTIONS: [SemanticActionKind; 2] =
+    [SemanticActionKind::Increment, SemanticActionKind::Decrement];
 
 // Stable bit positions for explicitly supplied, argumentless widget callbacks.
 const MERGEABLE_SEMANTIC_ACTIONS: [SemanticActionKind; 11] = [
@@ -108,6 +144,38 @@ const MERGEABLE_SEMANTIC_ACTIONS: [SemanticActionKind; 11] = [
     SemanticActionKind::ScrollUp,
     SemanticActionKind::ScrollDown,
 ];
+
+// Explicit MergeSemantics may borrow these application-supplied handlers.
+// This neither broadens automatic action-fragment merging nor promotes a
+// text editor's implicit clipboard capabilities.
+const MERGED_BOUND_ACTIONS: [SemanticActionKind; 16] = [
+    SemanticActionKind::Focus,
+    SemanticActionKind::ShowOnScreen,
+    SemanticActionKind::Expand,
+    SemanticActionKind::Collapse,
+    SemanticActionKind::Copy,
+    SemanticActionKind::Cut,
+    SemanticActionKind::Paste,
+    SemanticActionKind::SetText,
+    SemanticActionKind::SetSelection,
+    SemanticActionKind::MoveCursorForwardByCharacter,
+    SemanticActionKind::MoveCursorBackwardByCharacter,
+    SemanticActionKind::MoveCursorForwardByWord,
+    SemanticActionKind::MoveCursorBackwardByWord,
+    SemanticActionKind::ScrollToOffset,
+    SemanticActionKind::DidGainAccessibilityFocus,
+    SemanticActionKind::DidLoseAccessibilityFocus,
+];
+const _: () =
+    assert!(MERGEABLE_SEMANTIC_ACTIONS.len() + MERGED_BOUND_ACTIONS.len() <= u32::BITS as usize);
+
+fn merged_standard_actions(mask: u32) -> impl Iterator<Item = SemanticActionKind> {
+    MERGEABLE_SEMANTIC_ACTIONS
+        .into_iter()
+        .chain(MERGED_BOUND_ACTIONS)
+        .enumerate()
+        .filter_map(move |(bit, kind)| (mask & (1 << bit) != 0).then_some(kind))
+}
 
 fn mergeable_callback_mask(callbacks: &SemanticCallbacks) -> u16 {
     MERGEABLE_SEMANTIC_ACTIONS
@@ -126,6 +194,9 @@ impl MergedSemanticSummary {
     fn add_choice_state(&mut self, state: &SemanticState) {
         self.checked = merge_checked_state(self.checked, state.checked);
         self.selected = merge_tristate(self.selected, selected_state(state));
+        self.expanded = merge_tristate(self.expanded, state.expanded);
+        self.toggled = merge_tristate(self.toggled, state.toggled);
+        self.required = merge_tristate(self.required, state.required_state());
     }
 
     fn add_label(
@@ -285,6 +356,9 @@ pub(super) struct SemanticVisit {
     /// The parent's world transform followed by its child content
     /// transform; this element's own offset is not applied yet.
     parent_world: CoreTransform,
+    /// Inherited perspective requires the retained paint matrix instead
+    /// of the ordinary affine bounds path.
+    needs_projection: bool,
     /// Visibility clip inherited from ancestor slivers. Measured bounds
     /// and actions remain intact for cached, hidden semantic nodes.
     viewport_clip: Option<Rect>,
@@ -407,20 +481,64 @@ pub(super) struct SemanticsScratch {
 }
 
 impl WidgetTree {
+    fn effective_semantics_demand(&self) -> bool {
+        self.semantics_enabled || self.has_semantics_debugger()
+    }
+
+    pub(super) fn painter_semantics_demand_before_change(&self) -> Option<bool> {
+        self.painter_semantics_demand
+            .get()
+            .map(|_| self.effective_semantics_demand())
+    }
+
+    pub(super) fn notify_painter_semantics_demand_change(&self, previous: Option<bool>) {
+        let Some(previous) = previous else {
+            return;
+        };
+        let needed = self.effective_semantics_demand();
+        if needed == previous {
+            return;
+        }
+        let demand = self
+            .painter_semantics_demand
+            .get()
+            .expect("demand was already observed");
+        demand
+            .owner_epoch
+            .set(demand.owner_epoch.get().wrapping_add(1));
+        demand.changed.notify();
+    }
+
+    pub(super) fn painter_semantics_revision(&self) -> u64 {
+        self.painter_semantics_demand
+            .get()
+            .map_or(0, |demand| demand.owner_epoch.get())
+    }
+
+    pub(super) fn observe_painter_semantics_demand(&self) -> Option<u64> {
+        let demand = self.painter_semantics_demand.get_or_init(Default::default);
+        demand.changed.track();
+        self.effective_semantics_demand()
+            .then(|| demand.owner_epoch.get())
+    }
+
     /// Enables or disables the semantics pass. Trees start enabled; a native
     /// host disables it while no assistive technology is listening, so
     /// ordinary frames skip collection and the retained semantic graph is
     /// released. A mounted `SemanticsDebugger` keeps collection running.
+    /// After enabling, lay out before collecting size-dependent painter regions.
     pub fn set_semantics_enabled(&mut self, enabled: bool) {
+        let previous_demand = self.painter_semantics_demand_before_change();
         self.semantics_enabled = enabled;
+        self.notify_painter_semantics_demand_change(previous_demand);
         if !enabled {
             #[cfg(debug_assertions)]
             self.semantic_role_issues.clear();
             // Removing nodes one by one keeps the revision monotonic, so a
             // re-enabled projection never mistakes a rebuilt graph for an
             // unchanged one.
-            self.inline_semantic_parking_candidates.clear();
-            for (_, node) in self.parked_inline_semantic_ids.drain() {
+            self.semantic_parking_candidates.clear();
+            for (_, node) in self.parked_mounted_semantic_ids.drain() {
                 let _ = self.semantics.remove(node);
             }
             for (_, node) in self.semantic_ids.drain() {
@@ -737,6 +855,7 @@ impl WidgetTree {
                     parent_text_merge: SemanticTextMerge::None,
                     merges_focus_labels: false,
                     parent_world: entry.parent_world,
+                    needs_projection: false,
                     viewport_clip: None,
                     semantic_bounds_clip: None,
                     sliver_window: None,
@@ -755,6 +874,7 @@ impl WidgetTree {
             parent_text_merge: SemanticTextMerge::None,
             merges_focus_labels: false,
             parent_world: CoreTransform::IDENTITY,
+            needs_projection: false,
             viewport_clip: None,
             semantic_bounds_clip: None,
             sliver_window: None,
@@ -1128,7 +1248,7 @@ impl WidgetTree {
                 actions: build.actions.clone(),
                 children: Vec::new(),
             };
-            let id = if let Some(id) = self.parked_inline_semantic_ids.remove(&build.element) {
+            let id = if let Some(id) = self.parked_mounted_semantic_ids.remove(&build.element) {
                 assert!(self.semantics.restore_parked(id, node));
                 id
             } else {
@@ -1186,6 +1306,14 @@ impl WidgetTree {
                         .iter()
                         .filter(|child| Some(*child) != pane && !is_attached(attached, **child)),
                 );
+            }
+            if matches!(
+                self.element_live(element, "semantic grid remains live")
+                    .widget
+                    .kind(),
+                WidgetKind::TwoDimensionalScrollView { .. }
+            ) {
+                self.assemble_grid_semantic_pane(element, id, &build, child_ids, detached);
             }
             let is_table = match &build {
                 Collected::Full(build) => build.role == SemanticRole::Table,
@@ -1329,17 +1457,17 @@ impl WidgetTree {
         }
         self.remember_semantic_point_order(None, top_level);
         // A detached node takes its semantic subtree with it, except for any
-        // node this pass attached somewhere else. Unplaced inline widgets
-        // keep only the identities of their own live semantic elements.
+        // node this pass attached somewhere else. A still-mounted candidate
+        // can reserve its identity without retaining any exported actions.
         let mut removed_any = false;
         while let Some(id) = detached.pop() {
             if is_attached(attached, id) {
                 continue;
             }
-            let node = if let Some(&element) = self.inline_semantic_parking_candidates.get(&id) {
+            let node = if let Some(&element) = self.semantic_parking_candidates.get(&id) {
                 let parked = self.semantics.park(id);
                 if parked.is_some() {
-                    self.parked_inline_semantic_ids.insert(element, id);
+                    self.parked_mounted_semantic_ids.insert(element, id);
                 }
                 parked
             } else {
@@ -1352,7 +1480,7 @@ impl WidgetTree {
                 detached.extend(node.children);
             }
         }
-        self.inline_semantic_parking_candidates.clear();
+        self.semantic_parking_candidates.clear();
         if removed_any {
             let semantics = &self.semantics;
             self.semantic_ids
@@ -1404,6 +1532,48 @@ impl WidgetTree {
             .any(|child| visit(self, child, &mut count))
     }
 
+    /// An index is a semantic annotation even when the row has nothing
+    /// to say. Recognize paint-only boxes through their simple wrappers
+    /// without walking arbitrary builders, controls or merged content.
+    fn indexed_paint_only_item<'a>(&'a self, mut entry: &'a Element) -> bool {
+        loop {
+            let widget = &entry.widget;
+            let properties = widget.semantic_properties();
+            if properties.explicit.is_some()
+                || properties.label.is_some()
+                || properties.merge_descendants
+                || widget.excludes_semantics_subtree()
+                || properties.callbacks != SemanticCallbacks::default()
+            {
+                return false;
+            }
+            match widget.kind() {
+                WidgetKind::Box { .. } => return entry.children.is_empty(),
+                WidgetKind::Constrained { .. }
+                | WidgetKind::Colored { .. }
+                | WidgetKind::Decorated { .. }
+                    if entry.children.is_empty() =>
+                {
+                    return true;
+                }
+                WidgetKind::Constrained { .. }
+                | WidgetKind::Colored { .. }
+                | WidgetKind::Decorated { .. }
+                | WidgetKind::RepaintBoundary { .. }
+                | WidgetKind::IndexedSemantics { .. } => {
+                    let [child] = entry.children.as_slice() else {
+                        return false;
+                    };
+                    let Some(next) = self.elements.get(child.0) else {
+                        return false;
+                    };
+                    entry = next;
+                }
+                _ => return false,
+            }
+        }
+    }
+
     /// Collects `visit.element`'s semantic node, if any, and queues its
     /// semantic children in reverse so they pop in logical order.
     fn collect_semantics_inner(
@@ -1422,6 +1592,7 @@ impl WidgetTree {
             locale_scope,
             inherited_tags,
             parent_world,
+            needs_projection,
             subtree_focus_blocked,
             parent_text_merge,
             merges_focus_labels,
@@ -1457,6 +1628,25 @@ impl WidgetTree {
             return;
         }
         let child_world = world.then(self.child_content_transform(render_id));
+        let needs_projection =
+            needs_projection && !self.view_space_overlay_roots.contains(&render_id);
+        let projected_children = needs_projection
+            || render.wheel_state().is_some()
+            || matches!(
+                render.object.kind(),
+                RenderKind::Transform {
+                    projection: Some(_),
+                    ..
+                }
+            );
+        let project_clip = |rect| {
+            if needs_projection {
+                let matrix = self.render_world_paint_matrix_with_wheel_projection(render_id, true);
+                super::layout::project_paint_matrix_rect(matrix, rect)
+            } else {
+                project_semantic_rect(world, rect)
+            }
+        };
         if let Some(clips) = &render.parent_sliver_layers {
             for placement in clips.iter() {
                 if placement.hides_semantics() {
@@ -1465,7 +1655,7 @@ impl WidgetTree {
                 let Some(rect) = placement.approximate_clip() else {
                     continue;
                 };
-                let clip = project_semantic_rect(world, rect);
+                let clip = project_clip(rect);
                 semantic_bounds_clip = Some(
                     semantic_bounds_clip
                         .map_or(clip, |outer| outer.intersection(clip).unwrap_or_default()),
@@ -1484,7 +1674,7 @@ impl WidgetTree {
                     .map(|slot| (parent, slot))
             });
         let cached_bounds = (sliver_window.is_some() || semantic_bounds_clip.is_some())
-            .then(|| self.semantic_bounds(render_id, world, child_world));
+            .then(|| self.semantic_bounds(render_id, world, child_world, needs_projection));
         let mut outside_semantic_scope = false;
         if let Some(mut window) = sliver_window {
             let layout_box =
@@ -1524,10 +1714,28 @@ impl WidgetTree {
             cached_bounds.is_some_and(|bounds| !semantic_clip_overlaps(clip, bounds))
         });
         let semantic_bounds = || {
-            let bounds = cached_bounds
-                .unwrap_or_else(|| self.semantic_bounds(render_id, world, child_world));
-            let bounds = semantic_bounds_clip
-                .map_or(bounds, |clip| clip.intersection(bounds).unwrap_or_default());
+            let bounds = cached_bounds.unwrap_or_else(|| {
+                self.semantic_bounds(render_id, world, child_world, needs_projection)
+            });
+            let bounds = semantic_bounds_clip.map_or(bounds, |clip| {
+                if needs_projection {
+                    let local = self.semantic_local_bounds(render_id, render.size);
+                    let matrix = self.projected_semantic_matrix(render_id);
+                    // Flutter carries the approximate clip in the semantic
+                    // parent's space, then intersects in the child's
+                    // space before publishing the projected rectangle.
+                    matrix.inverse().map_or(Rect::default(), |inverse| {
+                        let local_clip = super::layout::project_paint_matrix_rect(inverse, clip);
+                        local
+                            .intersection(local_clip)
+                            .map_or(Rect::default(), |visible| {
+                                super::layout::project_paint_matrix_rect(matrix, visible)
+                            })
+                    })
+                } else {
+                    clip.intersection(bounds).unwrap_or_default()
+                }
+            });
             // Only the published accessibility bounds take the viewport
             // intersection. Show-on-screen still needs the whole target,
             // including the portion this viewport has not exposed yet.
@@ -1542,7 +1750,7 @@ impl WidgetTree {
             .layers
             .approximate_box_paint_clip(render.object.kind(), render.size)
         {
-            let clip = project_semantic_rect(world, local_clip);
+            let clip = project_clip(local_clip);
             Some(semantic_bounds_clip.map_or(clip, |ancestor| {
                 ancestor.intersection(clip).unwrap_or_default()
             }))
@@ -1615,9 +1823,9 @@ impl WidgetTree {
             && !entry.widget.semantic_properties().merge_inline_paragraph
             && !absorbs_descendant_semantics(entry)
             && (if let Some(retained) = retained_id.filter(|_| !scope.content) {
-                self.semantics.node(retained).is_some_and(|node| {
-                    node.state.checked.is_some() || selected_state(&node.state).is_some()
-                })
+                self.semantics
+                    .node(retained)
+                    .is_some_and(|node| choice_state_mask(&node.state) != 0)
             } else {
                 self.has_compatible_choices(element, entry)
             })
@@ -1713,6 +1921,7 @@ impl WidgetTree {
                             subtree_focus_blocked: child_focus_blocked,
                             parent_text_merge: child_text_merge,
                             merges_focus_labels: child_merges_focus_labels,
+                            needs_projection: projected_children,
                             viewport_clip: child_viewport_clip,
                             semantic_bounds_clip: child_bounds_clip,
                             sliver_window: if index < entry.children.len() {
@@ -1762,6 +1971,7 @@ impl WidgetTree {
                         subtree_focus_blocked: child_focus_blocked,
                         parent_text_merge: child_text_merge,
                         merges_focus_labels: child_merges_focus_labels,
+                        needs_projection: projected_children,
                         viewport_clip: child_viewport_clip,
                         semantic_bounds_clip: child_bounds_clip,
                         sliver_window: if index < entry.children.len() {
@@ -1783,48 +1993,47 @@ impl WidgetTree {
         // this item needs its own node to hold separate child boundaries.
         let mut collection = collection;
         let explicit_index = match (entry.widget.kind(), entry.widget.key()) {
-            (WidgetKind::IndexedSemantics { index, .. }, _) => Some(*index),
+            (WidgetKind::IndexedSemantics { index, .. }, _) => Some(Some(*index)),
             // Grid rows are only a materialization detail. Each retained
-            // tile boundary already carries its absolute logical index.
-            (_, Some(Key::GridCell(index))) if collection.is_some() => Some(*index),
+            // tile carries its absolute logical index or the delegate's
+            // opt-out. Neither should inherit the synthetic row index.
+            (_, Some(Key::GridCell(index))) if collection.is_some() => {
+                Some((!entry.widget.omits_sliver_collection_index()).then_some(*index))
+            }
             _ => None,
         };
         if let Some(index) = explicit_index {
             collection = Some(SemanticCollectionContext {
-                item_index: Some(index),
-                set_size: collection.and_then(|context| context.set_size),
+                item_index: index,
+                set_size: index.and(collection.and_then(|context| context.set_size)),
             });
         } else if collection.is_none()
             && let Some((parent, slot)) = direct_sliver
             && let WidgetKind::SliverViewport { config } = parent.widget.kind()
         {
-            let index = parent
-                .sliver_child_semantic_indices()
-                .get(slot)
-                .copied()
-                .flatten();
-            let (item_index, set_size) = if entry
-                .widget
-                .semantic_properties()
-                .sliver_collection_index_excluded
-            {
-                (None, None)
-            } else if config.semantic_indices_skip_separators {
-                // The viewport explicitly left separators unindexed.
-                // Never restore their physical slot through the fallback.
-                (index, index.and(config.semantic_child_count))
-            } else {
-                (
-                    index.or_else(|| {
-                        parent
-                            .sliver_child_ids()
-                            .get(slot)
-                            .filter(|id| !crate::scrolling::is_semantics_anchor(**id))
-                            .and_then(|id| id.item_index())
-                    }),
-                    config.delegate.child_count(),
-                )
-            };
+            let recorded_index = parent.sliver_child_semantic_indices().get(slot).copied();
+            let (item_index, set_size) =
+                if recorded_index == Some(None) || entry.widget.omits_sliver_collection_index() {
+                    // An explicit omission in the layout survives transparent
+                    // viewport wrappers, including the per-row MediaQuery.
+                    (None, None)
+                } else if config.semantic_indices_skip_separators {
+                    // The viewport explicitly left separators unindexed.
+                    // Never restore their physical slot through the fallback.
+                    let index = recorded_index.flatten();
+                    (index, index.and(config.semantic_child_count))
+                } else {
+                    (
+                        recorded_index.unwrap_or_else(|| {
+                            parent
+                                .sliver_child_ids()
+                                .get(slot)
+                                .filter(|id| !crate::scrolling::is_semantics_anchor(**id))
+                                .and_then(|id| id.item_index())
+                        }),
+                        config.delegate.child_count(),
+                    )
+                };
             collection = Some(SemanticCollectionContext {
                 item_index,
                 set_size,
@@ -1918,104 +2127,37 @@ impl WidgetTree {
                 )
             }
             WidgetKind::TextField(spec) => {
-                let value = spec.controller.value();
-                let spoken = self
-                    .editable_span_semantics(render_id)
-                    .and_then(|semantics| semantics.spoken.as_ref());
-                let focused = self.text_field_state_live(render_id).focused;
-                let selection = (spec.enabled && spec.keyboard_selection_enabled)
-                    .then(|| spec.controller.selection_if_set())
-                    .flatten();
-                let mut actions = actions_with_room(&[SemanticActionKind::Focus]);
-                if focused && spec.enabled && spec.keyboard_selection_enabled {
-                    actions.push(SemanticActionKind::SetSelection);
-                }
-                if let Some(selection) = selection {
-                    if selection.extent > 0 {
-                        actions.push(SemanticActionKind::MoveCursorBackwardByCharacter);
-                        actions.push(SemanticActionKind::MoveCursorBackwardByWord);
-                    }
-                    if selection.extent < value.text.len() {
-                        actions.push(SemanticActionKind::MoveCursorForwardByCharacter);
-                        actions.push(SemanticActionKind::MoveCursorForwardByWord);
-                    }
-                }
-                // Flutter advertises setText only on the focused, editable field.
-                if spec.enabled && !spec.read_only && focused {
-                    actions.push(SemanticActionKind::SetText);
-                }
-                // The selection controls own clipboard affordances even when
-                // their toolbar is closed. A bare editor has no such controls.
-                if focused
-                    && !spec.obscure_text
-                    && selection.is_some_and(|s| !s.is_collapsed())
-                    && let Some(options) = editor_semantic_clipboard_options(spec)
-                {
-                    if options.copy {
-                        actions.push(SemanticActionKind::Copy);
-                    }
-                    if options.cut && !spec.read_only {
-                        actions.push(SemanticActionKind::Cut);
-                    }
-                }
-                if focused && selection.is_some() && self.semantic_pasteable_editor == Some(element)
-                {
-                    actions.push(SemanticActionKind::Paste);
-                }
+                let (role, value, state, actions) =
+                    self.editor_semantics(element, entry, render, spec);
+                (Some(role), None, Some(value), state, actions)
+            }
+            WidgetKind::SliverViewport { config }
+                if config.controller.is_fixed_viewport_offset() =>
+            {
+                // A raw fixed offset is placement, not a scrollable control.
+                // Keep the viewport's semantic children and clipping, but do
+                // not publish a scroll position or actions a host cannot use.
                 (
-                    Some(if spec.multiline {
-                        SemanticRole::TextArea
-                    } else {
-                        SemanticRole::TextField
-                    }),
+                    Some(SemanticRole::GenericContainer),
                     None,
-                    Some(if spec.obscure_text {
-                        super::text::with_text_field_display(
-                            &spec.controller,
-                            "",
-                            Some(spec.obscuring_character),
-                            str::to_owned,
-                        )
-                    } else {
-                        spoken.map_or(value.text, |spoken| spoken.as_str().to_owned())
-                    }),
-                    SemanticState {
-                        enabled: spec.enabled,
-                        text_attributes: spoken
-                            .filter(|spoken| !spoken.attributes().is_empty())
-                            .map(|spoken| {
-                                Arc::new(incular_semantics::SemanticTextAttributes {
-                                    value: spoken.attributes().to_vec(),
-                                    ..Default::default()
-                                })
-                            }),
-                        focused,
-                        focusable: spec.enabled,
-                        editable: spec.enabled && !spec.read_only,
-                        input_type: match self.editable_input_type(entry, spec) {
-                            incular_platform::TextInputType::Phone => SemanticsInputType::Phone,
-                            incular_platform::TextInputType::Email => SemanticsInputType::Email,
-                            incular_platform::TextInputType::Url => SemanticsInputType::Url,
-                            _ => SemanticsInputType::Text,
-                        },
-                        multiline: spec.multiline,
-                        obscured: spec.obscure_text,
-                        read_only: spec.read_only,
-                        text_direction: match render.object.kind() {
-                            RenderKind::TextField(field) => Some(field.text_direction),
-                            _ => None,
-                        },
-                        selection: selection.map(|selection| SemanticTextSelection {
-                            base: selection.base,
-                            extent: selection.extent,
-                        }),
-                        ..SemanticState::default()
-                    },
-                    actions,
+                    None,
+                    SemanticState::default(),
+                    Vec::new(),
                 )
             }
-            WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. } => {
+            WidgetKind::Scroll { .. }
+            | WidgetKind::SliverViewport { .. }
+            | WidgetKind::ListWheelScrollView { .. } => {
                 let (state, actions) = semantic_scroll_state_and_actions(render.object.kind());
+                (Some(SemanticRole::ScrollView), None, None, state, actions)
+            }
+            WidgetKind::TwoDimensionalScrollView { .. }
+                if let RenderKind::TwoDimensionalScrollView { config } = render.object.kind()
+                    && !config.exclude_from_semantics =>
+            {
+                let [_, (controller, axis, reverse, physics)] = config.scroll_interactions();
+                let (state, actions) =
+                    semantic_scroll_position(controller, axis, reverse, None, physics);
                 (Some(SemanticRole::ScrollView), None, None, state, actions)
             }
             WidgetKind::IndexedSemantics { .. }
@@ -2039,7 +2181,7 @@ impl WidgetTree {
                         gesture_semantic_callbacks(kind)
                             .is_some_and(|cb| gesture_supports(cb, policy, action))
                             || self
-                                .raw_default_gesture_callbacks(element, entry.widget.kind(), action)
+                                .raw_default_gesture_callbacks(element, entry, action)
                                 .is_some()
                     })
                     .collect();
@@ -2073,7 +2215,7 @@ impl WidgetTree {
             // A gesture that owns the node has already advertised its own
             // actions. A Focus owner is borrowing its descendant's actions.
             if gesture != element && !self.pointer_actions_blocked(gesture) {
-                merged.standard_actions |= actions;
+                merged.standard_actions |= u32::from(actions);
             }
         }
         if let Some(node) = focus_annotation {
@@ -2198,7 +2340,7 @@ impl WidgetTree {
                     );
                 }
                 if !self.pointer_actions_blocked(child) {
-                    merged.standard_actions |= mask;
+                    merged.standard_actions |= u32::from(mask);
                 }
             }
         }
@@ -2227,6 +2369,33 @@ impl WidgetTree {
             }
         }
         apply_routed_semantic_value(merged.routed_value.take(), &mut value, &mut state);
+        if let Some(values) = merged.slider_values.take() {
+            if role == Some(SemanticRole::GenericContainer) {
+                role = Some(SemanticRole::Slider);
+            }
+            values.apply(&mut state);
+        }
+        if explicitly_merges
+            && role == Some(SemanticRole::GenericContainer)
+            && let Some(editor) = merged.text_editor.unique()
+            && let Some(editor_entry) = self.elements.get(editor.0)
+            && let WidgetKind::TextField(spec) = editor_entry.widget.kind()
+            && let Some(editor_render) = self.renders.get(editor_entry.render.0)
+        {
+            let (editor_role, editor_value, mut editor_state, editor_actions) =
+                self.editor_semantics(editor, editor_entry, editor_render, spec);
+            role = Some(editor_role);
+            value.get_or_insert(editor_value);
+            overlay_semantic_state(&mut editor_state, &state);
+            state = editor_state;
+            if !self.pointer_actions_blocked(editor) {
+                for (bit, action) in MERGED_BOUND_ACTIONS.into_iter().enumerate() {
+                    if merged_editor_action(action) && editor_actions.contains(&action) {
+                        merged.standard_actions |= 1 << (MERGEABLE_SEMANTIC_ACTIONS.len() + bit);
+                    }
+                }
+            }
+        }
         if properties.label.is_none()
             && properties
                 .explicit
@@ -2323,6 +2492,7 @@ impl WidgetTree {
         }
         state.expanded = merge_tristate(state.expanded, merged.expanded);
         state.toggled = merge_tristate(state.toggled, merged.toggled);
+        state.set_required_state(merge_tristate(state.required_state(), merged.required));
         if state.hit_test_behavior == SemanticsHitTestBehavior::Defer {
             state.hit_test_behavior = merged.hit_test;
         }
@@ -2449,7 +2619,7 @@ impl WidgetTree {
                     action,
                     &entry.widget.semantic_properties().callbacks,
                 ) || self
-                    .raw_default_gesture_callbacks(element, entry.widget.kind(), action)
+                    .raw_default_gesture_callbacks(element, entry, action)
                     .is_some()
                 {
                     state.blocked_user_actions.add(action);
@@ -2458,10 +2628,10 @@ impl WidgetTree {
             if focus_action {
                 state.blocked_user_actions.add(SemanticActionKind::Focus);
             }
-            for (bit, kind) in MERGEABLE_SEMANTIC_ACTIONS.into_iter().enumerate() {
-                if merged.standard_actions & (1 << bit) != 0 {
-                    state.blocked_user_actions.add(kind);
-                }
+            for kind in merged_standard_actions(merged.standard_actions)
+                .filter(|kind| !kind.is_accessibility_focus_notification())
+            {
+                state.blocked_user_actions.add(kind);
             }
             if merged.has_custom_callback {
                 state.blocked_user_actions.add(SemanticActionKind::Custom);
@@ -2474,6 +2644,13 @@ impl WidgetTree {
                         .callbacks
                         .supports(*action)
             });
+            for kind in merged_standard_actions(merged.standard_actions)
+                .filter(|kind| kind.is_accessibility_focus_notification())
+            {
+                if !actions.contains(&kind) {
+                    actions.push(kind);
+                }
+            }
             state.custom_actions = Box::default();
             state.implicit_show_on_screen = false;
         } else {
@@ -2489,7 +2666,7 @@ impl WidgetTree {
                     *action,
                     &entry.widget.semantic_properties().callbacks,
                 ) || self
-                    .raw_default_gesture_callbacks(element, entry.widget.kind(), *action)
+                    .raw_default_gesture_callbacks(element, entry, *action)
                     .is_some()
             });
             if absorbs_descendant_semantics(entry)
@@ -2498,8 +2675,8 @@ impl WidgetTree {
             {
                 actions.push(SemanticActionKind::Activate);
             }
-            for (bit, kind) in MERGEABLE_SEMANTIC_ACTIONS.into_iter().enumerate() {
-                if merged.standard_actions & (1 << bit) != 0 && !actions.contains(&kind) {
+            for kind in merged_standard_actions(merged.standard_actions) {
+                if !actions.contains(&kind) {
                     actions.push(kind);
                 }
             }
@@ -2520,6 +2697,14 @@ impl WidgetTree {
                 Arc::make_mut(state.text_attributes.get_or_insert_with(Arc::default)).label =
                     group.label_attributes;
             }
+        }
+        if role.is_none()
+            && collection.is_some_and(|context| context.item_index.is_some())
+            && (direct_sliver.is_some()
+                || matches!(entry.widget.kind(), WidgetKind::IndexedSemantics { .. }))
+            && self.indexed_paint_only_item(entry)
+        {
+            role = Some(SemanticRole::GenericContainer);
         }
         if joins_text_merge
             || outside_semantic_scope
@@ -2631,6 +2816,7 @@ impl WidgetTree {
                     subtree_focus_blocked: child_focus_blocked,
                     parent_text_merge: child_text_merge,
                     merges_focus_labels: child_merges_focus_labels,
+                    needs_projection: projected_children,
                     viewport_clip: child_viewport_clip,
                     semantic_bounds_clip: child_bounds_clip,
                     sliver_window: if index < entry.children.len() {
@@ -2884,11 +3070,18 @@ impl WidgetTree {
             let Some(entry) = self.elements.get(parent.0) else {
                 return false;
             };
-            if matches!(
-                entry.widget.kind(),
-                WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }
-            ) {
-                return true;
+            match entry.widget.kind() {
+                WidgetKind::Scroll { .. }
+                | WidgetKind::ListWheelScrollView { .. }
+                | WidgetKind::TwoDimensionalScrollView { .. } => {
+                    return true;
+                }
+                WidgetKind::SliverViewport { config }
+                    if !config.controller.is_fixed_viewport_offset() =>
+                {
+                    return true;
+                }
+                _ => {}
             }
             current = entry.parent;
         }
@@ -3001,8 +3194,7 @@ impl WidgetTree {
         if !is_label_gesture_detector(entry.widget.kind()) {
             return None;
         }
-        let properties = entry.widget.semantic_properties();
-        if properties != &Default::default() {
+        if !has_only_gesture_label_metadata(&entry.widget) {
             return None;
         }
         let mut gesture = if super::focus::annotated_focus_node(entry.widget.kind()).is_some() {
@@ -3019,8 +3211,9 @@ impl WidgetTree {
             let child = *child;
             element = child;
             entry = self.elements.get(child.0)?;
-            let properties = entry.widget.semantic_properties();
-            if !self.can_contribute_merged_semantics(entry) || properties != &Default::default() {
+            if !self.can_contribute_merged_semantics(entry)
+                || !has_only_gesture_label_metadata(&entry.widget)
+            {
                 return None;
             }
             let kind = entry.widget.kind();
@@ -3050,7 +3243,7 @@ impl WidgetTree {
             .filter(|&action| {
                 callbacks.is_some_and(|callbacks| gesture_supports(callbacks, policy, action))
                     || self
-                        .raw_default_gesture_callbacks(element, kind, action)
+                        .raw_default_gesture_callbacks(element, entry, action)
                         .is_some()
             })
         {
@@ -3091,6 +3284,7 @@ impl WidgetTree {
             | WidgetKind::SelectableText { .. }
             | WidgetKind::TextField(_)
             | WidgetKind::Scroll { .. }
+            | WidgetKind::ListWheelScrollView { .. }
             | WidgetKind::SliverViewport { .. } => true,
             WidgetKind::Image { .. } => properties.label.is_some(),
             kind @ (WidgetKind::Gesture { .. } | WidgetKind::RawInput { .. }) => {
@@ -3101,7 +3295,7 @@ impl WidgetTree {
                         })
                     })
                     || GestureSemanticPolicy::ACTIONS.into_iter().any(|action| {
-                        self.raw_default_gesture_callbacks(element, entry.widget.kind(), action)
+                        self.raw_default_gesture_callbacks(element, entry, action)
                             .is_some()
                     })
             }
@@ -3341,6 +3535,7 @@ impl WidgetTree {
                     | WidgetKind::TextField(_)
                     | WidgetKind::SelectableText { .. }
                     | WidgetKind::Scroll { .. }
+                    | WidgetKind::ListWheelScrollView { .. }
                     | WidgetKind::SliverViewport { .. }
                     | WidgetKind::Table { .. }
             )
@@ -3443,6 +3638,7 @@ impl WidgetTree {
                     | WidgetKind::TextField(_)
                     | WidgetKind::SelectableText { .. }
                     | WidgetKind::Scroll { .. }
+                    | WidgetKind::ListWheelScrollView { .. }
                     | WidgetKind::SliverViewport { .. }
                     | WidgetKind::Table { .. }
             ) {
@@ -3464,6 +3660,12 @@ impl WidgetTree {
                             checked: state.checked,
                             selected: state.selected,
                             has_selected_state: state.has_selected_state,
+                            expanded: state.expanded,
+                            toggled: state.toggled,
+                            required: state.required,
+                            has_required_state: state.has_required_state,
+                            enabled: state.enabled,
+                            has_enabled_state: state.has_enabled_state,
                             ..SemanticState::default()
                         };
             }
@@ -3492,6 +3694,7 @@ impl WidgetTree {
                                 | WidgetKind::TextField(_)
                                 | WidgetKind::SelectableText { .. }
                                 | WidgetKind::Scroll { .. }
+                                | WidgetKind::ListWheelScrollView { .. }
                                 | WidgetKind::SliverViewport { .. }
                                 | WidgetKind::Table { .. }
                         );
@@ -3516,6 +3719,7 @@ impl WidgetTree {
                                 | WidgetKind::RawInput { .. }
                                 | WidgetKind::Image { .. }
                                 | WidgetKind::Scroll { .. }
+                                | WidgetKind::ListWheelScrollView { .. }
                                 | WidgetKind::SliverViewport { .. }
                                 | WidgetKind::Table { .. }
                         );
@@ -3565,6 +3769,7 @@ impl WidgetTree {
                             | WidgetKind::TextField(_)
                             | WidgetKind::SelectableText { .. }
                             | WidgetKind::Scroll { .. }
+                            | WidgetKind::ListWheelScrollView { .. }
                             | WidgetKind::SliverViewport { .. }
                             | WidgetKind::Table { .. }
                     )
@@ -3677,8 +3882,7 @@ impl WidgetTree {
             return true;
         }
         if let Some(explicit) = &entry.widget.semantic_properties().explicit {
-            let mask = u8::from(explicit.state.checked.is_some())
-                | (u8::from(selected_state(&explicit.state).is_some()) << 1);
+            let mask = choice_state_mask(&explicit.state);
             if *occupied & mask != 0 {
                 // Flutter treats two declarations of the same choice
                 // state as a conflict even when both values are equal.
@@ -3702,6 +3906,7 @@ impl WidgetTree {
         }
         if let Some(explicit) = &entry.widget.semantic_properties().explicit {
             merged.add_choice_state(&explicit.state);
+            merged.enabled = merge_tristate(merged.enabled, explicit.state.enabled_state());
         }
         if let Some(label) = element_own_label(entry) {
             merged.add_label(
@@ -3895,6 +4100,109 @@ impl WidgetTree {
         true
     }
 
+    fn editor_semantics(
+        &self,
+        element: ElementId,
+        entry: &Element,
+        render: &RenderNode,
+        spec: &super::specs::TextFieldSpec,
+    ) -> (SemanticRole, String, SemanticState, Vec<SemanticActionKind>) {
+        let render_id = entry.render;
+        let value = spec.controller.value();
+        let spoken = self
+            .editable_span_semantics(render_id)
+            .and_then(|semantics| semantics.spoken.as_ref());
+        let focused = self.text_field_state_live(render_id).focused;
+        let selection = (spec.enabled && spec.keyboard_selection_enabled)
+            .then(|| spec.controller.selection_if_set())
+            .flatten();
+        let mut actions = actions_with_room(&[SemanticActionKind::Focus]);
+        if focused && spec.enabled && spec.keyboard_selection_enabled {
+            actions.push(SemanticActionKind::SetSelection);
+        }
+        if let Some(selection) = selection {
+            if selection.extent > 0 {
+                actions.push(SemanticActionKind::MoveCursorBackwardByCharacter);
+                actions.push(SemanticActionKind::MoveCursorBackwardByWord);
+            }
+            if selection.extent < value.text.len() {
+                actions.push(SemanticActionKind::MoveCursorForwardByCharacter);
+                actions.push(SemanticActionKind::MoveCursorForwardByWord);
+            }
+        }
+        // Flutter advertises setText only on the focused, editable field.
+        if spec.enabled && !spec.read_only && focused {
+            actions.push(SemanticActionKind::SetText);
+        }
+        // The selection controls own clipboard affordances even when
+        // their toolbar is closed. A bare editor has no such controls.
+        if focused
+            && !spec.obscure_text
+            && selection.is_some_and(|s| !s.is_collapsed())
+            && let Some(options) = editor_semantic_clipboard_options(spec)
+        {
+            if options.copy {
+                actions.push(SemanticActionKind::Copy);
+            }
+            if options.cut && !spec.read_only {
+                actions.push(SemanticActionKind::Cut);
+            }
+        }
+        if focused && selection.is_some() && self.semantic_pasteable_editor == Some(element) {
+            actions.push(SemanticActionKind::Paste);
+        }
+        (
+            if spec.multiline {
+                SemanticRole::TextArea
+            } else {
+                SemanticRole::TextField
+            },
+            if spec.obscure_text {
+                super::text::with_text_field_display(
+                    &spec.controller,
+                    "",
+                    Some(spec.obscuring_character),
+                    str::to_owned,
+                )
+            } else {
+                spoken.map_or(value.text, |spoken| spoken.as_str().to_owned())
+            },
+            SemanticState {
+                enabled: spec.enabled,
+                text_attributes: spoken.filter(|spoken| !spoken.attributes().is_empty()).map(
+                    |spoken| {
+                        Arc::new(incular_semantics::SemanticTextAttributes {
+                            value: spoken.attributes().to_vec(),
+                            ..Default::default()
+                        })
+                    },
+                ),
+                focused,
+                focusable: spec.enabled,
+                editable: spec.enabled && !spec.read_only,
+                input_type: match self.editable_input_type(entry, spec) {
+                    incular_platform::TextInputType::Phone => SemanticsInputType::Phone,
+                    incular_platform::TextInputType::Email => SemanticsInputType::Email,
+                    incular_platform::TextInputType::Url => SemanticsInputType::Url,
+                    _ => SemanticsInputType::Text,
+                },
+                multiline: spec.multiline,
+                obscured: spec.obscure_text,
+                read_only: spec.read_only,
+                text_direction: match render.object.kind() {
+                    RenderKind::TextField(field) => Some(field.text_direction),
+                    _ => None,
+                },
+                selection: selection.map(|selection| SemanticTextSelection {
+                    base: selection.base,
+                    extent: selection.extent,
+                }),
+                ..SemanticState::default()
+            },
+            actions,
+        )
+    }
+
     fn push_merged_semantics(&self, element: ElementId, merged: &mut MergedSemanticSummary) {
         let Some(entry) = self.elements.get(element.0) else {
             return;
@@ -3906,6 +4214,9 @@ impl WidgetTree {
             return;
         }
         if entry.widget.semantic_properties().merge_inline_paragraph {
+            // Inline paragraph fragments contribute labels, not an editor
+            // target. The dispatch walk also skips this fragment subtree.
+            let editor = std::mem::take(&mut merged.text_editor);
             with_recursive_tree_stack(|| {
                 self.push_ordered_inline_paragraph_labels(
                     element,
@@ -3913,7 +4224,11 @@ impl WidgetTree {
                     Self::push_merged_semantics,
                 );
             });
+            merged.text_editor = editor;
             return;
+        }
+        if self.is_merged_text_editor(entry) {
+            merged.text_editor.add(element);
         }
         if let Some(label) = element_own_label(entry) {
             merged.add_label(
@@ -3930,8 +4245,20 @@ impl WidgetTree {
                 .and_then(|node| node.state.text_direction);
         }
         let callbacks = &entry.widget.semantic_properties().callbacks;
-        if !callbacks.custom.is_empty() && !self.pointer_actions_blocked(element) {
-            merged.add_custom_actions(callbacks);
+        if !callbacks.custom.is_empty() || !callbacks.bound.is_empty() {
+            let blocked = self.pointer_actions_blocked(element);
+            if !blocked {
+                merged.add_custom_actions(callbacks);
+            }
+            for (bit, kind) in MERGED_BOUND_ACTIONS.into_iter().enumerate() {
+                // Focus notifications are platform lifecycle events, not
+                // user actions such as activation or clipboard requests.
+                if (!blocked || kind.is_accessibility_focus_notification())
+                    && callbacks.supports(kind)
+                {
+                    merged.standard_actions |= 1 << (MERGEABLE_SEMANTIC_ACTIONS.len() + bit);
+                }
+            }
         }
         if let Some(node) = self.merged_keyboard_focus_node(element, entry) {
             merged.focusable = true;
@@ -3940,9 +4267,21 @@ impl WidgetTree {
                 self.focus_semantic_actions_enabled && !self.pointer_actions_blocked(element);
         }
         if let Some(explicit) = &entry.widget.semantic_properties().explicit {
+            if explicit.role == SemanticRole::Slider {
+                take_routed_semantic_value(entry, merged);
+                merged
+                    .slider_values
+                    .get_or_insert_with(Box::default)
+                    .absorb(&explicit.state);
+                if !self.pointer_actions_blocked(element) {
+                    for (bit, kind) in MERGEABLE_SEMANTIC_ACTIONS.into_iter().enumerate() {
+                        if MERGED_SLIDER_ACTIONS.contains(&kind) && callbacks.supports(kind) {
+                            merged.standard_actions |= 1 << bit;
+                        }
+                    }
+                }
+            }
             merged.add_choice_state(&explicit.state);
-            merged.expanded = merge_tristate(merged.expanded, explicit.state.expanded);
-            merged.toggled = merge_tristate(merged.toggled, explicit.state.toggled);
             if explicit
                 .state
                 .declared_input_focusable()
@@ -4089,11 +4428,7 @@ impl WidgetTree {
             SemanticActionKind::Activate,
             &entry.widget.semantic_properties().callbacks,
         ) || self
-            .raw_default_gesture_callbacks(
-                element,
-                entry.widget.kind(),
-                SemanticActionKind::Activate,
-            )
+            .raw_default_gesture_callbacks(element, entry, SemanticActionKind::Activate)
             .is_some()
         {
             return Some(element);
@@ -4105,6 +4440,149 @@ impl WidgetTree {
             self.visible_semantic_children(element, entry)
                 .iter()
                 .find_map(|&child| self.find_semantic_activation_target(child, true))
+        })
+    }
+
+    pub(super) fn merged_bound_action_callback(
+        &self,
+        element: ElementId,
+        action: SemanticActionKind,
+    ) -> Option<crate::semantics::BoundSemanticCallback> {
+        if !MERGED_BOUND_ACTIONS.contains(&action) {
+            return None;
+        }
+        self.find_merged_callback(
+            element,
+            action.is_accessibility_focus_notification(),
+            &mut |_, entry| {
+                entry
+                    .widget
+                    .semantic_properties()
+                    .callbacks
+                    .bound_callback(action)
+            },
+        )
+    }
+
+    pub(super) fn merged_slider_action_callback(
+        &self,
+        element: ElementId,
+        action: SemanticActionKind,
+    ) -> Option<Rc<dyn Fn() + 'static>> {
+        if !MERGED_SLIDER_ACTIONS.contains(&action) {
+            return None;
+        }
+        self.find_merged_callback(element, false, &mut |_, entry| {
+            let properties = entry.widget.semantic_properties();
+            let explicit = properties.explicit.as_ref()?;
+            (explicit.role == SemanticRole::Slider)
+                .then(|| properties.callbacks.callback(action))
+                .flatten()
+        })
+    }
+
+    fn single_merged_text_editor(&self, element: ElementId) -> Option<ElementId> {
+        let mut editor = MergedTextEditor::Absent;
+        let _ = self.find_merged_callback(element, true, &mut |id, entry| {
+            if self.is_merged_text_editor(entry) {
+                editor.add(id);
+            }
+            matches!(editor, MergedTextEditor::Ambiguous).then_some(())
+        });
+        editor.unique()
+    }
+
+    fn is_merged_text_editor(&self, entry: &Element) -> bool {
+        matches!(entry.widget.kind(), WidgetKind::TextField(spec)
+            if spec.literal_spans.is_none() || !self.editable_has_semantic_fragments(entry.render))
+    }
+
+    pub(super) fn mark_merged_editor_semantics(&mut self, render: RenderObjectId) {
+        let Some(mut parent) = self.element_for_render(render) else {
+            return;
+        };
+        let mut owner = None;
+        // A leaf's Node mark normally rewrites only its own published node.
+        // An absorbed editor instead contributes to the outermost merge
+        // owner, which has already consumed the previous pass's dirty bits.
+        while let Some(ancestor) = self.elements.get(parent.0).and_then(|entry| entry.parent) {
+            let Some(entry) = self.elements.get(ancestor.0) else {
+                break;
+            };
+            if absorbs_descendant_semantics(entry) {
+                owner = Some(entry.render);
+            }
+            parent = ancestor;
+        }
+        if let Some(owner) = owner.filter(|&owner| owner != render) {
+            self.mark_render_semantics(owner, SemanticsDirty::Node);
+        }
+    }
+
+    /// The live underlying editor of a merged semantic field. Revalidate
+    /// visibility and the user-action mask before dispatch.
+    #[doc(hidden)]
+    pub fn merged_semantic_text_editor(
+        &self,
+        element: ElementId,
+        action: SemanticActionKind,
+    ) -> Option<ElementId> {
+        if !merged_editor_action(action) {
+            return None;
+        }
+        let node = self.semantics.node(*self.semantic_ids.get(&element)?)?;
+        if !matches!(node.role, SemanticRole::TextField | SemanticRole::TextArea)
+            || !node.actions.contains(&action)
+        {
+            return None;
+        }
+        let editor = self.single_merged_text_editor(element)?;
+        (!self.pointer_actions_blocked(editor)).then_some(editor)
+    }
+
+    /// Uses the same visible, independent descendants as the merged summary.
+    /// Resolve the handler at dispatch time so callback-only rebuilds do not
+    /// need a new semantic node or a platform tree update.
+    fn find_merged_callback<T>(
+        &self,
+        element: ElementId,
+        allow_blocked: bool,
+        callback: &mut impl FnMut(ElementId, &Element) -> Option<T>,
+    ) -> Option<T> {
+        let entry = self.elements.get(element.0)?;
+        if !absorbs_descendant_semantics(entry) {
+            return None;
+        }
+        self.find_callback_in_merged_children(element, entry, allow_blocked, callback)
+    }
+
+    fn find_callback_in_merged_children<T>(
+        &self,
+        element: ElementId,
+        entry: &Element,
+        allow_blocked: bool,
+        callback: &mut impl FnMut(ElementId, &Element) -> Option<T>,
+    ) -> Option<T> {
+        let children = match self.child_configuration_routes.delegate(element) {
+            // Routed text fragments do not contribute to the action summary.
+            Some((_, _, independent)) => Cow::Borrowed(independent),
+            None => self.visible_semantic_children(element, entry),
+        };
+        with_recursive_tree_stack(|| {
+            children.iter().find_map(|&child| {
+                let entry = self.elements.get(child.0)?;
+                let properties = entry.widget.semantic_properties();
+                if !self.can_contribute_merged_semantics(entry)
+                    || self.child_configuration_routes.omitted(child)
+                    || properties.merge_inline_paragraph
+                    || (!allow_blocked && self.pointer_actions_blocked(child))
+                {
+                    return None;
+                }
+                callback(child, entry).or_else(|| {
+                    self.find_callback_in_merged_children(child, entry, allow_blocked, callback)
+                })
+            })
         })
     }
 
@@ -4303,11 +4781,20 @@ impl WidgetTree {
         };
         let render_id = self.render_id(element)?;
         let render = self.renders.get(render_id.0)?;
-        let world = self.render_world_transform(render_id);
-        let child_world = world.then(self.child_content_transform(render_id));
-        let local = self
-            .semantic_bounds_transform(render_id, world, child_world)
-            .inverse_transform_point(position)?;
+        let local = if self.has_projective_paint_ancestor(render_id, true) {
+            let point = self
+                .projected_semantic_matrix(render_id)
+                .unproject_xy_plane(incular_core::Point64::new(
+                    f64::from(position.x),
+                    f64::from(position.y),
+                ))?;
+            Offset::new(point.x as f32, point.y as f32)
+        } else {
+            let world = self.render_world_transform(render_id);
+            let child_world = world.then(self.child_content_transform(render_id));
+            self.semantic_bounds_transform(render_id, world, child_world)
+                .inverse_transform_point(position)?
+        };
         // Like Flutter's Rect.contains, a semantic box excludes its right
         // and bottom edges. The pointer path has separate edge semantics.
         let bounds = self.semantic_local_bounds(render_id, render.size);
@@ -4392,12 +4879,29 @@ impl WidgetTree {
         render_id: RenderObjectId,
         world: CoreTransform,
         child_world: CoreTransform,
+        needs_projection: bool,
     ) -> Rect {
         let render = self.render_live(render_id, "semantic render must remain live");
+        let local = self.semantic_local_bounds(render_id, render.size);
+        if needs_projection {
+            return super::layout::project_paint_matrix_rect(
+                self.projected_semantic_matrix(render_id),
+                local,
+            );
+        }
         project_semantic_rect(
             self.semantic_bounds_transform(render_id, world, child_world),
-            self.semantic_local_bounds(render_id, render.size),
+            local,
         )
+    }
+
+    fn projected_semantic_matrix(&self, render: RenderObjectId) -> incular_core::Matrix4 {
+        let matrix = self.render_world_paint_matrix_with_wheel_projection(render, true);
+        if self.semantic_bounds_use_child_basis(render) {
+            matrix.multiply(self.child_content_paint_matrix(render))
+        } else {
+            matrix
+        }
     }
 
     /// Insets operate in local coordinates before the retained world transform.
@@ -4494,7 +4998,6 @@ fn actions_with_room(actions: &[SemanticActionKind]) -> Vec<SemanticActionKind> 
 fn semantic_scroll_state_and_actions(
     kind: &RenderKind,
 ) -> (SemanticState, Vec<SemanticActionKind>) {
-    use incular_semantics::{SemanticScrollAxis, SemanticScrollMetrics};
     let (controller, axis, reverse, child_count, physics) = match kind {
         RenderKind::Scroll {
             controller,
@@ -4510,8 +5013,29 @@ fn semantic_scroll_state_and_actions(
             config.semantic_child_count,
             config.physics,
         ),
+        RenderKind::ListWheelScrollView { config } => {
+            let (controller, _) = config.scroll_interaction();
+            (
+                controller,
+                Axis::Vertical,
+                false,
+                None,
+                controller.attached_physics(),
+            )
+        }
         _ => return (SemanticState::default(), Vec::new()),
     };
+    semantic_scroll_position(controller, axis, reverse, child_count, physics)
+}
+
+fn semantic_scroll_position(
+    controller: &ScrollController,
+    axis: Axis,
+    reverse: bool,
+    child_count: Option<usize>,
+    physics: ScrollPhysics,
+) -> (SemanticState, Vec<SemanticActionKind>) {
+    use incular_semantics::{SemanticScrollAxis, SemanticScrollMetrics};
     // The layout driver keeps a finite operational bound for addressing
     // lazy slots. The public metrics preserve an unknown trailing extent.
     let metrics = controller.metrics();
@@ -4715,6 +5239,21 @@ fn gesture_supports(
         }
 }
 
+fn has_only_gesture_label_metadata(widget: &Widget) -> bool {
+    let properties = widget.semantic_properties();
+    let mut baseline = SemanticProperties::default();
+    // A raw recognizer filter changes the available actions, not the
+    // ownership of the implicit label attached to those actions.
+    if matches!(
+        widget.kind(),
+        WidgetKind::RawInput { kind, .. }
+            if matches!(kind.as_ref(), crate::raw_input::RawInputKind::RawGestureDetector { .. })
+    ) {
+        baseline.callbacks.gesture_policy = properties.callbacks.gesture_policy;
+    }
+    properties == &baseline
+}
+
 fn is_label_gesture_detector(kind: &WidgetKind) -> bool {
     match kind {
         WidgetKind::Gesture { .. } => true,
@@ -4767,7 +5306,7 @@ impl WidgetTree {
     fn raw_default_gesture_callbacks(
         &self,
         element: ElementId,
-        kind: &WidgetKind,
+        entry: &Element,
         action: SemanticActionKind,
     ) -> Option<RawGestureAction<'_>> {
         use incular_gestures::{DragAxis, GestureRecognizerSemantics};
@@ -4783,11 +5322,10 @@ impl WidgetTree {
         {
             return None;
         }
-        let WidgetKind::RawInput { kind, .. } = kind else {
+        let WidgetKind::RawInput { kind, .. } = entry.widget.kind() else {
             return None;
         };
         let crate::raw_input::RawInputKind::RawGestureDetector {
-            factories,
             semantics: None,
             exclude_from_semantics: false,
             ..
@@ -4795,9 +5333,18 @@ impl WidgetTree {
         else {
             return None;
         };
+        if entry
+            .widget
+            .semantic_properties()
+            .callbacks
+            .gesture_policy
+            .is_some_and(|policy| !policy.allows(action))
+        {
+            return None;
+        }
         let recognizers = self.input.raw_recognizers.get(&element)?;
         let mut bindings = RawGestureAction::default();
-        for factory in factories {
+        for factory in self.active_gesture_factories(element)? {
             let Some(role) = recognizers
                 .get(&factory.type_id())
                 .and_then(|recognizer| recognizer.gesture_semantics())
@@ -4843,7 +5390,7 @@ impl WidgetTree {
             LongPressDownDetails, LongPressEndDetails, LongPressStartDetails, TapDownDetails,
             TapUpDetails, Velocity,
         };
-        let bindings = self.raw_default_gesture_callbacks(id, entry.widget.kind(), action)?;
+        let bindings = self.raw_default_gesture_callbacks(id, entry, action)?;
         if semantic_drag_axis(action).is_some() {
             return self.semantic_gesture_scroll_handler(
                 entry,
@@ -5019,6 +5566,15 @@ fn selected_state(state: &SemanticState) -> Option<bool> {
     (state.has_selected_state || state.selected).then_some(state.selected)
 }
 
+fn choice_state_mask(state: &SemanticState) -> u8 {
+    u8::from(state.checked.is_some())
+        | (u8::from(selected_state(state).is_some()) << 1)
+        | (u8::from(state.expanded.is_some()) << 2)
+        | (u8::from(state.toggled.is_some()) << 3)
+        | (u8::from(state.required_state().is_some()) << 4)
+        | (u8::from(state.enabled_state().is_some()) << 5)
+}
+
 fn merge_checked_state(
     first: Option<CheckedState>,
     second: Option<CheckedState>,
@@ -5056,6 +5612,9 @@ fn overlay_semantic_state(base: &mut SemanticState, overlay: &SemanticState) {
     if let Some(enabled) = overlay.enabled_state() {
         base.set_enabled_state(Some(enabled));
     }
+    if let Some(required) = overlay.required_state() {
+        base.set_required_state(Some(required));
+    }
     base.validation_result = base.validation_result.merge(overlay.validation_result);
     base.annotation_flags.overlay(overlay.annotation_flags);
     if !overlay.tags.is_empty() {
@@ -5089,7 +5648,6 @@ fn overlay_semantic_state(base: &mut SemanticState, overlay: &SemanticState) {
         set_size,
         busy,
         invalid,
-        required,
         numeric_value,
         numeric_min,
         numeric_max,
@@ -5301,16 +5859,65 @@ fn can_own_control_relations(entry: &Element) -> bool {
         .is_some_and(|data| data.state.controls_nodes.is_some() && !data.state.explicit_child_nodes)
 }
 
-fn routed_semantic_value(node: &ExplicitSemantics) -> Option<AttributedString> {
-    let value = node.value.as_deref().filter(|value| !value.is_empty())?;
-    let attributes = node
-        .state
-        .text_attributes
-        .as_ref()
-        .map_or(&[][..], |text| text.value.as_slice());
+impl MergedSliderValues {
+    fn absorb(&mut self, state: &SemanticState) {
+        let attributes = state.text_attributes.as_deref();
+        if self.increased.is_none() {
+            self.increased = attributed_nonempty(
+                state.increased_value.as_deref(),
+                attributes.map_or(&[][..], |attributes| &attributes.increased_value),
+            );
+        }
+        if self.decreased.is_none() {
+            self.decreased = attributed_nonempty(
+                state.decreased_value.as_deref(),
+                attributes.map_or(&[][..], |attributes| &attributes.decreased_value),
+            );
+        }
+    }
+
+    fn apply(self, state: &mut SemanticState) {
+        for (target, fallback, increases) in [
+            (&mut state.increased_value, self.increased, true),
+            (&mut state.decreased_value, self.decreased, false),
+        ] {
+            if target.as_ref().is_none_or(String::is_empty)
+                && let Some(value) = fallback
+            {
+                let (text, attributes) = value.into_parts();
+                *target = Some(text);
+                if state.text_attributes.is_some() || !attributes.is_empty() {
+                    let fields =
+                        Arc::make_mut(state.text_attributes.get_or_insert_with(Arc::default));
+                    if increases {
+                        fields.increased_value = attributes;
+                    } else {
+                        fields.decreased_value = attributes;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn attributed_nonempty(
+    value: Option<&str>,
+    attributes: &[StringAttribute],
+) -> Option<AttributedString> {
+    let text = value.filter(|text| !text.is_empty())?;
     Some(
-        AttributedString::try_with_attributes(value, attributes.iter().cloned())
-            .unwrap_or_else(|_| AttributedString::new(value)),
+        AttributedString::try_with_attributes(text, attributes.iter().cloned())
+            .unwrap_or_else(|_| AttributedString::new(text)),
+    )
+}
+
+fn routed_semantic_value(node: &ExplicitSemantics) -> Option<AttributedString> {
+    attributed_nonempty(
+        node.value.as_deref(),
+        node.state
+            .text_attributes
+            .as_ref()
+            .map_or(&[][..], |text| text.value.as_slice()),
     )
 }
 
@@ -5367,6 +5974,7 @@ fn is_simple_semantic_text_fragment(entry: &Element, delegated: bool) -> bool {
                 | WidgetKind::TextField(_)
                 | WidgetKind::SelectableText { .. }
                 | WidgetKind::Scroll { .. }
+                | WidgetKind::ListWheelScrollView { .. }
                 | WidgetKind::SliverViewport { .. }
                 | WidgetKind::Table { .. }
                 | WidgetKind::IndexedSemantics { .. }
@@ -5471,6 +6079,18 @@ fn absorbs_descendant_semantics(entry: &Element) -> bool {
     entry.widget.semantic_properties().merge_descendants && !keeps_explicit_child_nodes(entry)
 }
 
+fn merged_editor_action(action: SemanticActionKind) -> bool {
+    matches!(
+        action,
+        SemanticActionKind::SetText
+            | SemanticActionKind::SetSelection
+            | SemanticActionKind::MoveCursorForwardByCharacter
+            | SemanticActionKind::MoveCursorBackwardByCharacter
+            | SemanticActionKind::MoveCursorForwardByWord
+            | SemanticActionKind::MoveCursorBackwardByWord
+    )
+}
+
 fn editor_semantic_clipboard_options(
     spec: &super::specs::TextFieldSpec,
 ) -> Option<crate::ToolbarOptions> {
@@ -5520,8 +6140,11 @@ pub(super) fn semantic_action_is_executable(
         | SemanticActionKind::ScrollDown => {
             matches!(
                 kind,
-                WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }
-            ) || gesture_can_execute(kind, callbacks.gesture_policy, action)
+                WidgetKind::Scroll { .. }
+                    | WidgetKind::SliverViewport { .. }
+                    | WidgetKind::ListWheelScrollView { .. }
+            ) || matches!(kind, WidgetKind::TwoDimensionalScrollView { config } if !config.exclude_from_semantics)
+                || gesture_can_execute(kind, callbacks.gesture_policy, action)
         }
         SemanticActionKind::SetText
         | SemanticActionKind::SetSelection
@@ -5539,8 +6162,10 @@ pub(super) fn semantic_action_is_executable(
         | SemanticActionKind::ScrollToOffset => {
             matches!(
                 kind,
-                WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }
-            )
+                WidgetKind::Scroll { .. }
+                    | WidgetKind::SliverViewport { .. }
+                    | WidgetKind::ListWheelScrollView { .. }
+            ) || matches!(kind, WidgetKind::TwoDimensionalScrollView { config } if !config.exclude_from_semantics)
         }
         SemanticActionKind::Increment | SemanticActionKind::Decrement => {
             // A keyboard listener services increment/decrement through key

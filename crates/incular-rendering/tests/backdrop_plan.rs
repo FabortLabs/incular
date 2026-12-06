@@ -300,3 +300,31 @@ fn a_sampled_transform_flattens_to_a_matrix_filter_over_the_untransformed_child(
             .any(|command| matches!(command, PaintCommand::PushMatrixFilter { .. }))
     );
 }
+
+#[test]
+fn isolated_opacity_allocates_the_backdrop_clip_not_just_its_child_pictures() {
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    for (enabled, expected) in [(true, rect(3., 4., 7., 6.)), (false, rect(6., 7., 2., 1.))] {
+        let mut tree = LayerTree::new();
+        let outside = tree.create_clip_rect(rect(2., 2., 8., 8.));
+        let opacity = tree.create_opacity(0.5);
+        let inside = tree.create_clip_rect(rect(3., 4., 10., 10.));
+        let filter =
+            tree.create_backdrop_filter(GaussianBlur::uniform(2.), BlendMode::Src, enabled);
+        let sibling = tree.create_picture(DisplayList::new(), rect(6., 7., 2., 1.));
+        tree.set_children(inside, vec![filter]);
+        tree.set_children(opacity, vec![inside, sibling]);
+        tree.set_children(outside, vec![opacity]);
+        tree.set_root(outside);
+
+        let list = tree.flatten();
+        assert_eq!(
+            list.commands().iter().find_map(|command| match command {
+                PaintCommand::PushOpacity { bounds, .. } => Some(*bounds),
+                _ => None,
+            }),
+            Some(expected),
+        );
+        assert_eq!(tree.scene_bounds(), Some(expected));
+    }
+}

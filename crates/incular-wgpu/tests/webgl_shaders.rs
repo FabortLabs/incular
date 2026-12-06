@@ -38,6 +38,7 @@ fn built_in_shaders_translate_to_webgl2_glsl() {
                 false,
             ),
             false,
+            true,
         );
         let module = naga::front::wgsl::parse_str(&source).unwrap();
         let info = naga::valid::Validator::new(

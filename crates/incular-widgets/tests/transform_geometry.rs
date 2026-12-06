@@ -763,6 +763,136 @@ fn nested_translations_deliver_pointer_down_outside_the_first_child_layout_box()
 }
 
 #[test]
+fn a_zero_depth_matrix_culls_paint_without_culling_planar_pointer_hits() {
+    use incular_core::{Matrix4, PointerDeviceKind, PointerPhase};
+    use incular_widgets::{HitTestBehavior, Listener, RawPointerEvent, Stack};
+
+    for perspective in [false, true] {
+        let (contact, local) = if perspective {
+            (Offset::new(18., 20.), Offset::new(16., 10.))
+        } else {
+            (Offset::new(13., 20.), Offset::new(3., 5.))
+        };
+        let received = Rc::new(RefCell::new(Vec::new()));
+        let scene = |depth| {
+            let mut entries = *Matrix4::IDENTITY.columns();
+            entries[10] = depth;
+            entries[3] = if perspective { 1. / 16. } else { 0. };
+            let target = Widget::from(
+                Listener::new(Widget::box_(Size::new(20., 30.), Color::WHITE))
+                    .behavior(HitTestBehavior::Opaque)
+                    .on_pointer_down({
+                        let received = Rc::clone(&received);
+                        move |event| received.borrow_mut().push(event.local_position)
+                    }),
+            )
+            .with_key("target");
+            let transform = Transform::from_matrix4(Matrix4::from_columns(entries), target)
+                .unwrap()
+                .origin(Offset::ZERO);
+            Widget::from(Stack::new([Positioned::new(transform).left(10.).top(15.)]))
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene(0.)).unwrap();
+        let bounds = Constraints::tight(Size::new(80., 80.));
+        let mut original = None;
+        for (index, depth) in [0., 1., 0., 1.].into_iter().enumerate() {
+            tree.update(root, scene(depth)).unwrap();
+            tree.layout(bounds).unwrap();
+            let paint = tree.paint();
+            let target = tree.element_with_key(&"target".into()).unwrap();
+            let render = tree.render_id(target).unwrap();
+            assert_eq!(render, *original.get_or_insert(render));
+            assert_eq!(tree.render_size(render), Some(Size::new(20., 30.)));
+            for (phase, buttons) in [(PointerPhase::Down, 1), (PointerPhase::Up, 0)] {
+                tree.dispatch_raw_pointer(RawPointerEvent::new(
+                    (index + 1) as _,
+                    1,
+                    PointerDeviceKind::Touch,
+                    buttons,
+                    contact,
+                    phase,
+                    Instant::now(),
+                ));
+            }
+            assert_eq!(
+                received.take(),
+                [local],
+                "perspective={perspective}, depth={depth}"
+            );
+            assert_eq!(
+                rect_origins(&paint).is_empty(),
+                depth == 0.,
+                "perspective={perspective}, depth={depth}"
+            );
+        }
+    }
+}
+
+#[test]
+fn planar_pointer_hits_accept_either_nonzero_projective_divisor() {
+    use incular_core::{Matrix4, PointerDeviceKind, PointerPhase};
+    use incular_widgets::{HitTestBehavior, Listener, RawPointerEvent, Stack};
+
+    let hits = Rc::new(RefCell::new(Vec::new()));
+    let scene = |sign| {
+        let mut matrix = *Matrix4::IDENTITY.columns();
+        matrix[0] = sign;
+        matrix[3] = sign / 16.;
+        matrix[5] = sign;
+        matrix[15] = sign;
+        let target = Widget::from(
+            Listener::new(Widget::box_(Size::new(20., 30.), Color::WHITE))
+                .behavior(HitTestBehavior::Opaque)
+                .on_pointer_down({
+                    let hits = Rc::clone(&hits);
+                    move |event| hits.borrow_mut().push(event.local_position)
+                }),
+        )
+        .with_key("target");
+        let transform = Transform::from_matrix4(Matrix4::from_columns(matrix), target).unwrap();
+        Widget::from(Stack::new([Positioned::new(transform).left(10.).top(15.)]))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(1.)).unwrap();
+    let mut retained = None;
+    let mut pointer = 0;
+    let contact = Offset::new(18., 20.);
+    let local = Offset::new(16., 10.);
+    for sign in [1., -1., 1.] {
+        tree.update(root, scene(sign)).unwrap();
+        tree.layout(Constraints::tight(Size::new(80., 80.)))
+            .unwrap();
+        let paint = tree.paint();
+        let target = tree.element_with_key(&"target".into()).unwrap();
+        assert_eq!(target, *retained.get_or_insert(target));
+        assert_eq!(
+            tree.element_local_to_global(target, local, None).unwrap(),
+            contact
+        );
+        assert_eq!(rect_origins(&paint).is_empty(), sign < 0.);
+        for (point, expected) in [
+            (Offset::new(26., 20.), [].as_slice()),
+            (contact, [local].as_slice()),
+        ] {
+            pointer += 1;
+            for (phase, buttons) in [(PointerPhase::Down, 1), (PointerPhase::Up, 0)] {
+                tree.dispatch_raw_pointer(RawPointerEvent::new(
+                    pointer,
+                    1,
+                    PointerDeviceKind::Touch,
+                    buttons,
+                    point,
+                    phase,
+                    Instant::now(),
+                ));
+            }
+            assert_eq!(hits.take(), expected, "divisor sign {sign} at {point:?}");
+        }
+    }
+}
+
+#[test]
 fn an_opted_out_outer_transform_does_not_bound_a_nested_hit() {
     let scene = || {
         Transform::translation(

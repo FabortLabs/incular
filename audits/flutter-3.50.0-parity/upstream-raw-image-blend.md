@@ -71,8 +71,8 @@ Flutter's original `widgets/basic_test.dart:24` is a partial match:
 the Flutter case checks exact public properties. The native probe
 runs its default-to-replacement configuration and matches identity,
 image, dimensions, scale, placement, repetition, slice, and invisible
-source-over paint. Flutter's diagnostic label and specific sampler
-quality, antialiasing, and animation-backed opacity are not matched.
+source-over paint. Diagnostic labels, explicit sampling and antialiasing, and
+animation-backed opacity are covered in the follow-up below.
 
 The retained getter round-trip for
 `rendering/image_test.dart:210` is paired below. The configured
@@ -134,3 +134,25 @@ The accompanying native checks verify unchanged picture and stage
 identities across tint, alpha, and destination-mode updates. Both
 the direct RawImage and the provider use the source-tint path. The
 11 focused Vulkan captures and 64 focused widget tests passed.
+
+
+## Diagnostic labels and animation-backed RawImage opacity
+
+RawImage retains explicit diagnostic labels and labels supplied through
+`ImageInfo`. The mounted default-to-replacement comparison now covers
+Medium to High sampling, hard edge to antialiasing, an absent to explicit
+label, and an always-stopped zero opacity animation. The original
+`widgets/basic_test.dart:24` passes. It is a paired difference:
+Incular exposes a resolved ScaleDown fit and opaque alpha in its render
+configuration where Flutter's corresponding properties are nullable;
+Incular also stores the resolved mirror bit, not Flutter's original
+matchTextDirection property. The native direction controls verify the
+result of that property in both directions.
+
+The authored `raw_image_live_opacity_label_test.dart` observes the same
+Flutter source and render object at opacity 0.25 and 0.75. In the native
+mounted control, the same bitmap and render ID emit those two opacity
+stages, keep the same diagnostic label, and perform no additional layout.
+Pinned pixel readback and native retained paint-command checks are
+separate evidence. All 62 focused Rust image and paint tests passed.
+The authored probe adds no upstream registration credit.

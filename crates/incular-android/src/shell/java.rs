@@ -51,6 +51,7 @@ fn env() -> Option<*mut JNIEnv> {
 /// A Java argument.
 pub(super) enum Arg<'a> {
     Int(i32),
+    Long(i64),
     Bool(bool),
     Str(&'a str),
     OptionalStr(Option<&'a str>),
@@ -93,6 +94,7 @@ fn call(name: &CStr, signature: &CStr, args: &[Arg<'_>], returns: Returns) -> Op
             .iter()
             .map(|arg| match *arg {
                 Arg::Int(value) => jvalue { i: value },
+                Arg::Long(value) => jvalue { j: value },
                 Arg::Bool(value) => jvalue {
                     z: jboolean::from(value),
                 },

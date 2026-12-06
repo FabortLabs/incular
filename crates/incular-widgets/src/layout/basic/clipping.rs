@@ -136,6 +136,13 @@ fn should_reclip_erased<C: CustomClipper>(new: &dyn Any, old: &dyn Any) -> bool 
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClipHitBoundary {
+    Shape,
+    OuterRect,
+    LayoutBox,
+}
+
 /// A type-erased [`CustomClipper`] retained by a clip widget.
 #[derive(Clone)]
 pub struct ClipDelegate {
@@ -145,7 +152,7 @@ pub struct ClipDelegate {
     should_reclip: fn(&dyn Any, &dyn Any) -> bool,
     reclip: Option<ClipReclip>,
     reclip_revision: u64,
-    clip_hit_tests: bool,
+    hit_boundary: ClipHitBoundary,
 }
 
 impl ClipDelegate {
@@ -160,7 +167,7 @@ impl ClipDelegate {
             should_reclip: should_reclip_erased::<C>,
             reclip,
             reclip_revision: 0,
-            clip_hit_tests: true,
+            hit_boundary: ClipHitBoundary::Shape,
         }
     }
 
@@ -171,12 +178,25 @@ impl ClipDelegate {
     }
 
     pub(crate) fn with_hit_testing(mut self, clip_hit_tests: bool) -> Self {
-        self.clip_hit_tests = clip_hit_tests;
+        self.hit_boundary = if clip_hit_tests {
+            ClipHitBoundary::Shape
+        } else {
+            ClipHitBoundary::LayoutBox
+        };
+        self
+    }
+
+    pub(crate) fn with_outer_rect_hit_testing(mut self) -> Self {
+        self.hit_boundary = ClipHitBoundary::OuterRect;
         self
     }
 
     pub(crate) fn clips_hit_tests(&self) -> bool {
-        self.clip_hit_tests
+        self.hit_boundary != ClipHitBoundary::LayoutBox
+    }
+
+    pub(crate) fn clips_hit_tests_to_outer_rect(&self) -> bool {
+        self.hit_boundary == ClipHitBoundary::OuterRect
     }
 
     pub(crate) fn downcast_ref<C: CustomClipper>(&self) -> Option<&C> {
@@ -213,7 +233,7 @@ impl ClipDelegate {
             .as_ref()
             .zip(old.reclip.as_ref())
             .is_some_and(|(new, old)| Rc::ptr_eq(&new.0, &old.0));
-        self.clip_hit_tests != old.clip_hit_tests
+        self.hit_boundary != old.hit_boundary
             || (same_source && self.reclip_revision != old.reclip_revision)
             || (self.should_reclip)(&*self.clipper, &*old.clipper)
     }
@@ -229,7 +249,7 @@ impl PartialEq for ClipDelegate {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.clipper, &other.clipper)
             && self.reclip_revision == other.reclip_revision
-            && self.clip_hit_tests == other.clip_hit_tests
+            && self.hit_boundary == other.hit_boundary
     }
 }
 

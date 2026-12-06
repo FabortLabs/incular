@@ -100,7 +100,7 @@ impl std::fmt::Debug for WidgetKind {
                 inline,
                 strut,
             } => f
-                .debug_struct("Text")
+                .debug_struct(self.structure().widget_type.name())
                 .field("text", text)
                 .field("style", style)
                 .field("style_source", style_source)
@@ -171,9 +171,14 @@ impl std::fmt::Debug for WidgetKind {
             Self::Constrained {
                 constraints,
                 fill_axes,
+                is_sized_box,
                 child,
             } => f
-                .debug_struct("ConstrainedBox")
+                .debug_struct(if *is_sized_box {
+                    "SizedBox"
+                } else {
+                    "ConstrainedBox"
+                })
                 .field("constraints", constraints)
                 .field("fill_axes", fill_axes)
                 .field("child", child)
@@ -328,9 +333,10 @@ impl std::fmt::Debug for WidgetKind {
                 alignment,
                 width_factor,
                 height_factor,
+                is_center,
                 child,
             } => f
-                .debug_struct("Align")
+                .debug_struct(if *is_center { "Center" } else { "Align" })
                 .field("alignment", alignment)
                 .field("width_factor", width_factor)
                 .field("height_factor", height_factor)
@@ -347,8 +353,9 @@ impl std::fmt::Debug for WidgetKind {
                 spacing,
                 clip_behavior,
                 children,
+                ..
             } => f
-                .debug_struct("Flex")
+                .debug_struct(self.structure().widget_type.name())
                 .field("clip_behavior", clip_behavior)
                 .field("axis", axis)
                 .field("main_axis_alignment", main_axis_alignment)
@@ -360,8 +367,13 @@ impl std::fmt::Debug for WidgetKind {
                 .field("spacing", spacing)
                 .field("children", children)
                 .finish(),
-            Self::Flexible { flex, fit, child } => f
-                .debug_struct("Flexible")
+            Self::Flexible {
+                flex,
+                fit,
+                is_expanded,
+                child,
+            } => f
+                .debug_struct(if *is_expanded { "Expanded" } else { "Flexible" })
                 .field("flex", flex)
                 .field("fit", fit)
                 .field("child", child)
@@ -430,6 +442,7 @@ impl std::fmt::Debug for WidgetKind {
                 border,
                 explicit_row_keys,
                 row_decoration_slots,
+                sparse_grid,
                 children,
             } => f
                 .debug_struct("Table")
@@ -444,6 +457,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("border", border)
                 .field("explicit_row_keys", explicit_row_keys)
                 .field("row_decoration_slots", row_decoration_slots)
+                .field("sparse_grid", sparse_grid)
                 .field("children", children)
                 .finish(),
             Self::CustomLayout { delegate, children } => f
@@ -552,6 +566,7 @@ impl std::fmt::Debug for WidgetKind {
                 inherited_ticker,
                 hidden,
                 child,
+                ..
             } => f
                 .debug_struct("Visibility")
                 .field("visible", visible)
@@ -700,13 +715,6 @@ impl std::fmt::Debug for WidgetKind {
                 .field("axis", axis)
                 .field("strength", strength)
                 .finish(),
-            Self::Morphology {
-                filter, enabled, ..
-            } => f
-                .debug_struct("ImageFiltered")
-                .field("filter", filter)
-                .field("enabled", enabled)
-                .finish(),
             Self::DropShadow {
                 offset,
                 sigma_x,
@@ -723,6 +731,13 @@ impl std::fmt::Debug for WidgetKind {
                 .field("color", color)
                 .field("shadow_only", shadow_only)
                 .field("controller", controller)
+                .finish(),
+            Self::ImageFilterChain {
+                stages, enabled, ..
+            } => f
+                .debug_struct("ImageFiltered")
+                .field("stages", stages)
+                .field("enabled", enabled)
                 .finish(),
             Self::ColorFiltered {
                 filter, controller, ..
@@ -743,6 +758,7 @@ impl std::fmt::Debug for WidgetKind {
                 matrix,
                 filter_config,
                 backdrop_key,
+                grouped,
                 ..
             } => f
                 .debug_struct("BackdropFilter")
@@ -752,6 +768,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("matrix", matrix)
                 .field("filter_config", filter_config)
                 .field("backdrop_key", backdrop_key)
+                .field("grouped", grouped)
                 .finish(),
             Self::AnnotatedRegion { sized, .. } => f
                 .debug_struct("AnnotatedRegion")
@@ -863,6 +880,7 @@ impl PartialEq for TextFieldSpec {
             && self.scroll_physics == other.scroll_physics
             && self.allow_implicit_caret_scrolling == other.allow_implicit_caret_scrolling
             && self.multiline == other.multiline
+            && self.center_single_line == other.center_single_line
             && self.min_lines == other.min_lines
             && self.max_lines == other.max_lines
             && self.expands == other.expands
@@ -1227,6 +1245,7 @@ impl PartialEq for WidgetKind {
                     border: ba,
                     explicit_row_keys: row_a,
                     row_decoration_slots: decor_a,
+                    sparse_grid: grid_a,
                     children: d,
                 },
                 Self::Table {
@@ -1241,6 +1260,7 @@ impl PartialEq for WidgetKind {
                     border: bb,
                     explicit_row_keys: row_b,
                     row_decoration_slots: decor_b,
+                    sparse_grid: grid_b,
                     children: h,
                 },
             ) => {
@@ -1255,6 +1275,7 @@ impl PartialEq for WidgetKind {
                     && ba == bb
                     && row_a == row_b
                     && decor_a == decor_b
+                    && grid_a == grid_b
                     && d == h
             }
             (
@@ -1556,14 +1577,16 @@ impl PartialEq for WidgetKind {
                 Self::Constrained {
                     constraints: a,
                     fill_axes: a_fill,
+                    is_sized_box: sized_a,
                     child: b,
                 },
                 Self::Constrained {
                     constraints: c,
                     fill_axes: b_fill,
+                    is_sized_box: sized_b,
                     child: d,
                 },
-            ) => a == c && a_fill == b_fill && b == d,
+            ) => a == c && a_fill == b_fill && b == d && sized_a == sized_b,
             (
                 Self::Unconstrained {
                     constrained_axis: a,
@@ -1875,18 +1898,6 @@ impl PartialEq for WidgetKind {
                 },
             ) => axis == next_axis && strength == next_strength && child == next_child,
             (
-                Self::Morphology {
-                    filter,
-                    enabled,
-                    child,
-                },
-                Self::Morphology {
-                    filter: next_filter,
-                    enabled: next_enabled,
-                    child: next_child,
-                },
-            ) => filter == next_filter && enabled == next_enabled && child == next_child,
-            (
                 Self::DropShadow {
                     offset: a,
                     sigma_x: b,
@@ -1906,6 +1917,18 @@ impl PartialEq for WidgetKind {
                     shadow_only: b_only,
                 },
             ) => a == g && b == h && c == i && d == j && e == k && f == l && a_only == b_only,
+            (
+                Self::ImageFilterChain {
+                    stages: before,
+                    enabled: was_enabled,
+                    child: old_child,
+                },
+                Self::ImageFilterChain {
+                    stages: after,
+                    enabled,
+                    child,
+                },
+            ) => before == after && was_enabled == enabled && old_child == child,
             (
                 Self::ColorFiltered {
                     filter: a,
@@ -1943,6 +1966,7 @@ impl PartialEq for WidgetKind {
                     matrix: m,
                     filter_config: p,
                     backdrop_key: k,
+                    grouped: grouped_a,
                     child: d,
                 },
                 Self::BackdropFilter {
@@ -1952,9 +1976,19 @@ impl PartialEq for WidgetKind {
                     matrix: n,
                     filter_config: q,
                     backdrop_key: l,
+                    grouped: grouped_b,
                     child: h,
                 },
-            ) => a == e && b == f && c == g && m == n && p == q && k == l && d == h,
+            ) => {
+                a == e
+                    && b == f
+                    && c == g
+                    && m == n
+                    && p == q
+                    && k == l
+                    && grouped_a == grouped_b
+                    && d == h
+            }
             (
                 Self::AnnotatedRegion {
                     annotation: a,
@@ -1994,18 +2028,21 @@ impl PartialEq for WidgetKind {
                     alignment: a,
                     width_factor: b,
                     height_factor: c,
+                    is_center: center_a,
                     child: d,
                 },
                 Self::Align {
                     alignment: e,
                     width_factor: f,
                     height_factor: g,
+                    is_center: center_b,
                     child: h,
                 },
-            ) => a == e && b == f && c == g && d == h,
+            ) => a == e && b == f && c == g && d == h && center_a == center_b,
             (
                 Self::Flex {
                     axis: a,
+                    fixed_axis: fixed_a,
                     main_axis_alignment: b,
                     main_axis_size: c,
                     cross_axis_alignment: d,
@@ -2018,6 +2055,7 @@ impl PartialEq for WidgetKind {
                 },
                 Self::Flex {
                     axis: i,
+                    fixed_axis: fixed_b,
                     main_axis_alignment: j,
                     main_axis_size: k,
                     cross_axis_alignment: l,
@@ -2039,19 +2077,22 @@ impl PartialEq for WidgetKind {
                     && h == p
                     && q == r
                     && s == t
+                    && fixed_a == fixed_b
             }
             (
                 Self::Flexible {
                     flex: a,
                     fit: b,
+                    is_expanded: expanded_a,
                     child: c,
                 },
                 Self::Flexible {
                     flex: d,
                     fit: e,
+                    is_expanded: expanded_b,
                     child: f,
                 },
-            ) => a == d && b == e && c == f,
+            ) => a == d && b == e && c == f && expanded_a == expanded_b,
 
             (
                 Self::Stack {
@@ -2216,6 +2257,7 @@ impl PartialEq for WidgetKind {
                     visible: a,
                     reported_visible: report_a,
                     inherited_ticker: ticker_a,
+                    sliver_topology: topology_a,
                     child: b,
                 },
                 Self::Visibility {
@@ -2223,6 +2265,7 @@ impl PartialEq for WidgetKind {
                     visible: c,
                     reported_visible: report_b,
                     inherited_ticker: ticker_b,
+                    sliver_topology: topology_b,
                     child: d,
                 },
             ) => {
@@ -2231,6 +2274,7 @@ impl PartialEq for WidgetKind {
                     && policy_a == policy_b
                     && report_a == report_b
                     && ticker_a == ticker_b
+                    && topology_a == topology_b
             }
             (
                 Self::AspectRatio { ratio: a, child: b },
@@ -2377,6 +2421,7 @@ pub(crate) enum WidgetType {
     Image,
     Button,
     Text,
+    RichText,
     SelectableText,
     SelectionArea,
     SelectionContainer,
@@ -2386,6 +2431,7 @@ pub(crate) enum WidgetType {
     TextField,
     Padding,
     Constrained,
+    SizedBox,
     Limited,
     Placeholder,
     Overflow,
@@ -2418,8 +2464,12 @@ pub(crate) enum WidgetType {
     IgnorePointer,
     AbsorbPointer,
     Align,
+    Center,
     Flex,
+    Row,
+    Column,
     Flexible,
+    Expanded,
     Wrap,
     ListBody,
     OverflowBar,
@@ -2435,6 +2485,9 @@ pub(crate) enum WidgetType {
     StatefulBuilder,
     Title,
     Visibility,
+    SliverVisibilitySized,
+    SliverVisibilityOffstage,
+    SliverVisibilityTickerOffstage,
     AspectRatio,
     SizeObserver,
     Scroll,
@@ -2479,6 +2532,7 @@ impl WidgetType {
             Self::Image => "Image",
             Self::Button => "Button",
             Self::Text => "Text",
+            Self::RichText => "RichText",
             Self::SelectableText => "SelectableText",
             Self::SelectionArea => "SelectionArea",
             Self::SelectionContainer => "SelectionContainer",
@@ -2488,6 +2542,7 @@ impl WidgetType {
             Self::TextField => "TextField",
             Self::Padding => "Padding",
             Self::Constrained => "ConstrainedBox",
+            Self::SizedBox => "SizedBox",
             Self::Limited => "LimitedBox",
             Self::Placeholder => "Placeholder",
             Self::Overflow => "OverflowBox",
@@ -2520,8 +2575,12 @@ impl WidgetType {
             Self::IgnorePointer => "IgnorePointer",
             Self::AbsorbPointer => "AbsorbPointer",
             Self::Align => "Align",
+            Self::Center => "Center",
             Self::Flex => "Flex",
+            Self::Row => "Row",
+            Self::Column => "Column",
             Self::Flexible => "Flexible",
+            Self::Expanded => "Expanded",
             Self::Wrap => "Wrap",
             Self::ListBody => "ListBody",
             Self::OverflowBar => "OverflowBar",
@@ -2541,7 +2600,10 @@ impl WidgetType {
             Self::LayoutBuilder => "LayoutBuilder",
             Self::StatefulBuilder => "StatefulBuilder",
             Self::Title => "Title",
-            Self::Visibility => "Visibility",
+            Self::Visibility
+            | Self::SliverVisibilitySized
+            | Self::SliverVisibilityOffstage
+            | Self::SliverVisibilityTickerOffstage => "Visibility",
             Self::AspectRatio => "AspectRatio",
             Self::SizeObserver => "SizeObserver",
             Self::Scroll => "ScrollView",
@@ -2752,11 +2814,22 @@ impl WidgetKind {
                 Optional,
                 WidgetChildren::Optional(spec.child.as_ref()),
             ),
-            WidgetKind::Text { inline, .. } => match inline {
-                // A rich paragraph's `WidgetSpan` children (Flutter `RichText`).
-                Some(inline) => (WidgetType::Text, Visual, Many, ManyChildren(&inline.1)),
-                Option::None => (WidgetType::Text, Visual, None, NoChildren),
-            },
+            WidgetKind::Text {
+                inline,
+                style_source,
+                ..
+            } => {
+                // Text.rich uses Text's inherited descriptor. Raw RichText
+                // still uses the same render path but owns a separate element.
+                let widget_type = match style_source {
+                    crate::tree::specs::TextStyleSource::Inherited => WidgetType::Text,
+                    crate::tree::specs::TextStyleSource::Explicit => WidgetType::RichText,
+                };
+                match inline {
+                    Some(inline) => (widget_type, Visual, Many, ManyChildren(&inline.1)),
+                    Option::None => (widget_type, Visual, None, NoChildren),
+                }
+            }
             WidgetKind::SelectableText { .. } => {
                 (WidgetType::SelectableText, Visual, None, NoChildren)
             }
@@ -2816,8 +2889,16 @@ impl WidgetKind {
                 Optional,
                 WidgetChildren::Optional(child.as_ref()),
             ),
-            WidgetKind::Constrained { child, .. } => (
-                WidgetType::Constrained,
+            WidgetKind::Constrained {
+                child,
+                is_sized_box,
+                ..
+            } => (
+                if *is_sized_box {
+                    WidgetType::SizedBox
+                } else {
+                    WidgetType::Constrained
+                },
                 Layout,
                 Optional,
                 WidgetChildren::Optional(child.as_ref()),
@@ -2944,17 +3025,40 @@ impl WidgetKind {
                 Single,
                 WidgetChildren::Single(child),
             ),
-            WidgetKind::Align { child, .. } => (
-                WidgetType::Align,
+            WidgetKind::Align {
+                is_center, child, ..
+            } => (
+                if *is_center {
+                    WidgetType::Center
+                } else {
+                    WidgetType::Align
+                },
                 Layout,
                 Optional,
                 WidgetChildren::Optional(child.as_ref()),
             ),
-            WidgetKind::Flex { children, .. } => {
-                (WidgetType::Flex, Layout, Many, ManyChildren(children))
+            WidgetKind::Flex {
+                axis,
+                fixed_axis,
+                children,
+                ..
+            } => {
+                // Flex can change direction without changing descriptor type.
+                let widget_type = match (fixed_axis, axis) {
+                    (true, Axis::Horizontal) => WidgetType::Row,
+                    (true, Axis::Vertical) => WidgetType::Column,
+                    (false, _) => WidgetType::Flex,
+                };
+                (widget_type, Layout, Many, ManyChildren(children))
             }
-            WidgetKind::Flexible { child, .. } => (
-                WidgetType::Flexible,
+            WidgetKind::Flexible {
+                child, is_expanded, ..
+            } => (
+                if *is_expanded {
+                    WidgetType::Expanded
+                } else {
+                    WidgetType::Flexible
+                },
                 Layout,
                 Single,
                 WidgetChildren::Single(child),
@@ -3052,12 +3156,26 @@ impl WidgetKind {
                 };
                 (kind, Layout, Dynamic, DynamicChildren)
             }
-            WidgetKind::Visibility { child, .. } => (
-                WidgetType::Visibility,
-                Layout,
-                Single,
-                WidgetChildren::Single(child),
-            ),
+            WidgetKind::Visibility {
+                child,
+                sliver_topology,
+                ..
+            } => {
+                use crate::tree::VisibilityRetentionTopology;
+                let kind = match sliver_topology {
+                    Option::None => WidgetType::Visibility,
+                    Some(VisibilityRetentionTopology::MaintainedSize) => {
+                        WidgetType::SliverVisibilitySized
+                    }
+                    Some(VisibilityRetentionTopology::Offstage) => {
+                        WidgetType::SliverVisibilityOffstage
+                    }
+                    Some(VisibilityRetentionTopology::OffstageWithTickerGate) => {
+                        WidgetType::SliverVisibilityTickerOffstage
+                    }
+                };
+                (kind, Layout, Single, WidgetChildren::Single(child))
+            }
             WidgetKind::AspectRatio { child, .. } => (
                 WidgetType::AspectRatio,
                 Layout,
@@ -3186,7 +3304,7 @@ impl WidgetKind {
                 Single,
                 WidgetChildren::Single(child),
             ),
-            WidgetKind::Blur { child, .. } | WidgetKind::Morphology { child, .. } => (
+            WidgetKind::Blur { child, .. } | WidgetKind::ImageFilterChain { child, .. } => (
                 WidgetType::Blur,
                 Effects,
                 Single,

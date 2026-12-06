@@ -80,6 +80,65 @@ a version and date when publishing.
   instance is 80 instead of 100 bytes and a rectangle 20 instead of 32.
   Pixels are unchanged. A frame that edits a line at the top of 40 rows of
   text uploads 69 KB instead of 84 KB.
+- `ClipRSuperellipse` accepts a custom clipper with live geometry updates.
+  Painting uses the rounded shape; pointer input uses its outer rectangle.
+  It can also be mounted without a child and keep its render object when
+  a child is attached or removed later.
+
+- Canvas draws indexed or unindexed triangle meshes without double-blending
+  shared edges, with uniform paint, interpolated colors, or a
+  gradient shader with optional texture coordinates. Exhaustive `PaintCommand`
+  matches must handle `SolidVertices`, `ColoredVertices`, and
+  `GradientVertices`.
+
+- Canvas layers isolate their children and apply opacity, optional color
+  filtering, and blending on restore. Exhaustive
+  `PaintCommand` matches must handle `PushCanvasLayer`.
+
+- Canvas can intersect or subtract a rectangle from the current clip,
+  with explicit edge antialiasing and balanced restore. Exhaustive
+  `PaintCommand` matches must handle `PushClipRectDifference`.
+
+- Canvas draws decoded images, cropped image regions, and nine-slices
+  with independent sampling, source opacity, and color filtering.
+
+- Canvas draws typed or packed atlas sprites, with anchored transforms,
+  ordered overlaps, per-sprite color blending, and validated raw arrays.
+
+- **Breaking (`rendering`):** Exhaustive matches on `ImageSampling` must
+  now handle `LinearPrecise`, the explicit bilinear Canvas sampling mode.
+
+- `Application::with_explicit_views` accepts only a `View` or
+  `ViewCollection` at the application root without changing ordinary
+  single-window builders.
+
+- Widget previews discover factories inside public modules declared with a
+  literal `#[path = "..."]` within their Cargo package, and refresh when those
+  files change outside the usual source directories.
+
+- With the `preview-watch` feature, the browser preview automatically rebuilds
+  on Rust and Cargo changes and preserves the previous page after a failed build.
+
+- `Table::sparse` mounts only occupied cells in a fixed grid. Empty slots
+  add no widgets, render objects, or accessibility nodes.
+
+- Built-in ListView constructors can opt into individual row repaint layers
+  without changing the shared-layer default.
+
+- Reactive sliver layout builders can replace their nested sliver when a
+  signal changes, without rebuilding the enclosing viewport.
+
+- RawImage accepts paint diagnostic labels and animation-backed opacity
+  without routing the decoded image through a provider.
+
+- Editable text menus can forward host-provided Android text-processing
+  actions and apply a returned replacement to the original selection.
+
+- `SelectableRegion::get_selectable_button_items` exposes the default
+  unstyled actions for custom selection toolbars.
+
+- Two-dimensional scroll views expose independent horizontal and vertical
+  accessibility actions. Apps can opt out without hiding cell content.
 
 - Two-dimensional scroll views can override scroll physics on either axis
   without changing the other axis’s inherited scroll behavior.
@@ -1030,13 +1089,176 @@ a version and date when publishing.
   because the shaders used three features that GLSL ES 3.00 lacks:
   - The antialiased clip table was a fragment storage buffer. It is now an
     `Rgba32Uint` texture on every backend.
-  - Mipmapped images queried `textureNumLevels`. The CPU now clamps the
-    level of detail to the image's highest mip.
-  - Path coverage used a `noperspective` varying. It is now carried as a
-    ratio that interpolates to the same screen-linear value.
+  - Mipmapped images queried `textureNumLevels`. The shader now derives
+    the highest mip from the texture size.
+  - Path coverage used a `noperspective` varying. The web build now
+    interpolates it linearly instead.
 
   A new test translates every built-in shader to WebGL2 GLSL, so these
   regressions now fail CI.
+- A lone backdrop Gaussian now mirrors at the target edge when tile mode
+  is omitted. Explicit tile modes and subtree blur defaults are unchanged.
+
+- Backdrop blur now scales its horizontal and vertical kernels with an
+  axis-aligned widget transform and swaps those axes at quarter turns.
+  Rotated and sheared Gaussian blurs keep their local directions, even
+  when a wide kernel needs prefiltering.
+
+- Switching between the static blur shortcut and an explicit Gaussian
+  filter now keeps the same retained image-filter layer.
+
+- Foreground Gaussian filters now scale and swap their kernels with
+  axis-aligned placement. Enclosing effects keep the enlarged halo.
+  Unbounded Decal blurs also follow diagonal placement. Exhaustive
+  `PaintCommand::PushBlur` patterns must account for `placement`.
+
+- Bounded foreground Gaussian blurs scale and swap their kernel axes with
+  widget placement while sampling inside their local bounds. Diagonal
+  placement uses Flutter Impeller's target-axis projection for bounded
+  foreground and backdrop filters. Bounded foreground blur uses Impeller's
+  four-tap prefilter and halo bounds at full, half, and quarter resolution,
+  including fractional translations of sources with whole-pixel dimensions.
+
+- The default Windows D3D11 renderer builds the convex coverage shaders
+  and uses native bindings for image and matrix filters.
+
+- WebGL2 can start the canvas renderer and draw antialiased clips. The
+  browser renderer reads clip data from a texture and uses shader
+  operations available on WebGL2.
+
+- Canvas vertex colors round consistently at partial opacity, including
+  gradient-shaded meshes with ordered dither.
+
+- Fractional Canvas image edges round premultiplied color before blending.
+
+- Canvas atlas blends round premultiplied output before source-over.
+
+- Projective transforms now use either sign of a finite, nonzero
+  homogeneous divisor for pointer input, while retaining separate
+  visibility clipping for paint.
+
+- An unfiltered 4×4 Transform with collapsed depth no longer paints
+  its child when the original matrix is singular, while invertible 2D
+  pointer coordinates still reach the mounted child.
+
+- CompositedTransformFollower now delivers pointer input to nested
+  transformed content even when that content leaves its layout box.
+
+- FittedBox no longer takes pointer input outside its layout bounds,
+  even when it paints there. Transformed content inside still receives
+  events at its correct local coordinates.
+
+- Intrinsic-size and accessibility wrappers preserve both text
+  baselines without changing size. IgnoreBaseline still hides them.
+
+- ListBody now reports dry dimensions and keeps both baseline policies,
+  using the appropriate child order for live and dry layout.
+
+- Baseline-aligned Table cells now use the table's configured text
+  baseline rather than always aligning on the alphabetic baseline.
+
+- Stack, IndexedStack, Wrap, and OverflowBar calculate alphabetic and
+  ideographic text alignment separately after placing their children.
+
+- Size-change notifications and animation wrappers no longer affect
+  how their text child aligns to a baseline.
+
+- Shader masks, fractional translations, annotations, and linked layer
+  widgets no longer lose their child's intrinsic size or text baseline.
+
+- Overflow boxes now report intrinsic dimensions separately from their
+  actual layout. Fixed-size overflow boxes report their requested size,
+  and fractional boxes account for both axis factors. Overflow placement
+  preserves the child's separate alphabetic and ideographic baselines.
+
+- Constraint, fit, and aspect-ratio wrappers keep both text baselines in
+  layout coordinates instead of dropping one or substituting the other.
+
+- Left and Right keys sent by an Android input method now reach the app's
+  shortcuts before moving the caret or selection.
+
+- Android keeps the keyboard connection when an app edit leaves the marked
+  text unchanged, even if it moves. An app that replaces or clears active
+  marked text now resets the keyboard, while a keyboard committing its own
+  composition does not.
+
+- Rounded scanline crossings at triangle tips no longer leave stray
+  edge pixels; the default Flutter logo golden now matches on Vulkan.
+
+- Long, shallow convex edges now preserve coverage across several
+  pixel columns in wgpu.
+
+- Fractional vertices on small and large convex paths now preserve
+  their distinct Flutter edge coverage in wgpu.
+
+- Straight RGBA8 capture now follows Flutter’s rounding of partially
+  transparent pixels without changing the rendered colors.
+
+- Clamped, constant-hue gradients on convex triangles now use analytic
+  edge coverage without an extra gradient texture or fill mesh.
+
+- Thin diagonal edges on convex paths now match Flutter’s coverage
+  across regular scanlines in the retained wgpu fill path.
+
+- Smooth, constant-hue linear gradients on paths now preserve Flutter’s
+  ordered RGB rounding without changing alpha or solid fills.
+
+- Embedded browser views now follow the rectangular window set by a
+  parent custom `ClipRect` without changing the view’s layout size.
+
+- Android ignores delayed keyboard edits and actions from a replaced text
+  connection instead of applying them to the next field.
+- Browser editors reject deferred typing and composition from a retired
+  textarea after switching fields.
+
+- Exact half-covered opaque path pixels now match Flutter’s byte rounding at
+  mixed-color border joins without changing other path coverage.
+
+- A labelled group with one editable field exposes its current value and
+  editing actions to accessibility while preserving password masking.
+
+- MergeSemantics forwards explicit keyboard focus and reveal requests,
+  while keeping screen-reader focus notifications separate.
+
+- `Text.rich` and raw `RichText` keep distinct widget identity. Swapping
+  them replaces local inline child state but preserves global keys.
+
+- Paragraph diagnostics show the current locale, overflow, and both
+  logical and resolved alignment, even before the first layout.
+
+- Swapping `SizedBox` and `ConstrainedBox` with equal constraints now
+  resets local child state, while a global key still retains it.
+
+- `Expanded` stays distinct from a tight `Flexible` for child lifetime
+  and parent-data diagnostics. The inspector no longer makes Expanded's
+  fixed fit editable.
+
+- `Row` and `Column` keep their own widget identity. A generic `Flex`
+  can still change direction without replacing its children.
+
+- `Center` remains distinct from `Align` in the inspector and when
+  reconciling local child state, while using the same render layout.
+
+- Persistent header delegates no longer stretch short children or
+  intercept taps outside them. Use `SizedBox::expand()` to fill the header.
+
+- Persistent sliver headers build from their live shrink and overlap
+  during layout. Standalone header viewports now keep their delegate,
+  and unrelated re-layouts do not repeat it.
+
+- A failing child builder in a direct SliverGrid, SliverFillViewport, or
+  fixed, prototype, or varied-extent sliver list paints an error in its
+  own slot without blocking later children.
+
+- A slider inside MergeSemantics keeps its announced values and still
+  responds to accessibility increase and decrease actions.
+
+- SliverVisibility now resets local child state when switching between
+  maintained size, offstage, and ticker-gated offstage. Showing or hiding
+  within one mode still preserves state.
+
+- Merged accessibility nodes now expose and dispatch their descendants’ expand
+  and collapse actions, including after the callback changes.
 
 - A LinearBorder now reserves a Container's logical start or end space
   on the same side it paints, including during a live RTL change.

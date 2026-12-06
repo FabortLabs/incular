@@ -206,6 +206,14 @@ accept either logical pixels or a viewport multiple. The retained cache
 uses the current main-axis extent for a multiple. The same cache window
 sets the reach of offscreen semantics.
 
+## Sparse tables
+
+Use `Table::sparse(rows, columns, cells)` to lay out occupied
+`(row, column, child)` entries in a fixed grid without mounting empty slots.
+Unkeyed cells retain state at their coordinates; explicitly keyed cells can
+retain state when moved to another coordinate. Invalid coordinates return
+`SparseTableError`. For ordinary packed rows, use `Table::new` or `Table::from_rows`.
+
 ## Focused editable text
 
 `EditableText` is the renderer-neutral Widgets primitive. Its retained editing
@@ -240,6 +248,9 @@ including wrapped, mixed-font, and bidirectional text; selection changes only
 repaint the highlight and never reshape or rerasterize glyphs. Keep the
 optional `SelectionAreaController` when application code needs the copied
 selection.
+Custom toolbars can call `SelectableRegion::get_selectable_button_items`
+with their selection geometry, target platform, and callbacks to reuse
+the mounted toolbar's action order. Pass `None::<fn()>` to omit Share.
 
 Low-level paragraph selection commands can target one inline text fragment.
 `SelectionEvent::SelectParagraph` selects the logical paragraph at the
@@ -271,6 +282,11 @@ destination offset without materializing intermediate rows. The
 same viewport is used by `ListView`, `GridView`, `PageView`, and
 `CustomScrollView`; applications do not need a separate lazy-list primitive.
 
+To give independently painted rows or tiles their own retained layers,
+use `ListView::add_repaint_boundaries(true)` or
+`GridView::add_repaint_boundaries(true)`. Built-in lists and grids share
+layers by default; custom views use their delegate's policy.
+
 For mounted children, `Scrollable::get_offset_to_reveal` reports an
 unclamped viewport offset and projected rectangle without moving the
 scroll position. Use `Scrollable::ensure_visible` to apply a clamped
@@ -281,8 +297,16 @@ A mounted `TwoDimensionalScrollView` inherits scroll physics independently
 for each position. Use `scrollable_mut().set_axis_physics(axis, Some(physics))`
 to override only one axis, or pass `None` to inherit it again. An explicit
 low-level viewport override takes precedence only on the same axis.
+The mounted view exposes both scroll positions to assistive technology.
+Use `scrollable_mut().set_exclude_from_semantics(true)` to suppress those
+scroll actions without hiding cells or locking the scroll positions.
 
 ## Lazy sliver viewports
+
+Use `SliverLayoutBuilder::reactive_sliver` for a nested render sliver driven
+by signals. A dependency change requests layout without changing the viewport
+or its center key. The box-builder and constraint-only APIs are unchanged.
+
 
 `SliverFloatingHeader` measures its child and starts returning as soon as
 scrolling reverses, including after scrolling far beyond the header.
@@ -602,3 +626,7 @@ Implement `Notification` for a custom event to get a short diagnostic
 description and to dispatch from a widget's optional build context.
 `NotificationDispatcher` also accepts typed events that do not implement
 the trait.
+
+
+`RawImage` accepts `debug_image_label` and `opacity_animation`. The label is
+diagnostic only; animated alpha does not replace or resize the decoded source.

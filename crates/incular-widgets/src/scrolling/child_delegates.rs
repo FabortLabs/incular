@@ -89,18 +89,33 @@ impl ChildWrapping {
         {
             child =
                 IndexedSemantics::new(semantic_index + self.semantic_index_offset, child).into();
+        } else {
+            // A delegate's opt-out must survive the viewport's slot-index
+            // fallback. Explicit IndexedSemantics inside the row still wins.
+            child = child.without_sliver_collection_index();
         }
         if self.add_automatic_keep_alives {
             child = child.with_implicit_keep_alive_scope();
         }
-        match key {
-            Some(key) if child.key() == Some(&key) => child,
-            Some(Key::Global(key)) => child.with_key(Key::SliverDelegateGlobal(key)),
-            Some(Key::GlobalObject(key)) => child.with_key(Key::SliverDelegateGlobalObject(key)),
-            Some(key) => child.with_key(key),
-            None => child,
-        }
+        retain_delegate_key(child, key)
     }
+}
+
+/// Gives a delegate wrapper the child's slot identity without registering
+/// the child's global key twice.
+fn retain_delegate_key(child: Widget, key: Option<Key>) -> Widget {
+    match key {
+        Some(key) if child.key() == Some(&key) => child,
+        Some(Key::Global(key)) => child.with_key(Key::SliverDelegateGlobal(key)),
+        Some(Key::GlobalObject(key)) => child.with_key(Key::SliverDelegateGlobalObject(key)),
+        Some(key) => child.with_key(key),
+        None => child,
+    }
+}
+
+pub(super) fn with_row_repaint_boundary(child: Widget) -> Widget {
+    let key = child.key().cloned();
+    retain_delegate_key(RepaintBoundary::new(child).into(), key)
 }
 
 /// Delegate lookups use the original caller-supplied key, not the local

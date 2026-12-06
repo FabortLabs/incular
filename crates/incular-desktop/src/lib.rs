@@ -934,6 +934,12 @@ impl DesktopHost {
             let _ = self.application.record_platform_operation_error(id, error);
         }
         self.application.set_window_clipboard(id, clipboard);
+        if let (Some(sound), Some(alert)) = (
+            self.application.window_system_sound(id),
+            self.platform_services.window_system_alert(&window),
+        ) {
+            platform_services::bind_desktop_system_alert(&sound, alert);
+        }
         self.platform_services.install_keyboard_traversal(&window);
         if let Some(browser) = self.platform_services.window_browser_selection(&window) {
             self.application.set_window_browser_selection(id, browser);
@@ -1654,14 +1660,17 @@ impl DesktopHost {
     }
 
     fn drain_platform_text_input(&mut self) {
-        for (native_id, event) in self.platform_services.take_text_input_events() {
+        let routed = self.platform_services.take_routed_text_input_events();
+        let legacy = self
+            .platform_services
+            .take_text_input_events()
+            .into_iter()
+            .map(|(window, input)| (window, PlatformEvent::Input(input)));
+        for (native_id, event) in routed.into_iter().chain(legacy) {
             let Some(id) = self.windows.get(&native_id).map(|state| state.surface.id()) else {
                 continue;
             };
-            self.route_window_event(
-                native_id,
-                IncularWindowEvent::platform(id, PlatformEvent::Input(event)),
-            );
+            self.route_window_event(native_id, IncularWindowEvent::platform(id, event));
             self.request_frame_if_needed(id);
         }
     }
@@ -2550,6 +2559,11 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 (current, next) => current.or(next),
             };
         };
+        #[cfg(feature = "devtools")]
+        take_wake(
+            self.devtools_state
+                .flush_deferred_tree_updates(&self.application, now),
+        );
         for state in self.windows.values_mut() {
             let runnable = !state.environment.is_occluded()
                 && state

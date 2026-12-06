@@ -179,3 +179,60 @@ fn a_box_child_key_cannot_serve_as_the_sliver_center() {
 fn a_center_key_must_match_only_one_sliver() {
     let _ = viewport(&["a", "a"], "a", 0.);
 }
+
+#[test]
+fn keyed_center_observes_nested_sliver_state_without_rebuilding_the_viewport() {
+    use incular_runtime::Signal;
+    use std::{cell::Cell, rc::Rc};
+
+    let changed = Signal::new(false);
+    let before_only = Signal::new(0);
+    let builds = Rc::new(Cell::new(0));
+    let builder = SliverLayoutBuilder::reactive_sliver({
+        let changed = changed.clone();
+        let before_only = before_only.clone();
+        let builds = builds.clone();
+        move |_| {
+            builds.set(builds.get() + 1);
+            if changed.get() {
+                sliver("after")
+            } else {
+                let _ = before_only.get();
+                sliver("before")
+            }
+        }
+    })
+    .with_key("outer");
+    let slivers: Vec<Box<dyn Sliver>> = vec![sliver("a"), Box::new(builder)];
+    let scroll = Widget::from(CustomScrollView::new(slivers).center_key("outer"))
+        .with_key("observed viewport");
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, scroll).into()).unwrap();
+    let now = Instant::now();
+    pump(&mut runtime, now);
+    assert_box(&runtime, "before", 0.);
+    assert_box(&runtime, "a", -100.);
+    let viewport = runtime
+        .tree()
+        .element_with_key(&Key::from("observed viewport"))
+        .unwrap();
+    let original = runtime.tree().render_id(viewport);
+    let calls = builds.get();
+    changed.set(true);
+    assert!(incular_animation::scheduler::has_scheduled_frame());
+    pump(&mut runtime, now + Duration::from_secs(1));
+    assert_box(&runtime, "after", 0.);
+    assert_box(&runtime, "a", -100.);
+    assert!(builds.get() > calls);
+    assert_eq!(runtime.tree().render_id(viewport), original);
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::from("before"))
+            .is_none()
+    );
+    let settled = builds.get();
+    before_only.set(1);
+    assert!(!incular_animation::scheduler::has_scheduled_frame());
+    pump(&mut runtime, now + Duration::from_secs(2));
+    assert_eq!(builds.get(), settled);
+}

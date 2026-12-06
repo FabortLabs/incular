@@ -52,6 +52,15 @@ pub struct WgpuRenderer {
     pub(super) rounded_rect_pipeline: DeferredPipeline,
     pub(super) square_rect_pipeline: DeferredPipeline,
     pub(super) path_pipeline: DeferredPipeline,
+    pub(super) vertex_mesh_pipeline: DeferredPipeline,
+    pub(super) filtered_path_pipeline: DeferredPipeline,
+    pub(super) erase_path_pipeline: DeferredPipeline,
+    pub(super) src_in_rgb_path_pipeline: DeferredPipeline,
+    pub(super) erase_alpha_path_pipeline: DeferredPipeline,
+    pub(super) dst_atop_rgb_path_pipeline: DeferredPipeline,
+    pub(super) add_alpha_path_pipeline: DeferredPipeline,
+    pub(super) covered_path_blend_pipelines: [DeferredPipeline; 4],
+    pub(super) convex_path_pipeline: DeferredPipeline,
     pub(super) composite_pipeline: DeferredPipeline,
     pub(super) straight_alpha_present_pipeline: DeferredPipeline,
     pub(super) fixed_blend_pipelines: Vec<DeferredPipeline>,
@@ -152,6 +161,7 @@ pub struct WgpuRenderer {
     /// 0 for the frame, a fresh value for each isolated group.
     pub(super) backdrop_scope: u64,
     pub(super) next_backdrop_scope: u64,
+    pub(super) canvas_group_count: u32,
     /// Backdrops captured this frame, by the stage that captured them, with
     /// the target pixels each covers.
     pub(super) backdrop_capture_targets:
@@ -432,6 +442,15 @@ impl WgpuRenderer {
             rounded_rect_pipeline: pipelines.rounded_rect_pipeline.clone(),
             square_rect_pipeline: pipelines.square_rect_pipeline.clone(),
             path_pipeline: pipelines.path_pipeline.clone(),
+            vertex_mesh_pipeline: pipelines.vertex_mesh_pipeline.clone(),
+            filtered_path_pipeline: pipelines.filtered_path_pipeline.clone(),
+            erase_path_pipeline: pipelines.erase_path_pipeline.clone(),
+            src_in_rgb_path_pipeline: pipelines.src_in_rgb_path_pipeline.clone(),
+            erase_alpha_path_pipeline: pipelines.erase_alpha_path_pipeline.clone(),
+            dst_atop_rgb_path_pipeline: pipelines.dst_atop_rgb_path_pipeline.clone(),
+            add_alpha_path_pipeline: pipelines.add_alpha_path_pipeline.clone(),
+            covered_path_blend_pipelines: pipelines.covered_path_blend_pipelines.clone(),
+            convex_path_pipeline: pipelines.convex_path_pipeline.clone(),
             composite_pipeline: pipelines.composite_pipeline.clone(),
             straight_alpha_present_pipeline: pipelines.straight_alpha_present_pipeline.clone(),
             fixed_blend_pipelines: pipelines.fixed_blend_pipelines.clone(),
@@ -512,6 +531,7 @@ impl WgpuRenderer {
             backdrop_captures: incular_painting::BackdropCaptures::new(),
             backdrop_scope: 0,
             next_backdrop_scope: 0,
+            canvas_group_count: 0,
             backdrop_capture_targets: Default::default(),
             backdrop_capture_regions: Default::default(),
             atlas_pages: RendererGlyphPages::new(),
@@ -544,7 +564,9 @@ impl WgpuRenderer {
             + u64::from(self.square_rect_pipeline.is_created());
         counters.text_pipeline_creations = u64::from(self.text_pipeline.is_created());
         counters.image_pipeline_creations = u64::from(self.image_pipeline.is_created());
-        counters.path_pipeline_creations = u64::from(self.path_pipeline.is_created());
+        counters.path_pipeline_creations = u64::from(self.path_pipeline.is_created())
+            + u64::from(self.convex_path_pipeline.is_created())
+            + u64::from(self.vertex_mesh_pipeline.is_created());
         counters.surface_present_pipeline_creations =
             u64::from(self.straight_alpha_present_pipeline.is_created());
         counters.composite_pipeline_creations = [
@@ -615,6 +637,7 @@ impl WgpuRenderer {
                     layer,
                     blur,
                     bounds,
+                    placement,
                     ..
                 } => {
                     let source_warm = self.offscreen_cache.contains_key(layer);
@@ -622,8 +645,11 @@ impl WgpuRenderer {
                     let physical = result
                         .map(|entry| (entry.width, entry.height))
                         .unwrap_or_else(|| {
+                            let support = placement
+                                .as_deref()
+                                .map_or(*blur, |p| blur.projected_support(*p));
                             physical_debug_size(
-                                blur_bounds(*bounds, blur.sigma_x, blur.sigma_y),
+                                blur_bounds(*bounds, support.sigma_x, support.sigma_y),
                                 scale,
                             )
                         });

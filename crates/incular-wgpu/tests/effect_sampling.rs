@@ -611,18 +611,27 @@ fn affine_resampling_mode_4_samples_the_nearest_texel() {
             bytemuck::cast_slice(&params),
             &pixels,
         );
-        for x in 0..8_usize {
-            let red = actual[x * 4];
-            let position = (x as f32 + 0.5) / 2.;
-            let expected = if mode == 4 {
-                (position.floor() * 29.) as u8
-            } else {
-                ((position - 0.5).clamp(0., 7.) * 29.).round() as u8
-            };
-            assert!(
-                red.abs_diff(expected) <= 1,
-                "mode {mode}, x {x}: {red} != {expected}"
-            );
+        for y in 0..8 {
+            for x in 0..8 {
+                let u = (x as f32 + 0.5) / 2.;
+                let v = (y as f32 + 0.5) / 2.;
+                let (column, row, coverage) = if mode == 4 {
+                    (u.floor(), v.floor(), 1.)
+                } else {
+                    // The first physical row and column each blend with a
+                    // transparent texel outside the image in decal mode.
+                    let coverage = (u + 0.5).min(1.) * (v + 0.5).min(1.);
+                    ((u - 0.5).max(0.), (v - 0.5).max(0.), coverage)
+                };
+                let expected = [column * 29., row * 31., (column + row) * 15., 255.]
+                    .map(|channel| (channel * coverage).round() as u8);
+                let at = (y * 8 + x) * 4;
+                let pixel = &actual[at..at + 4];
+                assert!(
+                    pixel.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
+                    "mode {mode}, at ({x}, {y}): {pixel:?} != {expected:?}"
+                );
+            }
         }
     }
 }

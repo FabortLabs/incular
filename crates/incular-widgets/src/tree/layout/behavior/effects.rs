@@ -9,32 +9,21 @@ impl WidgetTree {
         constraints: Constraints,
     ) -> Result<(Size, ChildOffsets), TreeError> {
         Ok(match *kind {
-            RenderKind::Translate { .. } => {
-                if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints)?;
-                    let size = constraints.constrain(
-                        self.render_live(child, "retained render must remain live")
-                            .size,
-                    );
-                    (size, ChildOffsets::One(Offset::ZERO))
-                } else {
-                    (constraints.constrain(Size::ZERO), ChildOffsets::default())
-                }
-            }
-            RenderKind::Transform { .. }
+            RenderKind::Translate { .. }
+            | RenderKind::Transform { .. }
             | RenderKind::Scale { .. }
             | RenderKind::Affine { .. }
-            | RenderKind::Rotation { .. } => {
-                if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints)?;
-                    let size = constraints.constrain(
-                        self.render_live(child, "retained render must remain live")
-                            .size,
-                    );
-                    (size, ChildOffsets::One(Offset::ZERO))
-                } else {
-                    (constraints.constrain(Size::ZERO), ChildOffsets::default())
-                }
+            | RenderKind::Rotation { .. }
+            | RenderKind::Opacity { .. }
+            | RenderKind::Blur { .. }
+            | RenderKind::ImageFilterChain { .. }
+            | RenderKind::ColorFiltered { .. }
+            | RenderKind::BackdropFilter { .. }
+            | RenderKind::ShaderMask { .. }
+            | RenderKind::AnnotatedRegion { .. }
+            | RenderKind::Leader { .. }
+            | RenderKind::Follower { .. } => {
+                self.layout_baseline_proxy(id, children.first().copied(), constraints)?
             }
             RenderKind::InlineScale { scale } => {
                 if let Some(&child) = children.first() {
@@ -53,44 +42,19 @@ impl WidgetTree {
             }
             RenderKind::FittedBox { fit, .. } => {
                 if let Some(&child) = children.first() {
-                    self.layout_render(
-                        child,
-                        Constraints::new(0., f32::INFINITY, 0., f32::INFINITY),
-                    )?;
+                    self.layout_render(child, Constraints::unbounded())?;
                     let child = self.render_live(child, "retained render must remain live");
-                    let (child_size, baseline) = (child.size, child.baseline);
+                    let child_size = child.size;
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(0.);
                     // Flutter asks the unconstrained child for its real
                     // baseline; the paint fit does not change this metric.
                     self.render_live_mut(id, "fitted render must remain live")
-                        .baseline = baseline;
-                    // ScaleDown fits against maxima only before applying
-                    // the actual minimums, so it does not grow the child
-                    // to satisfy a minimum in the other axis.
-                    let size = if fit == ImageFit::ScaleDown {
-                        constraints.constrain(
-                            constraints
-                                .loosen()
-                                .constrain_preserving_aspect_ratio(child_size),
-                        )
-                    } else {
-                        constraints.constrain_preserving_aspect_ratio(child_size)
-                    };
+                        .set_baseline_metrics(alphabetic, ideographic);
+                    let size = fitted_box_layout_size(fit, constraints, child_size);
                     (size, ChildOffsets::One(Offset::ZERO))
                 } else {
                     self.render_live_mut(id, "fitted render must remain live")
-                        .baseline = None;
-                    (constraints.constrain(Size::ZERO), ChildOffsets::default())
-                }
-            }
-            RenderKind::Opacity { .. } => {
-                if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints)?;
-                    let size = constraints.constrain(
-                        self.render_live(child, "retained render must remain live")
-                            .size,
-                    );
-                    (size, ChildOffsets::One(Offset::ZERO))
-                } else {
+                        .set_baseline_metrics(None, None);
                     (constraints.constrain(Size::ZERO), ChildOffsets::default())
                 }
             }
@@ -111,26 +75,7 @@ impl WidgetTree {
                 }
                 (size, offsets)
             }
-            RenderKind::BackdropFilter { .. } | RenderKind::Morphology { .. } => {
-                let (size, baseline, offsets) = if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints)?;
-                    let child = self.render_live(child, "backdrop child must remain live");
-                    (child.size, child.baseline, ChildOffsets::One(Offset::ZERO))
-                } else {
-                    (constraints.smallest(), None, ChildOffsets::default())
-                };
-                self.render_live_mut(id, "backdrop render must remain live")
-                    .baseline = baseline;
-                (constraints.constrain(size), offsets)
-            }
-            RenderKind::Blur { .. }
-            | RenderKind::DropShadow { .. }
-            | RenderKind::ColorFiltered { .. }
-            | RenderKind::Blend { .. }
-            | RenderKind::ShaderMask { .. }
-            | RenderKind::AnnotatedRegion { .. }
-            | RenderKind::Leader { .. }
-            | RenderKind::Follower { .. } => {
+            RenderKind::DropShadow { .. } | RenderKind::Blend { .. } => {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, constraints)?;
                     let size = constraints.constrain(

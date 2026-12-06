@@ -755,3 +755,476 @@ fn a_raw_gesture_keeps_tap_and_optional_focus_on_the_label() {
         assert_eq!(taps.get(), 2);
     }
 }
+
+#[test]
+fn withdrawing_one_factory_during_a_pending_tap_keeps_the_tap() {
+    assert_surviving_raw_recognizer(true, false);
+}
+
+#[test]
+fn withdrawing_one_factory_during_an_accepted_drag_keeps_the_drag() {
+    assert_surviving_raw_recognizer(false, true);
+}
+
+#[test]
+fn withdrawing_one_factory_does_not_revive_a_loser_after_its_winner_is_removed() {
+    assert_surviving_raw_recognizer(true, true);
+}
+
+fn assert_surviving_raw_recognizer(remove_drag: bool, move_before_rebuild: bool) {
+    use incular_widgets::{HorizontalDragGestureRecognizer, TapGestureRecognizer};
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let view = |tap: bool, drag: bool| -> Widget {
+        let mut raw = RawGestureDetector::new(SizedBox::from_size(Size::new(120., 80.)))
+            .behavior(HitTestBehavior::Opaque);
+        if tap {
+            raw = raw.gesture(GestureRecognizerFactoryWithHandlers::new(
+                TapGestureRecognizer::default,
+                {
+                    let calls = calls.clone();
+                    move |recognizer| {
+                        let calls = calls.clone();
+                        recognizer.set_callbacks(GestureCallbacks {
+                            on_tap: Some(Rc::new(move || calls.borrow_mut().push("tap"))),
+                            ..Default::default()
+                        });
+                    }
+                },
+            ));
+        }
+        if drag {
+            raw = raw.gesture(GestureRecognizerFactoryWithHandlers::new(
+                {
+                    let calls = calls.clone();
+                    move || {
+                        let (start, update, end) = (calls.clone(), calls.clone(), calls.clone());
+                        HorizontalDragGestureRecognizer::new(GestureCallbacks {
+                            on_horizontal_drag_start: Some(Rc::new(move |_| {
+                                start.borrow_mut().push("start")
+                            })),
+                            on_horizontal_drag_update: Some(Rc::new(move |_| {
+                                update.borrow_mut().push("update")
+                            })),
+                            on_horizontal_drag_end: Some(Rc::new(move |_| {
+                                end.borrow_mut().push("end")
+                            })),
+                            ..Default::default()
+                        })
+                    }
+                },
+                |_| {},
+            ));
+        }
+        raw.into()
+    };
+    let mut runtime = Runtime::new(view(true, true)).unwrap();
+    frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    let now = Instant::now();
+    let sample = |runtime: &mut Runtime, phase, x, millis, buttons| {
+        runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            1,
+            0,
+            PointerDeviceKind::Touch,
+            buttons,
+            Offset::new(x, 110.),
+            phase,
+            now + Duration::from_millis(millis),
+        ));
+    };
+    sample(&mut runtime, PointerPhase::Down, 160., 0, 1);
+    if move_before_rebuild {
+        sample(&mut runtime, PointerPhase::Move, 185., 25, 1);
+        assert_eq!(calls.borrow().first(), Some(&"start"));
+        calls.borrow_mut().clear();
+    }
+    runtime
+        .schedule_update(root, view(remove_drag, !remove_drag))
+        .unwrap();
+    frame(&mut runtime);
+    assert_eq!(runtime.tree().root(), Some(root));
+    assert!(
+        calls.borrow().is_empty(),
+        "updating factories must not finish the surviving gesture"
+    );
+    if move_before_rebuild {
+        sample(&mut runtime, PointerPhase::Move, 197., 45, 1);
+        sample(&mut runtime, PointerPhase::Up, 197., 60, 0);
+        if remove_drag {
+            assert!(
+                calls.borrow().is_empty(),
+                "the earlier arena loss is permanent"
+            );
+        } else {
+            assert_eq!(calls.borrow().as_slice(), ["update", "end"]);
+        }
+    } else {
+        sample(&mut runtime, PointerPhase::Up, 160., 45, 0);
+        assert_eq!(calls.borrow().as_slice(), ["tap"]);
+    }
+}
+
+#[test]
+fn a_secondary_mouse_tap_does_not_change_the_primary_semantic_activation() {
+    use incular_widgets::TapGestureRecognizer;
+
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let tap = GestureRecognizerFactoryWithHandlers::new(
+        {
+            let trace = trace.clone();
+            move || {
+                let (primary, secondary) = (trace.clone(), trace.clone());
+                let mut callbacks = GestureCallbacks {
+                    on_tap: Some(Rc::new(move || primary.borrow_mut().push("primary"))),
+                    ..Default::default()
+                };
+                callbacks.secondary.on_tap =
+                    Some(Rc::new(move || secondary.borrow_mut().push("secondary")));
+                TapGestureRecognizer::new(callbacks)
+            }
+        },
+        |_| {},
+    );
+    let mut runtime = Runtime::new(
+        RawGestureDetector::new(SizedBox::expand())
+            .gesture(tap)
+            .behavior(HitTestBehavior::Opaque)
+            .into(),
+    )
+    .unwrap();
+    frame(&mut runtime);
+    let node = action_id(&runtime, SemanticActionKind::Activate);
+    let now = Instant::now();
+    for (phase, delay, buttons) in [(PointerPhase::Down, 0, 2), (PointerPhase::Up, 25, 0)] {
+        runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            1,
+            0,
+            PointerDeviceKind::Mouse,
+            buttons,
+            Offset::new(160., 110.),
+            phase,
+            now + Duration::from_millis(delay),
+        ));
+    }
+    assert_eq!(trace.borrow().as_slice(), ["secondary"]);
+    frame(&mut runtime);
+    assert_eq!(action_id(&runtime, SemanticActionKind::Activate), node);
+    assert!(runtime.dispatch_semantic_action(node, SemanticAction::Activate));
+    assert_eq!(trace.borrow().as_slice(), ["secondary", "primary"]);
+}
+
+#[test]
+fn filtering_a_mounted_raw_detector_updates_actions_but_preserves_pending_touch() {
+    use incular_widgets::{
+        Directionality, HorizontalDragGestureRecognizer, TapGestureRecognizer, Text, TextDirection,
+    };
+    use std::cell::Cell;
+
+    for custom_delegate in [false, true] {
+        let taps = Rc::new(Cell::new(0));
+        let initializations = Rc::new(Cell::new(0));
+        let deltas = Rc::new(RefCell::new(Vec::new()));
+        let on_tap = {
+            let taps = taps.clone();
+            move || taps.set(taps.get() + 1)
+        };
+        let on_drag = {
+            let deltas = deltas.clone();
+            move |details: incular_widgets::DragUpdateDetails| {
+                deltas.borrow_mut().push(details.primary_delta.unwrap());
+            }
+        };
+        let mut raw = RawGestureDetector::new(
+            SizedBox::new()
+                .width(100.)
+                .height(80.)
+                .child(Center::new(Text::new("Retained control"))),
+        )
+        .behavior(HitTestBehavior::Opaque)
+        .gesture(GestureRecognizerFactoryWithHandlers::new(
+            {
+                let on_tap = on_tap.clone();
+                move || {
+                    TapGestureRecognizer::new(GestureCallbacks {
+                        on_tap: Some(Rc::new(on_tap.clone())),
+                        ..Default::default()
+                    })
+                }
+            },
+            {
+                let initializations = initializations.clone();
+                move |_| initializations.set(initializations.get() + 1)
+            },
+        ))
+        .gesture(GestureRecognizerFactoryWithHandlers::new(
+            {
+                let on_drag = on_drag.clone();
+                move || {
+                    HorizontalDragGestureRecognizer::new(GestureCallbacks {
+                        on_horizontal_drag_update: Some(Rc::new(on_drag.clone())),
+                        ..Default::default()
+                    })
+                }
+            },
+            |_| {},
+        ));
+        if custom_delegate {
+            raw = raw.semantics(
+                SemanticsGestureDelegate::new()
+                    .on_tap(on_tap)
+                    .on_horizontal_drag_update(on_drag),
+            );
+        }
+
+        let build = |detector| -> Widget {
+            Directionality::new(TextDirection::Ltr, Center::new(detector)).into()
+        };
+        let mut runtime = Runtime::new(build(raw.clone())).unwrap();
+        frame(&mut runtime);
+        let root = runtime.tree().root().unwrap();
+        let find_label = |runtime: &Runtime| {
+            runtime
+                .tree()
+                .semantics()
+                .iter()
+                .find_map(|(id, node)| {
+                    (node.label.as_deref() == Some("Retained control")).then_some(id)
+                })
+                .expect("the label survives filtering")
+        };
+        let has = |runtime: &Runtime, id, action| {
+            runtime
+                .tree()
+                .semantics()
+                .node(id)
+                .unwrap()
+                .actions
+                .contains(&action)
+        };
+
+        let initial = find_label(&runtime);
+        assert!(has(&runtime, initial, SemanticActionKind::Activate));
+        assert!(has(&runtime, initial, SemanticActionKind::ScrollLeft));
+        assert!(has(&runtime, initial, SemanticActionKind::ScrollRight));
+        let now = Instant::now();
+        let event = |phase, buttons, time| {
+            RawPointerEvent::new(
+                1,
+                0,
+                PointerDeviceKind::Touch,
+                buttons,
+                Offset::new(160., 110.),
+                phase,
+                time,
+            )
+        };
+        runtime.handle_raw_pointer_event(event(PointerPhase::Down, 1, now));
+        runtime
+            .schedule_update(
+                root,
+                build(
+                    raw.clone()
+                        .semantics_actions([SemanticActionKind::ScrollRight]),
+                ),
+            )
+            .unwrap();
+        frame(&mut runtime);
+        assert_eq!(find_label(&runtime), initial);
+        assert_eq!(initializations.get(), 1);
+        assert!(!has(&runtime, initial, SemanticActionKind::Activate));
+        assert!(!has(&runtime, initial, SemanticActionKind::ScrollLeft));
+        assert!(has(&runtime, initial, SemanticActionKind::ScrollRight));
+        assert!(!runtime.dispatch_semantic_action(initial, SemanticAction::Activate));
+        assert!(!runtime.dispatch_semantic_action(initial, SemanticAction::ScrollLeft));
+        assert_eq!(taps.get(), 0);
+        assert!(deltas.borrow().is_empty());
+        assert!(runtime.dispatch_semantic_action(initial, SemanticAction::ScrollRight));
+        assert_eq!(deltas.borrow().as_slice(), [80.]);
+        runtime.handle_raw_pointer_event(event(
+            PointerPhase::Up,
+            0,
+            now + Duration::from_millis(25),
+        ));
+        assert_eq!(taps.get(), 1);
+
+        // A normal descriptor rebuild can change a pointer setting along
+        // with the filter and should still reserve the same semantic ID.
+        runtime
+            .schedule_update(
+                root,
+                build(
+                    raw.clone()
+                        .behavior(HitTestBehavior::DeferToChild)
+                        .semantics_actions([]),
+                ),
+            )
+            .unwrap();
+        frame(&mut runtime);
+        let passive = find_label(&runtime);
+        assert_ne!(passive, initial);
+        assert!(!has(&runtime, passive, SemanticActionKind::ScrollRight));
+        assert!(!runtime.dispatch_semantic_action(initial, SemanticAction::ScrollRight));
+        assert_eq!(deltas.borrow().as_slice(), [80.]);
+
+        runtime
+            .schedule_update(
+                root,
+                build(
+                    raw.clone()
+                        .semantics_actions([SemanticActionKind::Activate]),
+                ),
+            )
+            .unwrap();
+        frame(&mut runtime);
+        let restored = find_label(&runtime);
+        assert_eq!(restored, initial);
+        assert!(has(&runtime, restored, SemanticActionKind::Activate));
+        assert!(!runtime.dispatch_semantic_action(passive, SemanticAction::Activate));
+        assert!(runtime.dispatch_semantic_action(restored, SemanticAction::Activate));
+        assert_eq!(taps.get(), 2);
+
+        // A parked ID lives with this mount, not with the descriptor.
+        runtime
+            .schedule_update(root, build(raw.clone().semantics_actions([])))
+            .unwrap();
+        frame(&mut runtime);
+        runtime
+            .schedule_update(
+                root,
+                Directionality::new(TextDirection::Ltr, Center::new(SizedBox::square(1.))).into(),
+            )
+            .unwrap();
+        frame(&mut runtime);
+        runtime.schedule_update(root, build(raw)).unwrap();
+        frame(&mut runtime);
+        let remounted = find_label(&runtime);
+        assert_ne!(remounted, initial);
+        assert!(!runtime.dispatch_semantic_action(initial, SemanticAction::Activate));
+        assert!(runtime.dispatch_semantic_action(remounted, SemanticAction::Activate));
+        assert_eq!(taps.get(), 3);
+    }
+}
+
+#[test]
+fn a_live_layout_builder_can_temporarily_replace_its_raw_detector_factories() {
+    use incular_widgets::{
+        ErasedGestureRecognizerFactory, LayoutBuilder, RawGestureLayoutError, TapGestureRecognizer,
+    };
+
+    fn tap(
+        trace: Rc<RefCell<Vec<&'static str>>>,
+        label: &'static str,
+    ) -> ErasedGestureRecognizerFactory {
+        GestureRecognizerFactoryWithHandlers::new(
+            TapGestureRecognizer::default,
+            move |recognizer| {
+                let trace = trace.clone();
+                recognizer.set_callbacks(GestureCallbacks {
+                    on_tap: Some(Rc::new(move || trace.borrow_mut().push(label))),
+                    ..Default::default()
+                });
+            },
+        )
+        .into()
+    }
+
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let view = |replace| {
+        let declared = tap(trace.clone(), "declared");
+        let layout = tap(trace.clone(), "layout");
+        Widget::from(
+            RawGestureDetector::new(LayoutBuilder::new(move |context, constraints| {
+                if replace {
+                    let factories = (constraints.max_width() >= 100.).then(|| layout.clone());
+                    context.replace_gesture_recognizers(factories).unwrap();
+                }
+                SizedBox::expand().into()
+            }))
+            .behavior(HitTestBehavior::Opaque)
+            .gesture(declared),
+        )
+    };
+    let mut runtime = Runtime::new(view(true)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let draw = |runtime: &mut Runtime, width| {
+        runtime
+            .run_frame(Constraints::tight(Size::new(width, 60.)))
+            .unwrap();
+    };
+    draw(&mut runtime, 120.);
+    let activate = action_id(&runtime, SemanticActionKind::Activate);
+    touch_tap(&mut runtime, Offset::new(10., 10.));
+    assert!(runtime.dispatch_semantic_action(activate, SemanticAction::Activate));
+    assert_eq!(*trace.borrow(), ["layout", "layout"]);
+
+    assert_eq!(
+        runtime
+            .tree()
+            .with_element_context(root, |ctx| ctx.replace_gesture_recognizers([])),
+        Some(Err(RawGestureLayoutError::OutsideLayout))
+    );
+    let now = Instant::now();
+    let contact = |runtime: &mut Runtime, phase, id, millis| {
+        let pressed = u32::from(phase == PointerPhase::Down);
+        runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            id,
+            0,
+            PointerDeviceKind::Touch,
+            pressed,
+            Offset::new(10., 10.),
+            phase,
+            now + Duration::from_millis(millis),
+        ));
+    };
+    contact(&mut runtime, PointerPhase::Down, 30, 0);
+    draw(&mut runtime, 110.);
+    contact(&mut runtime, PointerPhase::Up, 30, 25);
+    assert_eq!(*trace.borrow(), ["layout", "layout", "layout"]);
+
+    contact(&mut runtime, PointerPhase::Down, 31, 50);
+    draw(&mut runtime, 80.);
+    contact(&mut runtime, PointerPhase::Up, 31, 75);
+    assert!(
+        runtime
+            .tree()
+            .raw_gesture_detector_diagnostics(root)
+            .unwrap()
+            .recognizers
+            .is_empty()
+    );
+    touch_tap(&mut runtime, Offset::new(10., 10.));
+    assert!(!runtime.dispatch_semantic_action(activate, SemanticAction::Activate));
+    assert_eq!(*trace.borrow(), ["layout", "layout", "layout"]);
+
+    runtime.schedule_update(root, view(false)).unwrap();
+    draw(&mut runtime, 80.);
+    assert_eq!(runtime.tree().root(), Some(root));
+    let activate = action_id(&runtime, SemanticActionKind::Activate);
+    touch_tap(&mut runtime, Offset::new(10., 10.));
+    assert!(runtime.dispatch_semantic_action(activate, SemanticAction::Activate));
+    assert_eq!(
+        *trace.borrow(),
+        ["layout", "layout", "layout", "declared", "declared"]
+    );
+}
+
+#[test]
+fn layout_gesture_replacement_requires_an_enclosing_raw_detector() {
+    use incular_widgets::{LayoutBuilder, RawGestureLayoutError};
+
+    let seen = Rc::new(RefCell::new(None));
+    let mut runtime = Runtime::new(
+        LayoutBuilder::new({
+            let seen = seen.clone();
+            move |context, _| {
+                seen.replace(Some(context.replace_gesture_recognizers([])));
+                SizedBox::expand().into()
+            }
+        })
+        .into(),
+    )
+    .unwrap();
+    frame(&mut runtime);
+    assert_eq!(*seen.borrow(), Some(Err(RawGestureLayoutError::NoDetector)));
+}

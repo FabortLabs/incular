@@ -124,6 +124,25 @@ cargo test --locked -j 1 -p incular-devtools --features preview-watch --test flu
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh tooling preview_detector/preview_detector_regression_178317_test.dart 'PreviewDetector regression test https://github.com/flutter/flutter/issues/178317'
 ```
 
+## Restart after a reported backend gap
+
+A transient native watcher interruption used to propagate to the live
+preview command and end its watch loop. The focused native test injects a
+reported `Interrupted` callback, checks that the watcher requests a rescan,
+then writes a Rust file and receives a real filesystem event from the
+replacement watcher. Current watch roots and source directories must be
+registered before the old subscription is dropped. Its old queue is
+discarded; the replacement keeps events that arrived while it was being
+installed. A second immediate interruption or a resource-limit error is
+reported rather than starting a retry loop.
+
+Two backend tests and 15 neighboring watcher and source-coordinator tests
+passed. A separate CLI-launched Chromium WebGPU test verified that the
+same tab still renders edits, dependency edits and added or removed
+preview modules. That browser test does not inject the interruption. These
+are authored checks, not evidence for the Windows-only pinned test, which
+can involve an interruption that the native backend does not report.
+
 ## Reload completion, retries, and timing
 
 Six pinned hermetic `lsp_preview_detector_test.dart` registrations
@@ -226,19 +245,26 @@ an authored comparison, not another original registration.
 
 ## Local package dependencies in the generated preview scaffold
 
-For `regress_176018_test.dart:46`, pinned Flutter wrote both expected
-local path entries under dependencies and dependency_overrides.
-The full test timed out while fetching the rest of the scaffold's
-tooling dependencies, so the original remains partial.
+The first `regress_176018_test.dart:46` run reached the correct local
+paths but timed out fetching unrelated packages. The unchanged pinned
+case later passed, using real Pub resolution with both workspace
+packages present as dependencies and local overrides.
 
 The native writer builds the scaffold's Cargo.toml from its host
 template. Workspace packages appear as direct paths and crates.io
 patches. A real offline Cargo metadata run resolves a workspace
 example's version-only reference to its local sibling. Regenerating
-without a member removes its dependency and patch, without losing
+without a member removes its dependency and patch without losing
 host metadata. An ambiguous duplicate name leaves the existing
-manifest untouched. Two direct and five adjacent native checks
-passed. This does not claim to launch a browser preview.
+manifest untouched.
+
+A real CLI-launched WebGPU fixture declares a version-only dependency
+on a workspace peer. The generated manifest gives the peer both a
+direct path and a local patch; the compiled factory calls the peer's
+function to choose its color. Chromium paints all 680 expected pixels.
+The project's original lock remains unchanged. This is a paired
+dependency-resolution difference: Cargo's local patches replace
+Flutter's Pub dependency overrides.
 
 ## Disposed analysis contexts
 
@@ -308,6 +334,23 @@ and the two rendered preview headers match the pinned light and dark
 labels exactly. The snapshot composition is separate from package
 scanning, HTTP serving, and automatic source discovery. All three
 gallery tests and nine composition tests passed.
+
+### Activate help in the generated browser host
+
+Flutter's empty scaffold attaches a tap recognizer that opens its
+widget-preview documentation. The Incular gallery already supported
+an injected opener, but its generated WebGPU host did not supply one.
+In Chromium the link appeared in the semantic tree but actual pointer
+input opened nothing.
+
+The generated host now requests a new documentation tab without an
+opener or referrer. The real CLI-launched Chromium regression verifies
+that initial rendering opens nothing and that a pointer click and
+Enter on the focused semantic link each request exactly one open with
+the correct Incular URL. The test intercepts the browser's opener, so
+it does not visit an external site. This extends the already paired
+empty-preview original to the generated browser host; it does not add
+an original registration to the coverage count.
 
 ## Explicit full previewer restart
 

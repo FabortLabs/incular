@@ -553,6 +553,12 @@ pub struct ListView {
     shrink_wrap: bool,
     #[builder(default = true)]
     add_automatic_keep_alives: bool,
+    #[builder(default = true)]
+    add_semantic_indexes: bool,
+    /// Opts built-in lists into an independent repaint boundary per item.
+    /// Custom delegates control their own boundaries.
+    #[builder(default = false)]
+    add_repaint_boundaries: bool,
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
     #[builder(default, setter(strip_option))]
@@ -630,6 +636,8 @@ impl ListView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
+            add_repaint_boundaries: false,
             controller: None,
             primary: None,
             padding: None,
@@ -675,6 +683,8 @@ impl ListView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
+            add_repaint_boundaries: false,
             controller: None,
             primary: None,
             padding: None,
@@ -746,6 +756,8 @@ impl ListView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
+            add_repaint_boundaries: false,
             controller: None,
             primary: None,
             padding: None,
@@ -800,6 +812,24 @@ impl ListView {
     #[must_use]
     pub fn add_automatic_keep_alives(mut self, enabled: bool) -> Self {
         self.add_automatic_keep_alives = enabled;
+        self
+    }
+
+    /// Controls generated semantic indexes for built-in children and
+    /// builders, including separated lists. Defaults to true. Explicit
+    /// IndexedSemantics and a custom delegate's policy are unchanged.
+    #[must_use]
+    pub fn add_semantic_indexes(mut self, enabled: bool) -> Self {
+        self.add_semantic_indexes = enabled;
+        self
+    }
+
+    /// Wraps every materialized item (and separator) in a repaint boundary.
+    /// Defaults to false to keep the shared-layer path for simple rows.
+    /// For [`ListView::custom`], set this policy on its delegate instead.
+    #[must_use]
+    pub fn add_repaint_boundaries(mut self, enabled: bool) -> Self {
+        self.add_repaint_boundaries = enabled;
         self
     }
 
@@ -941,6 +971,7 @@ impl ListView {
     }
 
     /// Overrides the number of logical items announced by accessibility.
+    /// A custom delegate does not announce a total unless it is supplied here.
     ///
     /// The count cannot be negative.
     /// ```compile_fail
@@ -1076,6 +1107,8 @@ impl From<ListView> for Widget {
 fn list_view_widget(value: ListView) -> Widget {
     let controller = value.controller.unwrap_or_default();
     let automatic = value.add_automatic_keep_alives;
+    let semantic_indexes = value.add_semantic_indexes;
+    let repaint_boundaries = value.add_repaint_boundaries;
     let item_extent = value.item_extent;
     let item_extent_builder = value.item_extent_builder;
     let prototype_item = value.prototype_item;
@@ -1160,10 +1193,19 @@ fn list_view_widget(value: ListView) -> Widget {
                 })
             };
             let item_count = children.len();
-            let builder = automatic_keep_alive_builder(
-                Rc::new(move |index| children[index].clone()),
-                automatic,
-            );
+            let builder: Rc<dyn Fn(usize) -> Widget> = if repaint_boundaries {
+                Rc::new(move |index| {
+                    super::child_delegates::with_row_repaint_boundary(children[index].clone())
+                })
+            } else {
+                Rc::new(move |index| children[index].clone())
+            };
+            let builder = automatic_keep_alive_builder(builder, automatic);
+            let builder = if semantic_indexes {
+                builder
+            } else {
+                Rc::new(move |index| builder(index).without_sliver_collection_index())
+            };
             let lookup = Some(ListIndexLookup {
                 index: find_child_index,
                 include_active: false,
@@ -1219,7 +1261,9 @@ fn list_view_widget(value: ListView) -> Widget {
             (!unbounded).then_some(item_count),
             builder
                 .recover_child_errors(separated)
-                .with_automatic_keep_alive(automatic),
+                .with_repaint_boundaries(repaint_boundaries)
+                .with_automatic_keep_alive(automatic)
+                .with_automatic_semantic_indexes(semantic_indexes),
             item_extent,
             item_extent_builder,
             prototype_item,
@@ -1246,7 +1290,7 @@ fn list_view_widget(value: ListView) -> Widget {
         debug_padding: None,
     });
     let semantic_child_count = value.semantic_child_count.or_else(|| {
-        if unbounded {
+        if unbounded || layout_observer.is_some() {
             None
         } else {
             sliver
@@ -1391,6 +1435,7 @@ enum GridViewStrategy {
         unbounded: bool,
         delegate: SliverGridDelegate,
         builder: LazyBoxBuilder,
+        custom_delegate: bool,
     },
 }
 
@@ -1416,6 +1461,10 @@ pub struct GridView {
     shrink_wrap: bool,
     #[builder(default = true)]
     add_automatic_keep_alives: bool,
+    #[builder(default = true)]
+    add_semantic_indexes: bool,
+    #[builder(default = false)]
+    add_repaint_boundaries: bool,
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
     #[builder(default, setter(strip_option))]
@@ -1424,6 +1473,8 @@ pub struct GridView {
     padding: Option<EdgeInsets>,
     #[builder(default, setter(strip_option, into))]
     cache_extent: Option<ScrollCacheExtent>,
+    #[builder(default, setter(strip_option))]
+    semantic_child_count: Option<usize>,
     #[builder(default, setter(strip_option))]
     physics: Option<ScrollPhysics>,
     /// Flutter `clipBehavior`; defaults to `Clip.hardEdge`.
@@ -1475,10 +1526,13 @@ impl GridView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
+            add_repaint_boundaries: false,
             controller: None,
             primary: None,
             padding: None,
             cache_extent: None,
+            semantic_child_count: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
@@ -1501,6 +1555,12 @@ impl GridView {
         let (count, builder) = lazy_delegate_builder(children);
         let mut view =
             Self::from_lazy_builder(count, grid_delegate, builder).add_automatic_keep_alives(false);
+        if let Some(GridViewStrategy::Builder {
+            custom_delegate, ..
+        }) = view.strategy.as_mut()
+        {
+            *custom_delegate = true;
+        }
         view.find_child_index = lookup;
         view
     }
@@ -1576,6 +1636,7 @@ impl GridView {
                 unbounded: item_count.is_none(),
                 delegate: grid_delegate,
                 builder,
+                custom_delegate: false,
             }),
             find_child_index: None,
             grid_delegate: SliverGridDelegate::default(),
@@ -1583,10 +1644,13 @@ impl GridView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
+            add_repaint_boundaries: false,
             controller: None,
             primary: None,
             padding: None,
             cache_extent: None,
+            semantic_child_count: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
@@ -1649,6 +1713,31 @@ impl GridView {
     #[must_use]
     pub fn add_automatic_keep_alives(mut self, enabled: bool) -> Self {
         self.add_automatic_keep_alives = enabled;
+        self
+    }
+
+    /// Controls automatic tile indexes in built-in grids. Defaults to true.
+    /// Explicit IndexedSemantics annotations still supply their own indexes.
+    #[must_use]
+    pub fn add_semantic_indexes(mut self, enabled: bool) -> Self {
+        self.add_semantic_indexes = enabled;
+        self
+    }
+
+    /// Gives each built-in tile its own retained paint layer. Like ListView,
+    /// the native default shares layers; custom delegates control themselves.
+    #[must_use]
+    pub fn add_repaint_boundaries(mut self, enabled: bool) -> Self {
+        self.add_repaint_boundaries = enabled;
+        self
+    }
+
+    /// Overrides the count published on the accessibility scroll owner.
+    /// Built-in views default to their declared tile count; custom views
+    /// omit the count unless the caller supplies one.
+    #[must_use]
+    pub fn semantic_child_count(mut self, count: usize) -> Self {
+        self.semantic_child_count = Some(count);
         self
     }
 
@@ -1860,32 +1949,48 @@ impl From<GridView> for Widget {
 fn grid_view_widget(value: GridView) -> Widget {
     let controller = value.controller.unwrap_or_default();
     let automatic = value.add_automatic_keep_alives;
+    let semantic_indexes = value.add_semantic_indexes;
+    let repaint_boundaries = value.add_repaint_boundaries;
+    let custom_delegate = matches!(
+        &value.strategy,
+        Some(GridViewStrategy::Builder {
+            custom_delegate: true,
+            ..
+        })
+    );
     let mut grid = match value.strategy.unwrap_or_else(|| GridViewStrategy::Count {
         delegate: value.grid_delegate,
         children: value.children,
     }) {
         GridViewStrategy::Count { delegate, children } => {
             let children = Rc::new(children);
-            GridRenderSliver::new(
+            let explicit_children = children.clone();
+            let mut sliver = GridRenderSliver::from_builder(
                 children.len(),
                 delegate,
-                automatic_keep_alive_builder(
-                    Rc::new(move |index| children[index].clone()),
-                    automatic,
-                ),
+                LazyBoxBuilder::Required(Rc::new(move |index| children[index].clone()))
+                    .with_automatic_keep_alive(automatic)
+                    .with_repaint_boundaries(repaint_boundaries)
+                    .with_automatic_semantic_indexes(semantic_indexes),
                 value.scroll_direction,
-            )
+            );
+            sliver.explicit_children = Some(explicit_children);
+            sliver
         }
         GridViewStrategy::Builder {
             item_count,
             unbounded,
             delegate,
             builder,
+            custom_delegate,
         } => {
             let mut sliver = GridRenderSliver::from_builder(
                 item_count,
                 delegate,
-                builder.with_automatic_keep_alive(automatic),
+                builder
+                    .with_automatic_keep_alive(automatic)
+                    .with_repaint_boundaries(repaint_boundaries && !custom_delegate)
+                    .with_automatic_semantic_indexes(semantic_indexes || custom_delegate),
                 value.scroll_direction,
             );
             sliver.open_end_lower_bound = unbounded.then_some(0);
@@ -1909,7 +2014,13 @@ fn grid_view_widget(value: GridView) -> Widget {
             debug_padding: None,
         });
     }
-    let semantic_child_count = sliver.child_count();
+    let semantic_child_count = value.semantic_child_count.or_else(|| {
+        if custom_delegate {
+            None
+        } else {
+            sliver.child_count()
+        }
+    });
     single_sliver_viewport_with_options(
         SliverViewportOptions {
             controller,

@@ -237,15 +237,32 @@ The native fixture measures a centered 800 × 14 row at local offset
 geometry from platform fonts. The retained row reports flex 1/loose
 even through the Builder; the selected child's typed layout data carries
 the same values. The Inspector Layout tab displays the new field. The
-Rust protocol doesn't expose Dart's serialized render classes, and the
-center/row relation is not asserted as a Dart diagnostic tree.
+Rust protocol uses typed retained layout reports instead of Dart's
+serialized render classes.
 
 The non-flex omission (:5465) and safe stale-generation lookup (:5439)
 match observable behavior. For the latter, a detached selection returns
 no native details without throwing, and cannot resolve to a replacement
 that reuses its arena slot. The flex data registration (:5503) is paired
-with a typed-protocol difference; the complete regular-box serializer
-(:5390) stays partial. Root and nested lookups are checked below.
+with a typed-protocol difference. The regular-box original (:5390) is
+now paired with that same wire difference. The pinned original ran
+unchanged, and the native fixture uses the pinned FlutterTest font on
+the actual two text children. It verifies that the Row's render is a
+horizontal flex box, its live parent really is Center, incoming maxima
+are 800 × 600 with zero minima, size is 800 × 14, local offset is
+(0, 293), and there is no flex parent slot. A repeated inspection
+does not run layout again.
+
+Before this change, the inspector mislabeled Center as Align and a
+local child survived replacing one with the other. The authored
+life-cycle test confirms Flutter retains the child across same-type
+updates but remounts it on the descriptor switch without moving it.
+Incular now preserves that identity while sharing the same render
+shape. Center's alignment is read-only in the inspector. The two
+reference runs and 27 focused native inspector and memory checks
+passed. Only :5390 adds an upstream registration here.
+
+Root and nested lookups are checked below.
 
 Both focused native widget targets passed 19 tests. The protocol target
 passed 19, including a round-trip and absent-field compatibility check,
@@ -547,8 +564,141 @@ observations, not native matches.
 The four unchanged profiling originals :4429, :4456, :4502 and :4724
 passed with creation tracking. Incular has per-mounted-node creation
 metadata, bounded build/layout/paint counters, and opt-in parented
-traces. All 18 focused native widget diagnostics tests passed. The
-three comparisons for source lookup, rebuilds and repaints remain
-partial: native reads do not emit Dart's per-file location-ID arrays,
-count aggregation by call site, or extension-controlled event stream.
-Dart constructor tear-offs (:4429) are reference-only.
+traces. All 18 focused native widget diagnostics tests passed in the
+initial comparison.
+
+The focused :4429 and :4502 rerun passed with Flutter creation tracking.
+Incular previously produced no Build span when a mounted builder callback
+ran without a descriptor replacement. A function item passed as a builder
+now mounts and records the actual callback during opt-in Deep profiling,
+and an unchanged frame records no extra callback. With three stateful
+builders, five invalidations targeting two of them produce one Build
+span per changed builder and none for the third. This pairs :4429 as a
+typed profiling difference: a Rust function item and retained span are not
+a Dart constructor tear-off and VM bool extension. The detailed :4502
+comparison, source lookup and repaint cases remain partial. Incular does
+not emit Dart's per-file location-ID arrays, aggregate counts by call
+site, or expose the Dart extension-controlled event stream.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
+  widgets/widget_inspector_test.dart \
+  'ext.flutter.inspector.trackRebuildDirtyWidgets' \
+  'ext.flutter.inspector.trackRebuildDirtyWidgets with tear-offs'
+cargo test --locked --offline -j1 -p incular-widgets --features devtools \
+  --test flutter350_inspector_builder_trace --test flutter350_build_context_phase \
+  --test flutter350_inspector_creation_location --test devtools -- --test-threads=1
+```
+
+## Live selection survives replacing its old ancestor
+
+The pinned `inspector_selection_reparent_test.dart` replaces a
+Padding that owns a globally keyed branch with an Align. The Padding
+is gone, but the selected text element and its render object remain
+selected and move to their new geometry. Actually removing the branch
+clears the selection.
+
+Incular's mounted target publishes the same leaf identity before and
+after the move. Its live update batch removes the old ancestor before
+updating the moved branch. The client previously removed all descendants
+of that ancestor immediately, including the still-mounted selection.
+The client now preserves the subtrees explicitly kept alive by the same
+batch, including unchanged descendants of a moved node.
+
+The inspector expands the new path, leaves an unrelated subtree view
+and refreshes the selected widget's details. An old details reply
+cannot overwrite its new position. A later, actual removal still clears
+the selection and details. Separate model coverage exercises the protocol's
+explicit Move delta as well as the mounted target's Update delta. This
+is an authored behavioral comparison, not an extra original registration.
+
+## A pick before the new window's tree arrives
+
+A native regression built two live application windows and picked a real
+node from a window whose tree the inspector had not loaded yet. Before
+the fix, the selected ID changed but the previous window's properties
+remained visible. The client now retires the old tree, properties and
+revision together, loads the receiving window's actual tree, reveals
+the selected row, and then requests its properties. Delayed replies
+from the previous window cannot replace either panel.
+
+Explicitly switching inspector windows also ends the old picker before
+requesting the new tree, so the previous application window is not left
+intercepting gestures. The transport and neighboring model, tree,
+hover, and UI tests passed (37 focused checks). This is native
+window-transport evidence and adds no original Flutter case.
+
+The picker also ignores a delayed Stop or selection result from a
+different window while a new window owns the picker. The new picker
+continues until its own stop result. This preserves the native
+per-window input boundary without changing the wire format.
+
+## A streamed replacement of the inspector root
+
+A runtime remount supplies the before and after trees to a live-delta
+fixture. A Remove and Insert batch does not identify the next tree root.
+Previously the client retained the removed root ID and displayed an
+empty tree. It now requests one complete snapshot when the current root
+disappears. Repeated deltas and frame telemetry do not start another
+request while that snapshot is outstanding.
+
+On arrival the new root and its rows become visible, and selection
+no longer points at a widget from the retired tree. This is native
+transport regression coverage, not an original Flutter registration.
+
+## A selected widget moves on the final resize frame
+
+In the authored pinned Flutter probe, a 20 × 20 box retains its selected
+element, render object, and inspector ID while its window grows from
+200 × 120 to 280 × 140. The actual Layout Explorer extension reports
+the new offset (130, 60), rather than the previous (90, 50).
+
+The native runtime already computed the same new bounds with an
+unchanged tree snapshot. The desktop target sent nothing, leaving the
+open Inspector details stale. It now samples the most recently inspected
+node's bounds on the existing tree cadence. A geometry-only change
+invalidates only that node's details; the client keeps its tree rows and
+selection. An unchanged sample generates no repeat update. If the final
+resize frame arrives before the cadence allows another scan, one deferred
+scan runs without requesting an extra frame or polling while idle.
+
+Coverage is supplemental: this verifies the pinned extension payload
+and the native target/client transport, and adds no upstream registration.
+
+A top-left-aligned control keeps its world bounds at (0, 0, 20, 20)
+through the same resize. Its incoming maximum constraints still
+change from 200 × 120 to 280 × 140 in the pinned Layout Explorer
+reply. The native target previously suppressed that update because it
+compared only bounds. It now compares the selected element's measured
+constraints, size, offset, world bounds, baseline, and clip. That read
+uses retained state, not a full details query, and ignores counters so
+paint or build statistics alone do not trigger a refresh.
+
+## Live window membership without a redraw
+
+The desktop protocol already named a window-list change but never
+emitted it. An authenticated local session now receives one update when
+an auxiliary window opens, when that window is replaced in the same
+slot with a different generation, and when the replacement closes.
+The target reports actual retained membership without rendering a frame
+or polling for one. It also releases cached trees for retired windows.
+
+Opening an unrelated window updates the menu without changing the
+selected widget or refetching its active tree. Closing the active
+window clears its rows and details and requests the surviving window's
+tree once. This is native transport coverage and adds no upstream
+registration credit.
+
+The client test also injects a dropped-telemetry report in place of
+the close notification. It refreshes window membership as well as
+the tree. A stale response for the closed window can arrive first;
+it does not surface an obsolete error or duplicate the pending
+membership request. The eventual target information selects the
+surviving window and loads its tree. A direct membership refresh also
+purges retired target-side tree caches if their notification was lost.
+
+If two membership requests overlap, the newer reply establishes
+which windows are live. A delayed older reply cannot restore a
+closed window or issue a new tree request for its reused slot.
+The ordering resets at the next connection handshake so a
+reconnected client can use a fresh request sequence.

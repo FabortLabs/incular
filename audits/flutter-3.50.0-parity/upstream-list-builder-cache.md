@@ -146,10 +146,14 @@ own physical slot. Native tests originally unwound from each callback,
 losing the frame. The list now contains application callback unwinds,
 reports them through the scoped framework error handler, and paints the
 existing ErrorWidget without dropping unaffected rows or confusing an
-error with a nullable end. The mounted tests see zero errors before
-failure, one report and one accessible error label after, and no repeat
-from the retained cache. Core coverage checks nested recovery scopes
-restore their predecessor on unwind.
+error with a nullable end. The mounted tests see no fallback before
+failure, one report and one painted ErrorWidget after, and no repeat
+from the retained cache. The two exact fixture assertions were updated
+after the default ErrorWidget switched to Flutter-style custom paint:
+an accessibility label is not part of the Flutter assertion and both
+label checks failed on the unchanged native baseline. When the callback
+recovers, normal rows return and the fallback disappears. Core coverage
+checks nested recovery scopes restore their predecessor on unwind.
 
 All 25 narrow tests passed, and the broader list suite retained the
 same 31 older failures. The boundary does not catch layout or
@@ -176,6 +180,37 @@ references do not add upstream registrations. Six new and adjacent narrow
 grid/page checks passed. Wider controls matched the unchanged parent:
 15 grid, 18 page/reorder, and 8 page/wheel passes, with the same 7 grid
 and 1 reorder failures on both revisions.
+
+### Recovery also applies to direct sliver builders
+
+The pinned authored probe repeats the error comparison with a direct
+`SliverGrid` and a direct `SliverFillViewport` inside real scroll views.
+In the grid, index 1 reports one error, index 2 remains 200 pixels from
+index 0, and null at index 3 ends the sequence. In the fill viewport,
+the 400-pixel failing page renders the fallback. At 800 pixels the
+later page is visible, and an idle frame does not report the error again.
+
+Incular's two direct constructors unwound out of the frame even though
+GridView and PageView already recovered. They now use the same scoped
+error boundary at their entry points without wrapping existing delegate
+or high-level callbacks twice. Both direct native cases, the two earlier
+widget comparisons, six child-builder neighbors, and 13 runtime grid
+and viewport geometry checks passed. The four pinned probes are authored
+and add no upstream registration credit.
+
+### Required direct list callbacks reserve their failed row
+
+The pinned authored fixed, prototype and varied-extent lists report
+one failure and paint it at its original row. The next row remains at
+80, 90 and 90 pixels respectively. The four native entry points
+(fixed, prototype, varied, and varied with live layout dimensions) had
+all propagated the callback panic before layout could reach that row.
+They now use the shared required-child boundary without catching
+geometry callbacks or adding an extra source allocation. Neighboring
+rows keep their offsets; idle frames keep the fallback without another
+report. Seven authored Flutter cases and 31 focused Rust checks passed.
+The two original ListView cases also reran, but their coverage was
+already counted.
 
 ## Constructor validation
 
@@ -255,3 +290,18 @@ AnimatedGrid tile geometry and retained animated identity. The entire
 focused grid target now passes all 22 checks, plus six adjacent
 clip/error checks. No production change or upstream registration
 credit was added for these fixture corrections.
+
+### Scrollable builder rows and the default cache
+
+The pinned authored test mounts a real Scrollable and Viewport with both
+an explicit and an implicit controller. At 40 px the same first two row
+elements remain at y=-40 and y=0; at 400 px both are released beyond
+the 250 px leading cache. Native matches the controller, retained
+identities and geometry. The former native test assumed the rows were
+immediate children of Scrollable and picked a nonexistent second child.
+The test now finds the actual mounted rows without imposing a particular
+wrapper hierarchy. The authored reference adds no registration credit.
+
+The earlier grid and page/reorder target results above are historical:
+at `ef54ae290` the focused grid/single-child target passed all 22 cases
+and the page/reorder target passed all 19.

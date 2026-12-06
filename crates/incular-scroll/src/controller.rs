@@ -131,6 +131,81 @@ pub enum ScrollControllerError {
     MultipleAttachedPositions,
 }
 
+/// A fixed logical position for a raw viewport (Flutter `ViewportOffset.fixed`).
+///
+/// Viewport dimensions do not clamp fixed pixels. User or programmatic
+/// scrolling cannot move this position; only a layout correction may change it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewportOffset(ScrollController);
+
+impl ViewportOffset {
+    #[must_use]
+    pub fn zero() -> Self {
+        Self::fixed(0.)
+    }
+
+    #[must_use]
+    pub fn fixed(pixels: f32) -> Self {
+        assert!(pixels.is_finite(), "fixed viewport pixels must be finite");
+        let controller = ScrollController::new();
+        {
+            let mut state = controller.state.borrow_mut();
+            state.fixed_viewport_offset = true;
+            state.offset = pixels;
+            state.keep_scroll_offset = false;
+        }
+        Self(controller)
+    }
+
+    #[must_use]
+    pub fn pixels(&self) -> f32 {
+        self.0.offset()
+    }
+
+    #[must_use]
+    pub const fn has_pixels(&self) -> bool {
+        true
+    }
+
+    #[must_use]
+    pub const fn allow_implicit_scrolling(&self) -> bool {
+        false
+    }
+
+    /// Attempts to jump a fixed position. Always returns false.
+    pub const fn jump_to(&self, _pixels: f32) -> bool {
+        false
+    }
+
+    /// A fixed position does not start an animation.
+    pub fn animate_to(
+        &self,
+        _pixels: f32,
+        _duration: std::time::Duration,
+        _curve: incular_animation::Curve,
+    ) -> ScrollAnimationCompletion {
+        ScrollAnimationCompletion::ready()
+    }
+
+    /// Applies an in-layout correction without dispatching scroll events.
+    pub fn correct_by(&self, delta: f32) -> bool {
+        self.0.apply_layout_correction_by(delta)
+    }
+
+    /// Provides the retained viewport with its existing position machinery.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn into_controller(self) -> ScrollController {
+        self.0
+    }
+}
+
+impl Default for ViewportOffset {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
 /// Cloneable state for a logical vertical scroll position.
 #[derive(Clone)]
 pub struct ScrollController {
@@ -230,10 +305,12 @@ impl FixedExtentStart {
 #[derive(Default)]
 pub(crate) struct ScrollState {
     pub(crate) offset: f32,
+    pub(crate) fixed_viewport_offset: bool,
     /// The smallest in-range offset: zero, or negative for a viewport with
     /// content before its center (Flutter `minScrollExtent`).
     pub(crate) min_offset: f32,
     pub(crate) max_offset: f32,
+    pub(crate) open_leading_extent: bool,
     pub(crate) open_trailing_extent: bool,
     pub(crate) content_extent: f32,
     pub(crate) viewport_extent: f32,
@@ -278,7 +355,7 @@ pub(crate) struct ScrollState {
     pub(crate) pending_settle: bool,
     /// The idle PageView just enabled snapping; settle with its newly
     /// published viewport-based page geometry.
-    pub(crate) pending_page_snap: bool,
+    pub(crate) pending_idle_snap: bool,
     /// Set while a position beyond an extent is springing back, so unchanged
     /// republications keep it until it re-enters the range.
     pub(crate) springing_back: bool,
@@ -386,9 +463,12 @@ impl ScrollState {
 }
 
 impl ScrollState {
-    pub(crate) fn queue_idle_page_snap(&mut self, physics: ScrollPhysics) -> bool {
-        if matches!(physics.snap, crate::physics::SnapPhysics::PageViewport)
-            && self.metric_attachment.is_some()
+    pub(crate) fn queue_idle_snap(&mut self, physics: ScrollPhysics) -> bool {
+        if matches!(
+            physics.snap,
+            crate::physics::SnapPhysics::PageViewport
+                | crate::physics::SnapPhysics::FixedExtent { .. }
+        ) && self.metric_attachment.is_some()
             && self.viewport_extent > 0.
             && !self.activity_active
             && self.pending_animation.is_none()
@@ -403,7 +483,7 @@ impl ScrollState {
                 self.viewport_extent,
             ) != self.offset
         {
-            self.pending_page_snap = true;
+            self.pending_idle_snap = true;
             true
         } else {
             false
@@ -687,6 +767,20 @@ impl ScrollController {
     pub fn offset(&self) -> f32 {
         self.changes.track();
         self.state.borrow().offset
+    }
+
+    /// Reads retained pixels for inspection without subscribing the caller.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn diagnostic_pixels(&self) -> f32 {
+        self.state.borrow().offset
+    }
+
+    /// Whether this is a fixed position supplied to a raw viewport.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_fixed_viewport_offset(&self) -> bool {
+        self.state.borrow().fixed_viewport_offset
     }
     /// The smallest in-range offset (Flutter `minScrollExtent`): zero unless
     /// the viewport lays out content before its center sliver.
@@ -1065,7 +1159,8 @@ impl ScrollController {
     pub fn settle_after_layout_correction(&self) {
         let scheduled = {
             let mut state = self.state.borrow_mut();
-            if state.metric_attachment.is_none()
+            if state.fixed_viewport_offset
+                || state.metric_attachment.is_none()
                 || state.activity_active
                 || state.pending_animation.is_some()
                 || state.pending_ballistic.is_some()
@@ -1095,7 +1190,7 @@ impl ScrollController {
     /// `goBallistic(0)` does. Without an attached viewport nothing would
     /// spring it back, so it is clamped. Returns whether the offset changed.
     pub fn jump_to(&self, offset: f32) -> bool {
-        if !offset.is_finite() {
+        if !offset.is_finite() || self.is_fixed_viewport_offset() {
             return false;
         }
         if let Some(targets) = self.nested_command_targets(offset) {
@@ -1134,7 +1229,7 @@ impl ScrollController {
     /// Changes just this position, without re-entering a nested coordinator.
     #[doc(hidden)]
     pub fn jump_to_position(&self, offset: f32) -> bool {
-        if !offset.is_finite() {
+        if !offset.is_finite() || self.is_fixed_viewport_offset() {
             return false;
         }
         // A jump replaces animations and springs that have not started yet.
@@ -1142,7 +1237,7 @@ impl ScrollController {
             let mut state = self.state.borrow_mut();
             let replaced = state.pending_animation.take();
             state.pending_settle = false;
-            state.pending_page_snap = false;
+            state.pending_idle_snap = false;
             state.pending_ballistic = None;
             (state.activity_active, replaced)
         };
@@ -1277,7 +1372,7 @@ impl ScrollController {
     /// never starts a spring, because the viewport that asks for it is the
     /// one laying out the content. Returns whether the offset changed.
     pub fn correct_to(&self, offset: f32) -> bool {
-        if !offset.is_finite() {
+        if !offset.is_finite() || self.is_fixed_viewport_offset() {
             return false;
         }
         let (moved, delta, persistence) = {
@@ -1289,7 +1384,7 @@ impl ScrollController {
                 state.offset = value;
                 state.pending_restored_offset = None;
                 state.pending_settle = false;
-                state.pending_page_snap = false;
+                state.pending_idle_snap = false;
                 state.springing_back = false;
                 state.revision += 1;
             }
@@ -1304,8 +1399,8 @@ impl ScrollController {
     }
 
     /// Flutter's implicit reveal jumps to the target, then starts the
-    /// paged position's zero-velocity ballistic if the target is between
-    /// pages. It does not change the contract of an explicit Rust jump.
+    /// snap position's zero-velocity ballistic if the target is between
+    /// pages or fixed items. It does not change an explicit Rust jump.
     #[doc(hidden)]
     pub fn reveal_at(&self, offset: f32) {
         if !self.jump_to(offset) {
@@ -1315,7 +1410,7 @@ impl ScrollController {
             let mut state = self.state.borrow_mut();
             state
                 .last_physics
-                .is_some_and(|physics| state.queue_idle_page_snap(physics))
+                .is_some_and(|physics| state.queue_idle_snap(physics))
         };
         if scheduled {
             self.changes.notify();
@@ -1326,14 +1421,14 @@ impl ScrollController {
     #[must_use]
     pub fn has_pending_settle(&self) -> bool {
         let state = self.state.borrow();
-        state.pending_settle || state.pending_page_snap || state.pending_ballistic.is_some()
+        state.pending_settle || state.pending_idle_snap || state.pending_ballistic.is_some()
     }
 
     #[doc(hidden)]
     #[must_use]
-    pub fn has_pending_page_snap(&self) -> bool {
+    pub fn has_pending_idle_snap(&self) -> bool {
         let state = self.state.borrow();
-        state.pending_page_snap && !state.pending_settle && state.pending_ballistic.is_none()
+        state.pending_idle_snap && !state.pending_settle && state.pending_ballistic.is_none()
     }
 
     /// Takes a pending ballistic simulation from the current position,
@@ -1342,7 +1437,7 @@ impl ScrollController {
     #[doc(hidden)]
     pub fn take_pending_settle(&self) -> Option<FlingSimulation> {
         let mut state = self.state.borrow_mut();
-        let snap = std::mem::take(&mut state.pending_page_snap);
+        let snap = std::mem::take(&mut state.pending_idle_snap);
         if let Some((velocity, physics)) = state.pending_ballistic.take() {
             state.pending_settle = false;
             return crate::coordinator::clamped_ballistic(
@@ -1375,7 +1470,7 @@ impl ScrollController {
     /// request is applied on the first layout pass instead of being clamped
     /// away when `max_offset` is still zero.
     pub fn deferred_jump_to(&self, offset: f32) -> bool {
-        if !offset.is_finite() {
+        if !offset.is_finite() || self.is_fixed_viewport_offset() {
             return false;
         }
         let mut state = self.state.borrow_mut();
@@ -1486,7 +1581,7 @@ impl ScrollController {
         curve: incular_animation::Curve,
         completion: Option<ScrollAnimationSignal>,
     ) -> bool {
-        if !offset.is_finite() {
+        if !offset.is_finite() || self.is_fixed_viewport_offset() {
             return false;
         }
         if duration.is_zero() {
@@ -1557,7 +1652,7 @@ impl ScrollController {
     ) {
         let (replaced, publish_start) = {
             let mut state = self.state.borrow_mut();
-            state.pending_page_snap = false;
+            state.pending_idle_snap = false;
             if exact_target || matches!(motion, ScrollDriveRequest::Simulation { .. }) {
                 state.pending_settle = false;
                 state.pending_ballistic = None;

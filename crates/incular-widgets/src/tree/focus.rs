@@ -432,7 +432,8 @@ impl WidgetTree {
     }
 
     pub(super) fn sync_focus_node_binding(&mut self, id: ElementId) {
-        let kind = self.elements.get(id.0).map(|element| element.widget.kind());
+        let widget = self.elements.get(id.0).map(|element| &element.widget);
+        let kind = widget.map(Widget::kind);
         if let Some(annotated) = kind.and_then(annotated_focus_node) {
             self.focus_semantics_bindings
                 .get_or_insert_with(FocusSemanticsBindings::default)
@@ -481,6 +482,15 @@ impl WidgetTree {
             self.focus_change_bindings.remove(&id);
         }
         if let Some(hosted) = self.hosted_focus_nodes.as_mut() {
+            let has_raw_observer = widget.is_some_and(Widget::is_raw_keyboard_listener)
+                || matches!(kind, Some(WidgetKind::Gesture { callbacks, .. })
+                    if callbacks.on_raw_key_observer.is_some());
+            let raw_changed = if has_raw_observer {
+                self.raw_observer_elements.insert(id)
+            } else {
+                !self.raw_observer_elements.is_empty() && self.raw_observer_elements.remove(&id)
+            };
+            self.hosted_focus_chain.dirty |= raw_changed;
             let requested_parent = match (node, kind) {
                 (Some(_), Some(WidgetKind::Gesture { callbacks, .. })) => {
                     callbacks.focus_parent_node.as_ref()
@@ -568,7 +578,14 @@ impl WidgetTree {
                 continue;
             };
             let render = self.render_live(element.render, "mounted focus render");
-            node.set_mounted_geometry(render.size, self.render_world_transform(element.render));
+            if self.has_projective_paint_ancestor(element.render, true) {
+                node.set_mounted_projective_geometry(
+                    render.size,
+                    self.render_world_paint_matrix_with_wheel_projection(element.render, true),
+                );
+            } else {
+                node.set_mounted_geometry(render.size, self.render_world_transform(element.render));
+            }
         }
     }
 
@@ -789,6 +806,7 @@ impl WidgetTree {
             return;
         }
         let mut next = Vec::new();
+        let mut raw_candidates = Vec::new();
         let mut current = target;
         while let Some(id) = current {
             if let Some(binding) = hosted.get(&id)
@@ -796,7 +814,27 @@ impl WidgetTree {
             {
                 next.push((binding.node().clone(), Some(id) == target));
             }
+            if !self.raw_observer_elements.is_empty() && self.raw_observer_elements.contains(&id) {
+                raw_candidates.push(id);
+            }
             current = self.mounted_focus_parent(id);
+        }
+        let mut raw_observers = std::mem::take(&mut self.hosted_focus_chain.raw_observers);
+        raw_observers.retain(|(_, id)| raw_candidates.contains(id));
+        // Flutter notifies newly focused ancestors nearest-first, then
+        // notifies the primary node. Already subscribed nodes keep their
+        // original registration position.
+        if raw_candidates
+            .first()
+            .copied()
+            .is_some_and(|id| Some(id) == target)
+        {
+            raw_candidates.rotate_left(1);
+        }
+        for id in raw_candidates {
+            if !raw_observers.iter().any(|(_, current)| id == *current) {
+                raw_observers.push((self.next_raw_listener_order(), id));
+            }
         }
         let tracing = self.focus_debug.sink.clone();
         if let Some(sink) = &tracing
@@ -877,6 +915,7 @@ impl WidgetTree {
             target,
             entries: next,
             editor_keep_alive_aliases,
+            raw_observers,
             dirty: false,
         };
         for node in &changed {
@@ -3627,6 +3666,34 @@ impl WidgetTree {
         self.notify_raw_keyboard_observers_with_report(focused, event, delivery, |error| {
             eprintln!("raw keyboard listener failed: {}", error.message());
         });
+    }
+
+    /// Uses the same registration order for mounted and window callbacks.
+    #[doc(hidden)]
+    pub fn next_raw_listener_order(&self) -> u64 {
+        let order = self.raw_listener_order.get();
+        self.raw_listener_order
+            .set(order.checked_add(1).expect("raw listener order exhausted"));
+        order
+    }
+
+    #[doc(hidden)]
+    pub fn hosted_raw_observers(&self) -> &[(u64, ElementId)] {
+        &self.hosted_focus_chain.raw_observers
+    }
+
+    #[doc(hidden)]
+    pub fn notify_hosted_raw_observer(
+        &self,
+        id: ElementId,
+        raw: &crate::RawKeyEvent,
+    ) -> Option<crate::RawKeyboardListenerError> {
+        let element = self.elements.get(id.0)?;
+        let WidgetKind::Gesture { callbacks, .. } = element.widget.kind() else {
+            return None;
+        };
+        let observer = callbacks.on_raw_key_observer.as_ref()?;
+        crate::RawKeyboardListenerError::catch(raw, || observer(raw.clone()))
     }
 
     #[doc(hidden)]

@@ -99,6 +99,25 @@ pub mod devtools {
 /// injecting OS input or capturing the desktop.
 pub mod testing {
     pub use incular_runtime::{PointSpace, Screenshot, Simulation, SimulationError};
+
+    /// Evaluates the mounted view without asking the caller to supply pixels.
+    /// Text contrast uses an offscreen WGPU capture of the last painted
+    /// retained application frame. Semantic-only requests do not read the GPU.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "desktop-host"))]
+    pub fn flutter_accessibility_evaluations(
+        runtime: &mut incular_runtime::Runtime,
+        renderer: &mut incular_wgpu::WgpuRenderer,
+        parameters: &std::collections::HashMap<String, String>,
+    ) -> Result<
+        incular_runtime::FlutterAccessibilityEvaluationResult,
+        incular_runtime::FlutterAccessibilityEvaluationError,
+    > {
+        runtime.flutter_accessibility_evaluations_from_current_frame(parameters, |scene| {
+            let frame = renderer.capture_layer_image(scene)?;
+            Screenshot::from_rgba8(frame.width, frame.height, frame.rgba8)
+                .map_err(|error| error.to_string())
+        })
+    }
 }
 
 /// Motion: `.motion()` states, presence, layout and shared elements; `.transition()`;
@@ -239,13 +258,17 @@ pub mod prelude {
         WindowRequestedState,
     };
     pub use incular_rendering::{
-        BackdropKey, BlendMode, Border as RenderBorder, Brush, Canvas, ColorFilter, ColorMatrix,
-        CornerRadii, Decoration, DisplayList, DropShadowEffect, Effect, EffectChain, FillRule,
-        FilterQuality, GaussianBlur, GradientId, GradientStop, GradientStops, GradientStopsError,
-        ImageSampling, LineCap, LineJoin, LinearGradient, Paint, PaintStyle, Path, PathBuilder,
-        PathId, RRect, RadialGradient, Shader, Shadow, Stroke, SweepGradient, blend_premultiplied,
+        ArcToPointOptions, AtlasSprite, BackdropKey, BlendMode, Border as RenderBorder, Brush,
+        Canvas, CanvasImagePaint, CanvasLayerPaint, ClipOp, ColorFilter, ColorMatrix, CornerRadii,
+        Decoration, DisplayList, DropShadowEffect, Effect, EffectChain, FillRule, FilterQuality,
+        GaussianBlur, GradientId, GradientStop, GradientStops, GradientStopsError, ImageSampling,
+        LineCap, LineJoin, LinearGradient, Paint, PaintStyle, Path, PathBuilder, PathId, PointMode,
+        RRect, RSTransform, RadialGradient, RawAtlasError, Shader, Shadow, Stroke, SweepGradient,
+        blend_premultiplied,
     };
     pub use incular_rendering::{PathBooleanError, PathOperation};
+    pub use incular_rendering::{PathMetric, PathMetrics, PathTangent};
+    pub use incular_rendering::{VertexMode, Vertices, VerticesError};
     /// `localStorage` persistence, the browser default for restoration.
     #[cfg(target_arch = "wasm32")]
     pub use incular_runtime::BrowserRestorationStore;
@@ -469,14 +492,14 @@ pub mod prelude {
         SliverPrototypeExtentList, SliverReorderController, SliverReorderableList,
         SliverResizingHeader, SliverSafeArea, SliverSemantics, SliverToBoxAdapter,
         SliverUserScrollDirection, SliverVariedExtentList, SliverVisibility, SnapshotController,
-        SnapshotMode, SnapshotPainter, SnapshotPainterHandle, SnapshotWidget, Spacer, Stack,
-        StadiumBorder, StarBorder, StarBorderError, StarBorderUpdate, StatusTransitionWidget,
-        StreamAlreadyListened, StreamBuilder, StreamBuilderBase, StreamEvent, StretchEffect,
-        StretchingOverscrollIndicator, StringRouteInformationParser, Table, TableBorder, TableCell,
-        TableCellVerticalAlignment, TableColumnWidth, TableRow, TableRowLengthError, TapRegion,
-        TapRegionCallbacks, TapRegionGroupId, TapRegionSurface, Text, TextFieldTapRegion,
-        TextInputActionHint, TextInputTypeHint, Texture, TextureAlreadyRegistered,
-        TextureRegistration, TextureRegistry, TickerMode, TickerModeData,
+        SnapshotMode, SnapshotPainter, SnapshotPainterHandle, SnapshotWidget, Spacer,
+        SparseTableError, Stack, StadiumBorder, StarBorder, StarBorderError, StarBorderUpdate,
+        StatusTransitionWidget, StreamAlreadyListened, StreamBuilder, StreamBuilderBase,
+        StreamEvent, StretchEffect, StretchingOverscrollIndicator, StringRouteInformationParser,
+        Table, TableBorder, TableCell, TableCellVerticalAlignment, TableColumnWidth, TableRow,
+        TableRowLengthError, TapRegion, TapRegionCallbacks, TapRegionGroupId, TapRegionSurface,
+        Text, TextFieldTapRegion, TextInputActionHint, TextInputTypeHint, Texture,
+        TextureAlreadyRegistered, TextureRegistration, TextureRegistry, TickerMode, TickerModeData,
         TickerModeEnabledNotifier, TickerModeValuesNotifier, TileMode, Title, TitleController,
         TitleData, TitleError, ToolbarOptions, TooltipAnimationBuilder, TooltipComponentBuilder,
         TooltipDurations, TooltipPositionContext, TooltipPositionDelegate, TooltipTriggerMode,
@@ -489,12 +512,13 @@ pub mod prelude {
         TwoDimensionalViewportLayout, TwoDimensionalViewportParentData, UiCompleter, UiFuture,
         UiStream, UiStreamController, UiStreamSubscription, UnconstrainedBox, UndoHistory,
         UndoHistoryOptions, UndoHistoryValue, UnmanagedRestorationScope, View, ViewAnchor,
-        ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewController, ViewData,
-        ViewEvent, ViewId, ViewLifecycle, ViewMetrics, ViewSubscription, Viewport, Visibility,
-        VoidCallbackAction, VoidCallbackIntent, WheelChildDelegate, WheelChildLayout, WheelLayout,
-        WheelMatrix, WheelProjection, Widget, WidgetOrderTraversalPolicy, WidgetsApp,
-        WidgetsAppController, WidgetsAppData, WidgetsAppRouterOptions, WindowChromeSink,
-        WindowDragRegion, WindowResizeRegion, Wrap, lerp_outlined_border, normalize_route_location,
+        ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewCollection,
+        ViewController, ViewData, ViewEvent, ViewId, ViewLifecycle, ViewMetrics, ViewSubscription,
+        Viewport, Visibility, VoidCallbackAction, VoidCallbackIntent, WheelChildDelegate,
+        WheelChildLayout, WheelLayout, WheelMatrix, WheelProjection, Widget,
+        WidgetOrderTraversalPolicy, WidgetsApp, WidgetsAppController, WidgetsAppData,
+        WidgetsAppRouterOptions, WillPopScope, WindowChromeSink, WindowDragRegion,
+        WindowResizeRegion, Wrap, lerp_outlined_border, normalize_route_location,
     };
     pub use incular_widgets::{
         AnimatedBuilder, Listenable, ListenableBuilder, OpacityController, RelativeRect,

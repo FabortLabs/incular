@@ -2284,3 +2284,117 @@ fn a_factory_rejection_is_terminal_without_breaking_a_registered_sibling() {
         [PlatformViewCommand::Dispose { id: accepted.id() }],
     );
 }
+
+#[test]
+fn embedded_view_placement_obeys_a_custom_rectangular_paint_clip() {
+    use incular_config::Clip;
+    use incular_widgets::{ClipRect, ClipShape, CustomClipper};
+
+    struct WindowClip(f32);
+    impl CustomClipper for WindowClip {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            ClipShape::Rect(rect(self.0, 10., size.width / 2., size.height - 20.))
+        }
+    }
+
+    let controller = native_view();
+    let build = |left, clip| {
+        Widget::from(
+            ClipRect::new(PlatformViewSurface::new(controller.clone()))
+                .custom_clipper(WindowClip(left))
+                .clip_behavior(clip),
+        )
+    };
+    let mut runtime = Runtime::new(build(20., Clip::HardEdge)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let bounds = rect(0., 0., 200., 120.);
+    let frame = |runtime: &mut Runtime| {
+        runtime.run_frame(constraints()).unwrap();
+        runtime.take_platform_view_commands()
+    };
+    let initial = frame(&mut runtime);
+    assert!(
+        matches!(initial.first(), Some(PlatformViewCommand::Create { id, .. }) if *id == controller.id())
+    );
+    let expect_place = |visible_bounds| PlatformViewCommand::Place {
+        id: controller.id(),
+        bounds,
+        visible_bounds,
+        visible: true,
+    };
+    assert_eq!(initial[1..], [expect_place(rect(20., 10., 100., 100.))]);
+
+    for (left, clip, expected) in [
+        (60., Clip::HardEdge, rect(60., 10., 100., 100.)),
+        (60., Clip::None, bounds),
+        (20., Clip::HardEdge, rect(20., 10., 100., 100.)),
+    ] {
+        runtime.schedule_update(root, build(left, clip)).unwrap();
+        assert_eq!(frame(&mut runtime), [expect_place(expected)]);
+    }
+}
+
+#[test]
+fn an_embedded_view_reuses_the_painted_rect_for_live_reclip() {
+    use incular_widgets::{ClipReclip, ClipRect, ClipShape, CustomClipper};
+    use std::{cell::Cell, rc::Rc};
+
+    struct MovingClip {
+        left: Rc<Cell<f32>>,
+        calls: Rc<Cell<u32>>,
+        signal: ClipReclip,
+    }
+    impl CustomClipper for MovingClip {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            self.calls.set(self.calls.get() + 1);
+            ClipShape::Rect(rect(
+                self.left.get(),
+                10.,
+                size.width / 2.,
+                size.height - 20.,
+            ))
+        }
+
+        fn reclip(&self) -> Option<ClipReclip> {
+            Some(self.signal.clone())
+        }
+    }
+
+    let controller = native_view();
+    let left = Rc::new(Cell::new(20.));
+    let calls = Rc::new(Cell::new(0));
+    let signal = ClipReclip::default();
+    let root =
+        ClipRect::new(PlatformViewSurface::new(controller.clone())).custom_clipper(MovingClip {
+            left: left.clone(),
+            calls: calls.clone(),
+            signal: signal.clone(),
+        });
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    runtime.run_frame(constraints()).unwrap();
+    let _ = runtime.take_platform_view_commands();
+    let prior_calls = calls.get();
+
+    left.set(60.);
+    signal.notify();
+    runtime.run_frame(constraints()).unwrap();
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::Place {
+            id: controller.id(),
+            bounds: rect(0., 0., 200., 120.),
+            visible_bounds: rect(60., 10., 100., 100.),
+            visible: true,
+        }]
+    );
+    assert_eq!(
+        calls.get(),
+        prior_calls + 1,
+        "host bounds reuse the painted clip"
+    );
+
+    runtime.request_frame();
+    runtime.run_frame(constraints()).unwrap();
+    assert!(runtime.take_platform_view_commands().is_empty());
+    assert_eq!(calls.get(), prior_calls + 1);
+}

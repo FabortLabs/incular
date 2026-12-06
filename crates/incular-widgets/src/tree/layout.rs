@@ -16,6 +16,63 @@ use super::rendering::{
 };
 use super::text::with_text_field_display;
 
+fn list_body_dry_constraints(axis: Axis, bounds: Constraints) -> Option<(f32, Constraints)> {
+    match axis {
+        Axis::Horizontal if !bounds.is_width_bounded() && bounds.is_height_bounded() => {
+            let height = bounds.max_height();
+            Some((height, Constraints::new(0., f32::INFINITY, height, height)))
+        }
+        Axis::Vertical if !bounds.is_height_bounded() && bounds.is_width_bounded() => {
+            let width = bounds.max_width();
+            Some((width, Constraints::new(width, width, 0., f32::INFINITY)))
+        }
+        _ => None,
+    }
+}
+
+fn fitted_box_layout_size(fit: ImageFit, constraints: Constraints, child: Size) -> Size {
+    // ScaleDown sizes against the upper bounds before applying minimums;
+    // unlike the other fits, a minimum does not grow the other axis.
+    if fit == ImageFit::ScaleDown {
+        constraints.constrain(
+            constraints
+                .loosen()
+                .constrain_preserving_aspect_ratio(child),
+        )
+    } else {
+        constraints.constrain_preserving_aspect_ratio(child)
+    }
+}
+
+impl WidgetTree {
+    /// A paint-only box effect shares the child's layout bounds and baseline.
+    fn layout_baseline_proxy(
+        &mut self,
+        id: RenderObjectId,
+        child: Option<RenderObjectId>,
+        constraints: Constraints,
+    ) -> Result<(Size, ChildOffsets), TreeError> {
+        let (size, (alphabetic, ideographic), offsets) = if let Some(child) = child {
+            self.layout_render(child, constraints)?;
+            let child = self.render_live(child, "box proxy child remains live");
+            (
+                constraints.constrain(child.size),
+                child.shifted_baseline_metrics(0.0),
+                ChildOffsets::One(Offset::ZERO),
+            )
+        } else {
+            (
+                constraints.smallest(),
+                (None, None),
+                ChildOffsets::default(),
+            )
+        };
+        self.render_live_mut(id, "box proxy remains live")
+            .set_baseline_metrics(alphabetic, ideographic);
+        Ok((size, offsets))
+    }
+}
+
 fn wheel_band_pieces(
     band: &crate::advanced_scrolling::WheelBandPaint,
     viewport: Size,
@@ -182,9 +239,9 @@ fn transformed_unconstrained_bounds(
     parent: Constraints,
     constrained_axis: Option<Axis>,
     transform: Option<&ConstraintMapper>,
-) -> Result<Constraints, incular_config::ConstraintError> {
+) -> Result<Constraints, ConstraintMappingError> {
     match transform {
-        Some(transform) => (transform.0)(parent),
+        Some(transform) => transform.apply(parent),
         None => Ok(unconstrained_constraints(parent, constrained_axis)),
     }
 }
@@ -203,6 +260,34 @@ fn constraint_measurement_key(bounds: Constraints) -> BoxConstraintKey {
 enum ConstraintMeasurement {
     Dry,
     Layout,
+}
+
+pub(super) fn project_paint_matrix_rect(matrix: incular_core::Matrix4, local: Rect) -> Rect {
+    let x = f64::from(local.origin.x);
+    let y = f64::from(local.origin.y);
+    let right = x + f64::from(local.size.width);
+    let bottom = y + f64::from(local.size.height);
+    let values = matrix.columns();
+    let camera_weight = |x, y| values[3] * x + values[7] * y + values[15];
+    if [(x, y), (right, y), (x, bottom), (right, bottom)]
+        .into_iter()
+        .any(|(x, y)| {
+            let weight = camera_weight(x, y);
+            !weight.is_finite() || weight <= 0.
+        })
+    {
+        return Rect::default();
+    }
+    let bounds = matrix.transform_rect(incular_core::Rect64::new(x, y, right, bottom));
+    let origin = Offset::new(bounds.x0 as f32, bounds.y0 as f32);
+    if let Some(size) = Size::maybe_new(bounds.width() as f32, bounds.height() as f32)
+        && origin.x.is_finite()
+        && origin.y.is_finite()
+    {
+        Rect::from_origin_size(origin, size)
+    } else {
+        Rect::default()
+    }
 }
 
 impl WidgetTree {
@@ -255,7 +340,7 @@ impl WidgetTree {
         constrained_axis: Option<Axis>,
         transform: Option<&ConstraintMapper>,
         measurement: ConstraintMeasurement,
-    ) -> Result<Constraints, incular_config::ConstraintError> {
+    ) -> Result<Constraints, ConstraintMappingError> {
         let Some(transform) = transform else {
             return Ok(unconstrained_constraints(bounds, constrained_axis));
         };
@@ -299,7 +384,7 @@ fn transformed_unconstrained_intrinsic_probe(
     cross: f32,
     constrained_axis: Option<Axis>,
     transform: Option<&ConstraintMapper>,
-) -> Result<Constraints, incular_config::ConstraintError> {
+) -> Result<Constraints, ConstraintMappingError> {
     let probe = match axis {
         Axis::Horizontal => Constraints::at_most(f32::INFINITY, cross),
         Axis::Vertical => Constraints::at_most(cross, f32::INFINITY),
@@ -487,7 +572,18 @@ impl WidgetTree {
     }
 
     pub fn layout(&mut self, constraints: Constraints) -> Result<(), TreeError> {
-        let result = self.layout_transaction(constraints);
+        let demand_before_layout = self.painter_semantics_revision();
+        let result = self.layout_transaction(constraints).and_then(|()| {
+            // A LayoutBuilder can mount or remove a debugger after an
+            // earlier painter sibling was laid out. Flush the demand-driven
+            // invalidation before publishing or painting this frame.
+            if demand_before_layout != self.painter_semantics_revision()
+                && self.has_dirty_dependencies()
+            {
+                self.layout_transaction(constraints)?;
+            }
+            Ok(())
+        });
         // New providers resolve while builders materialize in layout.
         // Once this transaction ends, an unobserved source is no longer
         // discoverable through a retired mount's live cache entry.
@@ -1399,6 +1495,7 @@ impl WidgetTree {
         let mut previous = std::mem::take(&mut self.wheel_state_live_mut(id).projected_rows);
         let mut projected = Vec::with_capacity(desired.len());
         let mut facing = Vec::with_capacity(desired.len());
+        let mut projection_changed = false;
         for (render, (front, angle, flat_to_paint, flat)) in desired {
             let source_y = (viewport.height - flat.size.height) * 0.5;
             let source_to_flat = Matrix4::translation(0., f64::from(flat.origin.y - source_y), 0.);
@@ -1419,6 +1516,7 @@ impl WidgetTree {
                 .root;
             let layer = if let Some(index) = previous.iter().position(|row| row.render == render) {
                 let prior = previous.swap_remove(index);
+                projection_changed |= prior.flat_to_paint != flat_to_paint;
                 self.compositor
                     .update_projective_transform(prior.layer, paint);
                 if self
@@ -1458,6 +1556,9 @@ impl WidgetTree {
         if topology_changed {
             self.sync_render_children(element_id);
         }
+        if projection_changed {
+            self.mark_render_semantics(id, SemanticsDirty::Bounds);
+        }
     }
 
     fn retained_paint_offset(&self, id: RenderObjectId, offset: Offset) -> Offset {
@@ -1491,13 +1592,31 @@ impl WidgetTree {
         let horizontal = viewport.horizontal_controller();
         let vertical = viewport.vertical_controller();
         self.claim_2d_viewport(element_id, &horizontal, &vertical)?;
-        let (restoration_bucket, scroll_options) =
+        let dimensions = |controller: &ScrollController| {
+            let metrics = controller.metrics();
+            (
+                metrics.min_scroll_extent,
+                metrics.max_scroll_extent,
+                metrics.viewport_dimension,
+            )
+        };
+        let old_pan_state = (!self.input.scroll_brackets.is_empty()).then(|| {
+            let never = incular_scroll::Scrollability::Never;
+            (
+                horizontal.attached_physics().scrollability != never,
+                vertical.attached_physics().scrollability != never,
+                dimensions(&horizontal),
+                dimensions(&vertical),
+            )
+        });
+        let (restoration_bucket, scroll_options, drag_mode) =
             match self.render_live(id, "mounted grid").object.kind() {
                 RenderKind::TwoDimensionalScrollView { config } => (
                     config.restoration_bucket.clone(),
                     Some(config.scrollable_options()),
+                    Some(config.diagonal_drag_behavior),
                 ),
-                _ => (None, None),
+                _ => (None, None, None),
             };
         self.two_dimensional_state_live_mut(id)
             .sync_scrollable_scope(restoration_bucket, &horizontal, &vertical, scroll_options);
@@ -1580,6 +1699,50 @@ impl WidgetTree {
         }
         self.reconcile_advanced_children_with_parked(element_id, desired, Some(&layout.children))?;
         self.two_dimensional_state_live_mut(id).layout = Some(layout);
+        if let (Some((was_horizontal, was_vertical, old_horizontal, old_vertical)), Some(mode)) =
+            (old_pan_state, drag_mode)
+            && let (Some(horizontal_attachment), Some(vertical_attachment)) =
+                (horizontal.attachment_id(), vertical.attachment_id())
+        {
+            let never = incular_scroll::Scrollability::Never;
+            let admits_horizontal = horizontal.attached_physics().scrollability != never;
+            let admits_vertical = vertical.attached_physics().scrollability != never;
+            // Explicit physics changes can withdraw a press-time shared
+            // route. Ordinary range changes retain a pending pan but cancel
+            // an already accepted hold/drag when the recognizer rearms.
+            let horizontal_accepts = horizontal.accepts_viewport_drag();
+            let vertical_accepts = vertical.accepts_viewport_drag();
+            // Applying new dimensions with canDrag=true rearms the
+            // shared recognizer. Reopening a clipped axis is enough;
+            // merely changing the scroll offset does not rearm it.
+            let did_apply_dimensions = |old: (f32, f32, f32), controller: &ScrollController| {
+                let new = dimensions(controller);
+                // ScrollPosition's default extent-distance tolerance is
+                // 0.001 logical px; viewport size changes are exact.
+                old.2 != new.2
+                    || (f64::from(old.0) - f64::from(new.0)).abs() >= 0.001
+                    || (f64::from(old.1) - f64::from(new.1)).abs() >= 0.001
+            };
+            let dimensions_rearmed_pan = (horizontal_accepts
+                && did_apply_dimensions(old_horizontal, &horizontal))
+                || (vertical_accepts && did_apply_dimensions(old_vertical, &vertical));
+            let retire_shared = was_vertical != admits_vertical
+                || (!was_horizontal && admits_horizontal)
+                || (!admits_horizontal && !admits_vertical);
+            self.refresh_grid_pan_contacts(
+                horizontal_attachment,
+                vertical_attachment,
+                mode,
+                retire_shared,
+                dimensions_rearmed_pan,
+            );
+            self.refresh_grid_extent_contacts(
+                horizontal_attachment,
+                vertical_attachment,
+                horizontal_accepts,
+                vertical_accepts,
+            );
+        }
         Ok(())
     }
 
@@ -1595,7 +1758,9 @@ impl WidgetTree {
                 .key()
                 .filter(|key| key.global_identity().is_none())
                 .cloned();
-            let boundary = Widget::from(crate::RepaintBoundary::new(child));
+            let keep_alive = child.explicit_keep_alive_request();
+            let boundary = Widget::from(crate::RepaintBoundary::new(child))
+                .with_keep_alive_request(keep_alive);
             match local_key {
                 Some(key) => boundary.with_key(key),
                 None => boundary,
@@ -1779,6 +1944,38 @@ impl WidgetTree {
         );
     }
 
+    /// Only the affine fallback changes descendant geometry. Read the
+    /// retained transform already applied to paint, not the next pending
+    /// spring value, so input cannot move ahead of the displayed frame.
+    pub(super) fn automatic_matrix_content(&self, node: &RenderNode) -> Option<CoreTransform> {
+        use crate::scroll_behavior::OverscrollStyle::Stretch;
+        let style = match node.object.kind() {
+            RenderKind::Scroll { behavior, .. } => behavior.overscroll,
+            RenderKind::SliverViewport { config } => config.behavior.overscroll,
+            RenderKind::TwoDimensionalScrollView { .. } => {
+                return node
+                    .object
+                    .layers
+                    .grid_matrix_content_transform(&self.compositor);
+            }
+            _ => return None,
+        };
+        if !matches!(
+            style,
+            Stretch {
+                shader_filter: false
+            }
+        ) {
+            return None;
+        }
+        let (incular_rendering::LayerKind::Transform { transform, .. }, _) =
+            self.compositor.layer(node.object.layers.content()?)?
+        else {
+            return None;
+        };
+        (!transform.is_translation()).then_some(*transform)
+    }
+
     pub(super) fn child_content_transform(&self, id: RenderObjectId) -> CoreTransform {
         let node = self.render_live(id, "child transform render must remain live");
         match node.object.kind() {
@@ -1787,10 +1984,15 @@ impl WidgetTree {
                 axis,
                 reverse,
                 ..
-            } => CoreTransform::translation(scroll_translation(controller, *axis, *reverse)),
-            RenderKind::SliverViewport { config } => CoreTransform::translation(
-                scroll_translation(&config.controller, config.axis, config.reverse),
-            ),
+            } => self.automatic_matrix_content(node).unwrap_or_else(|| {
+                CoreTransform::translation(scroll_translation(controller, *axis, *reverse))
+            }),
+            RenderKind::SliverViewport { config } => self
+                .automatic_matrix_content(node)
+                .unwrap_or_else(|| CoreTransform::translation(sliver_scroll_translation(config))),
+            RenderKind::TwoDimensionalScrollView { .. } => self
+                .automatic_matrix_content(node)
+                .unwrap_or(CoreTransform::IDENTITY),
             RenderKind::PersistentHeader {
                 controller,
                 axis,
@@ -1899,32 +2101,48 @@ impl WidgetTree {
         }
         world
     }
-    // A sliver prototype or a kept-alive child in its bucket has no
-    // paint placement. A cached row still has a valid sliver paint offset.
-    fn sliver_child_has_zero_paint_transform(
+    fn inline_child_has_no_paint_placement(
         &self,
-        child: &RenderNode,
+        child: RenderObjectId,
         parent: RenderObjectId,
     ) -> bool {
-        child.parked
+        !self.paragraphs_with_omitted_children.is_empty()
+            && self.paragraphs_with_omitted_children.contains(&parent)
+            && self
+                .render_live(parent, "inline paint transform parent")
+                .inline_visible_children()
+                .is_some_and(|visible| !visible.contains(&child))
+    }
+
+    // A parked sliver child or a text placeholder without a laid-out box
+    // has no paint placement. Cached rows and visible inline children do.
+    fn child_has_zero_paint_transform(
+        &self,
+        child: RenderObjectId,
+        child_node: &RenderNode,
+        parent: RenderObjectId,
+    ) -> bool {
+        (child_node.parked
             && matches!(
                 self.render_live(parent, "sliver paint transform parent")
                     .object
                     .kind(),
                 RenderKind::SliverViewport { .. }
-            )
+            ))
+            || self.inline_child_has_no_paint_placement(child, parent)
     }
 
-    fn sliver_paint_path_is_zero(&self, mut render: RenderObjectId) -> bool {
-        if self.tracked.sliver_viewports.is_empty() {
-            return false;
-        }
+    fn paint_path_contains(
+        &self,
+        mut render: RenderObjectId,
+        check: impl Fn(RenderObjectId, &RenderNode, RenderObjectId) -> bool,
+    ) -> bool {
         while !self.view_space_overlay_roots.contains(&render) {
-            let child = self.render_live(render, "sliver paint transform child");
+            let child = self.render_live(render, "paint transform child");
             let Some(parent) = child.parent else {
                 break;
             };
-            if self.sliver_child_has_zero_paint_transform(child, parent) {
+            if check(render, child, parent) {
                 return true;
             }
             render = parent;
@@ -1932,9 +2150,32 @@ impl WidgetTree {
         false
     }
 
+    fn paint_path_is_zero(&self, render: RenderObjectId) -> bool {
+        (!self.tracked.sliver_viewports.is_empty()
+            || !self.paragraphs_with_omitted_children.is_empty())
+            && self.paint_path_contains(render, |child, node, parent| {
+                self.child_has_zero_paint_transform(child, node, parent)
+            })
+    }
+
+    pub(super) fn paint_path_has_omitted_inline_child(&self, render: RenderObjectId) -> bool {
+        !self.paragraphs_with_omitted_children.is_empty()
+            && self.paint_path_contains(render, |child, _, parent| {
+                self.inline_child_has_no_paint_placement(child, parent)
+            })
+    }
+
     /// Full paint placement of a render relative to its owning view. Walk
     /// from the leaf so opt-in geometry observers need no temporary path.
     pub(super) fn render_world_paint_matrix(&self, id: RenderObjectId) -> incular_core::Matrix4 {
+        self.render_world_paint_matrix_with_wheel_projection(id, false)
+    }
+
+    pub(super) fn render_world_paint_matrix_with_wheel_projection(
+        &self,
+        id: RenderObjectId,
+        project_wheels: bool,
+    ) -> incular_core::Matrix4 {
         use incular_core::Matrix4;
         let mut matrix = Matrix4::IDENTITY;
         let mut current = id;
@@ -1952,8 +2193,11 @@ impl WidgetTree {
             let Some(parent) = node.parent else {
                 return matrix;
             };
-            if self.sliver_child_has_zero_paint_transform(node, parent) {
+            if self.child_has_zero_paint_transform(current, node, parent) {
                 return Matrix4::ZERO;
+            }
+            if project_wheels && let Some(projection) = self.wheel_row_projection(parent, current) {
+                matrix = projection.multiply(matrix);
             }
             matrix = self.child_content_paint_matrix(parent).multiply(matrix);
             current = parent;
@@ -1974,7 +2218,7 @@ impl WidgetTree {
             return self.render_world_paint_matrix(child);
         }
         let node = self.render_live(child, "child of an inspector paint node");
-        if self.sliver_child_has_zero_paint_transform(node, parent) {
+        if self.child_has_zero_paint_transform(child, node, parent) {
             return Matrix4::ZERO;
         }
         parent_content_world.multiply(Matrix4::from_affine(self.render_placement(child, node)))
@@ -1988,10 +2232,39 @@ impl WidgetTree {
         self.child_content_paint_matrix(id)
     }
 
+    fn wheel_row_projection(
+        &self,
+        parent: RenderObjectId,
+        child: RenderObjectId,
+    ) -> Option<incular_core::Matrix4> {
+        let wheel = self.renders.get(parent.0)?.wheel_state()?;
+        // Back-facing rows are laid out but lack a painted placement.
+        // Leave their existing layout geometry alone.
+        if !wheel.front_facing_children.contains(&child) {
+            return None;
+        }
+        let row = wheel
+            .projected_rows
+            .iter()
+            .find(|row| row.render == child)?;
+        Some(incular_core::Matrix4::from_columns(
+            row.flat_to_paint.values.map(f64::from),
+        ))
+    }
+
     pub(super) fn render_paint_matrix_relative_to_ancestor(
+        &self,
+        id: RenderObjectId,
+        target: RenderObjectId,
+    ) -> Option<incular_core::Matrix4> {
+        self.render_paint_matrix_relative_to_ancestor_with_wheel_projection(id, target, false)
+    }
+
+    fn render_paint_matrix_relative_to_ancestor_with_wheel_projection(
         &self,
         mut id: RenderObjectId,
         target: RenderObjectId,
+        project_wheels: bool,
     ) -> Option<incular_core::Matrix4> {
         use incular_core::Matrix4;
         let mut matrix = Matrix4::IDENTITY;
@@ -2001,10 +2274,13 @@ impl WidgetTree {
             }
             let node = self.renders.get(id.0)?;
             let parent = node.parent?;
-            if self.sliver_child_has_zero_paint_transform(node, parent) {
+            if self.child_has_zero_paint_transform(id, node, parent) {
                 return Some(Matrix4::ZERO);
             }
-            let offset = Matrix4::from_affine(self.render_placement(id, node));
+            let mut offset = Matrix4::from_affine(self.render_placement(id, node));
+            if project_wheels && let Some(projection) = self.wheel_row_projection(parent, id) {
+                offset = projection.multiply(offset);
+            }
             matrix = self
                 .child_content_paint_matrix(parent)
                 .multiply(offset)
@@ -2054,8 +2330,8 @@ impl WidgetTree {
     /// Appends the painted placement of a direct render child to a matrix
     /// (Flutter `RenderObject.applyPaintTransform`). The ordinary retained
     /// scene projects onto XY, but the query preserves a source Matrix4's
-    /// depth. A suppressed FittedBox child or a sliver child without a
-    /// paint placement sets the entire matrix to zero.
+    /// depth. A suppressed FittedBox child, or an inline or sliver child
+    /// without a paint placement, sets the entire matrix to zero.
     ///
     /// Returns false and leaves the matrix unchanged if the render IDs
     /// do not describe a laid-out parent and its live direct child.
@@ -2070,23 +2346,26 @@ impl WidgetTree {
         else {
             return false;
         };
-        let sliver_zero = self.sliver_child_has_zero_paint_transform(child_node, parent);
+        let no_placement = self.child_has_zero_paint_transform(child, child_node, parent);
         if child_node.parent != Some(parent)
             || parent_node.parked
-            || (child_node.parked && !sliver_zero)
+            || (child_node.parked && !no_placement)
             || parent_node.geometry.constraints.is_none()
             || child_node.geometry.constraints.is_none()
         {
             return false;
         }
-        if sliver_zero
+        if no_placement
             || matches!(parent_node.object.kind(), RenderKind::FittedBox { .. })
                 && !self.fitted_content_is_visible(parent)
         {
             *matrix = incular_core::Matrix4::ZERO;
         } else {
-            let placement =
+            let mut placement =
                 incular_core::Matrix4::from_affine(self.render_placement(child, child_node));
+            if let Some(projection) = self.wheel_row_projection(parent, child) {
+                placement = projection.multiply(placement);
+            }
             *matrix = matrix.multiply(self.child_content_paint_matrix(parent).multiply(placement));
         }
         true
@@ -2118,7 +2397,7 @@ impl WidgetTree {
             .render_id(source)
             .ok_or(TreeError::MissingElement(source))?;
         let Some(destination) = destination else {
-            return Ok(self.render_world_paint_matrix(from));
+            return Ok(self.render_world_paint_matrix_with_wheel_projection(from, true));
         };
         if destination.tree != self.tree_id() {
             return Err(TreeError::UnrelatedRenderTrees);
@@ -2138,9 +2417,10 @@ impl WidgetTree {
                 id = parent(id)?;
             };
             if overlay_root(from) != overlay_root(to) {
-                let target = self.render_world_paint_matrix(to);
+                let target = self.render_world_paint_matrix_with_wheel_projection(to, true);
                 return Ok(target.inverse().map_or(Matrix4::ZERO, |inverse| {
-                    inverse.multiply(self.render_world_paint_matrix(from))
+                    inverse
+                        .multiply(self.render_world_paint_matrix_with_wheel_projection(from, true))
                 }));
             }
         }
@@ -2166,10 +2446,10 @@ impl WidgetTree {
             }
         }
         let from_transform = self
-            .render_paint_matrix_relative_to_ancestor(from, a)
+            .render_paint_matrix_relative_to_ancestor_with_wheel_projection(from, a, true)
             .ok_or(TreeError::UnrelatedRenderTrees)?;
         let to_transform = self
-            .render_paint_matrix_relative_to_ancestor(to, a)
+            .render_paint_matrix_relative_to_ancestor_with_wheel_projection(to, a, true)
             .ok_or(TreeError::UnrelatedRenderTrees)?;
         // Flutter multiplies the inverse destination path on the right.
         Ok(to_transform
@@ -2200,7 +2480,11 @@ impl WidgetTree {
             .unwrap_or_else(|| CoreTransform::scale(0.)))
     }
 
-    pub(super) fn has_projective_paint_ancestor(&self, mut render: RenderObjectId) -> bool {
+    pub(super) fn has_projective_paint_ancestor(
+        &self,
+        mut render: RenderObjectId,
+        include_wheels: bool,
+    ) -> bool {
         while !self.view_space_overlay_roots.contains(&render) {
             let Some(parent) = self.renders.get(render.0).and_then(|node| node.parent) else {
                 break;
@@ -2214,7 +2498,11 @@ impl WidgetTree {
                     projection: Some(_),
                     ..
                 }
-            ) {
+            ) || (include_wheels
+                && node
+                    .wheel_state()
+                    .is_some_and(|wheel| wheel.front_facing_children.contains(&render)))
+            {
                 return true;
             }
             render = parent;
@@ -2240,28 +2528,34 @@ impl WidgetTree {
                     .ok_or(TreeError::MissingElement(destination.element))
             })
             .transpose()?;
-        if !self.has_projective_paint_ancestor(from)
-            && !to.is_some_and(|to| self.has_projective_paint_ancestor(to))
+        if !self.has_projective_paint_ancestor(from, true)
+            && !to.is_some_and(|to| self.has_projective_paint_ancestor(to, true))
         {
             return Ok(None);
         }
         let Some(to) = to else {
-            return Ok(Some(self.render_world_paint_matrix(from)));
+            return Ok(Some(
+                self.render_world_paint_matrix_with_wheel_projection(from, true),
+            ));
         };
-        if let Some(relative) = self.render_paint_matrix_relative_to_ancestor(from, to) {
+        if let Some(relative) =
+            self.render_paint_matrix_relative_to_ancestor_with_wheel_projection(from, to, true)
+        {
             return Ok(Some(relative));
         }
         let planar = incular_gestures::RawPointerEvent::remove_perspective_transform;
         Ok(Some(
-            planar(self.render_world_paint_matrix(to))
+            planar(self.render_world_paint_matrix_with_wheel_projection(to, true))
                 .inverse_xy_plane()
                 .map_or(Matrix4::ZERO, |inverse| {
-                    inverse.multiply(planar(self.render_world_paint_matrix(from)))
+                    inverse.multiply(planar(
+                        self.render_world_paint_matrix_with_wheel_projection(from, true),
+                    ))
                 }),
         ))
     }
 
-    fn resolve_element_transform(
+    pub(super) fn resolve_element_transform(
         &self,
         source: ElementId,
         destination: Option<ElementAddress>,
@@ -2270,9 +2564,7 @@ impl WidgetTree {
             .render_id(source)
             .ok_or(TreeError::MissingElement(source))?;
         let Some(destination) = destination else {
-            return Ok(
-                (!self.sliver_paint_path_is_zero(from)).then(|| self.render_world_transform(from))
-            );
+            return Ok((!self.paint_path_is_zero(from)).then(|| self.render_world_transform(from)));
         };
         if destination.tree != self.tree_id() {
             return Err(TreeError::UnrelatedRenderTrees);
@@ -2293,7 +2585,7 @@ impl WidgetTree {
                 }
             };
             if coordinate_root(from) != coordinate_root(to) {
-                if self.sliver_paint_path_is_zero(from) || self.sliver_paint_path_is_zero(to) {
+                if self.paint_path_is_zero(from) || self.paint_path_is_zero(to) {
                     return Ok(None);
                 }
                 return Ok(self
@@ -2315,7 +2607,7 @@ impl WidgetTree {
             let node = self.render_live(child, "live render path");
             let parent = node.parent.ok_or(TreeError::UnrelatedRenderTrees)?;
             let transform =
-                (!self.sliver_child_has_zero_paint_transform(node, parent)).then(|| {
+                (!self.child_has_zero_paint_transform(child, node, parent)).then(|| {
                     self.child_content_transform(parent)
                         .then(self.render_placement(child, node))
                 });
@@ -2427,11 +2719,7 @@ impl WidgetTree {
                     reverse,
                     ..
                 } => Some(scroll_translation(controller, *axis, *reverse)),
-                RenderKind::SliverViewport { config } => Some(scroll_translation(
-                    &config.controller,
-                    config.axis,
-                    config.reverse,
-                )),
+                RenderKind::SliverViewport { config } => Some(sliver_scroll_translation(config)),
                 _ => None,
             };
             if current != id
@@ -2505,8 +2793,7 @@ impl WidgetTree {
                     ..
                 } => origin = origin + scroll_translation(controller, *axis, *reverse),
                 RenderKind::SliverViewport { config } => {
-                    origin =
-                        origin + scroll_translation(&config.controller, config.axis, config.reverse)
+                    origin = origin + sliver_scroll_translation(config)
                 }
                 RenderKind::PersistentHeader {
                     controller,
@@ -2546,8 +2833,7 @@ impl WidgetTree {
                         ..
                     } => origin = origin + scroll_translation(controller, *axis, *reverse),
                     RenderKind::SliverViewport { config } => {
-                        origin = origin
-                            + scroll_translation(&config.controller, config.axis, config.reverse)
+                        origin = origin + sliver_scroll_translation(config)
                     }
                     RenderKind::PersistentHeader {
                         controller,
@@ -2598,7 +2884,12 @@ impl WidgetTree {
             .renders
             .get(scroll.0)
             .map_or(0., |node| axis.main_extent(node.size));
-        let physical_scroll = physical_scroll_offset(controller, reverse);
+        let owner = self.render_live(scroll, "scroll owner must remain live");
+        let physical_scroll = if let RenderKind::SliverViewport { config } = owner.object.kind() {
+            -scroll_delta_for_axis(axis, sliver_scroll_translation(config))
+        } else {
+            physical_scroll_offset(controller, reverse)
+        };
         let current_position = flow_position - physical_scroll;
         let leading_position = if reverse {
             (viewport_extent - header_extent).max(0.)
@@ -2688,6 +2979,9 @@ impl WidgetTree {
                 self.render_measurements.get_mut().remove(&render);
             }
             let deferred_popup = propagate_layout && needs_layout && self.is_deferred_popup(render);
+            let selection_overlay = propagate_layout
+                && needs_layout
+                && self.is_selection_accessory_layout_boundary(render);
             let node = self.render_live_mut(render, "dirty propagation render must remain live");
             node.dirty.insert(flags);
             // Overlay placement lays this child out independently. Its
@@ -2695,17 +2989,18 @@ impl WidgetTree {
             if deferred_popup {
                 break;
             }
-            if propagate_layout
-                && needs_layout
-                && node.parent.is_some()
-                && matches!(node.object.kind(), RenderKind::SliverViewport { config } if !config.shrink_wrap)
-                && node.constraints.is_some_and(|bounds| {
-                    bounds.min_width() == bounds.max_width()
-                        && bounds.min_height() == bounds.max_height()
-                })
+            if selection_overlay
+                || (propagate_layout
+                    && needs_layout
+                    && node.parent.is_some()
+                    && matches!(node.object.kind(), RenderKind::SliverViewport { config } if !config.shrink_wrap)
+                    && node.constraints.is_some_and(|bounds| {
+                        bounds.min_width() == bounds.max_width()
+                            && bounds.min_height() == bounds.max_height()
+                    }))
             {
-                // An expanding viewport under tight constraints cannot
-                // change the parent's size or child placement.
+                // A zero-sized selection accessory or an expanding viewport
+                // under tight constraints cannot change parent geometry.
                 self.pending_layout_boundaries.insert(render);
                 break;
             }
@@ -2748,6 +3043,8 @@ impl WidgetTree {
         // Ancestors learn whether content below them changed, so a node
         // that only has moved descendants can keep its own retained text.
         let content = scope.is_content_scope();
+        let is_editor =
+            scope.own_content() && matches!(node.object.kind(), RenderKind::TextField(_));
         let geometry = scope.own_bounds();
         let mut current = node.parent;
         while let Some(render) = current {
@@ -2768,6 +3065,9 @@ impl WidgetTree {
                 node.semantics_dirty = node.semantics_dirty.union(SemanticsDirty::DescendantBounds);
             }
             current = node.parent;
+        }
+        if is_editor && self.semantics_enabled() {
+            self.mark_merged_editor_semantics(id);
         }
     }
 
@@ -3046,6 +3346,14 @@ impl WidgetTree {
                 indicator.set_viewport(size);
             }
         }
+        if matches!(kind.as_ref(), RenderKind::TwoDimensionalScrollView { .. }) {
+            self.mark_render_semantics(id, SemanticsDirty::Node);
+            if let Some(element) = self.element_for_render(id) {
+                for indicator in self.grid_overscroll_indicators(element) {
+                    indicator.set_viewport(size);
+                }
+            }
+        }
         let placement = self
             .precise_sliver_placement(id, self.render_live(id, "retained render must remain live"))
             .unwrap_or_else(|| {
@@ -3128,14 +3436,10 @@ impl WidgetTree {
             && let Some(content) = object.layers.content()
         {
             // Layout may publish a new extent or correct the controller
-            // offset after the compositor tick. In reverse, the extent is
-            // part of the translation even at logical offset zero. Update
+            // offset after the compositor tick. Reversed viewports also
+            // use the current mirror origin. Update
             // the layer in this frame as well as on compositor-only scrolls.
-            let translation = CoreTransform::translation(scroll_translation(
-                &config.controller,
-                config.axis,
-                config.reverse,
-            ));
+            let translation = CoreTransform::translation(sliver_scroll_translation(config));
             let stretch = self.element_for_render(id).and_then(|element| {
                 self.scroll_overscroll_indicator(element)
                     .filter(|_| !self.animation_muted(element))

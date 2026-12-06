@@ -231,6 +231,42 @@ The wgpu halo occupies x=5 through 14 in this scene, so edge support
 is still partial. The seven mounted filter tests, retained slot size
 checks and production bounded-mask shader readback passed.
 
+The [placement probe](reference-probes/test/placed_image_filter_blur_test.dart)
+also pins the complete 64-pixel alpha scanline for centered opaque
+sources. At sigma 0.5, 1, 1.5, 2, 3, and 4, Impeller extends the
+four-pixel source by 0, 1, 2, 3, 5, and 6 pixels on each side.
+Changing only the Vulkan kernel radius to the rounded Impeller formula
+left the sigma-3 halo one pixel short on both sides. It also removed a
+right-edge pixel that the neighboring-color scene currently matches at
+sigma 1. The result pointed to source snapshot and sample alignment in
+addition to kernel radius.
+
+The pixel-aligned full-resolution path now reproduces the Impeller prefilter.
+It averages the four diagonal neighbors, masks each sample in local
+coordinates and applies the calibrated Gaussian on a padded snapshot. Four
+exact centered scanlines match with sigma 1 and 3, a sampling width of 4
+and a source width of 4 or 8. The offset sampling rectangle also matches
+the exact scanline where it excludes the adjacent blue source. Translating
+each source by 0.25, 0.5, 0.75, and 1 device pixel also matches exactly.
+Impeller keeps the fractional source origin in its filter snapshot and the
+finished layer shifts by one pixel at the half-pixel origin. Fractional
+source sizes remain open.
+
+The full-resolution path now selects its resolution using the calibrated
+sigma, matching four more centered scanlines at sigma 5 and 5.75 and their
+fractional placements. At sigma 6 with a four-pixel source and mask,
+Incular previously drew nonzero alpha from x13 through x50. Both renderers
+now draw from x20 through x43.
+
+The half- and quarter-resolution paths apply the four-tap mask at the
+downsample rate on the padded snapshot, run both Gaussian axes at that
+resolution, and linearly expand the normalized result. With an
+eight-pixel source and four-pixel mask, both renderers end sigma-6 and
+sigma-8 scanlines with alpha 191 and 64. At sigma 12 both finish with
+223, 159, 96, and 32. The integral and half-pixel snapshots are covered.
+The 1/8 and 1/16 resolutions use larger reference neighborhoods and
+remain open.
+
 ### Isolating filter kernels from the source raster
 
 The authored `image_filter_identical_input_test.dart` probe captures a
@@ -371,3 +407,279 @@ to 4,344 and erosion improved from 4,770 to 3,394. Ideal area
 integration does not reproduce the pinned path edge raster and
 does not improve all the mounted originals. The trial was not
 adopted or counted as a parity fix.
+
+### Isolating one diagonal without the stroker
+
+A fresh replay reproduced all four original filter captures, with
+exact-pixel counts of 378,171, 465,493, 475,652 and 475,229 out of
+480,000 respectively. The unfiltered Placeholder's axis-aligned
+borders still match exactly.
+
+The authored isolation captures the same 3:4 diagonal segment as a
+stroked path, reversed stroked path, direct line, and filled
+quadrilateral in pinned Flutter, separately from any filter or path
+intersection. All four Flutter forms are byte-identical between the
+caps at every quarter-pixel phase. Reversing the WGPU stroke also
+changes no pixels there. However, even sending the equivalent filled
+quadrilateral to WGPU leaves 20–40 pixels with different coverage
+support and a maximum alpha difference of 18–23 levels, depending on
+phase. The WGPU stroke and fill agree on support and differ by at most
+four alpha levels. This isolates the main difference to how the
+diagonal outline covers pixels, not to stroke direction, joins,
+filter sampling, or the Placeholder's border settings.
+
+For a repeatable Vulkan capture, set `INCULAR_DIAGONAL_STROKE_DIR`
+to an existing absolute output directory and run:
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe diagonal_stroke_isolation_test.dart
+cargo test --locked --offline -j1 -p incular --no-default-features --features vulkan \
+  --test flutter350_placeholder_stroke_pixels -- capture_isolated_diagonal_stroke_at_four_subpixel_phases --exact --test-threads=1
+python3 audits/flutter-3.50.0-parity/compare-isolated-diagonal.py "$INCULAR_DIAGONAL_STROKE_DIR"
+```
+
+This is isolation evidence, not a pixel-parity fix or additional
+registration credit.
+
+### Bound the analytic cover of a thin convex outline
+
+The [reference edge setup](https://raw.githubusercontent.com/google/skia/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkAnalyticEdge.cpp)
+uses quarter-pixel endpoint Y positions, and its
+[trapezoid walk](https://raw.githubusercontent.com/google/skia/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp)
+rounds horizontal crossings to a sixteenth of a pixel. Applying those
+phases in a separate geometric area calculation predicts complete
+support for the pinned diagonal fringe. The WGPU convex shader already
+uses those phases, but an elongated polygon fell back to the mesh
+because its axis-aligned draw box would shade too much empty space.
+
+The WGPU cover can now follow the major edge of an opaque convex
+quadrilateral. Its draw quad is conservatively padded for a whole pixel
+and scan crossing rounding, and is subject to the same area budget.
+The filter kernel and path geometry are unchanged. A unit test checks
+the device footprint (less than one-eighth the axis-aligned box for
+the sample) and rejects an extremely thin shape that would exceed the
+budget. This bounds the shading area, not hardware timing.
+
+Across the four Vulkan phases, filled-outline support now matches the
+reference exactly: the previous 20–40 wrongly uncovered pixels are
+gone and the maximum alpha delta is 2, 3, 5 and 3 respectively. The
+GPU regression asserts the pinned alpha at four faint pixels that the
+old mesh omitted. This first step does not change compound strokes or
+claim the four original image-filter goldens match.
+
+### Separate stroke contours are not separate convex draws
+
+The authored `compound_diagonal_stroke_test.dart` draws two opaque
+butt-capped diagonals as a single path and as two calls. Even with
+empty device rows between the contours, pinned Flutter gives 273
+different alpha samples. A parallel pair that shares rows differs
+at 443 samples. Rendering the convex strokes independently is not
+an equivalent way to paint a compound path.
+
+The pinned [general scan walker](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L1311)
+retains the finer horizontal phase and visits a three-quarter strip
+in two steps. Its [two-cell triangle calculation](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L495-L511)
+also drops low bits before squaring. These rules matter away from
+path crossings as well as at the caps.
+
+Incular now reuses its analytic quad pipeline for up to four
+wide-band diagonal stroke contours that share no device row.
+The quads keep the generic scan's phase and strip subdivision but
+are submitted together in one batched draw, without tessellating
+the strokes. The separated control improves from 390 alpha
+differences (18 with wrong pixel support) to an exact full mask.
+Shared rows or overlapping contours stay on the union mesh.
+The Placeholder and its four original filter frames therefore
+remain open.
+
+To regenerate `flutter_compound_diagonals_160x144.alpha8`, run
+the probe with `INCULAR_COMPOUND_STROKE_DIR` set and concatenate
+the alpha channels of the complete 160 × 144 compound captures
+in order: separated, parallel, crossing. This authored comparison
+adds no credit to the original-registration tally.
+
+A follow-up admits two parallel contours whose padded covers are
+clearly apart even when they share device rows. The generic walk
+still splits a strip at the other contour's fractional endpoint.
+If the projected cap edges reverse order at the final integer
+boundary, the walk schedules quarter-row checks there, also on
+the other contour. Omitting that shared terminal row left nine
+different alpha samples in the parallel control.
+
+The native test compares complete masks for the original
+row-disjoint case, the parallel case, and an antiparallel
+endpoint-order control. Near-parallel strokes with overlapping
+coverage and actual crossings still use the union mesh.
+For the expanded fixture, concatenate separated, parallel,
+parallel-reversed, near-parallel, and crossing. No original
+registration changed disposition.
+
+All three disjoint coverage masks are exact and use one batched draw
+each on Vulkan and GL. All five focused native tests passed on each.
+
+### The morphology input clip changes coverage before filtering
+
+The source-only diagnostic `measure-compound-stroke-scan.py` walks
+the straight stroked outlines in fixed point and compares actual
+reference captures, without changing WGPU. Against the unfiltered
+thin, thick and translated Placeholder frames it misses only
+1, 40 and 1 alpha samples of 480,000 respectively, with identical
+ink support. The simple two-stroke crossing still differs at nine
+samples. This is a diagnostic model, not a runtime renderer fix.
+
+The pinned `subtree_morphology_frozen_source_test.dart` then filters a
+frozen copy of the exact unfiltered Flutter pixels and compares it
+with the live Flutter widget. The interior still differs at 4,348
+alpha samples for dilation and 2,198 for erosion. The difference
+does not require Incular or a different extrema kernel.
+
+Reapplying the same extrema footprint to pinned source captured
+with a one-pixel margin reproduces all 452,400 interior dilation
+alpha samples and all 477,204 interior erosion samples. A two-pixel
+source margin also matches dilation but changes 4,780 erosion
+samples. These are alpha-only results with kernel-radius borders
+excluded; no original goldens are claimed fixed. This identifies
+the source raster clip as part of the behavior to reproduce, not a
+reason to compensate in the filter weights.
+
+Run the compound probe with `INCULAR_COMPOUND_STROKE_DIR` and the
+morphology probe with `INCULAR_FROZEN_MORPHOLOGY_DIR` to collect
+the captures. Then run
+`python3 measure-compound-stroke-scan.py --compound-dir COMPOUND --frozen-dir FROZEN`
+from this audit directory. The optional `--placeholder-dir` and
+`--filter-dir` arguments accept the output directories from the
+two original-source replay helpers.
+
+The native retained-source trace puts the untransformed dilation
+at (-4, -4) with an 808 × 608 input, and erosion at (-8, -8)
+with an 816 × 616 input, versus the 800 × 600 output. Those
+inputs use conservative stroke bounds rather than the extent
+requested by the filter or the tight outline of the stroke.
+
+The Vulkan test
+`frozen_padded_flutter_source_matches_live_morphology_pixels`
+also takes the one-pixel padded files from that Flutter probe,
+uploads them as real unfiltered image textures, applies the two
+mounted Incular filters, and reads the results back. Set
+`INCULAR_FROZEN_MORPHOLOGY_DIR` to the same probe output directory
+when running the focused `flutter350_image_filter_original_pixels`
+target. With the uploaded Flutter source both filtered outputs
+match every straight RGBA channel of all 480,000 pixels per
+frame, including the outer rows, directly against the live
+pinned captures. This
+checks the native filter with identical source pixels, not the
+native vector raster or the original full frame.
+
+The padded straight-edge scan model exactly reproduces all
+482,804 alpha samples per source and all 480,000 output alpha
+samples per frame for both operations. The erosion model had
+1,140 source alpha differences when clipping double-precision
+outline coordinates as complete polygons. Converting endpoints
+to single precision before clipping removed all but three.
+Preserving the Y events where individual edges meet the clip
+removed the last three, consistent with the pinned
+[line clipping](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkLineClipper.cpp#L166-L259)
+and [analytic edge setup](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkAnalyticEdge.cpp#L151-L198).
+The model is not on the rendering path.
+
+### Bound axis-aligned morphology input to its sampling reach
+
+The pinned `subtree_morphology_remote_ink_test.dart` paints a long
+bar with its left end 32,768 logical pixels outside a 20 × 16 capture.
+Pinned Flutter emits the expected left edge and right cutoff at
+both 1× and 2×: dilation grows the visible bar, and erosion does not
+mistake the capture edge for the start of the bar. A bar more than
+the kernel radius outside the output stays transparent. Before
+this fix, Incular tried to allocate a 32,788 × 16 source and failed
+on a device with an 8,192-pixel texture limit.
+
+Axis-aligned morphology now intersects the retained source bounds
+with the target expanded by the kernel radius on each axis. It
+retains outside texels that can contribute without storing remote
+ink. The projected and backdrop paths are unchanged. A same-size
+crop can change the child's texture-local placement, so the
+retained source tracks that placement and the morphology result
+tracks the source texture's revision. The three authored scenes
+do not change the original registration count.
+
+All ten focused Vulkan capture tests passed. Replaying the four
+original frames left the exact pixel counts unchanged: 378,755
+for blur, 466,119 for offset blur, 475,652 for dilation, and
+475,229 for erosion out of 480,000 pixels each. The input bound
+fix is not a fix for the original Placeholder raster differences.
+
+### Original dilation and erosion raster matches
+
+For a sole opaque straight compound stroke in an axis-aligned
+morphology source, wgpu now uses the actual stroke outline bounds
+and emits coverage spans from clipped fixed-point edges. The scan
+runs only on a retained source miss. Opaque span interiors use
+intervals, not a device-sized CPU image; wgpu batches the emitted
+spans into the source texture and runs the same extrema pipeline.
+Curved, translucent and unsupported or over-budget strokes keep
+the normal mesh path. Backdrop, blur and projected morphology do
+not change here.
+
+The unchanged Flutter 3.50.0 originals at
+`widgets/image_filter_test.dart:49` and `:61` now match all
+480,000 straight RGBA pixels each in the Linux Vulkan capture.
+The replay fails if either image changes by even one channel.
+Together with the separate identical-texture check, this covers
+the first and last pixels, the clipped outer rails, and crossing
+diagonals without adjusting the filter weights. The two original
+blur frames remain partial; their previous pixel counts are
+unchanged. This runtime comparison has not been repeated on GL.
+
+### Original centered blur and clipped translated source
+
+The pinned Flutter reference blurs a one-pixel-padded frozen
+Placeholder bitmap with exactly the same centered sigma-10 alpha
+as the live widget. Doing the same under a (50, 50) translation
+with sigma 3 differs at 17,218 alpha samples, by at most three
+levels, even in Flutter. The two live captures match their original
+goldens. The translated blur's required input clip changes how the
+stroke is rasterized; a complete frozen bitmap can't reproduce it.
+
+For a sole opaque straight compound stroke and an ordinary decal
+coverage blur, wgpu uses the tight stroke outline intersected with
+the filter's conservative three-sigma input request. For moderate
+supported sigmas on byte-format targets, it evaluates the
+[three-box integer impulse](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkBlurEngine.cpp#L386-L445)
+and rounds premultiplied RGBA at the end of each separable axis,
+using the [pinned fixed reciprocal](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkVx.h#L790-L825).
+This is a bounded two-pass shader path. Ordinary Gaussian,
+bounded and tiled blurs, backdrops, drop shadows, higher sigma
+and other input shapes keep their existing routes.
+
+On Vulkan, the centered original at `widgets/image_filter_test.dart:20`
+matches every channel of all 480,000 pixels and is gated by the
+original replay. The translated original at `:32` improved from
+466,119 to 479,993 exact pixels and still has seven differing pixels
+(maximum alpha delta one); it remains partial. Dilation and erosion
+remain exact. No GL run is claimed.
+
+### Original translated blur raster match
+
+The pinned `offset_blur_source_clip_test.dart` rasterizes the
+translated stroke with a right and bottom clip nine pixels beyond
+the 800 × 600 output. Drawing it with a tighter origin, the full
+device origin or the halo origin yields the same 760 × 560 source.
+Five antialias samples on the clipped scan rows explained all seven
+remaining filtered pixel differences.
+
+When an entire edge is to the right of the clip, the scan now
+excludes its Y events instead of projecting them to the clip. An
+open winding interval at the right boundary closes at the viewport.
+Once edges are active, equal X no longer reorders them by slope.
+This retains the fractional crossing step where the clipped
+diagonal enters the source and corrects the opposing diagonal on
+those same rows. The pinned
+[edge setup](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkEdgeBuilder.cpp#L324-L336)
+and [scan walk](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L1448-L1481)
+separate these conditions. Kernel and readback are unchanged here.
+
+All 480,000 straight RGBA pixels now match the unchanged
+`widgets/image_filter_test.dart:32` fixture on Vulkan. The replay
+requires full pixel identity for all four original blur and
+morphology images. The two original matrix-filter captures are
+separate cases and remain partial.

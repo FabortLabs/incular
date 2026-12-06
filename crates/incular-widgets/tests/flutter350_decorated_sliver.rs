@@ -298,7 +298,8 @@ fn mounted_stretching_header(controller: &ScrollController) -> WidgetTree {
     let view = Size::new(300., 500.);
     let header =
         incular_widgets::internal::SliverPersistentHeader::with_delegate(0., 200., |_, _| {
-            incular_widgets::SizedBox::new().width(300.).height(200.)
+            Widget::from(incular_widgets::SizedBox::new().width(300.).height(200.))
+                .with_key("fixed stretch child")
         })
         .scroll_behavior(SliverHeaderScrollBehavior::Pinned)
         .overscroll_behavior(SliverHeaderOverscrollBehavior::Stretch);
@@ -325,6 +326,10 @@ fn assert_stretched_outline(tree: &mut WidgetTree, height: f32) {
     let view = Size::new(300., 500.);
     tree.layout(Constraints::tight(view)).unwrap();
     tree.update_compositor(Instant::now()).unwrap();
+    let child = tree
+        .element_with_key(&"fixed stretch child".into())
+        .expect("mounted fixed-size header child");
+    assert_eq!(tree.element_layout_size(child), Some(Size::new(300., 200.)));
     let mut transforms = vec![Offset::ZERO];
     let mut found = Vec::new();
     for command in tree.paint().expanded().commands() {

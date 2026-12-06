@@ -40,3 +40,46 @@ do not add upstream registration counts.
 
 The adjacent existing Wrap baseline-registration failure (`wrap_test.dart:878`)
 reproduced unchanged. It is a separate audit item, not a failure of OverflowBar.
+
+## Dry sizing at the exact wrap threshold
+
+The authored pinned probe uses three children with total row width
+164 px including spacing. A 164 px cap stays a 164 × 64 row; a
+163.75 px cap produces a 163.75 × 150 column. Explicit alignment
+fills the available width when there is room. An empty bar returns
+the incoming minimum.
+
+Native dry sizing previously returned no size. It now measures loose
+child bounds without moving the live children. The authored pinned
+case and 28 focused native checks passed. This adds no original
+registration credit.
+
+## Dry baseline follows the reference measurement order
+
+The authored pinned probe places 32 px and 16 px FlutterTest glyphs
+in a row before measuring both the wide and overflowed constraints.
+With downward overflow order the dry baseline is 24 px in both
+cases. With upward order it is 20 px for the row and 12 px for the
+column. The already laid-out wide row keeps its 20 px actual baseline
+regardless of overflow order; the dry calculation uses a running
+tallest child rather than the final centered paint position.
+
+The native dry baseline now applies those same rules without moving
+the mounted glyphs or modifying actual baseline reporting. This adds
+no original registration credit.
+Both pinned authored checks and 36 focused native tests passed.
+
+## Intrinsic row or column uses minimum child widths
+
+Two FlutterTest "aa aa" children produce intrinsic widths of 48 px
+(minimum) and 108 px (maximum) including spacing. At width 55 the
+reference height query is 10, even though a dry layout at the same
+width measures a 55 × 23 column. At width 47 the intrinsic height
+is 43. A real IntrinsicHeight wrapper at width 55 chooses 55 × 10.
+
+The native implementation now uses minimum child widths for this
+intrinsic threshold rather than simulating a full layout. The pinned
+negative control also verifies an intrinsic OverflowBar cannot run a
+constraint-dependent LayoutBuilder to answer that question. All four
+authored Flutter checks and 32 focused native tests passed. No new
+original registration was counted.

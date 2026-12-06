@@ -599,6 +599,26 @@ impl From<FilterQuality> for ImageSampling {
     }
 }
 impl Brush {
+    /// Expresses shader positions relative to a new coordinate origin.
+    #[must_use]
+    pub fn relative_to(mut self, origin: Offset) -> Self {
+        match &mut self {
+            Self::Solid(_) => {}
+            Self::LinearGradient(gradient) => {
+                gradient.start = gradient.start - origin;
+                gradient.end = gradient.end - origin;
+            }
+            Self::RadialGradient(gradient) => {
+                gradient.center = gradient.center - origin;
+                gradient.focal = gradient.focal.map(|focal| focal - origin);
+            }
+            Self::SweepGradient(gradient) => {
+                gradient.center = gradient.center - origin;
+            }
+        }
+        self
+    }
+
     /// Interpolates shader geometry in absolute coordinates for two brushes
     /// of the same kind, including resampling their merged gradient stops.
     /// Different brush families need a policy from the caller.

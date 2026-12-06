@@ -138,3 +138,55 @@ Flutter's signed path positions for the built-in star; it is not
 an assertion that every compound shape handles inverted paint
 bounds the same. The authored Flutter case and 14 focused native
 tests passed. No upstream registration was added.
+
+## Curve detail at the rounded tip
+
+An authored 3× pinned replay captures the first physical row with the
+rounded tip at y=0, y=0.25, y=0.5, and y=2 physical pixels. The two
+problem samples at x1198 and x1201 previously had alpha 246 in wgpu,
+versus 255 in the unshifted Flutter frame. Shifting by a quarter pixel
+exposes the coverage ramp without the clipped tip: at x1198 Flutter
+gives 187 and the old wgpu mesh 182. The old mesh's alpha changed by
+six levels per column across the central row rather than resolving
+the curvature.
+
+The renderer now selects a second approximation tier for painted
+path fills when their longest transformed axis exceeds two physical
+pixels per path unit. The 3× fill uses a 0.0125-unit tessellation
+tolerance rather than 0.05. The cache has two tiers, not one entry
+per scale or translation. Ordinary-scale fills, hard-edge stencil
+clips, strokes, and the analytic convex path are unchanged.
+
+In the real Vulkan readback both formerly exceptional pixels rise to
+251, and the centered tip rises from 252 to 254. At the quarter- and
+half-pixel offsets all twelve sampled columns are within two channel
+levels of pinned Flutter. The case-specific exemption is no longer
+needed in the forty-scene 3× regression. This improves the edge but
+does not make the original goldens byte-identical.
+
+The pinned four-offset probe and 21 focused native raster, clip and
+mesh checks passed.
+
+### Surface-edge versus interior clipping
+
+At 3×, the Flutter reference samples the same rounded contour on the
+first surface row and six or thirty integer pixels farther down. With
+no clip at the interior row, the samples corresponding to x1198 and
+x1201 have alpha 247. Adding a hard clip at the translated row raises
+both to 255 and reproduces the entire 22-sample surface-edge profile.
+The adjacent sample changes from 244 to 245, so this is not just a
+coordinate-independent threshold. The
+[pinned CPU scanner](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L1495-L1505)
+passes clipping bounds to its edge builder when the path is not fully
+contained, and its
+[run blitter](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkScan_AAAPath.cpp#L309-L320)
+then snaps coverage above 247 to opaque. The measured profile is
+consistent with both steps contributing.
+
+WGPU Vulkan keeps identical coverage across all five native
+placements (251 at the two corresponding samples). Both backends
+leave the preceding row transparent where the explicit clip applies.
+The focused native regression checks symmetric coverage and keeps the
+22 samples within seven alpha levels of the appropriate pinned row.
+The original remains a paired mismatch. Snapping all WGPU path
+coverage would incorrectly make the unclipped 247 references opaque.

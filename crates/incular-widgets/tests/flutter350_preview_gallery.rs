@@ -237,3 +237,53 @@ fn gallery_renders_names_and_both_wrappers_of_each_transformed_preview() {
         );
     }
 }
+
+#[test]
+fn chrome_ink_updates_labels_without_restyling_or_remounting_preview_text() {
+    use incular_core::Color;
+    use incular_rendering::PaintCommand;
+
+    let chrome = Color::rgba(230, 233, 239, 255);
+    let mut preview = PreviewBuilder::new();
+    preview.name = Some("A preview".to_owned());
+    let entry = PreviewGalleryEntry::new(
+        preview.build(),
+        Widget::from(Text::new("Unstyled content")).with_key("preview_child"),
+    );
+    let scene = |ink| {
+        let gallery = PreviewGallery::new([entry.clone()], DOCS);
+        let gallery = match ink {
+            Some(color) => gallery.chrome_text_color(color),
+            None => gallery,
+        };
+        Directionality::new(TextDirection::Ltr, gallery).into()
+    };
+    let glyph_colors = |tree: &mut WidgetTree| {
+        layout(tree);
+        tree.update_compositor(Instant::now()).unwrap();
+        tree.paint()
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::GlyphRun { color, .. } => Some(*color),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(None)).unwrap();
+    let baseline = glyph_colors(&mut tree);
+    assert!(baseline.len() >= 3);
+    let child = tree.element_with_key(&"preview_child".into()).unwrap();
+    let ink = *baseline.last().unwrap();
+    assert_ne!(ink, chrome);
+
+    tree.update(root, scene(Some(chrome))).unwrap();
+    let themed = glyph_colors(&mut tree);
+    assert_eq!(themed.len(), baseline.len());
+    assert_eq!(themed[0], chrome);
+    assert!(themed.iter().filter(|color| **color == chrome).count() >= 2);
+    assert_eq!(themed.last(), Some(&ink));
+    assert_eq!(tree.element_with_key(&"preview_child".into()), Some(child));
+}

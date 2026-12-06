@@ -287,7 +287,7 @@ The previous :552 partial is also closed: the mounted signed builder
 follows the exact -10,000 → +10,000 → -10,000 px sequence, building
 21 distinct rows once each and retaining only the destination window.
 Twenty-three focused native wheel and scroll activity checks passed.
-The separate retained perspective-hit regression remains open.
+Mounted projected hit testing is tracked separately above.
 
 ### Looping signed delegates
 
@@ -505,3 +505,292 @@ premultiplied absolute-error sum drops 2.76% for the magnified
 wheel and 2.94% for the curved wheel. The magnified count above
 one unit falls 32,671→32,607; the curved count rises 68,989→69,440
 despite the lower summed error. No registration credit is added.
+
+## The tap recognizer keeps the contact's original projection
+
+The extended pinned pointer probe now also mounts a GestureDetector in
+each wheel row. The touch goes down on row 1 at (400, 258), receives
+its real tap-down callback, and stays held while the wheel jumps from
+106 to 112 px. Moving only (5, 2) px stays within tap slop. The same
+row taps on release at (405, 260). TapDown and TapUp report
+local (50, 35.81996) and (55.02926, 37.87771), agreeing with the raw
+listener on the same held route rather than with the new camera.
+
+Both pinned probes and eleven focused native gesture and wheel tests
+passed without a production change. This verifies tap coordinates
+specifically, not every gesture adapter or projected semantic bounds.
+There is no additional upstream registration credit.
+
+## Accessibility uses the projected row rather than its flat layout slot
+
+The pinned neutral semantics probe reads all four edges of the actual
+semantic node relative to the logical window. At 106 px with the wheel
+camera off-center, row 1 starts at (349.8087, 223.6516), not its flat
+layout position (350, 224). Its semantic rectangle matches the actual
+paint transform across 106 → 112 → 106 px and a camera-only move at the
+same offset. The node keeps its identity. The probe also distinguishes
+a point inside the row's projected shape from one inside only its
+enclosing rectangle.
+
+Incular now uses the mounted wheel's cylindrical projection for the
+bounds and inverse point-action mapping. A camera-only change marks
+the wheel's semantic bounds dirty. The ordinary affine bounds path is
+unchanged outside wheel descendants. The native comparator checks the
+pinned reference's numeric edges and both action points. The authored
+Flutter probe and all 43 focused native wheel, reveal, and semantic
+update tests passed. This does not add upstream registration credit
+or assert operation with a physical screen reader.
+
+## Public geometry reads the projected row placements
+
+The pinned seven-row probe projects each mounted row's leading corner,
+center, and trailing corner. At an off-axis fraction of 0.15, row 7's
+leading corner is (333.18525, 39.16335), not the native layout slot at
+(350, −50). Incular's paint-matrix and local-coordinate queries now
+use that same retained row projection in both viewport and world
+coordinates. Direct child paint transforms and the full matrix agree
+at all 21 samples. The inverse projects back onto the row plane; an
+affine-only query does not report an inaccurate flat transform.
+
+Back-facing rows still preserve their layout coordinates and cannot
+paint or intercept taps. Internal offscreen recording continues to use
+the unprojected source plane, avoiding a second projection. Reveal
+still centers the logical row independently of its current projection.
+Thirty-six focused native wheel and scroll-accessibility tests passed.
+This is an authored comparison and does not add original registration
+credit.
+
+## Accessible scrolling belongs to the interactive wheel
+
+The [pinned wheel probe](reference-probes/test/wheel_accessibility_scroll_test.dart)
+mounts eight 40 px items in a 120 px wheel. Its retained scroll node
+reports offset 80, range 0–280, and the two vertical swipe actions,
+with no horizontal action. An upward accessibility swipe selects
+item 4 exactly once. Without snapping it stops at 176 px; fixed-item
+physics settle within one physical pixel of item 4's 160 px position
+at 3× scale. At 280 px the same node withdraws the forward swipe, and
+a stale forward request does not move it past the last item.
+
+Incular previously had projected semantic bounds for individual rows
+but no scroll node for their wheel. It now publishes and routes the
+live wheel position, and reuses the idle snapping path for fixed
+items. The raw layout viewport remains distinct from the interactive
+scroll view. Both pinned variants and 22 focused native checks passed,
+including projected row hits, reveal, and PageView snapping. The
+comparison uses host actions and does not exercise a physical screen
+reader. No original registration is added.
+
+The native AccessKit projection now has a checked host-facing control:
+its downward scroll request translates to the wheel's upward swipe.
+The same native node remains after reaching the end, but no longer
+accepts that direction. An absolute host request with coordinates
+(199, 80) uses only the wheel's vertical coordinate and returns to
+80 px. A separate raw wheel at a fixed offset still publishes row
+labels but advertises neither scroll directions nor a position.
+All three pinned variants and 10 focused native checks passed.
+
+A looping wheel keeps both actions and reports unbounded extents.
+A backward swipe across zero settles at logical item −2 and
+reports wrapped selection 3; the forward swipe returns to logical
+item 0 and reports selection 0. The retained accessibility node
+does not change when the index wraps.
+
+The adjacent [pinned projection probe](reference-probes/test/wheel_loop_projected_origin_test.dart)
+also backfills the geometric check at offsets 0 and ±1000. The
+preceding row's transformed top-left is approximately (210.1374,
+154.3476), while its projected bounding rectangle begins at
+(200.2595, 154.3476). The old native regression expected its flat
+layout coordinate (200, 150). The corrected regression compares
+both public queries to the real projection and verifies that
+the same centered label is still centered after wrapping. The
+pinned accessibility and projection probes and 15 focused native
+tests passed without changing production geometry.
+
+Replacing live wheel physics with a no-user-scroll policy withdraws
+both swipe actions without removing the node or blocking a direct
+controller jump. A stale forward request leaves the wheel at 80 px.
+A programmatic jump while disabled reaches 120 px; after re-enabling
+the first accessibility swipe reaches 216 px on the same node.
+Five pinned variants and four focused native checks passed.
+
+An idle wheel at its final item rejects four stale accessibility
+forward requests without scheduling a frame. Even when the test
+delivers a frame after each request, the wheel's layout count,
+paint count, accessibility revision, and 280 px offset never change.
+Five focused wheel checks and the 12 native structural performance
+checks passed.
+
+### Shallow compound strokes before projection
+
+A mounted 800 × 50 Placeholder, drawn flat at 1× and with the wheel's
+2× magnification, isolates the compound outline from the cylindrical
+camera. The old native 1× capture drew alpha 227 at (150,38) instead of
+152. Tracing the actual triangle at that pixel found a single
+over-opaque fringe, not multiple blended fragments. At a shallow
+concave turn the four-pixel miter cap reduced one end of a long AA
+strip to a fraction of its intended width. This changed interpolation
+far from the turn.
+
+For small compound line paths that are not minified or sheared, the
+resolved stroke may extend a concave fringe miter by up to half the
+length of the shorter adjacent edge. Convex tips, hairlines,
+standalone spans, curves, and nonuniform transforms keep the existing
+policy and cache behavior. The new policy does not add a paint
+command, texture, or draw. Actual Vulkan and the pinned reference
+agree on which pixels are drawn throughout both 800 × 110 captures.
+The 580 false support decisions at 1× and 600 at 2× are gone, and
+all six well-separated alpha samples now agree within one level.
+Per-pixel alpha differences greater than one fell 2,945→1,292 at
+1× and 3,034→1,368 at 2×.
+
+Both original wheel captures retain identical extents and no missing
+or extra opaque pixels. Their summed premultiplied absolute error fell
+24.9% (magnified) and 19.2% (curved), and their maximum alpha deltas
+fell from 175 to 116 and 174 to 114. More pixels differ slightly:
+the counts above one level are 33,936 and 73,861, up from
+32,605 and 69,436. The strict originals remain partial; neither
+registration adds coverage credit.
+
+The raw flat captures can be regenerated by setting
+`INCULAR_WHEEL_FLAT_DIR` to the same existing directory for both
+`run-reference-linux.sh probe wheel_unprojected_placeholder_test.dart`
+and the single `compare_shallow_placeholder_strokes_before_a_wheel_projects_them`
+test in the native `projective_wheel_original_images` target.
+
+### Exactly horizontal projected stroke fringes
+
+The isolated projected stroke's two long edges are horizontal after
+projection. The pinned alpha is 128 in each of the two affected rows.
+The previous direct WGPU path read 143 and 128 because the first
+edge still used its unsnapped device height. The direct stroke now
+snaps each long edge to the quarter-pixel scanline phase when both
+projected edges are horizontal, not merely when the centerline is
+horizontal. The affine path keeps its existing rule.
+
+The native test now checks all 18 samples exactly, including the
+transparent rows and a separate cropped capture. Its short-width
+fallback remains unchanged. The pinned probe and all five focused
+projective WGPU checks passed. The compound wheel originals still
+use the general path; this authored regression adds no credit.
+
+### Compound outline isolated from the wheel
+
+A paired authored capture draws a 2px stroke of one rectangle and two
+open diagonal contours, first flat and then under a projective transform.
+It compares actual 64×48 transparent captures, with no widget backgrounds,
+text, or golden masks. Measured alpha differences on pinned Flutter and
+the native Vulkan backend:
+
+| Placement | Exact of 3,072 | Transparent vs visible | Difference greater than 1 |
+| --- | ---: | ---: | ---: |
+| Flat | 2,864 | 9 | 208 |
+| Projected | 2,758 | 21 | 306 |
+
+The flat straight edges agree at the sampled integer-aligned controls, but
+the flat diagonal fringe at (37, 18) is Flutter 81 versus Incular 112.
+After projection, the horizontal upper fringe at (19, 16) is 192 versus
+214, and the lower fringe at x=31 is [128, 64] versus [93, 22]. A projected
+diagonal fringe at (22, 25) is visible in Flutter (18) but absent in
+Incular. Both engines preserve the tested clear pockets and opaque
+controls. A projection-only change cannot account for the flat diagonal
+difference; this probe does not mark either wheel original as matched.
+
+Regenerate the raw captures by setting `INCULAR_PROJECTED_COMPOUND_DIR`
+to an existing directory for both
+`run-reference-linux.sh probe projected_compound_stroke_test.dart` and
+the single `compound_stroke_readback_preserves_contours_under_perspective`
+test in the native `projective_group_readback` target.
+
+### One diagonal stroke matches its filled outline
+
+On pinned Flutter, a single opaque 2px butt-capped line has the
+same pixels as its geometrically expanded filled quadrilateral,
+both flat and projected. Incular's standalone filled outline also
+matched the pinned results, but its stroke did not. The old stroke
+differed at 120 flat pixels and 73 projected pixels, including 11
+projected visible-versus-transparent disagreements.
+
+For this eligible two-point opaque stroke, wgpu now sends the four
+stroke corners through existing bounded device-space convex coverage.
+Perspective projects the corners before coverage and no longer
+resamples the offscreen source for this case. The optimization reuses
+the unit quad without constructing a path or an offscreen texture.
+Complex contours, hairlines, other caps, translucent strokes and
+unusable projected quads keep their existing paths.
+
+Each 64×48 native stroke now matches every pinned RGBA pixel for
+this fixture, in both placements. Reversing the native endpoints
+still matches the filled outline byte for byte. The test also checks
+that both projected strokes drew directly. The compound outline and
+the original wheel goldens were not made exact by this change.
+
+Regenerate the reference and native captures by setting
+`INCULAR_DIAGONAL_STROKE_DIR` to the same existing directory for
+`run-reference-linux.sh probe diagonal_stroke_outline_test.dart` and
+`diagonal_butt_stroke_and_geometric_outline_readback` in the native
+`projective_group_readback` target. This is authored evidence and
+adds no paired original.
+
+The same isolated diagonal fixture now also verifies a genuine 2× capture
+(128×96), not an upscaled 1× raster. All 12,288 pixels match the pinned
+Flutter stroke in each placement. Exact physical edge samples and reversed
+endpoints are checked at both device scales. The two full native wheel
+captures were also replayed and are byte-identical to the prior native
+checkpoint; they still differ from their pinned originals.
+
+Reflecting the slope (not just reversing the same endpoints) supplies
+another 30,720 pixels. All flat and 1× projected pixels match. The 2×
+projected capture differs at exactly one pixel, (25, 60): Flutter
+alpha 91 versus wgpu 88. Both engines still agree exactly about which
+pixels receive ink in every isolated capture. The known three-level
+difference is not rounded away or treated as an exact match. The
+separate 12 structural runtime performance checks all passed.
+
+The remaining pixel touches the lowest corner of the projected
+quadrilateral. The two rounded scanline crossings ended 1/16 px out
+of order at that single tip. The existing convex scan conversion
+already closes such an interval for triangles. It now also closes
+it for a quadrilateral with one distinctly lowest vertex, keeping
+flat bottoms and all larger contours on the previous path. Alpha
+at (25, 60) is now exactly 91; all 61,440 isolated RGBA pixels
+match at both slopes, placements and device scales. This correction
+does not route any compound outline differently.
+
+### A compound stroke cannot use the same outline shortcut
+
+On pinned Flutter, the compound path was drawn as the original stroke
+and as two mathematically equivalent filled descriptions. The first
+uses a Boolean union; the second keeps the full intersecting segments
+with nonzero winding, including the reversed inner rectangle. Both
+retain the tested opaque crossing and leave the exterior transparent.
+
+| Filled description | Flat differing pixels | Projected differing pixels |
+| --- | ---: | ---: |
+| Boolean union | 227 | 152 |
+| Untrimmed nonzero contours | 0 | 22 |
+
+At projected (38, 28), Flutter's stroke is transparent while its
+untrimmed fill has alpha 9. The flat Boolean union adds a pixel with
+alpha 5 at (17, 11) that the stroke leaves transparent. This rules out
+blindly expanding and unioning compound paths before applying the
+single-quad shortcut. The native fallback stays unchanged. Pinned
+`compound_stroke_union_test.dart` asserts the observed differences;
+set `INCULAR_COMPOUND_UNION_DIR` to save the six raw captures. No
+original coverage credit is added.
+
+Drawing the rectangle and both diagonals in three separate Flutter
+stroke calls also fails the control. Against the single compound
+draw, 85 flat pixels and 153 projected pixels differ. The projected
+crossing control at (16, 17) changes from opaque (255) to alpha 251.
+The differences are not confined to intersections: 67 flat and 102
+projected differences fall more than three device pixels from the
+four corner points and central crossing. Splitting a compound draw
+into three individually accurate stroke draws would therefore change
+its appearance, even before considering performance.
+
+Preprojecting the entire nonzero fill path with `Path.transform` and
+drawing it untransformed produces exactly the same 3,072 pixels as
+projecting the fill through the canvas matrix. Both fills differ from
+the projected stroke at those same 22 pixels. Placement of the transform
+alone is therefore not the cause of the difference between the filled
+contours and the actual stroke.

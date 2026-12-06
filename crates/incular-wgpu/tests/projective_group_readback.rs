@@ -340,6 +340,10 @@ fn a_single_perspective_stroke_reports_its_destination_edge_coverage() {
     }
     // Values from projected_stroke_coverage_test.dart on pinned Flutter.
     let reference = [0, 0, 128, 128, 0, 0].map(|alpha| [alpha; 3]);
+    assert_eq!(
+        direct_samples, reference,
+        "the projected horizontal fringe must snap"
+    );
     let alpha_error = |actual: [[u8; 3]; 6]| -> u32 {
         actual
             .into_iter()
@@ -359,6 +363,305 @@ fn a_single_perspective_stroke_reports_its_destination_edge_coverage() {
     let thin = capture(&mut tree, &mut renderer, scene_bounds);
     assert_eq!(renderer.counters().projective_stroke_direct_passes, count);
     assert!(rows(&thin).iter().flatten().any(|alpha| *alpha > 0));
+}
+
+#[test]
+fn compound_stroke_readback_preserves_contours_under_perspective() {
+    use incular_rendering::{Brush, Path, Stroke};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for compound stroke readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let perspective = 0.018;
+    let matrix = Matrix4::translation(6., 9.25, 0.).multiply(Matrix4::from_columns([
+        1.,
+        0.,
+        0.,
+        0.,
+        0.,
+        1.,
+        0.,
+        perspective,
+        0.,
+        0.,
+        1.,
+        0.,
+        0.,
+        0.,
+        0.,
+        1.,
+    ]));
+    let [tl, tr, br, bl] =
+        [(10., 9.), (52., 9.), (52., 33.), (10., 33.)].map(|(x, y)| Offset::new(x, y));
+    let mut path = Path::builder();
+    path.move_to(tl).line_to(tr).line_to(br).line_to(bl).close();
+    path.move_to(tr).line_to(bl);
+    path.move_to(tl).line_to(br);
+    let mut list = DisplayList::new();
+    list.push(PaintCommand::StrokePath {
+        path: Arc::new(path.build()),
+        brush: Brush::Solid(Color::BLACK),
+        stroke: Stroke {
+            width: 2.,
+            ..Stroke::default()
+        },
+    });
+
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(64., 48.));
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let projection = tree.create_projective_transform(matrix);
+    let picture = tree.create_picture(list, bounds);
+    tree.set_root(root);
+
+    for projected in [false, true] {
+        if projected {
+            tree.set_children(root, vec![projection]);
+            tree.set_children(projection, vec![picture]);
+        } else {
+            tree.set_children(root, vec![picture]);
+        }
+        let image = tree
+            .record_offset_layer_for_image(root, bounds, 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&image).unwrap();
+        let (clear, solid) = if projected {
+            (&[(48, 23), (31, 20), (44, 27)][..], &[(16, 17)][..])
+        } else {
+            (
+                &[(14, 20), (48, 20), (31, 10)][..],
+                &[(16, 12), (16, 29), (52, 33)][..],
+            )
+        };
+        for &(x, y) in clear {
+            assert_eq!(pixel(&frame, x, y)[3], 0, "pixel ({x}, {y})");
+        }
+        for &(x, y) in solid {
+            assert_eq!(pixel(&frame, x, y)[3], 255, "pixel ({x}, {y})");
+        }
+        if let Some(output) = std::env::var_os("INCULAR_PROJECTED_COMPOUND_DIR") {
+            let state = if projected { "projected" } else { "flat" };
+            std::fs::write(
+                std::path::PathBuf::from(output).join(format!("incular_{state}.rgba")),
+                &frame.rgba8,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn diagonal_butt_stroke_and_geometric_outline_readback() {
+    use incular_rendering::{Brush, Path, Stroke};
+
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for diagonal stroke readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let matrix = Matrix4::translation(6., 9.25, 0.).multiply(Matrix4::from_columns([
+        1., 0., 0., 0., 0., 1., 0., 0.018, 0., 0., 1., 0., 0., 0., 0., 1.,
+    ]));
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(64., 48.));
+    for (scale, projected, reflected) in [
+        (1., false, false),
+        (1., true, false),
+        (2., false, false),
+        (2., true, false),
+        (1., false, true),
+        (1., true, true),
+        (2., false, true),
+        (2., true, true),
+    ] {
+        let (top, bottom) = if reflected { (33., 9.) } else { (9., 33.) };
+        let start = Point64::new(10., top);
+        let end = Point64::new(52., bottom);
+        let length = (42_f64).hypot(24.);
+        let normal = ((top - bottom) / length, 42. / length);
+        let corner = |point: Point64, side: f64| {
+            Point64::new(point.x + side * normal.0, point.y + side * normal.1)
+        };
+        let corners = [
+            corner(start, 1.),
+            corner(end, 1.),
+            corner(end, -1.),
+            corner(start, -1.),
+        ];
+        let mut first = None;
+        for (stroke, reversed) in [(false, false), (true, false), (true, true)] {
+            let mut path = Path::builder();
+            let brush = Brush::Solid(Color::BLACK);
+            let command = if stroke {
+                let [start, end] = if reversed { [end, start] } else { [start, end] };
+                path.move_to(Offset::new(start.x as f32, start.y as f32))
+                    .line_to(Offset::new(end.x as f32, end.y as f32));
+                PaintCommand::StrokePath {
+                    path: Arc::new(path.build()),
+                    brush,
+                    stroke: Stroke {
+                        width: 2.,
+                        ..Stroke::default()
+                    },
+                }
+            } else {
+                let corners = corners.map(|corner| {
+                    let corner = if projected {
+                        matrix.transform_point(corner)
+                    } else {
+                        corner
+                    };
+                    Offset::new(corner.x as f32, corner.y as f32)
+                });
+                path.move_to(corners[0])
+                    .line_to(corners[1])
+                    .line_to(corners[2])
+                    .line_to(corners[3])
+                    .close();
+                PaintCommand::FillPath {
+                    path: Arc::new(path.build()),
+                    brush,
+                    fill_rule: incular_rendering::FillRule::NonZero,
+                }
+            };
+            let mut list = DisplayList::new();
+            list.push(command);
+            let mut tree = LayerTree::new();
+            let root = tree.create_transform(Transform::IDENTITY);
+            let picture = tree.create_picture(list, bounds);
+            if projected && stroke {
+                let projection = tree.create_projective_transform(matrix);
+                tree.set_children(root, vec![projection]);
+                tree.set_children(projection, vec![picture]);
+            } else {
+                tree.set_children(root, vec![picture]);
+            }
+            tree.set_root(root);
+            let image = tree
+                .record_offset_layer_for_image(root, bounds, scale)
+                .unwrap();
+            let direct = renderer.counters().projective_stroke_direct_passes;
+            let frame = renderer.capture_layer_image(&image).unwrap();
+            assert_eq!(
+                renderer.counters().projective_stroke_direct_passes,
+                direct + u64::from(projected && stroke)
+            );
+            assert_eq!(pixel(&frame, 0, 0)[3], 0);
+            assert!(
+                frame
+                    .rgba8
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|rgba| rgba[3] == 255)
+            );
+
+            // Exact phase samples from pinned diagonal_stroke_outline_test.dart.
+            let expected = match (scale as u32, projected, reflected) {
+                (1, false, false) => [
+                    (10, 8, 126),
+                    (11, 8, 47),
+                    (9, 9, 65),
+                    (10, 10, 82),
+                    (13, 10, 242),
+                    (52, 33, 0),
+                ],
+                (1, true, false) => [
+                    (14, 16, 24),
+                    (15, 16, 137),
+                    (16, 17, 238),
+                    (18, 17, 6),
+                    (14, 18, 12),
+                    (23, 23, 0),
+                ],
+                (2, false, false) => [
+                    (20, 16, 41),
+                    (20, 17, 184),
+                    (20, 20, 155),
+                    (21, 21, 47),
+                    (22, 17, 221),
+                    (22, 16, 0),
+                ],
+                (2, true, false) => [
+                    (30, 32, 22),
+                    (29, 36, 12),
+                    (32, 34, 242),
+                    (75, 57, 106),
+                    (76, 57, 4),
+                    (46, 46, 0),
+                ],
+                (1, false, true) => [
+                    (50, 8, 47),
+                    (41, 13, 22),
+                    (43, 15, 7),
+                    (26, 22, 118),
+                    (22, 27, 7),
+                    (11, 33, 47),
+                ],
+                (1, true, true) => [
+                    (49, 16, 66),
+                    (41, 19, 136),
+                    (42, 20, 103),
+                    (25, 24, 22),
+                    (25, 26, 7),
+                    (12, 30, 26),
+                ],
+                (2, false, true) => [
+                    (102, 16, 119),
+                    (95, 25, 47),
+                    (84, 31, 118),
+                    (60, 44, 253),
+                    (43, 55, 7),
+                    (21, 67, 119),
+                ],
+                (2, true, true) => [
+                    (101, 32, 22),
+                    (86, 38, 247),
+                    (80, 41, 254),
+                    (61, 48, 102),
+                    (42, 54, 181),
+                    (26, 60, 12),
+                ],
+                _ => unreachable!(),
+            };
+            for (x, y, alpha) in expected {
+                assert_eq!(pixel(&frame, x, y)[3], alpha, "pixel ({x}, {y})");
+            }
+
+            if scale == 2. && projected && reflected {
+                assert_eq!(pixel(&frame, 25, 60)[3], 91, "rounded quad tip");
+            }
+
+            if !reversed && let Some(output) = std::env::var_os("INCULAR_DIAGONAL_STROKE_DIR") {
+                let placement = if projected { "projected" } else { "flat" };
+                let suffix = if scale == 1. { "" } else { "_2x" };
+                let direction = if reflected { "_reflected" } else { "" };
+                let geometry = if stroke { "stroke" } else { "outline" };
+                std::fs::write(
+                    std::path::PathBuf::from(output).join(format!(
+                        "incular_{placement}_{geometry}{suffix}{direction}.rgba"
+                    )),
+                    &frame.rgba8,
+                )
+                .unwrap();
+            }
+            if let Some(first) = &first {
+                assert!(
+                    frame.rgba8 == *first,
+                    "stroke disagrees with the filled outline"
+                );
+            } else {
+                first = Some(frame.rgba8);
+            }
+        }
+    }
 }
 
 #[test]

@@ -142,9 +142,22 @@ calculation independently of the effective window diagnostic:
 The rejection is exposed as a typed window error rather than Flutter's
 global error hook. No rejected request is silently treated as applied,
 and quiet frames do not continually retry it. The three error cases are
-paired with that reporting difference. An unknown host wire integer
-remains reference-only because the native adapter boundary reports a
-normalized enum rather than reading an unchecked platform channel value.
+paired with that reporting difference.
+
+## Unknown Android sensitivity reported by the host
+
+The unchanged `sensitive_content_unknown_test.dart:11` passed. The native
+comparison uses Flutter's StandardMethodCodec channel with the same
+support reply and enum index 3, then mounts a real NotSensitive scope.
+Incular reports one typed FlutterError and the mounted scope calculates
+NotSensitive, matching both original assertions. It does not treat that
+fallback as a native acknowledgement. Further focused assertions verify
+that rediscovery does not repeat the error, stronger protection can still
+be requested, and removing that scope does not automatically send a
+weaker policy to an unrecognized native mode. The Linux comparison uses
+an explicit adapter initialization at the embedding boundary rather than
+Flutter's first-registration discovery; it does not check physical Android
+capture behavior. All 24 Rust host/widget tests passed.
 
 ```sh
 cargo test --locked --offline -j1 -p incular-runtime \

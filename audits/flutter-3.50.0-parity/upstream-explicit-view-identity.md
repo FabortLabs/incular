@@ -22,11 +22,12 @@ old view frees the claim, and that the same controller can be used
 again. It does not establish Dart's private ViewCollection element or
 the exact Flutter assertion message.
 
-The adjacent cases are tracked separately. In particular, Incular
-does not yet expose a declarative root ViewCollection or the widget
-lookup for Flutter's parent PipelineOwner. ViewAnchor's independent
-host lifecycle is tested elsewhere, but is not a comparison of
-Flutter's local component child visitation and layout ordering.
+The adjacent cases are tracked separately. Incular now has a
+[declarative root ViewCollection](upstream-view-tree-shape.md#a-root-view-collection-owns-independent-windows),
+but not the widget lookup for Flutter's parent PipelineOwner.
+ViewAnchor's independent host lifecycle is tested elsewhere, and
+does not establish Flutter's local component visitation or layout
+ordering.
 
 Moving a live view to a new parent also preserves its child element and
 render object. A later metrics update still reaches the retained media

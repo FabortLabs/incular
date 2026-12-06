@@ -1,6 +1,6 @@
 //! Retained layer, clipping, physical-model, and grid descriptors.
 
-use std::sync::Arc;
+use std::{cell::RefCell, fmt, rc::Rc, sync::Arc};
 
 use incular_config::{Clip, TextDirection};
 use incular_core::{Color, Offset, Rect, Size};
@@ -9,13 +9,15 @@ use incular_rendering::{
 };
 use typed_builder::TypedBuilder;
 
+use crate::layout::ClipDelegate;
+
 use super::{
-    BorderRadiusGeometry, OvalBorder, ShapeBorder,
+    BorderRadiusGeometry, OvalBorder, ShapeBorder, ShapeBorderClipper,
     decoration::{BorderSide, BoxShape},
 };
 use crate::{
-    ClipPath, ClipRRect, ClipShape, CustomClipper, CustomPaint, CustomPainter, Positioned, Stack,
-    StackFit, Widget,
+    ClipPath, ClipRRect, ClipReclip, ClipShape, CustomClipper, CustomPaint, CustomPainter,
+    Positioned, Stack, StackFit, Widget,
 };
 
 /// Controls capture when an embedded platform surface cannot be rasterized.
@@ -146,21 +148,37 @@ pub struct ClipRSuperellipse {
     pub(super) radius: f32,
     #[builder(default, setter(strip_option, into))]
     border_radius: Option<BorderRadiusGeometry>,
+    #[builder(default, setter(strip_option))]
+    clipper: Option<ClipDelegate>,
     #[builder(default = Clip::AntiAlias)]
     pub(super) clip_behavior: Clip,
-    #[builder(setter(into))]
-    child: Widget,
+    #[builder(default, setter(strip_option, into))]
+    child: Option<Widget>,
 }
 
 impl ClipRSuperellipse {
     #[must_use]
     pub fn new(radius: f32, child: impl Into<Widget>) -> Self {
+        Self::without_child(radius).child(child)
+    }
+
+    /// Creates an empty clip proxy that takes the incoming minimum size.
+    #[must_use]
+    pub fn without_child(radius: f32) -> Self {
         Self {
             radius: radius.max(0.0),
             border_radius: None,
+            clipper: None,
             clip_behavior: Clip::AntiAlias,
-            child: child.into(),
+            child: None,
         }
+    }
+
+    /// Adds a child to an empty clip or replaces its existing child.
+    #[must_use]
+    pub fn child(mut self, child: impl Into<Widget>) -> Self {
+        self.child = Some(child.into());
+        self
     }
 
     /// Replaces the uniform radius with physical, directional or mixed
@@ -169,6 +187,21 @@ impl ClipRSuperellipse {
     pub fn border_radius(mut self, radius: impl Into<BorderRadiusGeometry>) -> Self {
         self.border_radius = Some(radius.into());
         self
+    }
+
+    /// Uses a custom rounded superellipse in place of the default corners.
+    /// The delegate should return [`ClipShape::RSuperellipse`]. Pointer input
+    /// is limited to its outer rectangle, even when painted clipping is off.
+    #[must_use]
+    pub fn clipper(mut self, clipper: ClipDelegate) -> Self {
+        self.clipper = Some(clipper);
+        self
+    }
+
+    /// Uses a concrete custom clipper without constructing a delegate first.
+    #[must_use]
+    pub fn custom_clipper(self, clipper: impl CustomClipper) -> Self {
+        self.clipper(ClipDelegate::new(clipper))
     }
 
     #[must_use]
@@ -210,21 +243,25 @@ impl From<ClipRSuperellipse> for Widget {
         let radius = value
             .border_radius
             .unwrap_or_else(|| BorderRadiusGeometry::circular(value.radius));
+        let custom = value.clipper.map(ClipDelegate::with_outer_rect_hit_testing);
         crate::Builder::new(move |context| {
-            let direction = match radius {
-                BorderRadiusGeometry::Physical(_) => TextDirection::Ltr,
-                _ => context.text_direction().unwrap_or(TextDirection::Ltr),
-            };
-            // The default clip changes painted corners, not the box hit area.
-            let clipper =
-                crate::layout::ClipDelegate::new(SuperellipseClipper(radius.resolve(direction)))
-                    .with_hit_testing(false);
-            ClipPath::builder()
+            let clipper = custom.clone().unwrap_or_else(|| {
+                let direction = match radius {
+                    BorderRadiusGeometry::Physical(_) => TextDirection::Ltr,
+                    _ => context.text_direction().unwrap_or(TextDirection::Ltr),
+                };
+                // The default clip changes painted corners, not the box hit area.
+                ClipDelegate::new(SuperellipseClipper(radius.resolve(direction)))
+                    .with_hit_testing(false)
+            });
+            let clip = ClipPath::builder()
                 .clipper(clipper)
-                .clip_behavior(value.clip_behavior)
-                .child(value.child.clone())
-                .build()
-                .into()
+                .clip_behavior(value.clip_behavior);
+            match &value.child {
+                Some(child) => clip.child(child.clone()).build(),
+                None => clip.build(),
+            }
+            .into()
         })
         .into()
     }
@@ -239,7 +276,7 @@ enum PhysicalShadowOutline {
         shape: BoxShape,
         corners: CornerRadii,
     },
-    Path(Arc<Path>),
+    Path(PhysicalPath),
 }
 
 #[derive(Clone, PartialEq)]
@@ -255,7 +292,7 @@ impl CustomPainter for PhysicalShadowStroke {
             return DisplayList::default();
         }
         let path = match &self.outline {
-            PhysicalShadowOutline::Path(path) => path.clone(),
+            PhysicalShadowOutline::Path(path) => path.get(size),
             PhysicalShadowOutline::Model { shape, corners } => {
                 let rect = Rect::from_origin_size(Offset::ZERO, size);
                 match shape {
@@ -283,7 +320,20 @@ impl CustomPainter for PhysicalShadowStroke {
     }
 
     fn should_repaint(&self, old: &Self) -> bool {
-        self != old
+        let reclip = match (&self.outline, &old.outline) {
+            (PhysicalShadowOutline::Path(next), PhysicalShadowOutline::Path(previous)) => {
+                next.reclips_from(previous)
+            }
+            _ => self.outline != old.outline,
+        };
+        reclip || self.color != old.color || self.width != old.width
+    }
+
+    fn repaint_source(&self) -> Option<incular_core::reactivity::DependencySource> {
+        match &self.outline {
+            PhysicalShadowOutline::Path(path) => path.repaint_source(),
+            _ => None,
+        }
     }
 
     fn hit_test(&self, _: Offset) -> Option<bool> {
@@ -345,13 +395,17 @@ pub struct PhysicalModel {
     pub(crate) shape: BoxShape,
     #[builder(default = Clip::None)]
     pub(crate) clip_behavior: Clip,
-    #[builder(setter(into))]
-    pub(crate) child: Widget,
+    #[builder(default, setter(strip_option, into))]
+    pub(crate) child: Option<Widget>,
 }
 
 impl PhysicalModel {
     #[must_use]
     pub fn new(color: Color, child: impl Into<Widget>) -> Self {
+        Self::with_optional_child(color, Some(child.into()))
+    }
+
+    pub(crate) fn with_optional_child(color: Color, child: Option<Widget>) -> Self {
         Self {
             color,
             shadow_color: Color::BLACK,
@@ -359,7 +413,7 @@ impl PhysicalModel {
             border_radius: CornerRadii::default(),
             shape: BoxShape::Rectangle,
             clip_behavior: Clip::None,
-            child: child.into(),
+            child,
         }
     }
 
@@ -397,13 +451,16 @@ impl PhysicalModel {
 
 impl From<PhysicalModel> for Widget {
     fn from(value: PhysicalModel) -> Self {
+        let Some(child) = value.child else {
+            return childless_physical_surface();
+        };
         let isolated = value.clip_behavior == Clip::AntiAliasWithSaveLayer;
         let fill_inside = if isolated {
             value.color
         } else {
             Color::TRANSPARENT
         };
-        let child = physical_fill_in_clip(fill_inside, None, value.child);
+        let child = physical_fill_in_clip(fill_inside, None, child);
         // The default physical outline clips paint but does not restrict
         // hit testing. Neither changing the clip mode nor adding a shadow
         // changes which subtree owns the child.
@@ -552,11 +609,257 @@ fn physical_shadow_tints(color: Color) -> (Color, Color) {
     (ambient, spot)
 }
 
-/// A physical layer widget with custom path shape and elevation.
+/// The outline of a [`PhysicalShape`]: an absolute path, or a border
+/// resolved against the physical surface's actual laid-out size.
+#[derive(Clone)]
+pub enum PhysicalShapeClipper {
+    /// An absolute path in the surface's own coordinates.
+    Path(Arc<Path>),
+    /// A clipper that regenerates the border outline on resize.
+    Shape(ShapeBorderClipper),
+    /// A custom clipper, including one that issues live reclip signals.
+    Custom(ClipDelegate),
+}
+
+impl fmt::Debug for PhysicalShapeClipper {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Path(path) => f.debug_tuple("Path").field(path).finish(),
+            Self::Custom(clipper) => f.debug_tuple("Custom").field(clipper).finish(),
+            Self::Shape(clipper) => f
+                .debug_struct("ShapeBorderClipper")
+                .field("text_direction", &clipper.text_direction)
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+impl PartialEq for PhysicalShapeClipper {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Path(a), Self::Path(b)) => a == b,
+            (Self::Shape(a), Self::Shape(b)) => !a.should_reclip(b),
+            (Self::Custom(a), Self::Custom(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl From<Arc<Path>> for PhysicalShapeClipper {
+    fn from(path: Arc<Path>) -> Self {
+        Self::Path(path)
+    }
+}
+
+impl From<Path> for PhysicalShapeClipper {
+    fn from(path: Path) -> Self {
+        Self::Path(Arc::new(path))
+    }
+}
+
+impl From<Box<Path>> for PhysicalShapeClipper {
+    fn from(path: Box<Path>) -> Self {
+        Self::Path(path.into())
+    }
+}
+
+impl From<ShapeBorderClipper> for PhysicalShapeClipper {
+    fn from(clipper: ShapeBorderClipper) -> Self {
+        Self::Shape(clipper)
+    }
+}
+
+impl From<ClipDelegate> for PhysicalShapeClipper {
+    fn from(clipper: ClipDelegate) -> Self {
+        Self::Custom(clipper)
+    }
+}
+
+/// A path resolved for one local size.
+type SizedPathCache = Rc<RefCell<Option<(Size, Arc<Path>)>>>;
+/// A path resolved for one local size and clipper revision.
+type RevisionedPathCache = Rc<RefCell<Option<(Size, u64, Arc<Path>)>>>;
+
+#[derive(Clone)]
+struct CustomPhysicalPath {
+    delegate: ClipDelegate,
+    cache: RevisionedPathCache,
+}
+
+impl CustomPhysicalPath {
+    fn revision(&self) -> u64 {
+        self.delegate
+            .reclip_signal()
+            .map_or(0, ClipReclip::revision)
+    }
+
+    fn get(&self, size: Size) -> Arc<Path> {
+        let revision = self.revision();
+        if let Some((_size, _revision, path)) = self
+            .cache
+            .borrow()
+            .as_ref()
+            .filter(|(old_size, old_revision, _)| *old_size == size && *old_revision == revision)
+        {
+            return path.clone();
+        }
+        let path = match self.delegate.clip(size) {
+            ClipShape::Path(path) => path,
+            ClipShape::Rect(rect) => {
+                let mut path = Path::builder();
+                path.rounded_rect(rect, CornerRadii::ZERO);
+                Arc::new(path.build())
+            }
+            ClipShape::RRect(rrect) => {
+                let mut path = Path::builder();
+                path.rounded_rect(rrect.rect, rrect.radii);
+                Arc::new(path.build())
+            }
+            ClipShape::Oval(rect) => Arc::new(OvalBorder::new(BorderSide::NONE).outer_path(rect)),
+            ClipShape::RSuperellipse(shape) => Arc::new(shape.to_path()),
+        };
+        *self.cache.borrow_mut() = Some((size, revision, path.clone()));
+        path
+    }
+
+    fn reclips_from(&self, old: &Self) -> bool {
+        if Rc::ptr_eq(&self.cache, &old.cache) {
+            return false;
+        }
+        if self.delegate.reclips_from(&old.delegate) {
+            return true;
+        }
+        // Honor the replacement's decision for the current laid-out size,
+        // even if an unrelated color update still needs to paint. Subsequent
+        // resize or reclip notification resolves the new delegate.
+        if let Some((size, _, path)) = old
+            .cache
+            .borrow()
+            .as_ref()
+            .filter(|(_, revision, _)| *revision == old.revision())
+        {
+            *self.cache.borrow_mut() = Some((*size, self.revision(), path.clone()));
+        }
+        false
+    }
+}
+
+#[derive(Clone)]
+enum PhysicalPath {
+    Fixed(Arc<Path>),
+    Custom(CustomPhysicalPath),
+    Shape {
+        clipper: ShapeBorderClipper,
+        // The fill, hit clip, both shadow masks and diagnostic outline all
+        // resolve from the same local size and share that resolved path.
+        cache: SizedPathCache,
+    },
+}
+
+impl PhysicalPath {
+    fn new(clipper: PhysicalShapeClipper) -> Self {
+        match clipper {
+            PhysicalShapeClipper::Path(path) => Self::Fixed(path),
+            PhysicalShapeClipper::Custom(delegate) => Self::Custom(CustomPhysicalPath {
+                delegate,
+                cache: Rc::new(RefCell::new(None)),
+            }),
+            PhysicalShapeClipper::Shape(clipper) => Self::Shape {
+                clipper,
+                cache: Rc::new(RefCell::new(None)),
+            },
+        }
+    }
+
+    fn get(&self, size: Size) -> Arc<Path> {
+        match self {
+            Self::Fixed(path) => path.clone(),
+            Self::Custom(path) => path.get(size),
+            Self::Shape { clipper, cache } => {
+                if let Some((_, path)) = cache
+                    .borrow()
+                    .as_ref()
+                    .filter(|(current, _)| *current == size)
+                {
+                    return path.clone();
+                }
+                // The borrow ends before invoking application ShapeBorder methods.
+                let ClipShape::Path(path) = clipper.get_clip(size) else {
+                    unreachable!("ShapeBorderClipper always returns a path")
+                };
+                *cache.borrow_mut() = Some((size, path.clone()));
+                path
+            }
+        }
+    }
+
+    fn reclips_from(&self, old: &Self) -> bool {
+        match (self, old) {
+            (Self::Custom(a), Self::Custom(b)) => a.reclips_from(b),
+            _ => self != old,
+        }
+    }
+
+    fn repaint_source(&self) -> Option<incular_core::reactivity::DependencySource> {
+        self.reclip().map(|signal| signal.source())
+    }
+}
+
+impl PartialEq for PhysicalPath {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Fixed(a), Self::Fixed(b)) => a == b,
+            (Self::Custom(a), Self::Custom(b)) => Rc::ptr_eq(&a.cache, &b.cache),
+            (Self::Shape { clipper: a, .. }, Self::Shape { clipper: b, .. }) => !a.should_reclip(b),
+            _ => false,
+        }
+    }
+}
+
+impl CustomClipper for PhysicalPath {
+    fn get_clip(&self, size: Size) -> ClipShape {
+        ClipShape::Path(self.get(size))
+    }
+
+    fn should_reclip(&self, old: &Self) -> bool {
+        self.reclips_from(old)
+    }
+
+    fn get_approximate_clip_rect(&self, size: Size) -> Rect {
+        match self {
+            Self::Custom(path) => path.delegate.approximate_clip_rect(size),
+            _ => Rect::from_origin_size(Offset::ZERO, size),
+        }
+    }
+
+    fn reclip(&self) -> Option<ClipReclip> {
+        match self {
+            Self::Custom(path) => path.delegate.reclip_signal().cloned(),
+            _ => None,
+        }
+    }
+}
+
+/// A physical layer with a filled outline, an optional shadow, and a child.
+///
+/// Pass a [`Path`] for absolute local geometry or a [`ShapeBorderClipper`]
+/// to recompute that geometry when the child changes size. The default
+/// [`Clip::None`] does not clip the child's paint, but the outline still
+/// limits hits.
+///
+/// ```
+/// use std::rc::Rc;
+/// use incular_widgets::{
+///     BorderSide, CircleBorder, Color, PhysicalShape, ShapeBorderClipper, SizedBox,
+/// };
+///
+/// let clipper = ShapeBorderClipper::new(Rc::new(CircleBorder::new(BorderSide::NONE)), None);
+/// let surface = PhysicalShape::new(clipper, Color::WHITE, SizedBox::expand()).elevation(2.);
+/// ```
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct PhysicalShape {
     #[builder(setter(into))]
-    clipper: Arc<Path>,
+    clipper: PhysicalShapeClipper,
     color: Color,
     #[builder(default = Color::BLACK)]
     shadow_color: Color,
@@ -569,21 +872,49 @@ pub struct PhysicalShape {
     /// the path only when this is set.
     #[builder(default = Clip::None)]
     clip_behavior: Clip,
-    #[builder(setter(into))]
-    child: Widget,
+    #[builder(default, setter(strip_option, into))]
+    child: Option<Widget>,
 }
 
 impl PhysicalShape {
     #[must_use]
-    pub fn new(clipper: impl Into<Arc<Path>>, color: Color, child: impl Into<Widget>) -> Self {
+    pub fn new(
+        clipper: impl Into<PhysicalShapeClipper>,
+        color: Color,
+        child: impl Into<Widget>,
+    ) -> Self {
         Self {
             clipper: clipper.into(),
             color,
             shadow_color: Color::BLACK,
             elevation: 0.0,
             clip_behavior: Clip::None,
-            child: child.into(),
+            child: Some(child.into()),
         }
+    }
+
+    /// Creates a physical shape using a live custom clipper.
+    #[must_use]
+    pub fn from_custom_clipper(
+        clipper: impl CustomClipper,
+        color: Color,
+        child: impl Into<Widget>,
+    ) -> Self {
+        Self::new(ClipDelegate::new(clipper), color, child)
+    }
+
+    /// Replaces the outline with a custom clipper. Its reclip signal refreshes
+    /// paint and hit testing without rebuilding the child.
+    #[must_use]
+    pub fn custom_clipper(mut self, clipper: impl CustomClipper) -> Self {
+        self.clipper = PhysicalShapeClipper::Custom(ClipDelegate::new(clipper));
+        self
+    }
+
+    /// The configured outline, before resolving it to the child's size.
+    #[must_use]
+    pub fn clipper(&self) -> &PhysicalShapeClipper {
+        &self.clipper
     }
 
     #[must_use]
@@ -619,21 +950,33 @@ impl From<PhysicalShape> for Widget {
             clip_behavior,
             child,
         } = value;
+        let Some(child) = child else {
+            return childless_physical_surface();
+        };
         // The custom outline always restricts hit testing, even when it
         // does not clip painted descendants. Keep the same mounted child
         // when only the paint mode changes.
         let inside = clip_behavior == Clip::AntiAliasWithSaveLayer;
         let fill_inside = if inside { color } else { Color::TRANSPARENT };
-        let child = physical_fill_in_clip(fill_inside, clipper.tight_bounds(), child);
-        let child: Widget = ClipPath::new(clipper.clone(), child)
-            .clip_behavior(clip_behavior)
-            .into();
+        let outline = PhysicalPath::new(clipper);
+        let child = physical_fill_in_clip(fill_inside, Some(outline.clone()), child);
+        let child: Widget = match &outline {
+            PhysicalPath::Fixed(path) => ClipPath::new(path.clone(), child)
+                .clip_behavior(clip_behavior)
+                .into(),
+            PhysicalPath::Shape { .. } | PhysicalPath::Custom(_) => ClipPath::builder()
+                .clip_behavior(clip_behavior)
+                .child(child)
+                .build()
+                .custom_clipper(outline.clone())
+                .into(),
+        };
         // The outline, not the child's painted content, casts both masks.
         let surface = |color| {
             CustomPaint::from_painter(
                 Size::ZERO,
                 PhysicalPathSurface {
-                    path: clipper.clone(),
+                    path: outline.clone(),
                     color,
                 },
             )
@@ -644,7 +987,7 @@ impl From<PhysicalShape> for Widget {
             shadow_color,
             || surface(Color::WHITE),
             surface(if inside { Color::TRANSPARENT } else { color }),
-            PhysicalShadowOutline::Path(clipper.clone()),
+            PhysicalShadowOutline::Path(outline.clone()),
         );
         Stack::new([Positioned::fill(fill).into(), child])
             .fit(StackFit::Passthrough)
@@ -653,18 +996,27 @@ impl From<PhysicalShape> for Widget {
     }
 }
 
-fn physical_fill_in_clip(color: Color, path_bounds: Option<Rect>, child: Widget) -> Widget {
-    CustomPaint::from_painter(Size::ZERO, PhysicalGroupFill { color, path_bounds })
+fn childless_physical_surface() -> Widget {
+    // Retain the same root and use only its sizing slot. A childless render
+    // proxy takes the minimum allowed size without a fill, clip, or shadow.
+    Stack::new([Widget::from(crate::SizedBox::shrink())])
+        .fit(StackFit::Passthrough)
+        .clip_behavior(Clip::None)
+        .into()
+}
+
+fn physical_fill_in_clip(color: Color, outline: Option<PhysicalPath>, child: Widget) -> Widget {
+    CustomPaint::from_painter(Size::ZERO, PhysicalGroupFill { color, outline })
         .child(child)
         .into()
 }
 
 /// The save layer owns rejection/coverage at its edge. Its backing
 /// must paint a solid field rather than another antialiased silhouette.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct PhysicalGroupFill {
     color: Color,
-    path_bounds: Option<Rect>,
+    outline: Option<PhysicalPath>,
 }
 
 impl CustomPainter for PhysicalGroupFill {
@@ -674,19 +1026,39 @@ impl CustomPainter for PhysicalGroupFill {
             return list;
         }
         let bounds = self
-            .path_bounds
+            .outline
+            .as_ref()
+            .and_then(|outline| outline.get(size).tight_bounds())
             .unwrap_or(Rect::from_origin_size(Offset::ZERO, size));
         if bounds.size.width > 0. && bounds.size.height > 0. {
-            list.push(PaintCommand::HardEdgeRect {
-                rect: bounds,
-                color: self.color,
+            list.push(if self.outline.is_some() {
+                PaintCommand::ClipBacking {
+                    bounds,
+                    color: self.color,
+                }
+            } else {
+                PaintCommand::HardEdgeRect {
+                    rect: bounds,
+                    color: self.color,
+                }
             });
         }
         list
     }
 
     fn should_repaint(&self, old: &Self) -> bool {
-        self != old
+        let reclip = match (&self.outline, &old.outline) {
+            (Some(next), Some(previous)) => next.reclips_from(previous),
+            _ => self.outline != old.outline,
+        };
+        reclip || self.color != old.color
+    }
+
+    fn repaint_source(&self) -> Option<incular_core::reactivity::DependencySource> {
+        if self.color.alpha == 0 {
+            return None;
+        }
+        self.outline.as_ref()?.repaint_source()
     }
 
     fn hit_test(&self, _: Offset) -> Option<bool> {
@@ -696,22 +1068,29 @@ impl CustomPainter for PhysicalGroupFill {
 
 #[derive(Clone, PartialEq)]
 struct PhysicalPathSurface {
-    path: Arc<Path>,
+    path: PhysicalPath,
     color: Color,
 }
 
 impl CustomPainter for PhysicalPathSurface {
-    fn paint(&self, _: Size) -> DisplayList {
+    fn paint(&self, size: Size) -> DisplayList {
         if self.color.alpha == 0 {
             return DisplayList::default();
         }
         let mut canvas = Canvas::default();
-        canvas.fill_path(self.path.clone(), self.color, FillRule::NonZero);
+        canvas.fill_path(self.path.get(size), self.color, FillRule::NonZero);
         canvas.finish()
     }
 
     fn should_repaint(&self, old: &Self) -> bool {
-        self != old
+        self.path.reclips_from(&old.path) || self.color != old.color
+    }
+
+    fn repaint_source(&self) -> Option<incular_core::reactivity::DependencySource> {
+        if self.color.alpha == 0 {
+            return None;
+        }
+        self.path.repaint_source()
     }
 
     fn hit_test(&self, _: Offset) -> Option<bool> {

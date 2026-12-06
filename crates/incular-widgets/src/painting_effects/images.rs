@@ -4,15 +4,14 @@ use incular_config::Alignment;
 use incular_core::Color;
 use incular_image::{AnyImageProvider, ImageHandle, ImageInfo, ImageProvider};
 use incular_rendering::{
-    BlendMode, ColorFilter, FilterQuality, ImageFilter, Morphology, MorphologyOp,
-    UnsupportedImageFilter,
+    BlendMode, ColorFilter, FilterQuality, ImageFilter, UnsupportedImageFilter,
 };
 use typed_builder::TypedBuilder;
 
 use crate::tree::{ImageFit, ImageOptions};
 use crate::{
-    AlignmentGeometry, BlurController, Builder, ColorFiltered, IconTheme, ImageRepeat,
-    ProviderImage, Semantics, SizedBox, Widget,
+    AlignmentGeometry, BlurController, Builder, IconTheme, ImageRepeat, ProviderImage, Semantics,
+    SizedBox, Widget,
 };
 
 /// A source filter and group opacity that are ready for the retained image.
@@ -54,6 +53,8 @@ impl crate::tree::RasterSourceEffects {
 pub struct RawImage {
     #[builder(default, setter(strip_option))]
     image: Option<ImageHandle>,
+    #[builder(default, setter(strip_option, into))]
+    debug_image_label: Option<std::sync::Arc<str>>,
     #[builder(
         default,
         setter(transform = |width: f32| Some(width.max(0.0)))
@@ -91,6 +92,8 @@ pub struct RawImage {
         setter(transform = |opacity: f32| opacity.clamp(0.0, 1.0))
     )]
     pub(super) opacity: f32,
+    #[builder(default, setter(strip_option, into))]
+    opacity_animation: Option<incular_animation::DoubleAnimation>,
     /// Flutter `invertColors`.
     #[builder(default = false)]
     pub(super) invert_colors: bool,
@@ -121,6 +124,7 @@ impl RawImage {
     pub fn new() -> Self {
         Self {
             image: None,
+            debug_image_label: None,
             width: None,
             height: None,
             scale: 1.0,
@@ -131,6 +135,7 @@ impl RawImage {
             filter_quality: None,
             is_anti_alias: false,
             opacity: 1.0,
+            opacity_animation: None,
             invert_colors: false,
             color_blend_mode: None,
             blend_mode: BlendMode::SrcOver,
@@ -144,7 +149,18 @@ impl RawImage {
     #[must_use]
     pub fn from_image_info(info: ImageInfo) -> Self {
         let scale = info.scale().min(f64::from(f32::MAX)) as f32;
-        Self::new().image(info.into_image()).scale(scale)
+        let label = info.shared_debug_label();
+        let mut raw = Self::new().image(info.into_image()).scale(scale);
+        raw.debug_image_label = label;
+        raw
+    }
+
+    /// Labels this decoded image in paint diagnostics without changing its
+    /// source identity or intrinsic size.
+    #[must_use]
+    pub fn debug_image_label(mut self, label: impl Into<std::sync::Arc<str>>) -> Self {
+        self.debug_image_label = Some(label.into());
+        self
     }
 
     #[must_use]
@@ -207,10 +223,22 @@ impl RawImage {
         self
     }
 
-    /// Flutter `opacity`, clamped to `0..=1`.
+    /// Fixed source opacity, clamped to `0..=1` and overridden by an
+    /// attached opacity animation.
     #[must_use]
     pub fn opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity.clamp(0.0, 1.0);
+        self
+    }
+
+    /// Drives source opacity from an animation instead of the fixed value.
+    /// Samples update paint without changing the image's layout or source.
+    #[must_use]
+    pub fn opacity_animation(
+        mut self,
+        animation: impl Into<incular_animation::DoubleAnimation>,
+    ) -> Self {
+        self.opacity_animation = Some(animation.into());
         self
     }
 
@@ -263,7 +291,7 @@ impl From<RawImage> for Widget {
         Widget::image(
             value.image,
             ImageOptions {
-                debug_image_label: None,
+                debug_image_label: value.debug_image_label,
                 width: value.width,
                 height: value.height,
                 scale: if value.scale.is_finite() {
@@ -286,7 +314,7 @@ impl From<RawImage> for Widget {
                 invert_colors: value.invert_colors,
                 opacity: value.opacity,
                 paint_opacity: 1.0,
-                opacity_animation: None,
+                opacity_animation: value.opacity_animation,
             },
         )
     }
@@ -421,12 +449,10 @@ impl From<ImageIcon> for Widget {
 /// An image filter applied directly to its child subtree.
 ///
 /// Flutter's `ImageFiltered`. [`Self::new`] accepts a general
-/// [`ImageFilter`]: blur, matrix and color filters, and compositions of
-/// them, each run as its own retained stage in application order. A matrix
-/// filter transforms the painted child about its top-left corner without
-/// moving hit testing, as Flutter's `ImageFilterLayer` does. Dilate and erode
-/// have no subtree stage yet and are refused with
-/// [`UnsupportedImageFilter`] instead of painting unfiltered.
+/// [`ImageFilter`]: blur, matrix, color, dilation, erosion, and compositions
+/// of them. Each stage runs in application order and keeps its child mounted
+/// when disabled. A matrix moves the painted child about its top-left corner
+/// without moving hit testing, as Flutter's `ImageFilterLayer` does.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct ImageFiltered {
     sigma: f32,
@@ -490,100 +516,30 @@ impl ImageFiltered {
 
 impl From<ImageFiltered> for Widget {
     fn from(value: ImageFiltered) -> Self {
-        if let Some(filter) = value.filter {
-            let stages = filter.stages();
-            if !value.enabled
-                && !stages.iter().all(|stage| {
-                    matches!(
-                        stage,
-                        ImageFilter::Blur(_)
-                            | ImageFilter::SampledBlur(_)
-                            | ImageFilter::Dilate { .. }
-                            | ImageFilter::Erode { .. }
-                    )
-                })
-            {
-                return value.child;
+        match (value.filter, value.controller) {
+            (None, Some(controller)) => {
+                // Live controllers retain their compositor-only update path.
+                let sigma = controller.sigma();
+                Widget::blur_stage_with_profile(
+                    [sigma, sigma],
+                    Some(controller),
+                    incular_rendering::BlurProfile::CoverageMask,
+                    incular_rendering::TileMode::Decal,
+                    None,
+                    value.enabled,
+                    value.child,
+                )
             }
-            return stages
-                .into_iter()
-                .fold(value.child, |child, stage| match stage {
-                    ImageFilter::Blur(blur) => Widget::blur_stage_with_profile(
-                        [blur.sigma_x, blur.sigma_y],
-                        None,
-                        incular_rendering::BlurProfile::CoverageMask,
-                        incular_rendering::TileMode::Decal,
-                        None,
-                        value.enabled,
-                        child,
-                    ),
-                    ImageFilter::SampledBlur(sampled) => {
-                        // An unbounded explicit decal uses the same kernel as
-                        // the default subtree blur. Leave tiled/bounded paths
-                        // on their existing sampling and normalization.
-                        let profile = if sampled.tile_mode == incular_rendering::TileMode::Decal
-                            && sampled.bounds.is_none()
-                        {
-                            incular_rendering::BlurProfile::CoverageMask
-                        } else {
-                            incular_rendering::BlurProfile::Gaussian
-                        };
-                        Widget::blur_stage_with_profile(
-                            [sampled.blur.sigma_x, sampled.blur.sigma_y],
-                            None,
-                            profile,
-                            sampled.tile_mode,
-                            sampled.bounds,
-                            value.enabled,
-                            child,
-                        )
-                    }
-                    ref stage @ (ImageFilter::Dilate { radius_x, radius_y }
-                    | ImageFilter::Erode { radius_x, radius_y }) => {
-                        let op = if matches!(stage, ImageFilter::Dilate { .. }) {
-                            MorphologyOp::Dilate
-                        } else {
-                            MorphologyOp::Erode
-                        };
-                        Widget::from_kind(crate::tree::WidgetKind::Morphology {
-                            filter: Morphology::new(op, radius_x, radius_y),
-                            enabled: value.enabled,
-                            child,
-                        })
-                    }
-                    ImageFilter::Color(filter) => ColorFiltered::new(filter, child).into(),
-                    matrix @ (ImageFilter::Matrix(_) | ImageFilter::SampledMatrix { .. }) => {
-                        let (transform, quality) = matrix.matrix_parts().expect("matrix filter");
-                        Widget::from_kind(crate::tree::WidgetKind::Transform {
-                            transform,
-                            source_matrix: None,
-                            origin: Some(incular_core::Offset::ZERO),
-                            alignment: None,
-                            fraction: None,
-                            transform_hit_tests: false,
-                            slot: None,
-                            // A matrix samples an isolated child image,
-                            // not the individual transformed draws.
-                            filter_quality: Some(quality),
-                            child: Some(child),
-                        })
-                    }
-                    // `new` refuses these and flattens compositions.
-                    ImageFilter::Compose { .. } => child,
-                });
+            (filter, _) => Widget::from_kind(crate::tree::WidgetKind::ImageFilterChain {
+                // The static convenience constructor must use the same
+                // retained filter stage as an explicit Gaussian.
+                stages: match filter {
+                    Some(filter) => filter.stages().into(),
+                    None => [ImageFilter::blur(value.sigma, value.sigma)].into(),
+                },
+                enabled: value.enabled,
+                child: value.child,
+            }),
         }
-        let sigma = value
-            .controller
-            .as_ref()
-            .map_or(value.sigma, BlurController::sigma);
-        Widget::blur_stage_with_profile(
-            [sigma, sigma],
-            value.controller,
-            incular_rendering::BlurProfile::CoverageMask,
-            incular_rendering::TileMode::Decal,
-            None,
-            value.enabled,
-            value.child,
-        )
     }
 }

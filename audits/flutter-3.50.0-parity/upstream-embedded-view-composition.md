@@ -173,3 +173,36 @@ existing live fixture passed creation, resize, raw detached callbacks,
 opaque/transparent hit behavior, keyed retention, accessibility,
 registered factory parameters, zero-to-nonzero layout, and disposal.
 This rechecks existing browser claims; it adds no upstream credit.
+
+## Custom rectangular ancestor clips
+
+The authored [pinned Flutter probe](reference-probes/test/embedded_custom_rect_clip_test.dart)
+mounts a real 200 × 120 PlatformViewSurface with a test controller. Its
+PlatformViewLayer keeps the same view ID and uncut layout. The retained
+ancestor clip moves from (20, 10) to (60, 10), opens completely when
+clipping is disabled, and restores the first 100 × 100 window. The
+same render object remains mounted throughout.
+
+Before the fix, Incular's host received an uncut 200 × 120 visible
+rectangle even though the retained compositor had committed the
+custom ClipRect. The placement now intersects that committed
+rectangle in window coordinates, without calling the clipper again.
+The layout and host ID remain unchanged; disabling the clip returns
+to the previous layout-bound placement. The 45 focused platform-view
+checks and six placement checks passed on Linux. A separate live reclip
+changes the host rectangle from the paint notification, invokes the
+clipper only once, and emits neither another request nor another clip
+calculation during the following quiet frame.
+
+The Chromium WebGPU fixture retained the same mounted HTML node and
+creation count while moving, disabling, and restoring the clip. Two
+browser screenshot samples changed from DOM blue / canvas green to
+green / blue, then blue / blue with clipping disabled, and back to the
+first pair. Chromium's actual DOM hit test returned the embedded node
+only at the corresponding visible points. The earlier creation, resize,
+factory, accessibility placement, and disposal checks also passed.
+
+This comparison concerns a rectangular ancestor clip. It does not
+verify curved native masks, overflow beyond the ancestor layout, or
+Android's separate asynchronous texture resize and composition
+behavior. These authored checks add no upstream registration credit.

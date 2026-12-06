@@ -633,3 +633,233 @@ fn extracting_a_runtime_detaches_only_the_old_app_semantics_demand() {
         assert!(native.tree().semantics().node(before.id).is_none());
     }
 }
+
+#[test]
+fn custom_painter_regions_follow_window_semantics_demand_without_speculative_work() {
+    use incular_core::{Offset, Rect};
+    use incular_rendering::DisplayList;
+    use incular_widgets::{CustomPaint, CustomPainter, CustomPainterSemantics, SemanticsBuilder};
+
+    struct DemandPainter {
+        name: &'static str,
+        calls: Rc<RefCell<Vec<(&'static str, Size)>>>,
+    }
+    impl CustomPainter for DemandPainter {
+        fn paint(&self, _: Size) -> DisplayList {
+            DisplayList::new()
+        }
+        fn should_repaint(&self, _: &Self) -> bool {
+            false
+        }
+        fn semantics_builder(&self) -> Option<SemanticsBuilder> {
+            let name = self.name;
+            let calls = self.calls.clone();
+            Some(Rc::new(move |size| {
+                calls.borrow_mut().push((name, size));
+                vec![
+                    CustomPainterSemantics::new(
+                        Rect::from_origin_size(Offset::ZERO, size),
+                        Semantics::builder().label(name).build(),
+                    )
+                    .key(name),
+                ]
+            }))
+        }
+    }
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let mut app = Application::new({
+        let calls = calls.clone();
+        move |_| {
+            let painter = |name| DemandPainter {
+                name,
+                calls: calls.clone(),
+            };
+            CustomPaint::from_painter(Size::new(40., 20.), painter("background"))
+                .foreground_painter(painter("foreground"))
+                .into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let run = |app: &mut Application, width| {
+        app.run_window_frame_at(
+            window,
+            Constraints::tight(Size::new(width, 20.)),
+            Instant::now(),
+        )
+        .unwrap()
+        .unwrap();
+    };
+    app.set_semantics_enabled(window, false);
+    run(&mut app, 40.);
+    assert!(
+        calls.borrow().is_empty(),
+        "disabled collection ran a painter"
+    );
+    run(&mut app, 60.);
+    assert!(calls.borrow().is_empty());
+
+    let mut projection = MobileAccessibilityProjection::new();
+    let handle = app.ensure_semantics(window).unwrap();
+    run(&mut app, 60.);
+    assert_eq!(
+        *calls.borrow(),
+        [
+            ("background", Size::new(60., 20.)),
+            ("foreground", Size::new(60., 20.)),
+        ]
+    );
+    let first = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    let labels = first
+        .nodes
+        .iter()
+        .filter_map(|node| node.semantic.label.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, ["background", "foreground"]);
+
+    drop(handle);
+    run(&mut app, 80.);
+    assert_eq!(calls.borrow().len(), 2);
+    let retired = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    assert!(retired.nodes.is_empty());
+
+    let handle = app.ensure_semantics(window).unwrap();
+    run(&mut app, 80.);
+    assert_eq!(
+        *calls.borrow(),
+        [
+            ("background", Size::new(60., 20.)),
+            ("foreground", Size::new(60., 20.)),
+            ("background", Size::new(80., 20.)),
+            ("foreground", Size::new(80., 20.)),
+        ]
+    );
+    let activated = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    assert!(
+        activated
+            .nodes
+            .iter()
+            .any(|node| node.semantic.label.as_deref() == Some("background"))
+    );
+    let previous_id = activated
+        .nodes
+        .iter()
+        .find(|node| node.semantic.label.as_deref() == Some("background"))
+        .unwrap()
+        .native_id;
+
+    drop(handle);
+    let _renewed = app.ensure_semantics(window).unwrap();
+    run(&mut app, 80.);
+    assert_eq!(
+        calls.borrow()[4..],
+        [
+            ("background", Size::new(80., 20.)),
+            ("foreground", Size::new(80., 20.)),
+        ]
+    );
+    let renewed = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    assert!(renewed.removed.contains(&previous_id));
+    assert!(renewed.nodes.iter().any(|node| {
+        node.semantic.label.as_deref() == Some("background") && node.native_id != previous_id
+    }));
+}
+
+#[test]
+fn immediate_semantics_restart_rejects_the_retired_host_action_before_and_after_publication() {
+    use incular_accessibility::SemanticActionRequest;
+    use incular_config::TextDirection;
+    use incular_semantics::SemanticAction;
+    use std::cell::Cell;
+
+    let taps = Rc::new(Cell::new(0));
+    let mut app = Application::new({
+        let taps = taps.clone();
+        move |_| {
+            let taps = taps.clone();
+            Semantics::new(SizedBox::new().width(48.).height(48.))
+                .container(true)
+                .label("test1")
+                .text_direction(TextDirection::Ltr)
+                .on_tap(move || taps.set(taps.get() + 1))
+                .into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    app.set_semantics_enabled(window, false);
+    let bounds = Constraints::tight(Size::new(800., 600.));
+    let mut projection = MobileAccessibilityProjection::new();
+
+    let first = app.ensure_semantics(window).unwrap();
+    app.run_window_frame_at(window, bounds, Instant::now())
+        .unwrap();
+    let snapshot = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    let [old] = snapshot.nodes.as_slice() else {
+        panic!("one semantics label")
+    };
+    let old = old.clone();
+    let dispatch = |app: &mut Application, node| {
+        app.dispatch_accessibility_action(
+            window,
+            SemanticActionRequest {
+                node,
+                action: SemanticAction::Activate,
+            },
+        )
+    };
+    assert!(dispatch(&mut app, old.semantic.id));
+    assert_eq!(taps.get(), 1);
+    app.run_window_frame_at(window, bounds, Instant::now())
+        .unwrap();
+    assert!(!app.frame_requested(window));
+
+    drop(first);
+    assert_eq!(app.semantics_enabled(window), Some(false));
+    assert!(
+        app.frame_requested(window),
+        "native projection needs a retirement frame"
+    );
+    assert!(!dispatch(&mut app, old.semantic.id));
+    let _second = app.ensure_semantics(window).unwrap();
+    assert!(app.frame_requested(window));
+    assert!(!dispatch(&mut app, old.semantic.id));
+    assert_eq!(taps.get(), 1);
+
+    app.run_window_frame_at(window, bounds, Instant::now())
+        .unwrap();
+    let restarted = app
+        .sync_semantics_projection(window, &mut projection)
+        .unwrap();
+    let [new] = restarted.nodes.as_slice() else {
+        panic!("one restarted semantics label")
+    };
+    assert!(restarted.removed.contains(&old.native_id));
+    assert_ne!(old.native_id, new.native_id);
+    assert_ne!(old.semantic.id, new.semantic.id);
+    assert_eq!(new.semantic.label.as_deref(), Some("test1"));
+    assert_eq!(new.semantic.state.text_direction, Some(TextDirection::Ltr));
+    assert!(
+        projection
+            .translate_action(old.native_id, SemanticAction::Activate)
+            .is_none()
+    );
+    assert!(!dispatch(&mut app, old.semantic.id));
+    assert_eq!(taps.get(), 1);
+    let action = projection
+        .translate_action(new.native_id, SemanticAction::Activate)
+        .unwrap();
+    assert!(app.dispatch_accessibility_action(window, action));
+    assert_eq!(taps.get(), 2);
+}

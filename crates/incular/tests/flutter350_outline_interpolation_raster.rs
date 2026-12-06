@@ -2,7 +2,7 @@
 #![cfg(all(target_os = "linux", feature = "vulkan"))]
 
 use incular_config::{Constraints, TextDirection};
-use incular_core::{Color, Size};
+use incular_core::{Color, Size, time::Instant};
 use incular_wgpu::{CapturedFrame, WgpuRenderer};
 use incular_widgets::{
     BorderSide, BorderStyle, CircleBorder, ColoredBox, DecoratedShapeBox, Directionality,
@@ -159,6 +159,79 @@ fn reversing_endpoints_preserves_all_outlines_and_default_no_stroke() {
                     assert_eq!(
                         pixel(&a.rgba8, 64 * col * ratio, 56 * row * ratio),
                         [255; 4]
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn interpolated_linear_border_renders_exact_mirrored_segments_without_extra_ink() {
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(err) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("no wgpu adapter: {err}");
+            return;
+        }
+        Err(err) => panic!("required wgpu adapter: {err}"),
+    };
+    let color = Color::rgba(28, 230, 71, 255);
+    let a = ShapeDecoration::new(LinearBorder {
+        side: BorderSide::solid(color, 2.),
+        start: Some(LinearBorderEdge::new(0.5, -1.)),
+        top: Some(LinearBorderEdge::new(0.5, -1.)),
+        ..LinearBorder::NONE
+    });
+    let b = ShapeDecoration::new(LinearBorder {
+        side: BorderSide::solid(color, 6.),
+        start: Some(LinearBorderEdge::new(0.5, 1.)),
+        bottom: Some(LinearBorderEdge::new(0.5, 1.)),
+        ..LinearBorder::NONE
+    });
+    for (from, to) in [(&a, &b), (&b, &a)] {
+        let decoration = ShapeDecoration::lerp_optional(Some(from), Some(to), 0.5)
+            .unwrap()
+            .into_owned();
+        let build = |direction| {
+            RepaintBoundary::new(Directionality::new(
+                direction,
+                DecoratedShapeBox::new(decoration.clone(), SizedBox::expand()),
+            ))
+            .into()
+        };
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(build(TextDirection::Ltr)).unwrap();
+        for direction in [TextDirection::Ltr, TextDirection::Rtl, TextDirection::Ltr] {
+            tree.update(boundary, build(direction)).unwrap();
+            tree.layout(Constraints::tight(Size::new(80., 60.)))
+                .unwrap();
+            tree.update_compositor(Instant::now()).unwrap();
+            tree.try_paint().unwrap();
+            let scene = tree
+                .record_repaint_boundary_for_image(boundary, 1.)
+                .unwrap();
+            let pixels = renderer.capture_layer_image(&scene).unwrap();
+            assert_eq!((pixels.width, pixels.height), (80, 60));
+            for y in 0..60 {
+                for x in 0..80 {
+                    let logical_x = if direction == TextDirection::Ltr {
+                        x
+                    } else {
+                        79 - x
+                    };
+                    let has_ink = (logical_x < 4 && (13..39).contains(&y))
+                        || (logical_x < 20 && y < 4)
+                        || (logical_x >= 60 && y >= 56);
+                    let expected = if has_ink { [28, 230, 71, 255] } else { [0; 4] };
+                    let index = 4 * (y * 80 + x);
+                    assert_eq!(
+                        &pixels.rgba8[index..index + 4],
+                        &expected,
+                        "{direction:?} ({x},{y})"
                     );
                 }
             }

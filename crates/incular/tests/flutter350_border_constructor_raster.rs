@@ -23,13 +23,12 @@ fn default_and_symmetric_borders_preserve_unrequested_sides() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../audits/flutter-3.50.0-parity/reference-probes/fixtures/border_constructor_raster",
     );
-    let strict = std::env::var_os("INCULAR_BORDER_REQUIRE_EXACT").is_some();
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
     let mut renderer = match io.block_on(WgpuRenderer::new_headless()) {
         Ok(renderer) => renderer,
-        Err(error) if !strict && std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
             eprintln!("No wgpu renderer for border constructors: {error}");
             return;
         }
@@ -85,28 +84,6 @@ fn default_and_symmetric_borders_preserve_unrequested_sides() {
                 }
                 let width = native.width as usize;
                 let (x, y) = (i % width, i / width);
-                let scale = ratio as usize;
-                let within =
-                    (20 * scale..100 * scale).contains(&x) && (16 * scale..64 * scale).contains(&y);
-                let on_corner_join = within && {
-                    let dx = (x - 20 * scale).min(100 * scale - 1 - x);
-                    let dy = (y - 16 * scale).min(64 * scale - 1 - y);
-                    dx == dy && dx < scale
-                };
-                // The two antialiased colors are resolved separately at
-                // the diagonal joins. Only their one-byte RGB rounding
-                // differences are permitted, never at a straight edge.
-                if !strict
-                    && name == "mixed"
-                    && on_corner_join
-                    && a[3] == e[3]
-                    && a[..3]
-                        .iter()
-                        .zip(&e[..3])
-                        .all(|(&a, &e)| a.abs_diff(e) <= 1)
-                {
-                    continue;
-                }
                 differences += 1;
                 first.get_or_insert((x, y, a, e));
             }

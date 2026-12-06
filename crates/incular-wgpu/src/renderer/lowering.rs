@@ -3,9 +3,146 @@ use super::*;
 #[cfg(not(incular_d3d11))]
 use crate::affine_oval::AffineOvalClip;
 #[cfg(not(incular_d3d11))]
-use crate::convex_clip::ConvexClip;
+use crate::convex_clip::{ConvexClip, LinearClip, hard_rectangle_edges};
 #[cfg(not(incular_d3d11))]
 use incular_painting::EllipticalRRectClip;
+
+#[cfg(not(incular_d3d11))]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "short retained clip nodes stay on the stack"
+)]
+enum AnalyticPathClip {
+    Convex(ConvexClip),
+    Linear(LinearClip),
+}
+
+#[cfg(not(incular_d3d11))]
+impl AnalyticPathClip {
+    fn new(path: &Path, rule: FillRule, transform: Transform, scale: f32) -> Option<Self> {
+        ConvexClip::new(path, transform, scale)
+            .map(Self::Convex)
+            .or_else(|| LinearClip::new(path, rule, transform, scale).map(Self::Linear))
+    }
+
+    fn bounds(&self) -> Rect {
+        match self {
+            Self::Convex(clip) => clip.bounds,
+            Self::Linear(clip) => clip.bounds,
+        }
+    }
+}
+
+fn placed_clip_children(
+    commands: &[PaintCommand],
+    transform: Transform,
+) -> (std::borrow::Cow<'_, [PaintCommand]>, Offset) {
+    if transform.is_translation() {
+        return (commands.into(), transform.translation_offset());
+    }
+    (
+        [
+            &[PaintCommand::PushTransform { transform }][..],
+            commands,
+            &[PaintCommand::PopTransform][..],
+        ]
+        .concat()
+        .into(),
+        Offset::ZERO,
+    )
+}
+
+fn clip_raster_generation<const N: usize>(generation: u64, transforms: [Transform; N]) -> u64 {
+    // Offscreen child pictures are rasterized in device space. A change
+    // such as an opposite rotation can keep both backing dimensions.
+    if transforms
+        .iter()
+        .all(|transform| transform.is_translation())
+    {
+        return generation;
+    }
+    transforms
+        .into_iter()
+        .flat_map(Transform::coefficients)
+        .fold(generation, |key, component| {
+            key.rotate_left(13).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ component.to_bits()
+        })
+}
+
+const AXIS_AA_RECT_SHADER_KIND: u32 = 2;
+
+#[cfg(not(incular_d3d11))]
+type DestinationClipScopes = std::collections::HashSet<usize>;
+
+/// Mark clips enclosing a destination replacement that cannot use a soft
+/// mask. Propagate once at each clip close rather than rescanning ranges.
+#[cfg(not(incular_d3d11))]
+fn clips_with_unmasked_destinations(commands: &[PaintCommand]) -> DestinationClipScopes {
+    let mut affected = DestinationClipScopes::new();
+    let mut clips = Vec::<(usize, bool)>::new();
+    for (index, command) in commands.iter().enumerate() {
+        match command {
+            PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRectDifference { .. }
+            | PaintCommand::PushClipRRect { .. }
+            | PaintCommand::PushClipOval { .. }
+            | PaintCommand::PushClipPath { .. } => clips.push((index, false)),
+            PaintCommand::PopClip => {
+                if let Some((start, true)) = clips.pop() {
+                    affected.insert(start);
+                    if let Some((_, marked)) = clips.last_mut() {
+                        *marked = true;
+                    }
+                }
+            }
+            command
+                if matches!(
+                    command,
+                    PaintCommand::PushBlend { mode, .. }
+                        if !matches!(mode, BlendMode::Src | BlendMode::Clear | BlendMode::SrcOver)
+                ) || matches!(
+                    command,
+                    PaintCommand::PushBackdropFilter { blend_mode, enabled: true, .. }
+                        if !crate::diagnostics::supports_backdrop_blend(*blend_mode)
+                ) =>
+            {
+                if let Some((_, marked)) = clips.last_mut() {
+                    *marked = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    affected
+}
+
+/// Whether the clip pushed at `index` must keep binary coverage because a
+/// destination pass inside it cannot apply a soft mask. Clip scopes are
+/// indices into the scene's own commands: a clip inside a shared picture,
+/// or in a scene whose pictures could hold such a pass, keeps the
+/// conservative answer of the scene as a whole.
+#[cfg(not(incular_d3d11))]
+fn clip_scope_requires_binary_coverage(
+    scene: &[PaintCommand],
+    in_scene: bool,
+    index: usize,
+    has_destination_effect: &mut Option<bool>,
+    scopes: &mut Option<Option<DestinationClipScopes>>,
+) -> bool {
+    if !*has_destination_effect.get_or_insert_with(|| reads_destination(scene)) {
+        return false;
+    }
+    !in_scene
+        || scopes
+            .get_or_insert_with(|| {
+                (!scene
+                    .iter()
+                    .any(|command| matches!(command, PaintCommand::Picture { .. })))
+                .then(|| clips_with_unmasked_destinations(scene))
+            })
+            .as_ref()
+            .is_none_or(|scopes| scopes.contains(&index))
+}
 
 enum AnalyticClip {
     Rounded([f32; 4]),
@@ -17,7 +154,7 @@ enum AnalyticClip {
 impl AnalyticClip {
     fn shader_parts(self) -> ([f32; 4], u32) {
         match self {
-            Self::Rounded(radii) if radii == [0.; 4] => (radii, 2),
+            Self::Rounded(radii) if radii == [0.; 4] => (radii, AXIS_AA_RECT_SHADER_KIND),
             Self::Rounded(radii) => (radii, 0),
             Self::Oval => ([0.; 4], 1),
             #[cfg(not(incular_d3d11))]
@@ -25,9 +162,9 @@ impl AnalyticClip {
         }
     }
 
-    #[cfg(not(incular_d3d11))]
     fn shader_rect(&self, rect: Rect, scale: f32) -> [f32; 4] {
         match self {
+            #[cfg(not(incular_d3d11))]
             Self::AffineOval(oval) => oval.shader_rect(scale),
             _ => [
                 rect.origin.x * scale,
@@ -52,6 +189,42 @@ fn scissor_matches_analytic_rect(rect: Rect, scale: f32) -> bool {
         && [x, y, right, bottom].into_iter().all(|n| n.fract() == 0.)
         && right == x + rect.size.width * scale
         && bottom == y + rect.size.height * scale
+}
+
+#[cfg(not(incular_d3d11))]
+fn near_integral_clip_scissor(rect: Rect, scale: f32, parent: ClipState) -> Option<Rect> {
+    let hard_parent = match parent {
+        ClipState::Unbounded => true,
+        ClipState::Rect(clip) => clip.soft == 0 && device_pixel_aligned(clip.rect, scale),
+        _ => false,
+    };
+    if !hard_parent {
+        return None;
+    }
+    let edges = [
+        rect.origin.x,
+        rect.origin.y,
+        rect.origin.x + rect.size.width,
+        rect.origin.y + rect.size.height,
+    ]
+    .map(|edge| edge * scale);
+    // Skia folds a nominally antialiased rect into its binary clip when
+    // all four edges land in this half-open quarter-pixel interval.
+    if !edges.iter().all(|edge| {
+        let biased = edge + 0.125;
+        biased - biased.floor() < 0.25
+    }) {
+        return None;
+    }
+    let [left, top, right, bottom] = edges.map(|edge| (edge.round()) / scale);
+    let snapped = Rect::from_origin_size(
+        Offset::new(left, top),
+        Size::new((right - left).max(0.), (bottom - top).max(0.)),
+    );
+    (snapped.size.width == 0.
+        || snapped.size.height == 0.
+        || scissor_matches_analytic_rect(snapped, scale))
+    .then_some(snapped)
 }
 
 fn affine_rect_has_finite_inverse(transform: Transform) -> bool {
@@ -153,11 +326,16 @@ impl WgpuRenderer {
         ))
     }
 
-    /// A convex path writes a descriptor plus its edge equations into
+    /// A convex path writes a descriptor plus its scan edges or planes into
     /// the already bound clip buffer; unrelated analytic shapes keep the
     /// same per-node stride and do not allocate a mask texture.
     #[cfg(not(incular_d3d11))]
-    fn push_convex_clip(&mut self, parent: ClipState, shape: ConvexClip, scale: f32) -> ClipState {
+    pub(super) fn push_convex_clip(
+        &mut self,
+        parent: ClipState,
+        shape: ConvexClip,
+        scale: f32,
+    ) -> ClipState {
         let guard = 1. / scale;
         let bounds = Rect::from_origin_size(
             shape.bounds.origin - Offset::new(guard, guard),
@@ -171,18 +349,45 @@ impl WgpuRenderer {
         }
         // Index zero in the GPU table is reserved for the empty stack.
         let first = self.soft_clips.len() as u32 + 1;
-        let planes = shape.planes();
-        self.soft_clips
-            .extend(planes.iter().map(|plane| GpuSoftClip {
-                rect: [plane.anchor[0], plane.anchor[1], 0., 0.],
-                radii: [plane.normal[0], plane.normal[1], 0., 0.],
-                link: [0; 4],
-            }));
-        self.soft_clips.push(GpuSoftClip {
-            rect: shape.inner,
-            radii: [0.; 4],
-            link: [parent.soft_index(), 4, first, planes.len() as u32],
-        });
+        if let Some(scan) = shape.scan {
+            let count = match scan.shape & 7 {
+                0 => 8,
+                count => count as usize,
+            };
+            for i in 0..count {
+                let vertex = scan.vertices[i];
+                self.soft_clips.push(GpuSoftClip {
+                    rect: [vertex.x as f32, vertex.y as f32, scan.slopes[i], 0.],
+                    radii: [0.; 4],
+                    link: [0; 4],
+                });
+            }
+            // Keep the cheaply accepted interior strictly away from the
+            // quantized edges, not just from the true geometric planes.
+            self.soft_clips.push(GpuSoftClip {
+                rect: [
+                    shape.inner[0],
+                    shape.inner[1],
+                    shape.inner[2] - 1.,
+                    shape.inner[3] - 1.,
+                ],
+                radii: [scan.edge_drift as f32 + 1. / 32., 0., 0., 0.],
+                link: [parent.soft_index(), 6, first, scan.shape],
+            });
+        } else {
+            let planes = shape.planes();
+            self.soft_clips
+                .extend(planes.iter().map(|plane| GpuSoftClip {
+                    rect: [plane.anchor[0], plane.anchor[1], 0., 0.],
+                    radii: [plane.normal[0], plane.normal[1], 0., 0.],
+                    link: [0; 4],
+                }));
+            self.soft_clips.push(GpuSoftClip {
+                rect: shape.inner,
+                radii: [0.; 4],
+                link: [parent.soft_index(), 4, first, planes.len() as u32],
+            });
+        }
         intersect_clip_with_rect(
             parent,
             ClipRect {
@@ -190,6 +395,308 @@ impl WgpuRenderer {
                 soft: self.soft_clips.len() as u32,
             },
         )
+    }
+
+    #[cfg(not(incular_d3d11))]
+    fn can_scan_path_clip(&self, bounds: Rect, parent: ClipState, scale: f32) -> bool {
+        // The fixed scan establishes edge slopes from the original
+        // endpoints. Do not use it when an ancestor or target might
+        // crop those endpoints before quantization.
+        let contains = |rect: Rect| {
+            bounds.origin.x >= rect.origin.x
+                && bounds.origin.y >= rect.origin.y
+                && bounds.origin.x + bounds.size.width <= rect.origin.x + rect.size.width
+                && bounds.origin.y + bounds.size.height <= rect.origin.y + rect.size.height
+        };
+        let target = Rect::from_origin_size(
+            Offset::ZERO,
+            Size::new(
+                self.target_width as f32 / scale,
+                self.target_height as f32 / scale,
+            ),
+        );
+        self.target_width <= 16_384
+            && self.target_height <= 16_384
+            && contains(target)
+            && match parent {
+                ClipState::Unbounded => true,
+                ClipState::Rect(ClipRect { rect, soft: 0 }) => contains(rect),
+                _ => false,
+            }
+    }
+
+    #[cfg(not(incular_d3d11))]
+    fn plan_analytic_path_clip(
+        &self,
+        path: &Path,
+        rule: FillRule,
+        transform: Transform,
+        parent: ClipState,
+        scale: f32,
+    ) -> Option<(AnalyticPathClip, bool)> {
+        let shape = AnalyticPathClip::new(path, rule, transform, scale)?;
+        let fixed_scan = if let AnalyticPathClip::Linear(linear) = &shape {
+            let fixed = linear.quantized.is_some()
+                && self.can_scan_path_clip(
+                    crate::compositor::uniform_outset(linear.bounds, 1. / scale),
+                    parent,
+                    scale,
+                );
+            if !fixed && linear.rectangles.is_none() && linear.edges().is_empty() {
+                // Crossing shapes have no geometric soft-clip representation.
+                return None;
+            }
+            fixed
+        } else {
+            false
+        };
+        Some((shape, fixed_scan))
+    }
+
+    #[cfg(not(incular_d3d11))]
+    fn push_analytic_path_clip(
+        &mut self,
+        parent: ClipState,
+        shape: AnalyticPathClip,
+        fixed_scan: bool,
+        scale: f32,
+    ) -> ClipState {
+        let shape = match shape {
+            AnalyticPathClip::Convex(convex) => {
+                return self.push_convex_clip(parent, convex, scale);
+            }
+            AnalyticPathClip::Linear(linear) => linear,
+        };
+        let bounds = crate::compositor::uniform_outset(shape.bounds, 1. / scale);
+        if intersect_clip_with_rect(parent, ClipRect::hard(bounds)) == ClipState::Empty {
+            return ClipState::Empty;
+        }
+        if let Some(pair) = shape.rectangles {
+            self.soft_clips.push(GpuSoftClip {
+                rect: pair.first,
+                radii: pair.second,
+                link: [parent.soft_index(), 8, u32::from(pair.overlap_cancels), 0],
+            });
+        } else if fixed_scan && let Some(scan) = shape.quantized {
+            let first = self.soft_clips.len() as u32 + 1;
+            self.soft_clips
+                .extend(scan.edges[..scan.len].iter().map(|edge| GpuSoftClip {
+                    rect: edge.points,
+                    radii: [
+                        edge.phase_start[0] as f32,
+                        edge.phase_start[1] as f32,
+                        0.,
+                        0.,
+                    ],
+                    link: [edge.slope as u32, edge.reciprocal, edge.winding as u32, 0],
+                }));
+            let (first_row_y, row_count) =
+                if let Some(rows) = scan.crossing_rows {
+                    let row_count = rows.phases.len() as f32;
+                    self.soft_clips.extend(rows.phases.into_iter().map(
+                        |[quarters, halves, cuts]| GpuSoftClip {
+                            rect: [0.; 4],
+                            radii: [0.; 4],
+                            link: [quarters, halves, cuts, 0],
+                        },
+                    ));
+                    (rows.first_row as f32, row_count)
+                } else {
+                    (0., 0.)
+                };
+            // Crossing row records start immediately after the edge table.
+            self.soft_clips.push(GpuSoftClip {
+                rect: [first_row_y, row_count, 0., 0.],
+                radii: [f32::from(u8::from(scan.even_odd)), 0., 0., 0.],
+                link: [parent.soft_index(), 9, first, scan.len as u32],
+            });
+        } else {
+            let first = self.soft_clips.len() as u32 + 1;
+            self.soft_clips
+                .extend(shape.edges().iter().map(|edge| GpuSoftClip {
+                    rect: *edge,
+                    radii: [0.; 4],
+                    link: [0; 4],
+                }));
+            self.soft_clips.push(GpuSoftClip {
+                rect: [0.; 4],
+                radii: [0.; 4],
+                link: [parent.soft_index(), 7, first, shape.edges().len() as u32],
+            });
+        }
+        intersect_clip_with_rect(
+            parent,
+            ClipRect {
+                rect: bounds,
+                soft: self.soft_clips.len() as u32,
+            },
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "clip lowering shares the frame's placement and batch state"
+    )]
+    fn subtract_rect_clip(
+        &mut self,
+        parent: ClipState,
+        rect: Rect,
+        transform: Transform,
+        scale: f32,
+        is_anti_alias: bool,
+        reads_destination: bool,
+        batches: &mut Vec<DrawBatch>,
+    ) -> Result<(ClipState, Option<ClipMask>), RendererError> {
+        if parent == ClipState::Empty
+            || rect.size.width <= 0.
+            || rect.size.height <= 0.
+            || !scale.is_finite()
+            || scale <= 0.
+            || !transform.has_drawable_area()
+        {
+            return Ok((parent, None));
+        }
+        let Some(bounds) = transform.try_transform_rect_bbox(rect) else {
+            return Ok((parent, None));
+        };
+        let target = Rect::from_origin_size(
+            Offset::ZERO,
+            Size::new(
+                self.target_width as f32 / scale,
+                self.target_height as f32 / scale,
+            ),
+        );
+        let target_parent = intersect_clip_with_rect(parent, ClipRect::hard(target));
+        if intersect_clip_with_rect(
+            target_parent,
+            ClipRect::hard(crate::compositor::uniform_outset(bounds, 1. / scale)),
+        ) == ClipState::Empty
+        {
+            return Ok((parent, None));
+        }
+
+        #[cfg(not(incular_d3d11))]
+        if !reads_destination {
+            let [_, b, c, _, _, _] = transform.coefficients();
+            let mut soft = false;
+            if b == 0. && c == 0. {
+                let edges = [
+                    bounds.origin.x * scale,
+                    bounds.origin.y * scale,
+                    (bounds.origin.x + bounds.size.width) * scale,
+                    (bounds.origin.y + bounds.size.height) * scale,
+                ];
+                // A fractional edge within one eighth of an integer
+                // does not promote an otherwise hard clip to an AA clip.
+                let is_anti_alias = is_anti_alias
+                    && !(parent.soft_index() == 0
+                        && edges.iter().all(|&edge| {
+                            let phase = edge + 0.125;
+                            phase - phase.floor() < 0.25
+                        }));
+                let edges = if is_anti_alias {
+                    let x = |v: f32| (v * 256.).trunc() / 256.;
+                    let y = |v: f32| ((v * 256.).trunc() / 64. + 0.5).floor() / 4.;
+                    [x(edges[0]), y(edges[1]), x(edges[2]), y(edges[3])]
+                } else {
+                    edges.map(|edge| (edge + 0.5).floor())
+                };
+                self.soft_clips.push(GpuSoftClip {
+                    rect: edges,
+                    radii: [0.; 4],
+                    link: [parent.soft_index(), 10, u32::from(is_anti_alias), 0],
+                });
+                soft = true;
+            } else if is_anti_alias
+                && let Some(scan) = ConvexClip::rectangle_scan(rect, transform, scale)
+            {
+                let first = self.soft_clips.len() as u32 + 1;
+                self.soft_clips
+                    .extend(
+                        scan.vertices
+                            .into_iter()
+                            .zip(scan.slopes)
+                            .map(|(vertex, slope)| GpuSoftClip {
+                                rect: [vertex.x as f32, vertex.y as f32, slope, 0.],
+                                radii: [0.; 4],
+                                link: [0; 4],
+                            }),
+                    );
+                self.soft_clips.push(GpuSoftClip {
+                    rect: [0., 0., -1., -1.],
+                    radii: [scan.edge_drift as f32 + 1. / 32., 0., 0., 0.],
+                    link: [parent.soft_index(), 11, first, scan.shape],
+                });
+                soft = true;
+            } else if !is_anti_alias
+                && let Some(edges) = hard_rectangle_edges(rect, transform, scale)
+            {
+                let first = self.soft_clips.len() as u32 + 1;
+                self.soft_clips
+                    .extend(edges.into_iter().map(|edge| GpuSoftClip {
+                        rect: [edge.rows[0] as f32, edge.rows[1] as f32, 0., 0.],
+                        radii: [0.; 4],
+                        link: [edge.x as u32, edge.slope as u32, 0, 0],
+                    }));
+                self.soft_clips.push(GpuSoftClip {
+                    rect: [0.; 4],
+                    radii: [0.; 4],
+                    link: [parent.soft_index(), 12, first, 0],
+                });
+                soft = true;
+            }
+            if soft {
+                // A subtraction must retain the parent's scissor. The
+                // hole's own bounds cannot bound the visible contents.
+                let state = intersect_clip_with_rect(
+                    target_parent,
+                    ClipRect {
+                        rect: target,
+                        soft: self.soft_clips.len() as u32,
+                    },
+                );
+                return Ok((state, None));
+            }
+        }
+        #[cfg(incular_d3d11)]
+        let _ = (is_anti_alias, reads_destination);
+
+        // Destination-reading effects cannot use a fractional source clip.
+        // Draw the complement into the ordinary nested winding stencil.
+        let depth = stencil_depth(target_parent);
+        if depth == MAX_STENCIL_CLIP_DEPTH {
+            return Err(RendererError::StencilDepthOverflow);
+        }
+        let mut hole = Path::builder();
+        hole.add_rect(rect);
+        let mut inverse = Path::builder();
+        inverse.add_rect(target);
+        inverse.add_path(&hole.build(), Offset::ZERO, Some(transform));
+        let inverse = inverse.build();
+        let key = PathMeshKey {
+            path: inverse.id(),
+            kind: PathMeshKind::Fill(FillRule::EvenOdd),
+        };
+        if !self.ensure_path_mesh(key, &inverse) {
+            return Ok((ClipState::Empty, None));
+        }
+        let instance = clip_path_instance(
+            Transform::IDENTITY,
+            scale,
+            self.target_width as f32,
+            self.target_height as f32,
+        );
+        batches.push(DrawBatch::StencilPath {
+            clip: target_parent,
+            key,
+            instance,
+            increment: true,
+        });
+        self.counters.stencil_depth_max = self.counters.stencil_depth_max.max(u64::from(depth + 1));
+        Ok((
+            with_stencil_depth(target_parent, depth + 1),
+            Some(ClipMask::Path { key, instance }),
+        ))
     }
 
     /// Two entries in the shared analytic clip buffer: one for four radii
@@ -292,6 +799,175 @@ impl WgpuRenderer {
         )
     }
 
+    #[cfg(not(incular_d3d11))]
+    pub(super) fn push_hard_oval_clip(
+        &mut self,
+        parent: ClipState,
+        local: Rect,
+        transform: Transform,
+        scale: f32,
+    ) -> Option<ClipState> {
+        let [_, b, c, _, _, _] = transform.coefficients();
+        if !scale.is_finite() || scale <= 0. || !transform.has_drawable_area() {
+            return None;
+        }
+        let rect = transform.try_transform_rect_bbox(local)?;
+        let Some(visible) =
+            clip_device_region(parent, scale, self.target_width, self.target_height)
+        else {
+            return Some(ClipState::Empty);
+        };
+        // Use an exact integer raster bound where it is known. A single
+        // axis AA rectangle on the quarter-pixel grid has a known nonempty
+        // mask bound, independent of the one-pixel shader scissor guard.
+        let soft_rect_bounds = if let ClipState::Rect(rect) = parent
+            && let Some(index) = rect.soft.checked_sub(1)
+            && let Some(node) = self.soft_clips.get(index as usize)
+            && node.link[0] == 0
+            && node.link[1] == AXIS_AA_RECT_SHADER_KIND
+        {
+            let [x, y, w, h] = node.rect;
+            let edges = [x, y, x + w, y + h];
+            let [l, t, r, b] = [x.floor(), y.floor(), (x + w).ceil(), (y + h).ceil()];
+            let state = rect.rect;
+            let [sl, st, sr, sb] = [
+                state.origin.x,
+                state.origin.y,
+                state.origin.x + state.size.width,
+                state.origin.y + state.size.height,
+            ]
+            .map(|edge| edge * scale);
+            // The accumulated scissor may also contain a hard ancestor.
+            // If it cuts into these pixels, its edge must be integral.
+            (edges.iter().all(|edge| (*edge * 4.).fract() == 0.)
+                && (sl <= l || sl.fract() == 0.)
+                && (st <= t || st.fract() == 0.)
+                && (sr >= r || sr.fract() == 0.)
+                && (sb >= b || sb.fract() == 0.))
+                .then_some([l, t, r, b])
+        } else {
+            None
+        };
+        let integer_crop = self.offscreen_nesting_depth == 0
+            && self.target_origin == Offset::ZERO
+            && (soft_rect_bounds.is_some()
+                || match parent {
+                    ClipState::Unbounded => true,
+                    ClipState::Rect(parent) if parent.soft == 0 => {
+                        device_pixel_aligned(parent.rect, scale)
+                    }
+                    _ => false,
+                });
+        let mut device_clip = [
+            visible.x as f32,
+            visible.y as f32,
+            (visible.x + visible.width) as f32,
+            (visible.y + visible.height) as f32,
+        ];
+        if integer_crop && let Some([l, t, r, b]) = soft_rect_bounds {
+            // The original soft node remains linked to the oval below.
+            device_clip = [
+                device_clip[0].max(l),
+                device_clip[1].max(t),
+                device_clip[2].min(r),
+                device_clip[3].min(b),
+            ];
+            if device_clip[0] >= device_clip[2] || device_clip[1] >= device_clip[3] {
+                return Some(ClipState::Empty);
+            }
+        }
+        let oval = if b == 0. && c == 0. {
+            // The canonical device rect already absorbs an axis reflection.
+            crate::hard_curve::HardCurveScan::new(rect, scale, device_clip, integer_crop)
+        } else {
+            crate::hard_curve::HardCurveScan::from_affine(
+                local,
+                transform,
+                scale,
+                device_clip,
+                integer_crop,
+            )
+        }?;
+        Some(self.push_hard_curve_scan(parent, rect, scale, oval))
+    }
+
+    #[cfg(not(incular_d3d11))]
+    pub(super) fn push_hard_rounded_rect_fill_clip(
+        &mut self,
+        parent: ClipState,
+        shape: &EllipticalRRectClip,
+        transform: Transform,
+        scale: f32,
+    ) -> Option<(ClipState, Rect)> {
+        let transform = transform.then(shape.transform);
+        let [a, b, c, d, ..] = transform.coefficients();
+        if !scale.is_finite() || scale <= 0. || !transform.has_drawable_area() {
+            return None;
+        }
+        let rect = transform.try_transform_rect_bbox(shape.rect)?;
+        let visible = clip_device_region(parent, scale, self.target_width, self.target_height)?;
+        let device_clip = [
+            visible.x as f32,
+            visible.y as f32,
+            (visible.x + visible.width) as f32,
+            (visible.y + visible.height) as f32,
+        ];
+        let scan = if b == 0. && c == 0. && a > 0. && d > 0. {
+            let radii = shape.radii.map(|[x, y]| [x * a as f32, y * d as f32]);
+            crate::hard_curve::HardCurveScan::rounded_rect(rect, radii, scale, device_clip)
+        } else {
+            crate::hard_curve::HardCurveScan::rounded_rect_from_affine(
+                shape.rect,
+                shape.radii,
+                transform,
+                scale,
+                device_clip,
+            )
+        }?;
+        Some((self.push_hard_curve_scan(parent, rect, scale, scan), rect))
+    }
+
+    #[cfg(not(incular_d3d11))]
+    fn push_hard_curve_scan(
+        &mut self,
+        parent: ClipState,
+        rect: Rect,
+        scale: f32,
+        scan: crate::hard_curve::HardCurveScan,
+    ) -> ClipState {
+        if scan.left.is_empty() || scan.right.is_empty() {
+            return ClipState::Empty;
+        }
+        let first = self.soft_clips.len() as u32 + 1;
+        let left = scan.left.len() as u32;
+        let right = scan.right.len() as f32;
+        self.soft_clips.extend(
+            scan.left
+                .into_iter()
+                .chain(scan.right)
+                .map(|edge| GpuSoftClip {
+                    rect: [edge.first_row as f32, edge.end_row as f32, 0., 0.],
+                    radii: [0.; 4],
+                    link: [edge.first_x as u32, edge.step_x as u32, 0, 0],
+                }),
+        );
+        self.soft_clips.push(GpuSoftClip {
+            rect: [right, 0., 0., 0.],
+            radii: [0.; 4],
+            link: [parent.soft_index(), 13, first, left],
+        });
+        // Integer edge ties can cover a neighboring column outside the
+        // mathematical bounds. Keep one pixel of scissor safety.
+        let bounds = crate::compositor::uniform_outset(rect, 1. / scale);
+        intersect_clip_with_rect(
+            parent,
+            ClipRect {
+                rect: bounds,
+                soft: self.soft_clips.len() as u32,
+            },
+        )
+    }
+
     pub(super) fn lower_commands(
         &mut self,
         commands: &[PaintCommand],
@@ -332,6 +1008,8 @@ impl WgpuRenderer {
         let mut has_destination_effect = None;
         #[cfg(not(incular_d3d11))]
         let scene = commands;
+        #[cfg(not(incular_d3d11))]
+        let mut destination_clip_scopes = None;
         // A shared picture ([`PaintCommand::Picture`]) is walked in place:
         // the loop steps into its commands and resumes after it, sharing
         // the transform and clip stacks, exactly as if the commands were
@@ -403,7 +1081,85 @@ impl WgpuRenderer {
                     (self.lowering_slot, slot_offset) =
                         slot_stack.pop().unwrap_or((0, Offset::ZERO));
                 }
-                PaintCommand::Rect { rect, color } => {
+                PaintCommand::CanvasColor { color, blend_mode } => {
+                    if clip != ClipState::Empty && *blend_mode != BlendMode::Dst {
+                        // The current clip is already in target coordinates.
+                        // No arbitrary local rectangle or transform is involved.
+                        let rect = Rect::from_origin_size(
+                            Offset::ZERO,
+                            Size::new(
+                                self.target_width as f32 / scale,
+                                self.target_height as f32 / scale,
+                            ),
+                        );
+                        if crate::compositor::canvas_color_needs_layer(*color, *blend_mode) {
+                            if let Some(batch) = self.lower_canvas_layer(
+                                &[PaintCommand::HardEdgeRect {
+                                    rect,
+                                    color: *color,
+                                }],
+                                Transform::IDENTITY,
+                                clip,
+                                scale,
+                                None,
+                                incular_painting::CanvasLayerPaint {
+                                    blend_mode: *blend_mode,
+                                    ..Default::default()
+                                },
+                            )? {
+                                batches.push(batch);
+                            }
+                        } else if color.alpha != 0 {
+                            append_rectangle(
+                                batches,
+                                clip,
+                                RectangleInstance {
+                                    rect,
+                                    color: *color,
+                                },
+                                scale,
+                            );
+                        }
+                    }
+                }
+                PaintCommand::CanvasShader {
+                    brush,
+                    filter,
+                    blend_mode,
+                } => {
+                    if let Some(rrect) = self.canvas_shader_coverage(clip, transform, scale) {
+                        let brush = brush.clone().relative_to(rrect.rect.origin);
+                        if *blend_mode == BlendMode::SrcOver && filter.is_none() {
+                            append_rrect(
+                                batches,
+                                clip,
+                                self.ensure_gradient(&brush),
+                                rrect_instance(
+                                    rrect,
+                                    &brush,
+                                    transform,
+                                    scale,
+                                    self.target_width as f32,
+                                    self.target_height as f32,
+                                ),
+                            );
+                        } else if let Some(batch) = self.lower_canvas_layer(
+                            &[PaintCommand::RRect { rrect, brush }],
+                            transform,
+                            clip,
+                            scale,
+                            None,
+                            incular_painting::CanvasLayerPaint {
+                                color_filter: filter.as_deref().copied(),
+                                blend_mode: *blend_mode,
+                                ..Default::default()
+                            },
+                        )? {
+                            batches.push(batch);
+                        }
+                    }
+                }
+                PaintCommand::Rect { rect, color } | PaintCommand::CanvasRect { rect, color } => {
                     // Slot content can move to fractional pixels: it always
                     // takes the exact-coverage path, which matches the hard
                     // one wherever the edges are aligned.
@@ -440,6 +1196,19 @@ impl WgpuRenderer {
                             },
                             scale,
                         );
+                    } else if matches!(command, PaintCommand::CanvasRect { .. })
+                        && clip != ClipState::Empty
+                        && let Some(instance) = convex_rectangle_instance(
+                            *rect,
+                            *color,
+                            PathPlacement { transform, scale },
+                            [self.target_width as f32, self.target_height as f32],
+                            clip,
+                        )
+                        && self.append_convex_path(batches, clip, instance)
+                    {
+                        // The equivalent opaque path and rectangle use
+                        // the same fixed device scan coverage.
                     } else if rect.size.width > 0.
                         && rect.size.height > 0.
                         && affine_rect_has_finite_inverse(transform)
@@ -484,30 +1253,87 @@ impl WgpuRenderer {
                         );
                     }
                 }
-                PaintCommand::HardEdgeRect { rect, color } => {
-                    if transform.is_translation() {
-                        append_rectangle(
-                            batches,
+                PaintCommand::ClipBacking { bounds, color } => {
+                    if color.alpha != 0
+                        && bounds.size.width > 0.
+                        && bounds.size.height > 0.
+                        && let Some(world) = transform.try_transform_rect_bbox(*bounds)
+                    {
+                        // drawPaint supplies color to the clip's entire
+                        // fringe. Use a device-aligned cover, never sample
+                        // the transformed local bounds as a second edge.
+                        let area = intersect_clip_with_rect(
                             clip,
-                            RectangleInstance {
-                                rect: translated_rect(*rect, translation),
-                                color: *color,
-                            },
-                            scale,
+                            ClipRect::hard(crate::compositor::uniform_outset(world, 1. / scale)),
                         );
-                    } else {
-                        let path = self.shape_path(false, rect.size);
-                        self.append_path(
-                            batches,
-                            clip,
-                            &path,
-                            PathMeshKind::HardEdgeRect,
-                            &Brush::Solid(*color),
-                            PathPlacement {
-                                transform: transform.then(Transform::translation(rect.origin)),
+                        if let Some(pixels) =
+                            clip_device_region(area, scale, self.target_width, self.target_height)
+                        {
+                            append_rectangle(
+                                batches,
+                                clip,
+                                RectangleInstance {
+                                    rect: Rect::from_origin_size(
+                                        Offset::new(
+                                            pixels.x as f32 / scale,
+                                            pixels.y as f32 / scale,
+                                        ),
+                                        Size::new(
+                                            pixels.width as f32 / scale,
+                                            pixels.height as f32 / scale,
+                                        ),
+                                    ),
+                                    color: *color,
+                                },
                                 scale,
-                            },
-                        );
+                            );
+                        }
+                    }
+                }
+                PaintCommand::HardEdgeRect { rect, color } => {
+                    if crate::render_plan::preserves_device_axes(transform) {
+                        let world = if transform.is_translation() {
+                            Some(translated_rect(*rect, translation))
+                        } else {
+                            transform.try_transform_rect_bbox(*rect)
+                        };
+                        if let Some(rect) =
+                            world.and_then(|rect| crate::render_plan::snap_hard_rect(rect, scale))
+                        {
+                            append_rectangle(
+                                batches,
+                                clip,
+                                RectangleInstance {
+                                    rect,
+                                    color: *color,
+                                },
+                                scale,
+                            );
+                        }
+                    } else {
+                        let placement = PathPlacement { transform, scale };
+                        let scanned = crate::render_plan::hard_convex_rectangle_instance(
+                            *rect,
+                            *color,
+                            placement,
+                            [self.target_width as f32, self.target_height as f32],
+                            clip,
+                        )
+                        .is_some_and(|instance| self.append_convex_path(batches, clip, instance));
+                        if !scanned {
+                            let path = self.shape_path(false, rect.size);
+                            self.append_path(
+                                batches,
+                                clip,
+                                &path,
+                                PathMeshKind::HardEdgeRect,
+                                &Brush::Solid(*color),
+                                PathPlacement {
+                                    transform: transform.then(Transform::translation(rect.origin)),
+                                    scale,
+                                },
+                            );
+                        }
                     }
                 }
                 // Common solid rounded primitives retain painter order even on
@@ -547,6 +1373,90 @@ impl WgpuRenderer {
                 // A width-zero analytic Border has no paint; a Flutter hairline
                 // is represented by StrokePath instead.
                 PaintCommand::Border { .. } => {}
+                command @ (PaintCommand::SolidVertices { vertices, .. }
+                | PaintCommand::ColoredVertices { vertices, .. }
+                | PaintCommand::GradientVertices { vertices, .. }) => {
+                    let (color, colored, shader) = match command {
+                        PaintCommand::SolidVertices { color, .. } => (*color, false, None),
+                        PaintCommand::ColoredVertices { opacity, .. } => {
+                            (Color::rgba(255, 255, 255, *opacity), true, None)
+                        }
+                        // A raw display list can bypass the Canvas validation.
+                        PaintCommand::GradientVertices {
+                            shader: Brush::Solid(_),
+                            ..
+                        } => continue,
+                        PaintCommand::GradientVertices {
+                            shader,
+                            color_blend,
+                            opacity,
+                            ..
+                        } => (
+                            Color::rgba(255, 255, 255, *opacity),
+                            vertices.colors().is_some(),
+                            Some((shader, *color_blend)),
+                        ),
+                        _ => unreachable!(),
+                    };
+                    if clip != ClipState::Empty
+                        && color.alpha != 0
+                        && transform.has_drawable_area()
+                        && !vertices.triangle_indices().is_empty()
+                    {
+                        let key = PathMeshKey {
+                            path: vertices.mesh_id(),
+                            kind: PathMeshKind::VertexList,
+                        };
+                        if self.ensure_vertex_mesh(key, vertices) {
+                            let solid = Brush::Solid(color);
+                            let brush = shader.map_or(&solid, |(shader, _)| shader);
+                            let mut instance = path_instance(
+                                brush,
+                                key.kind,
+                                PathPlacement { transform, scale },
+                                [self.target_width as f32, self.target_height as f32],
+                            );
+                            instance.surface[2] = f32::from(u8::from(colored));
+                            let mut inline_stops = false;
+                            if let Some((shader, mode)) = shader {
+                                instance.options[3] = mode.code() as f32;
+                                instance.color[3] = f32::from(color.alpha) / 255.;
+                                let stops = match shader {
+                                    Brush::LinearGradient(shader) => &shader.stops,
+                                    Brush::RadialGradient(shader) => &shader.stops,
+                                    Brush::SweepGradient(shader) => &shader.stops,
+                                    Brush::Solid(_) => continue,
+                                };
+                                if let [a, b] = stops.as_slice()
+                                    && a.offset == 0.
+                                    && b.offset == 1.
+                                {
+                                    // Four packed byte pairs are exactly representable
+                                    // as f32. Evaluate two-stop ramps directly instead
+                                    // of quantizing an intermediate texture ramp.
+                                    let pair = |x: u8, y: u8| f32::from(u16::from_le_bytes([x, y]));
+                                    instance.translation[2] = pair(a.color.red, a.color.green);
+                                    instance.translation[3] = pair(a.color.blue, a.color.alpha);
+                                    instance.color[0] = pair(b.color.red, b.color.green);
+                                    instance.color[1] = pair(b.color.blue, b.color.alpha);
+                                    instance.surface[3] = 1.;
+                                    inline_stops = true;
+                                }
+                            }
+                            batches.push(DrawBatch::Path {
+                                clip,
+                                key,
+                                gradient: if inline_stops {
+                                    None
+                                } else {
+                                    self.ensure_gradient(brush)
+                                },
+                                filter: None,
+                                instance,
+                            });
+                        }
+                    }
+                }
                 PaintCommand::FillPath {
                     path,
                     brush,
@@ -565,8 +1475,82 @@ impl WgpuRenderer {
                     stroke,
                 } => {
                     let placement = PathPlacement { transform, scale };
-                    if let Some(kind) = stroke_mesh_kind(*stroke, placement) {
+                    if stroke.width == 0.
+                        && stroke.cap == incular_painting::LineCap::Square
+                        && scale.is_finite()
+                        && scale > 0.
+                        && let Brush::Solid(_) = brush
+                        && let [kurbo::PathEl::MoveTo(a), kurbo::PathEl::LineTo(b)] =
+                            path.bez_path().elements()
+                        && a == b
+                        && let Some(size) = Size::maybe_new(scale.recip(), scale.recip())
+                    {
+                        // A square point hairline covers one physical pixel's
+                        // area. A mesh's linear fringe overcounts all four
+                        // corner samples when the point straddles pixel edges.
+                        let center = transform.transform_point(Offset::new(a.x as f32, a.y as f32));
+                        let origin = center - Offset::new(size.width * 0.5, size.height * 0.5);
+                        let rect = RRect::new(
+                            Rect::from_origin_size(origin, size),
+                            incular_rendering::CornerRadii::ZERO,
+                        );
+                        if center.x.is_finite() && center.y.is_finite() {
+                            let mut instance = rrect_instance(
+                                rect,
+                                brush,
+                                Transform::IDENTITY,
+                                scale,
+                                self.target_width as f32,
+                                self.target_height as f32,
+                            );
+                            instance.surface[3] = 1.;
+                            append_rrect(batches, clip, None, instance);
+                        }
+                    } else if let Some(kind) = stroke_mesh_kind(*stroke, placement) {
                         self.append_path(batches, clip, path, kind, brush, placement);
+                    }
+                }
+                PaintCommand::HardEdgePath {
+                    path,
+                    brush,
+                    fill_rule,
+                    stroke,
+                } => {
+                    let placement = PathPlacement { transform, scale };
+                    let kind = match stroke {
+                        None => Some(PathMeshKind::Fill(*fill_rule)),
+                        Some(stroke) => stroke_mesh_kind(*stroke, placement),
+                    };
+                    if let Some(kind) = kind {
+                        self.append_mesh_path(batches, clip, path, kind, brush, placement, false);
+                    }
+                }
+                PaintCommand::FilteredPath {
+                    path,
+                    brush,
+                    filter,
+                    fill_rule,
+                    stroke,
+                    blend,
+                    is_anti_alias,
+                } => {
+                    let placement = PathPlacement { transform, scale };
+                    let kind = match stroke {
+                        None => Some(PathMeshKind::Fill(*fill_rule)),
+                        Some(stroke) => stroke_mesh_kind(*stroke, placement),
+                    };
+                    if let Some(kind) = kind {
+                        self.append_filtered_path(
+                            batches,
+                            clip,
+                            path,
+                            kind,
+                            brush,
+                            placement,
+                            **filter,
+                            *blend,
+                            *is_anti_alias,
+                        );
                     }
                 }
                 PaintCommand::GlyphRun { run, .. } | PaintCommand::ClearGlyphRun { run } => {
@@ -673,20 +1657,42 @@ impl WgpuRenderer {
                     source,
                     destination,
                     sampling,
-                    is_anti_alias,
                     opacity,
+                    ..
+                }
+                | PaintCommand::TintedAtlasSprite {
+                    image,
+                    source,
+                    destination,
+                    sampling,
+                    opacity,
+                    ..
                 } => {
                     if clip == ClipState::Empty {
                         command_index += 1;
                         continue;
                     }
+                    let tint = match command {
+                        PaintCommand::TintedAtlasSprite { color, mode, .. } => Some((
+                            mode.code() + 1,
+                            incular_painting::premultiplied_working_rgba(*color),
+                        )),
+                        _ => None,
+                    };
+                    let is_anti_alias = matches!(
+                        command,
+                        PaintCommand::Image {
+                            is_anti_alias: true,
+                            ..
+                        }
+                    );
                     self.ensure_gpu_image(image)?;
                     if let Some(capture) = &mut self.picture_batches.capture {
                         capture.note_image(image);
                     }
                     let clamp_to_source = *sampling == ImageSampling::LinearClamped;
                     let paint_opacity = normalize_opacity(*opacity) * self.image_paint_opacity;
-                    let opacity = if self.image_paint_filter.is_some() {
+                    let opacity = if tint.is_some() || self.image_paint_filter.is_some() {
                         paint_opacity
                     } else {
                         self.content_opacity * paint_opacity
@@ -702,7 +1708,7 @@ impl WgpuRenderer {
                     )
                     .with_opacity(opacity)
                     .with_source_clamp(clamp_to_source)
-                    .with_antialiased_edge(*is_anti_alias);
+                    .with_antialiased_edge(is_anti_alias);
                     #[cfg(not(incular_d3d11))]
                     let mip_lod = if *sampling == ImageSampling::LinearMipmap {
                         let lod = instance.image_mip_lod(source.size);
@@ -718,22 +1724,38 @@ impl WgpuRenderer {
                     };
                     #[cfg(incular_d3d11)]
                     let mip_lod = 0.;
+                    let precise = *sampling == ImageSampling::LinearPrecise;
                     let sampler = if clamp_to_source
+                        || precise
                         || (*sampling == ImageSampling::LinearMipmap && mip_lod == 0.)
                     {
                         ImageSampling::Linear
                     } else {
                         *sampling
                     };
-                    let filter_params = self.image_paint_filter.map(|filter| {
-                        let ([stage, mode], color) = filter.stage().encoded();
-                        GpuColorMatrixParams {
-                            matrix: filter.to_matrix(),
-                            stage: [stage, mode, self.content_opacity.to_bits(), 0],
-                            color,
-                        }
-                    });
-                    let mut instance = instance.with_image_sampling(sampler, mip_lod);
+                    let filter_params =
+                        (tint.is_some() || self.image_paint_filter.is_some()).then(|| {
+                            let filter = self
+                                .image_paint_filter
+                                .unwrap_or_else(ColorFilter::identity);
+                            let ([stage, mode], color) = filter.stage().encoded();
+                            let (atlas_mode, atlas_color) = tint.unwrap_or((0, [0.; 4]));
+                            GpuImageColorParams {
+                                paint: GpuColorMatrixParams {
+                                    matrix: filter.to_matrix(),
+                                    stage: [
+                                        stage,
+                                        mode,
+                                        self.content_opacity.to_bits(),
+                                        atlas_mode,
+                                    ],
+                                    color,
+                                },
+                                atlas_color,
+                            }
+                        });
+                    let mut instance = instance
+                        .with_image_sampling(if precise { *sampling } else { sampler }, mip_lod);
                     // A filter carries the enclosing opacity in its parameters.
                     instance.slot = self.slot_draw(if filter_params.is_some() {
                         SlotReach::FIXED
@@ -756,7 +1778,7 @@ impl WgpuRenderer {
                     generation,
                     bounds,
                 } => {
-                    let end = find_opacity_end(commands, command_index)?;
+                    let (end, needs_target_bounds) = find_opacity_end(commands, command_index)?;
                     let start = command_index + 1;
                     let parent_clip = clip;
                     let normalized = normalize_opacity(self.slot_opacity.take().unwrap_or(*alpha));
@@ -792,18 +1814,44 @@ impl WgpuRenderer {
                         result?;
                         continue;
                     }
+                    let bounds = if needs_target_bounds {
+                        // Opacity isolates the destination, not the backdrop's
+                        // receiving extent. A child need not paint every pixel
+                        // the filter can write.
+                        let Some(region) = clip_device_region(
+                            parent_clip,
+                            scale,
+                            self.target_width,
+                            self.target_height,
+                        ) else {
+                            continue;
+                        };
+                        let receiving = Rect::from_origin_size(
+                            self.target_origin
+                                + Offset::new(region.x as f32 / scale, region.y as f32 / scale),
+                            Size::new(region.width as f32 / scale, region.height as f32 / scale),
+                        );
+                        let mut expanded = None;
+                        add_composition_bounds(&mut expanded, *bounds);
+                        add_composition_bounds(&mut expanded, receiving);
+                        expanded.unwrap_or(receiving)
+                    } else {
+                        *bounds
+                    };
                     if let Some(batch) = self.lower_opacity_group(
                         LayerGroup {
                             commands: &commands[start..end],
                             scale,
                             layer: *layer,
                             generation: *generation,
-                            bounds: *bounds,
+                            bounds,
                             parent_clip,
                             translation,
                         },
                         normalized,
                     )? {
+                        #[cfg(not(incular_d3d11))]
+                        let batch = self.precise_opacity_restore(batch);
                         batches.push(self.slot_composite(batch));
                     }
                     continue;
@@ -817,6 +1865,7 @@ impl WgpuRenderer {
                     profile,
                     tile_mode,
                     sample_bounds,
+                    placement,
                     generation,
                     bounds,
                 } => {
@@ -847,6 +1896,7 @@ impl WgpuRenderer {
                         *profile,
                         *tile_mode,
                         sample_bounds.as_ref(),
+                        placement.as_deref().copied(),
                     )? {
                         batches.push(batch);
                     }
@@ -955,6 +2005,21 @@ impl WgpuRenderer {
                         transform,
                     )?;
                     batches.extend(child);
+                    continue;
+                }
+                PaintCommand::PushCanvasLayer { bounds, paint } => {
+                    let end = find_effect_end(commands, command_index)?;
+                    if let Some(batch) = self.lower_canvas_layer(
+                        &commands[command_index + 1..end],
+                        transform,
+                        clip,
+                        scale,
+                        *bounds,
+                        *paint,
+                    )? {
+                        batches.push(batch);
+                    }
+                    command_index = end.saturating_add(1);
                     continue;
                 }
                 PaintCommand::PushImageOpacity { alpha } => {
@@ -1090,6 +2155,7 @@ impl WgpuRenderer {
                             crate::compositor::commands_have_destination_blend(group.commands)
                                 || incular_rendering::expand_pictures(group.commands).any(|command| {
                                     matches!(command, PaintCommand::PushBlend { mode, .. } if *mode != BlendMode::SrcOver)
+                                        || matches!(command, PaintCommand::PushCanvasLayer { paint, .. } if paint.blend_mode != BlendMode::SrcOver)
                                 });
                         if needs_isolation {
                             if let Some(batch) = self.lower_opacity_group(group, 1.)? {
@@ -1112,6 +2178,7 @@ impl WgpuRenderer {
                 command @ PaintCommand::PushBackdropFilter {
                     layer,
                     blur,
+                    blend_mode,
                     enabled,
                     stage,
                     matrix,
@@ -1126,8 +2193,7 @@ impl WgpuRenderer {
                     if parent_clip == ClipState::Empty {
                         continue;
                     }
-                    // Blend modes other than srcOver blend the stage's whole
-                    // layer and still fail the frame.
+                    // Reject unsupported restore modes explicitly.
                     if let Some(error) = crate::diagnostics::unsupported_effect(command) {
                         return Err(error);
                     }
@@ -1137,7 +2203,7 @@ impl WgpuRenderer {
                         matrix.as_deref().copied(),
                         image_filter.as_deref(),
                     ) {
-                        let stage = self.lower_backdrop(
+                        let mut stage = self.lower_backdrop(
                             *layer,
                             *blur,
                             matrix.as_deref().copied(),
@@ -1149,8 +2215,34 @@ impl WgpuRenderer {
                             scale,
                             parent_clip,
                         )?;
+                        if *blend_mode != BlendMode::SrcOver {
+                            if stage.is_empty() {
+                                batches.extend(self.lower_transparent_backdrop_restore(
+                                    *layer,
+                                    &commands[start..end],
+                                    transform,
+                                    scale,
+                                    parent_clip,
+                                    *blend_mode,
+                                )?);
+                            } else {
+                                self.lower_backdrop_restore_group(
+                                    &mut stage,
+                                    &commands[start..end],
+                                    transform,
+                                    scale,
+                                    parent_clip,
+                                    *blend_mode,
+                                )?;
+                                batches.extend(stage);
+                            }
+                            continue;
+                        }
                         batches.extend(stage);
                     }
+                    // A live update to SourceOver or a disabled filter
+                    // no longer needs this layer's old Source backing.
+                    self.release_opacity_sources(&[*layer]);
                     self.lower_commands_into(
                         &commands[start..end],
                         scale,
@@ -1342,12 +2434,60 @@ impl WgpuRenderer {
                     clip_masks.push(mask);
                     self.counters.clip_rect_pushes += 1;
                 }
+                PaintCommand::PushClipRectDifference {
+                    rect,
+                    is_anti_alias,
+                } => {
+                    #[cfg(incular_d3d11)]
+                    let reads_destination = true;
+                    #[cfg(not(incular_d3d11))]
+                    let reads_destination = if *is_anti_alias {
+                        clip_scope_requires_binary_coverage(
+                            scene,
+                            resume.is_none(),
+                            command_index,
+                            &mut has_destination_effect,
+                            &mut destination_clip_scopes,
+                        )
+                    } else {
+                        // Keep the established binary path for hard cutouts.
+                        *has_destination_effect.get_or_insert_with(|| reads_destination(scene))
+                    };
+                    let (combined, mask) = self.subtract_rect_clip(
+                        clip,
+                        *rect,
+                        transform,
+                        scale,
+                        *is_anti_alias,
+                        reads_destination,
+                        batches,
+                    )?;
+                    clips.push(combined);
+                    clip_masks.push(mask);
+                    self.counters.clip_rect_pushes += 1;
+                }
                 PaintCommand::PushClipRRect {
                     rrect,
                     coverage,
                     isolation,
                 } => {
                     let [a, b, c, d, _, _] = transform.to_kurbo().as_coeffs();
+                    #[cfg(not(incular_d3d11))]
+                    if *coverage == incular_painting::ClipCoverage::HardEdge
+                        && rrect.rect.size.width > 0.
+                        && rrect.rect.size.width == rrect.rect.size.height
+                        && rrect.radii.normalized(rrect.rect.size)
+                            == incular_painting::CornerRadii::uniform(rrect.rect.size.width * 0.5)
+                        && !*has_destination_effect.get_or_insert_with(|| reads_destination(scene))
+                        && let Some(state) =
+                            self.push_hard_oval_clip(clip, rrect.rect, transform, scale)
+                    {
+                        clips.push(state);
+                        clip_masks.push(None);
+                        self.counters.clip_rrect_pushes += 1;
+                        command_index += 1;
+                        continue;
+                    }
                     #[cfg(not(incular_d3d11))]
                     let uniform_scale = a as f32;
                     #[cfg(not(incular_d3d11))]
@@ -1356,9 +2496,16 @@ impl WgpuRenderer {
                         && uniform_scale.is_finite() && uniform_scale > 0.
                         // Destination-reading effects use a replacement
                         // pass rather than a source color/alpha blend.
-                        // Keep hard containment until they can mix their
-                        // filtered destination with fractional coverage.
-                        && !*has_destination_effect.get_or_insert_with(|| reads_destination(scene))
+                        // Keep hard containment around such a pass. The
+                        // supported source-over backdrop uses a composite
+                        // pass that applies soft coverage, as do siblings.
+                        && !clip_scope_requires_binary_coverage(
+                            scene,
+                            resume.is_none(),
+                            command_index,
+                            &mut has_destination_effect,
+                            &mut destination_clip_scopes,
+                        )
                     {
                         let parent = *clips.last().expect("clip stack");
                         let state = if rrect.rect.size.width <= 0. || rrect.rect.size.height <= 0. {
@@ -1374,9 +2521,20 @@ impl WgpuRenderer {
                             ]
                             .map(|radius| radius * physical_scale);
                             let rect = transform.transform_rect_bbox(rrect.rect);
-                            if radii == [0.; 4] && scissor_matches_analytic_rect(rect, scale) {
+                            let scissor = if radii != [0.; 4] {
+                                None
+                            } else if scissor_matches_analytic_rect(rect, scale) {
+                                Some(rect)
+                            } else {
+                                near_integral_clip_scissor(rect, scale, parent)
+                            };
+                            if let Some(scissor) = scissor {
                                 self.counters.pixel_aligned_clip_elisions += 1;
-                                intersect_clip_with_rect(parent, ClipRect::hard(rect))
+                                if scissor.size.width == 0. || scissor.size.height == 0. {
+                                    ClipState::Empty
+                                } else {
+                                    intersect_clip_with_rect(parent, ClipRect::hard(scissor))
+                                }
                             } else {
                                 self.push_analytic_clip(
                                     parent,
@@ -1393,31 +2551,38 @@ impl WgpuRenderer {
                         continue;
                     }
                     if *coverage == incular_painting::ClipCoverage::AntiAliasWithSaveLayer
-                        && let Some(isolation) = isolation
-                        && (a, b, c, d) == (1., 0., 0., 1.)
+                        && b == 0.
+                        && c == 0.
+                        && a == d
+                        && a > 0.
+                        && a.is_finite()
+                        && let Some(bounds) = transform.try_transform_rect_bbox(rrect.rect)
                     {
                         let end = crate::compositor::find_clip_end(commands, command_index)?;
-                        let start = command_index + 1;
+                        let (source, translation) =
+                            placed_clip_children(&commands[command_index + 1..end], transform);
                         command_index = end + 1;
-                        let bounds = Rect::from_origin_size(
-                            self.target_origin + transform.transform_point(rrect.rect.origin),
-                            rrect.rect.size,
-                        );
-                        let radii = rrect_instance(
-                            *rrect,
-                            &Brush::Solid(Color::TRANSPARENT),
-                            transform,
-                            scale,
-                            self.target_width as f32,
-                            self.target_height as f32,
-                        )
-                        .radii;
+                        let isolation = self.clip_isolation_or_canvas(*isolation);
+                        let bounds =
+                            Rect::from_origin_size(self.target_origin + bounds.origin, bounds.size);
+                        let radii = rrect.radii.normalized(rrect.rect.size);
+                        let physical_scale = (a as f32) * scale;
+                        let radii = [
+                            radii.top_left,
+                            radii.top_right,
+                            radii.bottom_right,
+                            radii.bottom_left,
+                        ]
+                        .map(|radius| radius * physical_scale);
                         batches.extend(self.lower_isolated_clip(
                             LayerGroup {
-                                commands: &commands[start..end],
+                                commands: &source,
                                 scale,
                                 layer: isolation.layer,
-                                generation: isolation.generation,
+                                generation: clip_raster_generation(
+                                    isolation.generation,
+                                    [transform],
+                                ),
                                 bounds,
                                 parent_clip: clip,
                                 translation,
@@ -1439,38 +2604,62 @@ impl WgpuRenderer {
                     clip_transform,
                 } => {
                     let parent = *clips.last().expect("clip stack");
+                    let child_transform = transform;
                     let transform = clip_transform.map_or(transform, |clip| transform.then(clip));
-                    let [a, b, c, d, _, _] = transform.to_kurbo().as_coeffs();
+                    #[cfg(not(incular_d3d11))]
+                    let [_, b, c, _, _, _] = transform.to_kurbo().as_coeffs();
+                    #[cfg(not(incular_d3d11))]
+                    if *coverage == incular_painting::ClipCoverage::HardEdge
+                        && !*has_destination_effect.get_or_insert_with(|| reads_destination(scene))
+                        && let Some(state) =
+                            self.push_hard_oval_clip(parent, *rect, transform, scale)
+                    {
+                        clips.push(state);
+                        clip_masks.push(None);
+                        self.counters.clip_rrect_pushes += 1;
+                        command_index += 1;
+                        continue;
+                    }
                     if *coverage == incular_painting::ClipCoverage::AntiAliasWithSaveLayer
-                        && let Some(isolation) = isolation
-                        && (a, b, c, d) == (1., 0., 0., 1.)
+                        && let Some((bounds, shape)) =
+                            Self::oval_isolation_shape(*rect, transform, scale)
                     {
                         let end = crate::compositor::find_clip_end(commands, command_index)?;
                         let start = command_index + 1;
                         command_index = end + 1;
-                        let bounds = Rect::from_origin_size(
-                            self.target_origin + transform.transform_point(rect.origin),
-                            rect.size,
+                        let isolation = self.clip_isolation_or_canvas(*isolation);
+                        let bounds =
+                            Rect::from_origin_size(self.target_origin + bounds.origin, bounds.size);
+                        let (source, translation) =
+                            placed_clip_children(&commands[start..end], child_transform);
+                        let generation = clip_raster_generation(
+                            isolation.generation,
+                            [transform, child_transform],
                         );
                         batches.extend(self.lower_isolated_clip(
                             LayerGroup {
-                                commands: &commands[start..end],
+                                commands: &source,
                                 scale,
                                 layer: isolation.layer,
-                                generation: isolation.generation,
+                                generation,
                                 bounds,
                                 parent_clip: parent,
                                 translation,
                             },
-                            AnalyticClip::Oval,
+                            shape,
                         )?);
                         continue;
                     }
                     #[cfg(not(incular_d3d11))]
                     {
                         if *coverage == incular_painting::ClipCoverage::AntiAlias
-                            && !*has_destination_effect
-                                .get_or_insert_with(|| reads_destination(scene))
+                            && !clip_scope_requires_binary_coverage(
+                                scene,
+                                resume.is_none(),
+                                command_index,
+                                &mut has_destination_effect,
+                                &mut destination_clip_scopes,
+                            )
                         {
                             let geometry = if rect.size.width <= 0. || rect.size.height <= 0. {
                                 None
@@ -1531,9 +2720,22 @@ impl WgpuRenderer {
                 } => {
                     let parent = *clips.last().expect("clip stack");
                     #[cfg(not(incular_d3d11))]
+                    if *coverage == incular_painting::ClipCoverage::HardEdge
+                        && let Some(oval) = path.axis_aligned_oval_bounds()
+                        && !*has_destination_effect.get_or_insert_with(|| reads_destination(scene))
+                        && let Some(state) =
+                            self.push_hard_oval_clip(parent, oval, transform, scale)
+                    {
+                        clips.push(state);
+                        clip_masks.push(None);
+                        self.counters.clip_path_pushes += 1;
+                        command_index += 1;
+                        continue;
+                    }
+                    #[cfg(not(incular_d3d11))]
                     if *coverage == incular_painting::ClipCoverage::AntiAliasWithSaveLayer
-                        && let Some(isolation) = isolation
-                        && let Some(convex) = ConvexClip::new(path, transform, scale)
+                        && let Some((shape, fixed_scan)) =
+                            self.plan_analytic_path_clip(path, *fill_rule, transform, parent, scale)
                     {
                         let end = crate::compositor::find_clip_end(commands, command_index)?;
                         let visible = Rect::from_origin_size(
@@ -1543,21 +2745,31 @@ impl WgpuRenderer {
                                 self.target_height as f32 / scale,
                             ),
                         );
+                        // The analytic clip keeps an edge guard outside its
+                        // mathematical bounds. Preserve the source there so
+                        // the offscreen quad cannot cut off the last sample.
+                        let guarded = crate::compositor::uniform_outset(shape.bounds(), 1. / scale);
                         let world_bounds = Rect::from_origin_size(
-                            self.target_origin + convex.bounds.origin,
-                            convex.bounds.size,
+                            self.target_origin + guarded.origin,
+                            guarded.size,
                         );
                         if let Some(bounds) = world_bounds.intersection(visible) {
-                            let final_clip = self.push_convex_clip(parent, convex, scale);
+                            let final_clip =
+                                self.push_analytic_path_clip(parent, shape, fixed_scan, scale);
                             // Rasterize the source without the path. The
                             // final compositor samples it exactly once with
                             // the path and its ancestors as the parent clip.
+                            let isolation = self.clip_isolation_or_canvas(*isolation);
+                            let (source, translation) =
+                                placed_clip_children(&commands[command_index + 1..end], transform);
+                            let generation =
+                                clip_raster_generation(isolation.generation, [transform]);
                             if let Some(batch) = self.lower_opacity_group(
                                 LayerGroup {
-                                    commands: &commands[command_index + 1..end],
+                                    commands: &source,
                                     scale,
                                     layer: isolation.layer,
-                                    generation: isolation.generation,
+                                    generation,
                                     bounds,
                                     parent_clip: final_clip,
                                     translation,
@@ -1573,15 +2785,25 @@ impl WgpuRenderer {
                     }
                     #[cfg(not(incular_d3d11))]
                     if *coverage == incular_painting::ClipCoverage::AntiAlias
-                        && !*has_destination_effect.get_or_insert_with(|| reads_destination(scene))
+                        && !clip_scope_requires_binary_coverage(
+                            scene,
+                            resume.is_none(),
+                            command_index,
+                            &mut has_destination_effect,
+                            &mut destination_clip_scopes,
+                        )
                         && let Some(state) = path
                             .elliptical_rrect_clip()
                             .and_then(|shape| {
                                 self.push_elliptical_rrect_clip(parent, shape, transform, scale)
                             })
                             .or_else(|| {
-                                ConvexClip::new(path, transform, scale)
-                                    .map(|convex| self.push_convex_clip(parent, convex, scale))
+                                self.plan_analytic_path_clip(
+                                    path, *fill_rule, transform, parent, scale,
+                                )
+                                .map(|(shape, fixed_scan)| {
+                                    self.push_analytic_path_clip(parent, shape, fixed_scan, scale)
+                                })
                             })
                     {
                         clips.push(state);
@@ -1669,6 +2891,99 @@ impl WgpuRenderer {
         }
         Ok(())
     }
+
+    /// A singular filter contributes no input. Its restore still
+    /// paints the child over transparency, and blends transparent pixels
+    /// within the receiving clip.
+    fn lower_transparent_backdrop_restore(
+        &mut self,
+        layer: incular_painting::LayerId,
+        commands: &[PaintCommand],
+        transform: Transform,
+        scale: f32,
+        parent_clip: ClipState,
+        mode: BlendMode,
+    ) -> Result<Option<DrawBatch>, RendererError> {
+        let Some(receiving) =
+            clip_device_region(parent_clip, scale, self.target_width, self.target_height)
+        else {
+            return Ok(None);
+        };
+        let bounds = Rect::from_origin_size(
+            self.target_origin
+                + Offset::new(receiving.x as f32 / scale, receiving.y as f32 / scale),
+            Size::new(
+                receiving.width as f32 / scale,
+                receiving.height as f32 / scale,
+            ),
+        );
+        let (source, translation) = placed_clip_children(commands, transform);
+        // A previous non-singular filter may have left a backing with the
+        // same dimensions. Recycle its allocation, not its pixels.
+        self.release_opacity_sources(&[layer]);
+        let opacity = std::mem::replace(&mut self.content_opacity, 1.);
+        let rendered = self.render_offscreen_group(
+            LayerGroup {
+                commands: &source,
+                scale,
+                layer,
+                generation: 0,
+                bounds,
+                parent_clip,
+                translation,
+            },
+            "incular transparent backdrop restore",
+            None,
+            true,
+        );
+        self.content_opacity = opacity;
+        let Some((source, _)) = rendered? else {
+            return Ok(None);
+        };
+        let mut instance = blend_instance(
+            Placed::new(source.origin, source.width, source.height),
+            Placed::new(self.target_origin, self.target_width, self.target_height),
+            scale,
+            mode,
+        );
+        instance.alpha[0] = opacity;
+        Ok(Some(DrawBatch::Blend {
+            clip: parent_clip,
+            layer,
+            source: BlendSource::Group,
+            mode,
+            instance,
+        }))
+    }
+
+    fn oval_isolation_shape(
+        rect: Rect,
+        transform: Transform,
+        scale: f32,
+    ) -> Option<(Rect, AnalyticClip)> {
+        if !(rect.size.width > 0. && rect.size.height > 0.) || !transform.has_drawable_area() {
+            return None;
+        }
+        #[cfg(incular_d3d11)]
+        {
+            let _ = scale;
+            return transform
+                .is_translation()
+                .then(|| (transform.transform_rect_bbox(rect), AnalyticClip::Oval));
+        }
+        #[cfg(not(incular_d3d11))]
+        {
+            let [_, b, c, _, _, _] = transform.coefficients();
+            if b == 0. && c == 0. {
+                return transform
+                    .try_transform_rect_bbox(rect)
+                    .map(|bounds| (bounds, AnalyticClip::Oval));
+            }
+            let oval = AffineOvalClip::new(rect, transform, scale)?;
+            Some((oval.bounds, AnalyticClip::AffineOval(oval)))
+        }
+    }
+
     fn lower_isolated_clip(
         &mut self,
         group: LayerGroup<'_>,
@@ -1696,14 +3011,9 @@ impl WgpuRenderer {
         };
         // Mask the composed source once in parent framebuffer pixels. Keep the
         // shape in its original coordinates even if the target was cropped.
-        let local = rect.origin - self.target_origin;
+        let local = Rect::from_origin_size(rect.origin - self.target_origin, rect.size);
+        instance.clip_rect = shape.shader_rect(local, scale);
         let (radii, shape) = shape.shader_parts();
-        instance.clip_rect = [
-            local.x * scale,
-            local.y * scale,
-            rect.size.width * scale,
-            rect.size.height * scale,
-        ];
         instance.clip_radii = radii;
         instance.options[1] = shape as f32;
         Ok(Some(DrawBatch::Offscreen {
@@ -1711,6 +3021,259 @@ impl WgpuRenderer {
             layer,
             instance,
         }))
+    }
+
+    fn clip_isolation_or_canvas(
+        &mut self,
+        isolation: Option<incular_painting::ClipIsolation>,
+    ) -> incular_painting::ClipIsolation {
+        // Canvas clips have no stable layer ID. Their source can live for
+        // this scene only, just like a Canvas saveLayer occurrence.
+        isolation.unwrap_or_else(|| incular_painting::ClipIsolation {
+            layer: self.take_canvas_group_layer(),
+            generation: 0,
+        })
+    }
+
+    fn take_canvas_group_layer(&mut self) -> incular_painting::LayerId {
+        let index = self.canvas_group_count;
+        self.canvas_group_count = index.checked_add(1).expect("Canvas group count exhausted");
+        incular_painting::LayerId::canvas_group(index)
+    }
+
+    fn canvas_shader_coverage(
+        &self,
+        clip: ClipState,
+        transform: Transform,
+        scale: f32,
+    ) -> Option<RRect> {
+        let visible = clip_device_region(clip, scale, self.target_width, self.target_height)?;
+        let inverse = transform.inverse()?;
+        // Only the established clip should produce coverage. Enclose it in
+        // shader coordinates with a one-device-pixel guard so this quad's
+        // antialiasing stays offscreen or outside the clip.
+        let coverage = Rect::from_origin_size(
+            Offset::new(
+                (visible.x as f32 - 1.) / scale,
+                (visible.y as f32 - 1.) / scale,
+            ),
+            Size::new(
+                (visible.width as f32 + 2.) / scale,
+                (visible.height as f32 + 2.) / scale,
+            ),
+        );
+        inverse
+            .try_transform_rect_bbox(coverage)
+            .map(|bounds| RRect::new(bounds, incular_painting::CornerRadii::ZERO))
+    }
+
+    fn lower_canvas_layer(
+        &mut self,
+        commands: &[PaintCommand],
+        transform: Transform,
+        parent_clip: ClipState,
+        scale: f32,
+        bounds: Option<Rect>,
+        paint: incular_painting::CanvasLayerPaint,
+    ) -> Result<Option<DrawBatch>, RendererError> {
+        let opacity = normalize_opacity(paint.opacity);
+        let filters_transparent = paint
+            .color_filter
+            .is_some_and(|filter| filter.apply([0.; 4])[3] > 0.);
+        // Modes in which a zero-alpha source still changes a live destination.
+        let transparent_affects_destination = matches!(
+            paint.blend_mode,
+            BlendMode::Clear
+                | BlendMode::Src
+                | BlendMode::SrcIn
+                | BlendMode::DstIn
+                | BlendMode::SrcOut
+                | BlendMode::DstAtop
+                | BlendMode::Modulate
+        );
+        let needs_prior_clip = filters_transparent || transparent_affects_destination;
+        if paint.blend_mode == BlendMode::Dst
+            || (!needs_prior_clip && (opacity <= 0. || commands.is_empty()))
+            || !transform.has_drawable_area()
+        {
+            return Ok(None);
+        }
+        let Some(visible) =
+            clip_device_region(parent_clip, scale, self.target_width, self.target_height)
+        else {
+            return Ok(None);
+        };
+        let crop = Rect::from_origin_size(
+            Offset::new(visible.x as f32 / scale, visible.y as f32 / scale),
+            Size::new(visible.width as f32 / scale, visible.height as f32 / scale),
+        );
+        let rect = if needs_prior_clip {
+            // Destination-changing transparent pixels and filter-generated
+            // pixels must both cover the previous clip, not the bounds hint.
+            crop
+        } else if let Some(bounds) = bounds {
+            if bounds.size.width <= 0. || bounds.size.height <= 0. {
+                return Ok(None);
+            }
+            let Some(region) = transform
+                .try_transform_rect_bbox(bounds)
+                .and_then(|rect| rect.intersection(crop))
+            else {
+                return Ok(None);
+            };
+            region
+        } else if transform.is_translation()
+            && commands.iter().all(|command| {
+                matches!(
+                    command,
+                    PaintCommand::Rect { .. }
+                        | PaintCommand::CanvasRect { .. }
+                        | PaintCommand::HardEdgeRect { .. }
+                )
+            })
+        {
+            // Plain rectangles have known paint extents: avoid allocating
+            // a window-sized texture for a tiny source-over group.
+            let Some(region) = crate::compositor::display_list_composition_bounds(commands, scale)
+                .and_then(|source| transform.try_transform_rect_bbox(source))
+                .and_then(|source| {
+                    // A fractional placement can introduce a fringe even
+                    // when the original canvas coordinates were integral.
+                    let margin = if device_pixel_aligned(
+                        Rect::from_origin_size(transform.translation_offset(), Size::ZERO),
+                        scale,
+                    ) {
+                        0.
+                    } else {
+                        1. / scale
+                    };
+                    crate::compositor::uniform_outset(source, margin).intersection(crop)
+                })
+            else {
+                return Ok(None);
+            };
+            region
+        } else {
+            crop
+        };
+        let positioned;
+        let (commands, translation) = if transform.is_translation() {
+            (commands, transform.translation_offset())
+        } else {
+            positioned = [
+                &[PaintCommand::PushTransform { transform }][..],
+                commands,
+                &[PaintCommand::PopTransform][..],
+            ]
+            .concat();
+            (positioned.as_slice(), Offset::ZERO)
+        };
+        let group = LayerGroup {
+            commands,
+            scale,
+            layer: self.take_canvas_group_layer(),
+            generation: 0,
+            bounds: Rect::from_origin_size(rect.origin + self.target_origin, rect.size),
+            parent_clip,
+            translation,
+        };
+        if paint.blend_mode == BlendMode::SrcOver && paint.color_filter.is_none() {
+            return self.lower_opacity_group(group, opacity);
+        }
+        let Some((source, _)) = self.render_offscreen_group(
+            group,
+            "incular Canvas layer source",
+            None,
+            needs_prior_clip,
+        )?
+        else {
+            return Ok(None);
+        };
+        let (target, blend_source, composite_alpha) = if let Some(filter) = paint.color_filter {
+            let Some(effect) = self.render_color_filter_from_source(
+                scale,
+                group.layer,
+                group.generation,
+                filter,
+                source,
+                opacity,
+            )?
+            else {
+                return Ok(None);
+            };
+            (
+                Placed::new(effect.origin, effect.width, effect.height),
+                BlendSource::Effect,
+                1.,
+            )
+        } else {
+            (
+                Placed::new(source.origin, source.width, source.height),
+                BlendSource::Group,
+                opacity,
+            )
+        };
+        self.counters.effect_chain_compilations += 1;
+        let parent = Placed::new(self.target_origin, self.target_width, self.target_height);
+        if paint.blend_mode == BlendMode::SrcOver {
+            Ok(Some(DrawBatch::Filtered {
+                clip: parent_clip,
+                layer: group.layer,
+                instance: composite_instance(target, parent, scale, composite_alpha),
+            }))
+        } else {
+            let mut instance = blend_instance(target, parent, scale, paint.blend_mode);
+            instance.alpha[0] = composite_alpha;
+            Ok(Some(DrawBatch::Blend {
+                clip: parent_clip,
+                layer: group.layer,
+                mode: paint.blend_mode,
+                source: blend_source,
+                instance,
+            }))
+        }
+    }
+
+    #[cfg(not(incular_d3d11))]
+    fn precise_opacity_restore(&self, batch: DrawBatch) -> DrawBatch {
+        if !matches!(
+            self.config.format,
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+        ) {
+            return batch;
+        }
+        let DrawBatch::Offscreen {
+            clip,
+            layer,
+            mut instance,
+        } = batch
+        else {
+            return batch;
+        };
+        // Fractional compositor commands that did not opt into Flutter's
+        // byte layer boundary retain the ordinary floating-point blend.
+        let alpha = instance.alpha[0];
+        if incular_painting::flutter_layer_opacity(alpha) != alpha {
+            return DrawBatch::Offscreen {
+                clip,
+                layer,
+                instance,
+            };
+        }
+        instance.options = [
+            BlendMode::SrcOver.code() as f32,
+            self.target_width as f32,
+            self.target_height as f32,
+            PRECISE_OPACITY_RESTORE,
+        ];
+        instance.color = [0.; 4];
+        DrawBatch::Blend {
+            clip,
+            layer,
+            source: BlendSource::Group,
+            mode: BlendMode::SrcOver,
+            instance,
+        }
     }
 
     pub(super) fn lower_opacity_group(
@@ -1721,7 +3284,7 @@ impl WgpuRenderer {
         let (parent_clip, layer, scale) = (group.parent_clip, group.layer, group.scale);
         let active = Placed::new(self.target_origin, self.target_width, self.target_height);
         let Some((target, hit)) =
-            self.render_offscreen_group(group, "incular retained opacity group", None)?
+            self.render_offscreen_group(group, "incular retained opacity group", None, false)?
         else {
             return Ok(None);
         };
@@ -1755,8 +3318,12 @@ impl WgpuRenderer {
     ) -> Result<Option<DrawBatch>, RendererError> {
         let (parent_clip, layer, scale) = (group.parent_clip, group.layer, group.scale);
         let active = Placed::new(self.target_origin, self.target_width, self.target_height);
-        let Some((target, hit)) =
-            self.render_offscreen_group(group, "incular retained shader mask group", Some(mask))?
+        let Some((target, hit)) = self.render_offscreen_group(
+            group,
+            "incular retained shader mask group",
+            Some(mask),
+            false,
+        )?
         else {
             return Ok(None);
         };
@@ -1853,7 +3420,7 @@ impl WgpuRenderer {
                 sigma_x_bits: 0,
                 sigma_y_bits: 0,
                 matrix_bits: [0; 20],
-                stage_bits: [0; 6],
+                stage_bits: [0; 7],
                 device_generation: self.device_generation,
                 last_used_frame: self.counters.frames,
                 bytes,
@@ -1937,14 +3504,33 @@ impl WgpuRenderer {
         let matrix = Matrix4::translation(-f64::from(origin.x), -f64::from(origin.y), 0.)
             .multiply(projection)
             .multiply(Matrix4::from_affine(transform));
-        let Some(instance) = projective_solid_stroke_instance(
-            path,
-            stroke,
-            color,
-            matrix,
-            scale,
-            [self.target_width as f32, self.target_height as f32],
-        ) else {
+        let surface = [self.target_width as f32, self.target_height as f32];
+        if color.alpha == 255
+            && scale.is_finite()
+            && scale > 0.
+            && let Some(corners) = diagonal_stroke_corners(path, stroke.width, stroke.cap)
+        {
+            let [_, _, _, wx, _, _, _, wy, _, _, _, _, _, _, _, w0] = *matrix.columns();
+            // Positive and bounded W at every corner keeps the whole
+            // convex stroke on the visible side of the projection pole.
+            if corners.iter().all(|p| {
+                let w = wx * p.x + wy * p.y + w0;
+                w.is_finite() && w > 0.125
+            }) {
+                let polygon = corners.map(|p| {
+                    let p = matrix.transform_point(incular_core::Point64::new(p.x, p.y));
+                    kurbo::Point::new(p.x * f64::from(scale), p.y * f64::from(scale))
+                });
+                if let Some(instance) = convex_solid_instance(polygon, 4, color, surface)
+                    && self.append_convex_path(batches, clip, instance)
+                {
+                    return true;
+                }
+            }
+        }
+        let Some(instance) =
+            projective_solid_stroke_instance(path, stroke, color, matrix, scale, surface)
+        else {
             return false;
         };
         let Some(kind) = stroke_mesh_kind(stroke, PathPlacement { transform, scale }) else {
@@ -1962,6 +3548,7 @@ impl WgpuRenderer {
             key,
             gradient: None,
             instance,
+            filter: None,
         });
         true
     }
@@ -1970,9 +3557,24 @@ impl WgpuRenderer {
         &mut self,
         group: LayerGroup<'_>,
     ) -> Result<Option<CachedSource>, RendererError> {
+        self.lower_source_group_with_scan(group, None, false)
+    }
+
+    pub(super) fn lower_source_group_with_scan(
+        &mut self,
+        group: LayerGroup<'_>,
+        scan: Option<&crate::compound_aa::CompoundStrokeSource>,
+        preserve_snapshot_origin: bool,
+    ) -> Result<Option<CachedSource>, RendererError> {
         let base_source = !commands_have_effects(group.commands);
-        let Some((source, hit)) =
-            self.render_offscreen_group(group, "incular retained effect source", None)?
+        let Some((source, hit)) = self.render_offscreen_group_prepared(
+            group,
+            "incular retained effect source",
+            None,
+            false,
+            scan,
+            preserve_snapshot_origin,
+        )?
         else {
             return Ok(None);
         };
@@ -2000,6 +3602,19 @@ impl WgpuRenderer {
         group: LayerGroup<'_>,
         label: &'static str,
         mask: Option<&ShaderMaskStage<'_>>,
+        keep_transparent: bool,
+    ) -> Result<Option<(CachedSource, bool)>, RendererError> {
+        self.render_offscreen_group_prepared(group, label, mask, keep_transparent, None, false)
+    }
+
+    fn render_offscreen_group_prepared(
+        &mut self,
+        group: LayerGroup<'_>,
+        label: &'static str,
+        mask: Option<&ShaderMaskStage<'_>>,
+        keep_transparent: bool,
+        scan: Option<&crate::compound_aa::CompoundStrokeSource>,
+        preserve_snapshot_origin: bool,
     ) -> Result<Option<(CachedSource, bool)>, RendererError> {
         let LayerGroup {
             commands,
@@ -2025,8 +3640,22 @@ impl WgpuRenderer {
         let top = ((bounds.origin.y - active_origin.y) * scale).floor();
         let right = ((bounds.origin.x + bounds.size.width - active_origin.x) * scale).ceil();
         let bottom = ((bounds.origin.y + bounds.size.height - active_origin.y) * scale).ceil();
-        let width_f = right - left;
-        let height_f = bottom - top;
+        let (origin, width_f, height_f) = if preserve_snapshot_origin {
+            (
+                bounds.origin,
+                (bounds.size.width * scale).ceil(),
+                (bounds.size.height * scale).ceil(),
+            )
+        } else {
+            (
+                Offset::new(
+                    active_origin.x + left / scale,
+                    active_origin.y + top / scale,
+                ),
+                right - left,
+                bottom - top,
+            )
+        };
         let limit = self.device.limits().max_texture_dimension_2d;
         if width_f <= 0. || height_f <= 0. {
             return Ok(None);
@@ -2044,10 +3673,7 @@ impl WgpuRenderer {
             return Ok(None);
         }
         let target = CachedSource {
-            origin: Offset::new(
-                active_origin.x + left / scale,
-                active_origin.y + top / scale,
-            ),
+            origin,
             width,
             height,
         };
@@ -2056,6 +3682,7 @@ impl WgpuRenderer {
         let frame = self.counters.frames;
         if let Some(entry) = self.offscreen_cache.get_mut(&layer)
             && entry.generation == generation
+            && entry.source_translation == Some(local_translation)
             && entry.mask_placement == placed_mask.map(|(_, placement)| placement)
             && entry.width == width
             && entry.height == height
@@ -2097,6 +3724,8 @@ impl WgpuRenderer {
             generation,
             label,
             placed_mask,
+            keep_transparent,
+            scan,
         );
         self.target_width = saved_target.0;
         self.target_height = saved_target.1;
@@ -2123,16 +3752,32 @@ impl WgpuRenderer {
         generation: u64,
         label: &'static str,
         mask: Option<(&ShaderMaskStage<'_>, Transform)>,
+        keep_transparent: bool,
+        scan: Option<&crate::compound_aa::CompoundStrokeSource>,
     ) -> Result<bool, RendererError> {
-        let mut batches = self.lower_commands(
-            commands,
-            scale,
-            Transform::translation(translation),
-            ClipState::Unbounded,
-        )?;
+        let mut batches = match scan.and_then(|scan| {
+            scan.instances(
+                self.target_origin,
+                self.target_width,
+                self.target_height,
+                scale,
+            )
+        }) {
+            Some(instances) if instances.is_empty() => Vec::new(),
+            Some(instances) => vec![DrawBatch::Rectangles {
+                clip: ClipState::Unbounded,
+                instances,
+            }],
+            None => self.lower_commands(
+                commands,
+                scale,
+                Transform::translation(translation),
+                ClipState::Unbounded,
+            )?,
+        };
         // Clip-only command streams (or an effect around no child) have no
         // pixels to isolate: allocate no target and submit no pass for them.
-        if !batches_have_content(&batches) {
+        if !keep_transparent && !batches_have_content(&batches) {
             return Ok(false);
         }
         if let Some((mask, placement)) = mask {
@@ -2159,7 +3804,9 @@ impl WgpuRenderer {
                 height,
                 scale_factor_bits: scale.to_bits(),
                 generation,
+                source_translation: Some(translation),
                 mask_placement: mask.map(|(_, placement)| placement),
+                matrix_glyph_ink: None,
                 device_generation: self.device_generation,
                 last_used_frame: self.counters.frames,
                 bytes,
@@ -2174,5 +3821,42 @@ impl WgpuRenderer {
             .max(self.counters.offscreen_cached_bytes);
         self.render_cached_batches(&batches, scale, width, height, layer, label)?;
         Ok(true)
+    }
+}
+
+#[cfg(all(test, not(incular_d3d11)))]
+mod destination_clip_tests {
+    use super::*;
+
+    #[test]
+    fn destination_reads_mark_nested_ancestors_but_not_siblings() {
+        let rect = Rect::from_origin_size(Offset::ZERO, Size::new(10., 10.));
+        let reading = || PaintCommand::PushBlend {
+            layer: incular_painting::LayerId::canvas_group(0),
+            mode: BlendMode::SrcIn,
+            generation: 0,
+            bounds: rect,
+        };
+        let clip = || PaintCommand::PushClip { rect };
+        let commands = [
+            reading(),
+            PaintCommand::PopEffect,
+            clip(),
+            PaintCommand::PopClip,
+            clip(),
+            clip(),
+            reading(),
+            PaintCommand::PopEffect,
+            PaintCommand::PopClip,
+            clip(),
+            PaintCommand::PopClip,
+            PaintCommand::PopClip,
+            clip(),
+            PaintCommand::PopClip,
+        ];
+        let affected = clips_with_unmasked_destinations(&commands);
+        assert_eq!(affected.len(), 2);
+        assert!(affected.contains(&4));
+        assert!(affected.contains(&5));
     }
 }

@@ -119,6 +119,13 @@ pub trait MultiChildLayoutDelegate: 'static {
         constraints.biggest()
     }
 
+    /// Optionally measures the box without running live size or placement
+    /// callbacks. The result is constrained by the caller. Return `None`
+    /// when the size cannot be computed without live context.
+    fn get_dry_size(&self, _constraints: Constraints) -> Option<Size> {
+        None
+    }
+
     /// Lays out every child through `children` and positions them.
     fn perform_layout(&self, size: Size, children: &mut MultiChildLayoutContext<'_>);
 
@@ -136,6 +143,13 @@ pub trait FlowDelegate: 'static {
     /// biggest size the constraints allow.
     fn get_size(&self, constraints: Constraints) -> Size {
         constraints.biggest()
+    }
+
+    /// Optionally measures the flow without real layout or painting.
+    /// The ancestor bounds constrain the returned size. Return `None`
+    /// when the policy needs live state.
+    fn get_dry_size(&self, _constraints: Constraints) -> Option<Size> {
+        None
     }
 
     /// The constraints the child at `index` lays out under. Defaults to the
@@ -1001,6 +1015,7 @@ impl RetainedState for FlowSlots {
 
 impl From<Flow> for Widget {
     fn from(value: Flow) -> Self {
+        let sizing = value.delegate.clone();
         let value = Rc::new(value);
         Widget::retained_builder(
             |_| FlowSlots(RefCell::new(Vec::new())),
@@ -1028,6 +1043,7 @@ impl From<Flow> for Widget {
             },
             false,
         )
+        .with_retained_dry_size(move |bounds| sizing.get().get_dry_size(bounds))
     }
 }
 

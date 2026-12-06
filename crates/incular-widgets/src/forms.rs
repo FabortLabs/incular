@@ -15,7 +15,10 @@ use std::{
 use incular_core::{RestorationKey, RestorationScope};
 use incular_semantics::{SemanticRole, SemanticValidationResult};
 
-use crate::Widget;
+use crate::{
+    Widget,
+    navigation::{FormPopConfiguration, MountedFormPop},
+};
 use incular_text::{TextEditingController, TextEditingValue};
 
 /// Stable identity for a field registered with a [`Form`].
@@ -262,13 +265,17 @@ type FormAnnouncementTarget = (
 );
 
 #[derive(Default)]
-struct MountedFormAnnouncements(Rc<RefCell<Option<FormAnnouncementTarget>>>);
+struct MountedForm {
+    announcement: Rc<RefCell<Option<FormAnnouncementTarget>>>,
+    pop: MountedFormPop,
+}
 
-impl crate::tree::RetainedState for MountedFormAnnouncements {
+impl crate::tree::RetainedState for MountedForm {
     const DISPOSE_ON_UNMOUNT: bool = true;
 
     fn dispose(&self) {
-        self.0.replace(None);
+        self.announcement.replace(None);
+        self.pop.clear();
     }
 
     fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
@@ -313,6 +320,7 @@ pub struct Form {
     state: Rc<RefCell<FormRegistry>>,
     child: Option<Widget>,
     autovalidate_mode: AutovalidateMode,
+    pop: FormPopConfiguration,
 }
 
 /// Rust-native replacement for Flutter's mutable `FormState` lookup handle.
@@ -333,9 +341,9 @@ impl Form {
     #[must_use]
     pub fn of_child(child: impl Into<Widget>) -> Self {
         Self {
-            state: Rc::new(RefCell::new(FormRegistry::default())),
             child: Some(child.into()),
             autovalidate_mode: AutovalidateMode::Disabled,
+            ..Self::default()
         }
     }
 
@@ -351,6 +359,61 @@ impl Form {
     #[must_use]
     pub fn autovalidate_mode(mut self, mode: AutovalidateMode) -> Self {
         self.autovalidate_mode = mode;
+        self
+    }
+
+    /// Controls whether the enclosing route can pop. Unspecified forms allow
+    /// the route to pop. Cannot be combined with [Self::on_will_pop].
+    #[must_use]
+    pub fn can_pop(mut self, can_pop: bool) -> Self {
+        self.pop.set_can_pop(can_pop);
+        self
+    }
+
+    /// Observes attempted route pops and their portable (JSON) results.
+    #[must_use]
+    pub fn on_pop_invoked_with_result(
+        mut self,
+        callback: impl Fn(bool, Option<serde_json::Value>) + 'static,
+    ) -> Self {
+        self.pop.set_callback(
+            false,
+            Rc::new(move |did_pop, result| {
+                callback(
+                    did_pop,
+                    result.and_then(|value| value.downcast_ref()).cloned(),
+                );
+            }),
+        );
+        self
+    }
+
+    /// Observes the original route result, including opaque typed results.
+    #[must_use]
+    pub fn on_pop_invoked_with_any_result(
+        mut self,
+        callback: impl Fn(bool, Option<&dyn std::any::Any>) + 'static,
+    ) -> Self {
+        self.pop.set_callback(false, Rc::new(callback));
+        self
+    }
+
+    /// Legacy result observer. Prefer [Self::on_pop_invoked_with_result].
+    #[must_use]
+    pub fn on_pop_invoked(mut self, callback: impl Fn(bool) + 'static) -> Self {
+        self.pop
+            .set_callback(true, Rc::new(move |did_pop, _| callback(did_pop)));
+        self
+    }
+
+    /// Legacy asynchronous confirmation. Prefer [Self::can_pop] for
+    /// predictive Back, which requires a synchronous answer.
+    #[must_use]
+    pub fn on_will_pop<F>(mut self, callback: impl Fn() -> F + 'static) -> Self
+    where
+        F: std::future::Future<Output = bool> + 'static,
+    {
+        self.pop.set_legacy(callback);
         self
     }
 
@@ -882,13 +945,15 @@ impl From<Form> for Widget {
         // has discarded its last controller handle. Only that mount can
         // route validation feedback to the owning view's accessibility host.
         let registry = Rc::downgrade(&value.state);
+        let pop = value.pop.clone();
         let child = Widget::mount_scoped_builder(
-            |_| MountedFormAnnouncements::default(),
+            |_| MountedForm::default(),
             move |mounted, context| {
                 let target =
                     crate::semantics_announcement_host::AnnouncementTarget::for_context(context);
                 let can_announce = target.is_some();
-                mounted.0.replace(target.map(|target| {
+                mounted.pop.update(context, &pop);
+                mounted.announcement.replace(target.map(|target| {
                     (
                         target,
                         context
@@ -898,7 +963,7 @@ impl From<Form> for Widget {
                 }));
                 if let Some(registry) = registry.upgrade() {
                     registry.borrow_mut().announcement = if can_announce {
-                        Rc::downgrade(&mounted.0)
+                        Rc::downgrade(&mounted.announcement)
                     } else {
                         Weak::new()
                     };

@@ -51,7 +51,7 @@ impl incular_widgets::internal::RenderSliver for ObservedRenderSliver {
         self.observation
             .set(layout.children.first().map(|first| SliverSample {
                 constraints,
-                local_child: first.offset,
+                local_child: first.offset as f32,
                 placement: first.placement,
                 geometry: layout.geometry,
             }));

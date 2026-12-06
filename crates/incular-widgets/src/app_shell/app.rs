@@ -226,10 +226,13 @@ impl AppRouteEntry {
                         }
                     },
                     move || {
-                        if owner
-                            .upgrade()
-                            .is_some_and(|inner| WidgetsAppController::pop_inner(&inner))
-                        {
+                        let Some(inner) = owner.upgrade() else {
+                            return crate::PopAttempt::unhandled();
+                        };
+                        let controller = WidgetsAppController { inner };
+                        if controller.has_mounted_will_pop_callbacks() {
+                            crate::PopAttempt::blocked()
+                        } else if WidgetsAppController::pop_inner(&controller.inner) {
                             crate::PopAttempt::popped(None)
                         } else {
                             crate::PopAttempt::unhandled()
@@ -540,7 +543,81 @@ impl WidgetsAppController {
     #[must_use]
     pub fn dispatch_back(&self) -> bool {
         Self::ensure_initialized(&self.inner);
-        Self::pop_inner(&self.inner)
+        self.has_mounted_will_pop_callbacks() || Self::pop_inner(&self.inner)
+    }
+
+    fn current_mounted_back_scope(
+        &self,
+    ) -> Option<(u64, Rc<crate::NavigationBackButtonDispatcher>)> {
+        let state = self.inner.borrow();
+        let route = state.stack.last()?;
+        Some((route.key.id(), route.back_scope.get()?.clone()))
+    }
+
+    #[doc(hidden)]
+    pub fn mounted_back_entry(&self) -> Option<u64> {
+        self.inner.borrow().stack.last().map(|route| route.key.id())
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_mounted_will_pop_callbacks(&self) -> bool {
+        self.current_mounted_back_scope()
+            .is_some_and(|(_, scope)| scope.has_will_pop_callbacks())
+    }
+
+    #[doc(hidden)]
+    pub fn owns_current_mounted_pop_scope(
+        &self,
+        scope: &Rc<crate::NavigationBackButtonDispatcher>,
+    ) -> bool {
+        self.current_mounted_back_scope()
+            .is_some_and(|(_, current)| Rc::ptr_eq(&current, scope))
+    }
+
+    /// Dispatches Back while awaiting a legacy WillPopScope on the
+    /// mounted named route, if present.
+    pub async fn dispatch_back_async(&self) -> bool {
+        Self::ensure_initialized(&self.inner);
+        if let Some(decision) = self.begin_mounted_will_pop() {
+            decision.await
+        } else {
+            self.dispatch_back()
+        }
+    }
+
+    fn begin_mounted_will_pop(
+        &self,
+    ) -> Option<impl std::future::Future<Output = bool> + 'static + use<>> {
+        let (key, scope) = self.current_mounted_back_scope()?;
+        let owner = Rc::downgrade(&self.inner);
+        let scope = Rc::downgrade(&scope);
+        let callbacks = scope.upgrade()?.snapshot_will_pop()?;
+        Some(async move {
+            if !callbacks.await {
+                return true;
+            }
+            let (Some(inner), Some(scope)) = (owner.upgrade(), scope.upgrade()) else {
+                return true;
+            };
+            let same = inner
+                .borrow()
+                .stack
+                .last()
+                .is_some_and(|entry| entry.key.id() == key);
+            if !same {
+                return true;
+            }
+            if scope.has_blocking_pop_guard() {
+                scope.notify_programmatic_pop(false, true, None);
+                return true;
+            }
+            let popped = Self::pop_inner(&inner);
+            if popped {
+                scope.notify_programmatic_pop(true, false, None);
+            }
+            popped
+        })
     }
 
     /// Builds the currently selected named-route subtree.

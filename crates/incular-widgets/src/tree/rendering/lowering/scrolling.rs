@@ -15,6 +15,23 @@ fn resolve_primary_controller(
     }
 }
 
+fn resolve_automatic_scrollbar_padding(
+    context: &DependencyContext,
+    behavior: &mut crate::scroll_behavior::ResolvedScrollBehavior,
+) {
+    if behavior.scrollbar {
+        behavior.automatic_scrollbar_padding = context
+            .depend::<crate::tree::context::MediaQueryPadding>()
+            .map(|padding| padding.0)
+            .or_else(|| {
+                context
+                    .depend::<crate::tree::context::RuntimeSafeInsets>()
+                    .map(|padding| padding.0)
+            })
+            .unwrap_or(EdgeInsets::ZERO);
+    }
+}
+
 pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> RenderKind {
     match widget.kind() {
         WidgetKind::Scroll {
@@ -34,9 +51,12 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             let behavior = ambient_scroll_behavior(context, controller);
             // Flutter resolves the ambient horizontal direction first,
             // then applies the caller's reverse flag.
-            let rtl = *axis == Axis::Horizontal
-                && context.depend::<TextDirection>() == Some(TextDirection::Rtl);
             let mut resolved = behavior.resolve();
+            let rtl = (*axis == Axis::Horizontal || resolved.scrollbar)
+                && context.depend::<TextDirection>() == Some(TextDirection::Rtl);
+            resolved.vertical_scrollbar_on_left =
+                resolved.scrollbar && *axis == Axis::Vertical && rtl;
+            resolve_automatic_scrollbar_padding(context, &mut resolved);
             if let Some(dismiss) = keyboard_dismiss {
                 resolved.keyboard_dismiss = *dismiss;
             }
@@ -57,7 +77,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                         .map(|scope| Rc::new(scope.child((**id).clone())))
                 }),
                 axis: *axis,
-                reverse: *reverse ^ rtl,
+                reverse: *reverse ^ (*axis == Axis::Horizontal && rtl),
                 physics,
                 clip_behavior: *clip_behavior,
                 drag_start_behavior: *drag_start_behavior,
@@ -138,12 +158,30 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 (ambient.keyboard_dismiss == crate::ScrollViewKeyboardDismissBehavior::OnDrag)
                     .then_some(ambient.keyboard_dismiss)
             });
+            let overscroll_styles = [&horizontal_behavior, &vertical_behavior]
+                .map(|behavior| behavior.resolve().overscroll);
+            let overscroll_media_size = overscroll_styles
+                .iter()
+                .any(|style| {
+                    matches!(
+                        style,
+                        crate::scroll_behavior::OverscrollStyle::Stretch { .. }
+                    )
+                })
+                .then(|| {
+                    let context = BuildContext::new(context);
+                    context
+                        .media_query_size()
+                        .unwrap_or_else(|| context.viewport())
+                });
             let restoration = config.restoration_id.as_ref().and_then(|id| {
                 crate::navigation::render_restoration_scope(context)
                     .map(|ambient| ambient.child(id.clone()))
             });
             let config = if primary.is_some()
                 || restoration.is_some()
+                || overscroll_styles != config.overscroll_styles
+                || overscroll_media_size != config.overscroll_media_size
                 || keyboard_dismiss != config.keyboard_dismiss
                 || physics != (configured_h, configured_v)
             {
@@ -154,6 +192,8 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 }
                 resolved.restoration_bucket = restoration;
                 resolved.keyboard_dismiss = keyboard_dismiss;
+                resolved.overscroll_styles = overscroll_styles;
+                resolved.overscroll_media_size = overscroll_media_size;
                 Rc::new(resolved)
             } else {
                 config.clone()
@@ -220,6 +260,10 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 SliverKeyboardDismissal::Explicit(policy) => policy,
             };
             let text_direction = context.depend::<TextDirection>();
+            resolved.vertical_scrollbar_on_left = resolved.scrollbar
+                && config.axis == Axis::Vertical
+                && text_direction == Some(TextDirection::Rtl);
+            resolve_automatic_scrollbar_padding(context, &mut resolved);
             let (safe_insets, media_axis_padding) =
                 if config.media_axis_padding == MediaAxisPadding::Disabled {
                     let padding = context

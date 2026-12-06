@@ -16,12 +16,18 @@ Hero. Both cases settle with only the destination Hero paint
 and the original layout position. These three registrations
 are paired matches.
 
-The observer registration is partial. The native callbacks confirm
-push, top-down removal, each removed route's remaining predecessor,
-and the final mounted routes across both a full and partial removal.
-The previous pushed route is supplied in the separate ActiveRouteChanged
-event; there is no direct previousRoute payload on Incular's Pushed.
-No pretend Flutter callback was fabricated to match the string log.
+## Named route observer callback order
+
+The unchanged `:47` original passed again. Its native counterpart
+mounts an app-owned observer implementing `did_push` and `did_remove`
+on the real RouteOutlet, and generates each destination through the
+named route registry. Both original callback logs match exactly:
+pushing /b names /a as its predecessor, both removals have no remaining
+predecessor, and the later partial removal reports /b below the
+removed /. The explicit active-route event is tested independently and
+is not used to stand in for the push's predecessor. The test checks
+mounted routes before and after each operation. Twenty-seven focused
+bulk, named-route and observer-mount tests passed.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \

@@ -94,6 +94,32 @@ fn verify_replacement(surface: Surface) {
         assert_eq!(tree.element_with_key(&child_key), Some(mounted_child));
         assert_eq!(tree.render_id(mounted_child), Some(mounted_child_render));
         assert_eq!(coverages(&mut tree), expected, "{clip:?}");
+        let display = tree.paint();
+        let mut clips = Vec::new();
+        let mut backing = 0;
+        for command in display.commands() {
+            match command {
+                PaintCommand::PushClip { .. } => clips.push(ClipCoverage::HardEdge),
+                PaintCommand::PushClipRRect { coverage, .. }
+                | PaintCommand::PushClipOval { coverage, .. }
+                | PaintCommand::PushClipPath { coverage, .. } => clips.push(*coverage),
+                PaintCommand::PopClip => {
+                    clips.pop().expect("physical clip restores its scope");
+                }
+                PaintCommand::ClipBacking { bounds, color } => {
+                    assert_eq!(clips.last(), Some(&ClipCoverage::AntiAliasWithSaveLayer));
+                    assert_eq!(Some(*bounds), inner_path().tight_bounds());
+                    assert_eq!(*color, Color::WHITE);
+                    backing += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(clips.is_empty());
+        assert_eq!(
+            backing,
+            usize::from(matches!(surface, Surface::Path) && clip == Clip::AntiAliasWithSaveLayer)
+        );
     }
 }
 
@@ -229,4 +255,159 @@ fn physical_shape_sends_its_circle_fill_shadow_color_and_elevation_to_painting()
             assert_eq!(spot.offset, Offset::new(0., elevation * dpr as f32));
         }
     }
+}
+
+#[test]
+fn a_physical_shape_uses_its_retained_shape_clipper_at_each_size() {
+    use std::rc::Rc;
+
+    use incular_core::Rect;
+    use incular_rendering::Brush;
+    use incular_widgets::{BorderSide, CircleBorder, PhysicalShapeClipper, ShapeBorderClipper};
+
+    let blue = Color::rgba(0, 0, 255, 255);
+    let green = Color::rgba(0, 255, 0, 255);
+    let child_key = Key::from("relative-physical-child");
+    let circle = ShapeBorderClipper::new(Rc::new(CircleBorder::new(BorderSide::NONE)), None);
+    let paint = PhysicalShape::new(
+        circle.clone(),
+        blue,
+        Widget::box_(Size::new(42., 26.), Color::WHITE).with_key(child_key.clone()),
+    )
+    .shadow_color(green)
+    .elevation(2.)
+    .clip_behavior(Clip::HardEdge);
+    let PhysicalShapeClipper::Shape(configured) = paint.clipper() else {
+        panic!("a retained shape border is not a fixed path");
+    };
+    assert!(Rc::ptr_eq(&configured.shape, &circle.shape));
+    assert_eq!(configured.text_direction, None);
+    let mut tree = WidgetTree::new();
+    tree.mount(paint.into()).unwrap();
+    let child = tree.element_with_key(&child_key).unwrap();
+    let target = tree.render_id(child).unwrap();
+
+    for (size, origin, inside, outside) in [
+        (
+            Size::new(100., 40.),
+            Offset::new(30., 0.),
+            Offset::new(35., 20.),
+            Offset::new(20., 20.),
+        ),
+        (
+            Size::new(40., 100.),
+            Offset::new(0., 30.),
+            Offset::new(20., 35.),
+            Offset::new(20., 20.),
+        ),
+        (
+            Size::new(100., 40.),
+            Offset::new(30., 0.),
+            Offset::new(35., 20.),
+            Offset::new(20., 20.),
+        ),
+    ] {
+        tree.layout(Constraints::tight(size)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        assert_eq!(tree.element_with_key(&child_key), Some(child));
+        assert_eq!(tree.render_id(child), Some(target));
+        assert_eq!(tree.element_layout_size(child), Some(size));
+        assert_eq!(tree.hit_test(inside), Some(target));
+        assert_eq!(tree.hit_test(outside), None);
+        let display = tree.paint();
+        let bounds = Rect::from_origin_size(origin, Size::new(40., 40.));
+        let fills = display
+            .commands()
+            .iter()
+            .filter_map(|op| match op {
+                PaintCommand::FillPath {
+                    path,
+                    brush: Brush::Solid(color),
+                    ..
+                } if *color == blue => Some(path.bounds()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(fills, [Some(bounds)]);
+        let shadow_masks = display
+            .commands()
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op,
+                    PaintCommand::FillPath { path, brush: Brush::Solid(Color::WHITE), .. }
+                        if path.bounds() == Some(bounds)
+                )
+            })
+            .count();
+        assert_eq!(shadow_masks, 2);
+    }
+}
+
+#[test]
+fn replacement_clipper_can_keep_the_existing_outline_until_size_changes() {
+    use incular_core::Rect;
+    use incular_rendering::Brush;
+    use incular_widgets::{ClipShape, CustomClipper};
+
+    struct ConditionalClip(f32);
+    impl CustomClipper for ConditionalClip {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            ClipShape::Rect(Rect::from_origin_size(
+                Offset::new(self.0, 0.),
+                Size::new(20., size.height),
+            ))
+        }
+        fn should_reclip(&self, _: &Self) -> bool {
+            false
+        }
+    }
+
+    let blue = Color::rgba(0, 0, 255, 255);
+    let green = Color::rgba(0, 255, 0, 255);
+    let key = Key::from("child with existing clip");
+    let scene = |left, color| {
+        PhysicalShape::from_custom_clipper(
+            ConditionalClip(left),
+            color,
+            Widget::box_(Size::new(20., 20.), Color::WHITE).with_key(key.clone()),
+        )
+        .clip_behavior(Clip::HardEdge)
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(0., blue)).unwrap();
+    let child = tree.element_with_key(&key).unwrap();
+    let target = tree.render_id(child).unwrap();
+    let read_fill = |tree: &mut WidgetTree, width, color| {
+        tree.layout(Constraints::tight(Size::new(width, 40.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        tree.paint()
+            .commands()
+            .iter()
+            .find_map(|op| match op {
+                PaintCommand::FillPath {
+                    path,
+                    brush: Brush::Solid(fill),
+                    ..
+                } if *fill == color => path.bounds(),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(read_fill(&mut tree, 60., blue).origin, Offset::ZERO);
+
+    tree.update(root, scene(40., green)).unwrap();
+    assert_eq!(read_fill(&mut tree, 60., green).origin, Offset::ZERO);
+    assert_eq!(tree.hit_test(Offset::new(10., 20.)), Some(target));
+    assert_eq!(tree.hit_test(Offset::new(50., 20.)), None);
+
+    assert_eq!(
+        read_fill(&mut tree, 80., green).origin,
+        Offset::new(40., 0.)
+    );
+    assert_eq!(tree.hit_test(Offset::new(10., 20.)), None);
+    assert_eq!(tree.hit_test(Offset::new(50., 20.)), Some(target));
+    assert_eq!(tree.element_with_key(&key), Some(child));
 }

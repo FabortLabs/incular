@@ -16,8 +16,12 @@ pub use incular_gestures::{
 };
 
 use crate::{Widget, WidgetKind};
-use crate::{gestures::HitTestBehavior, tree::WidgetType};
+use crate::{
+    gestures::HitTestBehavior,
+    tree::{GestureSemanticPolicy, WidgetType},
+};
 use incular_core::WindowResizeDirection;
+use incular_semantics::SemanticActionKind;
 
 /// Framework-internal native window interaction selected by a retained hit
 /// region. Runtime consumes this through `incular_widgets::internal`.
@@ -957,6 +961,7 @@ impl PartialEq for SemanticsGestureDelegate {
 pub struct RawGestureDetector {
     factories: Vec<ErasedGestureRecognizerFactory>,
     semantics: Option<Rc<SemanticsGestureDelegate>>,
+    semantic_policy: GestureSemanticPolicy,
     behavior: Option<HitTestBehavior>,
     exclude_from_semantics: bool,
     child: Option<Widget>,
@@ -1015,6 +1020,21 @@ impl RawGestureDetector {
         self
     }
 
+    /// Restricts this detector's accessibility actions, without changing which
+    /// gestures it recognises from pointer events. An empty set hides all of
+    /// its gesture actions; descendants' independent actions are unaffected.
+    ///
+    /// By default every detected gesture action is available. Updating this
+    /// list on a retained detector applies it at the next semantics frame.
+    #[must_use]
+    pub fn semantics_actions(
+        mut self,
+        actions: impl IntoIterator<Item = SemanticActionKind>,
+    ) -> Self {
+        self.semantic_policy.set_allowed(actions);
+        self
+    }
+
     fn install_factory(&mut self, factory: ErasedGestureRecognizerFactory) {
         let kind = factory.type_id();
         if let Some(index) = self
@@ -1058,6 +1078,7 @@ impl From<RawGestureDetector> for Widget {
             }),
             child: value.child,
         })
+        .with_gesture_semantic_policy(value.semantic_policy)
     }
 }
 

@@ -1,6 +1,6 @@
 use crate::geometry::union_rect;
 use incular_core::finite_non_negative;
-use incular_core::{Color, Offset, Rect, Size, finite_or_zero};
+use incular_core::{Color, Offset, Rect, Size, Transform, finite_or_zero};
 
 /// Renderer-neutral separable Gaussian blur description. Sigma is expressed
 /// in logical pixels; a backend converts it to physical pixels at render
@@ -22,6 +22,44 @@ impl GaussianBlur {
     #[must_use]
     pub fn uniform(sigma: f32) -> Self {
         Self::new(sigma, sigma)
+    }
+
+    /// Maps a local Gaussian to target logical axes when the placement only
+    /// scales, reflects or permutes those axes. General rotations and shear
+    /// require directional convolution instead.
+    #[must_use]
+    pub fn after_axis_aligned_placement(self, placement: Transform) -> Option<Self> {
+        let [xx, yx, xy, yy, _, _] = placement.coefficients();
+        let x = f64::from(self.sigma_x);
+        let y = f64::from(self.sigma_y);
+        if xy == 0. && yx == 0. {
+            Some(if xx == 1. && yy == 1. {
+                self
+            } else {
+                Self::new((x * xx.abs()) as f32, (y * yy.abs()) as f32)
+            })
+        } else if xx == 0. && yy == 0. {
+            Some(Self::new((y * xy.abs()) as f32, (x * yx.abs()) as f32))
+        } else {
+            None
+        }
+    }
+
+    /// Projects a bounded blur's sigmas onto the target axes as Flutter Impeller
+    /// does. Apply the placement separately to the local sampling rectangle.
+    #[must_use]
+    pub fn after_bounded_placement(self, placement: Transform) -> Self {
+        let sigma = placement.transform_vector(Offset::new(self.sigma_x, self.sigma_y));
+        Self::new(sigma.x.abs(), sigma.y.abs())
+    }
+
+    /// Target-space radii expressed as sigmas for a conservative support
+    /// rectangle. These are bounds, not the sigmas of a target-axis blur.
+    #[must_use]
+    pub fn projected_support(self, placement: Transform) -> Self {
+        let x = placement.transform_vector(Offset::new(self.sigma_x, 0.));
+        let y = placement.transform_vector(Offset::new(0., self.sigma_y));
+        Self::new(x.x.abs() + y.x.abs(), x.y.abs() + y.y.abs())
     }
 }
 

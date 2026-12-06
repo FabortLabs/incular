@@ -235,3 +235,47 @@ fn hosted_view_and_media_query_use_the_same_fractional_metrics_without_an_explic
     assert_eq!(*ratios.borrow(), [2.75, 2.0]);
     assert_eq!(*override_ratios.borrow(), [1.25]);
 }
+
+/// widgets/view_test.dart:18. Separate root registration from the first
+/// descendant build rather than assuming either host runs them synchronously.
+#[test]
+fn starting_an_application_resolves_its_view_only_when_the_first_build_runs() {
+    let seen = Observations::default();
+    let mut app = Application::new_with_options(
+        WindowOptions {
+            initial_logical_size: Size::new(120., 80.),
+            ..WindowOptions::new("Initial view scope")
+        },
+        {
+            let seen = seen.clone();
+            move |_| observer(seen.clone())
+        },
+    )
+    .unwrap();
+    let primary = app.primary_window();
+    assert!(
+        seen.borrow().is_empty(),
+        "no descendant has built at registration"
+    );
+
+    app.handle_window_event(WindowEvent::platform(
+        primary,
+        PlatformEvent::Metrics(WindowMetrics::new(PhysicalSize::new(640, 400), 2.)),
+    ));
+    assert!(seen.borrow().is_empty(), "metrics do not run widget code");
+    frame(&mut app, primary);
+    let ready = seen.take();
+    let [Some(first)] = ready.as_slice() else {
+        panic!("one hosted first build, got {ready:?}");
+    };
+    assert_eq!(first.id, hosted_id(primary));
+    assert_eq!(first.metrics.physical_width(), 640);
+    assert_eq!(first.metrics.physical_height(), 400);
+    assert_eq!(first.metrics.scale_factor(), 2.);
+    assert_eq!(first.metrics.logical_size(), Size::new(320., 200.));
+    frame(&mut app, primary);
+    assert!(
+        seen.borrow().is_empty(),
+        "a quiet frame does not republish the view"
+    );
+}

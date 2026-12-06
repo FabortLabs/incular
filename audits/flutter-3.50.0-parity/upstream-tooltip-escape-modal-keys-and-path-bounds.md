@@ -99,8 +99,10 @@ child-before-parent chain.
 
 Pinned :762/:808 and the native guard fixture call the pop guard
 once on release and respect both results. The reference guards
-resolve immediately; native uses its synchronous boolean decision
-and compares settled route/marker presence, not future scheduling.
+resolve immediately; the initial native control used a synchronous
+boolean decision and compared settled route/marker presence.
+The [legacy async follow-up](#legacy-async-vetoes-on-modal-dismissal)
+now checks the actual mounted WillPopScope.
 Pinned :854/:883 also pair: the supplied onDismiss runs once
 instead of popping the route. Eight modal tests and focused
 pointer, raw-arena, transformed-gesture and menu controls passed.
@@ -163,12 +165,33 @@ Pinned :55/:67/:91/:105/:132 and the native static veils cover rear and
 foreground taps and hover plus a 20 px translucent foreground drag.
 Pinned :191/:222/:258/:288/:334 and the mounted outlet agree on press
 versus release, drag competition, and honoring both guard results.
-The tested native guards decide synchronously; the pinned WillPopScope
-callbacks resolve immediately. No fixture handler stands in for the
-native static default. A nested-outlet test proves it addresses only
+The original native boolean controls remain; the async follow-up
+uses the real legacy registration. No fixture handler stands in for
+the native static default. A nested-outlet test proves it addresses only
 the nearest outlet and cannot pop that outlet's sole route or fall
 through to an enclosing outlet. Pinned :380/:429 pair with explicit
 callbacks, which bypass the default pop.
+
+### Legacy async vetoes on modal dismissal
+
+All four unchanged Flutter WillPopScope originals passed again
+(:288/:334 and :762/:808). Two authored pinned probes then delay the
+decision on both static and animated barriers. Pressing does not
+call the veto. Releasing calls it once and leaves the route present
+while waiting. A denial keeps the route; an approval dismisses it.
+
+The mounted native baseline never entered the callback for an
+actual legacy guard. The default barrier now submits an async
+dismissal to its own mounted outlet. The owning driver lease and
+outlet identity prevent the queued tap from reaching another
+navigator or a replacement route. Route-owned barriers and Escape
+also consult the callback, without turning modal dismissal into a
+request to exit the application.
+
+All 38 focused native modal, availability, and nested Back checks
+passed, plus a focused recheck including the Escape input. These
+originals were already paired; this strengthens the evidence without
+adding original registration credit.
 
 Pinned :456/:499 pair for a locked unlabeled barrier and for zero-area
 layout. :1009 now exercises the static public type over a Click region.
@@ -219,9 +242,25 @@ a locked veil wins a stable tap on release, never on press or cancel. The
 mounted runtime now delivers that Alert to its bound service for both
 static and animated veils. An explicit Basic MouseRegion still prevents
 hover from leaking behind the veil while allowing the front drag to
-compete in the same gesture arena. This is partial platform parity: the
-tests observe request dispatch, not audio, and first-party native host
-playback is not yet wired. Unsupported hosts never play a substitute.
+compete in the same gesture arena.
+
+The desktop host forwards only Alert for a live window. The pinned
+[Windows handler](https://github.com/flutter/flutter/blob/ab2912035e160d9cad6306df307576da6128ebdb/engine/src/flutter/shell/platform/windows/platform_handler.cc)
+uses `MessageBeep(MB_OK)`, the pinned
+[macOS engine](https://github.com/flutter/flutter/blob/ab2912035e160d9cad6306df307576da6128ebdb/engine/src/flutter/shell/platform/darwin/macos/framework/Source/FlutterEngine.mm)
+uses `NSBeep()`, and the pinned
+[Linux handler](https://github.com/flutter/flutter/blob/ab2912035e160d9cad6306df307576da6128ebdb/engine/src/flutter/shell/platform/linux/fl_platform_handler.cc)
+asks GDK to beep. Incular uses the corresponding platform API on
+Windows and macOS, and the same default-volume XKB bell as
+[GDK's X11 backend](https://github.com/GNOME/gtk/blob/gtk-3-24/gdk/x11/gdkdisplay-x11.c).
+The shared host test verifies that Click and Tick do not ring, and
+that closing one window unbinds only that window's sound service.
+The Linux facade compiled, both pinned widget originals passed, and all
+30 focused native feedback, barrier and desktop routing checks passed.
+These are still partial platform comparisons: actual playback was not
+verified. Native Wayland does not yet have an equivalent of the
+[GDK compositor bell](https://github.com/GNOME/gtk/blob/gtk-3-24/gdk/wayland/gdkdisplay-wayland.c).
+Unsupported hosts never play a substitute.
 
 ### Legacy curve regression backfill
 
@@ -244,3 +283,112 @@ in the gesture library, with context “while handling a gesture”,
 and keeps the original typed error payload. The next contact invokes
 the callback normally. Existing user-facing callback formatting is
 unchanged. The three focused gesture and 22 Runtime tests passed.
+
+### Full alert request through a compatible host
+
+Both unchanged :159 and :630 registrations pass. The native comparison
+mounts the same static and animated locked barriers in front of a
+tappable target. A real contact sends nothing on press, then the
+released barrier prevents the target tap and emits exactly one
+`SystemSound.play` call on `flutter/platform` with argument
+`SystemSoundType.alert`. The test connects the runtime's bound sound
+service to the existing Flutter-compatible adapter and decoded mock
+messenger; it does not manufacture the alert from the expected value.
+
+All 23 focused modal tests passed, including the native host's typed
+alert, cancellation and shutdown controls. The originals are paired
+with a transport difference: Flutter uses its default binary messenger
+and Incular uses a window service with an explicitly bound adapter.
+This verifies requests only, not playback or Wayland support.
+
+## Implicit path contours and exceptional conic weights
+
+The pinned path probe sees the first line, quadratic, cubic, or conic
+begin at (0,0). After a contour closes, each of those verbs starts a
+new contour at the closed contour's first point, not its endpoint.
+Native line construction previously reached an uninitialized Kurbo
+subpath, and a conic after close could drop the whole new segment.
+
+A conic with nonpositive weight, including negative infinity, emits a
+line straight to its endpoint. Positive infinity and NaN instead emit
+two lines through the control point; the resulting open fill contains
+the sample (10,17). Weight one gives the ordinary quadratic. Both
+pinned cases and 18 focused native path tests passed. No original
+registration was added. Positive rational-conic public control bounds
+are a separate comparison from topology and containment.
+
+## Rational conic control bounds
+
+For a conic with control point (50,-70), Flutter reports top=-70 even
+though the drawn curve does not reach that point. Native previously
+reported top=-10.945432, from the approximation cubics. The new public
+bounds use the original conic control and endpoint rather than exposing
+the internal subdivision. Adding the path to a longer contour and
+translating or rotating it preserve the relevant controls, and
+weights 0.4, 2 and 1000 retain the same input bounds. Tight culling
+bounds and the interned mesh identity are still based on drawn geometry.
+
+The pinned probe and 27 focused native curve, stencil and clip tests
+passed. This authored comparison adds no original registration.
+
+## Relative path verbs
+
+The pinned probe uses relative line, quadratic, cubic, and conic commands
+on a new path, on an open path, and immediately after a close. The same
+endpoint delta reaches (18,7), (46,50), and (40,38) respectively. All
+control offsets use the point at entry to the verb. A relative move
+after the close starts at (26,37), and the next relative line ends at
+(44,44).
+
+The native builder now exposes all five relative commands and shares the
+absolute command path, including the original conic controls for bounds.
+The test compares the actual path representation against explicit
+absolute commands. The pinned probe and 20 focused native path checks
+passed; no original registration count changes.
+
+## Unused moves and redundant closes
+
+The pinned bounds probe moves to (90,100) and then to (20,30)
+without drawing in between. Only the second point contributes to
+bounds. After drawing to (35,52), neither absolute nor relative
+repositioning leaves the discarded point in the rectangle. Native
+previously kept both move coordinates. Repeated close is now
+idempotent and keeps the same native geometry identity; a real
+empty close still establishes its origin for a following line.
+
+Both pinned cases and 22 focused native path checks passed. This
+does not alter the intentionally optional bounds of a native path
+with no verbs at all.
+
+## A pending move keeps its position without expanding bounds
+
+After drawing a line from (1,2) to (4,6), Flutter lets a move to
+(22,24) become the current point while keeping the bounds at the
+original line. Closing the pending contour includes the move;
+drawing from it does too. A path with only its first move still
+reports that point. The native public bounds use the same rule,
+including paths that carry rational-conic controls. Drawing
+geometry and tight culling bounds are unchanged. The pinned
+probe and 23 focused native checks passed.
+
+## Adding and extending subpaths
+
+Adding a source path keeps its contours separate. Extending joins its
+first contour to the destination, and the source's later contours stay
+independent. A closed destination begins the join at its closed origin;
+an equal join point needs no connector. A source with just a move is
+not silently dropped: it changes the pending current point when added
+and draws a connector when extended. The native affine API applies
+the source transform before the offset, matching the pinned scaled
+and translated fixture. Perspective transforms are not covered.
+
+Both pinned cases and all 25 focused native path checks passed,
+including an equal-point join that preserves a rational conic's
+source control bounds.
+
+## Reusing a path builder
+
+Reset clears the recorded contours, pending move, and conic control
+metadata. The next relative line starts at the origin and interns as
+the same geometry as a fresh builder. The pinned Flutter reset probe
+and 26 focused native path checks passed.

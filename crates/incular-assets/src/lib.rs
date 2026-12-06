@@ -11,6 +11,7 @@ mod consolidate_response;
 mod manifest;
 mod network;
 pub mod notices;
+mod pending_asset_parse;
 mod root_bundle;
 pub use bundle::{
     AssetBundle, AssetError, CachingAssetBundle, DirectoryAssetBundle, MemoryAssetBundle,

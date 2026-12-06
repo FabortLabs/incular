@@ -70,6 +70,71 @@ fn overscroll_notification_source(
     Some((controller, style, direction))
 }
 
+type GridOverscrollSources<'a> =
+    [Option<(&'a ScrollController, OverscrollStyle, AxisDirection)>; 2];
+
+fn grid_overscroll_sources(kind: &RenderKind) -> GridOverscrollSources<'_> {
+    let RenderKind::TwoDimensionalScrollView { config } = kind else {
+        return [None; 2];
+    };
+    let [(horizontal, ..), (vertical, ..)] = config.scroll_interactions();
+    let (horizontal_direction, vertical_direction) = config.axis_directions();
+    let [horizontal_style, vertical_style] = config.overscroll_styles;
+    [
+        (horizontal_style != OverscrollStyle::None).then_some((
+            horizontal,
+            horizontal_style,
+            horizontal_direction,
+        )),
+        (vertical_style != OverscrollStyle::None).then_some((
+            vertical,
+            vertical_style,
+            vertical_direction,
+        )),
+    ]
+}
+
+fn refresh_overscroll_registration(
+    registration: &mut Option<OverscrollIndicatorRegistration>,
+    source: Option<(&ScrollController, OverscrollStyle, AxisDirection)>,
+    viewport: Size,
+    dispatcher: &crate::NotificationDispatcher,
+) -> bool {
+    let Some((controller, style, direction)) = source else {
+        return registration.take().is_some();
+    };
+    if let Some(retained) = registration.as_ref()
+        && &retained.controller == controller
+        && retained.indicator.update_style(style)
+    {
+        retained.indicator.set_axis_direction(direction);
+        retained.indicator.set_viewport(viewport);
+        retained.indicator.set_dispatcher(dispatcher.clone());
+        return false;
+    }
+    // A new kind or controller must not inherit the old pull, glow or spring.
+    // Replacing this registration also drops the old controller listener.
+    let indicator = Rc::new(ScrollOverscrollIndicator::new(direction, style));
+    indicator.set_viewport(viewport);
+    indicator.set_dispatcher(dispatcher.clone());
+    let weak = Rc::downgrade(&indicator);
+    let subscription = controller.add_listener(move |notification| {
+        if notification.depth == 0
+            && let Some(indicator) = weak.upgrade()
+        {
+            indicator.handle(&notification);
+        }
+        false
+    });
+    registration
+        .replace(OverscrollIndicatorRegistration {
+            indicator,
+            controller: controller.clone(),
+            _subscription: subscription,
+        })
+        .is_some()
+}
+
 // A raw ListWheelViewport only lays out rows; the scroll-view wrapper
 // delivers the scroll position's notifications.
 fn wheel_notification_controller(kind: &RenderKind) -> Option<&ScrollController> {
@@ -355,6 +420,24 @@ fn bind_scrollable_scope_to_owner(scope: Option<&InheritedScopeValue>, owner: El
 struct DesiredDynamicChild<K> {
     key: K,
     widget: Widget,
+}
+
+/// Row packing is not a scope for GridView tile identity. Park only
+/// materialized tiles whose physical owner will change.
+pub(super) struct GridTileReflow {
+    owner: ElementId,
+    // A freshly generated cell descriptor disambiguates equal tile
+    // indexes in sibling grids. Holding it keeps the address live.
+    tiles: FastHashMap<*const WidgetKind, (Widget, ElementId, ElementId)>,
+    // On a switch to packed rows, the user widget goes inside a newly
+    // generated cell. Match that cell's descriptor, not the user key.
+    inside_cell: FastHashMap<*const WidgetKind, (Widget, ElementId)>,
+    // On a switch out of packed rows, the user widget becomes a direct
+    // viewport child. Its desired position is unique even without a key.
+    direct: FastHashMap<usize, ElementId>,
+    // When ownership changes, a synthetic row and a user-authored Row
+    // may otherwise look compatible at the same generated slot.
+    replaced_roots: FastHashSet<ElementId>,
 }
 
 struct DynamicChildResult<K> {
@@ -801,6 +884,21 @@ impl WidgetTree {
     /// Ordinary value updates never walk the subtree; they invalidate exact
     /// subscribers through the retained dependency tracker.
     pub(super) fn rebind_inherited_subtree(&mut self, root: ElementId, reactivated: bool) {
+        self.rebind_inherited_subtree_inner(root, reactivated, false);
+    }
+
+    pub(super) fn rebind_inherited_grid_tile(&mut self, root: ElementId) {
+        // Moving between synthetic grid parents is not a logical rebuild.
+        // Rebind real inherited readers, but keep unaffected builder caches.
+        self.rebind_inherited_subtree_inner(root, false, true);
+    }
+
+    fn rebind_inherited_subtree_inner(
+        &mut self,
+        root: ElementId,
+        reactivated: bool,
+        preserve_unaffected_builds: bool,
+    ) {
         let mut work = vec![root];
         while let Some(id) = work.pop() {
             let Some(element) = self.elements.get(id.0) else {
@@ -815,6 +913,14 @@ impl WidgetTree {
             let old_render = element.render_context.clone();
             let had_inherited_build_dependencies = old_build.dependency_count() != 0;
             let widget = element.widget.clone();
+            if reactivated
+                && let WidgetKind::LayoutBuilder {
+                    retained: Some(slot),
+                    ..
+                } = widget.kind()
+            {
+                slot.change_attachment(true);
+            }
             let render = element.render;
             let children = element.children.clone();
             old_build.clear_dependencies();
@@ -884,7 +990,7 @@ impl WidgetTree {
                     && matches!(widget.kind(), WidgetKind::LayoutBuilder {
                         retained: Some(slot), ..
                     } if slot.rebuild_on_reactivation());
-                if !reactivated
+                if (!reactivated && !preserve_unaffected_builds)
                     || stateful_reactivation
                     || had_inherited_build_dependencies
                     || dependency_effect_pending
@@ -999,7 +1105,26 @@ impl WidgetTree {
         let Some(parent) = self.parent(id) else {
             return;
         };
-        let render = self.element_live(parent, "updated child's parent").render;
+        let parent_element = self.element_live(parent, "updated child's parent");
+        let render = parent_element.render;
+        let explicit_vicinity = if source == SliverKeepAliveSource::Explicit
+            && self
+                .render_live(render, "updated child's parent")
+                .two_dimensional_state()
+                .is_some()
+        {
+            parent_element
+                .children
+                .iter()
+                .position(|child| *child == id)
+                .and_then(|index| parent_element.advanced_child_keys().get(index))
+                .and_then(|key| match key {
+                    AdvancedChildKey::TwoDimensional(vicinity) => Some(*vicinity),
+                    _ => None,
+                })
+        } else {
+            None
+        };
         if let Some(state) = self
             .renders
             .get_mut(render.0)
@@ -1010,7 +1135,20 @@ impl WidgetTree {
                     .elements
                     .get(id.0)
                     .is_some_and(|cell| cell.widget.has_automatic_keep_alive_scope());
-            if accept && state.update_keep_alive(id, source, keep_alive) {
+            if let Some(vicinity) = explicit_vicinity
+                && let Some(cached) = state
+                    .viewport
+                    .as_mut()
+                    .and_then(|viewport| viewport.cached_child_mut(vicinity))
+            {
+                // Keep the parent data with the cached descriptor so an
+                // unrelated scroll pass cannot replay the old request.
+                *cached = cached.clone().with_keep_alive_request(keep_alive);
+            }
+            if accept
+                && state.update_keep_alive(id, source, keep_alive)
+                && (source != SliverKeepAliveSource::Explicit || !keep_alive)
+            {
                 self.mark_render_dirty(render, DirtyFlags::LAYOUT, true);
             }
             return;
@@ -1127,10 +1265,10 @@ impl WidgetTree {
         while let Some(next) = work.pop() {
             match next {
                 MountWork::Create { parent, mut widget } => {
-                    // A global key already owned elsewhere moves that
-                    // element here instead of mounting a new one.
+                    // A retained tile or a global key can bring its element
+                    // from another parent instead of mounting a new one.
                     if let Some(owner) = parent
-                        && let Some(id) = self.retake_global_element(owner, &widget)?
+                        && let Some(id) = self.retake_moving_element(owner, &widget)?
                     {
                         if root.is_none() {
                             root = Some(id);
@@ -1347,13 +1485,18 @@ impl WidgetTree {
 
     #[cfg(debug_assertions)]
     pub(super) fn register_layer_debug_creator(&mut self, id: ElementId, widget: &Widget) {
+        let creator = incular_rendering::LayerDebugCreator {
+            tree_id: self.tree_id(),
+            element: id.0,
+            widget_type: widget.debug_type_name(),
+        };
         if let Some(layer) = self.render_compositing_layer(id) {
-            let creator = incular_rendering::LayerDebugCreator {
-                tree_id: self.tree_id(),
-                element: id.0,
-                widget_type: widget.debug_type_name(),
-            };
             self.compositor.set_debug_creator(layer, creator);
+        }
+        if let Some(render) = self.render_id(id).and_then(|id| self.renders.get(id.0)) {
+            render.object.layers.visit_image_filter_layer_ids(|layer| {
+                self.compositor.set_debug_creator(layer, creator);
+            });
         }
     }
 
@@ -1590,9 +1733,10 @@ impl WidgetTree {
             // descendants and independently scheduled layout work remain live.
             let element = self.element_live_mut(id, "skipped element must remain live");
             #[cfg(feature = "devtools")]
-            element
-                .widget
-                .set_inspector_source(widget.inspector_source());
+            element.widget.set_inspector_source(
+                widget.inspector_source(),
+                widget.inspector_source_is_framework(),
+            );
             element.dirty.remove(DirtyFlags::BUILD);
             self.diagnostics.identical_child_bailouts += 1;
             return Ok(false);
@@ -1693,6 +1837,8 @@ impl WidgetTree {
             && old.controller() != new.controller()
         {
             self.static_selections.remove(&id);
+            self.pending_pointer_selection_edges.remove(&id);
+            self.paragraph_word_origins.remove(&id);
             self.selection_keep_alives.remove(&id);
             self.selection_paint_order.remove(&id);
             let old = old.controller();
@@ -1928,6 +2074,10 @@ impl WidgetTree {
             };
             let content_transform = self.content_transform(render);
             layers.update_from_kind(&mut self.compositor, &new_kind, size, content_transform);
+            #[cfg(debug_assertions)]
+            if matches!(new_kind, RenderKind::ImageFilterChain { .. }) {
+                self.register_layer_debug_creator(id, widget);
+            }
             if let Some(alpha) = super::painting::effective_opacity(&new_kind) {
                 self.update_render_opacity(render, alpha);
             }
@@ -1936,9 +2086,17 @@ impl WidgetTree {
                 self.sync_fitted_clip(render);
             }
             if invalidation.contains(Invalidation::COMPOSITE) {
-                if matches!(new_kind, RenderKind::Scroll { .. }) {
-                    let offset = self.child_content_transform(render).translation_offset();
-                    self.sync_single_child_scroll_clip(render, offset);
+                if let RenderKind::Scroll {
+                    controller,
+                    axis,
+                    reverse,
+                    ..
+                } = &new_kind
+                {
+                    self.sync_single_child_scroll_clip(
+                        render,
+                        scroll_translation(controller, *axis, *reverse),
+                    );
                 }
                 self.diagnostics.compositor_only_updates += 1;
                 #[cfg(feature = "devtools")]
@@ -2192,12 +2350,14 @@ impl WidgetTree {
                     columns: before,
                     explicit_row_keys: old_keys,
                     row_decoration_slots: old_slots,
+                    sparse_grid: None,
                     ..
                 },
                 WidgetKind::Table {
                     columns: after,
                     explicit_row_keys: new_keys,
                     row_decoration_slots: new_slots,
+                    sparse_grid: None,
                     ..
                 },
             ) if before != after || old_keys.is_some() || new_keys.is_some() => {
@@ -2251,7 +2411,48 @@ impl WidgetTree {
             // the same mounted children.
             self.sync_render_children(id);
         }
-        self.sync_raw_input_state(id);
+        match (old.kind(), widget.kind()) {
+            (
+                WidgetKind::RawInput { kind: before, .. },
+                WidgetKind::RawInput { kind: after, .. },
+            ) if old.semantic_properties().callbacks.gesture_policy
+                != widget.semantic_properties().callbacks.gesture_policy
+                && matches!(
+                    before.as_ref(),
+                    crate::raw_input::RawInputKind::RawGestureDetector { .. }
+                )
+                && matches!(
+                    after.as_ref(),
+                    crate::raw_input::RawInputKind::RawGestureDetector { .. }
+                ) =>
+            {
+                // If the filter temporarily removes the detector's semantic
+                // node, reserve its ID. Re-exposing a gesture restores it
+                // even if the descriptor also supplied new handlers.
+                if widget
+                    .semantic_properties()
+                    .callbacks
+                    .gesture_policy
+                    .is_some()
+                    && matches!(
+                        after.as_ref(),
+                        crate::raw_input::RawInputKind::RawGestureDetector {
+                            exclude_from_semantics: false,
+                            ..
+                        }
+                    )
+                    && let Some(&semantic) = self.semantic_ids.get(&id)
+                {
+                    self.semantic_parking_candidates.insert(semantic, id);
+                }
+                // Filter-only changes must not reinitialize a factory that
+                // may still be handling a pointer.
+                if before != after || self.input.layout_gesture_factories.contains_key(&id) {
+                    self.sync_raw_input_state(id);
+                }
+            }
+            _ => self.sync_raw_input_state(id),
+        }
         #[cfg(feature = "devtools")]
         self.devtools_trace_end(trace);
         Ok(true)
@@ -2535,10 +2736,40 @@ impl WidgetTree {
                 "sliver viewport render must have a live element owner",
             )
         });
-        let old_ids = {
-            let element = self.element_live(element_id, "sliver viewport element must remain live");
-            element.sliver_child_ids().to_vec()
+        let (old_ids, mut packed_grids) = {
+            let element =
+                self.element_live_mut(element_id, "sliver viewport element must remain live");
+            (
+                element.sliver_child_ids().to_vec(),
+                element
+                    .scrolling_state
+                    .as_mut()
+                    .and_then(|state| state.packed_grids.as_mut())
+                    .map(|grids| std::mem::take(&mut grids.scratch))
+                    .unwrap_or_default(),
+            )
         };
+        config.delegate.packed_grids(&mut packed_grids);
+        let reflow: FastHashMap<_, _> = self
+            .element_live(element_id, "grid viewport")
+            .scrolling_state
+            .as_ref()
+            .and_then(|state| state.packed_grids.as_ref())
+            .into_iter()
+            .flat_map(|grids| grids.last.iter())
+            .filter_map(|previous| {
+                let scope = previous.path.scope_path();
+                packed_grids
+                    .binary_search_by_key(&scope, |grid| grid.path.scope_path())
+                    .ok()
+                    .and_then(|slot| {
+                        let current = &packed_grids[slot];
+                        (current.identity == previous.identity
+                            && (current.columns != previous.columns || !current.moves.is_empty()))
+                        .then_some((scope, (previous.columns, current.columns)))
+                    })
+            })
+            .collect();
         let mut scope = {
             let state = self
                 .elements
@@ -2583,10 +2814,89 @@ impl WidgetTree {
         if let Some(scope) = scope {
             scope.finish();
         }
-        let reconciled =
-            self.reconcile_dynamic_children(element_id, &old_ids, desired, true, |key| {
-                GeneratedChildIdentity::Sliver(format!("{key:?}"))
-            })?;
+        let identity = |key: &SliverChildId| GeneratedChildIdentity::Sliver(format!("{key:?}"));
+        let previous = self
+            .element_live(element_id, "grid viewport")
+            .scrolling_state
+            .as_ref()
+            .and_then(|state| state.packed_grids.as_ref());
+        for grid in packed_grids
+            .iter_mut()
+            .filter(|grid| !grid.rebuilds.is_empty())
+        {
+            if !previous.is_some_and(|previous| {
+                previous
+                    .last
+                    .iter()
+                    .any(|old| old.path == grid.path && old.identity == grid.identity)
+            }) {
+                grid.rebuilds.clear();
+            }
+        }
+        let mut grid_moves = FastHashMap::default();
+        for grid in &mut packed_grids {
+            let scope = grid.path.scope_path();
+            if reflow.contains_key(&scope) {
+                grid_moves.extend(grid.moves.drain(..).map(|(old, new)| ((scope, old), new)));
+            } else {
+                grid.moves.clear();
+            }
+        }
+        let has_grid_rebuilds = packed_grids.iter().any(|grid| !grid.rebuilds.is_empty());
+        let reconciled = if !reflow.is_empty() || has_grid_rebuilds {
+            let previous = self.grid_tile_reflow.take();
+            let result = self.with_global_key_transaction(|tree| {
+                tree.reconcile_dynamic_children_inner(
+                    element_id,
+                    &old_ids,
+                    desired,
+                    true,
+                    identity,
+                    |tree, desired| {
+                        if has_grid_rebuilds {
+                            tree.with_pre_layout_key_claims(|tree| {
+                                tree.rebuild_cached_grid_children(
+                                    element_id,
+                                    &old_ids,
+                                    &mut packed_grids,
+                                )
+                            })?;
+                        }
+                        if !reflow.is_empty() {
+                            tree.park_reflowing_grid_tiles(
+                                element_id,
+                                &reflow,
+                                &grid_moves,
+                                &old_ids,
+                                desired,
+                            );
+                        }
+                        Ok(())
+                    },
+                )
+            });
+            let remaining = std::mem::replace(&mut self.grid_tile_reflow, previous);
+            if let Some(remaining) = remaining {
+                let leftover = remaining
+                    .tiles
+                    .into_values()
+                    .map(|(_, id, _)| id)
+                    .chain(remaining.inside_cell.into_values().map(|(_, id)| id))
+                    .chain(remaining.direct.into_values());
+                for id in leftover {
+                    if self
+                        .elements
+                        .get(id.0)
+                        .is_some_and(|entry| entry.parent.is_none())
+                    {
+                        self.unmount_element(id);
+                    }
+                }
+            }
+            result?
+        } else {
+            self.reconcile_dynamic_children(element_id, &old_ids, desired, true, identity)?
+        };
         // Identity-established measurements: reused elements carry
         // their retained size into unseeded slots; fresh mounts demote
         // transferred guesses, fresh seeds always stand. Reports
@@ -2678,6 +2988,11 @@ impl WidgetTree {
         element.children = reconciled.children;
         let scrolling = element.scrolling_state_mut();
         scrolling.sliver_child_ids = reconciled.keys;
+        if !packed_grids.is_empty() || scrolling.packed_grids.is_some() {
+            let grids = scrolling.packed_grids.get_or_insert_with(Box::default);
+            grids.scratch = std::mem::replace(&mut grids.last, packed_grids);
+            grids.scratch.clear();
+        }
         // Refill the retained buffers so steady-state passes reuse capacity.
         scrolling.sliver_child_semantic_indices.clear();
         scrolling.sliver_overlay_ids.clear();
@@ -2718,6 +3033,279 @@ impl WidgetTree {
         Ok(mapping_changed)
     }
 
+    fn rebuild_cached_grid_children(
+        &mut self,
+        owner: ElementId,
+        old_rows: &[SliverChildId],
+        grids: &mut [crate::scrolling::PackedGridReport],
+    ) -> Result<(), TreeError> {
+        let mut cells = FastHashMap::default();
+        let owner = self.element_live(owner, "grid viewport");
+        for (&row, &id) in owner.children.iter().zip(old_rows) {
+            let path = id.scope_path();
+            if !grids
+                .binary_search_by_key(&path, |grid| grid.path.scope_path())
+                .is_ok_and(|slot| !grids[slot].rebuilds.is_empty())
+            {
+                continue;
+            }
+            let row = self.element_live(row, "grid row");
+            for &cell in &row.children {
+                let widget = &self.element_live(cell, "grid cell").widget;
+                if let Some(Key::GridCell(index)) = widget.key() {
+                    cells.insert((path, *index), cell);
+                }
+            }
+        }
+        for grid in grids {
+            for (index, widget) in grid.rebuilds.drain(..) {
+                let Some(&cell) = cells.get(&(grid.path.scope_path(), index)) else {
+                    continue;
+                };
+                let mut cell_widget = self
+                    .element_live(cell, "rebuilding cached grid cell")
+                    .widget
+                    .clone();
+                let WidgetKind::Constrained { child, .. } = cell_widget.kind_mut() else {
+                    continue;
+                };
+                *child = Some(widget);
+                self.update_existing(cell, &cell_widget)?;
+                let mut work = self
+                    .element_live(cell, "rebuilt grid cell")
+                    .children
+                    .clone();
+                while let Some(id) = work.pop() {
+                    let element = self.element_live(id, "cached grid descendant");
+                    if matches!(
+                        element.widget.kind(),
+                        WidgetKind::LayoutBuilder {
+                            constraint_dependent: false,
+                            ..
+                        }
+                    ) {
+                        let render = element.render;
+                        let constraints = self
+                            .render_live(render, "cached grid child render")
+                            .constraints
+                            .unwrap_or_else(|| Constraints::tight(Size::ZERO));
+                        self.reconcile_retained_builder_before_layout(render, constraints)?;
+                    }
+                    work.extend(
+                        self.element_live(id, "rebuilt grid descendant")
+                            .children
+                            .iter()
+                            .rev(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn park_reflowing_grid_tiles(
+        &mut self,
+        owner: ElementId,
+        scopes: &FastHashMap<u32, (usize, usize)>,
+        grid_moves: &FastHashMap<(u32, usize), usize>,
+        old_rows: &[SliverChildId],
+        desired: &[DesiredDynamicChild<SliverChildId>],
+    ) {
+        let mut packed_destinations = FastHashMap::default();
+        let mut direct_destinations = FastHashMap::default();
+        for (position, new) in desired.iter().enumerate() {
+            let scope = new.key.scope_path();
+            let Some(&(_, new_columns)) = scopes.get(&scope) else {
+                continue;
+            };
+            if new_columns == 0 {
+                if let Some(index) = new.key.item_index() {
+                    direct_destinations.insert((scope, index), (position, &new.widget));
+                }
+            } else {
+                for cell in new.widget.children_refs() {
+                    if let Some(Key::GridCell(index)) = cell.key() {
+                        packed_destinations.insert((scope, *index), (new.key, cell));
+                    }
+                }
+            }
+        }
+        let mut reflow = GridTileReflow {
+            owner,
+            tiles: FastHashMap::default(),
+            inside_cell: FastHashMap::default(),
+            direct: FastHashMap::default(),
+            replaced_roots: FastHashSet::default(),
+        };
+        let move_destinations: FastHashSet<_> = grid_moves
+            .iter()
+            .map(|(&(scope, _), &to)| (scope, to))
+            .collect();
+        let mut displaced = Vec::new();
+        let parent = self.element_live(owner, "grid viewport");
+        for (&outer_id, &row) in parent.children.iter().zip(old_rows) {
+            let scope = row.scope_path();
+            let Some(&(old_columns, new_columns)) = scopes.get(&scope) else {
+                continue;
+            };
+            if old_columns == 0 || new_columns == 0 {
+                reflow.replaced_roots.insert(outer_id);
+            }
+            let outer = self.element_live(outer_id, "grid viewport child");
+            let compatible =
+                |old: &Widget, new: &Widget| old.key() == new.key() && old.type_() == new.type_();
+            if old_columns == 0 {
+                if let Some(index) = row.item_index()
+                    && let Some(&(_, cell)) = packed_destinations.get(&(scope, index))
+                    && let Some(child) = cell.children_refs().into_iter().next()
+                    && compatible(&outer.widget, child)
+                {
+                    reflow
+                        .inside_cell
+                        .insert(std::ptr::from_ref(cell.kind()), (cell.clone(), outer_id));
+                }
+                continue;
+            }
+            for &tile in &outer.children {
+                let cell = self.element_live(tile, "packed grid tile");
+                let Some(Key::GridCell(index)) = cell.widget.key() else {
+                    continue;
+                };
+                if new_columns == 0 {
+                    let Some(&child) = cell.children.first() else {
+                        continue;
+                    };
+                    let old_widget = &self.element_live(child, "grid cell contents").widget;
+                    let destination = grid_moves.get(&(scope, *index)).copied().unwrap_or(*index);
+                    if let Some(&(position, widget)) =
+                        direct_destinations.get(&(scope, destination))
+                        && compatible(old_widget, widget)
+                    {
+                        reflow.direct.insert(position, child);
+                    }
+                } else {
+                    let movement = grid_moves.get(&(scope, *index)).copied();
+                    if movement.is_none() && move_destinations.contains(&(scope, *index)) {
+                        // The old occupant cannot claim the incoming tile's
+                        // generated slot, even when its row also changes.
+                        displaced.push((outer_id, tile));
+                        continue;
+                    }
+                    let destination_index = movement.unwrap_or(*index);
+                    if let Some(&(destination, widget)) =
+                        packed_destinations.get(&(scope, destination_index))
+                        && (destination != row || destination_index != *index)
+                    {
+                        reflow.tiles.insert(
+                            std::ptr::from_ref(widget.kind()),
+                            (widget.clone(), tile, outer_id),
+                        );
+                    } else if move_destinations.contains(&(scope, *index)) {
+                        // The generated slot now belongs to another keyed
+                        // child. Retire its old occupant before the new
+                        // row can reuse that slot instead of the mover.
+                        displaced.push((outer_id, tile));
+                    }
+                }
+            }
+        }
+        if reflow.tiles.is_empty()
+            && reflow.inside_cell.is_empty()
+            && reflow.direct.is_empty()
+            && reflow.replaced_roots.is_empty()
+            && displaced.is_empty()
+        {
+            return;
+        }
+        let moving = reflow
+            .tiles
+            .values()
+            .map(|(_, id, _)| *id)
+            .chain(reflow.inside_cell.values().map(|(_, id)| *id))
+            .chain(reflow.direct.values().copied());
+        for tile in moving {
+            self.detach_element_parent_link(tile);
+            self.clear_render_parent(tile);
+        }
+        for (row, cell) in displaced {
+            self.retire_element(cell, row);
+            self.element_live_mut(row, "displaced grid cell's row")
+                .children
+                .retain(|&child| child != cell);
+            self.sync_render_children(row);
+        }
+        self.grid_tile_reflow = Some(Box::new(reflow));
+    }
+
+    fn retake_moving_element(
+        &mut self,
+        parent: ElementId,
+        widget: &Widget,
+    ) -> Result<Option<ElementId>, TreeError> {
+        let descriptor = std::ptr::from_ref(widget.kind());
+        if matches!(widget.key(), Some(Key::GridCell(_)))
+            && let Some(reflow) = self.grid_tile_reflow.as_ref()
+            && self.parent(parent) == Some(reflow.owner)
+            && let Some((destination, id, old_row)) = reflow.tiles.get(&descriptor)
+            && destination.ptr_eq(widget)
+        {
+            let id = *id;
+            // A packed row is internal layout, not a logical widget detach.
+            // Identical inherited scopes can keep their existing subscriptions,
+            // including those from explicit children just rebuilt this pass.
+            let row = self.element_live(parent, "new packed grid row");
+            let shares_environment = self.elements.get(old_row.0).is_some_and(|old| {
+                old.build_context
+                    .shares_environment_with(&row.build_context)
+                    && old
+                        .render_context
+                        .shares_environment_with(&row.render_context)
+            });
+            if shares_environment {
+                self.adopt_grid_cell_in_same_environment(id, parent, widget)?;
+            } else {
+                self.adopt_detached_element(id, parent, widget, false)?;
+            }
+            self.grid_tile_reflow
+                .as_mut()
+                .unwrap()
+                .tiles
+                .remove(&descriptor);
+            return Ok(Some(id));
+        }
+        if let Some(reflow) = self.grid_tile_reflow.as_ref()
+            && let Some(row) = self.parent(parent)
+            && self.parent(row) == Some(reflow.owner)
+            && let Some(entry) = self.elements.get(parent.0)
+            && matches!(entry.widget.key(), Some(Key::GridCell(_)))
+            && let cell = std::ptr::from_ref(entry.widget.kind())
+            && let Some((destination, id)) = reflow.inside_cell.get(&cell)
+            && destination.ptr_eq(&entry.widget)
+            && destination
+                .children_refs()
+                .into_iter()
+                .next()
+                .is_some_and(|child| child.ptr_eq(widget))
+        {
+            let id = *id;
+            // The row now owns viewport clipping and visibility. Do not
+            // carry the direct tile's stale viewport presentation inward.
+            let render = self.element_live(id, "moving grid tile").render;
+            let node = self.render_live_mut(render, "moving grid tile render");
+            node.parked = false;
+            node.sliver_cache_only = false;
+            node.parent_sliver_layers = None;
+            self.adopt_detached_element(id, parent, widget, false)?;
+            self.grid_tile_reflow
+                .as_mut()
+                .unwrap()
+                .inside_cell
+                .remove(&cell);
+            return Ok(Some(id));
+        }
+        self.retake_global_element(parent, widget)
+    }
+
     /// Reconciles children materialized by one of the renderer-independent
     /// advanced scrolling algorithms. The algorithm-owned key is kept
     /// separately from the widget key because a lazy child can move in and
@@ -2756,8 +3344,13 @@ impl WidgetTree {
             let render = self
                 .element_live(element_id, "2D viewport cell owner")
                 .render;
+            let mut explicit = Vec::new();
             for (index, &child) in reconciled.children.iter().enumerate() {
-                let child_render = self.element_live(child, "mounted 2D cell").render;
+                let entry = self.element_live(child, "mounted 2D cell");
+                if entry.widget.explicit_keep_alive_request() {
+                    explicit.push(child);
+                }
+                let child_render = entry.render;
                 let node = self.render_live_mut(child_render, "mounted 2D cell render");
                 let parked = index >= active_grid.len();
                 let cache_only = active_grid
@@ -2776,11 +3369,15 @@ impl WidgetTree {
                 .get_mut(render.0)
                 .and_then(|node| node.two_dimensional_state_mut())
                 .expect("2D viewport owns its cell retention");
-            state.keep_alive.retain(|cell, _| {
+            state.retain_mounted_keep_alive(|cell| {
                 elements
                     .get(cell.0)
-                    .is_some_and(|entry| entry.parent == Some(element_id))
+                    .filter(|entry| entry.parent == Some(element_id))
+                    .map(|entry| entry.widget.explicit_keep_alive_request())
             });
+            for cell in explicit {
+                state.update_keep_alive(cell, SliverKeepAliveSource::Explicit, true);
+            }
         }
         let element =
             self.element_live_mut(element_id, "advanced scrolling element must remain live");
@@ -2806,7 +3403,14 @@ impl WidgetTree {
         K: Clone + Eq + std::hash::Hash,
     {
         self.with_global_key_transaction(|tree| {
-            tree.reconcile_dynamic_children_inner(owner, old_keys, desired, account_items, identity)
+            tree.reconcile_dynamic_children_inner(
+                owner,
+                old_keys,
+                desired,
+                account_items,
+                identity,
+                |_, _| Ok(()),
+            )
         })
     }
 
@@ -2817,6 +3421,7 @@ impl WidgetTree {
         desired: Vec<DesiredDynamicChild<K>>,
         account_items: bool,
         identity: impl Fn(&K) -> GeneratedChildIdentity,
+        before_mutation: impl FnOnce(&mut Self, &[DesiredDynamicChild<K>]) -> Result<(), TreeError>,
     ) -> Result<DynamicChildResult<K>, TreeError>
     where
         K: Clone + Eq + std::hash::Hash,
@@ -2870,6 +3475,7 @@ impl WidgetTree {
         // contract: duplicates fail here, before any mutation, rather
         // than aliasing one element twice or mounting silently.
         self.check_keys_borrowed(Some(owner), None, desired.iter().map(|child| &child.widget))?;
+        before_mutation(self, &desired)?;
         // Transaction-local keyed index over retained widget keys. Each
         // old element is filed once and keyed moves pop, so an old
         // element is handed out at most once without rescanning.
@@ -2878,6 +3484,11 @@ impl WidgetTree {
             if let Some(key) = self
                 .elements
                 .get(id.0)
+                .filter(|_| {
+                    !self.grid_tile_reflow.as_ref().is_some_and(|grid| {
+                        grid.owner == owner && grid.replaced_roots.contains(&id)
+                    })
+                })
                 .and_then(|element| element.widget.key().cloned())
             {
                 keyed_index.entry(key).or_default().push(id);
@@ -2908,8 +3519,34 @@ impl WidgetTree {
             // The filter enforces one-element-once structurally,
             // falling through instead of aliasing.
             let old_at_key = existing.get(&key).copied();
-            let (child, origin) = if let Some(candidate) = old_at_key
+            let transferred_tile = self
+                .grid_tile_reflow
+                .as_ref()
+                .filter(|grid| grid.owner == owner)
+                .and_then(|grid| grid.direct.get(&new_position).copied());
+            let (child, origin) = if let Some(tile) = transferred_tile {
+                self.adopt_detached_element(tile, owner, &widget, false)
+                    .map_err(|source| TreeError::InvalidGeneratedChild {
+                        owner,
+                        child: identity(&key),
+                        source: Box::new(source),
+                    })?;
+                self.grid_tile_reflow
+                    .as_mut()
+                    .unwrap()
+                    .direct
+                    .remove(&new_position);
+                self.element_live_mut(owner, "adopted grid tile owner")
+                    .children
+                    .push(tile);
+                (tile, ChildProvenance::Reused { moved: true })
+            } else if let Some(candidate) = old_at_key
                 .filter(|candidate| !retained.contains(candidate))
+                .filter(|candidate| {
+                    !self.grid_tile_reflow.as_ref().is_some_and(|grid| {
+                        grid.owner == owner && grid.replaced_roots.contains(candidate)
+                    })
+                })
                 .filter(|candidate| self.compatible(*candidate, &widget))
             {
                 self.update_existing(candidate, &widget).map_err(|source| {
@@ -3112,6 +3749,7 @@ impl WidgetTree {
             sensitivity,
             sensitivity_ready,
             preview_constraint_callback,
+            layout_gesture_replacement_allowed,
         ) = {
             let element = self.element_live(element_id, "layout-builder element must remain live");
             let WidgetKind::LayoutBuilder {
@@ -3163,9 +3801,13 @@ impl WidgetTree {
                 sensitivity,
                 sensitivity.is_none_or(|desired| self.sensitive_child_ready(element, desired)),
                 self.preview_layout_active && *constraint_dependent,
+                !before_layout && *constraint_dependent,
             )
         };
-        if !before_layout && revision_value != previous_revision {
+        if !before_layout
+            && revision_value != previous_revision
+            && !self.is_selection_accessory_layout_boundary(id)
+        {
             // A revision-driven rebuild carries new content (not new
             // constraints): invalidate the enclosing sliver measurement so it
             // revalidates unbounded. Constraints-driven rebuilds from
@@ -3175,6 +3817,16 @@ impl WidgetTree {
             self.invalidate_enclosing_sliver_measurement(element_id);
         }
         self.run_dependency_effect(element_id);
+        // A retained builder can run during layout without receiving a new
+        // descriptor. Trace its actual callback, not its dirty request, the
+        // dependency effect, or a cached or deferred placeholder.
+        #[cfg(feature = "devtools")]
+        let build_trace = if sensitivity_ready && failure.is_none() {
+            self.devtools_trace_begin_element(element_id, TracePhase::Build)
+        } else {
+            None
+        };
+        let pending_gesture_replacement = RefCell::new(None);
         let child = build_context.build(|context| {
             if !sensitivity_ready {
                 return Ok(crate::SizedBox::shrink().into());
@@ -3185,6 +3837,11 @@ impl WidgetTree {
             #[cfg(debug_assertions)]
             let _active_target = self.build_invalidation.enter(element_id);
             let context = BuildContext::for_layout_builder(context, self, element_id);
+            let context = if layout_gesture_replacement_allowed {
+                context.with_raw_gesture_replacement(&pending_gesture_replacement)
+            } else {
+                context
+            };
             // Flutter builds ordinary Builder children before layout. Even
             // when Incular materializes one here, only a constraint-dependent
             // builder should report a preview layout failure.
@@ -3197,6 +3854,7 @@ impl WidgetTree {
             Ok(crate::ErrorWidget::recover_build(
                 || builder(&context, constraints),
                 || {
+                    pending_gesture_replacement.take();
                     let widget = &self
                         .element_live(element_id, "layout-builder owner remains live")
                         .widget;
@@ -3214,7 +3872,10 @@ impl WidgetTree {
                     )
                 },
             ))
-        })?;
+        });
+        #[cfg(feature = "devtools")]
+        self.devtools_trace_end(build_trace);
+        let child = child?;
         let owner = &self
             .element_live(element_id, "layout-builder element must remain live")
             .widget;
@@ -3226,6 +3887,7 @@ impl WidgetTree {
             Err(error) => {
                 use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
 
+                pending_gesture_replacement.take();
                 // A recursive descriptor is invalid user output, not a
                 // reconciliation invariant. Never mount that output.
                 let message = error.to_string();
@@ -3242,12 +3904,18 @@ impl WidgetTree {
             return Err(error.to_tree_error());
         }
         self.replace_layout_builder_child(element_id, child, previous_child_count)?;
+        if let Some(replacement) = pending_gesture_replacement.into_inner() {
+            self.apply_layout_gesture_replacement(replacement);
+        }
         if flush_dependencies {
             self.apply_inherited_invalidations();
         } else {
             self.apply_descendant_build_invalidations(element_id);
         }
-        if before_layout && self.render_needs_layout(id) == Some(true) {
+        if before_layout
+            && self.render_needs_layout(id) == Some(true)
+            && !self.is_selection_accessory_layout_boundary(id)
+        {
             self.invalidate_enclosing_sliver_measurement(element_id);
         }
         let confirmed = sensitivity.filter(|_| {
@@ -3356,9 +4024,11 @@ impl WidgetTree {
         {
             return false;
         }
-        let wanted_start = (physical - cache).max(0.);
+        let retained_origin = config.retained_scroll_origin.get();
+        let physical = physical - retained_origin;
+        let wanted_start = (physical - cache).max(-retained_origin);
         let wanted_end = (physical + viewport + cache)
-            .min(content_end)
+            .min(content_end - retained_origin)
             .max(wanted_start);
         let mut materialized_start = f32::INFINITY;
         let mut materialized_end = f32::NEG_INFINITY;
@@ -3380,7 +4050,9 @@ impl WidgetTree {
             // A reversed axis positions children mirrored inside the content;
             // the cache window is in scroll space.
             let child_start = if config.reverse {
-                config.controller.content_extent() - child_start - child_extent
+                sliver_mirror_origin(config.controller.content_extent())
+                    - child_start
+                    - child_extent
             } else {
                 child_start
             };
@@ -3401,11 +4073,18 @@ impl WidgetTree {
             // Coverage alone overlooks a page that was mounted during a
             // partial transition and has now moved completely out of cache.
             // Keep the compositor-only path while every page still overlaps.
-            if (config.evict_outside_cache || child_element.widget.keep_alive_request())
-                && child_extent > 0.
-                && (child_end <= wanted_start || child_start >= wanted_end)
-            {
-                return false;
+            if child_end <= wanted_start || child_start >= wanted_end {
+                if child_extent > 0.
+                    && (config.evict_outside_cache || child_element.widget.keep_alive_request())
+                {
+                    return false;
+                }
+                if wanted_start < wanted_end {
+                    // An off-window retained box (e.g. a footer after an
+                    // unresolved sliver) must not make a gap in the cache
+                    // look covered just by extending this bounding interval.
+                    continue;
+                }
             }
             materialized_start = materialized_start.min(child_start);
             materialized_end = materialized_end.max(child_end);
@@ -3521,6 +4200,7 @@ impl WidgetTree {
             .kind();
         if keyboard_dismiss_sources(previous) != keyboard_dismiss_sources(next)
             || overscroll_notification_source(previous) != overscroll_notification_source(next)
+            || grid_overscroll_sources(previous) != grid_overscroll_sources(next)
             || wheel_notification_controller(previous) != wheel_notification_controller(next)
             || two_dimensional_notification_controllers(previous)
                 != two_dimensional_notification_controllers(next)
@@ -3699,13 +4379,13 @@ impl WidgetTree {
                 continue;
             };
             let viewport = render.size;
-            let Some((controller, style, direction)) =
-                overscroll_notification_source(render.object.kind())
-            else {
-                continue;
-            };
-            let controller = controller.clone();
-            let dispatcher = if style != OverscrollStyle::None {
+            let kind = render.object.shared_kind();
+            let single = overscroll_notification_source(&kind)
+                .filter(|(_, style, _)| *style != OverscrollStyle::None);
+            let grid = grid_overscroll_sources(&kind);
+            let has_grid = grid.iter().any(Option::is_some);
+            let has_source = single.is_some() || has_grid;
+            let dispatcher = if has_source {
                 crate::NotificationDispatcher::of(&BuildContext::new(&element.build_context))
             } else {
                 Default::default()
@@ -3713,53 +4393,47 @@ impl WidgetTree {
             let Some(element) = self.elements.get_mut(id.0) else {
                 continue;
             };
-            if style == OverscrollStyle::None {
-                if element
-                    .auxiliary_state
-                    .as_mut()
-                    .and_then(|auxiliary| auxiliary.overscroll_indicator.take())
-                    .is_some()
-                {
-                    self.mark_render_paint(render_id);
-                }
+            let auxiliary = if has_source {
+                element.auxiliary_state_mut()
+            } else if let Some(auxiliary) = element.auxiliary_state.as_mut() {
+                auxiliary
+            } else {
                 continue;
-            }
-            let auxiliary = element.auxiliary_state_mut();
-            if let Some(registration) = auxiliary.overscroll_indicator.as_ref()
-                && registration.controller == controller
-                && registration.indicator.update_style(style)
-            {
-                registration.indicator.set_axis_direction(direction);
-                registration.indicator.set_viewport(viewport);
-                registration.indicator.set_dispatcher(dispatcher);
-                continue;
-            }
-            // A new kind or controller must not inherit the old indicator's
-            // accepted edge, held pull or spring. Replacing its registration
-            // also drops the old controller listener.
-            let indicator = Rc::new(ScrollOverscrollIndicator::new(direction, style));
-            indicator.set_viewport(viewport);
-            indicator.set_dispatcher(dispatcher);
-            let weak = Rc::downgrade(&indicator);
-            let subscription = controller.add_listener(move |notification| {
-                if notification.depth == 0
-                    && let Some(indicator) = weak.upgrade()
-                {
-                    indicator.handle(&notification);
+            };
+            let mut paint_changed = refresh_overscroll_registration(
+                &mut auxiliary.overscroll_indicator,
+                single,
+                viewport,
+                &dispatcher,
+            );
+            if has_grid {
+                let pair = auxiliary
+                    .grid_overscroll_indicators
+                    .get_or_insert_with(|| Box::new([None, None]));
+                for (slot, source) in pair.iter_mut().zip(grid) {
+                    paint_changed |=
+                        refresh_overscroll_registration(slot, source, viewport, &dispatcher);
                 }
-                false
-            });
-            let replaced = auxiliary
-                .overscroll_indicator
-                .replace(OverscrollIndicatorRegistration {
-                    indicator,
-                    controller,
-                    _subscription: subscription,
-                })
-                .is_some();
-            if replaced {
-                // Retire any recorded glow ink in the viewport's picture.
+            } else if auxiliary.grid_overscroll_indicators.take().is_some() {
+                paint_changed = true;
+                if let Some(render) = self.renders.get_mut(render_id.0) {
+                    render.object.layers.update_grid_stretch(
+                        &mut self.compositor,
+                        viewport,
+                        [None, None],
+                        false,
+                    );
+                }
+            }
+            if paint_changed {
                 self.mark_render_paint(render_id);
+            }
+            // A policy inherited by an unchanged grid can add or remove the
+            // compositor work without reconciling the widget descriptor.
+            if matches!(&*kind, RenderKind::TwoDimensionalScrollView { .. })
+                && self.tracked.compositor_nodes.contains(&id) != has_grid
+            {
+                self.retrack(id);
             }
         }
     }
@@ -4390,17 +5064,88 @@ impl WidgetTree {
                 .with_device_pixel_ratio(self.environment.scale_factor as f32),
             ..update
         };
+        let has_scroll_contacts = !self.input.scroll_brackets.is_empty();
+        let changes_axis = has_scroll_contacts
+            && update.context.is_some_and(|(axis, _)| {
+                controller
+                    .viewport_axis_context()
+                    .is_some_and(|(old, _)| old != axis)
+            });
+        let disables_drag = has_scroll_contacts
+            && update.physics.scrollability == incular_scroll::Scrollability::Never;
         match element.and_then(|element| {
             self.scroll_attachments
                 .get(&element)
                 .and_then(|leases| leases.first())
         }) {
-            Some(lease) => lease
-                .update_extents(update)
-                .expect("viewport lease claimed above is live"),
+            Some(lease) => {
+                let attachment = lease.id();
+                lease
+                    .update_extents(update)
+                    .expect("viewport lease claimed above is live");
+                let loses_range = has_scroll_contacts && !controller.accepts_viewport_drag();
+                if changes_axis || disables_drag || loses_range {
+                    // A reoriented drag's samples and velocity belong to the
+                    // old axis. A viewport that stops accepting drags disarms
+                    // its press-time route, even if it regains extent before
+                    // the next pointer sample.
+                    let mut retired = Vec::new();
+                    let mut activities = Vec::new();
+                    let mut retire_links = |links: &mut Vec<NestedDrive>| {
+                        links.retain_mut(|link| {
+                            if link.attachment != attachment {
+                                return true;
+                            }
+                            activities.extend(link.activity.take());
+                            false
+                        });
+                    };
+                    for (&key, bracket) in &mut self.input.scroll_brackets {
+                        let owns_route = bracket.attachment == attachment
+                            || bracket
+                                .parallel_grid
+                                .as_ref()
+                                .is_some_and(|drive| drive.attachment == attachment);
+                        if owns_route {
+                            // A combined grid contact spans two positions:
+                            // disabling one is not disabling the other.
+                            if changes_axis || bracket.parallel_grid.is_none() {
+                                retired.push(key);
+                            }
+                            continue;
+                        }
+                        // Removing an ancestor route must not end the
+                        // same-axis child drag that supplied its remainder.
+                        retire_links(&mut bracket.outer);
+                        if bracket
+                            .cross
+                            .as_ref()
+                            .is_some_and(|cross| cross.attachment == attachment)
+                        {
+                            // The pending alternate route belonged to the
+                            // old configuration; a later rebuild cannot
+                            // make it valid for this contact again.
+                            bracket.cross = None;
+                        } else if let Some(cross) = &mut bracket.cross {
+                            retire_links(&mut cross.outer);
+                        }
+                    }
+                    for activity in activities {
+                        activity.finish();
+                    }
+                    for key in retired {
+                        if changes_axis || disables_drag {
+                            self.cancel_gesture_stream(key, true);
+                        } else {
+                            self.retire_scroll_contact_for_extent(key);
+                        }
+                    }
+                }
+            }
             None => {
                 let bare =
                     ViewportMetricsUpdate::new(update.content, update.viewport, update.physics)
+                        .with_open_leading_extent(update.open_leading_extent)
                         .with_open_trailing_extent(update.open_trailing_extent);
                 match controller.try_publish_viewport_metrics(bare) {
                     Ok(()) => {}
@@ -4565,6 +5310,11 @@ impl WidgetTree {
                     {
                         self.retiring_image_streams
                             .extend(crate::provider_image::take_retiring_image_stream(slot));
+                        // User lifecycle callbacks may still hold setters for
+                        // other elements mounted on this tree.
+                        #[cfg(debug_assertions)]
+                        let _state_lock = self.build_invalidation.enter_disposal();
+                        slot.change_attachment(false);
                         slot.dispose();
                     }
                     super::editable_overlays::dispose(&element.widget);
@@ -4579,8 +5329,13 @@ impl WidgetTree {
                     });
                     let nested = ancestor_group_removed || group.is_some();
                     self.unregister_autofill_element(id, &element.widget);
+                    let previous_semantics_demand = self.painter_semantics_demand_before_change();
                     self.tracked.untrack(id, element.tracked);
+                    self.notify_painter_semantics_demand_change(previous_semantics_demand);
                     self.focus_change_bindings.remove(&id);
+                    if !self.raw_observer_elements.is_empty() {
+                        self.raw_observer_elements.remove(&id);
+                    }
                     self.requested_focus_parents.remove(&id);
                     if let Some(nodes) = &mut self.standalone_focus_geometry {
                         nodes.remove(&id);
@@ -4599,11 +5354,11 @@ impl WidgetTree {
                     if !self.semantic_bounds_insets.is_empty() {
                         self.semantic_bounds_insets.remove(&render);
                     }
-                    if let Some(semantic) = self.parked_inline_semantic_ids.remove(&id) {
+                    if let Some(semantic) = self.parked_mounted_semantic_ids.remove(&id) {
                         let _ = self.semantics.remove(semantic);
                     }
                     if let Some(semantic) = self.semantic_ids.remove(&id) {
-                        self.inline_semantic_parking_candidates.remove(&semantic);
+                        self.semantic_parking_candidates.remove(&semantic);
                         self.semantic_reveal_bounds.remove(&id);
                         let _ = self.semantics.remove(semantic);
                         self.semantic_point_order.remove(&Some(semantic));
@@ -4648,6 +5403,12 @@ impl WidgetTree {
                             .remove(&effect.context.consumer_id());
                     }
                     self.selection_keep_alives.remove(&id);
+                    if !self.paragraph_word_origins.is_empty() {
+                        self.paragraph_word_origins.remove(&id);
+                    }
+                    if !self.pending_pointer_selection_edges.is_empty() {
+                        self.pending_pointer_selection_edges.remove(&id);
+                    }
                     match element.widget.kind() {
                         WidgetKind::SelectionListener {
                             notifier, delegate, ..
@@ -4726,6 +5487,9 @@ impl WidgetTree {
                     self.render_measurements.get_mut().remove(&render_id);
                     if !self.precise_sliver_placements.is_empty() {
                         self.precise_sliver_placements.remove(&render_id);
+                    }
+                    if !self.paragraphs_with_omitted_children.is_empty() {
+                        self.paragraphs_with_omitted_children.remove(&render_id);
                     }
                     if let Some(render) = self.renders.remove(render_id.0) {
                         if let Some(wheel) = render.wheel_state() {
@@ -5487,5 +6251,86 @@ fn direction_need(kind: &WidgetKind) -> Option<DirectionNeed> {
             })
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod sliver_child_manager_tests {
+    use super::*;
+    use crate::{Center, CustomScrollView, Directionality, SizedBox, Sliver, SliverList, Text};
+
+    #[test]
+    fn global_keyed_sliver_child_can_be_removed_and_created_twice_in_one_layout_phase() {
+        let key = GlobalKey::new();
+        let lookup = Key::Global(key);
+        let controller = ScrollController::new();
+        let child = Widget::from(Text::new("child")).with_key(key);
+        let slivers: [Box<dyn Sliver>; 1] = [Box::new(SliverList::list([child]))];
+        let scroll = CustomScrollView::new(slivers).controller(controller.clone());
+        let root = Directionality::new(
+            TextDirection::Ltr,
+            Center::new(SizedBox::new().height(100.).child(scroll)),
+        );
+
+        let mut tree = WidgetTree::new();
+        tree.mount(root.into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        let child = tree.element_with_key(&lookup).unwrap();
+        let attachment = controller.attachment_id().unwrap();
+        let mut owner = tree.parent(child).unwrap();
+        let (viewport, config) = loop {
+            let render = tree.render_id(owner).unwrap();
+            if let RenderKind::SliverViewport { config } = tree
+                .render_live(render, "mounted sliver viewport")
+                .object
+                .kind()
+            {
+                break (render, config.clone());
+            }
+            owner = tree.parent(owner).expect("an ancestor owns the sliver");
+        };
+
+        let mut constraints = SliverConstraints::new(
+            Axis::Vertical,
+            false,
+            0.,
+            0.,
+            0.,
+            100.,
+            800.,
+            100.,
+            100.,
+            0.,
+        );
+        constraints.text_direction = Some(TextDirection::Ltr);
+        let desired = config.delegate.perform_layout(constraints);
+        assert_eq!(desired.children.len(), 1);
+        let mut removed = desired.clone();
+        removed.children.clear();
+
+        // Like the original's removeChild/createChild, drive the actual
+        // viewport child manager directly. Do not pump or reconcile a new
+        // widget descriptor between the two remove/re-create cycles.
+        let layout_phase = tree.guard_phase_root(FramePhase::Layout);
+        let mut active = child;
+        for _ in 0..2 {
+            tree.reconcile_sliver_children(viewport, &config, &removed)
+                .unwrap();
+            assert!(tree.children(owner).unwrap().is_empty());
+            assert!(tree.viewport_sliver_child(owner, active).is_none());
+
+            tree.reconcile_sliver_children(viewport, &config, &desired)
+                .unwrap();
+            active = tree.element_with_key(&lookup).unwrap();
+            assert!(tree.viewport_sliver_child(owner, active).is_some());
+            assert!(tree.render_id(active).is_some());
+            assert_eq!(tree.children(owner).unwrap().len(), 1);
+            assert_eq!(tree.global_key_count(), 1);
+            assert_eq!(controller.attachment_id(), Some(attachment));
+        }
+        tree.finalize_parked_global_elements();
+        drop(layout_phase);
+        tree.verify_invariants().unwrap();
     }
 }

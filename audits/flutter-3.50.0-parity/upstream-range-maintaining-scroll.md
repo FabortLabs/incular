@@ -68,3 +68,24 @@ keep requesting frames after motion had stopped. Disabled or unusable
 overlays now clear their fade/timer work, and the visible scrollbar
 tests still pass. The :291 registration is paired-mismatch for the
 one rest-frame difference, with matching geometry and motion.
+
+## Shrinking content during an outward clamping fling
+
+The pinned authored box and fixed-row list use the same physical touch
+samples. Both are at about 71.546 px when the trailing edge shrinks to
+20 px. Flutter's single-child box viewport corrects its pixels to 20
+during layout, before scroll physics applies the dimensions. Its later
+frames stay there. The sliver list instead keeps the live sample on
+the shrink frame and uses a spring: the next sample is strictly between
+that sample and 20, and the original notification bracket ends once at
+20. Neither case creates a second Start.
+
+Before the fix the native box retained the out-of-range live sample.
+The list kept the correct resize-frame sample but dropped its motion
+without returning to the new edge. Native now distinguishes the box
+resize correction from the sliver position policy, and retargets the
+regular stock clamping fling when the layout changed its bounds without
+overwriting its pixels. Unrelated position writes still invalidate the
+old driver, and compatible controller transfers preserve its bracket.
+Custom simulations and page snapping do not take the new local-fling
+path. The authored probe adds no original registration credit.

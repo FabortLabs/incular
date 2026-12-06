@@ -423,14 +423,11 @@ fn pinned_header_switches_semantic_panes_only_after_losing_layout_extent() {
 
         assert_eq!(header.bounds.origin.y, (100. - offset).max(0.));
         assert!(!header.state.hidden);
-        let tagged_header = if header.is_tagged(viewport_tag) {
-            header
-        } else {
-            tree.iter()
-                .map(|(_, node)| node)
-                .find(|node| node.children.contains(&header.id))
-                .unwrap()
-        };
+        let tagged_header = tree
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.children.contains(&header.id))
+            .unwrap();
         assert!(tagged_header.is_tagged(viewport_tag));
         assert_eq!(tagged_header.is_tagged(exclude_tag), outside);
         assert!(!body.is_tagged(exclude_tag));
@@ -441,7 +438,7 @@ fn pinned_header_switches_semantic_panes_only_after_losing_layout_extent() {
         assert_eq!(pane.state.scroll_metrics.unwrap().offset, f64::from(offset));
         assert!(pane.actions.contains(&SemanticActionKind::ScrollToOffset));
         assert!(!outer.actions.contains(&SemanticActionKind::ScrollToOffset));
-        (header.id, body.id, outer.id, pane.id)
+        (header.id, tagged_header.id, body.id, outer.id, pane.id)
     };
     let initial = snapshot(&runtime, 0.);
     for offset in [99., 100., 101., 130., 100., 0.] {
@@ -653,13 +650,21 @@ fn resizing_and_persistent_headers_have_distinct_scroll_exclusion_rules() {
             let excluded = persistent || offset > 100.;
             assert_eq!(header.bounds.origin.y, (100. - offset).max(0.));
             assert_eq!(header.bounds.size, Size::new(800., 300.));
-            assert!(header.is_tagged(Viewport::use_two_pane_semantics_tag()));
+            let tagged = if persistent {
+                header
+            } else {
+                tree.iter()
+                    .map(|(_, node)| node)
+                    .find(|node| node.children.contains(&header.id))
+                    .unwrap()
+            };
+            assert!(tagged.is_tagged(Viewport::use_two_pane_semantics_tag()));
             assert_eq!(
-                header.is_tagged(Viewport::exclude_from_scrolling_tag()),
+                tagged.is_tagged(Viewport::exclude_from_scrolling_tag()),
                 excluded
             );
-            assert_eq!(outer.children.contains(&header.id), excluded);
-            assert_eq!(pane.children.contains(&header.id), !excluded);
+            assert_eq!(outer.children.contains(&tagged.id), excluded);
+            assert_eq!(pane.children.contains(&tagged.id), !excluded);
             if let Some(id) = retained_id {
                 assert_eq!(header.id, id);
             }

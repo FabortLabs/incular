@@ -261,6 +261,7 @@ struct MarkShapes {
     upper_beam: Arc<Path>,
     middle_beam: Arc<Path>,
     lower_beam: Arc<Path>,
+    overlap: Arc<Path>,
     shade: Arc<Path>,
     shade_brush: LinearGradient,
 }
@@ -273,6 +274,12 @@ static MARK_SHAPES: LazyLock<MarkShapes> = LazyLock::new(|| MarkShapes {
         (100.4, 191.6),
         (156.2, 191.6),
         (107.4, 142.8),
+    ]),
+    overlap: polygon(&[
+        (59.8, 123.1),
+        (59.8 + 39.4, 123.1),
+        (59.8 + 39.4, 123.1 + 39.4),
+        (59.8, 123.1 + 39.4),
     ]),
     shade: polygon(&[(79.5, 170.7), (120.9, 156.4), (107.4, 142.8)]),
     shade_brush: LinearGradient::new(
@@ -316,10 +323,10 @@ pub(crate) fn paint_mark(canvas: &mut Canvas, rect: Rect) {
     canvas.save_transform(CoreTransform::from_coefficients([
         0.7071, -0.7071, 0.7071, 0.7071, -77.697, 98.057,
     ]));
-    canvas.rect(
-        Rect::from_origin_size(Offset::new(59.8, 123.1), Size::new(39.4, 39.4)),
-        medium,
-    );
+    // Flutter rasterizes this rotated overlap as a path. Keep the
+    // equivalent retained polygon without changing ordinary rectangles'
+    // continuous affine coverage.
+    canvas.fill_path(shapes.overlap.clone(), medium, FillRule::NonZero);
     canvas.restore();
     // The gradient below the middle beam, over the bottom beam.
     canvas.fill_path(

@@ -12,7 +12,7 @@ use crate::effects::{
 use crate::geometry::{RRect, RSuperellipse};
 use crate::gradients::Brush;
 use crate::paint::FillRule;
-use crate::paths::{Path, ellipse_as_path, fallback_tolerance, rect_as_path, rrect_as_path};
+use crate::paths::{Path, fallback_tolerance, rect_as_path, rrect_as_path};
 use incular_config::Axis;
 use incular_core::finite_or_zero;
 use incular_core::{Arena, ArenaId, Matrix4, Offset, Rect, Size, Transform};
@@ -52,6 +52,14 @@ pub struct LayerDebugCreator {
 }
 
 impl LayerId {
+    /// Backend-only scratch identity for isolated, submission-local Canvas
+    /// groups; never resolves to a retained LayerTree entry.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn canvas_group(index: u32) -> Self {
+        Self(ArenaId::from_parts(index, u32::MAX))
+    }
+
     /// Stable numeric form (`generation << 32 | index`) for diagnostics that
     /// must name a layer without exposing the arena type.
     #[must_use]
@@ -674,7 +682,8 @@ struct Layer {
 #[derive(Clone, Copy, Debug, Default)]
 struct PassMemo {
     generation: Option<(MemoStamp, u64)>,
-    bounds: Option<(MemoStamp, Transform, Option<Rect>)>,
+    /// Visual bounds for one world transform and inherited clip.
+    bounds: Option<(MemoStamp, Transform, Option<Rect>, Option<Rect>)>,
 }
 
 /// When a [`PassMemo`] entry was computed: in which walk, and in which
@@ -1236,7 +1245,7 @@ impl LayerTree {
     #[must_use]
     pub fn scene_bounds(&self) -> Option<Rect> {
         self.root
-            .and_then(|root| self.visual_subtree_bounds(root, Transform::IDENTITY))
+            .and_then(|root| self.visual_subtree_bounds(root, Transform::IDENTITY, None))
     }
     pub fn create_picture(&mut self, display_list: DisplayList, bounds: Rect) -> LayerId {
         self.insert(LayerKind::Picture {
@@ -1794,6 +1803,11 @@ impl LayerTree {
                 "Layer",
             ),
         }));
+        assert_ne!(
+            id.0.generation(),
+            u32::MAX,
+            "retained layer generation exhausted"
+        );
         self.diagnostics.layers += 1;
         id
     }
@@ -3158,30 +3172,15 @@ impl LayerTree {
                     isolation: self.clip_isolation(id, *coverage),
                     clip_transform: None,
                 },
-                // Keep the primitive for per-draw analytic edge coverage.
-                // A hard clip or save-layer clip still takes the established
-                // transformed path route.
-                ClipSpace::General if *coverage == ClipCoverage::AntiAlias => {
-                    PaintCommand::PushClipOval {
-                        rect: *rect,
-                        coverage: *coverage,
-                        isolation: None,
-                        clip_transform: Some(world),
-                    }
-                }
-                ClipSpace::General => {
-                    let rect = *rect;
-                    PaintCommand::PushClipPath {
-                        path: self.memoized_fallback_path(
-                            id,
-                            move || ellipse_as_path(rect, fallback_tolerance(world)),
-                            world,
-                        ),
-                        fill_rule: FillRule::NonZero,
-                        coverage: *coverage,
-                        isolation: self.clip_isolation(id, *coverage),
-                    }
-                }
+                // Keep the conic primitive through affine placement. The
+                // renderer chooses hard scan conversion or analytic coverage
+                // and can apply the mask at a save-layer boundary.
+                ClipSpace::General => PaintCommand::PushClipOval {
+                    rect: *rect,
+                    coverage: *coverage,
+                    isolation: self.clip_isolation(id, *coverage),
+                    clip_transform: Some(world),
+                },
             },
             LayerKind::ClipRSuperellipse { path, coverage, .. } => PaintCommand::PushClipPath {
                 path: self.memoized_clip_path(id, path, world),
@@ -4031,7 +4030,7 @@ impl LayerTree {
                 let bounds = if invisible {
                     Rect::from_origin_size(Offset::ZERO, Size::ZERO)
                 } else {
-                    self.effect_source_bounds(id, world_transform)
+                    self.effect_source_bounds_with_clip(id, world_transform, clip)
                         .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO))
                 };
                 // Keep the command marker and layer identity for retained
@@ -4073,6 +4072,14 @@ impl LayerTree {
                 tile_mode,
                 sample_bounds,
             } => {
+                let mapped = if sample_bounds.is_some() {
+                    Some(blur.after_bounded_placement(world_transform))
+                } else {
+                    blur.after_axis_aligned_placement(world_transform)
+                };
+                let placement = (mapped.is_none() && tile_mode == crate::TileMode::Decal)
+                    .then(|| self.matrix_stage(id, world_transform));
+                let blur = mapped.unwrap_or(blur);
                 let bounds = self
                     .effect_source_bounds(id, world_transform)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
@@ -4087,13 +4094,21 @@ impl LayerTree {
                 } else {
                     profile.without_rectangle()
                 };
+                let generation = if world_transform.is_translation() {
+                    self.subtree_generation(id)
+                } else {
+                    let [a, b, c, d, _, _] = world_transform.coefficients();
+                    let linear = Transform::from_coefficients([a, b, c, d, 0., 0.]);
+                    self.subtree_generation(id) ^ transform_generation(linear)
+                };
                 out.push(PaintCommand::PushBlur {
                     layer: id,
                     blur,
                     profile,
                     tile_mode,
                     sample_bounds,
-                    generation: self.subtree_generation(id),
+                    placement,
+                    generation,
                     bounds,
                 });
                 // The clip applies after filtering. It cannot discard the
@@ -4296,9 +4311,13 @@ impl LayerTree {
                 let bounds = self
                     .subtree_bounds(id, world_transform)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
-                let stage = (world_transform != Transform::IDENTITY
-                    && (matrix.is_some() || image_filter.is_some()))
-                .then(|| self.matrix_stage(id, world_transform));
+                // A Gaussian needs the linear placement even when it takes
+                // the optimized blur-only path. Pure offsets do not change
+                // its kernel; matrix and configured filters can use them.
+                let uses_placement =
+                    !world_transform.is_translation() || matrix.is_some() || image_filter.is_some();
+                let stage = (uses_placement && world_transform != Transform::IDENTITY)
+                    .then(|| self.matrix_stage(id, world_transform));
                 out.push(PaintCommand::PushBackdropFilter {
                     layer: id,
                     blur,
@@ -4949,30 +4968,45 @@ impl LayerTree {
     // The source of an isolated group is its children's already-composited
     // output, including effects that paint outside their input geometry.
     fn effect_source_bounds(&self, id: LayerId, world_transform: Transform) -> Option<Rect> {
+        self.effect_source_bounds_with_clip(id, world_transform, None)
+    }
+
+    fn effect_source_bounds_with_clip(
+        &self,
+        id: LayerId,
+        world_transform: Transform,
+        clip: Option<Rect>,
+    ) -> Option<Rect> {
         let layer = self.layers.get(id.0)?;
         join_bounds(
             layer
                 .children
                 .iter()
-                .filter_map(|child| self.visual_subtree_bounds(*child, world_transform)),
+                .filter_map(|child| self.visual_subtree_bounds(*child, world_transform, clip)),
         )
     }
 
-    fn visual_subtree_bounds(&self, id: LayerId, world_transform: Transform) -> Option<Rect> {
+    fn visual_subtree_bounds(
+        &self,
+        id: LayerId,
+        world_transform: Transform,
+        clip: Option<Rect>,
+    ) -> Option<Rect> {
         let layer = self.layers.get(id.0)?;
         let pass = self.memo_pass;
         if pass == 0 {
-            return self.compute_visual_subtree_bounds(layer, world_transform);
+            return self.compute_visual_subtree_bounds(id, layer, world_transform, clip);
         }
-        if let Some((computed, world, bounds)) = layer.memo.get().bounds
+        if let Some((computed, world, memo_clip, bounds)) = layer.memo.get().bounds
             && world == world_transform
+            && memo_clip == clip
             && self.memo_valid(layer, computed)
         {
             return bounds;
         }
-        let bounds = self.compute_visual_subtree_bounds(layer, world_transform);
+        let bounds = self.compute_visual_subtree_bounds(id, layer, world_transform, clip);
         layer.memo.set(PassMemo {
-            bounds: Some((self.memo_stamp(), world_transform, bounds)),
+            bounds: Some((self.memo_stamp(), world_transform, clip, bounds)),
             ..layer.memo.get()
         });
         bounds
@@ -4980,17 +5014,14 @@ impl LayerTree {
 
     fn compute_visual_subtree_bounds(
         &self,
+        id: LayerId,
         layer: &Layer,
         world_transform: Transform,
+        clip: Option<Rect>,
     ) -> Option<Rect> {
-        let child_bounds = |tree: &Self, transform: Transform| {
-            join_bounds(
-                layer
-                    .children
-                    .iter()
-                    .filter_map(|child| tree.visual_subtree_bounds(*child, transform)),
-            )
-        };
+        let child_bounds_at_clip =
+            |transform: Transform, clip| self.effect_source_bounds_with_clip(id, transform, clip);
+        let child_bounds = |transform| child_bounds_at_clip(transform, clip);
         match &layer.kind {
             LayerKind::Picture { bounds, .. } => world_transform.try_transform_rect_bbox(*bounds),
             LayerKind::Transform {
@@ -5000,13 +5031,13 @@ impl LayerTree {
                 if !world.has_drawable_area() {
                     return None;
                 }
-                child_bounds(self, world)
+                child_bounds(world)
             }
             LayerKind::ProjectiveTransform { matrix, pieces } => Self::projective_pieces_bounds(
                 **matrix,
                 pieces.as_deref(),
                 world_transform,
-                child_bounds(self, world_transform)?,
+                child_bounds(world_transform)?,
             ),
             LayerKind::ClipRect { .. }
             | LayerKind::ClipRRect { .. }
@@ -5014,12 +5045,33 @@ impl LayerTree {
             | LayerKind::ClipRSuperellipse { .. }
             | LayerKind::ClipPath { .. } => {
                 if self.debug_disable_clip_layers() {
-                    return child_bounds(self, world_transform);
+                    return child_bounds(world_transform);
                 }
                 let world = clip_world_bounds(&layer.kind, world_transform)?;
-                child_bounds(self, world_transform).and_then(|bounds| bounds.intersection(world))
+                let visible = match clip {
+                    Some(active) => active.intersection(world)?,
+                    None => world,
+                };
+                child_bounds_at_clip(world_transform, Some(visible))?.intersection(visible)
             }
             LayerKind::Opacity { alpha } if opacity_is_transparent(*alpha) => None,
+            LayerKind::BackdropFilter {
+                blur,
+                enabled,
+                matrix,
+                image_filter,
+                ..
+            } if crate::backdrop_stage_is_active(
+                *blur,
+                *enabled,
+                matrix.as_deref().copied(),
+                image_filter.as_deref(),
+            ) =>
+            {
+                // Backdrops paint the receiving clip even when they have no
+                // child draw there. Child picture bounds alone are too small.
+                clip.or_else(|| child_bounds(world_transform))
+            }
             LayerKind::Opacity { .. }
             | LayerKind::ImageOpacity { .. }
             | LayerKind::ProjectiveBandGroup { .. }
@@ -5027,24 +5079,43 @@ impl LayerTree {
             | LayerKind::Blend { .. }
             | LayerKind::ShaderMask { .. }
             | LayerKind::BackdropFilter { .. }
-            | LayerKind::AnnotatedRegion { .. } => child_bounds(self, world_transform),
+            | LayerKind::AnnotatedRegion { .. } => child_bounds(world_transform),
             LayerKind::Leader { offset, .. } => {
-                child_bounds(self, leader_world_transform(world_transform, *offset))
+                child_bounds(leader_world_transform(world_transform, *offset))
             }
-            LayerKind::Blur { blur, .. } => child_bounds(self, world_transform)
-                .map(|bounds| blur_bounds(bounds, blur.sigma_x, blur.sigma_y)),
+            LayerKind::Blur {
+                blur,
+                sample_bounds,
+                tile_mode,
+                ..
+            } => {
+                let support = if sample_bounds.is_some() {
+                    blur.after_bounded_placement(world_transform)
+                } else {
+                    blur.after_axis_aligned_placement(world_transform)
+                        .unwrap_or_else(|| {
+                            if *tile_mode == crate::TileMode::Decal {
+                                blur.projected_support(world_transform)
+                            } else {
+                                *blur
+                            }
+                        })
+                };
+                child_bounds(world_transform)
+                    .map(|bounds| blur_bounds(bounds, support.sigma_x, support.sigma_y))
+            }
             LayerKind::ViewportStretch { strength, size, .. } => {
                 match active_stretch_viewport(*strength, *size) {
                     Some(bounds) => world_transform.try_transform_rect_bbox(bounds),
-                    None => child_bounds(self, world_transform),
+                    None => child_bounds(world_transform),
                 }
             }
-            LayerKind::Morphology { filter } => child_bounds(self, world_transform)
+            LayerKind::Morphology { filter } => child_bounds(world_transform)
                 .map(|bounds| filter.visual_bounds(bounds, world_transform)),
             LayerKind::DropShadow { shadow } if shadow.shadow_only && shadow.color.alpha == 0 => {
                 None
             }
-            LayerKind::DropShadow { shadow } => child_bounds(self, world_transform).map(|bounds| {
+            LayerKind::DropShadow { shadow } => child_bounds(world_transform).map(|bounds| {
                 // A zero-area source cannot cast a shadow. Do not turn an
                 // empty rectangle into positive GPU bounds by inflating it.
                 if shadow.color.alpha == 0 || bounds.size.width <= 0. || bounds.size.height <= 0. {
@@ -5055,7 +5126,7 @@ impl LayerTree {
             }),
             LayerKind::Follower(follower) => {
                 let next = self.follower_transform(world_transform, follower)?;
-                child_bounds(self, next)
+                child_bounds(next)
             }
         }
     }

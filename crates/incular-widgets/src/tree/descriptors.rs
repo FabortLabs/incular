@@ -842,9 +842,9 @@ impl From<DecoratedBox> for Widget {
         let background = value.background.or_else(|| {
             let decoration = decoration?;
             decoration
-                .color
-                .map(Brush::Solid)
-                .or_else(|| decoration.gradient.clone())
+                .gradient
+                .clone()
+                .or_else(|| decoration.color.map(Brush::Solid))
         });
         let border = value.border.or_else(|| {
             let border = decoration?.border?;
@@ -1662,6 +1662,7 @@ pub struct EditableText {
     on_app_private_command: Option<AppPrivateCommandCallback>,
     content_insertion: Option<crate::ContentInsertionConfiguration>,
     multiline: bool,
+    center_single_line: bool,
     min_lines: Option<usize>,
     max_lines: Option<usize>,
     expands: bool,
@@ -1767,6 +1768,7 @@ impl EditableText {
             on_app_private_command: None,
             content_insertion: None,
             multiline: false,
+            center_single_line: false,
             min_lines: None,
             max_lines: Some(1),
             expands: false,
@@ -2489,6 +2491,14 @@ impl EditableText {
         self
     }
 
+    /// Centers a single line within extra vertical space when requested
+    /// by a styled field. A raw editor starts at the top, like RenderEditable.
+    #[must_use]
+    pub fn center_single_line_vertically(mut self, center: bool) -> Self {
+        self.center_single_line = center;
+        self
+    }
+
     /// Sets the pointer cursor while hovering over the editor. By default,
     /// enabled editors use the text cursor.
     #[must_use]
@@ -3033,6 +3043,7 @@ impl From<EditableText> for Widget {
             on_app_private_command: value.on_app_private_command,
             content_insertion: value.content_insertion,
             multiline: value.multiline,
+            center_single_line: value.center_single_line,
             min_lines: value.min_lines,
             max_lines: value.max_lines,
             expands: value.expands,

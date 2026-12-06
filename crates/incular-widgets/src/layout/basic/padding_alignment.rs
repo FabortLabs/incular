@@ -142,7 +142,17 @@ impl Align {
     }
 }
 
-widget_from_kind!(Align => Align { alignment, width_factor, height_factor, child });
+impl From<Align> for Widget {
+    fn from(value: Align) -> Self {
+        Widget::from_kind(WidgetKind::Align {
+            alignment: value.alignment,
+            width_factor: value.width_factor,
+            height_factor: value.height_factor,
+            is_center: false,
+            child: value.child,
+        })
+    }
+}
 
 /// Centers its child within itself.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
@@ -201,14 +211,12 @@ impl Center {
 
 impl From<Center> for Widget {
     fn from(value: Center) -> Self {
-        let mut align = Align::empty(Alignment::CENTER);
-        align.child = value.child;
-        if let Some(wf) = value.width_factor {
-            align = align.width_factor(wf);
-        }
-        if let Some(hf) = value.height_factor {
-            align = align.height_factor(hf);
-        }
-        align.into()
+        Widget::from_kind(WidgetKind::Align {
+            alignment: Alignment::CENTER.into(),
+            width_factor: value.width_factor,
+            height_factor: value.height_factor,
+            is_center: true,
+            child: value.child,
+        })
     }
 }

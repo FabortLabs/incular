@@ -115,6 +115,14 @@ fn legacy_rejections_omit_absent_gesture_identity() {
         }))
         .unwrap()
     );
+    assert!(
+        !finish(
+            host.dispatch_rejection(&PlatformViewCommand::RejectCurrentDarwinGesture {
+                id: PlatformViewId(45),
+            })
+        )
+        .unwrap()
+    );
     assert!(calls.borrow().is_empty());
 }
 

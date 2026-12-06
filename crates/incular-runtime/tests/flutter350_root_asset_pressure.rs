@@ -164,13 +164,14 @@ fn widgets_fall_back_to_the_same_root_that_the_native_warning_clears() {
 fn native_warning_also_forgets_root_structured_asset_values() {
     let source = CountingBundle::default();
     let root = Arc::new(CachingAssetBundle::new(source.clone()));
-    let _override = Override::install(root.clone());
+    let _override = Override::install(root);
     let app = Application::new(|_| leaf()).unwrap();
     let load = || {
-        root.load_structured_data("structured", |text| {
-            Ok::<_, std::convert::Infallible>(text.len())
-        })
-        .unwrap()
+        *root_asset_bundle()
+            .load_cached_structured_data("structured", |text| {
+                Ok::<_, std::convert::Infallible>(text.len())
+            })
+            .unwrap()
     };
     assert_eq!(load(), 10);
     assert_eq!(load(), 10);

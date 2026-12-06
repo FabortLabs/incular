@@ -115,6 +115,7 @@ struct PlatformRequests {
     start_stylus_handwriting: bool,
     system_ui_overlay_style: Option<SystemUiOverlayStyle>,
     back_ownership: Option<bool>,
+    deferred_host_back: bool,
 }
 
 impl PlatformRequests {
@@ -125,6 +126,7 @@ impl PlatformRequests {
             start_stylus_handwriting: shell.engine.take_android_stylus_handwriting_start(),
             system_ui_overlay_style: shell.engine.take_system_ui_overlay_style(),
             back_ownership: None,
+            deferred_host_back: shell.engine.take_deferred_host_back(),
         }
     }
 
@@ -144,6 +146,9 @@ impl PlatformRequests {
                 c"(Z)V",
                 &[java::Arg::Bool(handles)],
             );
+        }
+        if self.deferred_host_back {
+            java::call_void(c"finishAfterDeferredBack", c"()V", &[]);
         }
     }
 }
@@ -721,18 +726,23 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
         method(c"nativeLifecycle", c"(I)V", native_lifecycle as *mut c_void),
         method(
             c"nativeEditingState",
-            c"(Ljava/lang/String;IIII)V",
+            c"(JLjava/lang/String;IIII)V",
             text_input::native_editing_state as *mut c_void,
         ),
         method(
             c"nativeEditorAction",
-            c"(I)V",
+            c"(JI)V",
             text_input::native_editor_action as *mut c_void,
         ),
         method(
             c"nativeKey",
             c"(ZIIIZII)Z",
             text_input::native_key as *mut c_void,
+        ),
+        method(
+            c"nativeImeHorizontalKey",
+            c"(JZZIZ)Z",
+            text_input::native_ime_horizontal_key as *mut c_void,
         ),
         method(
             c"nativeBack",

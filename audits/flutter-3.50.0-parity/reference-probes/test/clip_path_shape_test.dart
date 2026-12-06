@@ -1,5 +1,6 @@
 import 'package:flutter/painting.dart';
-import 'package:flutter/rendering.dart' show RenderProxyBox;
+import 'package:flutter/rendering.dart'
+    show ClipRSuperellipseLayer, RenderClipRSuperellipse, RenderProxyBox;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -41,6 +42,46 @@ void main() {
       }
     },
   );
+
+  testWidgets('ClipRSuperellipse retains its render object without a child', (
+    tester,
+  ) async {
+    RenderClipRSuperellipse? retained;
+    for (final (hasChild, mode) in [
+      (false, Clip.antiAlias),
+      (true, Clip.antiAlias),
+      (false, Clip.hardEdge),
+      (true, Clip.none),
+      (true, Clip.hardEdge),
+    ]) {
+      await tester.pumpWidget(
+        Center(
+          child: SizedBox.square(
+            dimension: 40,
+            child: ClipRSuperellipse(
+              clipBehavior: mode,
+              child: hasChild
+                  ? const RepaintBoundary(
+                      child: ColoredBox(color: Color(0xffffffff)),
+                    )
+                  : null,
+            ),
+          ),
+        ),
+      );
+      final render = tester.renderObject<RenderClipRSuperellipse>(
+        find.byType(ClipRSuperellipse),
+      );
+      retained ??= render;
+      expect(render, same(retained));
+      expect(render.size, const Size(40, 40));
+      expect(render.child != null, hasChild);
+      expect(
+        tester.layers.whereType<ClipRSuperellipseLayer>(),
+        hasLength(hasChild && mode != Clip.none ? 1 : 0),
+      );
+    }
+  });
 
   testWidgets('ClipPath.shape uses its child size under loose constraints', (
     WidgetTester tester,

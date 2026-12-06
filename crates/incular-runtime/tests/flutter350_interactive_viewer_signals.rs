@@ -896,11 +896,30 @@ fn a_pinch_centers_the_zoomed_out_child_from_the_corner_with_or_without_axis_loc
 }
 
 #[test]
-fn repeated_flings_keep_the_same_retained_inertia_ticker() {
+fn repeated_flings_keep_one_inertia_controller_until_unmount() {
     use incular_widgets::internal::RenderKind;
 
+    #[cfg(debug_assertions)]
+    use incular_core::memory::allocations::{MemoryAllocations, ObjectEventKind};
+    #[cfg(debug_assertions)]
+    let events = Rc::new(RefCell::new(Vec::new()));
+    #[cfg(debug_assertions)]
+    let _subscription = MemoryAllocations::current().add_listener({
+        let events = events.clone();
+        move |event| {
+            if event.library == "animation" && event.class_name == "AnimationController" {
+                events.borrow_mut().push(event);
+            }
+        }
+    });
+
     let controller = TransformationController::new();
-    let mut scene = Scene::new(controller.clone(), viewer(&controller));
+    let build = |factor| {
+        viewer(&controller)
+            .boundary_margin(EdgeInsets::all(f32::INFINITY))
+            .scale_factor(factor)
+    };
+    let mut scene = Scene::new(controller.clone(), build(200.));
     let tickers = |scene: &Scene| {
         let tree = scene.runtime.tree();
         let mut pending = vec![tree.root().unwrap()];
@@ -918,7 +937,17 @@ fn repeated_flings_keep_the_same_retained_inertia_ticker() {
     };
     let before = tickers(&scene);
     assert_eq!(before.len(), 1);
-    for _ in 0..10 {
+    #[cfg(debug_assertions)]
+    assert_eq!(events.borrow().len(), 1);
+    let root = scene.runtime.tree().root().unwrap();
+    for iteration in 0..10 {
+        if iteration == 5 {
+            scene
+                .runtime
+                .schedule_update(root, Center::new(build(100.)).into())
+                .unwrap();
+            scene.tick_after(Duration::ZERO);
+        }
         scene.fling(Device::Touch, CENTER, Offset::new(0., -100.), 3000.);
         scene.tick_after(Duration::ZERO);
         assert_eq!(tickers(&scene), before);
@@ -926,4 +955,165 @@ fn repeated_flings_keep_the_same_retained_inertia_ticker() {
     scene.settle_inertia();
     assert_eq!(tickers(&scene), before);
     assert!(!scene.runtime.frame_requested());
+    #[cfg(debug_assertions)]
+    assert_eq!(
+        events.borrow().len(),
+        1,
+        "no inertia allocation on a fling or rebuild"
+    );
+
+    // Remove the viewer while it is still moving. Even the inspector's
+    // retained handle must see the original controller disposed once.
+    scene.fling(Device::Touch, CENTER, Offset::new(0., -100.), 3000.);
+    scene.tick_after(Duration::ZERO);
+    assert!(before[0].is_active());
+    scene
+        .runtime
+        .schedule_update(root, Center::new(SizedBox::square(10.)).into())
+        .unwrap();
+    scene.tick_after(Duration::ZERO);
+    assert!(tickers(&scene).is_empty());
+    assert!(before[0].is_disposed());
+    let retired = controller.value();
+    scene.tick_after(Duration::from_secs(1));
+    assert_eq!(controller.value(), retired);
+    #[cfg(debug_assertions)]
+    {
+        let events = events.borrow();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].kind, ObjectEventKind::Created);
+        assert_eq!(events[1].kind, ObjectEventKind::Disposed);
+        assert_eq!(events[0].id, events[1].id);
+    }
+}
+
+#[test]
+fn internally_owned_viewer_transform_survives_descriptor_updates() {
+    use std::cell::Cell;
+
+    let reported = Rc::new(Cell::new(None::<incular_core::Rect>));
+    let build = |pan_enabled| {
+        let reported = reported.clone();
+        SizedBox::new().width(200.).height(200.).child(
+            InteractiveViewer::builder(move |_, viewport| {
+                reported.set(Some(viewport.bounds()));
+                SizedBox::square(1000.).into()
+            })
+            .pan_enabled(pan_enabled)
+            .boundary_margin(EdgeInsets::all(f32::INFINITY)),
+        )
+    };
+    let mut scene = Scene::new(TransformationController::new(), build(true));
+    let initial = reported.get().unwrap();
+    assert_eq!(initial.origin, Offset::ZERO);
+    assert_eq!(initial.size, Size::new(200., 200.));
+    scene.scroll(Device::Mouse, Offset::new(0., -100.));
+    let zoomed = reported.get().unwrap();
+    near(zoomed.origin.x, 39.346935);
+    near(zoomed.size.width, 121.30613);
+
+    let root = scene.runtime.tree().root().unwrap();
+    scene
+        .runtime
+        .schedule_update(root, Center::new(build(false)).into())
+        .unwrap();
+    scene.frame();
+    assert_eq!(reported.get(), Some(zoomed));
+}
+
+#[test]
+fn an_active_fling_survives_a_viewer_configuration_change() {
+    let controller = TransformationController::new();
+    let build = |factor| {
+        viewer(&controller)
+            .boundary_margin(EdgeInsets::all(f32::INFINITY))
+            .scale_factor(factor)
+    };
+    let mut scene = Scene::new(controller.clone(), build(200.));
+    scene.fling(Device::Touch, CENTER, Offset::new(0., -100.), 3000.);
+    scene.tick_after(Duration::ZERO);
+    let at_release = scene.state().1.y;
+    assert!(at_release < 0.);
+
+    let root = scene.runtime.tree().root().unwrap();
+    scene
+        .runtime
+        .schedule_update(root, Center::new(build(100.)).into())
+        .unwrap();
+    scene.tick_after(Duration::ZERO);
+    scene.tick_after(Duration::from_millis(20));
+    assert!(scene.state().1.y < at_release);
+    scene.settle_inertia();
+    let settled = scene.state().1;
+    scene.tick_after(Duration::from_secs(10));
+    assert_eq!(scene.state().1, settled);
+    assert!(!scene.runtime.frame_requested());
+}
+
+#[test]
+fn cloned_immutable_viewer_descriptors_own_independent_transforms() {
+    use incular_core::Transform;
+    use incular_widgets::{Row, TextDirection, internal::RenderKind};
+
+    let viewer: Widget = InteractiveViewer::new(SizedBox::square(200.))
+        .boundary_margin(EdgeInsets::all(f32::INFINITY))
+        .into();
+    let build = |both| {
+        let branch = |key| Widget::from(SizedBox::square(200.).child(viewer.clone())).with_key(key);
+        let second = branch(54_002_u64);
+        SizedBox::new().width(400.).height(200.).child(
+            Row::new(if both {
+                vec![branch(54_001_u64), second]
+            } else {
+                vec![second]
+            })
+            .text_direction(TextDirection::Ltr),
+        )
+    };
+    let transform = |scene: &Scene, key| -> Transform {
+        let tree = scene.runtime.tree();
+        let mut stack = vec![tree.element_with_key(&key).unwrap()];
+        while let Some(element) = stack.pop() {
+            if let Some(RenderKind::Transform { transform, .. }) = tree
+                .render_id(element)
+                .and_then(|id| tree.render_object_kind(id))
+            {
+                return *transform;
+            }
+            stack.extend_from_slice(tree.children(element).unwrap_or_default());
+        }
+        panic!("viewer transform missing");
+    };
+    let left = || 54_001_u64.into();
+    let right = || 54_002_u64.into();
+    let scale_of = |value: Transform| value.to_kurbo().as_coeffs()[0] as f32;
+    let mut scene = Scene::new(TransformationController::new(), build(true));
+    assert_eq!(transform(&scene, left()), Transform::IDENTITY);
+    assert_eq!(transform(&scene, right()), Transform::IDENTITY);
+
+    let wheel = |scene: &mut Scene, x, delta| {
+        scene.send_at(
+            Offset::new(x, 300.),
+            Device::Mouse,
+            Change::Hover,
+            Signal::Scroll(physical(Offset::new(0., delta))),
+        );
+    };
+    wheel(&mut scene, 300., -100.);
+    let zoomed = transform(&scene, left());
+    near(scale_of(zoomed), 1.6487213);
+    assert_eq!(transform(&scene, right()), Transform::IDENTITY);
+    wheel(&mut scene, 500., -200.);
+    assert_eq!(transform(&scene, left()), zoomed);
+    near(scale_of(transform(&scene, right())), 2.5);
+
+    let root = scene.runtime.tree().root().unwrap();
+    scene
+        .runtime
+        .schedule_update(root, Center::new(build(false)).into())
+        .unwrap();
+    scene.frame();
+    near(scale_of(transform(&scene, right())), 2.5);
+    wheel(&mut scene, 300., 100.);
+    near(scale_of(transform(&scene, right())), 1.5163267);
 }
