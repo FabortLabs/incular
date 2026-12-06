@@ -1,4 +1,4 @@
-#![cfg(all(feature = "vulkan", target_os = "linux"))]
+#![cfg(all(feature = "vulkan", any(target_os = "linux", target_os = "windows")))]
 
 use std::path::PathBuf;
 
@@ -559,13 +559,10 @@ fn bounded_child_blur_masks_neighbouring_color_before_normalizing_alpha() {
             );
         } else {
             const RED: u32 = 0xff0000ff;
-            // Coverage where the pinned engine definitely has a signal.
-            assert!(samples[3..10].iter().all(|pixel| *pixel == RED));
-            // The bounded source may not leak blue. If there is any
-            // contributing weight, its result is fully opaque red.
-            assert!(samples.iter().all(|pixel| *pixel == 0 || *pixel == RED));
-            assert_eq!(samples[0], 0);
-            assert!(samples[11..].iter().all(|pixel| *pixel == 0));
+            let expected = (4..21)
+                .map(|x| if (7..=13).contains(&x) { RED } else { 0 })
+                .collect::<Vec<_>>();
+            assert_eq!(samples, expected);
         }
     }
 }

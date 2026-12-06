@@ -30,11 +30,21 @@ fn check_foreground_gaussian_placement(bounded: bool) {
     let mut tree = WidgetTree::new();
     let extent = Size::new(64., 64.);
     let mut boundary = None;
-    let mut capture = |width, sigma_x, sigma_y, placement: Option<Affine>, column, wrapped| {
+    let mut capture = |width,
+                       sigma_x,
+                       sigma_y,
+                       placement: Option<Affine>,
+                       column,
+                       wrapped,
+                       sample_width: Option<f32>| {
         let size = Size::new(width, 4.);
         let source = Widget::box_(size, Color::from_argb32(0xffff0000));
         let filter = if bounded {
-            ImageFilter::bounded_blur(sigma_x, sigma_y, Rect::from_origin_size(Offset::ZERO, size))
+            ImageFilter::bounded_blur(
+                sigma_x,
+                sigma_y,
+                Rect::from_origin_size(Offset::ZERO, Size::new(sample_width.unwrap_or(width), 4.)),
+            )
         } else {
             ImageFilter::blur(sigma_x, sigma_y)
         };
@@ -76,8 +86,8 @@ fn check_foreground_gaussian_placement(bounded: bool) {
             .collect::<Vec<_>>()
     };
 
-    let narrow = capture(8., 4., 0., None, false, false);
-    let wide = capture(8., 8., 0., None, false, false);
+    let narrow = capture(8., 4., 0., None, false, false, None);
+    let wide = capture(8., 8., 0., None, false, false, None);
     let scaled = capture(
         4.,
         4.,
@@ -85,6 +95,7 @@ fn check_foreground_gaussian_placement(bounded: bool) {
         Some(Affine::scale_non_uniform(2., 1.)),
         false,
         false,
+        None,
     );
     assert_ne!(narrow, wide);
     assert_eq!(scaled, wide);
@@ -95,14 +106,35 @@ fn check_foreground_gaussian_placement(bounded: bool) {
         Some(Affine::scale_non_uniform(2., 1.)),
         false,
         true,
+        None,
     );
     assert_eq!(wrapped, wide);
 
-    let vertical = capture(4., 0., 4., None, true, false);
+    let vertical = capture(4., 0., 4., None, true, false, None);
     let quarter = Affine::from_coefficients([0., 1., -1., 0., 0., 0.]);
-    let rotated = capture(4., 4., 0., Some(quarter), true, false);
+    let rotated = capture(4., 4., 0., Some(quarter), true, false, None);
     assert_eq!(rotated, vertical);
-    assert!(vertical[40] > 0);
+    if bounded {
+        for (width, sigma, first, last) in [
+            (4., 1., 29, 34),
+            (4., 3., 25, 38),
+            (8., 1., 27, 33),
+            (8., 3., 23, 36),
+        ] {
+            let profile = capture(width, sigma, 0., None, false, false, Some(4.));
+            let expected = (0..64)
+                .map(|pixel| {
+                    if (first..=last).contains(&pixel) {
+                        255
+                    } else {
+                        0
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(profile, expected, "width {width}, sigma {sigma}");
+        }
+    }
+    assert!(vertical[39] > 0);
 }
 
 #[test]

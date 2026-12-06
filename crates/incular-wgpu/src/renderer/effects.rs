@@ -629,8 +629,18 @@ impl WgpuRenderer {
         blur: GaussianBlur,
         scale: f32,
     ) -> Result<Option<CachedEffect>, RendererError> {
+        self.effect_placement(
+            blur_bounds(source_bounds, blur.sigma_x, blur.sigma_y),
+            scale,
+        )
+    }
+
+    fn effect_placement(
+        &self,
+        effect_bounds: Rect,
+        scale: f32,
+    ) -> Result<Option<CachedEffect>, RendererError> {
         let active_origin = self.target_origin;
-        let effect_bounds = blur_bounds(source_bounds, blur.sigma_x, blur.sigma_y);
         let left = ((effect_bounds.origin.x - active_origin.x) * scale).floor();
         let top = ((effect_bounds.origin.y - active_origin.y) * scale).floor();
         let right =
@@ -689,17 +699,53 @@ impl WgpuRenderer {
         } else {
             blur
         };
+        let sigma_x_physical = normalize_sigma(blur.sigma_x * scale);
+        let sigma_y_physical = normalize_sigma(blur.sigma_y * scale);
+        let physical_source = [source.width as f32, source.height as f32];
+        // The reference's full-resolution prefilter uses the source's pixel grid.
+        // A fractional snapshot needs its own resampling phase.
+        let full_resolution_bounded = sample_bounds.is_some()
+            && axes.is_none()
+            && sigma_x_physical.max(sigma_y_physical) <= 4.
+            && source_bounds.origin == source.origin
+            && source_bounds.size.width * scale == physical_source[0]
+            && source_bounds.size.height * scale == physical_source[1];
+        let sigma = [sigma_x_physical, sigma_y_physical];
+        // Flutter Impeller's ScaleSigma and Sigma-to-Radius conversion.
+        let bounded_sigma = full_resolution_bounded.then(|| {
+            sigma.map(|sigma| sigma * (1. - 0.0034 * sigma + 0.000_003_4 * sigma * sigma))
+        });
+        let bounded_radii =
+            bounded_sigma.map(|sigmas| sigmas.map(|sigma| (sigma - 0.5).max(0.) * 3_f32.sqrt()));
+        let placement = if let Some([x, y]) = bounded_radii {
+            let x = x.ceil() / scale;
+            let y = y.ceil() / scale;
+            self.effect_placement(
+                Rect::from_origin_size(
+                    source_bounds.origin - Offset::new(x, y),
+                    Size::new(
+                        source_bounds.size.width + 2. * x,
+                        source_bounds.size.height + 2. * y,
+                    ),
+                ),
+                scale,
+            )?
+        } else {
+            self.blur_effect_placement(source_bounds, support, scale)?
+        };
         let Some(CachedEffect {
             origin: effect_origin,
             width,
             height,
-        }) = self.blur_effect_placement(source_bounds, support, scale)?
+        }) = placement
         else {
             return Ok(None);
         };
-        let sigma_x_physical = normalize_sigma(blur.sigma_x * scale);
-        let sigma_y_physical = normalize_sigma(blur.sigma_y * scale);
-        let physical_source = [source.width as f32, source.height as f32];
+        let source_origin = [
+            (source.origin.x - effect_origin.x) * scale,
+            (source.origin.y - effect_origin.y) * scale,
+        ];
+        let effect_size = [width as f32, height as f32];
         let profile = if profile.is_rectangle() {
             let sigma = sigma_x_physical;
             let source_is_pixel_aligned = source_bounds.origin == source.origin
@@ -737,18 +783,27 @@ impl WgpuRenderer {
             let Some(local_from_world) = bounds.stage.inverse() else {
                 return Ok(None);
             };
+            let (mask_origin, mask_size, input_origin) = if full_resolution_bounded {
+                (effect_origin, effect_size, source_origin)
+            } else {
+                (source.origin, physical_source, [0.; 2])
+            };
             let local_from_device = local_from_world
-                .then(Transform::translation(source.origin))
+                .then(Transform::translation(mask_origin))
                 .then(Transform::scale(1. / scale));
-            Some(bounded_source_params(
+            let mut params = bounded_source_params(
                 BlurMaskBounds {
                     local_from_device,
                     rect: bounds.rect,
                 },
-                [0.; 2],
+                input_origin,
                 physical_source,
-                physical_source,
-            ))
+                mask_size,
+            );
+            if full_resolution_bounded {
+                params.mode = 17;
+            }
+            Some(params)
         } else {
             None
         };
@@ -763,12 +818,16 @@ impl WgpuRenderer {
                 *bits = weight.to_bits();
             }
         }
-        if exact_windows.is_some() {
-            let relative = source.origin - effect_origin;
-            matrix_bits[..2].copy_from_slice(&[
-                (relative.x * scale).to_bits(),
-                (relative.y * scale).to_bits(),
+        if full_resolution_bounded {
+            matrix_bits[12..16].copy_from_slice(&[
+                source_origin[0].to_bits(),
+                source_origin[1].to_bits(),
+                source.width,
+                source.height,
             ]);
+        }
+        if exact_windows.is_some() {
+            matrix_bits[..2].copy_from_slice(&source_origin.map(f32::to_bits));
         }
         if let Some(axes) = axes {
             for (bits, coordinate) in matrix_bits[..4].iter_mut().zip(axes.into_iter().flatten()) {
@@ -781,7 +840,7 @@ impl WgpuRenderer {
             profile as u32,
             u32::from(exact_windows.is_some()),
             u32::from(axes.is_some()),
-            0,
+            u32::from(full_resolution_bounded),
             0,
         ];
         let frame = self.counters.frames;
@@ -827,10 +886,6 @@ impl WgpuRenderer {
         // the source rows: the vertical pass extends those rows with
         // the original period, not the period of the expanded halo.
         let effect = PixelRect::full(width, height);
-        let source_origin = [
-            (source.origin.x - effect_origin.x) * scale,
-            (source.origin.y - effect_origin.y) * scale,
-        ];
         let input = if downsample_factor == 1 && tile_mode != incular_painting::TileMode::Decal {
             PixelRect {
                 y: source_origin[1].round().max(0.) as u32,
@@ -842,7 +897,12 @@ impl WgpuRenderer {
         };
         let mut passes = self.begin_effect_passes("incular blur passes");
         let masked = if let Some(params) = &bounded {
-            let target = self.take_effect_temp(source.width, source.height);
+            let [width, height] = if full_resolution_bounded {
+                [width, height]
+            } else {
+                [source.width, source.height]
+            };
+            let target = self.take_effect_temp(width, height);
             if let Err(error) = self.record_effect_pass(
                 &mut passes,
                 &source_view,
@@ -862,11 +922,20 @@ impl WgpuRenderer {
             source: masked
                 .as_ref()
                 .map_or(&source_view, |target| &target.color_view),
-            source_origin,
-            source_size: physical_source,
+            source_origin: if full_resolution_bounded {
+                [0.; 2]
+            } else {
+                source_origin
+            },
+            source_size: if full_resolution_bounded {
+                effect_size
+            } else {
+                physical_source
+            },
             input,
             output: effect,
-            sigma: [sigma_x_physical, sigma_y_physical],
+            sigma: bounded_sigma.unwrap_or(sigma),
+            kernel_radii: bounded_radii.map(|radii| radii.map(|radius| radius.round() as u32)),
             profile,
             tile_mode,
             opaque_normalization: masked.is_some(),
@@ -998,7 +1067,8 @@ impl WgpuRenderer {
                 ),
                 None => (source, origin, size),
             };
-            let kernel = renderer.blur_kernel(job.sigma[index] / step as f32, step, job.profile);
+            let kernel =
+                renderer.blur_kernel(job.sigma[index] / step as f32, step, job.profile, None);
             let target = renderer.take_effect_temp(output.width, output.height);
             renderer.record_effect_pass(
                 passes,
@@ -1082,6 +1152,7 @@ impl WgpuRenderer {
             input,
             output,
             sigma,
+            kernel_radii,
             profile,
             tile_mode,
             opaque_normalization,
@@ -1105,8 +1176,10 @@ impl WgpuRenderer {
             return Ok((final_target, Vec::new()));
         }
         if factor <= 1 {
-            let kernel_x = self.blur_kernel(sigma[0], 1, profile);
-            let kernel_y = self.blur_kernel(sigma[1], 1, profile);
+            let kernel_x =
+                self.blur_kernel(sigma[0], 1, profile, kernel_radii.map(|radii| radii[0]));
+            let kernel_y =
+                self.blur_kernel(sigma[1], 1, profile, kernel_radii.map(|radii| radii[1]));
             let horizontal = self.take_effect_temp(output.width, input.height);
             self.record_effect_pass(
                 passes,
@@ -1182,8 +1255,18 @@ impl WgpuRenderer {
                 BlurProfile::Gaussian
             }
         };
-        let kernel_x = self.blur_kernel(sigma[0] / scales[0], factors[0], axis_profile(factors[0]));
-        let kernel_y = self.blur_kernel(sigma[1] / scales[1], factors[1], axis_profile(factors[1]));
+        let kernel_x = self.blur_kernel(
+            sigma[0] / scales[0],
+            factors[0],
+            axis_profile(factors[0]),
+            None,
+        );
+        let kernel_y = self.blur_kernel(
+            sigma[1] / scales[1],
+            factors[1],
+            axis_profile(factors[1]),
+            None,
+        );
         self.record_effect_pass(
             passes,
             &downsample.color_view,
@@ -1380,9 +1463,10 @@ impl WgpuRenderer {
         sigma: f32,
         downsample_factor: u32,
         profile: BlurProfile,
+        radius: Option<u32>,
     ) -> BlurKernel {
-        let window = match profile {
-            BlurProfile::CoverageMask => coverage_mask_window(sigma),
+        let window = match (profile, radius) {
+            (BlurProfile::CoverageMask, None) => coverage_mask_window(sigma),
             _ => None,
         };
         let sigma = quantize_blur_sigma(sigma);
@@ -1394,15 +1478,27 @@ impl WgpuRenderer {
             },
             strength: window.map_or_else(|| sigma.to_bits(), |window| window as u32),
             downsample_factor,
+            radius,
         };
         if let Some(kernel) = self.blur_kernel_cache.get(&key) {
             self.counters.blur_kernel_cache_hits += 1;
             return kernel.clone();
         }
-        let kernel = window.map_or_else(
-            || paired_blur_kernel(sigma),
-            |window| pair_kernel_weights(&coverage_mask_weights(window)),
-        );
+        let kernel = if let Some(window) = window {
+            pair_kernel_weights(&coverage_mask_weights(window))
+        } else if let Some(radius) = radius {
+            let mut weights = gaussian_kernel_weights(sigma);
+            let center = weights.len() / 2;
+            let radius = (radius as usize).min(center);
+            let weights = &mut weights[center - radius..=center + radius];
+            let sum: f32 = weights.iter().sum();
+            for weight in &mut *weights {
+                *weight /= sum;
+            }
+            pair_kernel_weights(weights)
+        } else {
+            paired_blur_kernel(sigma)
+        };
         self.blur_kernel_cache.insert(key, kernel.clone());
         self.counters.blur_kernel_cache_misses += 1;
         self.counters.blur_kernel_uploads += 1;
@@ -1661,6 +1757,7 @@ pub(super) struct BlurJob<'a> {
     pub(super) output: PixelRect,
     /// Physical sigma per axis.
     pub(super) sigma: [f32; 2],
+    pub(super) kernel_radii: Option<[u32; 2]>,
     pub(super) profile: BlurProfile,
     pub(super) tile_mode: incular_painting::TileMode,
     /// Unpremultiply after both Gaussian axes, matching Flutter's bounded blur.

@@ -497,6 +497,7 @@ impl WgpuRenderer {
                     output: region.output,
                     sigma,
                     tile_mode: BACKDROP_GAUSSIAN_TILE,
+                    kernel_radii: None,
                     opaque_normalization: false,
                     downsample_factor,
                 };
@@ -584,6 +585,7 @@ impl WgpuRenderer {
                                 } else {
                                     tile_mode
                                 },
+                                kernel_radii: None,
                                 opaque_normalization: masked.is_some(),
                                 downsample_factor: choose_blur_downsample_factor(
                                     sigma[0].max(sigma[1]),

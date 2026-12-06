@@ -238,8 +238,16 @@ four-pixel source by 0, 1, 2, 3, 5, and 6 pixels on each side.
 Changing only the Vulkan kernel radius to the rounded Impeller formula
 left the sigma-3 halo one pixel short on both sides. It also removed a
 right-edge pixel that the neighboring-color scene currently matches at
-sigma 1. The exact halo edge remains open. The evidence points to source
-snapshot and sample alignment in addition to kernel radius.
+sigma 1. The result pointed to source snapshot and sample alignment in
+addition to kernel radius.
+
+The pixel-aligned full-resolution path now reproduces the Impeller prefilter.
+It averages the four diagonal neighbors, masks each sample in local
+coordinates and applies the calibrated Gaussian on a padded snapshot. Four
+exact centered scanlines match with sigma 1 and 3, a sampling width of 4
+and a source width of 4 or 8. The offset sampling rectangle also matches
+the exact scanline where it excludes the adjacent blue source. Fractional
+source placements and downsampled bounded halos remain open.
 
 ### Isolating filter kernels from the source raster
 

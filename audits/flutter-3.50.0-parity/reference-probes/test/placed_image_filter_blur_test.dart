@@ -24,13 +24,16 @@ void testPlacement({required bool bounded}) {
         Matrix4? transform,
         bool column = false,
         bool wrapped = false,
+        double? sampleWidth,
       }) async {
         final filtered = ImageFiltered(
           imageFilter: ui.ImageFilter.blur(
             sigmaX: sigmaX,
             sigmaY: sigmaY,
             tileMode: bounded ? ui.TileMode.decal : null,
-            bounds: bounded ? Rect.fromLTWH(0, 0, sourceWidth, 4) : null,
+            bounds: bounded
+                ? Rect.fromLTWH(0, 0, sampleWidth ?? sourceWidth, 4)
+                : null,
           ),
           child: SizedBox(
             width: sourceWidth,
@@ -131,6 +134,25 @@ void testPlacement({required bool bounded}) {
       expect(vertical[39], greaterThan(0));
 
       if (bounded && Platform.environment['FLUTTER_TEST_IMPELLER'] == 'true') {
+        for (final (width, sigma, first, last) in <(double, double, int, int)>[
+          (4, 1, 29, 34),
+          (4, 3, 25, 38),
+          (8, 1, 27, 33),
+          (8, 3, 23, 36),
+        ]) {
+          final profile = await capture(
+            sourceWidth: width,
+            sigmaX: sigma,
+            sigmaY: 0,
+            sampleWidth: 4,
+          );
+          expect(
+            profile,
+            List.generate(64, (x) => x >= first && x <= last ? 255 : 0),
+            reason: 'Source width $width, sampling width 4, sigma $sigma',
+          );
+        }
+
         for (final (sigma, radius) in <(double, int)>[
           (0.5, 0),
           (1, 1),

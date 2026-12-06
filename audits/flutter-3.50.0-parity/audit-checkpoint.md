@@ -1009,3 +1009,18 @@ press or an already accepted hold.
   vertex tests on Windows Vulkan and DX12. The three fresh Flutter
   captures matched 4,864 fixture pixels. Original registrations remain
   at 8,645 of 8,856 compared (97.62%), with 7,998 matches.
+
+- 6 December 2026. Pushed nine parity commits through `1528e5689`
+  to `origin/flutter-3.50-parity`. The audit still covers 8,645 of
+  8,856 original cases (97.62%), with 7,998 matches. The next probe
+  separates bounded blur's halo edge from the source snapshot's
+  pixel alignment and the position of its sampling rectangle.
+
+- 6 December 2026. Pixel-aligned bounded foreground blur now matches four
+  exact Flutter halo scanlines and the offset red-blue sampling-rectangle
+  case. The pinned Impeller probe, focused Vulkan tests, D3D11 shader
+  validation, WebGPU and WebGL2 example smoke checks, and the workspace
+  compile check passed. These authored probes leave the original tally at
+  8,645 of 8,856 compared (97.62%), with 7,998 matches. Next is fractional
+  source placement, where Impeller's halo shifts by a pixel at a half-pixel
+  origin.

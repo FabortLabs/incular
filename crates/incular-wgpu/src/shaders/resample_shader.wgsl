@@ -312,6 +312,24 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
   return textureLoad(source, clamp(texel, vec2<i32>(0), vec2<i32>(params.source_size) - vec2<i32>(1)), 0);
 }
 
+fn sample_bounded_source(position: vec2<f32>) -> vec4<f32> {
+  let linear = params.weights[0];
+  let offset = params.weights[1].xy;
+  let rect = params.weights[2];
+  let local = vec2<f32>(
+    linear.x * position.x + linear.z * position.y,
+    linear.y * position.x + linear.w * position.y,
+  ) + offset;
+  if (!(all(rect.xy < rect.zw) && all(local >= rect.xy) && all(local <= rect.zw))) {
+    return vec4<f32>(0.);
+  }
+  let source_px = position - params.source_origin;
+  if (any(source_px < vec2<f32>(0.)) || any(source_px >= params.source_size)) {
+    return vec4<f32>(0.);
+  }
+  return textureSampleLevel(source, source_sampler, source_px / params.source_size, 0.);
+}
+
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
   if (params.mode == 15u) {
     return matrix_half_box(input.position.xy);
@@ -325,26 +343,19 @@ fn viewport_stretch(position: vec2<f32>) -> vec4<f32> {
       select(0u, 1u, params.direction.y != 0.), params.mode == 10u,
     );
   }
-  if (params.mode == 5u) {
-    // A bounded blur masks the pre-filter copy of the backdrop, not the
-    // output. Test texel centres in widget-local coordinates to preserve the
-    // actual quad, including rotation/skew, rather than its enclosing box.
+  if (params.mode == 5u || params.mode == 17u) {
     let position = floor(input.uv * params.output_size) + vec2<f32>(0.5);
-    let linear = params.weights[0];
-    let offset = params.weights[1].xy;
-    let rect = params.weights[2];
-    let local = vec2<f32>(
-      linear.x * position.x + linear.z * position.y,
-      linear.y * position.x + linear.w * position.y,
-    ) + offset;
-    if (!(all(rect.xy < rect.zw) && all(local >= rect.xy) && all(local <= rect.zw))) {
-      return vec4<f32>(0.);
+    if (params.mode == 17u) {
+      // The full-resolution bounded prefilter averages four neighboring
+      // taps. Each tap obeys the local sampling rectangle independently.
+      return 0.25 * (
+        sample_bounded_source(position + vec2(-1., -1.)) +
+        sample_bounded_source(position + vec2( 1., -1.)) +
+        sample_bounded_source(position + vec2(-1.,  1.)) +
+        sample_bounded_source(position + vec2( 1.,  1.))
+      );
     }
-    let source_px = position - params.source_origin;
-    if (any(source_px < vec2<f32>(0.)) || any(source_px >= params.source_size)) {
-      return vec4<f32>(0.);
-    }
-    return textureSampleLevel(source, source_sampler, source_px / params.source_size, 0.);
+    return sample_bounded_source(position);
   }
   if (params.mode == 3u) {
     // Box downsample by `direction` (the factor): the average of the
