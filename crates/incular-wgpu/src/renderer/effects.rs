@@ -279,7 +279,9 @@ impl WgpuRenderer {
         // Impeller rasterizes a bounded blur's input in source space.
         let preserve_snapshot_origin = sample_bounds.is_some()
             && placed.axes.is_none()
-            && normalize_sigma(blur.sigma_x.max(blur.sigma_y) * scale) <= 4.
+            && choose_blur_downsample_factor(bounded_blur_sigma(normalize_sigma(
+                blur.sigma_x.max(blur.sigma_y) * scale,
+            ))) == 1
             && (group.bounds.size.width * scale).fract() == 0.
             && (group.bounds.size.height * scale).fract() == 0.;
         let Some(source) =
@@ -711,18 +713,16 @@ impl WgpuRenderer {
         let sigma_x_physical = normalize_sigma(blur.sigma_x * scale);
         let sigma_y_physical = normalize_sigma(blur.sigma_y * scale);
         let physical_source = [source.width as f32, source.height as f32];
+        let sigma = [sigma_x_physical, sigma_y_physical];
         // The full-resolution prefilter and its halo share the source's pixel grid.
-        let full_resolution_bounded = sample_bounds.is_some()
+        let bounded_sigma = (sample_bounds.is_some()
             && axes.is_none()
-            && sigma_x_physical.max(sigma_y_physical) <= 4.
             && source_bounds.origin == source.origin
             && source_bounds.size.width * scale == physical_source[0]
-            && source_bounds.size.height * scale == physical_source[1];
-        let sigma = [sigma_x_physical, sigma_y_physical];
-        // Flutter Impeller's ScaleSigma and Sigma-to-Radius conversion.
-        let bounded_sigma = full_resolution_bounded.then(|| {
-            sigma.map(|sigma| sigma * (1. - 0.0034 * sigma + 0.000_003_4 * sigma * sigma))
-        });
+            && source_bounds.size.height * scale == physical_source[1])
+            .then(|| sigma.map(bounded_blur_sigma))
+            .filter(|[x, y]| choose_blur_downsample_factor(x.max(*y)) == 1);
+        let full_resolution_bounded = bounded_sigma.is_some();
         let bounded_radii =
             bounded_sigma.map(|sigmas| sigmas.map(|sigma| (sigma - 0.5).max(0.) * 3_f32.sqrt()));
         let placement = if let Some([x, y]) = bounded_radii {
@@ -786,11 +786,12 @@ impl WgpuRenderer {
         } else {
             profile
         };
-        let downsample_factor = if profile.is_rectangle() || exact_windows.is_some() {
-            1
-        } else {
-            choose_blur_downsample_factor(sigma_x_physical.max(sigma_y_physical))
-        };
+        let downsample_factor =
+            if full_resolution_bounded || profile.is_rectangle() || exact_windows.is_some() {
+                1
+            } else {
+                choose_blur_downsample_factor(sigma_x_physical.max(sigma_y_physical))
+            };
         let bounded = if let Some(bounds) = sample_bounds {
             let Some(local_from_world) = bounds.stage.inverse() else {
                 return Ok(None);
@@ -1865,6 +1866,11 @@ fn stage_bits(filter: ColorFilter, source_opacity: f32) -> [u32; 7] {
     let ([stage, mode], color) = filter.stage().encoded();
     let [r, g, b, a] = color.map(f32::to_bits);
     [stage, mode, r, g, b, a, source_opacity.to_bits()]
+}
+
+// Flutter Impeller's ScaleSigma for Gaussian filters.
+fn bounded_blur_sigma(sigma: f32) -> f32 {
+    sigma * (1. - 0.0034 * sigma + 0.000_003_4 * sigma * sigma)
 }
 
 pub(super) fn bounded_source_params(

@@ -137,8 +137,12 @@ void testPlacement({required bool bounded}) {
         for (final (width, sigma, first, last) in <(double, double, int, int)>[
           (4, 1, 29, 34),
           (4, 3, 25, 38),
+          (4, 5, 22, 41),
+          (4, 5.75, 21, 42),
           (8, 1, 27, 33),
           (8, 3, 23, 36),
+          (8, 5, 20, 40),
+          (8, 5.75, 19, 41),
         ]) {
           for (final (dx, offset) in <(double, int)>[
             (0, 0),
@@ -164,6 +168,26 @@ void testPlacement({required bool bounded}) {
                   'Source width $width, sampling width 4, sigma $sigma, dx $dx',
             );
           }
+        }
+
+        for (final (sigma, first, lastOpaque, edge)
+            in <(double, int, int, List<int>)>[
+              (6, 18, 42, [191, 64]),
+              (8, 15, 43, [191, 64]),
+              (12, 8, 49, [223, 159, 96, 32]),
+            ]) {
+          final profile = await capture(
+            sourceWidth: 8,
+            sigmaX: sigma,
+            sigmaY: 0,
+            sampleWidth: 4,
+          );
+          expect(profile, [
+            ...List.filled(first, 0),
+            ...List.filled(lastOpaque - first + 1, 255),
+            ...edge,
+            ...List.filled(63 - lastOpaque - edge.length, 0),
+          ], reason: 'Downsampled halo at sigma $sigma');
         }
 
         for (final (sigma, radius) in <(double, int)>[

@@ -250,7 +250,17 @@ the exact scanline where it excludes the adjacent blue source. Translating
 each source by 0.25, 0.5, 0.75, and 1 device pixel also matches exactly.
 Impeller keeps the fractional source origin in its filter snapshot and the
 finished layer shifts by one pixel at the half-pixel origin. Fractional
-source sizes and downsampled bounded halos remain open.
+source sizes remain open.
+
+The full-resolution path now selects its resolution using the calibrated
+sigma, matching four more centered scanlines at sigma 5 and 5.75 and their
+fractional placements. The first downsampled cases still diverge. At sigma
+6 with a four-pixel source and mask, Flutter's nonzero alpha spans x20
+through x43, while Incular spans x13 through x50. With an eight-pixel source
+and four-pixel mask, Flutter's sigma-6 and sigma-8 right edges finish with
+alpha 191 and 64. At sigma 12 the same edge finishes with 223, 159, 96, and
+32. This is the next comparison for the downsample prefilter, padding
+and linear expansion.
 
 ### Isolating filter kernels from the source raster
 

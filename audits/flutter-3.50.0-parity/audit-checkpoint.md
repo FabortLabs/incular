@@ -1033,3 +1033,11 @@ press or an already accepted hold.
   level under Impeller. The original tally remains 8,645 of 8,856
   compared (97.62%), with 7,998 matches. Next are the wider bounded halos,
   starting with sigma 5 through 12 across the first downsample transition.
+
+- 6 December 2026. Applied the calibrated sigma before selecting the
+  full-resolution bounded blur path. The paired tests now compare 40 exact
+  scanlines across four sigmas, two source widths, and five placements.
+  Original coverage remains 8,645 of 8,856 (97.62%), with 7,998 matches.
+  At sigma 6 a four-pixel source shows a wider halo on Incular, x13 through
+  x50 versus x20 through x43 on Flutter. Wider kernels now have reference
+  scanlines at sigma 6, 8, and 12 to guide the downsample work.

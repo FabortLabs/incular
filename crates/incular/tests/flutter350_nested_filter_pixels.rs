@@ -118,8 +118,12 @@ fn check_foreground_gaussian_placement(bounded: bool) {
         for (width, sigma, first, last) in [
             (4., 1., 29, 34),
             (4., 3., 25, 38),
+            (4., 5., 22, 41),
+            (4., 5.75, 21, 42),
             (8., 1., 27, 33),
             (8., 3., 23, 36),
+            (8., 5., 20, 40),
+            (8., 5.75, 19, 41),
         ] {
             for (dx, offset) in [(0., 0), (0.25, 0), (0.5, 1), (0.75, 1), (1., 1)] {
                 let placement =
