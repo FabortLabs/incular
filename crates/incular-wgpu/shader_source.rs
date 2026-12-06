@@ -181,7 +181,10 @@ fn read_soft_clip(index: u32) -> SoftClip {
     // Straight-alpha sources apply clip coverage only to alpha.
     let (math, coverage) = if name == "composite_shader" {
         ("", "color * weight")
-    } else if matches!(name, "vertex_mesh_shader" | "image_shader") {
+    } else if matches!(
+        name,
+        "vertex_mesh_shader" | "image_shader" | "filtered_image_shader"
+    ) {
         (include_str!("src/clip_math.wgsl"), "color * weight")
     } else {
         (

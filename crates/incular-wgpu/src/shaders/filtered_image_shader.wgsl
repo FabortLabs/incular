@@ -15,7 +15,13 @@ fn compose_image_sample(color: vec4<f32>, opacity: f32, coverage: f32) -> vec4<f
     }
     let filtered = filter_color(source, filter_params.paint);
     let enclosing_opacity = bitcast<f32>(filter_params.paint.stage.z);
-    return vec4<f32>(filtered.rgb, filtered.a * enclosing_opacity * coverage);
+    let output_alpha = filtered.a * enclosing_opacity * coverage;
+    let premultiplied = vec4<f32>(filtered.rgb * output_alpha, output_alpha);
+    if (filter_params.paint.stage.w != 0u) {
+        // Rasterize atlas blend results to the destination byte grid before source-over.
+        return floor(premultiplied * 255. + 0.5) / 255.;
+    }
+    return premultiplied;
 }
 
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {

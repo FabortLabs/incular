@@ -922,6 +922,8 @@ a version and date when publishing.
 
 - Fractional Canvas image edges round premultiplied color before blending.
 
+- Canvas atlas blends round premultiplied output before source-over.
+
 - Projective transforms now use either sign of a finite, nonzero
   homogeneous divisor for pointer input, while retaining separate
   visibility clipping for paint.

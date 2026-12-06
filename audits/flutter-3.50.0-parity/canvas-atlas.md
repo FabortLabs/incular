@@ -42,3 +42,9 @@ these fixtures. A real mounted CustomPaint also paints the tinted
 texture hue and leaves every outside pixel clear. Eight focused
 Vulkan shader/canvas cases, six GL cases, seventeen mounted and
 neighboring widget checks, and the WebGPU WASM compile passed.
+
+The Windows Overlay bytes now match. The filtered image pipeline emits
+premultiplied output. Atlas draws round the final premultiplied result
+before source-over, after the atlas blend, paint color filter, and
+geometric coverage. All 3,520 pixels now match on Windows Vulkan and
+DX12. A fresh Flutter 3.50.0 capture matches the fixture.

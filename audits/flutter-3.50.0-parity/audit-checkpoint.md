@@ -998,3 +998,9 @@ press or an already accepted hold.
   Vulkan image-edge checks passed. The original-case tally is 8,645
   compared and 7,998 matches. Next, isolate the two atlas Overlay
   bytes against a fresh Flutter capture.
+
+- 6 December 2026. Atlas Overlay now matches the two previously
+  differing red bytes. Windows Vulkan and DX12 match all 3,520 atlas
+  pixels from the fresh Flutter capture. The original-case tally is
+  8,645 compared and 7,998 matches. Next, test byte rounding after
+  shader dither in the remaining shaded vertex comparisons.
