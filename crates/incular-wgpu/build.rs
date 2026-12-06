@@ -14,6 +14,8 @@ fn main() {
     if native {
         println!("cargo:rustc-cfg=incular_d3d11");
     }
+    // Read by dependents as `DEP_INCULAR_WGPU_D3D11` and `DEP_INCULAR_WGPU_OUT_DIR`.
+    println!("cargo::metadata=d3d11={}", u8::from(native));
     let source_dir = PathBuf::from("src/shaders");
     println!("cargo:rerun-if-changed={}", source_dir.display());
     println!("cargo:rerun-if-changed=src/soft_clip.wgsl");
@@ -28,6 +30,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/convex_scan_coverage.wgsl");
     println!("cargo:rerun-if-changed=src/color_filter_math.wgsl");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"));
+    println!("cargo::metadata=out_dir={}", output.display());
     let mut paths: Vec<_> = fs::read_dir(&source_dir)
         .expect("built-in shader directory")
         .map(|entry| entry.expect("shader directory entry").path())

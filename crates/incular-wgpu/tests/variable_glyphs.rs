@@ -12,7 +12,7 @@ use incular_wgpu::{
 #[test]
 #[ignore = "requires the pinned Flutter SDK font fixture"]
 fn shaped_font_axes_control_native_masks_and_atlas_identity() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let repo = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-wgpu")).join("../..");
     let fixture = repo
         .join(".tmp/flutter/engine/src/flutter/testing/resources/RobotoSlab-VariableFont_wght.ttf");
     let mut engine = TextEngine::new();

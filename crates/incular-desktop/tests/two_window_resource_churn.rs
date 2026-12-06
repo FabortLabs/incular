@@ -794,7 +794,8 @@ fn two_window_resource_churn() {
     settled.store(true, Ordering::SeqCst);
 }
 
-fn main() {
+#[test]
+fn live() {
     if std::env::var("INCULAR_DESKTOP_LIVE_TESTS").as_deref() != Ok("1") {
         eprintln!(
             "two_window_resource_churn: skipped live native regression; \

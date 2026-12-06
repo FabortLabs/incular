@@ -15,6 +15,8 @@ keywords = ["gui", "ui", "incular", "wasm", "web"]
 categories = ["gui", "wasm"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "fonts/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
 
 [lints]
 workspace = true

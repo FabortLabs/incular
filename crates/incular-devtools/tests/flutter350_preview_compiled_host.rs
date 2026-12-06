@@ -1,7 +1,12 @@
 //! Run the generated registry through real Cargo, factory invocation and layout.
 #![cfg(feature = "preview-discovery")]
 
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::OnceLock,
+};
 
 use incular_devtools::{
     preview_project::PreviewProject,
@@ -67,6 +72,37 @@ window.addEventListener("flutter-first-frame", () => window.__previewReadyFrames
 await init();
 </script></body></html>
 "#;
+
+/// `incular-preview` belongs to another package, so Cargo does not give this
+/// test binary its path. Build it once into the same target directory.
+fn incular_preview() -> &'static Path {
+    static BINARY: OnceLock<PathBuf> = OnceLock::new();
+    BINARY.get_or_init(|| {
+        // The test binary is `target/<profile>/deps/suite-<hash>`.
+        let profile_dir = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .and_then(Path::parent)
+            .unwrap()
+            .to_path_buf();
+        let profile = match profile_dir.file_name().unwrap().to_str().unwrap() {
+            "debug" => "dev",
+            other => other,
+        };
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "--profile", profile, "-p", "incular-devtools"])
+            .args([
+                "--bin",
+                "incular-preview",
+                "--features",
+                "preview-discovery",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success(), "building incular-preview failed");
+        profile_dir.join(format!("incular-preview{}", std::env::consts::EXE_SUFFIX))
+    })
+}
 
 fn put(root: &Path, file: &str, text: &str) {
     let path = root.join(file);
@@ -151,7 +187,7 @@ fn cold_projects_compile_and_mount_their_own_preview_or_empty_gallery() {
     let empty = temp.path().join("empty project");
     let workspace = temp.path().join("workspace");
     let member = workspace.join("my_app");
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let repository = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-devtools"))
         .join("../..")
         .canonicalize()
         .unwrap();
@@ -276,7 +312,7 @@ fn cold_projects_compile_and_mount_their_own_preview_or_empty_gallery() {
 #[ignore = "requires the wasm32 Rust target, wasm-bindgen CLI and a Chromium browser"]
 fn generated_web_host_serves_the_selected_preview_and_presents_webgpu_pixels() {
     let temp = tempfile::tempdir().unwrap();
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let repository = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-devtools"))
         .join("../..")
         .canonicalize()
         .unwrap();
@@ -592,7 +628,7 @@ fn exercise_machine_start_in(launch_browser: bool, reload: MachineReload, projec
     }
 
     let temp = tempfile::tempdir().unwrap();
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let repo = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-devtools"))
         .join("../..")
         .canonicalize()
         .unwrap();
@@ -708,7 +744,7 @@ edition='2024'
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| temp.path().join("cache"));
     let diagnostics = temp.path().join("stderr");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_incular-preview"));
+    let mut command = Command::new(incular_preview());
     let implicit = project == MachineProject::CurrentDirectory;
     command
         .current_dir(if implicit { &selected } else { &invocation })
@@ -1305,7 +1341,7 @@ fn command_without_a_browser_exits_before_generating_a_scaffold() {
     );
     put(root.path(), "src/lib.rs", "pub fn demo() {}");
     let cargo = std::env::var_os("CARGO").expect("Cargo supplies its path to the test");
-    let output = Command::new(env!("CARGO_BIN_EXE_incular-preview"))
+    let output = Command::new(incular_preview())
         .current_dir(root.path())
         .arg("start")
         .env("CARGO", cargo)
@@ -1352,7 +1388,7 @@ exit 23
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
     let recorded = root.path().join("unexpected-cargo");
     let missing = root.path().join("missing-wasm-bindgen");
-    let output = Command::new(env!("CARGO_BIN_EXE_incular-preview"))
+    let output = Command::new(incular_preview())
         .current_dir(root.path())
         .args(["start", "--web-server", "--machine", "--wasm-bindgen"])
         .arg(&missing)
@@ -1385,7 +1421,7 @@ fn incompatible_binding_version_stops_before_cargo_compilation() {
     use std::os::unix::fs::PermissionsExt;
 
     let temp = tempfile::tempdir().unwrap();
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let repository = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-devtools"))
         .join("../..")
         .canonicalize()
         .unwrap();
@@ -1429,7 +1465,7 @@ exec "$PREVIEW_REAL_CARGO" "$@"
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     }
     for locked in [false, true] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_incular-preview"));
+        let mut command = Command::new(incular_preview());
         command
             .current_dir(&project)
             .args(["start", "--web-server", "--machine", "--wasm-bindgen"])
@@ -1475,7 +1511,7 @@ fn command_allows_online_only_when_requested_and_keeps_source_lock_untouched() {
     use std::os::unix::fs::PermissionsExt;
 
     let temp = tempfile::tempdir().unwrap();
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let repository = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-devtools"))
         .join("../..")
         .canonicalize()
         .unwrap();
@@ -1520,7 +1556,7 @@ exec "$PREVIEW_REAL_CARGO" "$@"
         fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
     }
     let command = || {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_incular-preview"));
+        let mut command = Command::new(incular_preview());
         command
             .current_dir(&project)
             .args(["start", "--web-server", "--machine", "--no-watch"])

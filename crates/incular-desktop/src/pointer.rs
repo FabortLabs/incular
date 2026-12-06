@@ -1,4 +1,4 @@
-use crate::winit_adapter::mouse_button_mask;
+use super::winit_adapter::mouse_button_mask;
 use incular_core::PointerPhase;
 use incular_platform::NativePointerSample;
 use incular_widgets::MouseCursor;

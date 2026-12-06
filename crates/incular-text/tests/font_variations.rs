@@ -118,7 +118,8 @@ fn text_style_tweens_raw_and_typed_axis_values_without_rounding() {
 #[test]
 #[ignore = "requires the pinned Flutter SDK font fixture"]
 fn tween_updates_glyph_layout_at_real_intermediate_weights() {
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let repo =
+        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-text")).join("../..");
     let font = repo
         .join(".tmp/flutter/engine/src/flutter/testing/resources/RobotoSlab-VariableFont_wght.ttf");
     let mut engine = TextEngine::default();

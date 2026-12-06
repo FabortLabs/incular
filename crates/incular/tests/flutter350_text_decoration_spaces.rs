@@ -16,7 +16,7 @@ fn wrapped_and_literal_trailing_breakable_spaces_have_no_decoration_ink() {
     let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular"))
                 .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
         });
     if !font.exists() && std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() {
@@ -117,7 +117,7 @@ fn rtl_hanging_whitespace_preserves_visible_and_selectable_line_coordinates() {
     let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular"))
                 .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
         });
     if !font.exists() && std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() {

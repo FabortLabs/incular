@@ -449,7 +449,7 @@ fn floating_caret_start_honors_wrapped_line_affinity_at_pinned_pixels() {
     let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
                 .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
         });
     if !path.is_file() {
@@ -620,7 +620,7 @@ fn a_floating_caret_moves_across_a_hard_newline_to_the_previous_line_end() {
     let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
                 .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
         });
     if !path.is_file() {

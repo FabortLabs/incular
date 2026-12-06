@@ -327,20 +327,20 @@ mod tracked_project_roots {
     use incular_widgets::{Container, FlutterInspectorProjectRoots};
 
     include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"),
         "/tests/support/flutter_inspector_creation_site.rs"
     ));
 
     mod local_project {
         include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"),
             "/tests/support/local_project/creation_site.rs"
         ));
     }
 
     mod other_project {
         include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"),
             "/tests/support/foreign_project/creation_site.rs"
         ));
     }

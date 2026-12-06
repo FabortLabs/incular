@@ -1,6 +1,6 @@
-use crate::RendererError;
+use super::RendererError;
 #[cfg(incular_d3d11)]
-use crate::d3d11 as wgpu;
+use super::d3d11 as wgpu;
 use std::sync::{Arc, OnceLock};
 
 /// A device/format-owned pipeline compiled once, when first needed by a draw.

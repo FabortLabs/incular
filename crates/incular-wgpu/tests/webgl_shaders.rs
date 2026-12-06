@@ -13,7 +13,8 @@ mod shader_source;
 
 #[test]
 fn built_in_shaders_translate_to_webgl2_glsl() {
-    let shaders = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
+    let shaders =
+        Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-wgpu")).join("src/shaders");
     let options = naga::back::glsl::Options {
         version: naga::back::glsl::Version::Embedded {
             version: 300,

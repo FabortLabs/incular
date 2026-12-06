@@ -61,7 +61,7 @@ fn pinned_style() -> Option<TextStyle> {
     let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
                 .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
         });
     let Ok(bytes) = std::fs::read(path) else {

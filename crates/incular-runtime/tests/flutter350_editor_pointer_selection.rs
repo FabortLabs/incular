@@ -16,7 +16,7 @@ fn ahem_style() -> Option<TextStyle> {
     let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
                 .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
         });
     if !path.is_file() {

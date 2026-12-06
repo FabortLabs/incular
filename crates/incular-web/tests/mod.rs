@@ -1,0 +1,8 @@
+//! Integration tests of `incular-web`, compiled into the workspace test binary
+//! (`crates/incular-tests`). Every `*.rs` file in this directory is listed
+//! here; `crates/incular-tests/tests/registration.rs` fails when one is missing.
+
+#[path = "native_html_view.rs"]
+mod native_html_view;
+#[path = "page_services.rs"]
+mod page_services;

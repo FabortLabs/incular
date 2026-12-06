@@ -29,7 +29,7 @@ fn fitted_scrollbar_radii_have_no_extra_track_border() {
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
     };
     const REF: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../incular"),
         "/../../audits/flutter-3.50.0-parity/reference-probes/fixtures/scrollbar_radius_raster",
     );
     let size = Size::new(600., 10.);

@@ -326,10 +326,34 @@ pub fn run_application_with_services(
     application.handle_application_activation(launch_activation);
     let platform_menu_delegate = platform_services.platform_menu_delegate();
     let mut event_loop_builder = EventLoop::<RuntimeWakeEvent>::with_user_event();
+    // Windows and Linux run an event loop on whichever thread creates it.
+    // Winit refuses anything but the main thread by default, which rules out
+    // driving an application from a test thread. macOS truly requires the
+    // main thread, so it keeps Winit's check.
     #[cfg(target_os = "windows")]
-    if let Some(hook) = platform_services.windows_message_hook() {
+    {
         use winit::platform::windows::EventLoopBuilderExtWindows;
-        event_loop_builder.with_msg_hook(hook);
+        event_loop_builder.with_any_thread(true);
+        if let Some(hook) = platform_services.windows_message_hook() {
+            event_loop_builder.with_msg_hook(hook);
+        }
+    }
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    ))]
+    {
+        winit::platform::x11::EventLoopBuilderExtX11::with_any_thread(
+            &mut event_loop_builder,
+            true,
+        );
+        winit::platform::wayland::EventLoopBuilderExtWayland::with_any_thread(
+            &mut event_loop_builder,
+            true,
+        );
     }
     let event_loop = event_loop_builder.build().map_err(RunError::EventLoop)?;
     let window_system = event_loop_window_system(&event_loop);

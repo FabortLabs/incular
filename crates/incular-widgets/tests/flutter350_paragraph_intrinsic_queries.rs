@@ -16,7 +16,7 @@ fn pinned_tree() -> WidgetTree {
     let font = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-widgets"))
                 .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
         });
     let mut engine = TextEngine::with_system_fonts(false);

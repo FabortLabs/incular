@@ -19,10 +19,7 @@ CARGO_INCREMENTAL = "0"
 RUST_TEST_THREADS = "1"
 
 [alias]
-# Bound compilation/linking; RUST_TEST_THREADS above bounds test execution.
-# Keeping harness arguments out of the alias lets callers append Cargo options
-# such as --all-features without accidentally passing them to libtest.
-test-constrained = "test --workspace --jobs 4"
-# Escape hatch for unusually memory-heavy compiler or linker regressions. This
-# retains the normal full-debug test profile while allowing only one rustc.
-test-sequential = "test --workspace --jobs 1"
+# Every crate's integration tests are one binary, `incular-tests`; see its
+# README. Nextest runs each test in its own process, as separate binaries did.
+# Narrow a run with a filter: `cargo test-all -E 'test(/^incular_widgets::/)'`.
+test-all = "nextest run -p incular-tests"

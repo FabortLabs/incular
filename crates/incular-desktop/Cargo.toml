@@ -15,6 +15,8 @@ categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
 readme = "README.md"
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
 
 [lints]
 workspace = true
@@ -86,71 +88,6 @@ default = []
 devtools = ["dep:incular-devtools", "dep:incular-devtools-protocol", "incular-runtime/devtools", "incular-widgets/devtools", "incular-wgpu/gpu-profiling"]
 # Development-only: applies patches published by `dx serve --hot-patch`.
 hot-reload = ["incular-runtime/hot-reload", "dep:tungstenite"]
-
-[[test]]
-name = "in_place_resize"
-path = "tests/in_place_resize.rs"
-harness = false
-
-[[test]]
-name = "two_window_resource_churn"
-path = "tests/two_window_resource_churn.rs"
-harness = false
-
-[[test]]
-name = "window_control"
-path = "tests/window_control.rs"
-harness = false
-
-[[test]]
-name = "pointer_input_native"
-path = "tests/pointer_input_native.rs"
-harness = false
-
-[[test]]
-name = "unsupported_effect_execution"
-path = "tests/unsupported_effect_execution.rs"
-harness = false
-
-[[test]]
-name = "image_tint_execution"
-path = "tests/image_tint_execution.rs"
-harness = false
-
-[[test]]
-name = "path_clip_fidelity_execution"
-path = "tests/path_clip_fidelity_execution.rs"
-harness = false
-
-[[test]]
-name = "backdrop_filter_execution"
-path = "tests/backdrop_filter_execution.rs"
-harness = false
-
-[[test]]
-name = "backdrop_result_reuse"
-path = "tests/backdrop_result_reuse.rs"
-harness = false
-
-[[test]]
-name = "slot_trimming"
-path = "tests/slot_trimming.rs"
-harness = false
-
-[[test]]
-name = "translucent_color_blending"
-path = "tests/translucent_color_blending.rs"
-harness = false
-
-[[test]]
-name = "glyph_run_culling"
-path = "tests/glyph_run_culling.rs"
-harness = false
-
-[[test]]
-name = "wgpu_idle_probe"
-path = "tests/wgpu_idle_probe.rs"
-harness = false
 
 [package.metadata.docs.rs]
 all-features = true

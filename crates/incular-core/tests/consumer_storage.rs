@@ -1,9 +1,6 @@
 use incular_core::BuildContext;
-use incular_core::memory::{CountingAllocator, heap_stats};
+use incular_core::memory::heap_stats;
 use incular_core::reactivity::DependencySource;
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 #[test]
 fn one_source_fits_inline_and_larger_sets_deduplicate_and_unsubscribe() {

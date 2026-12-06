@@ -9,7 +9,7 @@ fn check(platform: TargetPlatform, text: &str, height: Option<f32>, radius: f32)
     let font = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
                 .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
         });
     let _ = fixture::capture_after_paste(platform, text, height, radius, 20., &font);

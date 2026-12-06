@@ -424,6 +424,22 @@ a version and date when publishing.
 
 ### Changed
 
+- On Windows and Linux the desktop host's event loop now runs on whichever
+  thread calls `run_application`. Winit refused anything but the main thread
+  by default, which those platforms do not require; macOS keeps the check
+  because AppKit does.
+
+- The workspace's integration tests compile into one test binary, the new
+  `incular-tests` package, instead of one binary per test file (about 2,400).
+  Test files stay in `crates/<crate>/tests/`; each crate lists them in
+  `tests/mod.rs` and sets `autotests = false`. Run them with
+  `cargo nextest run -p incular-tests` (alias `cargo test-all`) and narrow a
+  run with a filter such as `-E 'test(/^incular_widgets::/)'`; `cargo test -p
+  <crate>` no longer runs a crate's integration tests. The
+  `test-constrained` and `test-sequential` aliases are gone. `incular-wgpu`
+  declares `links = "incular_wgpu"` so the test crate's build script can read
+  its generated shader directory.
+
 - **Breaking (`devtools`):** The `source` of
   `PreviewManifestError::Syntax` and `PreviewDependenciesError::Syntax` is now
   a `Box<toml::de::Error>`, which keeps the preview scaffold's results small.

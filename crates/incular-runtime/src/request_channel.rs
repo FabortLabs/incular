@@ -1,5 +1,5 @@
 //! Private transport and caller lifetime shared by native services.
-use crate::{request_admission::RequestAdmission, tasks::RuntimeWake};
+use super::{request_admission::RequestAdmission, tasks::RuntimeWake};
 use incular_core::IdGenerator;
 use std::{
     future::Future,

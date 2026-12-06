@@ -1,4 +1,4 @@
-use crate::{RendererError, SurfaceAlphaPlan};
+use super::{RendererError, SurfaceAlphaPlan};
 use incular_config::TransparencyMode;
 
 /// Narrowly scoped to the driver/device combination reproduced by the idle probe.
@@ -40,7 +40,7 @@ pub(crate) async fn bootstrap_presentation(
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("AMD presentation bootstrap"),
-        source: crate::built_in_shaders::decode(crate::built_in_shaders::BOOTSTRAP_SHADER),
+        source: super::built_in_shaders::decode(super::built_in_shaders::BOOTSTRAP_SHADER),
     });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("AMD presentation bootstrap"),

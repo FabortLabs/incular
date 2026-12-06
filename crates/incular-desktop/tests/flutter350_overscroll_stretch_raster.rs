@@ -35,7 +35,7 @@ fn overscroll_stretch_paints_the_pinned_flutter_bands_in_all_physical_directions
         }
         Err(error) => panic!("required wgpu renderer unavailable: {error}"),
     };
-    let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+    let standard = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-desktop")).join(
         "../../audits/flutter-3.50.0-parity/reference-probes/fixtures/overscroll_stretch_raster",
     );
     let fixture =

@@ -15,6 +15,9 @@ keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -44,11 +47,6 @@ default = []
 # Target-side DevTools agent plus debug overlays / Select Widget mode.
 devtools = ["incular-desktop/devtools"]
 hot-reload = ["incular-desktop/hot-reload"]
-
-[[test]]
-name = "application_shell"
-path = "tests/application_shell.rs"
-harness = false
 
 [package.metadata.docs.rs]
 all-features = true

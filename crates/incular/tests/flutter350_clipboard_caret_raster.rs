@@ -25,7 +25,7 @@ fn paste_retains_focus_and_paints_the_original_caret_bounds() {
         Err(error) => panic!("required wgpu renderer unavailable: {error}"),
     };
     const REFERENCE_DIR: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../incular"),
         "/../../audits/flutter-3.50.0-parity/reference-probes/fixtures/clipboard_caret_raster/"
     );
     let fixtures = [
@@ -64,7 +64,8 @@ fn paste_retains_focus_and_paints_the_original_caret_bounds() {
     let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.tmp/FlutterTest.ttf")
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular"))
+                .join("../../.tmp/FlutterTest.ttf")
         });
     let mut failures = Vec::new();
     for (platform, text, height, radius, file) in fixtures {

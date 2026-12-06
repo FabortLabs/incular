@@ -11,7 +11,7 @@ fn ahem_style(size: f32) -> Option<TextStyle> {
     let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
                 .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
         });
     if !path.is_file() {
@@ -145,7 +145,7 @@ fn a_mounted_caret_can_change_color_radius_width_text_scale_and_visibility() {
 }
 
 fn flutter_test_style(family: &str, size: f32) -> Option<TextStyle> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
         .join("../../.tmp/flutter/engine/src/flutter/runtime/test_font_data.cc");
     let Ok(source) = std::fs::read_to_string(path) else {
         eprintln!("Pinned engine test font unavailable; ideographic font comparison not run");

@@ -260,7 +260,7 @@ fn invalid_fill_weight_and_optical_values_trigger_debug_assertions() {
 #[ignore = "requires the pinned Flutter SDK variable font fixture"]
 fn changing_icon_weight_changes_the_shaped_glyph_paint_instance() {
     use incular_text::TextEngine;
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+    let fixture = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-widgets")).join(
         "../../.tmp/flutter/engine/src/flutter/testing/resources/RobotoSlab-VariableFont_wght.ttf",
     );
     let mut text = TextEngine::new();

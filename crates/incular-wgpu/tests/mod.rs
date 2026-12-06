@@ -1,0 +1,136 @@
+//! Integration tests of `incular-wgpu`, compiled into the workspace test binary
+//! (`crates/incular-tests`). Every `*.rs` file in this directory is listed
+//! here; `crates/incular-tests/tests/registration.rs` fails when one is missing.
+
+#[path = "affine_oval_coverage.rs"]
+mod affine_oval_coverage;
+#[path = "affine_rectangle_coverage.rs"]
+mod affine_rectangle_coverage;
+#[path = "batch_reordering_readback.rs"]
+mod batch_reordering_readback;
+#[path = "built_in_shaders.rs"]
+mod built_in_shaders;
+#[path = "clip_geometry.rs"]
+mod clip_geometry;
+#[path = "color_filter_stage.rs"]
+mod color_filter_stage;
+#[path = "convex_clip_coverage.rs"]
+mod convex_clip_coverage;
+#[path = "deferred_pipeline.rs"]
+mod deferred_pipeline;
+#[path = "driver_workarounds.rs"]
+mod driver_workarounds;
+#[path = "effect_sampling.rs"]
+mod effect_sampling;
+#[path = "elliptical_rrect_clip.rs"]
+mod elliptical_rrect_clip;
+#[path = "flutter350_canvas_arc.rs"]
+mod flutter350_canvas_arc;
+#[path = "flutter350_canvas_clip_difference.rs"]
+mod flutter350_canvas_clip_difference;
+#[path = "flutter350_canvas_color_filter.rs"]
+mod flutter350_canvas_color_filter;
+#[path = "flutter350_canvas_coverage_blends.rs"]
+mod flutter350_canvas_coverage_blends;
+#[path = "flutter350_canvas_destination_alpha.rs"]
+mod flutter350_canvas_destination_alpha;
+#[path = "flutter350_canvas_drrect.rs"]
+mod flutter350_canvas_drrect;
+#[path = "flutter350_canvas_dstout.rs"]
+mod flutter350_canvas_dstout;
+#[path = "flutter350_canvas_gradient_filter.rs"]
+mod flutter350_canvas_gradient_filter;
+#[path = "flutter350_canvas_gradient_origin.rs"]
+mod flutter350_canvas_gradient_origin;
+#[path = "flutter350_canvas_image_regions.rs"]
+mod flutter350_canvas_image_regions;
+#[path = "flutter350_canvas_oval.rs"]
+mod flutter350_canvas_oval;
+#[path = "flutter350_canvas_points.rs"]
+mod flutter350_canvas_points;
+#[path = "flutter350_canvas_rect.rs"]
+mod flutter350_canvas_rect;
+#[path = "flutter350_canvas_rsuperellipse.rs"]
+mod flutter350_canvas_rsuperellipse;
+#[path = "flutter350_canvas_save_layer.rs"]
+mod flutter350_canvas_save_layer;
+#[path = "flutter350_canvas_src.rs"]
+mod flutter350_canvas_src;
+#[path = "flutter350_canvas_vertices.rs"]
+mod flutter350_canvas_vertices;
+#[path = "flutter350_debug_clip_bypass.rs"]
+mod flutter350_debug_clip_bypass;
+#[path = "flutter350_half_alpha_blending.rs"]
+mod flutter350_half_alpha_blending;
+#[path = "flutter350_image_edge_coverage.rs"]
+mod flutter350_image_edge_coverage;
+#[path = "flutter350_layer_image_capture.rs"]
+mod flutter350_layer_image_capture;
+#[path = "flutter350_notch_difference_readback.rs"]
+mod flutter350_notch_difference_readback;
+#[path = "flutter350_outline_topology.rs"]
+mod flutter350_outline_topology;
+#[path = "flutter350_overlay_partition_readback.rs"]
+mod flutter350_overlay_partition_readback;
+#[path = "flutter350_raw_image_filter_quality.rs"]
+mod flutter350_raw_image_filter_quality;
+#[path = "flutter350_retained_layer_image.rs"]
+mod flutter350_retained_layer_image;
+#[path = "flutter350_rotated_bevel_coverage_components.rs"]
+mod flutter350_rotated_bevel_coverage_components;
+#[path = "flutter350_rotated_fill_scan_phase.rs"]
+mod flutter350_rotated_fill_scan_phase;
+#[path = "flutter350_shader_warm_up.rs"]
+mod flutter350_shader_warm_up;
+#[path = "flutter350_viewport_stretch.rs"]
+mod flutter350_viewport_stretch;
+#[path = "frame_outcomes.rs"]
+mod frame_outcomes;
+#[path = "glyph_position.rs"]
+mod glyph_position;
+#[path = "glyph_uploads.rs"]
+mod glyph_uploads;
+#[path = "indirect_validation.rs"]
+mod indirect_validation;
+#[path = "instance_upload_reuse.rs"]
+mod instance_upload_reuse;
+#[path = "lazy_glyph_rasterization.rs"]
+mod lazy_glyph_rasterization;
+#[path = "memory_report.rs"]
+mod memory_report;
+#[path = "parsed_font_retention.rs"]
+mod parsed_font_retention;
+#[path = "picture_batches.rs"]
+mod picture_batches;
+#[path = "picture_destination_clip.rs"]
+mod picture_destination_clip;
+#[path = "pipeline_contracts.rs"]
+mod pipeline_contracts;
+#[path = "projective_group_readback.rs"]
+mod projective_group_readback;
+#[path = "renderer.rs"]
+mod renderer;
+#[path = "shader_mask_blend.rs"]
+mod shader_mask_blend;
+#[path = "shared_glyph_pages.rs"]
+mod shared_glyph_pages;
+#[path = "shared_gradient_textures.rs"]
+mod shared_gradient_textures;
+#[path = "shared_image_textures.rs"]
+mod shared_image_textures;
+#[path = "slot_motion.rs"]
+mod slot_motion;
+#[path = "soft_clip_table.rs"]
+mod soft_clip_table;
+#[path = "surface.rs"]
+mod surface;
+#[path = "surface_api.rs"]
+mod surface_api;
+#[path = "surface_ownership.rs"]
+mod surface_ownership;
+#[path = "unsupported_effects.rs"]
+mod unsupported_effects;
+#[path = "variable_glyphs.rs"]
+mod variable_glyphs;
+#[path = "webgl_shaders.rs"]
+mod webgl_shaders;

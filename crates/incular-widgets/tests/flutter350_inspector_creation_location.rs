@@ -62,7 +62,7 @@ fn selected_text_reports_exact_line_and_column_from_its_application_call_site() 
     let mut roots = FlutterInspectorProjectRoots::default();
     roots.reset();
     assert!(!roots.is_local(&source.file));
-    roots.add([source.file.rsplit_once('/').unwrap().0]);
+    roots.add([source.file.rsplit_once(['/', '\\']).unwrap().0]);
     assert!(roots.is_local(&source.file));
 }
 
@@ -102,7 +102,7 @@ fn the_application_text_is_local_but_container_generated_padding_is_not() {
 
     let (target, source) = at_application_call_site(text("target").with_key("target"));
     let mut roots = FlutterInspectorProjectRoots::default();
-    roots.add([source.file.rsplit_once('/').unwrap().0]);
+    roots.add([source.file.rsplit_once(['/', '\\']).unwrap().0]);
     assert!(roots.is_widget_local(&target));
 
     let mut tree = WidgetTree::new();
@@ -146,7 +146,7 @@ fn the_application_text_is_local_but_container_generated_padding_is_not() {
     // Classification follows root changes without remounting either object.
     roots.reset();
     assert!(!tree.is_element_local_creation(target, &roots));
-    roots.add([source.file.rsplit_once('/').unwrap().0]);
+    roots.add([source.file.rsplit_once(['/', '\\']).unwrap().0]);
     assert_eq!(
         tree.is_element_local_creation(target, &roots),
         cfg!(debug_assertions)
@@ -160,7 +160,7 @@ fn an_untracked_application_widget_is_not_local_even_with_its_project_root() {
     let plain = text("target");
     let tracked = plain.clone().track_inspector_source();
     let mut roots = FlutterInspectorProjectRoots::default();
-    roots.add([file!().rsplit_once('/').unwrap().0]);
+    roots.add([file!().rsplit_once(['/', '\\']).unwrap().0]);
     assert!(roots.is_widget_local(&tracked));
     assert!(!roots.is_widget_local(&plain));
 

@@ -254,7 +254,8 @@ fn slot_trimming() {
     settled.store(true, Ordering::SeqCst);
 }
 
-fn main() {
+#[test]
+fn live() {
     if std::env::var("INCULAR_DESKTOP_LIVE_TESTS").as_deref() != Ok("1") {
         eprintln!(
             "slot_trimming: skipped live native regression; \

@@ -25,7 +25,8 @@ fn embedded_modules_match_sources_and_validate_on_gpu() {
         }
         device
     };
-    let shaders = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
+    let shaders =
+        Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-wgpu")).join("src/shaders");
     let mut count = 0;
     for entry in std::fs::read_dir(shaders).unwrap() {
         let path = entry.unwrap().path();

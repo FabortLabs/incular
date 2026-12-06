@@ -1,6 +1,6 @@
 //! Stateful native input normalization shared by top-level and popup windows.
-use crate::pointer::{MouseButtonState, PointerDeviceRegistry};
-use crate::winit_adapter::{
+use super::pointer::{MouseButtonState, PointerDeviceRegistry};
+use super::winit_adapter::{
     ime_event, key_event, pointer_event_with_metadata, text_event, touch_event_with_native_sample,
     trackpad_pan_event, trackpad_pinch_event, trackpad_pressure_event, trackpad_rotation_event,
     trackpad_smart_magnify_event, wheel_event,

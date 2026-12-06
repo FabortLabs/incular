@@ -18,7 +18,8 @@ fn merged_and_animated_foregrounds_keep_the_chosen_glyph_color() {
     let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.tmp/FlutterTest.ttf")
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular"))
+                .join("../../.tmp/FlutterTest.ttf")
         });
     let Ok(font) = std::fs::read(&font) else {
         assert!(!required, "missing pinned FlutterTest face");

@@ -20,7 +20,7 @@ fn default_and_symmetric_borders_preserve_unrequested_sides() {
     const FILL: Color = Color::from_argb32(0xffeaac8b);
     const ACCENT: Color = Color::from_argb32(0xffdc143c);
     const REFERENCE: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../incular"),
         "/../../audits/flutter-3.50.0-parity/reference-probes/fixtures/border_constructor_raster",
     );
     let io = tokio::runtime::Builder::new_current_thread()

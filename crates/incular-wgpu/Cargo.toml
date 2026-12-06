@@ -15,6 +15,12 @@ keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "build.rs", "README.md", "LICENSE"]
+# No native library: `links` lets dependents' build scripts read the
+# `incular_d3d11` decision and the generated shader directory.
+links = "incular_wgpu"
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 

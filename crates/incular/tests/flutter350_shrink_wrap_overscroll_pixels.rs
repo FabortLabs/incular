@@ -166,7 +166,8 @@ fn original_shrink_wrap_goldens_preserve_the_text_ink_at_the_clip_edge() {
     let path = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.tmp/FlutterTest-embedded.ttf")
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular"))
+                .join("../../.tmp/FlutterTest-embedded.ttf")
         });
     let font = match std::fs::read(path) {
         Ok(font) => font,

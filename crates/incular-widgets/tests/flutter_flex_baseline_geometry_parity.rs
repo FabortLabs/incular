@@ -251,7 +251,8 @@ fn baseline_position_uses_the_pinned_fluttertest_fonts_real_metrics() {
     use incular_text::{TextBaseline, TextEngine, TextStyle};
     use incular_widgets::{DefaultTextStyle, Text};
 
-    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.tmp/flutter");
+    let sdk = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-widgets"))
+        .join("../../.tmp/flutter");
     let ahem = sdk.join("packages/flutter_tools/static/Ahem.ttf");
     let source = sdk.join("engine/src/flutter/runtime/test_font_data.cc");
     if !(ahem.is_file() && source.is_file()) {

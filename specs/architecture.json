@@ -785,6 +785,19 @@
       "owner": "Developer tool that builds, installs and screenshots Incular apps on Android and iOS.",
       "support": "Android APKs and iOS simulator bundles; device signing and store packaging are not yet supported.",
       "allowed_dependencies": []
+    },
+    {
+      "name": "incular-tests",
+      "path": "crates/incular-tests",
+      "evidence": "crates/incular-tests/README.md",
+      "default_api_class": "application",
+      "owner": "The workspace test binary: every crate's integration tests and the examples' tests, linked once.",
+      "support": "Development only; run with `cargo nextest run -p incular-tests` (or `cargo test -p incular-tests`).",
+      "allowed_dependencies": [
+        "incular-core",
+        "incular-devtools",
+        "incular-wgpu"
+      ]
     }
   ]
 }
