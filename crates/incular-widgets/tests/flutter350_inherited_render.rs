@@ -154,17 +154,16 @@ fn inherited_theme_changes_reach_the_same_physical_surface_and_its_display_list(
             // The spot lobe keeps the shadow color's hue; blue has no red.
             assert!(shadows[1].color.blue > 0 && shadows[1].color.red == 0);
             let commands = display.commands();
-            let position = |matches: fn(&PaintCommand) -> bool| {
-                commands.iter().position(matches).unwrap()
-            };
+            let position =
+                |matches: fn(&PaintCommand) -> bool| commands.iter().position(matches).unwrap();
             let shadow_group = position(|op| matches!(op, PaintCommand::PushDropShadow { .. }));
             let mask = position(|op| matches!(op, PaintCommand::FillPath { .. }));
             let end_shadow_group = position(|op| matches!(op, PaintCommand::PopEffect));
             let clip = position(|op| matches!(op, PaintCommand::PushClipPath { .. }));
             assert!(shadow_group < mask && mask < end_shadow_group && end_shadow_group < clip);
-            let backing = position(|op| {
-                matches!(op, PaintCommand::ClipBacking { color, .. } if *color == Color::WHITE)
-            });
+            let backing = position(
+                |op| matches!(op, PaintCommand::ClipBacking { color, .. } if *color == Color::WHITE),
+            );
             let pop = position(|op| matches!(op, PaintCommand::PopClip));
             assert!(clip < backing && backing < pop);
         } else {

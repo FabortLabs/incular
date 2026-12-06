@@ -375,14 +375,14 @@ fn switching_indexed_editor_tabs_closes_the_client_without_moving_focus_or_text(
     let reopened = opened(&mut live);
     assert!(reopened != first && reopened != second);
     assert!(focus[0].has_primary_focus());
-    let caret_inks = |picture: &incular_rendering::DisplayList| {
-        cursors.map(|ink| {
-            picture
-                .expanded().commands()
-                .iter()
-                .any(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == ink))
-        })
-    };
+    let caret_inks =
+        |picture: &incular_rendering::DisplayList| {
+            cursors.map(|ink| {
+                picture.expanded().commands().iter().any(
+                    |command| matches!(command, PaintCommand::Rect { color, .. } if *color == ink),
+                )
+            })
+        };
     assert_eq!(caret_inks(&first_picture), [true, false]);
     live.tree().verify_invariants().unwrap();
 

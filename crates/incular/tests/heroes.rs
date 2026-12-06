@@ -203,8 +203,7 @@ fn a_hero_flies_along_the_curved_route_animation_to_its_new_place() {
     // The frame after the end (when the route animation completes) the
     // destination hero shows itself; the departing hero
     // keeps its placeholder under the new page.
-    let list = harness.frame_at(start + DURATION + Duration::from_millis(16),
-    );
+    let list = harness.frame_at(start + DURATION + Duration::from_millis(16));
     assert_eq!(painted(&list, TO), [to]);
     assert!(painted(&list, FROM).is_empty());
     let routes = harness.navigator.routes();
@@ -395,7 +394,12 @@ fn heroes_do_not_fly_without_a_route_animation_or_on_pop() {
     let lerp = |a: f32, b: f32| a + (b - a) * CURVE_AT_HALF;
     assert_rect(
         shuttle[0],
-        rect(lerp(110., 10.), lerp(210., 10.), lerp(50., 30.), lerp(50., 30.)),
+        rect(
+            lerp(110., 10.),
+            lerp(210., 10.),
+            lerp(50., 30.),
+            lerp(50., 30.),
+        ),
     );
     let list = harness.frame_at(reverse + DURATION + Duration::from_millis(16));
     assert_eq!(painted(&list, FROM), [from]);

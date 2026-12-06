@@ -1150,7 +1150,8 @@ fn persistent_header_diagnostics_keep_the_committed_geometry_without_running_the
     let rendered = tree.paint();
     assert!(
         rendered
-            .expanded().commands()
+            .expanded()
+            .commands()
             .iter()
             .any(|command| { matches!(command, incular_rendering::PaintCommand::GlyphRun { .. }) })
     );
