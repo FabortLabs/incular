@@ -35,7 +35,7 @@ fn draw(
 ) -> LayerId {
     tree.layout(Constraints::tight(size(second))).unwrap();
     tree.update_compositor(Instant::now()).unwrap();
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     let expected = if second { Color::BLACK } else { Color::WHITE };
     let stale = if second { Color::WHITE } else { Color::BLACK };
     let painted = |tint| {
@@ -167,7 +167,7 @@ fn superellipse_attaches_and_removes_a_child_under_the_same_render_object() {
     ] {
         tree.update(root, scene(present, mode)).unwrap();
         tree.layout(Constraints::tight(size)).unwrap();
-        let paint = tree.paint();
+        let paint = tree.paint().expanded();
         let render = tree.find_effective_render_object(root).unwrap().unwrap();
         assert_eq!(render, *retained.get_or_insert(render));
         assert_eq!(tree.render_size(render), Some(size));

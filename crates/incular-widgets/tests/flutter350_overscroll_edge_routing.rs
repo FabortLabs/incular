@@ -1421,7 +1421,7 @@ fn explicit_grid_stretches_clip_only_the_pulled_axis() {
         let effects = |scene: &mut Scene| {
             let mut stretches = Vec::new();
             let mut clips = Vec::new();
-            for command in scene.tree.paint().commands() {
+            for command in scene.tree.paint().expanded().commands() {
                 match command {
                     PaintCommand::PushViewportStretch { axis, strength, .. } => {
                         assert_ne!(*strength, 0.0);
@@ -1534,7 +1534,7 @@ fn automatic_grid_stretch_uses_only_its_pulled_axis() {
         let effects = |scene: &mut Scene| {
             let mut axes = Vec::new();
             let mut clips = Vec::new();
-            for command in scene.tree.paint().commands() {
+            for command in scene.tree.paint().expanded().commands() {
                 match command {
                     PaintCommand::PushViewportStretch { axis, strength, .. } => {
                         assert!(*strength > 0.0);
@@ -1651,7 +1651,7 @@ fn diagonal_grid_pull_nests_both_stretches_and_disabling_retires_them_live() {
     let sample = |scene: &mut Scene| {
         let mut axes = Vec::new();
         let mut clips = Vec::new();
-        for command in scene.tree.paint().commands() {
+        for command in scene.tree.paint().expanded().commands() {
             match command {
                 PaintCommand::PushViewportStretch { axis, strength, .. } => {
                     assert!(*strength > 0.);
@@ -1846,7 +1846,7 @@ fn mixed_grid_edge_effects_preserve_inner_horizontal_outer_vertical_paint_order(
         let mut stretch_axis = None;
         let mut inside = false;
         let mut glow_order = Vec::new();
-        for command in scene.tree.paint().commands() {
+        for command in scene.tree.paint().expanded().commands() {
             match command {
                 PaintCommand::PushViewportStretch { axis, .. } => {
                     stretch_axis = Some(*axis);
@@ -1892,7 +1892,7 @@ fn automatic_matrix_stretch_routes_tap_at_the_painted_target_not_its_resting_poi
     const TARGET: Color = Color::rgba(240, 12, 24, 255);
     let painted_target = |scene: &mut Scene| {
         let mut transform = vec![Transform::IDENTITY];
-        for command in scene.tree.paint().commands() {
+        for command in scene.tree.paint().expanded().commands() {
             match command {
                 PaintCommand::PushTransform { transform: child } => {
                     transform.push(transform.last().unwrap().then(*child));

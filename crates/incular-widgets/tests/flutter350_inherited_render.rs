@@ -115,7 +115,10 @@ fn inherited_theme_changes_reach_the_same_physical_surface_and_its_display_list(
                 _ => None,
             })
             .collect();
-        assert_eq!(fills, [(&expected, &Brush::Solid(Color::WHITE))]);
+        // An elevated surface isolates its fill behind the clip's backing,
+        // so the only paths left are the two shadow lobes' white masks.
+        let lobes = if theme == Theme::Elevated { 2 } else { 1 };
+        assert_eq!(fills, vec![(&expected, &Brush::Solid(Color::WHITE)); lobes]);
         let clips: Vec<_> = display
             .commands()
             .iter()
@@ -139,38 +142,31 @@ fn inherited_theme_changes_reach_the_same_physical_surface_and_its_display_list(
             })
             .collect();
         if theme == Theme::Elevated {
-            assert_eq!(shadows.len(), 1);
-            assert_eq!(shadows[0].color, BLUE);
-            assert!(shadows[0].shadow_only);
+            // Flutter's ambient and spot shadows, approximated as two
+            // shadow-only Gaussian lobes of the outline (elevation 5, DPR 1).
+            assert_eq!(shadows.len(), 2);
+            assert!(shadows.iter().all(|shadow| shadow.shadow_only));
+            assert_eq!(shadows[0].offset, Offset::ZERO);
+            assert_eq!((shadows[0].sigma_x, shadows[0].sigma_y), (1.1, 1.1));
+            assert_eq!(shadows[1].offset, Offset::new(0., 5.));
+            let spot = 5. * (800. / 600. / 2.);
+            assert_eq!((shadows[1].sigma_x, shadows[1].sigma_y), (spot, spot));
+            // The spot lobe keeps the shadow color's hue; blue has no red.
+            assert!(shadows[1].color.blue > 0 && shadows[1].color.red == 0);
             let commands = display.commands();
-            let mask = commands
-                .iter()
-                .position(|op| matches!(op, PaintCommand::FillPath { .. }))
-                .unwrap();
-            let clip = commands
-                .iter()
-                .position(|op| matches!(op, PaintCommand::PushClipPath { .. }))
-                .unwrap();
-            let shadow_group = commands
-                .iter()
-                .position(|op| matches!(op, PaintCommand::PushDropShadow { .. }))
-                .unwrap();
-            let end_shadow_group = commands
-                .iter()
-                .position(|op| matches!(op, PaintCommand::PopEffect))
-                .unwrap();
+            let position = |matches: fn(&PaintCommand) -> bool| {
+                commands.iter().position(matches).unwrap()
+            };
+            let shadow_group = position(|op| matches!(op, PaintCommand::PushDropShadow { .. }));
+            let mask = position(|op| matches!(op, PaintCommand::FillPath { .. }));
+            let end_shadow_group = position(|op| matches!(op, PaintCommand::PopEffect));
+            let clip = position(|op| matches!(op, PaintCommand::PushClipPath { .. }));
             assert!(shadow_group < mask && mask < end_shadow_group && end_shadow_group < clip);
-            let backing = commands
-                .iter()
-                .position(|op| matches!(op, PaintCommand::HardEdgeRect { color, .. } if *color == Color::WHITE))
-                .unwrap();
-            let pop = commands
-                .iter()
-                .position(|op| matches!(op, PaintCommand::PopClip))
-                .unwrap();
+            let backing = position(|op| {
+                matches!(op, PaintCommand::ClipBacking { color, .. } if *color == Color::WHITE)
+            });
+            let pop = position(|op| matches!(op, PaintCommand::PopClip));
             assert!(clip < backing && backing < pop);
-            assert_eq!(shadows[0].offset, Offset::new(0., 5. * 0.18));
-            assert_eq!((shadows[0].sigma_x, shadows[0].sigma_y), (2.75, 2.75));
         } else {
             assert!(shadows.is_empty());
         }

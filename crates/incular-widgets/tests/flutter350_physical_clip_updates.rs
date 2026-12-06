@@ -94,7 +94,7 @@ fn verify_replacement(surface: Surface) {
         assert_eq!(tree.element_with_key(&child_key), Some(mounted_child));
         assert_eq!(tree.render_id(mounted_child), Some(mounted_child_render));
         assert_eq!(coverages(&mut tree), expected, "{clip:?}");
-        let display = tree.paint();
+        let display = tree.paint().expanded();
         let mut clips = Vec::new();
         let mut backing = 0;
         for command in display.commands() {
@@ -314,7 +314,7 @@ fn a_physical_shape_uses_its_retained_shape_clipper_at_each_size() {
         assert_eq!(tree.element_layout_size(child), Some(size));
         assert_eq!(tree.hit_test(inside), Some(target));
         assert_eq!(tree.hit_test(outside), None);
-        let display = tree.paint();
+        let display = tree.paint().expanded();
         let bounds = Rect::from_origin_size(origin, Size::new(40., 40.));
         let fills = display
             .commands()
@@ -384,6 +384,7 @@ fn replacement_clipper_can_keep_the_existing_outline_until_size_changes() {
             .unwrap();
         tree.update_compositor(Instant::now()).unwrap();
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .find_map(|op| match op {

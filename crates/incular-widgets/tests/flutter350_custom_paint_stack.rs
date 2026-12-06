@@ -170,7 +170,7 @@ fn difference_clip_validates_balance_without_discarding_a_valid_painter() {
     )
     .unwrap();
     tree.layout(Constraints::tight(VIEW)).unwrap();
-    let painted = tree.paint();
+    let painted = tree.paint().expanded();
     assert!(has_color(&painted, CHILD_COLOR));
     assert!(
         painted.commands().windows(3).any(|commands| matches!(
@@ -196,7 +196,7 @@ fn a_balanced_opacity_layer_survives_mounted_custom_paint() {
     let mut tree = WidgetTree::new();
     tree.mount(painter.into()).unwrap();
     tree.layout(Constraints::tight(VIEW)).unwrap();
-    let frame = tree.paint();
+    let frame = tree.paint().expanded();
     assert!(has_color(&frame, CHILD_COLOR));
     assert!(frame.commands().windows(3).any(|commands| matches!(
         commands,
@@ -231,7 +231,7 @@ fn a_linear_triangle_mesh_is_retained_by_mounted_custom_paint() {
     )
     .unwrap();
     tree.layout(Constraints::tight(VIEW)).unwrap();
-    let frame = tree.paint();
+    let frame = tree.paint().expanded();
     assert!(has_color(&frame, CHILD_COLOR));
     assert!(frame.commands().windows(3).any(|commands| matches!(
         commands,
