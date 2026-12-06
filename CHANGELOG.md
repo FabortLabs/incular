@@ -909,9 +909,9 @@ a version and date when publishing.
 - Bounded foreground Gaussian blurs scale and swap their kernel axes with
   widget placement while sampling inside their local bounds. Diagonal
   placement uses Flutter Impeller's target-axis projection for bounded
-  foreground and backdrop filters. At full resolution, bounded foreground
-  blur uses Impeller's four-tap prefilter and halo bounds, including fractional
-  translation of sources with whole-pixel dimensions.
+  foreground and backdrop filters. Bounded foreground blur uses Impeller's
+  four-tap prefilter and halo bounds at full, half, and quarter resolution,
+  including fractional translations of sources with whole-pixel dimensions.
 
 - The default Windows D3D11 renderer builds the convex coverage shaders
   and uses native bindings for image and matrix filters.

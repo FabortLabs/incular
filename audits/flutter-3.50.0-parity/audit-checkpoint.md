@@ -1041,3 +1041,19 @@ press or an already accepted hold.
   At sigma 6 a four-pixel source shows a wider halo on Incular, x13 through
   x50 versus x20 through x43 on Flutter. Wider kernels now have reference
   scanlines at sigma 6, 8, and 12 to guide the downsample work.
+
+- 6 December 2026. Pushed the three bounded foreground blur follow-ups
+  through 08697b0ae to origin/flutter-3.50-parity. The original centered
+  and translated Flutter widget blur registrations were already paired
+  matches. The current probes cover bounded raster behavior absent from
+  those registrations. The paired tally remains 8,645 of 8,856 (97.62%),
+  with 7,998 matches. Work continues on the downsampled halo.
+
+- 6 December 2026. Bounded foreground blur now matches eight downsampled
+  Flutter scanlines at sigma 6, 8, and 12 across integral and half-pixel
+  placements. The sigma-6 halo with a four-pixel source reduces from
+  x13..50 to the reference x20..43. Half- and quarter-resolution paths
+  mask the four prefilter taps before convolving, then expand the
+  normalized output. The audit still has 8,645 of 8,856 original cases
+  compared (97.62%), with 7,998 matches. Next are the wider 1/8 and 1/16
+  paths, where Impeller changes the tap count.

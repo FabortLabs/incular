@@ -170,24 +170,33 @@ void testPlacement({required bool bounded}) {
           }
         }
 
-        for (final (sigma, first, lastOpaque, edge)
-            in <(double, int, int, List<int>)>[
-              (6, 18, 42, [191, 64]),
-              (8, 15, 43, [191, 64]),
-              (12, 8, 49, [223, 159, 96, 32]),
+        for (final (width, sigma, first, lastOpaque, edge)
+            in <(double, double, int, int, List<int>)>[
+              (4, 6, 20, 43, []),
+              (8, 6, 18, 42, [191, 64]),
+              (8, 8, 15, 43, [191, 64]),
+              (8, 12, 8, 49, [223, 159, 96, 32]),
             ]) {
-          final profile = await capture(
-            sourceWidth: 8,
-            sigmaX: sigma,
-            sigmaY: 0,
-            sampleWidth: 4,
-          );
-          expect(profile, [
-            ...List.filled(first, 0),
-            ...List.filled(lastOpaque - first + 1, 255),
-            ...edge,
-            ...List.filled(63 - lastOpaque - edge.length, 0),
-          ], reason: 'Downsampled halo at sigma $sigma');
+          for (final (dx, offset) in <(double, int)>[(0, 0), (0.5, 1)]) {
+            final profile = await capture(
+              sourceWidth: width,
+              sigmaX: sigma,
+              sigmaY: 0,
+              sampleWidth: 4,
+              transform: dx == 0 ? null : Matrix4.translationValues(dx, 0, 0),
+            );
+            expect(
+              profile,
+              [
+                ...List.filled(first + offset, 0),
+                ...List.filled(lastOpaque - first + 1, 255),
+                ...edge,
+                ...List.filled(63 - lastOpaque - edge.length - offset, 0),
+              ],
+              reason:
+                  'Downsampled halo, source width $width, sigma $sigma, dx $dx',
+            );
+          }
         }
 
         for (final (sigma, radius) in <(double, int)>[

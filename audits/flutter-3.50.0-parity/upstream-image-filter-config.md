@@ -254,13 +254,18 @@ source sizes remain open.
 
 The full-resolution path now selects its resolution using the calibrated
 sigma, matching four more centered scanlines at sigma 5 and 5.75 and their
-fractional placements. The first downsampled cases still diverge. At sigma
-6 with a four-pixel source and mask, Flutter's nonzero alpha spans x20
-through x43, while Incular spans x13 through x50. With an eight-pixel source
-and four-pixel mask, Flutter's sigma-6 and sigma-8 right edges finish with
-alpha 191 and 64. At sigma 12 the same edge finishes with 223, 159, 96, and
-32. This is the next comparison for the downsample prefilter, padding
-and linear expansion.
+fractional placements. At sigma 6 with a four-pixel source and mask,
+Incular previously drew nonzero alpha from x13 through x50. Both renderers
+now draw from x20 through x43.
+
+The half- and quarter-resolution paths apply the four-tap mask at the
+downsample rate on the padded snapshot, run both Gaussian axes at that
+resolution, and linearly expand the normalized result. With an
+eight-pixel source and four-pixel mask, both renderers end sigma-6 and
+sigma-8 scanlines with alpha 191 and 64. At sigma 12 both finish with
+223, 159, 96, and 32. The integral and half-pixel snapshots are covered.
+The 1/8 and 1/16 resolutions use larger reference neighborhoods and
+remain open.
 
 ### Isolating filter kernels from the source raster
 

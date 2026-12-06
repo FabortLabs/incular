@@ -324,6 +324,10 @@ fn sample_bounded_source(position: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(0.);
   }
   let source_px = position - params.source_origin;
+  if (params.mode == 17u &&
+      (any(source_px < vec2<f32>(0.5)) || any(source_px > params.source_size - vec2<f32>(0.5)))) {
+    return matrix_decal_bilinear(source_px);
+  }
   if (any(source_px < vec2<f32>(0.)) || any(source_px >= params.source_size)) {
     return vec4<f32>(0.);
   }
@@ -344,9 +348,10 @@ fn sample_bounded_source(position: vec2<f32>) -> vec4<f32> {
     );
   }
   if (params.mode == 5u || params.mode == 17u) {
-    let position = floor(input.uv * params.output_size) + vec2<f32>(0.5);
+    let center = floor(input.uv * params.output_size) + vec2<f32>(0.5);
     if (params.mode == 17u) {
-      // The full-resolution bounded prefilter averages four neighboring
+      let position = center * params.direction;
+      // The bounded prefilter averages four neighboring
       // taps. Each tap obeys the local sampling rectangle independently.
       return 0.25 * (
         sample_bounded_source(position + vec2(-1., -1.)) +
@@ -355,7 +360,7 @@ fn sample_bounded_source(position: vec2<f32>) -> vec4<f32> {
         sample_bounded_source(position + vec2( 1.,  1.))
       );
     }
-    return sample_bounded_source(position);
+    return sample_bounded_source(center);
   }
   if (params.mode == 3u) {
     // Box downsample by `direction` (the factor): the average of the
