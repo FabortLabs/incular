@@ -3065,6 +3065,7 @@ impl WidgetTree {
             let requested = match element.widget.kind() {
                 WidgetKind::Gesture { callbacks, .. } => callbacks.autofocus,
                 WidgetKind::TextField(spec) => spec.autofocus,
+                WidgetKind::Button(spec) => spec.autofocus,
                 _ => false,
             };
             if requested && includes(id) && self.can_request_focus(id) {
@@ -3186,6 +3187,7 @@ impl WidgetTree {
                 || match widget.kind() {
                     WidgetKind::Gesture { callbacks, .. } => callbacks.autofocus,
                     WidgetKind::TextField(spec) => spec.autofocus,
+                    WidgetKind::Button(spec) => spec.autofocus,
                     _ => false,
                 })
         {
@@ -3419,6 +3421,7 @@ impl WidgetTree {
             if match element.widget.kind() {
                 WidgetKind::Gesture { callbacks, .. } => callbacks.autofocus,
                 WidgetKind::TextField(spec) => spec.autofocus,
+                WidgetKind::Button(spec) => spec.autofocus,
                 _ => false,
             } && self.can_request_focus(id)
             {

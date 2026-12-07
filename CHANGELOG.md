@@ -1115,6 +1115,9 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+- `incular-material`: an autofocused `ListTile` trapped focus in its own scope, so
+  Tab could not leave it. Autofocus now goes on the tile's action node, as
+  Flutter puts it on the `InkWell` focus node.
 - `incular-widgets`: a `Container` with both `color` and a bordered, rounded
   `BoxDecoration` painted no fill; the decoration now uses `color` when it has
   none. `Dialog` surfaces are filled again and no longer paint an invisible
