@@ -266,7 +266,7 @@ fn widget_search_finds_the_nearest_matching_node_or_boundary() {
         let leaf = tree.element_with_key(&target_id).unwrap();
         let id = |key| tree.element_with_key(&Key::Value(key));
         tree.with_element_context(leaf, |context| {
-            let sized = |widget: &Widget| widget.debug_type_name() == "ConstrainedBox";
+            let sized = |widget: &Widget| widget.debug_type_name() == "SizedBox";
             let plain = context.find_ancestor_widget(sized).map(|(id, _)| id);
             let bounded = LookupBoundary::find_ancestor_widget(context, sized).map(|(id, _)| id);
             assert_eq!(plain, id(inner_key).or(id(outer_key)));
@@ -306,7 +306,7 @@ fn diagnostic_distinguishes_hidden_ancestors_from_visible_or_missing_ones() {
         let hidden = tree
             .with_element_context(target, |context| {
                 LookupBoundary::debug_is_hiding_ancestor_widget(context, |widget| {
-                    widget.debug_type_name() == "ConstrainedBox"
+                    widget.debug_type_name() == "SizedBox"
                 })
             })
             .unwrap();
