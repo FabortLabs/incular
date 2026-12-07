@@ -93,7 +93,7 @@ fn the_zoom_transition_scales_in_over_a_surface_scrim() {
     let scrim = (f32::from(surface.alpha) * 0.6).round() as u8;
     assert!(list.expanded().commands().iter().any(|command| matches!(
         command,
-        PaintCommand::RRect { brush: incular_rendering::Brush::Solid(color), .. }
+        PaintCommand::Rect { color, .. }
             if *color == Color::rgba(surface.red, surface.green, surface.blue, scrim)
     )));
     // At rest the page is drawn plainly.

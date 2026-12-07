@@ -1489,7 +1489,7 @@ fn text_style_change_reflows_bottom_through_render_updates() {
         &mut tree,
         DefaultTextStyle::new(styled(16., ink), viewport.clone()),
     );
-    let constraints = Constraints::tight(Size::new(200., 200.));
+    let constraints = Constraints::tight(Size::new(200., 400.));
     tree.layout(constraints).expect("layout");
     let content = content_root(&tree, root);
     // `DefaultTextStyle` publishes its style and its paragraph policy
