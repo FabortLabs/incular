@@ -157,7 +157,7 @@ fn verify_offscreen_handles(platform: TextShortcutPlatform, explicit_selection: 
         ));
     };
     let painted = |list: &DisplayList, target| {
-        list.commands().iter().any(|p| match p {
+        list.expanded().commands().iter().any(|p| match p {
             PaintCommand::Rect { color, .. } => *color == target,
             _ => false,
         })
@@ -180,7 +180,7 @@ fn verify_offscreen_handles(platform: TextShortcutPlatform, explicit_selection: 
     check(&runtime, (false, true), Some((0., 50.)), (1., 1.));
     let (list, _) = frame(&mut runtime, 805);
     check(&runtime, (false, true), Some((0., 50.)), (0.5, 1.));
-    assert!(list.commands().iter().any(|p| matches!(
+    assert!(list.expanded().commands().iter().any(|p| matches!(
         p, PaintCommand::PushOpacity { alpha, .. } if (*alpha - 0.5).abs() < 0.01
     )));
     let (list, _) = frame(&mut runtime, 880);
@@ -213,7 +213,7 @@ fn verify_offscreen_handles(platform: TextShortcutPlatform, explicit_selection: 
     frame(&mut runtime, 2320);
     let (list, _) = frame(&mut runtime, 2395);
     check(&runtime, (true, false), None, (1., 0.5));
-    assert!(list.commands().iter().any(|p| matches!(
+    assert!(list.expanded().commands().iter().any(|p| matches!(
         p, PaintCommand::PushOpacity { alpha, .. } if (*alpha - 0.5).abs() < 0.01
     )));
     let (list, _) = frame(&mut runtime, 2470);

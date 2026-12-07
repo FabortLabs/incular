@@ -162,6 +162,8 @@ fn assert_projected_editable_handles(perspective: f64, selection: TextSelection)
     let (paint, _) = runtime
         .run_frame_at(view, start + Duration::from_millis(320))
         .unwrap();
+    // Retained leaves record nested pictures; flatten them to read draw order.
+    let paint = paint.expanded();
     assert!(focus.has_primary_focus());
     let field = runtime.focused_element().unwrap();
     let state = runtime.tree().text_field_selection_handles(field).unwrap();
