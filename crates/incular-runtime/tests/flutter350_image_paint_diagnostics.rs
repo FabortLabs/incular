@@ -323,6 +323,8 @@ fn raw_image_repaints_live_opacity_without_losing_its_label_or_layout() {
     let reports = witness(&mut runtime);
     let bounds = Constraints::tight(Size::new(30., 20.));
     let check = |paint: &incular_rendering::DisplayList, alpha| {
+        // The image may be recorded in a shared picture; inspect the scene.
+        let paint = paint.expanded();
         assert!(paint.commands().iter().any(|command| matches!(
             command, PaintCommand::PushImageOpacity { alpha: value } if *value == alpha
         )));

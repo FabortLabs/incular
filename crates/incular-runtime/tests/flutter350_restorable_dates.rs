@@ -61,7 +61,8 @@ fn positive_and_negative_fractional_millis_match_dart_at_the_epoch() {
             Ok(date(micros))
         );
     }
-    let just_before_epoch = UNIX_EPOCH - Duration::from_nanos(1);
+    // 100ns is the finest SystemTime step on Windows; still sub-microsecond.
+    let just_before_epoch = UNIX_EPOCH - Duration::from_nanos(100);
     assert_eq!(
         RestorationDateTime::from_system_time(just_before_epoch),
         Ok(date(-1))

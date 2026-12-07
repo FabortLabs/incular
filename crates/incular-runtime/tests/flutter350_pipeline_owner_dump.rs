@@ -34,7 +34,11 @@ fn the_live_pipeline_dump_keeps_window_roots_on_separate_lines_without_waking_th
     assert_eq!(lines.len(), 5, "expected real line breaks: {dump:?}");
     assert_eq!(lines[0], "Application");
     assert!(lines[1].starts_with(&format!("  {first} title=")));
-    assert!(lines[2].starts_with("    root elements=1 render=1"));
+    // The primary window's builder adds its own element above the box.
+    assert!(
+        lines[2].starts_with("    root elements=2 render=2"),
+        "{dump}"
+    );
     assert!(lines[3].starts_with(&format!("  {second} title=\"Child picture\"")));
     assert!(lines[4].starts_with("    root elements=1 render=1"));
     assert_eq!(app.debug_dump(), dump);

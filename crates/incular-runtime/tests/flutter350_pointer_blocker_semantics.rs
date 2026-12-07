@@ -30,6 +30,11 @@ fn check_blocker(kind: Wrapper) {
         .label(LABEL)
         .button(true)
         .enabled(true)
+        .focusable(true)
+        .on_focus({
+            let focus = focus.clone();
+            move || focus.request_focus()
+        })
         .on_tap(|| {})
         .on_long_press(|| {})
         .on_increase({

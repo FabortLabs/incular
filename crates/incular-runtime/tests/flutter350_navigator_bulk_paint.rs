@@ -175,7 +175,9 @@ fn a_bulk_push_retains_every_retiring_page_until_the_new_push_finishes() {
     host.frame(1651);
     for (millis, progress) in [(1651, 0.), (1771, 0.4), (1891, 0.8)] {
         host.frame(millis);
-        assert!(visible(&host.rt, "3") && visible(&host.rt, "4"));
+        // The incoming route's ModalBarrier blocks the semantics of routes
+        // painted below it, as Flutter's BlockSemantics does; they stay mounted.
+        assert!(host.mounted("3") && visible(&host.rt, "4"));
         assert!((entry.value() - progress).abs() < 0.0001, "at {millis} ms");
     }
     assert!(
@@ -313,7 +315,9 @@ fn bulk_replacement_keeps_the_departing_top_secondary_animation_connected() {
     host.frame(1);
     host.frame(1);
     host.frame(17);
-    assert!(visible(&host.rt, "/") && visible(&host.rt, "A"));
+    // The covered route stays mounted; the new route's barrier blocks its
+    // semantics, as Flutter's BlockSemantics does.
+    assert!(host.mounted("/") && visible(&host.rt, "A"));
     assert!(!host.mounted("B"));
     assert!(origin(&host, "/").x < root_at_rest.x);
     let a_during_push = origin(&host, "A");
@@ -326,7 +330,7 @@ fn bulk_replacement_keeps_the_departing_top_secondary_animation_connected() {
     host.frame(550);
     host.frame(566);
     assert!(!visible(&host.rt, "/"));
-    assert!(visible(&host.rt, "A") && visible(&host.rt, "B"));
+    assert!(host.mounted("A") && visible(&host.rt, "B"));
     assert!(origin(&host, "A").x < a_at_rest.x);
     host.settle(567);
     assert!(!visible(&host.rt, "/") && !visible(&host.rt, "A"));

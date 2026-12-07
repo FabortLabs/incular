@@ -1115,6 +1115,11 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+- `incular-widgets`: toggling `IgnorePointer.ignoring` or
+  `AbsorbPointer.absorbing` under a resting mouse now refreshes hover, as
+  Flutter's `MouseTracker` does after every frame. A `Text` under a
+  role-carrying `Semantics` keeps its own labelled node beside a native
+  header owner instead of merging into it.
 - `incular-widgets`: `NavigationToolbar` lays out like Flutter's: leading
   fills the bar height at the start edge, trailing is centered vertically at
   the end, and a centered middle is pushed clear of both. It was a

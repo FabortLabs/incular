@@ -1971,8 +1971,16 @@ impl WidgetTree {
             }
             _ => None,
         };
+        // Flutter's MouseTracker re-hit-tests every device after each frame,
+        // so toggling a pointer blocker under a still mouse enters and exits.
+        let blocks_pointer = |kind: &WidgetKind| match kind {
+            WidgetKind::IgnorePointer { ignoring, .. } => Some(*ignoring),
+            WidgetKind::AbsorbPointer { absorbing, .. } => Some(*absorbing),
+            _ => None,
+        };
         if before_mouse != after_mouse
             || raw_hit_policy(old.kind()) != raw_hit_policy(widget.kind())
+            || blocks_pointer(old.kind()) != blocks_pointer(widget.kind())
             || scrollbar_configuration_changed
             || decoration_hit_changed
             || painter_hit_changed

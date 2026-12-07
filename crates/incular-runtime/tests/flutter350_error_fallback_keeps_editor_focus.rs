@@ -193,7 +193,7 @@ fn a_failed_builder_retires_its_own_editors_client_before_the_replacement_can_fo
             } else {
                 Color::rgba(0xc0, 0xc0, 0xc0, 0xf0)
             };
-            assert!(failed.commands().iter().any(|cmd| matches!(
+            assert!(failed.expanded().commands().iter().any(|cmd| matches!(
                 cmd, PaintCommand::Rect { color, .. } if *color == error_color
             )));
             assert_eq!(reports.borrow().as_slice(), ["editor builder failed"]);

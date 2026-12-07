@@ -225,5 +225,9 @@ fn duplicate_row_keys_and_duplicate_cells_inside_one_row_are_rejected() {
     let error = Runtime::new(root([TableRow::new([cell(), cell()])]))
         .err()
         .expect("duplicate local cells within a row");
-    assert!(error.to_string().contains("duplicate sibling key"));
+    // Flutter's MultiChildRenderObjectElement duplicate-key report.
+    assert!(
+        error.to_string().contains("Duplicate keys found."),
+        "{error}"
+    );
 }

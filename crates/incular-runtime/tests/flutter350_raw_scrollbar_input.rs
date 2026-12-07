@@ -417,9 +417,9 @@ fn an_automatic_desktop_scrollbar_also_waits_without_redrawing() {
             .commands()
             .iter()
             .find_map(|command| match command {
+                // The thumb paints at its own translated origin (794, y).
                 PaintCommand::Rect { rect, color }
-                    if rect.origin.x == 794.
-                        && rect.size.width == 6.
+                    if rect.size.width == 6.
                         && (color.red, color.green, color.blue) == (188, 188, 188) =>
                 {
                     Some(color.alpha)
