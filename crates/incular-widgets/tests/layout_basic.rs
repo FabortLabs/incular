@@ -15,7 +15,7 @@ fn sized_box_builder_defaults_match_new() {
 fn optional_child_builders_accept_widgets() {
     let child: Widget = Text::new("child").into();
     let sized_box = SizedBox::builder().child(child.clone()).build();
-    assert_eq!(Widget::from(sized_box), child.clone());
+    assert_eq!(Widget::from(sized_box).debug_type_name(), "SizedBox");
 
     let colored_box = ColoredBox::builder()
         .color(Color::BLACK)
@@ -98,7 +98,7 @@ fn split_view_builder_keeps_callback_private_and_children_generic() {
         .second(child)
         .build();
 
-    assert_eq!(Widget::from(split).debug_type_name(), "Flex");
+    assert_eq!(Widget::from(split).debug_type_name(), "Row");
 }
 
 #[test]

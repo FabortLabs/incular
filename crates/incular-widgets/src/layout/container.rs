@@ -383,19 +383,24 @@ impl Container {
         // 4. Sizing / Constraints, as Flutter's `Container` builds them:
         // `constraints.tighten(width, height)` when both are given, which
         // clamps the dimensions into the constraints, otherwise
-        // `BoxConstraints.tightFor(width, height)`. An infinite dimension
-        // (`width: double.infinity`) fills the parent's maximum, which is
-        // what `SizedBox` does with it.
-        match (constraints, value.width, value.height) {
-            (Some(constraints), _, _) => {
-                if constraints != Constraints::unbounded() {
-                    current = ConstrainedBox::new(constraints, current).into();
-                }
+        // `BoxConstraints.tightFor(width, height)`, both in a
+        // `ConstrainedBox`. `Constraints` cannot hold an infinite minimum, so
+        // an infinite dimension (`width: double.infinity`) uses the
+        // `SizedBox` that fills the parent's maximum instead.
+        let (width, height) = (non_negative(value.width), non_negative(value.height));
+        match constraints {
+            Some(constraints) if constraints != Constraints::unbounded() => {
+                current = ConstrainedBox::new(constraints, current).into();
             }
-            (None, None, None) => {}
-            (None, width, height) => {
+            Some(_) => {}
+            None if [width, height].into_iter().flatten().any(f32::is_infinite) => {
                 current = SizedBox::from_dimensions(width, height, Some(current)).into();
             }
+            None if width.is_some() || height.is_some() => {
+                current =
+                    ConstrainedBox::new(Constraints::tight_for(width, height), current).into();
+            }
+            None => {}
         }
 
         // 5. Margin (outer padding)

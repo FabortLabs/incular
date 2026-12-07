@@ -400,15 +400,26 @@ fn main_axis_size_min_wraps_content() {
 }
 
 #[test]
-fn row_column_share_the_flex_representation() {
-    // Public Row/Column APIs stay separate, but both lower to the same
-    // retained kind with identical defaults: no divergent copies.
-    let row = Widget::from(Row::new([white_box(10., 10.)]));
-    let flex = Widget::from(Flex::horizontal([white_box(10., 10.)]));
-    assert_eq!(row, flex);
+fn row_and_column_lay_out_like_flex() {
+    // Row and Column keep their Flutter widget names but lay out exactly
+    // like the equivalent Flex.
+    let layout = |widget: Widget| {
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(widget).expect("mount");
+        tree.layout(Constraints::loose(Size::new(200., 100.)))
+            .expect("layout");
+        let child = tree.children(root).expect("children")[0];
+        (bounds_of(&tree, root), bounds_of(&tree, child))
+    };
+    let ltr = incular_widgets::TextDirection::Ltr;
+    let row = Widget::from(Row::new([white_box(10., 10.)]).text_direction(ltr));
+    let flex = Widget::from(Flex::horizontal([white_box(10., 10.)]).text_direction(ltr));
+    assert_eq!(row.debug_type_name(), "Row");
+    assert_eq!(layout(row), layout(flex));
     let column = Widget::from(Column::new([white_box(10., 10.)]));
     let flex_vertical = Widget::from(Flex::vertical([white_box(10., 10.)]));
-    assert_eq!(column, flex_vertical);
+    assert_eq!(column.debug_type_name(), "Column");
+    assert_eq!(layout(column), layout(flex_vertical));
 }
 
 #[test]
