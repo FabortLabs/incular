@@ -162,8 +162,9 @@ fn the_bottom_foreground_then_the_top_foreground_can_slide_out_in_one_column() {
 #[cfg(debug_assertions)]
 #[test]
 fn a_rebuild_that_keeps_the_dismissed_row_reports_the_removal_contract() {
+    use incular_core::FlutterError;
     use incular_widgets::ListView;
-    use std::{cell::Cell, panic::AssertUnwindSafe, rc::Rc};
+    use std::{cell::Cell, rc::Rc};
 
     let dismissed = Rc::new(Cell::new(0));
     let view = || {
@@ -193,20 +194,29 @@ fn a_rebuild_that_keeps_the_dismissed_row_reports_the_removal_contract() {
     }
     assert_eq!(dismissed.get(), 1);
     assert!(tree.element_with_key(&Key::from("label")).is_none());
-    let error = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        tree.update(root, view()).unwrap();
-        tree.layout(constraints).unwrap();
-    }))
-    .expect_err("retaining the same dismissed row should report the contract violation");
-    let message = error
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| error.downcast_ref::<&str>().copied())
-        .unwrap();
-    assert!(
-        message.contains("A dismissed Dismissible widget is still part of the tree."),
-        "{message}"
+    // Flutter reports the violation through FlutterError while building the
+    // row; the test framework's takeException sees it.
+    let reports = Rc::new(std::cell::RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                let text = details.to_string();
+                reports
+                    .borrow_mut()
+                    .push(text.split_whitespace().collect::<Vec<_>>().join(" "));
+            }
+        },
+        || {
+            tree.update(root, view()).unwrap();
+            tree.layout(constraints).unwrap();
+        },
     );
+    let reports = reports.borrow();
+    let message = reports
+        .iter()
+        .find(|report| report.contains("A dismissed Dismissible widget is still part of the tree."))
+        .unwrap_or_else(|| panic!("retaining the dismissed row should report: {reports:?}"));
     assert!(
         message.contains("immediately remove the Dismissible"),
         "{message}"

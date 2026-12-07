@@ -338,7 +338,9 @@ fn rtl_neutral_punctuation_caret_and_pointer_round_trip() {
             left >= LEFT_EDGE && right <= WIDTH,
             "Flutter 3.41.7 packages/flutter/lib/src/rendering/editable.dart:1817-1829 keeps the RTL caret for neutral punctuation inside the field: offset {offset}, rect {left}..{right}"
         );
-        caret_x.push((offset, left));
+        // Flutter draws an RTL caret at `caretEnd - width`: its right edge
+        // is the text position.
+        caret_x.push((offset, right));
     }
 
     assert_ne!(
@@ -349,7 +351,7 @@ fn rtl_neutral_punctuation_caret_and_pointer_round_trip() {
         assert!(
             tree.text_field_set_caret(
                 root,
-                Offset::new(x + 0.25, HEIGHT / 2.0),
+                Offset::new(x - 0.25, HEIGHT / 2.0),
                 false,
                 Instant::now(),
             ),

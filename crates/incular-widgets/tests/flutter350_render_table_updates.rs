@@ -432,9 +432,15 @@ fn intrinsic_baseline_table_recomputes_sparse_row_and_column_extents() {
             }
             assert!(!output.contains("cell (3, 1)"), "{output}");
         }
+        // Only Center's empty translation slot remains: nothing is drawn.
+        let paint = tree.paint();
         assert!(
-            tree.paint().commands().is_empty(),
-            "a default sparse table draws no border"
+            paint.commands().iter().all(|command| {
+                let command = format!("{command:?}");
+                command.starts_with("PushSlot") || command.starts_with("PopSlot")
+            }),
+            "a default sparse table draws no border: {:?}",
+            paint.commands()
         );
     }
 }

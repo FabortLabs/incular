@@ -69,7 +69,10 @@ fn explicit_editable_text_direction_resolves_start_for_latin_text() {
     let (ltr_min, ltr_max) = field_edges(TextDirection::Ltr);
     let (rtl_min, rtl_max) = field_edges(TextDirection::Rtl);
     let advance = ltr_max - ltr_min;
-    let right_edge = TEXT_INSET + (FIELD_WIDTH - 2.0 * TEXT_INSET);
+    // Flutter's RenderEditable._layoutText aligns a forced line within
+    // `maxWidth - _caretMargin`: the default 2px cursor plus its 1px gap.
+    let caret_margin = 3.0;
+    let right_edge = TEXT_INSET + (FIELD_WIDTH - 2.0 * TEXT_INSET) - caret_margin;
 
     assert!(
         (ltr_min - TEXT_INSET).abs() < 1.5,

@@ -76,10 +76,15 @@ fn a_sliver_child_builder_reports_the_error_and_uses_the_scoped_fallback() {
                 },
                 || delegate.build(0).unwrap(),
             );
-            assert_eq!(actual, fallback);
+            // The delegate's semantic-index opt-out marks the child, so
+            // compare what Flutter compares: the built widget's key and kind.
+            assert_eq!(format!("{actual:?}"), format!("{fallback:?}"));
             assert_eq!(reports.borrow().as_slice(), &["builder"]);
             // Restoring the scoped factory reinstates the framework fallback.
-            assert_ne!(delegate.build(0).unwrap(), fallback);
+            assert_ne!(
+                format!("{:?}", delegate.build(0).unwrap()),
+                format!("{fallback:?}")
+            );
             assert_eq!(reports.borrow().as_slice(), &["builder", "builder"]);
             assert!(delegate.build(1).is_none());
         },

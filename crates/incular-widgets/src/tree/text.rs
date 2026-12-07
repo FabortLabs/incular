@@ -86,8 +86,8 @@ impl WidgetTree {
     }
 }
 
-/// The cursor and the one-pixel gap after it are part of the paragraph's
-/// scrollable tail, but not its alignment width.
+/// Flutter's `RenderEditable._caretMargin`: the cursor and the one-pixel gap
+/// after it. Layout subtracts it from the width the paragraph aligns within.
 pub(super) fn editable_caret_margin(field: &TextFieldRender) -> f32 {
     field.cursor_width + 1.
 }

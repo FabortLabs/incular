@@ -87,7 +87,6 @@ fn rebuild_while_hovered_replays_no_enter() {
     // Same hovering, new behavior record: presence carries over silently.
     tree.update(root, detector(highlights.clone(), |detector| detector))
         .expect("rebuild while hovered");
-    eprintln!("PROBE root={root:?} after={:?}", tree.root());
     let _ = tree.dispatch_raw_pointer_in_window(7, hover_at(Offset::new(30., 30.)));
     assert!(highlights.take().is_empty());
     let _ = tree.dispatch_raw_pointer_in_window(7, hover_at(Offset::new(150., 150.)));
@@ -125,21 +124,21 @@ fn disable_and_reenable_while_hovered() {
     let _ = tree.dispatch_raw_pointer_in_window(7, hover_at(Offset::new(20., 20.)));
     assert_eq!(took(&enabled), vec![true]);
 
-    // Disabling carries presence silently; the new generation never
-    // claimed visible, so nothing flips.
+    // Like Flutter's didUpdateWidget, toggling `enabled` while hovered
+    // tells the new callback that the highlight changed.
     tree.update(
         root,
         detector(disabled.clone(), |detector| detector.enabled(false)),
     )
     .expect("disable while hovered");
     let _ = tree.dispatch_raw_pointer_in_window(7, hover_at(Offset::new(30., 30.)));
-    assert!(disabled.take().is_empty());
+    assert_eq!(took(&disabled), vec![false]);
 
-    // Re-enabling is equally silent; the next exit still notifies once.
+    // Re-enabling shows the highlight again; the next exit hides it once.
     tree.update(root, detector(reenabled.clone(), |detector| detector))
         .expect("re-enable while hovered");
     let _ = tree.dispatch_raw_pointer_in_window(7, hover_at(Offset::new(150., 150.)));
-    assert_eq!(took(&reenabled), vec![false]);
+    assert_eq!(took(&reenabled), vec![true, false]);
 }
 
 #[test]
