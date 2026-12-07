@@ -333,6 +333,20 @@ impl WidgetTree {
             // their maximum in a vertical one, for both queries. Probing the
             // body itself would supply invalid unbounded cross-axis constraints.
             RenderKind::ListBody { direction } => (direction.axis().is_horizontal(), 0.0, probe),
+            // Flutter answers a Flex's cross-axis intrinsic from its children's
+            // intrinsics. Laying it out under the probe would hand an
+            // unbounded width to a nested Row and reject its Expanded child.
+            RenderKind::Flex { .. } => {
+                let cross = dimension.cross_extent(probe.biggest());
+                if let Some(extent) =
+                    self.dry_intrinsic_extent(child, dimension, IntrinsicKind::Max, cross)
+                {
+                    return Ok(extent);
+                }
+                // Otherwise take the widest child's own intrinsic, the cross
+                // axis maximum Flutter computes.
+                (false, 0.0, probe)
+            }
             _ => {
                 self.layout_render(child, probe)?;
                 return Ok(dimension

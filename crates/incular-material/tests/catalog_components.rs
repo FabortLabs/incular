@@ -241,3 +241,21 @@ fn remaining_components_build() {
     );
     assert_eq!(InkSparkle::SPLASH_FACTORY, SplashFactory::Sparkle);
 }
+
+/// Flutter answers a Column's cross-axis intrinsic from its children's
+/// intrinsics, so `IntrinsicWidth` (AlertDialog's body) accepts a Row with an
+/// Expanded child instead of laying the Row out with unbounded width.
+#[test]
+fn intrinsic_width_dialog_accepts_an_expanded_row() {
+    let row = || {
+        incular_widgets::Row::new([Widget::from(incular_widgets::Expanded::new(Text::new("x")))])
+    };
+    let _ = mount(incular_widgets::IntrinsicWidth::new(
+        incular_widgets::Column::new([Widget::from(row())]),
+    ));
+    let _ = mount(
+        AlertDialog::new()
+            .content(row())
+            .actions([Widget::from(TextButton::new("OK"))]),
+    );
+}
