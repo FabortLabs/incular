@@ -863,6 +863,11 @@ pub(crate) struct RenderNode {
     /// Main-axis index over a long Flex's children for hit testing, built
     /// on the first hit after its children change.
     pub(crate) hit_index: std::cell::OnceCell<Box<crate::tree::hit_index::ChildHitIndex>>,
+    /// Set when an intrinsic, dry-layout or dry-baseline probe read this
+    /// node since its layout was last invalidated. Someone above may then
+    /// depend on more than its size, so it cannot bound a relayout
+    /// (Flutter's `RenderBox.markNeedsLayout` with non-empty caches).
+    pub(crate) measured: std::cell::Cell<bool>,
 }
 
 /// How much of a render node's semantics may have changed, as a set of

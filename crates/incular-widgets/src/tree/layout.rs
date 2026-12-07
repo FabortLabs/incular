@@ -618,8 +618,7 @@ impl WidgetTree {
         }
         if let Some(root) = self.root.and_then(|id| self.render_id(id)) {
             let mut overlap_epoch = crate::scrolling::overlap_layout_epoch();
-            self.layout_render(root, constraints)?;
-            self.flush_layout_boundaries(root)?;
+            self.layout_from_root(root, constraints)?;
             // An absorber publishes during layout. Its injector may be
             // inside a retained body whose constraints did not change and
             // whose cached layout therefore ran before seeing the producer.
@@ -639,8 +638,7 @@ impl WidgetTree {
                 {
                     break;
                 }
-                self.layout_render(root, constraints)?;
-                self.flush_layout_boundaries(root)?;
+                self.layout_from_root(root, constraints)?;
             }
         } else {
             self.pending_layout_boundaries.clear();
@@ -659,10 +657,29 @@ impl WidgetTree {
         Ok(())
     }
 
-    fn flush_layout_boundaries(&mut self, root: RenderObjectId) -> Result<(), TreeError> {
-        if self.pending_layout_boundaries.is_empty() {
-            return Ok(());
+    /// Lays out from `root`, then every boundary that stopped a relayout
+    /// request below it, until no boundary passes a change on to its parent.
+    fn layout_from_root(
+        &mut self,
+        root: RenderObjectId,
+        constraints: Constraints,
+    ) -> Result<(), TreeError> {
+        loop {
+            self.layout_render(root, constraints)?;
+            if !self.flush_layout_boundaries(root)? {
+                return Ok(());
+            }
         }
+    }
+
+    /// Re-lays out each pending boundary with its stored constraints.
+    /// Returns whether one changed what its parent reads (its size or
+    /// baselines), which marks the parent and needs another pass.
+    fn flush_layout_boundaries(&mut self, root: RenderObjectId) -> Result<bool, TreeError> {
+        if self.pending_layout_boundaries.is_empty() {
+            return Ok(false);
+        }
+        let mut escalated = false;
         let mut ordered: Vec<_> = self.pending_layout_boundaries.iter().copied().collect();
         ordered
             .sort_by_cached_key(|id| self.layout_boundary_depth(*id, root).unwrap_or(usize::MAX));
@@ -683,14 +700,59 @@ impl WidgetTree {
                 self.retain_boundary_layout_dirty(id, None);
                 continue;
             }
-            if let Some(constraints) = self.renders.get(id.0).and_then(|node| node.constraints)
-                && let Err(error) = self.layout_render(id, constraints)
-            {
+            let Some((constraints, before)) = self
+                .renders
+                .get(id.0)
+                .and_then(|node| Some((node.constraints?, parent_visible_layout(node))))
+            else {
+                continue;
+            };
+            if let Err(error) = self.layout_render(id, constraints) {
                 self.pending_layout_boundaries.insert(id);
                 return Err(error);
             }
+            let node = self.render_live(id, "relayout boundary must remain live");
+            if parent_visible_layout(node) != before
+                && let Some(parent) = node.parent
+            {
+                self.mark_render_dirty(parent, DirtyFlags::LAYOUT, true);
+                escalated = true;
+            }
         }
-        Ok(())
+        Ok(escalated)
+    }
+
+    /// Flutter's relayout boundary rule: tight constraints fix a node's
+    /// size, so its parent reads nothing new when it lays out again, unless
+    /// a probe read the node or one of its ancestors. That reader may
+    /// depend on more than the size. A changed baseline is caught after the
+    /// boundary's layout (`flush_layout_boundaries`).
+    fn is_relayout_boundary(&self, id: RenderObjectId) -> bool {
+        let Some(node) = self.renders.get(id.0) else {
+            return false;
+        };
+        let tight = node.constraints.is_some_and(|bounds| {
+            bounds.min_width() == bounds.max_width() && bounds.min_height() == bounds.max_height()
+        });
+        if !tight || node.parked || node.parent.is_none() {
+            return false;
+        }
+        let mut current = node.parent;
+        while let Some(ancestor) = current.and_then(|id| self.renders.get(id.0)) {
+            if ancestor.measured.get() {
+                return false;
+            }
+            current = ancestor.parent;
+        }
+        true
+    }
+
+    /// Records that a probe read `id`'s measurements, which its next
+    /// relayout request must then report to the parent.
+    pub(super) fn note_measured(&self, id: RenderObjectId) {
+        if let Some(node) = self.renders.get(id.0) {
+            node.measured.set(true);
+        }
     }
 
     fn deferred_popup_ancestor(&self, mut id: RenderObjectId) -> Option<RenderObjectId> {
@@ -3036,9 +3098,29 @@ impl WidgetTree {
         // The topmost node this walk dirtied, where paint propagation resumes.
         let mut top = id;
         let mut current = Some(id);
+        // Whether a probe read a node on the path: its reader may sit above
+        // any boundary, so the request then goes all the way up.
+        let mut path_measured = false;
+        // A boundary may stop only a leaf's content change that rises
+        // through plain wrappers (`Self::mark_content_layout`).
+        let mut bounded = std::mem::take(&mut self.bound_next_layout_request)
+            && self.renders.get(id.0).is_some_and(|node| {
+                node.children.is_empty()
+                    && matches!(
+                        node.object.kind(),
+                        RenderKind::Box { .. }
+                            | RenderKind::Shape { .. }
+                            | RenderKind::CustomPaint { .. }
+                            | RenderKind::Text { .. }
+                            | RenderKind::Image { .. }
+                    )
+            });
         while let Some(render) = current {
             if needs_layout {
                 self.render_measurements.get_mut().remove(&render);
+                if let Some(node) = self.renders.get(render.0) {
+                    path_measured |= node.measured.replace(false);
+                }
             }
             let deferred_popup = propagate_layout && needs_layout && self.is_deferred_popup(render);
             let selection_overlay = propagate_layout
@@ -3074,6 +3156,17 @@ impl WidgetTree {
                 self.pending_layout_boundaries.insert(render);
                 break;
             }
+            bounded &= render == id || bounds_child_content(node.object.kind());
+            if bounded
+                && propagate_layout
+                && needs_layout
+                && !path_measured
+                && self.is_relayout_boundary(render)
+            {
+                self.pending_layout_boundaries.insert(render);
+                break;
+            }
+            let node = self.render_live(render, "dirty propagation render must remain live");
             current = if propagate_layout && needs_layout {
                 node.parent
             } else {
@@ -3084,6 +3177,15 @@ impl WidgetTree {
             self.propagate_subtree_paint(parent);
         }
         self.mark_render_semantics(id, SemanticsDirty::Node);
+    }
+
+    /// Requests layout and paint after `id`'s own configuration changed:
+    /// a leaf's new text, size or image. Unlike other requests, this one may
+    /// stop at a relayout boundary, since nothing above reads the leaf.
+    pub(super) fn mark_content_layout(&mut self, id: RenderObjectId) {
+        self.bound_next_layout_request = true;
+        self.mark_render_dirty(id, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+        self.bound_next_layout_request = false;
     }
 
     /// Requests a repaint of `id`'s own pictures. Paint invalidation goes
@@ -3705,4 +3807,28 @@ fn advanced_viewport_size(constraints: Constraints) -> Size {
         constraints.min_height()
     };
     constraints.constrain(Size::new(width, height))
+}
+
+/// What a parent reads from a laid-out child under unchanged constraints.
+fn parent_visible_layout(node: &RenderNode) -> (Size, (Option<f32>, Option<f32>)) {
+    (node.size, node.shifted_baseline_metrics(0.))
+}
+
+/// Single-child wrappers whose layout reads nothing from their child but its
+/// size, and which keep no layout-time state of their own. A content change
+/// below one of them can stop at a relayout boundary above it.
+fn bounds_child_content(kind: &RenderKind) -> bool {
+    matches!(
+        kind,
+        RenderKind::Padding { .. }
+            | RenderKind::Constrained { .. }
+            | RenderKind::Align { .. }
+            | RenderKind::Colored { .. }
+            | RenderKind::Decorated { .. }
+            | RenderKind::ClipRect { .. }
+            | RenderKind::ClipRRect { .. }
+            | RenderKind::ClipOval { .. }
+            | RenderKind::Opacity { .. }
+            | RenderKind::RepaintBoundary
+    )
 }

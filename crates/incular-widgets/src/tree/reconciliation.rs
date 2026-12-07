@@ -1403,6 +1403,7 @@ impl WidgetTree {
             element: None,
             object: RenderObjectPayload::new(kind, layers),
             hit_index: std::cell::OnceCell::new(),
+            measured: std::cell::Cell::new(false),
         });
         if let Some(insets) = insets {
             self.semantic_bounds_insets
@@ -2121,7 +2122,7 @@ impl WidgetTree {
                     work_reasons.0 = Some("layout-affecting configuration changed".into());
                     work_reasons.1 = Some("layout result invalidated paint".into());
                 }
-                self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+                self.mark_content_layout(render);
             }
         }
         #[cfg(debug_assertions)]

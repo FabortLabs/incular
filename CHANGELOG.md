@@ -454,6 +454,12 @@ a version and date when publishing.
   retained top-level edges are reused, the same way a retained list reuses
   its rows. One repainted leaf in a 1,000-row column took 81 µs per frame
   and now takes 26 µs (semantics alone: 57 → 4 µs).
+- A text, image or other leaf whose content changes under tight constraints
+  now re-lays out alone, like Flutter's relayout boundaries: its ancestors
+  are laid out only when the leaf's size or baseline changes, or when an
+  ancestor read its intrinsic or dry size. Changing one label in a
+  1,000-row column of fixed-size rows went from 60 µs and four layouts to
+  4 µs and one layout.
 - Scrolling a lazy list allocates about 40% less per frame (1008 → 597 for
   a `ListView.builder` of buttons). A child entering or leaving a list
   now re-collects only the list's own semantic child list and the new

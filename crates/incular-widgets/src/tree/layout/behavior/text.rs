@@ -8,6 +8,9 @@ impl WidgetTree {
         &mut self,
         element: ElementId,
     ) -> Option<incular_text::TextIntrinsicWidths> {
+        if let Some(render) = self.render_id(element) {
+            self.note_measured(render);
+        }
         self.refresh_application_fonts();
         let field = self.editable_measurement_field(element)?;
         let rich = field
@@ -112,6 +115,9 @@ impl WidgetTree {
     pub fn editable_intrinsic_height(&mut self, element: ElementId, width: f32) -> Option<f32> {
         if width.is_nan() || width < 0. {
             return None;
+        }
+        if let Some(render) = self.render_id(element) {
+            self.note_measured(render);
         }
         self.refresh_application_fonts();
         let field = self.editable_measurement_field(element)?;

@@ -283,6 +283,7 @@ impl WidgetTree {
         cross: f32,
     ) -> Result<Option<f32>, incular_core::FlutterError> {
         use incular_core::{DiagnosticLevel, ErrorDiagnostic, FlutterError};
+        self.note_measured(id);
 
         if !cross.is_nan() && cross >= 0. {
             match self.render_object_kind(id) {
@@ -362,6 +363,7 @@ impl WidgetTree {
         kind: IntrinsicKind,
         cross: f32,
     ) -> Option<f32> {
+        self.note_measured(id);
         if cross.is_nan() || cross < 0. {
             return None;
         }
@@ -422,6 +424,7 @@ impl WidgetTree {
         kind: IntrinsicKind,
         cross: f32,
     ) -> Option<f32> {
+        self.note_measured(id);
         let node = self.renders.get(id.0)?;
         let query_child = |axis, kind, cross| match node.children.first() {
             Some(&child) => {
@@ -819,6 +822,7 @@ impl WidgetTree {
     /// render kinds and stale IDs return no result rather than a wet estimate.
     #[must_use]
     pub fn dry_layout_size(&self, id: RenderObjectId, constraints: Constraints) -> Option<Size> {
+        self.note_measured(id);
         let node = self.renders.get(id.0)?;
         let child = |constraints: Constraints| match node.children.first() {
             Some(&id) => with_recursive_tree_stack(|| self.dry_layout_size(id, constraints)),
@@ -1090,6 +1094,7 @@ impl WidgetTree {
     }
 
     pub(super) fn measure_table_cell_widths(&self, child: RenderObjectId) -> Option<[f32; 2]> {
+        self.note_measured(child);
         with_recursive_tree_stack(|| {
             Some([
                 self.min_intrinsic_width(child, f32::INFINITY)?,

@@ -77,6 +77,7 @@ impl WidgetTree {
         constraints: Constraints,
         baseline: Option<incular_text::TextBaseline>,
     ) -> Option<DryMetrics> {
+        self.note_measured(id);
         let Some(policy) = baseline else {
             return self.compute_dry_size_and_baseline(id, constraints, None);
         };
@@ -122,6 +123,7 @@ impl WidgetTree {
         constraints: Constraints,
         requested_baseline: Option<incular_text::TextBaseline>,
     ) -> Option<DryMetrics> {
+        self.note_measured(id);
         let measure_baseline = requested_baseline.is_some();
         let node = self.renders.get(id.0)?;
         let child = |bounds: Constraints| {

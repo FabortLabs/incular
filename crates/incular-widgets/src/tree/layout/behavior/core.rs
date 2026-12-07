@@ -30,6 +30,7 @@ impl WidgetTree {
         dimension: Axis,
         probe: Constraints,
     ) -> Result<f32, TreeError> {
+        self.note_measured(child);
         let node = self.render_live(child, "intrinsic child remains live");
         if matches!(node.object.kind(), RenderKind::LayoutBuilder)
             && self.layout_builder_uses_constraints(child) == Some(true)
