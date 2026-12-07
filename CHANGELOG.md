@@ -1115,6 +1115,9 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+- `incular-widgets`: resizing a `SingleChildScrollView` rebuilt every
+  descendant's semantics; it now updates only bounds and hidden flags, cutting
+  a 500-button resize frame from about 2,000 allocations to under 40.
 - `incular-wgpu`: `FilterQuality::Medium` minification could round an exact
   half-step sample down, one 8-bit step off Flutter; it now rounds ties up
   like Flutter's raster.
