@@ -436,14 +436,16 @@ impl Dialog {
             incular_config::Constraints::new(280.0, f32::INFINITY, 0.0, f32::INFINITY),
             self.child.clone(),
         ))
-        .color(surface_color)
-        .decoration(
-            BoxDecoration::new().border_radius(shape).border(
-                inherited
-                    .side
-                    .unwrap_or_else(|| incular_widgets::Border::new(0.0, Color::TRANSPARENT)),
-            ),
-        )
+        .decoration({
+            // Flutter's default `BorderSide.none` paints nothing.
+            let decoration = BoxDecoration::new()
+                .color(surface_color)
+                .border_radius(shape);
+            match inherited.side {
+                Some(side) => decoration.border(side),
+                None => decoration,
+            }
+        })
         .clip_behavior(clip_behavior)
         .into();
         let surface = if elevation > 0.0 {

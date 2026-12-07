@@ -337,7 +337,12 @@ impl Container {
                 })
             });
         match value.decoration {
-            Some(Decoration::Box(box_)) if box_.needs_full_painter() => {
+            Some(Decoration::Box(mut box_)) if box_.needs_full_painter() => {
+                // `color` is the decoration's fill when the decoration has
+                // none, exactly as on the simple path below.
+                if box_.color.is_none() && box_.gradient.is_none() {
+                    box_.color = value.color;
+                }
                 // Use the same retained content slot as the foreground
                 // painter, so changing paint order cannot replace the child.
                 current = crate::painting_effects::decorated_box(

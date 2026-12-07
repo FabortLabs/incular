@@ -1115,6 +1115,10 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+- `incular-widgets`: a `Container` with both `color` and a bordered, rounded
+  `BoxDecoration` painted no fill; the decoration now uses `color` when it has
+  none. `Dialog` surfaces are filled again and no longer paint an invisible
+  border.
 - `incular-material`: menu panels follow Flutter's `_MenuPanel`: a scrolling
   column sized to its widest item by `IntrinsicWidth`. A `MenuAnchor` with
   the default unconstrained cross axis failed layout with "Vertical viewport
