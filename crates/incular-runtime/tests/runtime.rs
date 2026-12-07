@@ -1008,6 +1008,14 @@ fn confirmed_native_transient_switches_to_work_area_placement_on_next_frame() {
     })
     .unwrap();
     let id = application.primary_window();
+    // The in-window overlay fills the view, so the view is the frame size.
+    application.handle_window_event(WindowEvent::platform(
+        id,
+        PlatformEvent::Metrics(WindowMetrics::new(
+            incular_platform::PhysicalSize::new(100, 100),
+            1.,
+        )),
+    ));
     application
         .run_window_frame_at(
             id,
@@ -1138,7 +1146,12 @@ fn escape_and_parent_deactivation_use_semantic_transient_dismissal() {
     runtime
         .run_frame(Constraints::tight(Size::new(200., 160.)))
         .unwrap();
-    let _ = runtime.handle_input(InputEvent::Key(key_down(Code::Escape)));
+    // Flutter's DismissIntent shortcut matches the logical Escape key.
+    let escape = KeyboardEvent::key_down(
+        KeyboardKey::Named(incular_core::NamedKey::Escape),
+        Code::Escape,
+    );
+    let _ = runtime.handle_input(InputEvent::Key(escape));
     assert_eq!(escape_hits.get(), 1);
     assert!(runtime.frame_requested());
 
