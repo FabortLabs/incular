@@ -850,6 +850,11 @@ pub(crate) struct RenderNode {
     /// sets it on the node and its ancestors, and the semantics pass enters
     /// only marked subtrees, keeping every other subtree's retained nodes.
     pub(crate) subtree_needs_semantics: bool,
+    /// The semantics pass after which `semantics_dirty` was last marked. A
+    /// pass may consume a subtree without visiting it (a merged inline child,
+    /// a hidden stack slot), leaving marks from an earlier pass behind; only
+    /// marks from the current pass vouch that the ancestors are marked too.
+    pub(crate) semantics_mark_pass: u32,
     /// The element that owns this node. Set once the element is created;
     /// read through `WidgetTree::element_for_render`, which also checks
     /// that the element still renders here.
@@ -887,6 +892,11 @@ impl SemanticsDirty {
     /// have appeared, disappeared or moved below them, so their child lists
     /// are collected again.
     const DescendantContent: Self = Self(8);
+    /// The node's child list changed: the node and the semantic owners
+    /// above it collect their child lists again, and children that are
+    /// still in the list keep their retained nodes. Children new to the
+    /// list are marked [`Self::Subtree`] on their own.
+    pub(crate) const Children: Self = Self(Self::Node.0 | Self::DescendantContent.0);
     /// Only the node's own bounds changed (it was laid out at a new size);
     /// nothing below it moved.
     pub(crate) const OwnBounds: Self = Self(16);
@@ -929,9 +939,10 @@ impl SemanticsDirty {
     /// Whether marking an ancestor with `self` as the descendant's scope
     /// needs to record content on it. A `Node` mark rewrites one retained
     /// node in place: its role and its place in the graph come from its
-    /// widget, and a replaced widget is marked `Subtree`.
+    /// widget, and a replaced widget is marked `Subtree`. A `Children` mark
+    /// changes which nodes sit below the ancestors.
     pub(crate) const fn is_content_scope(self) -> bool {
-        self.has(Self::Subtree)
+        self.has(Self::Subtree) || self.has(Self::DescendantContent)
     }
 
     pub(crate) const fn with_descendant_content(self) -> Self {

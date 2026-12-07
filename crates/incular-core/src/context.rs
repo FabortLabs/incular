@@ -563,6 +563,28 @@ impl BuildContext {
         self.replace_erased(type_id, value, true);
     }
 
+    /// Replaces several local type-erased values at once, like
+    /// [`Self::set_erased`] for each, growing the environment only once.
+    #[doc(hidden)]
+    pub fn set_erased_all(&self, values: &[(TypeId, Rc<dyn Any>)]) {
+        {
+            let mut stored = self.environment.values.borrow_mut();
+            stored.reserve(values.len());
+            for (type_id, value) in values {
+                stored.insert(*type_id, value.clone());
+            }
+        }
+        self.environment
+            .revision
+            .set(next_revision(self.environment.revision.get()));
+        for &(type_id, _) in values {
+            self.tracker.invalidate(DependencyKey::Environment {
+                environment: self.environment.id,
+                type_id,
+            });
+        }
+    }
+
     /// Replaces a provider's stored value and optionally invalidates its
     /// existing consumers. Future reads always see the replacement.
     #[doc(hidden)]

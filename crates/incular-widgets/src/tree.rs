@@ -2340,6 +2340,13 @@ pub struct WidgetTree {
     selection_registrations:
         FastHashMap<ElementId, crate::selection_container::SelectionRegistration>,
     dependency_root: DependencyContext,
+    /// Aspects shared by `RuntimeEnvironment` scopes with equal environments.
+    media_query_aspects: context::MediaQueryAspectCache,
+    /// Counts semantics passes; see `RenderNode::semantics_mark_pass`.
+    semantics_pass: u32,
+    /// Reused buffers of `sync_render_children`: the new and the previous
+    /// render child list of the element being synced.
+    child_list_scratch: (Vec<RenderObjectId>, Vec<RenderObjectId>),
     automatic_keep_alives: crate::advanced_slivers::AutomaticKeepAliveQueue,
     inherited_consumers: FastHashMap<ConsumerId, (ElementId, InheritedDependencyKind)>,
     environment: RuntimeEnvironment,

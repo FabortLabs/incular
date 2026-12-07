@@ -3101,15 +3101,46 @@ impl WidgetTree {
         self.mark_render_semantics(id, SemanticsDirty::Node);
     }
 
+    /// Records that `parent`'s child list went from `previous` to `current`.
+    /// The parent and every semantic owner above it collect their child
+    /// lists again, while a child that stayed in the list keeps its retained
+    /// semantics: a sliver list scrolling one row in no longer re-collects
+    /// every cached row. A child new to the list (a reused or moved render
+    /// keeps no marks of its own) is collected whole.
+    pub(super) fn mark_child_list_semantics(
+        &mut self,
+        parent: RenderObjectId,
+        previous: &[RenderObjectId],
+        current: &[RenderObjectId],
+    ) {
+        // Finding newcomers is quadratic; past this size the whole subtree
+        // is collected again instead.
+        const MAX_COMPARISONS: usize = 64 * 64;
+        if previous.len().saturating_mul(current.len()) > MAX_COMPARISONS {
+            self.mark_render_semantics(parent, SemanticsDirty::Subtree);
+            return;
+        }
+        self.mark_render_semantics(parent, SemanticsDirty::Children);
+        for &child in current {
+            if !previous.contains(&child) {
+                self.mark_render_semantics(child, SemanticsDirty::Subtree);
+            }
+        }
+    }
+
     /// Records that `id`'s semantics need collecting again, at `scope`, and
-    /// marks the path from the root. An ancestor already on a marked path has
-    /// marked ancestors too, so repeated requests cost O(1).
+    /// marks the path from the root. An ancestor marked since the last pass
+    /// has marked ancestors too, so repeated requests cost O(1); an older
+    /// mark, left on a subtree that pass consumed without visiting, vouches
+    /// for nothing and the walk continues past it.
     pub(super) fn mark_render_semantics(&mut self, id: RenderObjectId, scope: SemanticsDirty) {
         let Some(node) = self.renders.get_mut(id.0) else {
             return;
         };
         node.semantics_dirty = node.semantics_dirty.union(scope);
         node.subtree_needs_semantics = true;
+        let pass = self.semantics_pass;
+        node.semantics_mark_pass = pass;
         // Ancestors learn whether content below them changed, so a node
         // that only has moved descendants can keep its own retained text.
         let content = scope.is_content_scope();
@@ -3122,12 +3153,14 @@ impl WidgetTree {
                 break;
             };
             if node.subtree_needs_semantics
+                && node.semantics_mark_pass == pass
                 && (!content || node.semantics_dirty.has_descendant_content())
                 && (!geometry || node.semantics_dirty.has_descendant_bounds())
             {
                 break;
             }
             node.subtree_needs_semantics = true;
+            node.semantics_mark_pass = pass;
             if content {
                 node.semantics_dirty = node.semantics_dirty.with_descendant_content();
             }

@@ -873,8 +873,11 @@ impl WidgetTree {
         if let Some(scope) = scope {
             build = build.provide_erased(scope.value_type(), scope.value.clone());
             render = render.provide_erased(scope.value_type(), scope.value.clone());
-            super::context::install_scope_aspects(&build, scope);
-            super::context::install_scope_aspects(&render, scope);
+            super::context::install_scope_aspects(
+                [&build, &render],
+                scope,
+                &self.media_query_aspects,
+            );
         }
         (build, render, indexed_visibility)
     }
@@ -1396,6 +1399,7 @@ impl WidgetTree {
             subtree_needs_paint: true,
             semantics_dirty: SemanticsDirty::Subtree,
             subtree_needs_semantics: true,
+            semantics_mark_pass: self.semantics_pass,
             element: None,
             object: RenderObjectPayload::new(kind, layers),
             hit_index: std::cell::OnceCell::new(),
@@ -5796,13 +5800,17 @@ impl WidgetTree {
     }
 
     fn sync_render_children_with_clip_phase(&mut self, id: ElementId, measuring_sliver: bool) {
+        let (mut render_children, mut previous_children) =
+            std::mem::take(&mut self.child_list_scratch);
         let element = self.element_live(id, "mounted element must remain live");
         let render = element.render;
-        let render_children: Vec<_> = element
-            .children
-            .iter()
-            .filter_map(|child| self.render_id(*child))
-            .collect();
+        render_children.clear();
+        render_children.extend(
+            element
+                .children
+                .iter()
+                .filter_map(|child| self.render_id(*child)),
+        );
         // Sliver viewports paint whole slivers in their `SliverPaintOrder`
         // (Flutter `RenderViewport.childrenInPaintOrder`). Indexed like
         // `render_children`.
@@ -5816,6 +5824,7 @@ impl WidgetTree {
             let node = self.render_live_mut(render, "mounted render must remain live");
             let changed = node.children != render_children;
             if changed {
+                previous_children.clone_from(&node.children);
                 node.children.clone_from(&render_children);
                 node.hit_index.take();
                 if let crate::render_object::RenderFeatureState::Flow(order) =
@@ -5873,7 +5882,7 @@ impl WidgetTree {
             // lazy materialization, global-key moves and finished exits.
             // A departing child kept in the list retains its subscriptions.
             self.tracked.notification_subscriptions_dirty = true;
-            self.mark_render_semantics(render, SemanticsDirty::Subtree);
+            self.mark_child_list_semantics(render, &previous_children, &render_children);
         }
         let layer_for_child = |index: usize| {
             let child = self.render_live(
@@ -6011,11 +6020,12 @@ impl WidgetTree {
         // intermediate measurements. The final layout assigns their layers;
         // temporary reparenting would invalidate a reused scope's back links.
         let mut child_needs_paint = false;
-        for child in render_children {
+        for &child in &render_children {
             let child = self.render_live_mut(child, "mounted child render must remain live");
             child.parent = Some(render);
             child_needs_paint |= child.participates_in_paint() && child.subtree_needs_paint;
         }
+        self.child_list_scratch = (render_children, previous_children);
         if children_changed {
             self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
         } else if child_needs_paint {

@@ -313,20 +313,29 @@ impl ChildTagScope {
         )
     }
 
+    /// Appends every scope's tag the node lacks, outermost first. A node
+    /// that already carries them all, as a re-collected one does, keeps its
+    /// slice untouched.
     fn apply(&self, state: &mut SemanticState) {
-        let mut stack = Vec::new();
-        let mut scope = Some(self);
-        while let Some(current) = scope {
-            stack.push(&current.tag);
-            scope = current.outer.as_deref();
+        let missing = std::iter::successors(Some(self), |scope| scope.outer.as_deref())
+            .filter(|scope| !state.tags.contains(&scope.tag))
+            .count();
+        if missing == 0 {
+            return;
         }
-        let mut tags = std::mem::take(&mut state.tags).into_vec();
-        for tag in stack.into_iter().rev() {
-            if !tags.contains(tag) {
-                tags.push(tag.clone());
-            }
-        }
+        let mut tags = Vec::with_capacity(state.tags.len() + missing);
+        tags.extend(std::mem::take(&mut state.tags));
+        self.append_outermost_first(&mut tags);
         state.tags = tags.into_boxed_slice();
+    }
+
+    fn append_outermost_first(&self, tags: &mut Vec<incular_semantics::SemanticsTag>) {
+        if let Some(outer) = &self.outer {
+            outer.append_outermost_first(tags);
+        }
+        if !tags.contains(&self.tag) {
+            tags.push(self.tag.clone());
+        }
     }
 }
 
@@ -761,6 +770,8 @@ impl WidgetTree {
                 || assemble_child_owners,
             &mut scratch,
         );
+        // Marks made from here on describe changes after this pass.
+        self.semantics_pass = self.semantics_pass.wrapping_add(1);
         #[cfg(debug_assertions)]
         if let Some(error) = scratch.builds.iter().find_map(check_expandable_semantics) {
             // Collection consumed the dirty bits. Retry from a clean full

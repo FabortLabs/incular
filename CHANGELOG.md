@@ -449,6 +449,11 @@ a version and date when publishing.
 
 ### Changed
 
+- Scrolling a lazy list allocates about 40% less per frame (1008 → 597 for
+  a `ListView.builder` of buttons). A child entering or leaving a list
+  now re-collects only the list's own semantic child list and the new
+  child, instead of every retained row. Rows with equal `MediaQuery` data
+  share one set of media aspects. The child-list sync reuses its buffers.
 - Rounded rectangles, borders and rounded clips upload 128 instead of 164
   bytes per GPU instance: the fill colour travels as four bytes (read back as
   exactly `byte / 255`), the translation as two lanes, and an unused second

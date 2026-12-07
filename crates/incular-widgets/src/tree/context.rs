@@ -150,27 +150,31 @@ struct MediaQueryViewInsets(EdgeInsets);
 
 macro_rules! media_query_aspects {
     ($($wrapper:ident from $field:ident),* $(,)?) => {
-        /// Installs every aspect of `environment` into `context`, which must
-        /// be the fresh environment of a `RuntimeEnvironment` scope.
-        fn install_media_query_aspects(context: &DependencyContext, environment: &RuntimeEnvironment) {
-            context.set_erased(TypeId::of::<MediaQueryScope>(), Rc::new(MediaQueryScope));
-            context.set_erased(TypeId::of::<MediaQueryWidth>(), Rc::new(MediaQueryWidth(environment.viewport.width)));
-            context.set_erased(TypeId::of::<MediaQueryHeight>(), Rc::new(MediaQueryHeight(environment.viewport.height)));
-            context.set_erased(TypeId::of::<MediaQueryOrientation>(), Rc::new(MediaQueryOrientation(orientation(environment.viewport))));
-            context.set_erased(
-                TypeId::of::<MediaQueryTextScale>(),
-                Rc::new(MediaQueryTextScale(incular_text::TextScaler::linear(environment.text_scale))),
-            );
-            context.set_erased(
-                TypeId::of::<MediaQueryDisableAnimations>(),
-                Rc::new(MediaQueryDisableAnimations(environment.animations_disabled())),
-            );
-            $(
-                context.set_erased(
-                    TypeId::of::<$wrapper>(),
-                    Rc::new($wrapper(environment.$field.clone())),
-                );
-            )*
+        /// Every separately observed aspect of `environment`, ready to be
+        /// installed into the fresh environment of a `RuntimeEnvironment`
+        /// scope. The values are immutable, so any number of scopes with an
+        /// equal environment can share them.
+        fn media_query_aspect_values(environment: &RuntimeEnvironment) -> AspectValues {
+            Rc::new([
+                (TypeId::of::<MediaQueryScope>(), Rc::new(MediaQueryScope) as Rc<dyn Any>),
+                (TypeId::of::<MediaQueryWidth>(), Rc::new(MediaQueryWidth(environment.viewport.width))),
+                (TypeId::of::<MediaQueryHeight>(), Rc::new(MediaQueryHeight(environment.viewport.height))),
+                (
+                    TypeId::of::<MediaQueryOrientation>(),
+                    Rc::new(MediaQueryOrientation(orientation(environment.viewport))),
+                ),
+                (
+                    TypeId::of::<MediaQueryTextScale>(),
+                    Rc::new(MediaQueryTextScale(incular_text::TextScaler::linear(environment.text_scale))),
+                ),
+                (
+                    TypeId::of::<MediaQueryDisableAnimations>(),
+                    Rc::new(MediaQueryDisableAnimations(environment.animations_disabled())),
+                ),
+                $(
+                    (TypeId::of::<$wrapper>(), Rc::new($wrapper(environment.$field.clone()))),
+                )*
+            ])
         }
 
         /// Replaces only the aspects whose field changed between two snapshots.
@@ -276,21 +280,54 @@ pub(super) fn publish_host_media_query(
     }
 }
 
-/// Installs separately observed fields of a runtime or Visibility scope.
-pub(super) fn install_scope_aspects(context: &DependencyContext, scope: &InheritedScopeValue) {
+/// Separately observed media aspects, keyed by the type each is read as.
+type AspectValues = Rc<[(TypeId, Rc<dyn Any>)]>;
+
+/// The aspects last published for a `RuntimeEnvironment` scope. Sibling
+/// scopes usually carry equal environments (every row of a padded list
+/// removes the same padding), so mounting one more reuses these values.
+#[derive(Default)]
+pub(super) struct MediaQueryAspectCache(RefCell<Option<(RuntimeEnvironment, AspectValues)>>);
+
+impl MediaQueryAspectCache {
+    fn values_for(&self, environment: &RuntimeEnvironment) -> AspectValues {
+        let mut cached = self.0.borrow_mut();
+        if let Some((previous, values)) = &*cached
+            && previous == environment
+        {
+            return values.clone();
+        }
+        let values = media_query_aspect_values(environment);
+        *cached = Some((environment.clone(), values.clone()));
+        values
+    }
+}
+
+/// Installs separately observed fields of a runtime or Visibility scope into
+/// the fresh build and render environments of the scope's element.
+pub(super) fn install_scope_aspects(
+    contexts: [&DependencyContext; 2],
+    scope: &InheritedScopeValue,
+    cache: &MediaQueryAspectCache,
+) {
     if let Some(environment) = scope.value.downcast_ref::<RuntimeEnvironment>() {
-        install_media_query_aspects(context, environment);
+        let values = cache.values_for(environment);
+        for context in contexts {
+            context.set_erased_all(&values);
+        }
     } else if let Some(scope) = scope.value.downcast_ref::<VisibilityScope>() {
-        context.set_erased(
-            TypeId::of::<VisibilityObservation>(),
-            Rc::new(VisibilityObservation(scope.visible)),
-        );
-        context.set_erased(
-            TypeId::of::<crate::environment::TickerModeScope>(),
-            Rc::new(crate::environment::TickerModeScope::visibility(
-                scope.ticks_enabled,
-            )),
-        );
+        for context in contexts {
+            context.set_erased(
+                TypeId::of::<VisibilityObservation>(),
+                Rc::new(VisibilityObservation(scope.visible)),
+            );
+            context.set_erased(
+                TypeId::of::<crate::environment::TickerModeScope>(),
+                Rc::new(crate::environment::TickerModeScope::visibility(
+                    scope.ticks_enabled,
+                )),
+            );
+        }
     }
 }
 
