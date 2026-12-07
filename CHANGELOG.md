@@ -1115,6 +1115,15 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+- `incular-material`: menu panels follow Flutter's `_MenuPanel`: a scrolling
+  column sized to its widest item by `IntrinsicWidth`. A `MenuAnchor` with
+  the default unconstrained cross axis failed layout with "Vertical viewport
+  was given unbounded width".
+- `incular-widgets`: transient popups are measured against the loosened
+  space they may occupy, as Flutter's `_MenuLayout` does, instead of
+  unbounded constraints. A shown popup's semantics leave the clip of the
+  scroll view its portal sits in, so a cascading submenu beside its parent
+  menu is exposed to accessibility.
 - `incular-widgets`: toggling `IgnorePointer.ignoring` or
   `AbsorbPointer.absorbing` under a resting mouse now refreshes hover, as
   Flutter's `MouseTracker` does after every frame. A `Text` under a

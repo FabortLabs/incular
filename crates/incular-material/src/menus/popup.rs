@@ -16,9 +16,9 @@ use incular_semantics::Role as SemanticRole;
 use incular_text::TextStyle;
 use incular_widgets::internal::ExplicitSemantics;
 use incular_widgets::{
-    Border, BoxDecoration, Container, GestureDetector, HitTestBehavior, ListView, MouseRegion,
-    Positioned, Row, SizedBox, Text, TransientDismissPolicy, TransientDismissReason,
-    TransientPlacement, TransientRole, Widget,
+    Border, BoxDecoration, Container, GestureDetector, HitTestBehavior, MouseRegion, Positioned,
+    Row, SizedBox, Text, TransientDismissPolicy, TransientDismissReason, TransientPlacement,
+    TransientRole, Widget,
 };
 use typed_builder::TypedBuilder;
 
@@ -844,7 +844,15 @@ pub(super) fn menu_panel(
     const DEFAULT_MENU_ITEM_HEIGHT: f32 = 48.0;
     let item_count = children.len() as f32;
     let state = ControlState::empty();
-    let item_list: Widget = ListView::new(children).padding(EdgeInsets::ZERO).into();
+    // Flutter's `_MenuPanel`: a scrolling Flex sized to its widest item by
+    // `IntrinsicWidth`, so an unconstrained cross axis still lays out.
+    let item_list: Widget =
+        incular_widgets::IntrinsicWidth::new(incular_widgets::SingleChildScrollView::new(
+            incular_widgets::Column::new(children)
+                .main_axis_size(incular_config::MainAxisSize::Min)
+                .cross_axis_alignment(incular_config::CrossAxisAlignment::Stretch),
+        ))
+        .into();
     let padding = style
         .padding
         .unwrap_or_else(|| EdgeInsets::symmetric(0.0, 8.0));

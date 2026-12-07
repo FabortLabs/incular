@@ -940,17 +940,6 @@ impl WidgetTree {
             );
             return Ok(());
         }
-        // A positioned transient does not size its owning Stack. Measure it
-        // independently first so a compact toolbar can host a much larger
-        // native popup without growing the top-level window.
-        self.layout_render(
-            popup_render,
-            Constraints::new(0.0, f32::INFINITY, 0.0, f32::INFINITY),
-        )?;
-        let desired_size = self
-            .renders
-            .get(popup_render.0)
-            .map_or(Size::ZERO, |node| node.size);
         let Some(anchor_rect) = marker
             .anchor_override
             .or_else(|| self.element_bounds(anchor))
@@ -964,6 +953,25 @@ impl WidgetTree {
         } else {
             viewport
         };
+        // A positioned transient does not size its owning Stack. Measure it
+        // independently against the space it may occupy (Flutter's
+        // `_MenuLayout` loosens the overlay constraints), so a compact
+        // toolbar can host a much larger native popup without growing the
+        // top-level window, and a scrolling menu body still has a bounded
+        // cross axis.
+        self.layout_render(
+            popup_render,
+            Constraints::new(
+                0.0,
+                available_rect.size.width.max(0.0),
+                0.0,
+                available_rect.size.height.max(0.0),
+            ),
+        )?;
+        let desired_size = self
+            .renders
+            .get(popup_render.0)
+            .map_or(Size::ZERO, |node| node.size);
         let input = TransientPlacementInput {
             anchor_rect,
             desired_size,
