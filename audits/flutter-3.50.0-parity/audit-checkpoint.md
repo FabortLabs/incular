@@ -1080,3 +1080,15 @@ its device's pan slop, and raw tap details are dispatched after the
 arena award in the timing tests. Next: move about 100 unit tests that
 the merge left under `src/` into `tests/` (devtools, wgpu, widgets),
 then the remaining ~70 failures, then the ledger's 647 mismatches.
+
+## 2026-12-07: scroll physics chains
+
+Incular: 8,645 of 8,856 original Flutter cases compared (97.62%); 8,004 match.
+
+`ScrollPhysics` keeps the ordered chain it was composed from alongside
+its flattened value. `should_update` compares that chain like Flutter's
+`shouldUpdate`, and a mounted view that gets an updating policy
+recreates its position (`ScrollController::position_id`) with the old
+pixels, extents and activity. This closes scroll_physics_test.dart :43,
+:67, :439, :479, :538 and :576. Next: the remaining paired mismatches,
+grouped by evidence cluster.

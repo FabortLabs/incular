@@ -99,7 +99,8 @@ fn same_resolved_physics_does_not_request_a_position_update() {
     assert!(!physics.should_update(&physics));
     assert!(!physics.should_update(&ScrollPhysics::clamping().bouncing()));
     assert!(physics.should_update(&ScrollPhysics::BOUNCING.always_scrollable()));
-    assert!(physics.should_update(&ScrollPhysics::BOUNCING.range_maintaining()));
+    // Range maintenance is a parameter of the policy, not another policy.
+    assert!(!physics.should_update(&ScrollPhysics::BOUNCING.range_maintaining()));
 }
 
 #[test]

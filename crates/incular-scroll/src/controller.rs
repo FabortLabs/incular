@@ -1123,6 +1123,21 @@ impl ScrollController {
         self.state.borrow().metric_attachment.map(|live| live.tree)
     }
 
+    /// The identity of the attached scroll position, Flutter's
+    /// `ScrollController.position`, or `None` while detached. A newly
+    /// attached viewport gets a new identity, and so does replacing the
+    /// view's physics with a policy that
+    /// [should update](crate::ScrollPhysics::should_update) the position:
+    /// like Flutter, the new position keeps the old one's pixels, extents
+    /// and running activity.
+    #[must_use]
+    pub fn position_id(&self) -> Option<u64> {
+        self.state
+            .borrow()
+            .metric_attachment
+            .map(|live| live.position)
+    }
+
     /// Returns the live attachment's identity, if any. Diagnostic only:
     /// trees match this against their leases to report which viewport
     /// owns the controller. Framework-internal.

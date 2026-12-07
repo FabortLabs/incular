@@ -59,10 +59,18 @@ fn page_over_bouncing_snaps_in_range_and_defers_outward_motion_at_the_edge() {
     );
     assert!(!physics.allows_selection_edge_scrolling());
     assert!(!physics.allows_implicit_scrolling());
+    // An explicit bouncing parent and ambient bounce resolve alike; only
+    // the explicit parent is part of the composed chain.
+    let ambient = ScrollPhysics::PAGE.resolve_with_ambient(|| ScrollPhysics::BOUNCING);
     assert_eq!(
-        physics,
-        ScrollPhysics::PAGE.resolve_with_ambient(|| ScrollPhysics::BOUNCING)
+        (physics.scrollability, physics.boundary, physics.snap),
+        (ambient.scrollability, ambient.boundary, ambient.snap)
     );
+    assert_eq!(
+        physics.to_string(),
+        "PageScrollPhysics -> BouncingScrollPhysics"
+    );
+    assert_eq!(ambient.to_string(), "PageScrollPhysics");
 }
 
 #[test]

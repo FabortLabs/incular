@@ -1,6 +1,7 @@
 use std::hash::{Hash, Hasher};
 
 use crate::ballistic::{FlingSimulation, ScrollSpring, ScrollTolerance};
+use crate::physics_chain::{Ancestors, Link, ScrollPhysicsKind};
 use crate::{
     attachment::{MetricWriteError, ViewportMetricsUpdate},
     controller::{ScrollController, ScrollState},
@@ -275,6 +276,10 @@ pub struct ScrollPhysics {
     implicit_scrolling: Option<bool>,
     ballistic_factory: Option<BallisticFactory>,
     deferred_loading_heuristic: Option<DeferredLoadingHeuristic>,
+    // The composition order Flutter keeps as a parent chain: this policy's
+    // own kind, then its interned ancestors.
+    kind: Link,
+    ancestors: Ancestors,
 }
 
 fn points_outward_at_extent(position: f32, velocity: f32, leading: f32, trailing: f32) -> bool {
@@ -304,27 +309,22 @@ impl Hash for ScrollPhysics {
         self.deferred_loading_heuristic
             .map(|policy| policy.0 as usize)
             .hash(state);
+        self.kind.hash(state);
+        self.ancestors.hash(state);
     }
 }
 
+/// Flutter's `toString`: the composed policies, nearest first, joined by
+/// `" -> "`, such as `BouncingScrollPhysics -> ClampingScrollPhysics`.
 impl std::fmt::Display for ScrollPhysics {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (policy, name) in [
-            (Self::CLAMPING, "ClampingScrollPhysics"),
-            (Self::BOUNCING, "BouncingScrollPhysics"),
-            (Self::PAGE, "PageScrollPhysics"),
-            (Self::ALWAYS_SCROLLABLE, "AlwaysScrollableScrollPhysics"),
-            (Self::NEVER_SCROLLABLE, "NeverScrollableScrollPhysics"),
-        ] {
-            if *self == policy {
-                return f.write_str(name);
+        for (index, kind) in self.chain().into_iter().enumerate() {
+            if index > 0 {
+                f.write_str(" -> ")?;
             }
+            f.write_str(kind.name())?;
         }
-        write!(
-            f,
-            "ScrollPhysics({:?}, {:?}, {:?})",
-            self.scrollability, self.boundary, self.snap
-        )
+        Ok(())
     }
 }
 
@@ -374,13 +374,50 @@ impl ScrollPhysics {
             implicit_scrolling: None,
             ballistic_factory: None,
             deferred_loading_heuristic: None,
+            kind: Link::Clamping,
+            ancestors: Ancestors::NONE,
         }
+    }
+
+    /// An application policy named `label`, Flutter's custom
+    /// `ScrollPhysics` subclass. Alone it changes nothing: it takes its
+    /// boundary, release and scrollability from its parent or, without one,
+    /// from the scroll view's ambient behavior. Add the hooks that make it
+    /// custom, such as [`with_ballistic_factory`](Self::with_ballistic_factory),
+    /// and compose it with [`apply_to`](Self::apply_to). The label names it
+    /// in [`chain`](Self::chain) and `Display`, and decides together with
+    /// its hooks whether a replacement [should update](Self::should_update)
+    /// the position.
+    #[must_use]
+    pub fn custom(label: &'static str) -> Self {
+        Self {
+            inherit_boundary: true,
+            kind: Link::custom(label),
+            ..Self::clamping()
+        }
+    }
+
+    /// The composed policies, nearest first: this value's own kind, then
+    /// each parent's. Flutter's `parent` chain.
+    #[must_use]
+    pub fn chain(&self) -> Vec<ScrollPhysicsKind> {
+        std::iter::once(self.kind)
+            .chain(self.ancestors.links())
+            .map(Link::kind)
+            .collect()
+    }
+
+    /// This value's own policy, the first entry of [`chain`](Self::chain).
+    #[must_use]
+    pub fn kind(&self) -> ScrollPhysicsKind {
+        self.kind.kind()
     }
 
     #[must_use]
     pub const fn always_scrollable(mut self) -> Self {
         self.scrollability = Scrollability::Always;
         self.inherited_never_scrollability = false;
+        self.kind = Link::AlwaysScrollable;
         self
     }
 
@@ -388,6 +425,7 @@ impl ScrollPhysics {
     pub const fn never_scrollable(mut self) -> Self {
         self.scrollability = Scrollability::Never;
         self.inherited_never_scrollability = false;
+        self.kind = Link::NeverScrollable;
         self
     }
 
@@ -400,6 +438,7 @@ impl ScrollPhysics {
         };
         self.inherited_bounce = None;
         self.inherit_boundary = false;
+        self.kind = Link::Bouncing(ScrollDecelerationRate::Normal);
         self
     }
 
@@ -409,6 +448,7 @@ impl ScrollPhysics {
         self.boundary = BoundaryPhysics::Bouncing { deceleration_rate };
         self.inherited_bounce = None;
         self.inherit_boundary = false;
+        self.kind = Link::Bouncing(deceleration_rate);
         self
     }
 
@@ -505,6 +545,7 @@ impl ScrollPhysics {
     pub const fn page_snapping(mut self, extent: f32) -> Self {
         self.snap = SnapPhysics::Page { extent };
         self.snap_is_inherited = false;
+        self.kind = Link::Page;
         self
     }
 
@@ -515,6 +556,7 @@ impl ScrollPhysics {
     pub const fn page(mut self) -> Self {
         self.snap = SnapPhysics::PageViewport;
         self.snap_is_inherited = false;
+        self.kind = Link::Page;
         self
     }
 
@@ -572,11 +614,19 @@ impl ScrollPhysics {
         }
     }
 
-    /// Whether replacing the previous resolved physics changes the policy.
-    /// Rust scroll policies are values, not a chain of runtime subclasses.
+    /// Flutter `ScrollPhysics.shouldUpdate`: whether replacing `previous`
+    /// with this policy recreates the scroll position. True when the
+    /// [`chain`](Self::chain) changes kind or length anywhere, when a
+    /// bouncing policy changes its deceleration rate, or when a custom
+    /// release or deferred-loading hook changes (in Flutter, a different
+    /// subclass). Other parameters, such as the device pixel ratio or a
+    /// page fraction, reconfigure the retained position in place.
     #[must_use]
     pub fn should_update(&self, previous: &Self) -> bool {
-        self != previous
+        self.kind != previous.kind
+            || self.ancestors != previous.ancestors
+            || self.ballistic_factory != previous.ballistic_factory
+            || self.deferred_loading_heuristic != previous.deferred_loading_heuristic
     }
 
     /// Whether selection may start edge scrolling. Snapping page physics
@@ -630,6 +680,7 @@ impl ScrollPhysics {
     pub const fn fixed_extent_snapping(mut self, extent: f32) -> Self {
         self.snap = SnapPhysics::FixedExtent { extent };
         self.snap_is_inherited = false;
+        self.kind = Link::FixedExtent;
         self
     }
 
@@ -945,6 +996,7 @@ impl ScrollPhysics {
     /// when this policy does not supply one.
     #[must_use]
     pub fn apply_to(mut self, parent: Self) -> Self {
+        self.ancestors = self.ancestors.concat(parent.kind, parent.ancestors);
         self.inherit_scrollability(parent);
         let inherits_release = self.inherit_boundary && self.boundary == BoundaryPhysics::Clamping;
         self.inherit_custom_hooks(parent, inherits_release);
@@ -998,6 +1050,7 @@ impl ScrollPhysics {
         self.snap = SnapPhysics::FixedExtent {
             extent: item_extent,
         };
+        self.kind = Link::FixedExtent;
         self
     }
 
@@ -1616,6 +1669,11 @@ impl ScrollController {
         }
         let (min, max) = (state.min_offset, state.max_offset);
         let previous_physics = state.last_physics.replace(update.physics);
+        if previous_physics.is_some_and(|previous| update.physics.should_update(&previous))
+            && let Some(live) = &mut state.metric_attachment
+        {
+            live.recreate_position();
+        }
         let had_page_geometry = previous_physics
             .and_then(ScrollPhysics::page_geometry_fraction)
             .is_some();

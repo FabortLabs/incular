@@ -31,21 +31,25 @@ respective extents (:353). Equivalent resolved physics compare equal
 without asking for a position update (:570).
 
 For changed custom release physics (:439) and bounce deceleration
-(:479), both implementations switch to the new physical behavior.
-Native tests sample the changed release simulation, verify the
-retained offset, and check that normal-to-fast deceleration shortens
-travel. Incular keeps the same mounted position attachment when
-updating physics; Flutter replaces its distinct ScrollPosition for
-both changes. The rows are paired mismatches, not passes.
+(:479), both implementations switch to the new physical behavior and
+recreate the position. Rebuilding with the same policy keeps the
+position; a different custom release hook (Flutter: a subclass whose
+`shouldUpdate` reports its changed value) or a normal-to-fast rate
+gives a new `ScrollController::position_id`, Flutter's new
+`ScrollPosition`. Native tests sample the changed release simulation,
+verify the retained 100 px offset, and check that fast deceleration
+shortens travel. The new position absorbs the pixels, extents and
+activity; the viewport's lease (`attachment_id`), which in-flight
+gestures key on, carries over, as Flutter's absorbed drag does.
 
-The unchanged :538 Dart covariant-parent case passed. An authored
-reference and a mounted native test also replace the parent under
-the same list and controller. Before replacement a real drag clamps
-at the end. The replacement preserves the offset and extent but now
-inherits ambient bounce, so the same held drag moves past that end.
-Flutter replaces its ScrollPosition; native keeps the attachment
-and has no covariant Dart subtype dispatch. This is a paired typed
-difference. All nine focused native position tests passed.
+The :538 covariant-parent case replaces a wrapper's clamping parent
+with an always-scrollable one under the same list and controller.
+Flutter recreates the position without a TypeError. Native compares
+the composed chains (`AlwaysScrollable -> Clamping` against
+`AlwaysScrollable -> AlwaysScrollable`) and recreates the position
+too. Before the replacement a real drag clamps at the end; afterwards
+the offset and extent are preserved, the parent now inherits ambient
+bounce, and the same held drag moves past that end.
 
 ## Composed policies and shorthand behavior
 
@@ -65,15 +69,19 @@ previously let ambient bounce replace that clamp (boundary rejection
 behavior only when its parent is also transparent.
 
 At :576 both platforms detect a parent that makes an empty position
-scrollable and ignore an identical policy replacement. Flutter also
-detects adding an otherwise redundant clamping parent beneath a
-bouncing child; Incular optimizes out that replacement because the
-effective policy does not change.
+scrollable, ignore an identical policy replacement, and detect adding
+an otherwise redundant clamping parent beneath a bouncing child.
+`ScrollPhysics::should_update` follows Flutter's `shouldUpdate`: it
+compares the composed chain kind by kind, with the bouncing rate at
+each place, rather than the resolved value. Parameters that are not a
+different policy, such as the device pixel ratio, reconfigure the
+retained position in place.
 
-The native policies are flattened configuration values. The [custom
-composition follow-up](#custom-policy-order-and-flattened-ancestry)
-pairs :43 as an interface difference. The [five stock orders at
-:67](#stock-order-precedence) also pair as a typed interface difference.
+Native policies resolve to one flat value and also keep the ordered
+chain they were composed from (`ScrollPhysics::chain`, printed by
+`Display` as Flutter's `A -> B`). The [custom composition
+follow-up](#custom-policy-order-and-flattened-ancestry) covers :43 and
+the [five stock orders at :67](#stock-order-precedence).
 The old value composer treated bare clamping as a fallback; the
 [mixed precedence follow-up](#mixed-clamping-and-bouncing-precedence)
 compares and repairs that behavior.
@@ -307,9 +315,10 @@ measurable result, not only on which policies were supplied:
 | Page | no | 0 px | settles to page zero | no |
 
 All five block selection-edge scrolling. A composed fast bounce retains
-its 0.26 initial friction and 0.3 spring mass. Native compares the resolved
-value and supplies no ordered Dart subtype chain, so this is a paired
-interface difference.
+its 0.26 initial friction and 0.3 spring mass. Native `chain()` lists
+the same five type orders as Flutter's `runtimeType` walk, and
+`bounceDesktop.applyTo(always)` keeps its fast rate as the nearest
+`ScrollPhysicsKind::Bouncing(Fast)`.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
@@ -332,12 +341,9 @@ absent, d wins even above the root velocity threshold. A local a
 override wins over both; with no override, speed 900 does not defer
 and speed −901 does, for a physical view side of 900 px.
 
-The native controller checks the same six answers and the winning
-callback, using the actual 40 px offset, 100 px viewport, 200 px
-scroll range and DPR 2. It also restores the earlier policy on the
-same controller and verifies that b runs again. The native values
-for its effective ab, abc and abcde policies compare equal: redundant
-ancestry is discarded, not exposed as a named runtime subtype chain.
-The original is paired as an interface mismatch, not a behavioral
-failure of nearest-override precedence. The two pinned tests and all
-25 focused Rust checks passed.
+The native controller builds the rules with `ScrollPhysics::custom`
+and reads the same names from `chain()`: `a b`, `a b c`, `d e` and
+`a b c d e` (`Display`: `a -> b -> c -> d -> e`). It checks the same
+six answers and the winning callback, using the actual 40 px offset,
+100 px viewport, 200 px scroll range and DPR 2. It also restores the
+earlier policy on the same controller and verifies that b runs again.

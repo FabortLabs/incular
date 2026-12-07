@@ -768,6 +768,10 @@ fn commit_extent_pair(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StoredAttachment {
     pub(crate) id: u64,
+    /// The mounted position's identity. It starts as the attachment id and
+    /// is renewed when replacement physics recreate the position, while the
+    /// lease, and every gesture keyed by it, carries on.
+    pub(crate) position: u64,
     pub(crate) tree: u64,
     pub(crate) page_view: bool,
     pub(crate) viewport_published: bool,
@@ -776,12 +780,20 @@ pub(crate) struct StoredAttachment {
 
 impl StoredAttachment {
     pub(crate) fn mint(tree: u64, page_position: Option<bool>) -> Self {
+        let id = ATTACHMENT_SEQUENCE.next();
         Self {
-            id: ATTACHMENT_SEQUENCE.next(),
+            id,
+            position: id,
             tree,
             page_view: page_position.is_some(),
             viewport_published: false,
             pending_page_dimensions: page_position.unwrap_or(false),
         }
+    }
+
+    /// Flutter's `Scrollable._updatePosition`: a new position that absorbs
+    /// the old one's pixels, dimensions and activity.
+    pub(crate) fn recreate_position(&mut self) {
+        self.position = ATTACHMENT_SEQUENCE.next();
     }
 }

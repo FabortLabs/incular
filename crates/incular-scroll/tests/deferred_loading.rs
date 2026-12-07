@@ -79,33 +79,48 @@ fn custom_composition_preserves_the_nearest_override_and_the_root_threshold() {
         CALLED.with(|called| assert_eq!(called.replace(Some((rule, velocity))), None));
     }
 
-    let base = ScrollPhysics::CLAMPING;
-    let a = base;
-    let b = base.with_deferred_loading_heuristic(|velocity, metrics, side| {
-        record('b', velocity, metrics, side);
-        true
-    });
-    let c = base;
-    let d = base.with_deferred_loading_heuristic(|velocity, metrics, side| {
-        record('d', velocity, metrics, side);
-        false
-    });
-    let e = base.with_deferred_loading_heuristic(|velocity, metrics, side| {
-        record('e', velocity, metrics, side);
-        true
-    });
-    let local = base.with_deferred_loading_heuristic(|velocity, metrics, side| {
-        record('a', velocity, metrics, side);
-        false
-    });
+    let a = ScrollPhysics::custom("a");
+    let b =
+        ScrollPhysics::custom("b").with_deferred_loading_heuristic(|velocity, metrics, side| {
+            record('b', velocity, metrics, side);
+            true
+        });
+    let c = ScrollPhysics::custom("c");
+    let d =
+        ScrollPhysics::custom("d").with_deferred_loading_heuristic(|velocity, metrics, side| {
+            record('d', velocity, metrics, side);
+            false
+        });
+    let e =
+        ScrollPhysics::custom("e").with_deferred_loading_heuristic(|velocity, metrics, side| {
+            record('e', velocity, metrics, side);
+            true
+        });
+    let local =
+        ScrollPhysics::custom("a").with_deferred_loading_heuristic(|velocity, metrics, side| {
+            record('a', velocity, metrics, side);
+            false
+        });
     let ab = a.apply_to(b);
     let abc = ab.apply_to(c);
     let de = d.apply_to(e);
     let abcde = abc.apply_to(de);
-    // Unlike Dart's visible ancestry, layers which do not change an
-    // effective policy collapse into the same value.
-    assert_eq!(ab, abc);
-    assert_eq!(abc, abcde);
+    // Flutter's TestScrollPhysics names: composition keeps every policy in
+    // order, even those that do not change the effective behavior.
+    let names = |physics: ScrollPhysics| {
+        physics
+            .chain()
+            .iter()
+            .map(|kind| kind.name())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert_eq!(names(a), "a");
+    assert_eq!(names(ab), "a b");
+    assert_eq!(names(abc), "a b c");
+    assert_eq!(names(de), "d e");
+    assert_eq!(names(abcde), "a b c d e");
+    assert_eq!(abcde.to_string(), "a -> b -> c -> d -> e");
 
     let controller = ScrollController::new().with_initial_scroll_offset(40.);
     for (physics, velocity, expected, called) in [

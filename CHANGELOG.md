@@ -6,6 +6,11 @@ a version and date when publishing.
 ## Unreleased
 
 ### Added
+- `incular-scroll`: `ScrollPhysics` remembers the order it was composed in.
+  `chain()` lists each policy as a `ScrollPhysicsKind`, `Display` prints
+  Flutter's `BouncingScrollPhysics -> ClampingScrollPhysics`, and
+  `ScrollPhysics::custom(label)` makes a named application policy.
+  `ScrollController::position_id` identifies the attached scroll position.
 - `incular-widgets`: `WidgetTree::mark_needs_layout(render)` dirties a
   mounted render object's layout like Flutter's `markNeedsLayout`, and returns
   `false` for a detached handle instead of touching a reused slot.
@@ -448,6 +453,15 @@ a version and date when publishing.
   `ErrorWithStackTrace` in addition to ordinary `Error`.
 
 ### Changed
+- **Breaking (`incular-scroll`):** `ScrollPhysics::should_update` follows
+  Flutter's `shouldUpdate`: it compares the composed chain kind by kind (and
+  a bouncing policy's rate), plus custom release and deferred-loading hooks,
+  instead of the resolved value. `BOUNCING.should_update(&BOUNCING.parent(CLAMPING))`
+  is now `true`, and a device pixel ratio change is now `false`. Physics
+  values that resolve alike but were composed differently no longer compare
+  equal. A mounted scroll view given an updating policy gets a new
+  `position_id` and keeps its pixels; compare `ScrollPhysics::chain()` or
+  behavior instead of whole values if you relied on the old equality.
 
 - The glyph atlas and the shared image and gradient texture caches adapt
   their budgets like the offscreen cache: when a frame keeps evicting pages

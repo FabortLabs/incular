@@ -11,6 +11,7 @@ mod fixed_extent;
 mod metrics;
 mod notifications;
 mod physics;
+mod physics_chain;
 mod restoration;
 mod scrollbar;
 mod sliver;
@@ -49,6 +50,7 @@ pub use physics::{
     ScrollDecelerationRate, ScrollDeferredLoadingHeuristic, ScrollDelta, ScrollPhysics,
     ScrollSpringStep, Scrollability, SnapPhysics,
 };
+pub use physics_chain::ScrollPhysicsKind;
 pub use scrollbar::{
     ScrollbarGeometry, ScrollbarStyle, scrollbar_geometry, scrollbar_geometry_for_axis,
 };

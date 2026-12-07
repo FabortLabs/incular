@@ -1,6 +1,7 @@
 use incular_config::{Axis, AxisDirection};
 use incular_scroll::{
-    ScrollController, ScrollDecelerationRate, ScrollMetrics, ScrollPhysics, ScrollSpringStep,
+    ScrollController, ScrollDecelerationRate, ScrollMetrics, ScrollPhysics, ScrollPhysicsKind,
+    ScrollSpringStep,
 };
 
 fn position() -> ScrollMetrics {
@@ -124,14 +125,85 @@ fn range_shorthand_keeps_the_prior_overscroll_when_the_extent_shrinks() {
 }
 
 #[test]
-fn update_compares_effective_policy_not_the_identity_of_its_parent() {
+fn update_compares_the_composed_chain_like_flutter() {
+    // Flutter's scroll_physics_test.dart :576.
+    let physics = ScrollPhysics::BOUNCING;
+    assert!(!physics.should_update(&physics));
     let with_clamp = ScrollPhysics::BOUNCING.parent(ScrollPhysics::CLAMPING);
     let with_always = ScrollPhysics::BOUNCING.parent(ScrollPhysics::ALWAYS_SCROLLABLE);
     assert!(with_clamp.should_update(&with_always));
     assert!(!with_clamp.should_update(&ScrollPhysics::BOUNCING.parent(ScrollPhysics::CLAMPING)));
-    // Flutter inspects the parent chain and reports this as changed; Incular
-    // resolves both settings to exactly the same bounce/scrollability policy.
-    assert!(!ScrollPhysics::BOUNCING.should_update(&with_clamp));
+    // A redundant clamping parent leaves the effective policy alone, but
+    // the chain changed, so Flutter recreates the position.
+    assert!(ScrollPhysics::BOUNCING.should_update(&with_clamp));
+    // A bouncing policy compares its rate at every place in the chain.
+    let fast = ScrollPhysics::CLAMPING.bouncing_with(ScrollDecelerationRate::Fast);
+    assert!(fast.should_update(&ScrollPhysics::BOUNCING));
+    assert!(
+        ScrollPhysics::CLAMPING
+            .apply_to(fast)
+            .should_update(&ScrollPhysics::CLAMPING.apply_to(ScrollPhysics::BOUNCING))
+    );
+    // Parameters that are not a different policy reconfigure in place.
+    assert!(!physics.should_update(&physics.with_device_pixel_ratio(3.)));
+}
+
+#[test]
+fn stock_compositions_keep_their_order_and_the_fast_bounce() {
+    // Flutter's scroll_physics_test.dart :67.
+    let bounce = ScrollPhysics::BOUNCING;
+    let clamp = ScrollPhysics::CLAMPING;
+    let never = ScrollPhysics::NEVER_SCROLLABLE;
+    let always = ScrollPhysics::ALWAYS_SCROLLABLE;
+    let page = ScrollPhysics::PAGE;
+    use ScrollPhysicsKind::{
+        AlwaysScrollable as A, Clamping as C, NeverScrollable as N, Page as P,
+    };
+    let b = ScrollPhysicsKind::Bouncing(ScrollDecelerationRate::Normal);
+    assert_eq!(
+        bounce
+            .apply_to(clamp.apply_to(never.apply_to(always.apply_to(page))))
+            .chain(),
+        [b, C, N, A, P]
+    );
+    assert_eq!(
+        clamp
+            .apply_to(never.apply_to(always.apply_to(page.apply_to(bounce))))
+            .chain(),
+        [C, N, A, P, b]
+    );
+    assert_eq!(
+        never
+            .apply_to(always.apply_to(page.apply_to(bounce.apply_to(clamp))))
+            .chain(),
+        [N, A, P, b, C]
+    );
+    assert_eq!(
+        always
+            .apply_to(page.apply_to(bounce.apply_to(clamp.apply_to(never))))
+            .chain(),
+        [A, P, b, C, N]
+    );
+    let order = page.apply_to(bounce.apply_to(clamp.apply_to(never.apply_to(always))));
+    assert_eq!(order.chain(), [P, b, C, N, A]);
+    assert_eq!(
+        order.to_string(),
+        concat!(
+            "PageScrollPhysics -> BouncingScrollPhysics -> ClampingScrollPhysics -> ",
+            "NeverScrollableScrollPhysics -> AlwaysScrollableScrollPhysics"
+        )
+    );
+    let bounce_desktop = ScrollPhysics::CLAMPING.bouncing_with(ScrollDecelerationRate::Fast);
+    let composed = bounce_desktop.apply_to(always);
+    assert_eq!(
+        composed.kind(),
+        ScrollPhysicsKind::Bouncing(ScrollDecelerationRate::Fast)
+    );
+    assert_eq!(composed.deceleration_rate(), ScrollDecelerationRate::Fast);
+    assert_eq!(
+        composed.to_string(),
+        "BouncingScrollPhysics -> AlwaysScrollableScrollPhysics"
+    );
 }
 
 #[test]

@@ -122,18 +122,21 @@ fn stop_factory(_metrics: ScrollMetrics, _velocity: f32) -> Option<FlingSimulati
 }
 
 #[test]
-fn replacing_custom_release_policy_updates_physics_without_a_new_attachment() {
+fn replacing_custom_release_policy_recreates_the_position_with_its_pixels() {
+    // Flutter's scroll_physics_test.dart :439.
     let controller = ScrollController::new();
     let first_policy = ScrollPhysics::CLAMPING.with_ballistic_factory(slow_factory);
     let new_policy = ScrollPhysics::CLAMPING.with_ballistic_factory(stop_factory);
     let (mut tree, root) = mount(configured_list(&controller, first_policy));
     let lease = controller.attachment_id();
-    assert!(lease.is_some());
+    let first_position = controller.position_id();
+    assert!(lease.is_some() && first_position.is_some());
     assert!(controller.jump_to(100.));
     layout(&mut tree);
 
     update(&mut tree, root, &controller, first_policy);
     assert!(!controller.attached_physics().should_update(&first_policy));
+    assert_eq!(controller.position_id(), first_position);
     assert_eq!(controller.attachment_id(), lease);
     let metrics = controller.metrics();
     let ballistic = controller
@@ -149,16 +152,15 @@ fn replacing_custom_release_policy_updates_physics_without_a_new_attachment() {
             .release_for_metrics(controller.metrics(), 800.)
             .is_none()
     );
-    assert_eq!(
-        controller.attachment_id(),
-        lease,
-        "Incular preserves the position attachment"
-    );
+    assert_ne!(controller.position_id(), first_position);
+    // The viewport's lease, which in-flight gestures key on, carries over.
+    assert_eq!(controller.attachment_id(), lease);
     assert_eq!(controller.offset(), 100.);
 }
 
 #[test]
-fn changing_bounce_rate_reconfigures_the_retained_position() {
+fn changing_bounce_rate_recreates_the_position_with_its_pixels() {
+    // Flutter's scroll_physics_test.dart :479.
     let controller = ScrollController::new();
     let normal = ScrollPhysics::BOUNCING;
     let fast = ScrollPhysics::CLAMPING.bouncing_with(ScrollDecelerationRate::Fast);
@@ -167,8 +169,10 @@ fn changing_bounce_rate_reconfigures_the_retained_position() {
     assert!(lease.is_some());
     assert!(controller.jump_to(100.));
     layout(&mut tree);
+    let first_position = controller.position_id();
 
     update(&mut tree, root, &controller, normal);
+    assert_eq!(controller.position_id(), first_position);
     let original = controller.attached_physics();
     assert!(!original.should_update(&normal));
     assert_eq!(original.deceleration_rate(), ScrollDecelerationRate::Normal);
@@ -187,6 +191,7 @@ fn changing_bounce_rate_reconfigures_the_retained_position() {
         after.x(0.1) < before.x(0.1),
         "fast physics decelerates more rapidly"
     );
+    assert_ne!(controller.position_id(), first_position);
     assert_eq!(controller.attachment_id(), lease);
     assert_eq!(controller.offset(), 100.);
 }
@@ -454,7 +459,8 @@ fn release_after_a_real_touch_drag_uses_the_composed_parent_factory() {
 }
 
 #[test]
-fn replacing_a_mounted_physics_parent_changes_live_drag_boundaries_without_resetting_pixels() {
+fn replacing_a_mounted_physics_parent_recreates_the_position_and_its_drag_boundaries() {
+    // Flutter's scroll_physics_test.dart :538.
     use incular_widgets::ScrollConfiguration;
 
     let controller = ScrollController::new();
@@ -467,6 +473,7 @@ fn replacing_a_mounted_physics_parent_changes_live_drag_boundaries_without_reset
     };
     let (mut tree, root) = mount(scene(ScrollPhysics::CLAMPING));
     let attachment = controller.attachment_id().unwrap();
+    let first_position = controller.position_id();
     let end = controller.max_offset();
     let drag = |tree: &mut WidgetTree, pointer| {
         assert!(controller.jump_to(end - 5.));
@@ -507,6 +514,7 @@ fn replacing_a_mounted_physics_parent_changes_live_drag_boundaries_without_reset
     assert_eq!(controller.offset(), end);
     assert_eq!(controller.max_offset(), end);
     assert_eq!(controller.attachment_id(), Some(attachment));
+    assert_ne!(controller.position_id(), first_position);
     assert!(drag(&mut tree, 62) > end);
     tree.verify_invariants().unwrap();
 }
