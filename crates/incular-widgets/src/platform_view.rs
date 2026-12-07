@@ -1087,19 +1087,22 @@ macro_rules! owned_platform_widget {
 owned_platform_widget!(
     /// Owns an Android platform view. Creation waits for nonempty layout.
     /// Hosts without an adapter leave the reserved area empty.
-    AndroidView, ANDROID_VIEW
+    AndroidView,
+    ANDROID_VIEW
 );
 
 owned_platform_widget!(
     /// Owns a UIKit view. The host can create it before layout, and the
     /// widget owns the focus node for its mounted lifetime.
-    UiKitView, UIKIT_VIEW
+    UiKitView,
+    UIKIT_VIEW
 );
 
 owned_platform_widget!(
     /// Owns an AppKit view, including its pre-layout creation and retained
     /// focus node. A host adapter displays the native view.
-    AppKitView, APPKIT_VIEW
+    AppKitView,
+    APPKIT_VIEW
 );
 
 /// A linked platform view can claim its reserved ID only once.

@@ -1158,6 +1158,11 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+- `incular-wgpu`: on WebGL2, the first morphology or stretch effect panicked
+  while building the coverage resample pipeline. Two integer-vector `select`s
+  became `mix(ivec2, ivec2, bvec2)`, which GLSL ES 3.00 lacks; they now
+  select on a scalar condition. The WebGL shader test now rejects that
+  pattern.
 - `incular-widgets`: resizing a `SingleChildScrollView` rebuilt every
   descendant's semantics; it now updates only bounds and hidden flags, cutting
   a 500-button resize frame from about 2,000 allocations to under 40.

@@ -187,7 +187,7 @@ impl AnimatedWebpDecoder {
                 }
             }
         }
-        self.next_index = (self.next_index + 1) % self.frame_count.get();
+        self.next_index = (self.next_index + 1) % self.frame_count;
         Ok(DecodedImageFrame {
             image: ImageInfo::new(ImageHandle::from_rgba8(
                 self.width,

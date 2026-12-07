@@ -184,7 +184,7 @@ impl PathMetric {
         if has_start {
             result.move_to(at);
         }
-        for id in first..=last {
+        for (id, curve) in self.curves.iter().enumerate().take(last + 1).skip(first) {
             let a = if id == first { f64::from(from) } else { 0. };
             let b = if id == last { f64::from(through) } else { 1. };
             if a == b {
@@ -193,7 +193,7 @@ impl PathMetric {
                 }
                 continue;
             }
-            at = self.curves[id].append_interval(&mut result, a, b);
+            at = curve.append_interval(&mut result, a, b);
             has_start = true;
         }
         result.build()

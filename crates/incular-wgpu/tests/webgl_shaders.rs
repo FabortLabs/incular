@@ -1,7 +1,8 @@
 //! Every built-in shader translates to GLSL ES 3.00, the language WebGL2
 //! runs. A feature WebGL2 lacks (storage buffers in fragment shaders,
-//! `textureNumLevels`, `noperspective` varyings, ...) otherwise only shows
-//! up as a panic when a page first builds the pipeline in a browser.
+//! `textureNumLevels`, `noperspective` varyings, `mix` over integer
+//! vectors, ...) otherwise only shows up as a panic when a page first builds
+//! the pipeline in a browser.
 //!
 //! CPU only: this runs the same naga GLSL writer wgpu's GL backend uses.
 #![cfg(not(incular_d3d11))]
@@ -48,6 +49,11 @@ fn built_in_shaders_translate_to_webgl2_glsl() {
         )
         .validate(&module)
         .unwrap();
+        failures.extend(
+            integer_vector_masks(&module, &info)
+                .into_iter()
+                .map(|function| format!("{stem}::{function}: {INTEGER_MASK}")),
+        );
         for entry_point in &module.entry_points {
             let pipeline = naga::back::glsl::PipelineOptions {
                 shader_stage: entry_point.stage,
@@ -76,4 +82,46 @@ fn built_in_shaders_translate_to_webgl2_glsl() {
         "shaders WebGL2 cannot run:\n{}",
         failures.join("\n")
     );
+}
+
+const INTEGER_MASK: &str = "`select` with a vector condition over integers or booleans \
+    writes `mix(ivec, ivec, bvec)`, which GLSL ES 3.00 lacks; select on a scalar condition instead";
+
+/// Functions that `select` integer or boolean vectors with a vector
+/// condition. naga writes that as `mix`, which GLSL ES 3.00 only defines
+/// for floats, so the GLSL writer succeeds and the browser rejects it.
+fn integer_vector_masks(module: &naga::Module, info: &naga::valid::ModuleInfo) -> Vec<String> {
+    let functions = module
+        .functions
+        .iter()
+        .map(|(handle, function)| (function, &info[handle]))
+        .chain(
+            module
+                .entry_points
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| (&entry.function, info.get_entry_point(index))),
+        );
+    let mut found = Vec::new();
+    for (function, function_info) in functions {
+        let kind = |expression: naga::Handle<naga::Expression>| match function_info[expression]
+            .ty
+            .inner_with(&module.types)
+        {
+            naga::TypeInner::Vector { scalar, .. } => Some(scalar.kind),
+            _ => None,
+        };
+        let masks_integers = function.expressions.iter().any(|(_, expression)| {
+            matches!(
+                expression,
+                naga::Expression::Select { condition, accept, .. }
+                    if kind(*condition).is_some()
+                        && kind(*accept).is_some_and(|kind| kind != naga::ScalarKind::Float)
+            )
+        });
+        if masks_integers {
+            found.push(function.name.clone().unwrap_or_default());
+        }
+    }
+    found
 }
