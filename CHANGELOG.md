@@ -1115,6 +1115,11 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+- `incular-widgets`: `NavigationToolbar` lays out like Flutter's: leading
+  fills the bar height at the start edge, trailing is centered vertically at
+  the end, and a centered middle is pushed clear of both. It was a
+  space-between `Row`. `Container(width:, height:)` now builds Flutter's
+  `ConstrainedBox`.
 
 - `DragGestureDetector::with_kind` applies its device kind's pan slop. Each
   press used to reset the recognizer to an unknown device, so a mouse drag
