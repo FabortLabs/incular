@@ -149,7 +149,7 @@ fn an_ellipsized_inline_widget_does_not_paint_hit_or_expose_semantics_at_the_ori
         tree.paint()
     };
     let painted_child = |list: &incular_rendering::DisplayList| {
-        list.commands().iter().any(|command| {
+        list.expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::Rect { color, .. }
                 | PaintCommand::HardEdgeRect { color, .. } if *color == tint)
         })
