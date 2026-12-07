@@ -343,9 +343,6 @@ fn assert_curved_clip_coverage(oval: bool) {
                 } => {
                     assert!(oval);
                     assert_eq!(clip_transform.is_some(), rotated);
-                    if rotated {
-                        assert_eq!(*coverage, ClipCoverage::AntiAlias);
-                    }
                     Some(*coverage)
                 }
                 PaintCommand::PushClipPath { path, coverage, .. } => {

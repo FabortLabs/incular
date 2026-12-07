@@ -121,6 +121,8 @@ fn a_horizontal_scroll_view_has_a_horizontal_thumb_along_its_bottom() {
         .commands()
         .iter()
         .filter_map(|command| match command {
+            // Without a radius the thumb is a plain rect, as in Flutter.
+            PaintCommand::Rect { rect, .. } => Some(*rect),
             PaintCommand::RRect { rrect, .. } => Some(rrect.rect),
             _ => None,
         })

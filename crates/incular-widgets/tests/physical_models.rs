@@ -164,23 +164,25 @@ fn a_path_clipper_keeps_rounded_and_oval_contours_instead_of_their_bounding_rect
                 .custom_clipper(Outline(oval))
                 .into(),
         );
+        // The contour stays a rounded rectangle or an oval, never its
+        // bounding rectangle; simple shapes keep their dedicated clips.
+        let rect = Rect::from_origin_size(Offset::ZERO, bounds);
         let paint = tree.paint().expanded();
-        let (path, rule) = paint
-            .commands()
-            .iter()
-            .find_map(|command| match command {
-                PaintCommand::PushClipPath {
-                    path, fill_rule, ..
-                } => Some((path, *fill_rule)),
-                _ => None,
-            })
-            .unwrap();
-        let measured = path.bounds().unwrap();
-        assert!(measured.origin.x.abs() <= f32::EPSILON && measured.origin.y.abs() <= f32::EPSILON);
-        assert_eq!(measured.size, bounds);
-        assert!(!path.contains(Offset::new(1., 1.), rule));
-        assert!(path.contains(Offset::new(40., 18.), rule));
-        assert_eq!(path.contains(Offset::new(4., 4.), rule), !oval);
+        let clip = paint.commands().iter().find_map(|command| match command {
+            PaintCommand::PushClipRRect { rrect, .. } => {
+                Some(Some(*rrect) == (!oval).then(|| RRect::uniform(rect, 9.)))
+            }
+            PaintCommand::PushClipOval { rect: clipped, .. } => Some(oval && *clipped == rect),
+            PaintCommand::PushClipPath {
+                path, fill_rule, ..
+            } => Some(
+                !path.contains(Offset::new(1., 1.), *fill_rule)
+                    && path.contains(Offset::new(40., 18.), *fill_rule)
+                    && path.contains(Offset::new(4., 4.), *fill_rule) == !oval,
+            ),
+            _ => None,
+        });
+        assert_eq!(clip, Some(true), "oval: {oval}");
         assert!(tree.hit_test(Offset::new(1., 1.)).is_none());
         assert!(tree.hit_test(Offset::new(40., 18.)).is_some());
     }
