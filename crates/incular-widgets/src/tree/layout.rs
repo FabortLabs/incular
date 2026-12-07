@@ -1812,6 +1812,21 @@ impl WidgetTree {
         None
     }
 
+    /// The opacity an opacity render object currently applies to its child,
+    /// including a running fade. A fully transparent or opaque child pushes
+    /// no compositor layer, as in Flutter, so this is the reliable reading.
+    #[doc(hidden)]
+    pub fn content_opacity(&self, id: RenderObjectId) -> Option<f32> {
+        match self.renders.get(id.0)?.object.kind() {
+            RenderKind::Opacity { alpha, controller } => Some(
+                controller
+                    .as_ref()
+                    .map_or(*alpha, super::OpacityController::opacity),
+            ),
+            _ => None,
+        }
+    }
+
     #[doc(hidden)]
     pub fn content_transform(&self, id: RenderObjectId) -> Option<CoreTransform> {
         let node = self.renders.get(id.0)?;
