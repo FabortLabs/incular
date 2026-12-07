@@ -118,6 +118,8 @@ mod explicit_transitions;
 mod external_drop;
 #[path = "fade_in_image.rs"]
 mod fade_in_image;
+#[path = "flex_hit_index.rs"]
+mod flex_hit_index;
 #[path = "flex_layout.rs"]
 mod flex_layout;
 #[path = "floating_headers.rs"]

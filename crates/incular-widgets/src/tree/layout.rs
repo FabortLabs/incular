@@ -2069,6 +2069,52 @@ impl WidgetTree {
     pub(super) fn follower_content_visible(&self, id: RenderObjectId) -> bool {
         self.follower_resolved_transform(id).is_some()
     }
+    /// Places `child` at `offset` in its parent's coordinate space. Returns
+    /// the child's placement layer and whether it moved. Every write of a
+    /// render's offset goes through here, so a move always drops the
+    /// parent's child hit index.
+    pub(super) fn place_render(
+        &mut self,
+        child: RenderObjectId,
+        offset: Offset,
+        invariant: &'static str,
+    ) -> (incular_rendering::LayerId, bool) {
+        let node = self.render_live_mut(child, invariant);
+        let moved = node.offset != offset;
+        node.offset = offset;
+        let (layer, parent) = (node.object.layers.root, node.parent);
+        if moved {
+            self.invalidate_child_hit_index(parent);
+        }
+        (layer, moved)
+    }
+
+    /// Applies a new render configuration. A change that affects hit
+    /// testing drops the parent's child hit index, since the child may now
+    /// take hits outside its layout box.
+    pub(super) fn update_render_kind(
+        &mut self,
+        render: RenderObjectId,
+        kind: RenderKind,
+        invariant: &'static str,
+    ) -> Invalidation {
+        let node = self.render_live_mut(render, invariant);
+        let invalidation = node.object.update_kind(kind);
+        let parent = node.parent;
+        if invalidation.contains(Invalidation::HIT_TEST) {
+            self.invalidate_child_hit_index(parent);
+        }
+        invalidation
+    }
+
+    /// Drops `parent`'s child hit index after one of its children moved,
+    /// resized or changed how it is hit, or its child list changed.
+    pub(super) fn invalidate_child_hit_index(&mut self, parent: Option<RenderObjectId>) {
+        if let Some(node) = parent.and_then(|parent| self.renders.get_mut(parent.0)) {
+            node.hit_index.take();
+        }
+    }
+
     pub(super) fn precise_sliver_placement(
         &self,
         id: RenderObjectId,
@@ -3318,12 +3364,8 @@ impl WidgetTree {
             // The parent computes this placement after the child has completed
             // its own layout. Update the retained placement layer here rather
             // than waiting for a later child layout pass (which may not occur).
-            let (layer, moved) = {
-                let child = self.render_live_mut(child, "retained render must remain live");
-                let moved = child.offset != offset;
-                child.offset = offset;
-                (child.object.layers.root, moved)
-            };
+            let (layer, moved) =
+                self.place_render(child, offset, "retained render must remain live");
             let cleared_precision = !self.precise_sliver_placements.is_empty()
                 && self.precise_sliver_placements.remove(&child).is_some();
             if moved || cleared_precision {
@@ -3333,6 +3375,12 @@ impl WidgetTree {
             let paint_offset = self.retained_paint_offset(child, offset);
             self.compositor
                 .update_transform(layer, CoreTransform::translation(paint_offset));
+        }
+        if size != geometry_before.0 {
+            let parent = self
+                .render_live(id, "retained render must remain live")
+                .parent;
+            self.invalidate_child_hit_index(parent);
         }
         let (layer, node_offset, semantic_clip_active) = {
             let node = self.render_live_mut(id, "retained render must remain live");

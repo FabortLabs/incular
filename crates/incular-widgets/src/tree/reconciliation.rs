@@ -953,10 +953,8 @@ impl WidgetTree {
                 render_context.build(|context| render_configuration(&widget, context));
             self.check_scroll_notification_source_change(render, &new_kind);
             self.update_semantic_bounds_insets(render, insets);
-            let invalidation = self
-                .render_live_mut(render, "rebound render must remain live")
-                .object
-                .update_kind(new_kind);
+            let invalidation =
+                self.update_render_kind(render, new_kind, "rebound render must remain live");
             if let Some(element) = self.elements.get_mut(id.0) {
                 let mut dependency_effect_pending = false;
                 if let Some(effect) = element
@@ -1395,6 +1393,7 @@ impl WidgetTree {
             subtree_needs_semantics: true,
             element: None,
             object: RenderObjectPayload::new(kind, layers),
+            hit_index: std::cell::OnceCell::new(),
         });
         if let Some(insets) = insets {
             self.semantic_bounds_insets
@@ -1627,10 +1626,11 @@ impl WidgetTree {
                         );
                     self.check_scroll_notification_source_change(render, &new_kind);
                     self.update_semantic_bounds_insets(render, insets);
-                    let invalidation = self
-                        .render_live_mut(render, "inherited render must remain live")
-                        .object
-                        .update_kind(new_kind);
+                    let invalidation = self.update_render_kind(
+                        render,
+                        new_kind,
+                        "inherited render must remain live",
+                    );
                     if invalidation.contains(Invalidation::LAYOUT) {
                         self.mark_render_dirty(
                             render,
@@ -2065,10 +2065,11 @@ impl WidgetTree {
             {
                 self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
             }
-            let invalidation = self
-                .render_live_mut(render, "updated render must remain live")
-                .object
-                .update_kind(new_kind.clone());
+            let invalidation = self.update_render_kind(
+                render,
+                new_kind.clone(),
+                "updated render must remain live",
+            );
             #[cfg(debug_assertions)]
             if layer_structure_changed {
                 self.register_layer_debug_creator(id, widget);
@@ -5825,6 +5826,7 @@ impl WidgetTree {
             let changed = node.children != render_children;
             if changed {
                 node.children.clone_from(&render_children);
+                node.hit_index.take();
                 if let crate::render_object::RenderFeatureState::Flow(order) =
                     &mut node.object.feature
                 {

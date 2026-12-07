@@ -284,9 +284,9 @@ impl WidgetTree {
         // it in both coordinate readers and the compositor before adoption;
         // otherwise a measurement or hit before the next layout sees the
         // previous parent's inset in the new branch.
-        if node.offset != Offset::ZERO {
-            node.offset = Offset::ZERO;
-            let layer = node.object.layers.root;
+        let (layer, moved) =
+            self.place_render(render, Offset::ZERO, "global key render must remain live");
+        if moved {
             self.compositor
                 .update_transform(layer, CoreTransform::IDENTITY);
         }

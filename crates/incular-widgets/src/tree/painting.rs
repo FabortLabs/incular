@@ -1694,7 +1694,7 @@ impl WidgetTree {
             let mut result = RawHitResult::default();
             let (_, target) = self.collect_pointer_hit_children(
                 id,
-                &node.children,
+                node.children.iter().rev().copied(),
                 None,
                 point,
                 origin + node.offset,
@@ -1716,7 +1716,7 @@ impl WidgetTree {
             };
             let (child_hit, target) = self.collect_pointer_hit_children(
                 id,
-                &node.children,
+                node.children.iter().rev().copied(),
                 None,
                 local,
                 Offset::ZERO,
@@ -1735,20 +1735,34 @@ impl WidgetTree {
             kind => hit_child_origin(kind, current),
         };
         let hit_children = self.hit_children(id, node);
+        let children_point = self.matrix_scroll_child_point(node, point, current, child_origin);
         let mut result = RawHitResult {
             subtree_hit: true,
             ..RawHitResult::default()
         };
-        let (child_hit, mut target) = self.collect_pointer_hit_children(
-            id,
-            &hit_children,
-            node.wheel_state(),
-            self.matrix_scroll_child_point(node, point, current, child_origin),
-            child_origin,
-            want_target,
-            precise,
-            &mut result,
-        );
+        let (child_hit, mut target) =
+            match self.indexed_hit_order(id, node, &hit_children, children_point - child_origin) {
+                Some(order) => self.collect_pointer_hit_children(
+                    id,
+                    order,
+                    node.wheel_state(),
+                    children_point,
+                    child_origin,
+                    want_target,
+                    precise,
+                    &mut result,
+                ),
+                None => self.collect_pointer_hit_children(
+                    id,
+                    hit_children.iter().rev().copied(),
+                    node.wheel_state(),
+                    children_point,
+                    child_origin,
+                    want_target,
+                    precise,
+                    &mut result,
+                ),
+            };
         let local = point - current;
         let span_hit = if result.accepts_hit {
             None
@@ -1930,7 +1944,7 @@ impl WidgetTree {
     fn collect_pointer_hit_children(
         &self,
         parent: RenderObjectId,
-        children: &[RenderObjectId],
+        children: impl Iterator<Item = RenderObjectId>,
         wheel: Option<&crate::render_object::RenderWheelState>,
         point: Offset,
         origin: Offset,
@@ -1941,17 +1955,17 @@ impl WidgetTree {
         let mut child_hit = false;
         let mut target = None;
         let mut coincident_path_blocked = false;
-        let mut children = children.iter().rev();
+        let mut children = children;
         for child in children.by_ref() {
-            let grafted_here = self.popup_is_grafted_in(*child, parent);
-            if !grafted_here && self.view_space_overlay_roots.contains(child) {
+            let grafted_here = self.popup_is_grafted_in(child, parent);
+            if !grafted_here && self.view_space_overlay_roots.contains(&child) {
                 continue;
             }
-            let Some(child_point) = wheel_child_hit_point(wheel, *child, point, origin) else {
+            let Some(child_point) = wheel_child_hit_point(wheel, child, point, origin) else {
                 continue;
             };
             let (child_result, child_target) = self.collect_pointer_hit_render(
-                *child,
+                child,
                 child_point,
                 origin,
                 want_target,
@@ -1993,8 +2007,8 @@ impl WidgetTree {
         }
         if want_target {
             target = children.find_map(|child| {
-                let child_point = wheel_child_hit_point(wheel, *child, point, origin)?;
-                self.hit_test_render(*child, child_point, origin)
+                let child_point = wheel_child_hit_point(wheel, child, point, origin)?;
+                self.hit_test_render(child, child_point, origin)
             });
         }
         (child_hit, target)
@@ -3287,27 +3301,55 @@ impl WidgetTree {
         };
         let hit_children = self.hit_children(id, node);
         let children_point = self.matrix_scroll_child_point(node, point, current, child_origin);
-        for child in hit_children.iter().rev() {
-            let Some(child_point) =
-                wheel_child_hit_point(node.wheel_state(), *child, children_point, child_origin)
-            else {
-                continue;
-            };
-            if self.popup_is_grafted_in(*child, id) {
-                let (result, target) =
-                    self.collect_pointer_hit_render(*child, child_point, child_origin, true, true);
-                if result.content_hit && target.is_some() {
-                    return target;
+        let child_hit =
+            match self.indexed_hit_order(id, node, &hit_children, children_point - child_origin) {
+                Some(order) => {
+                    self.hit_test_children(id, node, order, children_point, child_origin)
                 }
-            } else if let Some(hit) = self.hit_test_render(*child, child_point, child_origin) {
-                return Some(hit);
-            }
+                None => self.hit_test_children(
+                    id,
+                    node,
+                    hit_children.iter().rev().copied(),
+                    children_point,
+                    child_origin,
+                ),
+            };
+        if child_hit.is_some() {
+            return child_hit;
         }
         self_hit_after_children(kind, node.size, point - current, || {
             mounted.and_then(|element| element.render_context.read::<TextDirection>())
         })
         .then_some(id)
     }
+    /// The first of `children` (last painted first) that takes a hit at
+    /// `point`, given in `node`'s child space.
+    fn hit_test_children(
+        &self,
+        id: RenderObjectId,
+        node: &RenderNode,
+        children: impl Iterator<Item = RenderObjectId>,
+        point: Offset,
+        origin: Offset,
+    ) -> Option<RenderObjectId> {
+        for child in children {
+            let Some(child_point) = wheel_child_hit_point(node.wheel_state(), child, point, origin)
+            else {
+                continue;
+            };
+            if self.popup_is_grafted_in(child, id) {
+                let (result, target) =
+                    self.collect_pointer_hit_render(child, child_point, origin, true, true);
+                if result.content_hit && target.is_some() {
+                    return target;
+                }
+            } else if let Some(hit) = self.hit_test_render(child, child_point, origin) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
     /// Whether `point` lies outside `node`'s box and that alone rules out a
     /// hit anywhere in its subtree. Most children of a long list are rejected
     /// here, before any widget lookup. Nodes that hit-test through a
@@ -3711,6 +3753,89 @@ impl WidgetTree {
             .get(&popup)
             .and_then(|space| space.graft)
             .is_some_and(|graft| graft.stack == parent)
+    }
+
+    /// The children of `node` (`children`, from [`Self::hit_children`]) that
+    /// can take a hit at `point`, given in the children's coordinate space,
+    /// last painted first; `None` when every child must be visited. A long
+    /// Flex visits only the children its [`ChildHitIndex`] places under the
+    /// point, plus those that can be hit outside their box.
+    ///
+    /// Callers walk the plain child list on `None` rather than through one
+    /// iterator type for both cases: the common short walk stays a slice
+    /// iteration.
+    ///
+    /// [`ChildHitIndex`]: super::hit_index::ChildHitIndex
+    #[inline]
+    fn indexed_hit_order<'a>(
+        &self,
+        id: RenderObjectId,
+        node: &'a RenderNode,
+        children: &[RenderObjectId],
+        point: Offset,
+    ) -> Option<impl Iterator<Item = RenderObjectId> + 'a> {
+        if children.len() < super::hit_index::MIN_INDEXED_CHILDREN {
+            return None;
+        }
+        self.child_hit_index(id, node, children)?
+            .candidates(point.x, point.y)
+            .map(|candidates| candidates.map(|index| node.children[index]))
+    }
+
+    /// The index over a long Flex's children, built on first use, or `None`
+    /// when `children` are not its whole child list in child order: grafted
+    /// popups and wheel projections place children elsewhere.
+    fn child_hit_index<'a>(
+        &self,
+        id: RenderObjectId,
+        node: &'a RenderNode,
+        children: &[RenderObjectId],
+    ) -> Option<&'a super::hit_index::ChildHitIndex> {
+        let RenderKind::Flex { flex, .. } = node.object.kind() else {
+            return None;
+        };
+        if children.len() != node.children.len()
+            || node.wheel_state().is_some()
+            || self
+                .rendered_overlay_spaces
+                .values()
+                .any(|space| space.graft.is_some_and(|graft| graft.stack == id))
+        {
+            return None;
+        }
+        let horizontal = flex.direction == Axis::Horizontal;
+        Some(node.hit_index.get_or_init(|| {
+            Box::new(super::hit_index::ChildHitIndex::build(
+                horizontal,
+                node.children
+                    .iter()
+                    .map(|&child| self.child_hit_extent(child, horizontal)),
+            ))
+        }))
+    }
+
+    /// `child`'s layout box along its parent's main axis, or `None` when it
+    /// can take hits outside that box.
+    fn child_hit_extent(&self, child: RenderObjectId, horizontal: bool) -> Option<(f32, f32)> {
+        let node = self.renders.get(child.0)?;
+        let kind = node.object.kind();
+        if matches!(
+            kind,
+            RenderKind::Positioned { .. }
+                | RenderKind::Translate { .. }
+                | RenderKind::PersistentHeader { .. }
+                | RenderKind::LayoutBuilder
+                | RenderKind::Follower { .. }
+        ) || delegates_transformed_hits(kind)
+            || self.precise_sliver_placement(child, node).is_some()
+        {
+            return None;
+        }
+        Some(if horizontal {
+            (node.offset.x, node.size.width)
+        } else {
+            (node.offset.y, node.size.height)
+        })
     }
 
     /// Children in paint order, hit-tested in reverse. Sliver viewports paint

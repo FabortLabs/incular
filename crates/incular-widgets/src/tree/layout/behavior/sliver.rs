@@ -297,12 +297,8 @@ impl WidgetTree {
                 !self.precise_sliver_placements.is_empty()
                     && self.precise_sliver_placements.remove(&child).is_some()
             };
-            let (layer, moved) = {
-                let child = self.render_live_mut(child, "sliver child render must remain live");
-                let moved = child.offset != offset;
-                child.offset = offset;
-                (child.object.layers.root, moved)
-            };
+            let (layer, moved) =
+                self.place_render(child, offset, "sliver child render must remain live");
             if moved || placement_changed {
                 // Every semantic bound below the child moved with it.
                 self.mark_render_semantics(child, SemanticsDirty::Bounds);

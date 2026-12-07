@@ -449,6 +449,13 @@ a version and date when publishing.
 
 ### Changed
 
+- Pointer hit testing in a long `Row`, `Column` or `Flex` (32 children or
+  more) visits only the children under the pointer. The flex indexes its
+  children along the main axis on the first hit after they move, and still
+  visits every child that can be hit outside its box (transformed,
+  translated, positioned). A pointer event over a 10,000-row column took
+  about 300 µs and now takes 0.3 µs; shorter children lists walk as before.
+
 - Blurred drop shadows keep their blur in a one-channel (`R8Unorm`) coverage
   texture instead of a full RGBA one, because the shadow composite only reads
   coverage. Retained shadow blurs and their temporaries take a quarter of the

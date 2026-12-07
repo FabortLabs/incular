@@ -911,15 +911,11 @@ impl WidgetTree {
                     (offset, CoreTransform::translation(offset))
                 };
             self.layout_render(popup_render, Constraints::tight(viewport_size))?;
-            let (layer, moved) = {
-                let node = self.render_live_mut(
-                    popup_render,
-                    "transient popup render must remain live during placement",
-                );
-                let moved = node.offset != local_offset;
-                node.offset = local_offset;
-                (node.object.layers.root, moved)
-            };
+            let (layer, moved) = self.place_render(
+                popup_render,
+                local_offset,
+                "transient popup render must remain live during placement",
+            );
             if moved || previous_space != self.rendered_overlay_spaces.get(&popup_render).copied() {
                 self.mark_render_semantics(popup_render, SemanticsDirty::Bounds);
             }
@@ -995,15 +991,11 @@ impl WidgetTree {
             .element_bounds(stack)
             .map_or(Offset::ZERO, |bounds| bounds.origin);
         let local_offset = result.rect.origin - stack_origin;
-        let (layer, moved) = {
-            let node = self.render_live_mut(
-                popup_render,
-                "transient popup render must remain live during placement",
-            );
-            let moved = node.offset != local_offset;
-            node.offset = local_offset;
-            (node.object.layers.root, moved)
-        };
+        let (layer, moved) = self.place_render(
+            popup_render,
+            local_offset,
+            "transient popup render must remain live during placement",
+        );
         if moved {
             self.mark_render_semantics(popup_render, SemanticsDirty::Bounds);
         }
