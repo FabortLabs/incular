@@ -309,12 +309,14 @@ impl WgpuRenderer {
                 clip,
                 key,
                 instance,
+                more,
                 increment,
             } => {
                 Header::new(6, *clip).write(hasher);
                 increment.hash(hasher);
                 key.hash(hasher);
                 hasher.write(bytemuck::bytes_of(instance));
+                hasher.write(bytemuck::cast_slice(more));
             }
             DrawBatch::Offscreen {
                 clip,

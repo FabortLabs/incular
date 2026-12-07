@@ -723,16 +723,22 @@ fn clip_path_records_path_clip() {
         clips[0]
     );
     let (recorded, rule) = clip_path_shape(&list).expect("path clip shape");
-    // The compositor resolves the local path to world space: the triangle
-    // rides the column offset (80,0) with its shape intact.
-    assert_eq!(
-        recorded.bounds(),
-        path.bounds().map(|bounds| Rect::from_origin_size(
-            bounds.origin + Offset::new(80., 0.),
-            bounds.size
-        ))
-    );
+    // A clip that is only translated keeps its own path under the column
+    // offset (80,0), so siblings of one shape share a mesh.
+    assert_eq!(recorded.bounds(), path.bounds());
     assert_eq!(rule, FillRule::NonZero);
+    let commands = list.commands();
+    let clip = commands
+        .iter()
+        .position(|command| matches!(command, PaintCommand::PushClipPath { .. }))
+        .expect("path clip");
+    let PaintCommand::PushTransform { transform } = &commands[clip - 1] else {
+        panic!(
+            "expected the clip's translation, got {:?}",
+            commands[clip - 1]
+        );
+    };
+    assert_eq!(transform.translation_offset(), Offset::new(80., 0.));
 }
 
 #[test]

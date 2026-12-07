@@ -126,10 +126,13 @@ pub(crate) enum DrawBatch {
         instance: GpuRRectInstance,
         increment: bool,
     },
+    /// Draws `instance`, then `more`: sibling clips of one mesh with
+    /// disjoint scissors share one mask draw (`merge_sibling_path_clips`).
     StencilPath {
         clip: ClipState,
         key: PathMeshKey,
         instance: GpuPathInstance,
+        more: Vec<GpuPathInstance>,
         increment: bool,
     },
     Offscreen {
@@ -646,14 +649,14 @@ pub(crate) fn count_rounded(batches: &[DrawBatch]) -> usize {
 pub(crate) fn count_paths(batches: &[DrawBatch]) -> usize {
     batches
         .iter()
-        .filter(|batch| {
-            matches!(
-                batch,
-                DrawBatch::Path { clip, .. } | DrawBatch::StencilPath { clip, .. }
-                    if *clip != ClipState::Empty
-            )
+        .map(|batch| match batch {
+            DrawBatch::Path { clip, .. } if *clip != ClipState::Empty => 1,
+            DrawBatch::StencilPath { clip, more, .. } if *clip != ClipState::Empty => {
+                1 + more.len()
+            }
+            _ => 0,
         })
-        .count()
+        .sum()
 }
 pub(crate) fn count_composites(batches: &[DrawBatch]) -> usize {
     batches

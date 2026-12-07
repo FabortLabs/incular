@@ -690,6 +690,7 @@ impl WgpuRenderer {
             clip: target_parent,
             key,
             instance,
+            more: Vec::new(),
             increment: true,
         });
         self.counters.stencil_depth_max = self.counters.stencil_depth_max.max(u64::from(depth + 1));
@@ -983,6 +984,12 @@ impl WgpuRenderer {
             initial_clip,
             &mut batches,
         )?;
+        super::stencil_merge::merge_sibling_path_clips(
+            &mut batches,
+            self.target_width,
+            self.target_height,
+            scale,
+        );
         Ok(batches)
     }
 
@@ -2703,6 +2710,7 @@ impl WgpuRenderer {
                             clip: parent,
                             key,
                             instance,
+                            more: Vec::new(),
                             increment: true,
                         });
                         clips.push(with_stencil_depth(parent, depth + 1));
@@ -2847,6 +2855,7 @@ impl WgpuRenderer {
                             clip: parent,
                             key,
                             instance,
+                            more: Vec::new(),
                             increment: true,
                         });
                         clips.push(with_stencil_depth(scissor, depth + 1));
@@ -2875,6 +2884,7 @@ impl WgpuRenderer {
                                         clip: child,
                                         key,
                                         instance,
+                                        more: Vec::new(),
                                         increment: false,
                                     })
                                 }

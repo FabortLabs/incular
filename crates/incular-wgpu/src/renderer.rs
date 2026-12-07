@@ -21,6 +21,7 @@ mod resources;
 #[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 mod shader_warm_up;
 mod slots;
+mod stencil_merge;
 use slots::{LoweredScene, SlotFrame, SlotReach, slot_holds_still};
 mod state;
 mod viewport_stretch;

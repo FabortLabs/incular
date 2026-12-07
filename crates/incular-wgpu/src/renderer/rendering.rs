@@ -100,11 +100,17 @@ impl WgpuRenderer {
                 DrawBatch::StencilRRect { clip, instance, .. } if *clip != ClipState::Empty => {
                     streams[3].extend_from_slice(bytemuck::bytes_of(instance));
                 }
-                DrawBatch::Path { clip, instance, .. }
-                | DrawBatch::StencilPath { clip, instance, .. }
-                    if *clip != ClipState::Empty =>
-                {
+                DrawBatch::Path { clip, instance, .. } if *clip != ClipState::Empty => {
                     streams[4].extend_from_slice(bytemuck::bytes_of(instance));
+                }
+                DrawBatch::StencilPath {
+                    clip,
+                    instance,
+                    more,
+                    ..
+                } if *clip != ClipState::Empty => {
+                    streams[4].extend_from_slice(bytemuck::bytes_of(instance));
+                    streams[4].extend_from_slice(bytemuck::cast_slice(more));
                 }
                 DrawBatch::Offscreen { clip, instance, .. }
                 | DrawBatch::RetainedLayerImage { clip, instance, .. }
@@ -440,8 +446,12 @@ impl WgpuRenderer {
                         rounded_offset +=
                             (instances.len() * std::mem::size_of::<GpuRRectInstance>()) as u64;
                     }
-                    DrawBatch::Path { .. } | DrawBatch::StencilPath { .. } => {
+                    DrawBatch::Path { .. } => {
                         path_offset += std::mem::size_of::<GpuPathInstance>() as u64;
+                    }
+                    DrawBatch::StencilPath { more, .. } => {
+                        path_offset +=
+                            ((1 + more.len()) * std::mem::size_of::<GpuPathInstance>()) as u64;
                     }
                     DrawBatch::StencilRRect { .. } => {
                         rounded_offset += std::mem::size_of::<GpuRRectInstance>() as u64;
@@ -672,9 +682,15 @@ impl WgpuRenderer {
                     draw_calls += 1;
                     self.counters.stencil_mask_draws += 1;
                 }
-                DrawBatch::StencilPath { key, increment, .. } => {
+                DrawBatch::StencilPath {
+                    key,
+                    increment,
+                    more,
+                    ..
+                } => {
+                    let count = 1 + more.len() as u32;
                     let start = path_offset;
-                    path_offset += std::mem::size_of::<GpuPathInstance>() as u64;
+                    path_offset += u64::from(count) * std::mem::size_of::<GpuPathInstance>() as u64;
                     let Some(mesh) = self.gpu_path_cache.get(key) else {
                         continue;
                     };
@@ -690,7 +706,7 @@ impl WgpuRenderer {
                     pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                     pass.set_vertex_buffer(1, self.path_instances.slice(start..path_offset));
                     pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                    pass.draw_indexed(0..mesh.index_count, 0, 0..count);
                     draw_calls += 1;
                     self.counters.stencil_mask_draws += 1;
                 }

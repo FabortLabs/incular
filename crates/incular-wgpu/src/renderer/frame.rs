@@ -55,8 +55,8 @@ impl FrameTally {
                 self.rounded += 1;
                 self.stencil_masks += 1;
             }
-            DrawBatch::StencilPath { clip, .. } if *clip != ClipState::Empty => {
-                self.paths += 1;
+            DrawBatch::StencilPath { clip, more, .. } if *clip != ClipState::Empty => {
+                self.paths += 1 + more.len();
                 self.stencil_masks += 1;
             }
             DrawBatch::Path { clip, .. } if *clip != ClipState::Empty => self.paths += 1,

@@ -142,6 +142,8 @@ mod shared_glyph_pages;
 mod shared_gradient_textures;
 #[path = "shared_image_textures.rs"]
 mod shared_image_textures;
+#[path = "sibling_path_clips.rs"]
+mod sibling_path_clips;
 #[path = "slot_motion.rs"]
 mod slot_motion;
 #[path = "soft_clip_table.rs"]

@@ -2017,7 +2017,9 @@ fn analytic_cases_remain_analytic() {
 #[test]
 fn clip_path_identity_stable_across_flattens() {
     // Static clips reuse one path identity (and one backend mesh) no
-    // matter how many flattens observe them; moving re-resolves once.
+    // matter how many flattens observe them. A clip that is only translated
+    // keeps its own path under that translation, so moving it costs no new
+    // mesh; any other transform re-resolves the path once.
     let mut builder = Path::builder();
     builder
         .move_to(Offset::ZERO)
@@ -2047,8 +2049,11 @@ fn clip_path_identity_stable_across_flattens() {
     let second = id_of(&tree.flatten()).expect("path clip");
     assert_eq!(first, second, "static clip keeps one path identity");
     assert!(tree.update_transform(shift, Transform::translation(Offset::new(20., 0.))));
+    let moved = id_of(&tree.flatten()).expect("path clip");
+    assert_eq!(moved, first, "a translated clip keeps its own path");
+    assert!(tree.update_transform(shift, Transform::scale(2.)));
     let third = id_of(&tree.flatten()).expect("path clip");
-    assert_ne!(third, first, "moved clip re-resolves once");
+    assert_ne!(third, first, "a scaled clip re-resolves once");
     let fourth = id_of(&tree.flatten()).expect("path clip");
     assert_eq!(fourth, third, "re-resolved clip stays stable");
 }

@@ -4000,7 +4000,32 @@ impl LayerTree {
                     self.diagnostics.layers_culled += 1;
                     return;
                 }
-                out.push(self.clip_command(id, &kind, world_transform));
+                if let LayerKind::ClipPath {
+                    path,
+                    fill_rule,
+                    coverage,
+                } = &kind
+                    && *coverage != ClipCoverage::AntiAliasWithSaveLayer
+                    && world_transform != Transform::IDENTITY
+                    && matches!(clip_space(world_transform), ClipSpace::Translation)
+                {
+                    // Place the clip's own path rather than a moved copy:
+                    // siblings clipped by one shape keep one path, so the
+                    // renderer tessellates it once and draws their masks
+                    // together. The clip outlives the transform scope.
+                    out.push(PaintCommand::PushTransform {
+                        transform: world_transform,
+                    });
+                    out.push(PaintCommand::PushClipPath {
+                        path: path.clone(),
+                        fill_rule: *fill_rule,
+                        coverage: *coverage,
+                        isolation: self.clip_isolation(id, *coverage),
+                    });
+                    out.push(PaintCommand::PopTransform);
+                } else {
+                    out.push(self.clip_command(id, &kind, world_transform));
+                }
                 let walk = self.slots.walk();
                 self.slots.narrow_clip(clip, shape_bounds);
                 self.flatten_children(id, world_transform, next_clip, out);

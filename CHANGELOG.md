@@ -460,6 +460,12 @@ a version and date when publishing.
   ancestor read its intrinsic or dry size. Changing one label in a
   1,000-row column of fixed-size rows went from 60 µs and four layouts to
   4 µs and one layout.
+- Sibling path clips of the same shape share their stencil mask draws.
+  Clip paths under a translation are now emitted in local space under that
+  transform, so siblings reuse one path mesh, and consecutive clips whose
+  scissors don't overlap increment and decrement every mask in one
+  instanced draw. A grid of 384 star-clipped cells rendered in 1.04 ms
+  instead of 3.27 ms. Pixels are unchanged.
 - Scrolling a lazy list allocates about 40% less per frame (1008 → 597 for
   a `ListView.builder` of buttons). A child entering or leaving a list
   now re-collects only the list's own semantic child list and the new
