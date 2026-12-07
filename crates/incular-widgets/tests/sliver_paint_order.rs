@@ -54,6 +54,21 @@ fn scrolled(order: Option<SliverPaintOrder>) -> (WidgetTree, ElementId, ElementI
     (tree, header, content)
 }
 
+/// Whether the deepest render hit at `point` belongs to `element`'s subtree.
+/// Flutter's hit-test path starts at that deepest box.
+fn hits_within(tree: &WidgetTree, point: Offset, element: ElementId) -> bool {
+    let mut current = tree
+        .hit_test(point)
+        .and_then(|render| tree.element_for_render(render));
+    while let Some(id) = current {
+        if id == element {
+            return true;
+        }
+        current = tree.parent(id);
+    }
+    false
+}
+
 fn rect_colors(tree: &mut WidgetTree) -> Vec<Color> {
     tree.paint()
         .expanded()
@@ -76,8 +91,7 @@ fn first_is_top_is_the_default_and_paints_slivers_last_to_first() {
     assert!(position(SECOND) < position(CONTENT), "{colors:?}");
     assert!(position(CONTENT) < position(HEADER), "{colors:?}");
     // Hit testing runs first to last: the header claims the overlap.
-    let header_render = tree.render_id(header).expect("header render");
-    assert_eq!(tree.hit_test(Offset::new(10., 5.)), Some(header_render));
+    assert!(hits_within(&tree, Offset::new(10., 5.), header));
 }
 
 #[test]

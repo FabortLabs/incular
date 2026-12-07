@@ -729,7 +729,7 @@ fn provider_fades_apply_independent_tints_and_blend_modes_to_the_two_images() {
             .commands()
             .iter()
             .find_map(|c| match c {
-                PaintCommand::PushColorFilter { filter, .. } => Some(*filter),
+                PaintCommand::PushImageColorFilter { filter } => Some(*filter),
                 _ => None,
             })
     };

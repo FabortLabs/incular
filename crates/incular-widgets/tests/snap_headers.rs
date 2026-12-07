@@ -67,6 +67,21 @@ fn header_child(tree: &WidgetTree, root: ElementId) -> ElementId {
     tree.children(root).expect("header")[0]
 }
 
+/// Whether the deepest render hit at `point` belongs to `element`'s subtree.
+/// Flutter's hit-test path starts at that deepest box.
+fn hits_within(tree: &WidgetTree, point: Offset, element: ElementId) -> bool {
+    let mut current = tree
+        .hit_test(point)
+        .and_then(|render| tree.element_for_render(render));
+    while let Some(id) = current {
+        if id == element {
+            return true;
+        }
+        current = tree.parent(id);
+    }
+    false
+}
+
 /// White header rects as recorded, without those the viewport clips out.
 fn white_rects(tree: &mut WidgetTree) -> Vec<(Offset, Size)> {
     use incular_rendering::PaintCommand;
@@ -203,7 +218,6 @@ fn snap_hides_partially_visible_floating_header() {
     );
     let constraints = Constraints::tight(Size::new(200., 200.));
     tree.layout(constraints).expect("layout");
-    let render = tree.render_id(header_child(&tree, root)).expect("render");
 
     // Return until only 30 of 120 show: below the midpoint the snap must
     // choose the hidden edge. The child stays clamped at its 60 minimum
@@ -224,9 +238,8 @@ fn snap_hides_partially_visible_floating_header() {
         white_rects(&mut tree),
         vec![(Offset::ZERO, Size::new(200., 60.))]
     );
-    assert_eq!(
-        tree.hit_test(Offset::new(100., 20.)),
-        Some(render),
+    assert!(
+        hits_within(&tree, Offset::new(100., 20.), header_child(&tree, root)),
         "partial header must hit"
     );
     let (changed, active) = pump_frame(&mut tree, constraints, start + Duration::from_millis(150));
@@ -238,14 +251,12 @@ fn snap_hides_partially_visible_floating_header() {
     let (changed, active) = pump_frame(&mut tree, constraints, start + Duration::from_millis(300));
     assert!(changed);
     assert!(active, "one settle frame stays scheduled past completion");
-    assert_eq!(
-        tree.hit_test(Offset::new(100., 5.)),
-        Some(render),
+    assert!(
+        hits_within(&tree, Offset::new(100., 5.), header_child(&tree, root)),
         "mid-snap header must still hit near the edge"
     );
-    assert_ne!(
-        tree.hit_test(Offset::new(100., 20.)),
-        Some(render),
+    assert!(
+        !hits_within(&tree, Offset::new(100., 20.), header_child(&tree, root)),
         "mid-snap header must stop hitting further down"
     );
 
@@ -257,9 +268,8 @@ fn snap_hides_partially_visible_floating_header() {
         Vec::<(Offset, Size)>::new(),
         "hidden snap must paint nothing"
     );
-    assert_ne!(
-        tree.hit_test(Offset::new(100., 20.)),
-        Some(render),
+    assert!(
+        !hits_within(&tree, Offset::new(100., 20.), header_child(&tree, root)),
         "hidden header must not hit"
     );
     // Logical extent and offset never moved for the animation.
@@ -1051,9 +1061,8 @@ fn snap_resolves_immediately_when_reduced_motion_is_set() {
         vec![(Offset::ZERO, Size::new(200., 120.))],
         "the revealed header must paint fully"
     );
-    assert_eq!(
-        tree.hit_test(Offset::new(100., 110.)),
-        Some(render),
+    assert!(
+        hits_within(&tree, Offset::new(100., 110.), header_child(&tree, root)),
         "the revealed header must hit near its far edge"
     );
     assert_eq!(controller.offset(), 340.);
@@ -1108,7 +1117,6 @@ fn snap_resolves_running_hide_immediately_when_reduced_motion_starts() {
     );
     let constraints = Constraints::tight(Size::new(200., 200.));
     tree.layout(constraints).expect("layout");
-    let render = tree.render_id(header_child(&tree, root)).expect("render");
 
     // Return until only 30 of 120 show so the run heads for hidden.
     end_scroll_by(&controller, 400.);
@@ -1133,9 +1141,8 @@ fn snap_resolves_running_hide_immediately_when_reduced_motion_starts() {
         Vec::<(Offset, Size)>::new(),
         "the run's hidden target must present exactly"
     );
-    assert_ne!(
-        tree.hit_test(Offset::new(100., 20.)),
-        Some(render),
+    assert!(
+        !hits_within(&tree, Offset::new(100., 20.), header_child(&tree, root)),
         "the hidden header must not hit"
     );
     assert_eq!(controller.offset(), 370.);
@@ -1267,9 +1274,8 @@ fn snap_reduced_motion_natural_header_resolves_with_semantics() {
         vec![(Offset::ZERO, Size::new(200., 55.))],
         "the measured extent must paint fully"
     );
-    assert_eq!(
-        tree.hit_test(Offset::new(100., 50.)),
-        Some(render),
+    assert!(
+        hits_within(&tree, Offset::new(100., 50.), header_child(&tree, root)),
         "the resolved header must hit near its far edge"
     );
     tree.update_semantics();
