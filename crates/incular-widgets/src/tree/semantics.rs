@@ -5841,6 +5841,8 @@ fn can_own_validation_labels(entry: &Element) -> bool {
                 text_direction: state.text_direction,
                 invalid: state.invalid,
                 validation_result: state.validation_result,
+                // A boundary still absorbs its plain children's labels.
+                container: state.container,
                 ..SemanticState::default()
             })
 }
