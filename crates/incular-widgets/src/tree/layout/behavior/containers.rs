@@ -86,16 +86,15 @@ impl WidgetTree {
                     flex_axis_limits, invalid_unbounded_flex, measure_flex_children,
                 };
                 let (main_max, _) = flex_axis_limits(flex.direction, constraints);
-                let flex_meta = children
-                    .iter()
-                    .map(|&child| {
-                        // An ordinary builder does not introduce a Flutter
-                        // render object. Resolve its current parent data before
-                        // deciding which space is fixed and which is flexible.
-                        let slot = self.parent_data_render(child, constraints)?;
-                        Ok(self.flex_child_metadata(slot))
-                    })
-                    .collect::<Result<Vec<_>, TreeError>>()?;
+                // Sized up front: collecting into `Result` loses the size hint.
+                let mut flex_meta = Vec::with_capacity(children.len());
+                for &child in children.iter() {
+                    // An ordinary builder does not introduce a Flutter render
+                    // object. Resolve its current parent data before deciding
+                    // which space is fixed and which is flexible.
+                    let slot = self.parent_data_render(child, constraints)?;
+                    flex_meta.push(self.flex_child_metadata(slot));
+                }
 
                 // Flutter rejects these configurations in debug, before
                 // laying out any child; release uses the intrinsic fallback.

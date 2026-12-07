@@ -553,6 +553,7 @@ pub struct ButtonSpec {
     pub(crate) disabled_color: Option<Color>,
     pub(crate) enabled: bool,
     pub(crate) focusable_when_disabled: bool,
+    pub(crate) autofocus: bool,
     pub(crate) action: ActionId,
     pub(crate) callback: Option<Rc<dyn Fn()>>,
     pub(crate) hover_action: ActionId,

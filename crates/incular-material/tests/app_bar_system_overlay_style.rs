@@ -76,7 +76,18 @@ fn an_explicit_style_wins_over_the_background() {
             .background_color(Color::BLACK)
             .system_overlay_style(SystemUiOverlayStyle::DARK),
     );
-    assert_eq!(style, SystemUiOverlayStyle::DARK);
+    // Off Android, Flutter's `_updateSystemChrome` keeps only the status-bar
+    // half of a single annotated style.
+    assert_eq!(
+        style,
+        SystemUiOverlayStyle {
+            system_navigation_bar_color: None,
+            system_navigation_bar_divider_color: None,
+            system_navigation_bar_icon_brightness: None,
+            system_navigation_bar_contrast_enforced: None,
+            ..SystemUiOverlayStyle::DARK
+        }
+    );
 }
 
 #[test]

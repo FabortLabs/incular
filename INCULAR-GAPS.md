@@ -6,6 +6,12 @@ the workaround DevTools uses today.
 
 ## Widgets and controls
 
+- **`OverlayPortal` overlay children can't be `Positioned`.** Flutter's
+  overlay theatre is a Stack, so a `Positioned` overlay child places itself.
+  Incular wraps every popup in its own `Positioned` for role-based transient
+  placement, so a user `Positioned` reports competing parent data. Location:
+  `incular-widgets/src/navigation_scopes.rs` (`OverlayPortal::build`).
+  Workaround: size the popup and let `placement` position it.
 - **`ActionSurface` ignores `padding` when `content` is set.** The padding
   only applies to the label path, and an `Align` in `content` fills the whole
   available width. Every custom-content button therefore has to pad and size

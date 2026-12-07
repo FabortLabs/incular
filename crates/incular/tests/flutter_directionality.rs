@@ -35,7 +35,7 @@ fn glyph_bounds(list: &incular_rendering::DisplayList) -> (f32, f32) {
     let mut stack = vec![Offset::ZERO];
     let mut min = f32::INFINITY;
     let mut max = f32::NEG_INFINITY;
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let top = *stack.last().expect("transform stack");
@@ -244,10 +244,11 @@ fn editable_text_directionality_case_checks_physical_start_alignment() {
     tree.layout(Constraints::tight(Size::new(200., 32.)))
         .expect("layout ambient RTL EditableText");
     let (_, max) = glyph_bounds(&tree.paint());
-    // EditableText has no built-in content inset, as in Flutter (text-010), so
-    // RTL start text ends at the field's right edge.
+    // EditableText has no built-in content inset, as in Flutter (text-010), but
+    // RenderEditable lays text out in the width minus its caret margin
+    // (`_kCaretGap` 1 + cursor width 2), so RTL start text ends 3px early.
     assert!(
-        (max - 200.).abs() < 1.5,
+        (max - 197.).abs() < 0.5,
         "Flutter 3.41.7 packages/flutter/lib/src/widgets/editable_text.dart:4945 resolves Directionality.of(context), and packages/flutter/lib/src/painting/text_painter.dart:856-859 places TextAlign.start at the RTL physical right edge: {max}"
     );
 }

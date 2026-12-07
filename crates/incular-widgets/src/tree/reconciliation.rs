@@ -951,6 +951,11 @@ impl WidgetTree {
             }
             let (new_kind, insets) =
                 render_context.build(|context| render_configuration(&widget, context));
+            let old_kind = self
+                .render_live(render, "rebound render must remain live")
+                .object
+                .shared_kind();
+            self.adopt_viewport_state(&old_kind, &new_kind);
             self.check_scroll_notification_source_change(render, &new_kind);
             self.update_semantic_bounds_insets(render, insets);
             let invalidation =
@@ -1620,6 +1625,11 @@ impl WidgetTree {
                     };
                     let (new_kind, insets) =
                         context.build(|context| render_configuration(&widget, context));
+                    let old_kind = self
+                        .render_live(render, "inherited render must remain live")
+                        .object
+                        .shared_kind();
+                    self.adopt_viewport_state(&old_kind, &new_kind);
                     let primary_scope_changed = uses_primary_scope(&new_kind)
                         != uses_primary_scope(
                             self.render_live(render, "inherited render").object.kind(),
@@ -2011,26 +2021,7 @@ impl WidgetTree {
         self.check_scroll_notification_source_change(render, &new_kind);
         self.update_semantic_bounds_insets(render, insets);
         carry_replaced_transition(&old_kind, &new_kind);
-        // A rebuilt viewport descriptor starts with fresh sliver estimates.
-        // Hand compatible retained measurement to the replacement before it
-        // lays out, so replacing a header during overscroll keeps its true
-        // size instead of flashing an estimate and spuriously moving the
-        // scroll range. Stretched presentation is never inherited.
-        if let (
-            RenderKind::SliverViewport { config: previous },
-            RenderKind::SliverViewport { config: next },
-        ) = (&*old_kind, &new_kind)
-        {
-            let preserve_anchor = previous.axis == next.axis
-                && previous.reverse == next.reverse
-                && (previous.controller == next.controller
-                    || next.preserve_scroll_position_on_rebuild);
-            next.delegate.adopt_compatible_state(
-                &*previous.delegate,
-                &mut self.diagnostics.transfer_probes,
-                preserve_anchor,
-            );
-        }
+        self.adopt_viewport_state(&old_kind, &new_kind);
         #[cfg(feature = "devtools")]
         let mut work_reasons: (Option<String>, Option<String>, Option<String>) = (None, None, None);
         let mut layer_structure_changed = false;
@@ -6261,5 +6252,33 @@ fn direction_need(kind: &WidgetKind) -> Option<DirectionNeed> {
             })
         }
         _ => None,
+    }
+}
+
+impl WidgetTree {
+    /// A re-lowered viewport descriptor starts with fresh sliver estimates
+    /// and row identities. Hand compatible retained state to the replacement
+    /// before it lays out, so replacing a header during overscroll keeps its
+    /// true size, and a directionality swap keeps every row element mounted.
+    /// Stretched presentation is never inherited.
+    fn adopt_viewport_state(&mut self, old_kind: &RenderKind, new_kind: &RenderKind) {
+        let (
+            RenderKind::SliverViewport { config: previous },
+            RenderKind::SliverViewport { config: next },
+        ) = (old_kind, new_kind)
+        else {
+            return;
+        };
+        if Rc::ptr_eq(&previous.delegate, &next.delegate) {
+            return;
+        }
+        let preserve_anchor = previous.axis == next.axis
+            && previous.reverse == next.reverse
+            && (previous.controller == next.controller || next.preserve_scroll_position_on_rebuild);
+        next.delegate.adopt_compatible_state(
+            &*previous.delegate,
+            &mut self.diagnostics.transfer_probes,
+            preserve_anchor,
+        );
     }
 }

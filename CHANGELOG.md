@@ -1133,6 +1133,31 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+- `incular-widgets`: resizing a `SingleChildScrollView` rebuilt every
+  descendant's semantics; it now updates only bounds and hidden flags, cutting
+  a 500-button resize frame from about 2,000 allocations to under 40.
+- `incular-wgpu`: `FilterQuality::Medium` minification could round an exact
+  half-step sample down, one 8-bit step off Flutter; it now rounds ties up
+  like Flutter's raster.
+- `incular-controls`: a read-only `Checkbox` or `Switch` reported itself as
+  disabled to accessibility. Its declared enabled state now wins over the
+  inner action surface.
+- `incular-material`: an autofocused `ListTile` trapped focus in its own scope, so
+  Tab could not leave it. Autofocus now goes on the tile's action node, as
+  Flutter puts it on the `InkWell` focus node.
+- `incular-widgets`: a `Container` with both `color` and a bordered, rounded
+  `BoxDecoration` painted no fill; the decoration now uses `color` when it has
+  none. `Dialog` surfaces are filled again and no longer paint an invisible
+  border.
+- `incular-material`: menu panels follow Flutter's `_MenuPanel`: a scrolling
+  column sized to its widest item by `IntrinsicWidth`. A `MenuAnchor` with
+  the default unconstrained cross axis failed layout with "Vertical viewport
+  was given unbounded width".
+- `incular-widgets`: transient popups are measured against the loosened
+  space they may occupy, as Flutter's `_MenuLayout` does, instead of
+  unbounded constraints. A shown popup's semantics leave the clip of the
+  scroll view its portal sits in, so a cascading submenu beside its parent
+  menu is exposed to accessibility.
 - `incular-widgets`: toggling `IgnorePointer.ignoring` or
   `AbsorbPointer.absorbing` under a resting mouse now refreshes hover, as
   Flutter's `MouseTracker` does after every frame. A `Text` under a

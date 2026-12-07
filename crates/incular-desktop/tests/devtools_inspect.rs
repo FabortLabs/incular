@@ -1932,7 +1932,7 @@ fn transformed_inspection_highlight_tracks_the_projected_box_without_layout() {
         .unwrap()
         .expect("retained paint");
     assert!(
-        art.commands()
+        art.expanded().commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Rect { color, .. } | PaintCommand::HardEdgeRect { color, .. } if *color == red))
     );

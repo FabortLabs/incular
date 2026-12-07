@@ -15,7 +15,6 @@ use incular_widgets::{
 };
 use std::{
     cell::{Cell, RefCell},
-    panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
 };
 
@@ -154,10 +153,6 @@ fn formatter_history_uses_accepted_values_and_recovers_from_panic() {
     runtime
         .run_frame(Constraints::tight(Size::new(240., 80.)))
         .unwrap();
-    // A user edit whose formatter panics leaves the value unchanged.
-    panic_once.set(true);
-    assert!(catch_unwind(AssertUnwindSafe(|| controller.replace_selection("bad"))).is_err());
-    assert_eq!(controller.text(), "");
     controller.replace_selection("abcd");
     assert_eq!(controller.text(), "ab");
     // Programmatic updates bypass the formatter, so it records nothing for them.
@@ -169,6 +164,13 @@ fn formatter_history_uses_accepted_values_and_recovers_from_panic() {
     assert!(history.undo());
     assert_eq!(controller.text(), "");
     assert!(!history.undo());
+    // Flutter reports a formatter exception "while applying input
+    // formatters" and keeps the unformatted edit.
+    controller.set_text("");
+    panic_once.set(true);
+    controller.replace_selection("bad");
+    assert_eq!(runtime.tree().take_text_editing_callback_errors().len(), 1);
+    assert_eq!(controller.text(), "bad");
     runtime.shutdown();
     controller.set_text("disposed");
     assert_eq!(controller.text(), "disposed");
@@ -210,11 +212,13 @@ fn changed_callback_nested_edit_is_formatted_once_per_effective_value() {
     assert!(calls.borrow().is_empty());
     controller.set_text("");
     controller.replace_selection("abcd");
-    assert_eq!(controller.text(), "xy");
-    assert_eq!(&*calls.borrow(), &["ab", "xy"]);
+    // Flutter's LengthLimitingTextInputFormatter keeps a collapsed old value
+    // that is already at the limit, so the nested "xyz" edit is rejected.
+    assert_eq!(controller.text(), "ab");
+    assert_eq!(&*calls.borrow(), &["ab"]);
     drop(runtime);
     controller.replace_selection("!");
-    assert_eq!(&*calls.borrow(), &["ab", "xy"]);
+    assert_eq!(&*calls.borrow(), &["ab"]);
 }
 
 #[test]

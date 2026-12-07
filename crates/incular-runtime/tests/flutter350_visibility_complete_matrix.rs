@@ -268,6 +268,7 @@ fn original_visibility_matrix_routes_paint_semantics_hits_tickers_and_state() {
         };
         assert_eq!(area.size, expected, "step {index}: layout");
 
+        let list = list.expanded();
         let glyphs = list
             .commands()
             .iter()

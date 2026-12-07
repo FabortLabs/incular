@@ -318,6 +318,7 @@ pub struct ActionSurface {
     pub(crate) disabled_color: Option<Color>,
     pub(crate) enabled: bool,
     pub(crate) focusable_when_disabled: bool,
+    pub(crate) autofocus: bool,
     pub(crate) size: Size,
     pub(crate) label_style: TextStyle,
     pub(crate) padding: EdgeInsets,
@@ -342,6 +343,7 @@ impl ActionSurface {
             disabled_color: None,
             enabled: true,
             focusable_when_disabled: false,
+            autofocus: false,
             size: Size::ZERO,
             label_style: TextStyle::default(),
             padding: EdgeInsets::ZERO,
@@ -435,6 +437,14 @@ impl ActionSurface {
     #[must_use]
     pub fn focusable_when_disabled(mut self, value: bool) -> Self {
         self.focusable_when_disabled = value;
+        self
+    }
+
+    /// Requests focus for this surface when it first mounts, like the
+    /// `autofocus` of Flutter's `InkWell` focus node.
+    #[must_use]
+    pub fn autofocus(mut self, value: bool) -> Self {
+        self.autofocus = value;
         self
     }
 

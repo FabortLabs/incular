@@ -1603,6 +1603,16 @@ impl WidgetTree {
         }
         let render_id = entry.render;
         let render = self.render_live(render_id, "semantic render must remain live");
+        // A shown popup paints in the overlay, not inside its portal's
+        // scroll viewport, so it leaves every inherited viewport clip, as
+        // Flutter attaches an overlay child's semantics to the Overlay.
+        if !self.tracked.transient_portals.is_empty()
+            && self.transient_popup_marker(render_id).is_some()
+        {
+            viewport_clip = None;
+            semantic_bounds_clip = None;
+            sliver_window = None;
+        }
         // The world transform accumulates down the walk, so bounds cost no
         // walk over the ancestors per node.
         let parent_world = if self.view_space_overlay_roots.contains(&render_id) {

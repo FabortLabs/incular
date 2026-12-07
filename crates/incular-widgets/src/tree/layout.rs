@@ -3448,14 +3448,18 @@ impl WidgetTree {
         if viewport_paint_visibility_changed && let Some(element) = self.element_for_render(id) {
             self.sync_render_children(element);
         }
-        let scroll_semantics_window_changed = size != geometry_before.0
-            && match kind.as_ref() {
-                RenderKind::SliverViewport { .. } => true,
-                RenderKind::Scroll { clip_behavior, .. } => {
-                    *clip_behavior != incular_config::Clip::None
-                }
-                _ => false,
-            };
+        // A sliver viewport's cache window decides which children exist, so a
+        // new size can add or remove semantic nodes. A single-child scroll
+        // view keeps its children; only their clip-derived hidden flags and
+        // bounds move, which the bounds pass recomputes.
+        let scroll_semantics_window_changed =
+            size != geometry_before.0 && matches!(kind.as_ref(), RenderKind::SliverViewport { .. });
+        let scroll_clip_window_changed = size != geometry_before.0
+            && matches!(
+                kind.as_ref(),
+                RenderKind::Scroll { clip_behavior, .. }
+                    if *clip_behavior != incular_config::Clip::None
+            );
         if semantic_clip_active != geometry_before.2
             || (semantic_clip_active && size != geometry_before.0)
             || scroll_semantics_window_changed
@@ -3474,7 +3478,7 @@ impl WidgetTree {
             if let Some(element) = self.element_for_render(id) {
                 self.sync_render_children(element);
             }
-        } else if transform != geometry_before.1 {
+        } else if transform != geometry_before.1 || scroll_clip_window_changed {
             self.mark_render_semantics(id, SemanticsDirty::Bounds);
         } else if size != geometry_before.0 {
             self.mark_render_semantics(id, SemanticsDirty::OwnBounds);

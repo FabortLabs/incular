@@ -1010,7 +1010,7 @@ mod scrollbar_tests {
     use incular_config::Constraints;
     use incular_controls::{ControlTheme, scrollbar::Scrollbar};
     use incular_core::{Color, Offset, PointerPhase, Size};
-    use incular_rendering::{Brush, PaintCommand};
+    use incular_rendering::PaintCommand;
     use incular_scroll::ScrollbarStyle as RawScrollbarStyle;
     use incular_widgets::{SingleChildScrollView, Text, Widget, internal::WidgetTree};
 
@@ -1094,10 +1094,10 @@ mod scrollbar_tests {
 
         let commands = tree.paint().expanded();
         assert!(commands.commands().iter().any(|command| {
-            matches!(command, PaintCommand::RRect { rrect, brush } if rrect.rect.size.width == 12. && brush == &Brush::Solid(style.track_color))
+            matches!(command, PaintCommand::Rect { rect, color } if rect.size.width == 12. && *color == style.track_color)
         }));
         assert!(commands.commands().iter().any(|command| {
-            matches!(command, PaintCommand::RRect { rrect, brush } if rrect.rect.size.width == 12. && brush == &Brush::Solid(style.thumb_color))
+            matches!(command, PaintCommand::Rect { rect, color } if rect.size.width == 12. && *color == style.thumb_color)
         }));
     }
 
