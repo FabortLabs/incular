@@ -1115,6 +1115,9 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+- `incular-controls`: a read-only `Checkbox` or `Switch` reported itself as
+  disabled to accessibility. Its declared enabled state now wins over the
+  inner action surface.
 - `incular-material`: an autofocused `ListTile` trapped focus in its own scope, so
   Tab could not leave it. Autofocus now goes on the tile's action node, as
   Flutter puts it on the `InkWell` focus node.
