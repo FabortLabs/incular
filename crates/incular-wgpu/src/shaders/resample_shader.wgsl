@@ -28,10 +28,10 @@ fn box_axis(start: f32, size: f32, factor: f32) -> vec2<f32> {
   if (factor == 1.) {
     // This axis keeps its texel grid; a neighbouring texel may not
     // contribute, even when the other dimension is downsampled.
-    let covered = params.sampling_mode != 0u || (start >= 0. && start < size);
+    let covered = (params.sampling_mode & 255u) != 0u || (start >= 0. && start < size);
     return vec2<f32>(start + 0.5, select(0., 1., covered));
   }
-  if (params.sampling_mode != 0u) {
+  if ((params.sampling_mode & 255u) != 0u) {
     return vec2<f32>(start + 1., 2.);
   }
   let first = start >= 0. && start < size;
@@ -336,7 +336,7 @@ fn sample_bounded_source(position: vec2<f32>) -> vec4<f32> {
   return textureSampleLevel(source, source_sampler, source_px / params.source_size, 0.);
 }
 
-@fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
+fn shade(input: Out) -> vec4<f32> {
   if (params.mode == 15u) {
     return matrix_half_box(input.position.xy);
   }
@@ -465,7 +465,7 @@ fn sample_bounded_source(position: vec2<f32>) -> vec4<f32> {
     return matrix_rotated_coverage(input.position.xy, px);
   }
   let level = select(0., params.weights[1].z, params.mode == 6u);
-  if (params.sampling_mode == 0u && params.mode == 6u) {
+  if ((params.sampling_mode & 255u) == 0u && params.mode == 6u) {
     let color = matrix_decal_mipmap(px, level);
     if (level > 0. && params._padding != 0u) {
       // Pack the reconstructed byte sample with the reference's half-up
@@ -476,10 +476,10 @@ fn sample_bounded_source(position: vec2<f32>) -> vec4<f32> {
     }
     return color;
   }
-  if (params.sampling_mode == 0u && params.mode == 2u) {
+  if ((params.sampling_mode & 255u) == 0u && params.mode == 2u) {
     return matrix_decal_bilinear(px);
   }
-  if (params.sampling_mode == 0u &&
+  if ((params.sampling_mode & 255u) == 0u &&
       (px.x < 0. || px.y < 0. || px.x >= params.source_size.x || px.y >= params.source_size.y)) {
     return vec4<f32>(0.);
   }
@@ -487,4 +487,14 @@ fn sample_bounded_source(position: vec2<f32>) -> vec4<f32> {
     return cubic_matrix(px);
   }
   return textureSampleLevel(source, source_sampler, px / params.source_size, level);
+}
+// Bit 8 of `sampling_mode` marks a pass from a colour source into a
+// single-channel coverage target: it keeps only alpha, in red. Later passes
+// read and write that red channel like any other, channel by channel.
+@fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
+  let color = shade(input);
+  if ((params.sampling_mode & 256u) != 0u) {
+    return vec4<f32>(color.a);
+  }
+  return color;
 }

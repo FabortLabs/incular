@@ -25,7 +25,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
   return out;
 }
 fn inside(px: vec2<f32>) -> bool {
-  return params.sampling_mode != 0u ||
+  return (params.sampling_mode & 255u) != 0u ||
     (px.x >= 0. && px.y >= 0. && px.x < params.source_size.x && px.y < params.source_size.y);
 }
 // The source at `px` (texel units, texel k at [k, k + 1)), bilinear between
@@ -41,7 +41,7 @@ fn decal_texel(px: vec2<i32>) -> vec4<f32> {
   return textureLoad(source, px, 0);
 }
 fn fetch_diagonal(px: vec2<f32>) -> vec4<f32> {
-  if (params.sampling_mode != 0u) { return fetch(px); }
+  if ((params.sampling_mode & 255u) != 0u) { return fetch(px); }
   let lower = vec2<i32>(floor(px));
   let f = fract(px);
   let top = mix(decal_texel(lower), decal_texel(lower + vec2<i32>(1, 0)), f.x);
@@ -117,7 +117,7 @@ fn exact_coverage(position: vec2<f32>) -> vec4<f32> {
   }
   return vec4<f32>(upper_product(sum, params._padding)) * (1. / 255.);
 }
-@fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
+fn shade(input: Out) -> vec4<f32> {
   if (params.mode == 12u) {
     return exact_coverage(input.position.xy);
   }
@@ -164,4 +164,14 @@ fn exact_coverage(position: vec2<f32>) -> vec4<f32> {
     result += pair(base, tap, 1.) + pair(base, tap, -1.);
   }
   return finish(result);
+}
+// Bit 8 of `sampling_mode` marks a pass from a colour source into a
+// single-channel coverage target: it keeps only alpha, in red. Later passes
+// read and write that red channel like any other, channel by channel.
+@fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
+  let color = shade(input);
+  if ((params.sampling_mode & 256u) != 0u) {
+    return vec4<f32>(color.a);
+  }
+  return color;
 }

@@ -25,7 +25,12 @@ pub(crate) struct DestinationTargets {
 }
 impl OffscreenTarget {
     pub(crate) fn bytes(&self) -> usize {
-        self.width as usize * self.height as usize * 4
+        let texel = if self.format == crate::pipelines::COVERAGE_FORMAT {
+            1
+        } else {
+            4
+        };
+        self.width as usize * self.height as usize * texel
     }
 }
 impl DestinationTargets {

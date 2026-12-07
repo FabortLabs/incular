@@ -452,6 +452,8 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) fixed_blend_pipelines: Vec<DeferredPipeline>,
     pub(crate) blur_pipeline: DeferredPipeline,
     pub(crate) resample_pipeline: DeferredPipeline,
+    pub(crate) alpha_blur_pipeline: DeferredPipeline,
+    pub(crate) alpha_resample_pipeline: DeferredPipeline,
     pub(crate) color_matrix_pipeline: DeferredPipeline,
     pub(crate) blend_pipeline: DeferredPipeline,
     pub(crate) stencil_rrect_increment_pipeline: DeferredPipeline,
@@ -502,6 +504,8 @@ impl SharedPipelineResources {
             &self.straight_alpha_present_pipeline,
             &self.blur_pipeline,
             &self.resample_pipeline,
+            &self.alpha_blur_pipeline,
+            &self.alpha_resample_pipeline,
             &self.color_matrix_pipeline,
             &self.blend_pipeline,
             &self.stencil_rrect_increment_pipeline,
@@ -576,12 +580,36 @@ pub(crate) enum PipelineClass {
     Blur,
     /// Multi-scale blur resampling pass (downsample/upsample).
     Resample,
+    /// [`Self::Blur`] into a single-channel coverage target: drop-shadow
+    /// blurs keep only alpha, in the red channel.
+    AlphaBlur,
+    /// [`Self::Resample`] into a single-channel coverage target.
+    AlphaResample,
     /// Color-matrix filter pass.
     ColorMatrix,
     /// Shader-based artistic blend modes reading source and destination.
     DestinationBlend,
     RoundedClipMask(ClipStencilDirection),
     PathClipMask(ClipStencilDirection),
+}
+
+/// The format of drop-shadow coverage targets: one byte per texel, the
+/// blurred alpha in the red channel.
+pub(crate) const COVERAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+
+/// `GpuBlurParams::sampling_mode` bit of an effect pass that reads a colour
+/// source into a [`COVERAGE_FORMAT`] target: the shader writes the alpha it
+/// computed into every channel, so the target's red channel keeps it.
+pub(crate) const COVERAGE_OUTPUT: u32 = 256;
+
+impl PipelineClass {
+    /// The color target this class renders into, given the window format.
+    pub(crate) fn target_format(self, window: wgpu::TextureFormat) -> wgpu::TextureFormat {
+        match self {
+            Self::AlphaBlur | Self::AlphaResample => COVERAGE_FORMAT,
+            _ => window,
+        }
+    }
 }
 
 /// Which shared bind-group layout the pipeline binds at `@group(0)`.
@@ -916,6 +944,28 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
         PipelineContract {
             class: PipelineClass::Resample,
             label: "incular effect resample pipeline",
+            shader_module_label: "incular effect resample pipeline",
+            shader: RESAMPLE_SHADER,
+            resources: ResourceSet::BlurUniforms,
+            streams: VertexStreams::EffectQuad,
+            blend: ColorBlend::Replace,
+            stencil: StencilRequirement::Disabled,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::AlphaBlur,
+            label: "incular coverage blur pipeline",
+            shader_module_label: "incular separable gaussian blur pipeline",
+            shader: BLUR_SHADER,
+            resources: ResourceSet::BlurUniforms,
+            streams: VertexStreams::EffectQuad,
+            blend: ColorBlend::Replace,
+            stencil: StencilRequirement::Disabled,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::AlphaResample,
+            label: "incular coverage resample pipeline",
             shader_module_label: "incular effect resample pipeline",
             shader: RESAMPLE_SHADER,
             resources: ResourceSet::BlurUniforms,
@@ -1503,6 +1553,7 @@ pub(crate) async fn create_shared_pipeline_resources(
             let label = contract.label;
             let pipeline_device = device.clone();
             let layouts = layouts.clone();
+            let format = contract.class.target_format(format);
             let stencil_optional = contract.stencil == StencilRequirement::ContentEqualKeep;
             let pipeline =
                 DeferredPipeline::new(device, label, stencil_optional, move |stenciled| {
@@ -1548,6 +1599,8 @@ pub(crate) async fn create_shared_pipeline_resources(
         .collect();
     let blur_pipeline = take_pipeline(PipelineClass::Blur);
     let resample_pipeline = take_pipeline(PipelineClass::Resample);
+    let alpha_blur_pipeline = take_pipeline(PipelineClass::AlphaBlur);
+    let alpha_resample_pipeline = take_pipeline(PipelineClass::AlphaResample);
     let color_matrix_pipeline = take_pipeline(PipelineClass::ColorMatrix);
     let blend_pipeline = take_pipeline(PipelineClass::DestinationBlend);
     let stencil_rrect_increment_pipeline = take_pipeline(PipelineClass::RoundedClipMask(
@@ -1583,6 +1636,8 @@ pub(crate) async fn create_shared_pipeline_resources(
         fixed_blend_pipelines,
         blur_pipeline,
         resample_pipeline,
+        alpha_blur_pipeline,
+        alpha_resample_pipeline,
         color_matrix_pipeline,
         blend_pipeline,
         stencil_rrect_increment_pipeline,

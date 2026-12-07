@@ -449,6 +449,13 @@ a version and date when publishing.
 
 ### Changed
 
+- Blurred drop shadows keep their blur in a one-channel (`R8Unorm`) coverage
+  texture instead of a full RGBA one, because the shadow composite only reads
+  coverage. Retained shadow blurs and their temporaries take a quarter of the
+  GPU memory and bandwidth: 12 shadowed cards held 14.1 MB of effect textures
+  instead of 56.6 MB at sigma 12, and 17.5 MB instead of 70.1 MB at sigma 32.
+  The output is pixel-identical.
+
 - On Windows and Linux the desktop host's event loop now runs on whichever
   thread calls `run_application`. Winit refused anything but the main thread
   by default, which those platforms do not require; macOS keeps the check

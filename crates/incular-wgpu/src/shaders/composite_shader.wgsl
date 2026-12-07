@@ -71,7 +71,11 @@ fn draw_color(input: Out) -> vec4<f32> {
     return select(input.color, sample, in_source) * alpha;
   }
   if (input.mode > 0.5) {
-    let a = sample.a * input.color.a * alpha;
+    // A blurred shadow keeps its coverage in the red channel of a
+    // single-channel target (options.z = 1); an unblurred one samples the
+    // colour source itself.
+    let coverage = select(sample.a, sample.r, input.project_u.w > 0.5);
+    let a = coverage * input.color.a * alpha;
     return vec4<f32>(input.color.rgb * a, a);
   }
   return vec4<f32>(sample.rgb * alpha, sample.a * alpha);

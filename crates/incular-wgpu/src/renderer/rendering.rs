@@ -756,19 +756,27 @@ impl WgpuRenderer {
                     draw_calls += 1;
                     self.counters.offscreen_composite_draws += 1;
                 }
-                DrawBatch::Shadow { layer, .. } => {
+                DrawBatch::Shadow {
+                    layer, instance, ..
+                } => {
                     let start = composite_offset;
                     composite_offset += std::mem::size_of::<GpuCompositeInstance>() as u64;
                     let frame = self.counters.frames;
-                    let bind_group = if let Some(entry) = self.effect_cache.get_mut(layer) {
-                        entry.last_used_frame = frame;
-                        &entry.bind_group
-                    } else if let Some(entry) = self.offscreen_cache.get_mut(layer) {
-                        entry.last_used_frame = frame;
-                        &entry.bind_group
+                    // A blurred shadow reads its coverage blur; an unblurred
+                    // one reads the source, even beside a stale blur.
+                    let entry = if instance.options[2] == 1. {
+                        self.effect_cache
+                            .get_mut(layer)
+                            .map(|entry| (&mut entry.last_used_frame, &entry.bind_group))
                     } else {
+                        self.offscreen_cache
+                            .get_mut(layer)
+                            .map(|entry| (&mut entry.last_used_frame, &entry.bind_group))
+                    };
+                    let Some((last_used_frame, bind_group)) = entry else {
                         continue;
                     };
+                    *last_used_frame = frame;
                     pass.set_pipeline(self.composite_pipeline.get_for(stenciled)?);
                     pass.set_bind_group(0, bind_group, &[]);
                     if !quad_bound {

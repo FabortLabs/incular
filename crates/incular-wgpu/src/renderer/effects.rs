@@ -608,17 +608,22 @@ impl WgpuRenderer {
             else {
                 return Ok(Vec::new());
             };
+            let mut instance = composite_instance_with_color(
+                Placed::new(effect.origin + shadow.offset, effect.width, effect.height),
+                Placed::new(active_origin, self.target_width, self.target_height),
+                scale,
+                1.,
+                shadow.color,
+                true,
+            );
+            if self.effect_cache[&layer].target.format == COVERAGE_FORMAT {
+                // The composite reads coverage from the red channel.
+                instance.options[2] = 1.;
+            }
             DrawBatch::Shadow {
                 clip: parent_clip,
                 layer,
-                instance: composite_instance_with_color(
-                    Placed::new(effect.origin + shadow.offset, effect.width, effect.height),
-                    Placed::new(active_origin, self.target_width, self.target_height),
-                    scale,
-                    1.,
-                    shadow.color,
-                    true,
-                ),
+                instance,
             }
         };
         let mut batches = vec![shadow_batch];
@@ -882,6 +887,19 @@ impl WgpuRenderer {
             u32::from(bounded_snapshot),
             0,
         ];
+        // A shadow composite reads only alpha, so a plain shadow blur keeps
+        // single-channel coverage. Directional, exact-window and bounded
+        // blurs keep the colour chain.
+        let coverage = for_shadow
+            && axes.is_none()
+            && exact_windows.is_none()
+            && bounded.is_none()
+            && !bounded_snapshot;
+        let format = if coverage {
+            COVERAGE_FORMAT
+        } else {
+            self.window_gpu.config.format
+        };
         let frame = self.counters.frames;
         let source_revision = if exact_windows.is_some() || bounded_snapshot {
             self.offscreen_cache[&layer].revision
@@ -898,7 +916,7 @@ impl WgpuRenderer {
             && entry.downsample_factor == downsample_factor
             && entry.stage_bits == stage_bits
             && entry.matrix_bits == matrix_bits
-            && entry.target.format == self.window_gpu.config.format
+            && entry.target.format == format
             && entry.device_generation == self.device_generation
         {
             entry.last_used_frame = frame;
@@ -937,6 +955,7 @@ impl WgpuRenderer {
             effect
         };
         let mut passes = self.begin_effect_passes("incular blur passes");
+        passes.coverage = coverage;
         let masked = if let Some(params) = &bounded {
             let [width, height] = if bounded_snapshot {
                 [working.width, working.height]
@@ -1241,10 +1260,17 @@ impl WgpuRenderer {
             downsample_factor: factor,
         } = *job;
         let sampling_mode = sampling_code(tile_mode);
-        let final_target = self.take_effect_temp(output.width, output.height);
+        let final_target = self.take_pass_temp(passes, output.width, output.height);
+        // The passes that read the colour source keep only its alpha when
+        // the chain blurs coverage.
+        let source_sampling = if passes.coverage {
+            sampling_mode | COVERAGE_OUTPUT
+        } else {
+            sampling_mode
+        };
         self.counters.blur_output_texels += output.area();
         if profile.is_rectangle() {
-            let params = rectangle_mask_params(
+            let mut params = rectangle_mask_params(
                 [
                     source_origin[0] - output.x as f32,
                     source_origin[1] - output.y as f32,
@@ -1254,6 +1280,7 @@ impl WgpuRenderer {
                 sigma[0],
                 profile == BlurProfile::RectangleCoverageMask,
             );
+            params.sampling_mode |= source_sampling & COVERAGE_OUTPUT;
             self.record_effect_pass(passes, source, &final_target.color_view, &params, false)?;
             return Ok((final_target, Vec::new()));
         }
@@ -1262,7 +1289,7 @@ impl WgpuRenderer {
                 self.blur_kernel(sigma[0], 1, profile, kernel_radii.map(|radii| radii[0]));
             let kernel_y =
                 self.blur_kernel(sigma[1], 1, profile, kernel_radii.map(|radii| radii[1]));
-            let horizontal = self.take_effect_temp(output.width, input.height);
+            let horizontal = self.take_pass_temp(passes, output.width, input.height);
             self.record_effect_pass(
                 passes,
                 source,
@@ -1276,7 +1303,7 @@ impl WgpuRenderer {
                     [output.width as f32, input.height as f32],
                     [1., 0.],
                     &kernel_x,
-                    sampling_mode,
+                    source_sampling,
                     false,
                 ),
                 true,
@@ -1307,9 +1334,9 @@ impl WgpuRenderer {
         let low_width = input.width.div_ceil(factors[0]).max(1);
         let low_height = input.height.div_ceil(factors[1]).max(1);
         let low_size = [low_width as f32, low_height as f32];
-        let downsample = self.take_effect_temp(low_width, low_height);
-        let horizontal = self.take_effect_temp(low_width, low_height);
-        let vertical = self.take_effect_temp(low_width, low_height);
+        let downsample = self.take_pass_temp(passes, low_width, low_height);
+        let horizontal = self.take_pass_temp(passes, low_width, low_height);
+        let vertical = self.take_pass_temp(passes, low_width, low_height);
         self.record_effect_pass(
             passes,
             source,
@@ -1323,7 +1350,7 @@ impl WgpuRenderer {
                 low_size,
                 scales,
                 3,
-                sampling_mode,
+                source_sampling,
             ),
             false,
         )?;
@@ -1438,16 +1465,45 @@ impl WgpuRenderer {
     }
 
     pub(super) fn take_effect_temp(&mut self, width: u32, height: u32) -> OffscreenTarget {
-        if let Some(target) = self
-            .offscreen_target_pool
-            .take(width, height, self.config.format)
-        {
+        self.take_effect_temp_in(self.config.format, width, height)
+    }
+
+    /// A temporary for a pass of `passes`: single-channel coverage when
+    /// they blur a shadow, otherwise the window format.
+    pub(super) fn take_pass_temp(
+        &mut self,
+        passes: &EffectPasses,
+        width: u32,
+        height: u32,
+    ) -> OffscreenTarget {
+        let format = if passes.coverage {
+            COVERAGE_FORMAT
+        } else {
+            self.config.format
+        };
+        self.take_effect_temp_in(format, width, height)
+    }
+
+    fn take_effect_temp_in(
+        &mut self,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+    ) -> OffscreenTarget {
+        if let Some(target) = self.offscreen_target_pool.take(width, height, format) {
             self.counters.effect_texture_pool_hits += 1;
             target
         } else {
             self.counters.effect_texture_pool_misses += 1;
             self.counters.effect_texture_creations += 1;
-            self.create_offscreen_target(width, height, "incular transient blur target")
+            self.counters.offscreen_color_texture_creations += 1;
+            create_scene_target(
+                &self.device,
+                format,
+                width,
+                height,
+                "incular transient blur target",
+            )
         }
     }
     pub(super) fn recycle_effect_temp(&mut self, target: OffscreenTarget) {
@@ -1594,6 +1650,7 @@ impl WgpuRenderer {
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) }),
             slot: 0,
+            coverage: false,
         }
     }
 
@@ -1617,7 +1674,9 @@ impl WgpuRenderer {
         if passes.slot == EFFECT_PARAM_SLOTS {
             // Parameter writes land before the next submission, so the
             // recorded passes go before their slots are rewritten.
-            let full = std::mem::replace(passes, self.begin_effect_passes("incular effect passes"));
+            let mut next = self.begin_effect_passes("incular effect passes");
+            next.coverage = passes.coverage;
+            let full = std::mem::replace(passes, next);
             self.submit_effect_passes(full);
         }
         let offset = passes.slot * self.effect_param_stride;
@@ -1635,7 +1694,7 @@ impl WgpuRenderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(
-                        match (params.mode, params.sampling_mode) {
+                        match (params.mode, params.sampling_mode & 255) {
                             (6, _) => &self.matrix_mip_sampler,
                             (_, 2) => &self.tiled_blur_samplers[0],
                             (_, 3) => &self.tiled_blur_samplers[1],
@@ -1653,10 +1712,11 @@ impl WgpuRenderer {
                 },
             ],
         });
-        let pipeline = if blur {
-            self.blur_pipeline.get()?
-        } else {
-            self.resample_pipeline.get()?
+        let pipeline = match (blur, passes.coverage) {
+            (true, false) => self.blur_pipeline.get()?,
+            (false, false) => self.resample_pipeline.get()?,
+            (true, true) => self.alpha_blur_pipeline.get()?,
+            (false, true) => self.alpha_resample_pipeline.get()?,
         };
         {
             let mut pass = passes
@@ -1823,6 +1883,9 @@ fn pair_kernel_weights(full: &[f32]) -> BlurKernel {
 pub(super) struct EffectPasses {
     pub(super) encoder: wgpu::CommandEncoder,
     slot: u64,
+    /// The passes blur a drop shadow's coverage: their temporaries are
+    /// single-channel and the pass reading the colour source keeps alpha.
+    coverage: bool,
 }
 
 /// One Gaussian blur, placed in a common frame of device pixels: where its

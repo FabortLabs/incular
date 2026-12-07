@@ -407,6 +407,16 @@ does not rerun the blur. Internal clips are already present in the source
 texture; ancestor clips are applied to each final quad. Nested effects retain
 their ordered boundaries rather than algebraically flattening them.
 
+Because the composite reads only alpha, a shadow's blur runs on
+single-channel `R8Unorm` targets. The pass that reads the colour source writes
+its alpha into red, and every later pass blurs that one channel through
+`R8Unorm` variants of the blur and resample pipelines. The retained result
+and every temporary take a quarter of the bytes and bandwidth of an RGBA blur
+while every pixel stays the same (all blur intermediates were already eight
+bits per channel). The shadow's composite instance marks such a result
+(`options.z = 1`), and the composite shader reads coverage from red. An
+unblurred shadow still composites its colour source directly.
+
 Effect targets use the existing exact-size target pool. Source and filtered
 entries participate in the same 64 MiB retained offscreen budget, while pooled
 temporary attachments remain capped at 16 MiB. LRU budget eviction drops only

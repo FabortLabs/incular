@@ -6,6 +6,8 @@
 mod affine_oval_coverage;
 #[path = "affine_rectangle_coverage.rs"]
 mod affine_rectangle_coverage;
+#[path = "alpha_shadow_targets.rs"]
+mod alpha_shadow_targets;
 #[path = "batch_reordering_readback.rs"]
 mod batch_reordering_readback;
 #[path = "built_in_shaders.rs"]
