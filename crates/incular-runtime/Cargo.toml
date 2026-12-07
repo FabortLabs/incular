@@ -94,3 +94,7 @@ targets = []
 [[bench]]
 name = "reactive_teardown"
 harness = false
+
+[[bench]]
+name = "frame_phases"
+harness = false

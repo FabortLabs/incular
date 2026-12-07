@@ -449,6 +449,11 @@ a version and date when publishing.
 
 ### Changed
 
+- A paint-only frame no longer re-collects the semantics of every top-level
+  node. When nothing above the dirty subtree changed its semantics, the
+  retained top-level edges are reused, the same way a retained list reuses
+  its rows. One repainted leaf in a 1,000-row column took 81 µs per frame
+  and now takes 26 µs (semantics alone: 57 → 4 µs).
 - Scrolling a lazy list allocates about 40% less per frame (1008 → 597 for
   a `ListView.builder` of buttons). A child entering or leaving a list
   now re-collects only the list's own semantic child list and the new

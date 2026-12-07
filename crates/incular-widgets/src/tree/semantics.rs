@@ -483,6 +483,9 @@ pub(super) struct SemanticsScratch {
     /// Scroll nodes re-collected after a scroll offset change.
     scrolls: Vec<ElementId>,
     traversal_links_last_pass: bool,
+    /// The top-level node list was not collected this pass and stands, the
+    /// way a retained node's child list does under `RETAINED_LIST`.
+    top_level_retained: bool,
     named_traversal_detached: Vec<SemanticNodeId>,
     invalid_traversal_parent: Option<(ElementId, ElementId)>,
 }
@@ -825,6 +828,7 @@ impl WidgetTree {
             builds,
             edges,
             retained,
+            top_level_retained,
             ..
         } = scratch;
         visits.clear();
@@ -871,9 +875,26 @@ impl WidgetTree {
                 });
             }
         }
+        // Layout-only ancestors give the graph no root node, so the top-level
+        // list is a child list too. When no node below the root can have
+        // appeared or disappeared, keep it and enter only the marked
+        // branches; otherwise every clean top-level subtree would be
+        // revisited to lend its nodes again.
+        let root_dirty = self
+            .render_live(
+                self.element_live(root, "semantic root element must remain live")
+                    .render,
+                "semantic root render must remain live",
+            )
+            .semantics_dirty;
+        *top_level_retained = !full && visits.is_empty() && !root_dirty.any_content();
         visits.push(SemanticVisit {
             element: root,
-            parent: TOP_LEVEL,
+            parent: if *top_level_retained {
+                RETAINED_LIST
+            } else {
+                TOP_LEVEL
+            },
             collection: None,
             locale_scope: None,
             inherited_tags: None,
@@ -896,6 +917,17 @@ impl WidgetTree {
         while let Some(visit) = visits.pop() {
             let entry =
                 self.element_live(visit.element, "semantic traversal element must remain live");
+            if !visit.force_content
+                && !visit.force_bounds
+                && !self
+                    .render_live(entry.render, "semantic render must remain live")
+                    .subtree_needs_semantics
+            {
+                if visit.parent != RETAINED_LIST {
+                    self.retained_semantic_edges(visit.element, visit.parent, edges, retained);
+                }
+                continue;
+            }
             let block = effective_focus_block(entry, visit.subtree_focus_blocked);
             let can_own_hints = can_own_hint_value(entry, block);
             let merges_inline = entry.widget.semantic_properties().merge_inline_paragraph;
@@ -918,12 +950,6 @@ impl WidgetTree {
                 || super::focus::annotated_focus_node(entry.widget.kind()).is_some();
             let render = entry.render;
             let node = self.render_live_mut(render, "semantic render must remain live");
-            if !visit.force_content && !visit.force_bounds && !node.subtree_needs_semantics {
-                if visit.parent != RETAINED_LIST {
-                    self.retained_semantic_edges(visit.element, visit.parent, edges, retained);
-                }
-                continue;
-            }
             let dirty = node.semantics_dirty;
             node.semantics_dirty = SemanticsDirty::Clean;
             node.subtree_needs_semantics = false;
@@ -1206,6 +1232,7 @@ impl WidgetTree {
             changed_viewport_children,
             detached,
             named_traversal_detached,
+            top_level_retained,
             ..
         } = scratch;
         // Allocate stable IDs for every new node before wiring any edges, so
@@ -1438,30 +1465,37 @@ impl WidgetTree {
         }
         detached.append(&mut synthetic_changes.detached);
         let top_level = &edges[cursor..];
-        // Every top-level node is a root: layout-only ancestors create no
-        // semantic node, so the graph is a forest whenever one has several
-        // semantic children. Publishing only the first would leave the rest
-        // unreachable from the native window.
-        let roots_unchanged = top_level.len() == self.semantics.roots().len()
-            && top_level
-                .iter()
-                .zip(self.semantics.roots())
-                .all(|((_, _, child), root)| semantic_id(&self.semantic_ids, child) == *root);
-        if !roots_unchanged {
-            detached.extend(
-                self.semantics
-                    .roots()
-                    .iter()
-                    .filter(|root| !is_attached(attached, **root)),
+        if *top_level_retained {
+            debug_assert!(
+                top_level.is_empty(),
+                "a retained top level records no edges"
             );
-            let semantic_ids = &self.semantic_ids;
-            self.semantics.set_roots(
-                top_level
+        } else {
+            // Every top-level node is a root: layout-only ancestors create no
+            // semantic node, so the graph is a forest whenever one has several
+            // semantic children. Publishing only the first would leave the rest
+            // unreachable from the native window.
+            let roots_unchanged = top_level.len() == self.semantics.roots().len()
+                && top_level
                     .iter()
-                    .map(|(_, _, child)| semantic_id(semantic_ids, child)),
-            );
+                    .zip(self.semantics.roots())
+                    .all(|((_, _, child), root)| semantic_id(&self.semantic_ids, child) == *root);
+            if !roots_unchanged {
+                detached.extend(
+                    self.semantics
+                        .roots()
+                        .iter()
+                        .filter(|root| !is_attached(attached, **root)),
+                );
+                let semantic_ids = &self.semantic_ids;
+                self.semantics.set_roots(
+                    top_level
+                        .iter()
+                        .map(|(_, _, child)| semantic_id(semantic_ids, child)),
+                );
+            }
+            self.remember_semantic_point_order(None, top_level);
         }
-        self.remember_semantic_point_order(None, top_level);
         // A detached node takes its semantic subtree with it, except for any
         // node this pass attached somewhere else. A still-mounted candidate
         // can reserve its identity without retaining any exported actions.
