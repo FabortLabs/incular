@@ -50,3 +50,5 @@ mod physics_audit;
 mod scroll;
 #[path = "sliver.rs"]
 mod sliver;
+#[path = "sliver_paint_bounds.rs"]
+mod sliver_paint_bounds;

@@ -702,25 +702,3 @@ fn brush_summary(brush: &incular_rendering::Brush) -> DebugValue {
 pub fn kind_display_name(kind: &WidgetKind) -> String {
     kind.structure().widget_type.name().to_owned()
 }
-
-#[cfg(test)]
-mod tests {
-    use incular_devtools_protocol::DebugValue;
-
-    use super::inspect_properties;
-    use crate::{Align, Text, Widget};
-
-    #[test]
-    fn devtools_align_reports_only_an_existing_child() {
-        let empty: Widget = Align::builder().build().into();
-        let props = inspect_properties(empty.kind());
-        assert!(props.iter().any(|property| property.name == "alignment"));
-        assert!(!props.iter().any(|property| property.name == "child"));
-
-        let populated: Widget = Align::builder().child(Text::new("preview")).build().into();
-        let props = inspect_properties(populated.kind());
-        assert!(props.iter().any(|property| {
-            property.name == "child" && property.value == DebugValue::Str("preview".into())
-        }));
-    }
-}

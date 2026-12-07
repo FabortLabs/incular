@@ -6,6 +6,14 @@ a version and date when publishing.
 ## Unreleased
 
 ### Added
+- `incular-widgets`: `WidgetTree::mark_needs_layout(render)` dirties a
+  mounted render object's layout like Flutter's `markNeedsLayout`, and returns
+  `false` for a detached handle instead of touching a reused slot.
+- `incular-widgets`: `Diagnostics::semantics_nodes_assembled` counts the
+  semantic nodes each semantics pass re-collects.
+- `incular-widgets`: `WidgetsApp::bootstrap_spec_for_platform` is public.
+- `incular-scroll`: `SliverPaintBounds` is public, for a sliver's
+  scroll-direction-aware paint extent and clip.
 - `incular-wgpu`: a headless `WgpuRenderer` renders full window frames once
   `resize` gives it a size. `render` draws through the window's retained
   caches into an owned target, and `request_capture`/`take_capture` read it

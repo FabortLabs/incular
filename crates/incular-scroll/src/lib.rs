@@ -14,6 +14,7 @@ mod physics;
 mod restoration;
 mod scrollbar;
 mod sliver;
+mod sliver_paint_bounds;
 mod tracking;
 
 pub use activity::{
@@ -57,4 +58,5 @@ pub use sliver::{
     SliverUserScrollDirection, apply_growth_direction_to_axis_direction,
 };
 
+pub use sliver_paint_bounds::SliverPaintBounds;
 pub use tracking::TrackingScrollController;

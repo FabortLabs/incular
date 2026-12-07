@@ -637,3 +637,36 @@ fn flex_inspection_counts_spacing_and_treats_zero_factor_as_fixed() {
         assert_eq!(overflow, excess);
     }
 }
+
+#[test]
+fn devtools_align_reports_only_an_existing_child() {
+    let details = |widget: Widget| {
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(
+                incular_widgets::Directionality::new(incular_widgets::TextDirection::Ltr, widget)
+                    .into(),
+            )
+            .expect("mount");
+        tree.layout(Constraints::tight(Size::new(100., 30.)))
+            .expect("layout");
+        let align = tree.children(root).unwrap()[0];
+        let id = dev_id(&tree, align);
+        tree.devtools_node_details(align, id, DevWindowId::new(1, 0))
+            .expect("details")
+            .properties
+    };
+    let empty = details(incular_widgets::Align::builder().build().into());
+    assert!(empty.iter().any(|property| property.name == "alignment"));
+    assert!(!empty.iter().any(|property| property.name == "child"));
+
+    let populated = details(
+        incular_widgets::Align::builder()
+            .child(incular_widgets::Text::new("preview"))
+            .build()
+            .into(),
+    );
+    assert!(populated.iter().any(|property| {
+        property.name == "child" && property.value == DebugValue::Str("preview".into())
+    }));
+}

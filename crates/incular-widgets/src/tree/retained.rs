@@ -3564,6 +3564,18 @@ impl WidgetTree {
             .map(|render| render.dirty.contains(DirtyFlags::LAYOUT))
     }
 
+    /// Marks a mounted render object for layout, like Flutter's
+    /// `RenderObject.markNeedsLayout`, propagating to its relayout boundary.
+    /// Returns `false` without dirtying anything for a detached handle, even
+    /// when its arena slot now holds another render object.
+    pub fn mark_needs_layout(&mut self, id: RenderObjectId) -> bool {
+        if !self.renders.contains(id.0) {
+            return false;
+        }
+        self.mark_render_dirty(id, DirtyFlags::LAYOUT, true);
+        true
+    }
+
     /// Reports whether a mounted render object is waiting for paint.
     /// Returns `None` when the render object is no longer mounted.
     #[must_use]

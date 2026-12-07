@@ -32,6 +32,8 @@ mod animated_switcher;
 mod animation_ticker;
 #[path = "app_shell.rs"]
 mod app_shell;
+#[path = "app_title_presence.rs"]
+mod app_title_presence;
 #[path = "async_builders.rs"]
 mod async_builders;
 #[path = "back_gesture.rs"]
@@ -42,6 +44,8 @@ mod backdrop_group;
 mod box_decoration_painting;
 #[path = "box_shadow_paint.rs"]
 mod box_shadow_paint;
+#[path = "child_semantics_configurations_boundaries.rs"]
+mod child_semantics_configurations_boundaries;
 #[path = "clip_opacity.rs"]
 mod clip_opacity;
 #[path = "completed_module_integration.rs"]
@@ -834,6 +838,8 @@ mod flutter350_sliver_padding_hit;
 mod flutter350_sliver_painter_lifecycle;
 #[path = "flutter350_sliver_persistent_header.rs"]
 mod flutter350_sliver_persistent_header;
+#[path = "flutter350_sliver_reentry_corrections.rs"]
+mod flutter350_sliver_reentry_corrections;
 #[path = "flutter350_sliver_safe_area.rs"]
 mod flutter350_sliver_safe_area;
 #[path = "flutter350_sliver_semantics_visibility.rs"]
@@ -1096,6 +1102,8 @@ mod gesture_buttons;
 mod gesture_local_positions;
 #[path = "gesture_settings.rs"]
 mod gesture_settings;
+#[path = "global_keyed_sliver_children.rs"]
+mod global_keyed_sliver_children;
 #[path = "global_keys.rs"]
 mod global_keys;
 #[path = "glowing_overscroll.rs"]
@@ -1120,6 +1128,8 @@ mod inherited_data;
 mod interactive_viewer;
 #[path = "layout_basic.rs"]
 mod layout_basic;
+#[path = "layout_builder_invalidation.rs"]
+mod layout_builder_invalidation;
 #[path = "layout_container.rs"]
 mod layout_container;
 #[path = "layout_defaults.rs"]
@@ -1256,6 +1266,8 @@ mod scrollbar_pointer_kind;
 mod selectable_text_pointer;
 #[path = "selection_area_lifetime.rs"]
 mod selection_area_lifetime;
+#[path = "selection_screen_order.rs"]
+mod selection_screen_order;
 #[path = "semantic_roots.rs"]
 mod semantic_roots;
 #[path = "semantics.rs"]
@@ -1288,6 +1300,8 @@ mod spell_check;
 mod stack_layout;
 #[path = "stateful_builder_relayout.rs"]
 mod stateful_builder_relayout;
+#[path = "stateful_builder_state_lifetime.rs"]
+mod stateful_builder_state_lifetime;
 #[path = "stretch_overscroll.rs"]
 mod stretch_overscroll;
 #[path = "subtree_skipping.rs"]

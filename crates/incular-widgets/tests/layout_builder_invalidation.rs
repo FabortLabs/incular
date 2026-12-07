@@ -1,14 +1,17 @@
+//! Layout invalidation on retained render objects: a retired handle cannot
+//! dirty its reused arena slot, and a `LayoutBuilder` reruns only the layout
+//! work a parent or child invalidation actually needs.
+
 use std::{
     cell::{Cell, RefCell},
-    panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
 };
 
 use incular_config::Constraints;
 use incular_core::{Color, Size};
 
-use super::{DirtyFlags, WidgetTree};
-use crate::{
+use incular_widgets::internal::WidgetTree;
+use incular_widgets::{
     Center, CustomSingleChildLayout, LayoutBuilder, Row, SingleChildLayoutDelegate, SizedBox,
     TextDirection, Widget,
 };
@@ -26,8 +29,7 @@ impl SingleChildLayoutDelegate for LayoutProbe {
     }
 }
 
-// rendering/mutations_test.dart:101. Drive the actual layout-dirty path, not
-// the public paint invalidation path. A reused arena slot is a different node.
+// rendering/mutations_test.dart:101. A reused arena slot is a different node.
 #[test]
 fn a_disposed_render_cannot_request_layout_on_a_reused_slot() {
     let row =
@@ -50,25 +52,18 @@ fn a_disposed_render_cannot_request_layout_on_a_reused_slot() {
     tree.layout(limits).unwrap();
     let child = tree.children(root).unwrap()[0];
     let live = tree.render_id(child).unwrap();
-    assert_eq!(old.0.index(), live.0.index());
-    assert_ne!(old.0.generation(), live.0.generation());
+    assert_ne!(old, live);
     assert_eq!(tree.render_needs_layout(live), Some(false));
     assert_eq!(actual_layouts.borrow().len(), 1);
     let geometry = tree.element_bounds(child).unwrap();
 
-    let failure = catch_unwind(AssertUnwindSafe(|| {
-        tree.mark_render_dirty(old, DirtyFlags::LAYOUT, true);
-    }))
-    .unwrap_err();
-    let details = failure.downcast::<String>().unwrap();
-    assert!(details.contains("[Identity]: dirty propagation render must remain live"));
-    assert!(details.contains(&format!("render={:?}", Some(old))));
+    assert!(!tree.mark_needs_layout(old));
     assert_eq!(tree.render_needs_layout(live), Some(false));
     tree.layout(limits).unwrap();
     assert_eq!(actual_layouts.borrow().len(), 1);
     assert_eq!(tree.element_bounds(child), Some(geometry));
 
-    tree.mark_render_dirty(live, DirtyFlags::LAYOUT, true);
+    assert!(tree.mark_needs_layout(live));
     assert_eq!(tree.render_needs_layout(live), Some(true));
     tree.layout(limits).unwrap();
     assert_eq!(actual_layouts.borrow().len(), 2);
@@ -111,7 +106,7 @@ fn marking_the_parent_or_child_dirty_only_runs_the_necessary_layout() {
 
     // A real dirtied LayoutBuilder at equal constraints can reuse its
     // descriptor and its child's cached layout.
-    tree.mark_render_dirty(builder_render, DirtyFlags::LAYOUT, true);
+    assert!(tree.mark_needs_layout(builder_render));
     tree.layout(surface).unwrap();
     assert_eq!(builds.get(), 1);
     assert_eq!(*layouts.borrow(), [small]);
@@ -125,7 +120,7 @@ fn marking_the_parent_or_child_dirty_only_runs_the_necessary_layout() {
 
     // A dirty leaf has real layout work at the same constraints without
     // asking the layout builder for another descriptor.
-    tree.mark_render_dirty(leaf_render, DirtyFlags::LAYOUT, true);
+    assert!(tree.mark_needs_layout(leaf_render));
     tree.layout(surface).unwrap();
     assert_eq!(builds.get(), 2);
     assert_eq!(*layouts.borrow(), [small, small]);

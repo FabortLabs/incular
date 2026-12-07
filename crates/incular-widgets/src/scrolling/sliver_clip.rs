@@ -2,8 +2,9 @@ use incular_config::Axis;
 use incular_core::{Offset, Rect, time::Instant};
 use incular_scroll::{SliverConstraints, SliverGeometry};
 
-use super::sliver_paint_geometry::{SliverPaintBounds, is_reversed};
+use super::sliver_paint_geometry::is_reversed;
 use crate::{BorderRadiusGeometry, ClipShape, EllipticalRoundedRect};
+use incular_scroll::SliverPaintBounds;
 
 /// Controls how a sliver's clip reacts to overlapping slivers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

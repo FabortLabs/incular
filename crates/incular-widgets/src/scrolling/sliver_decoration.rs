@@ -1,11 +1,12 @@
 //! One retained paint layer for the sliver, not a decoration on each box row.
 
-use super::{layout::SingleInnerSliver, sliver_paint_geometry::SliverPaintBounds, *};
+use super::{layout::SingleInnerSliver, *};
 use crate::{
     CustomPaint, CustomPainter, DecorationPosition, ExcludeSemantics, IgnorePointer, SizedBox,
 };
 use incular_config::TextDirection;
 use incular_rendering::{Canvas, DisplayList};
+use incular_scroll::SliverPaintBounds;
 use std::any::Any;
 use std::rc::Weak;
 

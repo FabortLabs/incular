@@ -324,6 +324,9 @@ pub struct Diagnostics {
     /// Compositor-only mutations (transform/opacity/effect) that skipped
     /// BUILD/LAYOUT/PAINT entirely.
     pub compositor_only_updates: u64,
+    /// Semantic nodes a semantics pass re-collected into the retained graph.
+    /// A targeted update re-collects only the dirty node's boundary path.
+    pub semantics_nodes_assembled: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GeneratedChildIdentity {

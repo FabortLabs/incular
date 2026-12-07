@@ -247,24 +247,3 @@ impl WidgetTree {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::overflow_pixels_text;
-
-    #[test]
-    fn overflow_summary_uses_flutter_precision_thresholds() {
-        for (pixels, expected) in [
-            (125., "125"),
-            (12.5, "13"),
-            (10., "10.0"),
-            (1.125, "1.1"),
-            (1., "1.00"),
-            (0.3125, "0.313"),
-            (0.5, "0.500"),
-            (0.000_000_25, "2.50e-7"),
-        ] {
-            assert_eq!(overflow_pixels_text(pixels), expected);
-        }
-    }
-}

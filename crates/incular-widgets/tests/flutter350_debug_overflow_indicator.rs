@@ -533,3 +533,30 @@ fn rejecting_a_missing_direction_cannot_leave_a_stale_overflow_indicator() {
         assert_eq!(host.tree.render_id(original), Some(render));
     }
 }
+
+/// Flutter's `RenderFlex` overflow message picks its precision from the
+/// size of the overflow (`debug_overflow_indicator.dart`).
+#[test]
+fn overflow_summary_uses_flutter_precision_thresholds() {
+    for (pixels, expected) in [
+        (125., "125"),
+        (12.5, "13"),
+        (10., "10.0"),
+        (1.125, "1.1"),
+        (1., "1.00"),
+        (0.5, "0.500"),
+        (0.3125, "0.313"),
+    ] {
+        // A render object reports only its first overflow.
+        let mut host = Host::new(scene(true, Some(200. - pixels), Clip::None, false));
+        host.paint();
+        let reports = host.tree.take_flex_overflow_diagnostics();
+        assert_eq!(
+            reports.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [format!(
+                "A RenderFlex overflowed by {expected} pixels on the bottom."
+            )],
+            "{pixels} px"
+        );
+    }
+}
