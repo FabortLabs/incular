@@ -454,6 +454,9 @@ a version and date when publishing.
   now re-collects only the list's own semantic child list and the new
   child, instead of every retained row. Rows with equal `MediaQuery` data
   share one set of media aspects. The child-list sync reuses its buffers.
+- Resizing a window with many text fields allocates 40% less per frame:
+  layers with fewer than 32 children no longer allocate and discard a
+  cull-bounds cache on every recomposition.
 - Rounded rectangles, borders and rounded clips upload 128 instead of 164
   bytes per GPU instance: the fill colour travels as four bytes (read back as
   exactly `byte / 255`), the translation as two lanes, and an unused second

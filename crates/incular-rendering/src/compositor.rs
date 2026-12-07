@@ -3291,13 +3291,11 @@ impl LayerTree {
         }
         // Small containers re-derive from their children's memoized bounds
         // as cheaply as they would read a cache, so only lists keep one.
-        let retained = layer.children.len() >= CHILD_INDEX_MIN;
-        let mut content = if retained {
-            layer.content.take().unwrap_or_default()
-        } else {
-            Box::default()
-        };
-        content.children.clear();
+        let mut content = (layer.children.len() >= CHILD_INDEX_MIN).then(|| {
+            let mut content = layer.content.take().unwrap_or_default();
+            content.children.clear();
+            content
+        });
         let mut bounds = None;
         let mut cullable = true;
         let mut every_child_bounded = true;
@@ -3315,7 +3313,7 @@ impl LayerTree {
                 every_child_bounded = false;
                 continue;
             };
-            if retained {
+            if let Some(content) = &mut content {
                 content.children.push(child_bounds);
             }
             match bounds.map_or(Some(child_bounds), |bounds| {
@@ -3325,25 +3323,25 @@ impl LayerTree {
                 None => cullable = false,
             }
         }
-        let ascends = |axis| {
-            content.children.windows(2).all(|pair| {
-                let ((start, end), (next_start, next_end)) =
-                    (axis_extent(pair[0], axis), axis_extent(pair[1], axis));
-                start <= next_start && end <= next_end
-            })
-        };
-        content.axis =
-            (cullable && every_child_bounded && content.children.len() >= CHILD_INDEX_MIN)
-                .then(|| {
-                    [Axis::Vertical, Axis::Horizontal]
-                        .into_iter()
-                        .find(|axis| ascends(*axis))
+        if let Some(mut content) = content {
+            let ascends = |axis| {
+                content.children.windows(2).all(|pair| {
+                    let ((start, end), (next_start, next_end)) =
+                        (axis_extent(pair[0], axis), axis_extent(pair[1], axis));
+                    start <= next_start && end <= next_end
                 })
-                .flatten();
-        if content.axis.is_none() {
-            content.children.clear();
-        }
-        if retained {
+            };
+            content.axis =
+                (cullable && every_child_bounded && content.children.len() >= CHILD_INDEX_MIN)
+                    .then(|| {
+                        [Axis::Vertical, Axis::Horizontal]
+                            .into_iter()
+                            .find(|axis| ascends(*axis))
+                    })
+                    .flatten();
+            if content.axis.is_none() {
+                content.children.clear();
+            }
             content.bounds = bounds;
             content.cullable = cullable;
             content.valid = true;
