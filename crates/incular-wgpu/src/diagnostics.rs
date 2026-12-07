@@ -65,6 +65,12 @@ pub struct GpuCounters {
     /// Glyph resolves skipped because the page budget is full and every
     /// page is protected by the current frame.
     pub glyph_pressure_skips: u64,
+    /// Times the glyph page budget grew because a frame needed a page
+    /// it would otherwise have evicted (one drawn within the last few frames).
+    pub glyph_budget_growths: u64,
+    /// The glyph atlas page budget: the configured base, grown while frames
+    /// thrash and decayed back after a calm.
+    pub glyph_page_budget: u64,
     /// Stale placements (evicted page generations) detected at resolve
     /// time and re-rasterized instead of drawn.
     pub glyph_stale_refreshes: u64,

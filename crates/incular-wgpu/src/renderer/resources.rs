@@ -826,6 +826,7 @@ impl WgpuRenderer {
         // Textures of images nothing can draw any more go first, so the sync
         // below drops their local bindings in the same pass.
         shared.release_dropped_images();
+        shared.end_texture_frame();
         self.image_cache
             .sync_with_shared(&mut shared.image_textures);
         self.gradient_cache

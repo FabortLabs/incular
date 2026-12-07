@@ -1,5 +1,6 @@
 use super::prelude::*;
 use super::*;
+use crate::cache_budget::AdaptiveBudget;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 use crate::glyphs::GlyphInstanceMap;
@@ -172,7 +173,16 @@ pub struct SharedTextureCounters {
     pub unadmitted_uploads: u64,
     /// Touches refused because the caller named a superseded generation.
     pub stale_touches: u64,
+    /// Times the limits grew because an entry evicted to fit them was
+    /// uploaded again within a second of frames.
+    pub budget_growths: u64,
 }
+
+/// Frames within which re-uploading an entry evicted to fit the limits
+/// counts as thrash (about a second at 60 Hz: a scroll back and forth).
+const TEXTURE_THRASH_WINDOW_FRAMES: u64 = 60;
+/// Budget evictions remembered for the thrash check.
+const TEXTURE_RECENT_EVICTIONS: usize = 16;
 
 /// Device-owned admission/eviction/accounting for shared image textures.
 /// Holds metadata only — no wgpu types — so the policy is deterministic
@@ -195,9 +205,24 @@ pub struct SharedTextureCounters {
 /// drops one reference, never a texture: counters report dropped entries
 /// and their nominal bytes, plus how many were still referenced elsewhere.
 /// They never claim freed GPU memory.
+///
+/// The configured limits are a base: they grow by a quarter, up to four
+/// times, whenever an entry evicted to fit them is uploaded again within
+/// about a second of frames, and step back after a long calm (see
+/// [`Self::end_frame`]).
 #[derive(Debug)]
 pub struct SharedTextureCache<K> {
+    /// The configured limits, before adaptive growth.
+    base: SharedTextureBudget,
+    /// Growth over `base`, in percent.
+    scale: AdaptiveBudget,
+    /// The limits in force: `base` scaled by `scale`.
     limits: SharedTextureBudget,
+    /// Frames ended through [`Self::end_frame`].
+    frame: u64,
+    /// The last budget evictions, with the frame each happened in.
+    recent: [(Option<K>, u64); TEXTURE_RECENT_EVICTIONS],
+    next_recent: usize,
     entries: HashMap<K, CachedTexture>,
     /// Least-recently-used order, keyed by each entry's `last_use` tick; the
     /// smallest tick is evicted first. Length always equals entries length,
@@ -215,15 +240,7 @@ pub struct SharedTextureCache<K> {
 
 impl<K> Default for SharedTextureCache<K> {
     fn default() -> Self {
-        Self {
-            limits: SharedTextureBudget::default(),
-            entries: HashMap::new(),
-            lru: BTreeMap::new(),
-            tick: 0,
-            retained_bytes: 0,
-            eviction_revision: 0,
-            counters: SharedTextureCounters::default(),
-        }
+        Self::with_limits(SharedTextureBudget::default())
     }
 }
 
@@ -236,7 +253,12 @@ impl<K> SharedTextureCache<K> {
     #[must_use]
     pub fn with_limits(limits: SharedTextureBudget) -> Self {
         Self {
+            base: limits,
+            scale: AdaptiveBudget::new(100),
             limits,
+            frame: 0,
+            recent: std::array::from_fn(|_| (None, 0)),
+            next_recent: 0,
             entries: HashMap::new(),
             lru: BTreeMap::new(),
             tick: 0,
@@ -254,9 +276,29 @@ impl<K> SharedTextureCache<K> {
         self.eviction_revision
     }
 
+    /// The limits in force: the configured ones, grown while uploads
+    /// thrash.
     #[must_use]
     pub const fn limits(&self) -> SharedTextureBudget {
         self.limits
+    }
+
+    /// The configured limits adaptive growth starts from and decays to.
+    #[must_use]
+    pub const fn base_limits(&self) -> SharedTextureBudget {
+        self.base
+    }
+
+    /// Recomputes the limits in force from the base and the growth.
+    fn rescale(&mut self) {
+        let percent = self.scale.value();
+        let scale = |limit: u64| {
+            u64::try_from(u128::from(limit) * u128::from(percent) / 100).unwrap_or(u64::MAX)
+        };
+        self.limits = SharedTextureBudget {
+            max_entries: usize::try_from(scale(self.base.max_entries as u64)).unwrap_or(usize::MAX),
+            max_bytes: scale(self.base.max_bytes),
+        };
     }
 
     #[must_use]
@@ -349,6 +391,10 @@ impl<K: Copy + Eq + Hash> SharedTextureCache<K> {
         if !self.fits(bytes) {
             return Vec::new();
         }
+        if self.evicted_recently(id) && self.scale.grow(self.frame) {
+            self.counters.budget_growths += 1;
+            self.rescale();
+        }
         self.tick = self.tick.saturating_add(1);
         let tick = self.tick;
         self.entries.insert(
@@ -362,6 +408,37 @@ impl<K: Copy + Eq + Hash> SharedTextureCache<K> {
         self.lru.insert(tick, id);
         self.retained_bytes = self.retained_bytes.saturating_add(bytes);
         self.counters.admissions += 1;
+        let evicted = self.evict_excess(is_live);
+        for eviction in &evicted {
+            self.recent[self.next_recent] = (Some(eviction.id), self.frame);
+            self.next_recent = (self.next_recent + 1) % TEXTURE_RECENT_EVICTIONS;
+        }
+        evicted
+    }
+
+    /// Whether `id` was evicted to fit the limits within the thrash window,
+    /// forgetting it if so.
+    fn evicted_recently(&mut self, id: K) -> bool {
+        let frame = self.frame;
+        self.recent.iter_mut().any(|(slot, evicted_at)| {
+            let hit = *slot == Some(id)
+                && frame.saturating_sub(*evicted_at) <= TEXTURE_THRASH_WINDOW_FRAMES;
+            if hit {
+                *slot = None;
+            }
+            hit
+        })
+    }
+
+    /// Ends one renderer frame. After a long calm the limits step back
+    /// toward the configured base, evicting least-recently-used entries
+    /// down to them; returns those evictions for the owner to drop.
+    pub fn end_frame(&mut self, is_live: &dyn Fn(K) -> bool) -> Vec<SharedTextureEviction<K>> {
+        self.frame += 1;
+        if !self.scale.decay(self.frame) {
+            return Vec::new();
+        }
+        self.rescale();
         self.evict_excess(is_live)
     }
 
@@ -383,13 +460,16 @@ impl<K: Copy + Eq + Hash> SharedTextureCache<K> {
         true
     }
 
-    /// Replaces the budget and immediately trims oldest-first to it.
+    /// Replaces the configured limits, dropping any adaptive growth, and
+    /// immediately trims oldest-first to them.
     pub fn set_limits(
         &mut self,
         limits: SharedTextureBudget,
         is_live: &dyn Fn(K) -> bool,
     ) -> Vec<SharedTextureEviction<K>> {
-        self.limits = limits;
+        self.base = limits;
+        self.scale.rebase(100);
+        self.rescale();
         self.evict_excess(is_live)
     }
 
@@ -1849,6 +1929,40 @@ impl GlyphRunResolver<'_> {
 }
 
 impl SharedGpuResources {
+    /// Ends one renderer frame for the shared texture caches, so their
+    /// adaptive limits can step back after a calm, and drops what that
+    /// evicts. Renderers release their local bindings on their next sync or
+    /// reclaim, like any other shared eviction.
+    pub(crate) fn end_texture_frame(&mut self) {
+        let Self {
+            images,
+            image_textures,
+            image_owners,
+            registry,
+            gradients,
+            gradient_textures,
+            ..
+        } = self;
+        let evicted = image_textures.end_frame(&|candidate| {
+            images
+                .get(&candidate)
+                .is_some_and(|held| Arc::strong_count(held) > 1)
+        });
+        for eviction in &evicted {
+            images.remove(&eviction.id);
+            image_owners.remove(&eviction.id);
+            registry.remove_image(eviction.id);
+        }
+        let evicted = gradient_textures.end_frame(&|candidate| {
+            gradients
+                .get(&candidate)
+                .is_some_and(|held| Arc::strong_count(held) > 1)
+        });
+        for eviction in &evicted {
+            gradients.remove(&eviction.id);
+        }
+    }
+
     /// Drops shared image textures whose every [`ImageHandle`] is gone,
     /// returning how many. Renderers release their local bindings on their
     /// next sync or reclaim, like any other shared eviction.

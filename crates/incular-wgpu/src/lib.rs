@@ -50,6 +50,7 @@ mod affine_oval;
 mod batching;
 #[cfg(not(incular_d3d11))]
 mod built_in_shaders;
+mod cache_budget;
 mod compositor;
 mod compound_aa;
 mod constants;

@@ -449,6 +449,19 @@ a version and date when publishing.
 
 ### Changed
 
+- The glyph atlas and the shared image and gradient texture caches adapt
+  their budgets like the offscreen cache: when a frame keeps evicting pages
+  or textures it draws again, the budget grows by a quarter (up to four
+  times the configured value), and it steps back after about ten seconds
+  without thrash. A screen whose glyphs need more pages than the budget no
+  longer re-rasterizes them every frame: one such frame took 23.5 ms and
+  now takes 0.43 µs (`cargo bench -p incular-wgpu --bench glyph_budget`).
+  `GlyphAtlas::max_pages` reports the current budget; `set_max_pages` and
+  `SharedTextureCache::set_limits` set the base it returns to
+  (`SharedTextureCache::base_limits`). New counters:
+  `GpuCounters::glyph_budget_growths`, `GpuCounters::glyph_page_budget` and
+  `SharedTextureCounters::budget_growths`. `SharedTextureCache::end_frame`
+  ends a frame of a cache used outside a renderer.
 - A paint-only frame no longer re-collects the semantics of every top-level
   node. When nothing above the dirty subtree changed its semantics, the
   retained top-level edges are reused, the same way a retained list reuses

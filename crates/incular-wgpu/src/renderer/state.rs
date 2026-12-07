@@ -146,7 +146,7 @@ pub struct WgpuRenderer {
     /// Clip stencils for offscreen passes, shared by pass size.
     pub(super) offscreen_stencils: StencilAttachments,
     /// Byte budget of the offscreen and effect caches, grown on thrash.
-    pub(super) offscreen_budget: super::cache_budget::OffscreenBudget,
+    pub(super) offscreen_budget: crate::cache_budget::OffscreenBudget,
     pub(super) device_generation: u64,
     pub(super) target_width: u32,
     pub(super) target_height: u32,
@@ -619,6 +619,8 @@ impl WgpuRenderer {
         counters.raster_time_total = atlas.raster_time_total;
         counters.oversize_cache_hits = atlas.oversize_cache_hits;
         counters.oversize_cache_misses = atlas.oversize_cache_misses;
+        counters.glyph_budget_growths = atlas.glyph_budget_growths;
+        counters.glyph_page_budget = atlas.glyph_page_budget;
         counters
     }
     /// The shared application-owned GPU context used by this window.
