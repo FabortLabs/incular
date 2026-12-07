@@ -251,7 +251,9 @@ pub enum ContextMenuButtonKind {
 }
 
 impl ContextMenuButtonKind {
-    pub const VALUES: [Self; 12] = [
+    /// Flutter's `ContextMenuButtonKind.values`. [`Self::ProcessText`] is an
+    /// Incular platform extension and is not listed.
+    pub const VALUES: [Self; 11] = [
         Self::Cut,
         Self::Copy,
         Self::Paste,
@@ -262,7 +264,6 @@ impl ContextMenuButtonKind {
         Self::Share,
         Self::LiveTextInput,
         Self::Translate,
-        Self::ProcessText,
         Self::Custom,
     ];
 
