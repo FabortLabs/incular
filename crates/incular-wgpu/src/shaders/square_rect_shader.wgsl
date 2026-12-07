@@ -11,7 +11,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
 @group(0) @binding(1) var gradient_sampler: sampler;
 // The quad grows one device unit past the shape so the outer half of the
 // one-pixel analytic edge ramp is rasterized (Skia's analytic rect/rrect AA).
-@vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) affine: vec4<f32>, @location(3) instance_translation: vec4<f32>, @location(4) surface: vec4<f32>, @location(5) radii: vec4<f32>, @location(6) a: vec4<f32>, @location(7) b: vec4<f32>, @location(8) gradient: vec4<f32>, @location(9) options: vec4<f32>, @location(10) gradient_ext: vec4<f32>, @location(11) slot: u32) -> Out { var o: Out; let translation = vec4<f32>(instance_translation.xy + slot_motion(slot).offset, instance_translation.zw); let device=options.zw; let per_unit=select(vec2(0.),rect.zw/max(device,vec2(1e-6)),device>vec2(0.)); var pad=vec2(select(1.,0.,surface.z>0.));
+@vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) affine: vec4<f32>, @location(3) instance_translation: vec2<f32>, @location(4) surface: vec4<f32>, @location(5) radii: vec4<f32>, @location(6) a: vec4<f32>, @location(8) gradient: vec4<f32>, @location(9) options: vec4<f32>, @location(10) gradient_ext: vec4<f32>, @location(11) slot: u32) -> Out { var o: Out; let translation = instance_translation + slot_motion(slot).offset; let device=options.zw; let per_unit=select(vec2(0.),rect.zw/max(device,vec2(1e-6)),device>vec2(0.)); var pad=vec2(select(1.,0.,surface.z>0.));
   o.device_to_local = vec4(0.);
   if (surface.w == 3.) {
     // Inverse image of one device pixel in local coordinates. Conservatively

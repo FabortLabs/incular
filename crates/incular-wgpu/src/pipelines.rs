@@ -46,14 +46,15 @@ pub(crate) struct GpuImageInstance {
 pub(crate) struct GpuRRectInstance {
     pub(crate) rect: [f32; 4],
     pub(crate) affine: [f32; 4],
-    pub(crate) translation: [f32; 4],
+    pub(crate) translation: [f32; 2],
     /// Target width/height, hard coverage (z), and device-space mode (w):
     /// 1 for exact filled-rectangle coverage, 2 for a translated sweep sample.
     pub(crate) surface: [f32; 4],
     /// Radii in physical pixels, TL/TR/BR/BL.
     pub(crate) radii: [f32; 4],
-    pub(crate) color_a: [f32; 4],
-    pub(crate) color_b: [f32; 4],
+    /// Solid fill as recorded sRGB bytes; the vertex fetch normalizes them
+    /// to exactly the `byte / 255` working values. Gradients ignore it.
+    pub(crate) color: [u8; 4],
     /// Gradient start/end in physical pixels, or radial center/radius.
     pub(crate) gradient: [f32; 4],
     /// x=kind (0 solid, 1 linear, 2 radial, 3 full sweep, 4 focal radial, 5 sweep sector),
@@ -1867,11 +1868,10 @@ pub(crate) fn rrect_layout() -> wgpu::VertexBufferLayout<'static> {
         attributes: &[
             f32x4_attr!(GpuRRectInstance, rect, 1),
             f32x4_attr!(GpuRRectInstance, affine, 2),
-            f32x4_attr!(GpuRRectInstance, translation, 3),
+            f32x2_attr!(GpuRRectInstance, translation, 3),
             f32x4_attr!(GpuRRectInstance, surface, 4),
             f32x4_attr!(GpuRRectInstance, radii, 5),
-            f32x4_attr!(GpuRRectInstance, color_a, 6),
-            f32x4_attr!(GpuRRectInstance, color_b, 7),
+            unorm8x4_attr!(GpuRRectInstance, color, 6),
             f32x4_attr!(GpuRRectInstance, gradient, 8),
             f32x4_attr!(GpuRRectInstance, options, 9),
             f32x4_attr!(GpuRRectInstance, gradient_ext, 10),

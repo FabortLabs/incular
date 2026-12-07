@@ -449,6 +449,10 @@ a version and date when publishing.
 
 ### Changed
 
+- Rounded rectangles, borders and rounded clips upload 128 instead of 164
+  bytes per GPU instance: the fill colour travels as four bytes (read back as
+  exactly `byte / 255`), the translation as two lanes, and an unused second
+  colour is gone. Pixels are unchanged.
 - Pointer hit testing in a long `Row`, `Column` or `Flex` (32 children or
   more) visits only the children under the pointer. The flex indexes its
   children along the main axis on the first hit after they move, and still

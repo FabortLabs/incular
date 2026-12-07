@@ -130,6 +130,8 @@ mod pipeline_contracts;
 mod projective_group_readback;
 #[path = "renderer.rs"]
 mod renderer;
+#[path = "rounded_rect_instances.rs"]
+mod rounded_rect_instances;
 #[path = "shader_mask_blend.rs"]
 mod shader_mask_blend;
 #[path = "shader_mask_overflow.rs"]

@@ -1030,7 +1030,7 @@ pub(crate) fn same_slot(glyphs: &[GpuGlyphInstance], slot: u32) -> bool {
 /// Whether `instance` leaves its target unchanged: a solid fill whose colour
 /// is fully transparent, drawn source-over.
 pub(crate) fn rrect_is_invisible(instance: &GpuRRectInstance) -> bool {
-    instance.options[0] == 0. && instance.color_a[3] == 0.
+    instance.options[0] == 0. && instance.color[3] == 0
 }
 
 pub(crate) fn append_rrect(
@@ -2288,48 +2288,36 @@ pub(crate) fn rrect_instance(
     height: f32,
 ) -> GpuRRectInstance {
     let rect = rrect.rect;
-    let (color_a, color_b, gradient) = match brush {
-        Brush::Solid(color) => (*color, *color, [0.; 4]),
-        Brush::LinearGradient(g) => {
-            let stops = g.stops.as_slice();
-            let end = stops.last().expect("normalized stops").color;
-            (
-                stops[0].color,
-                end,
-                [
-                    g.start.x * scale,
-                    g.start.y * scale,
-                    g.end.x * scale,
-                    g.end.y * scale,
-                ],
-            )
-        }
-        Brush::RadialGradient(g) => {
-            let stops = g.stops.as_slice();
-            (
-                stops[0].color,
-                stops.last().expect("normalized stops").color,
-                [
-                    g.center.x * scale,
-                    g.center.y * scale,
-                    g.radius.max(0.) * scale,
-                    0.,
-                ],
-            )
-        }
-        Brush::SweepGradient(g) => {
-            let stops = g.stops.as_slice();
-            (
-                stops[0].color,
-                stops.last().expect("normalized stops").color,
-                [
-                    g.center.x * scale,
-                    g.center.y * scale,
-                    g.start_angle,
-                    g.end_angle.unwrap_or(0.),
-                ],
-            )
-        }
+    // Gradients sample their ramp texture and never read the solid color.
+    let (color, gradient) = match brush {
+        Brush::Solid(color) => (*color, [0.; 4]),
+        Brush::LinearGradient(g) => (
+            Color::TRANSPARENT,
+            [
+                g.start.x * scale,
+                g.start.y * scale,
+                g.end.x * scale,
+                g.end.y * scale,
+            ],
+        ),
+        Brush::RadialGradient(g) => (
+            Color::TRANSPARENT,
+            [
+                g.center.x * scale,
+                g.center.y * scale,
+                g.radius.max(0.) * scale,
+                0.,
+            ],
+        ),
+        Brush::SweepGradient(g) => (
+            Color::TRANSPARENT,
+            [
+                g.center.x * scale,
+                g.center.y * scale,
+                g.start_angle,
+                g.end_angle.unwrap_or(0.),
+            ],
+        ),
     };
     let (kind, gradient_ext) = gradient_kind_and_ext(brush, scale);
     let (affine, translation) = physical_affine(transform, scale);
@@ -2343,7 +2331,7 @@ pub(crate) fn rrect_instance(
             rect.size.height,
         ],
         affine,
-        translation,
+        translation: [translation[0], translation[1]],
         // Mode 2 uses exact fragment coordinates for a sweep's start ray
         // when only placement translation (and device scale) is applied.
         surface: [
@@ -2362,8 +2350,7 @@ pub(crate) fn rrect_instance(
             rrect.radii.bottom_right * scale,
             rrect.radii.bottom_left * scale,
         ],
-        color_a: incular_painting::working_rgba(color_a),
-        color_b: incular_painting::working_rgba(color_b),
+        color: [color.red, color.green, color.blue, color.alpha],
         gradient,
         options: [kind, 0., rect.size.width * scale, rect.size.height * scale],
         gradient_ext,
