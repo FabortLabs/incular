@@ -319,7 +319,12 @@ fn mipmapped_image(uv: vec2<f32>, lod: f32) -> vec4<f32> {
         sum = mix(sum, bilinear_mip(uv, upper, false), fraction);
     }
     if sum.a > 0. {
-        return vec4<f32>(sum.rgb / sum.a, sum.a);
+        // Flutter's raster stores the filtered sample as 8-bit with
+        // round-half-up on exact integer ties. Interpolated UVs land a hair
+        // off the texel midpoint, so treat values within 1/1000 of a step
+        // below a half as the tie they are.
+        let straight = vec4<f32>(sum.rgb / sum.a, sum.a);
+        return floor(clamp(straight, vec4<f32>(0.), vec4<f32>(1.)) * 255. + vec4<f32>(0.501)) / 255.;
     }
     return vec4<f32>(0.);
 }

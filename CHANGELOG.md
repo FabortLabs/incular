@@ -1115,6 +1115,9 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+- `incular-wgpu`: `FilterQuality::Medium` minification could round an exact
+  half-step sample down, one 8-bit step off Flutter; it now rounds ties up
+  like Flutter's raster.
 - `incular-controls`: a read-only `Checkbox` or `Switch` reported itself as
   disabled to accessibility. Its declared enabled state now wins over the
   inner action surface.
