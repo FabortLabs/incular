@@ -2168,15 +2168,24 @@ fn pinning_moves_header_semantics_between_panes_without_rebuilding() {
             assert_eq!(id, previous);
         }
         child_id = Some(id);
+        // As in Flutter, the label keeps its own tagged structural parent;
+        // that parent moves between the viewport's panes.
+        assert!(!node.is_tagged(Viewport::exclude_from_scrolling_tag()));
+        let parent = tree
+            .semantics()
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.children.contains(&id))
+            .unwrap();
         assert_eq!(
-            node.is_tagged(Viewport::exclude_from_scrolling_tag()),
+            parent.is_tagged(Viewport::exclude_from_scrolling_tag()),
             excluded
         );
         let pane = tree
             .semantics()
             .iter()
             .map(|(_, node)| node)
-            .find(|node| node.children.contains(&id))
+            .find(|node| node.children.contains(&parent.id))
             .unwrap();
         assert_eq!(pane.state.has_implicit_scrolling, !excluded);
         assert_eq!(tree.diagnostics().rebuilds, rebuilds);

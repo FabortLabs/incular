@@ -3784,10 +3784,13 @@ impl WidgetTree {
             }
             None => {
                 !self.focus_semantics_boundary(element, entry)
+                    // A native header owner merges only the header flag,
+                    // so a labelled descendant keeps its own node.
                     && (!matches!(
                         policy,
                         SemanticTextMerge::HintAndValue { .. }
                             | SemanticTextMerge::NestedLabelAndHint
+                            | SemanticTextMerge::CompatibleNativeHeader
                     ) || element_own_label(entry).is_none()
                         || (policy == SemanticTextMerge::NestedLabelAndHint
                             && matches!(kind, WidgetKind::Text { .. })))
