@@ -32,9 +32,7 @@ fn watch_hints_match_components_and_ignore_unrelated_roots() {
     ] {
         assert!(!topology.matches_package(root, &root.join(path)), "{path}");
     }
-    assert!(
-        !topology.could_contain_package(root, &root.join("plugins/alpha/packages/berry/src"))
-    );
+    assert!(!topology.could_contain_package(root, &root.join("plugins/alpha/packages/berry/src")));
 }
 
 #[test]

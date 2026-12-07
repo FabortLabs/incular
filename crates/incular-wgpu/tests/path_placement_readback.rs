@@ -6,9 +6,7 @@
 use std::sync::Arc;
 
 use incular_core::{Color, Offset, Rect, Size, Transform};
-use incular_rendering::{
-    Brush, DisplayList, FillRule, LayerTree, PaintCommand, Path, Stroke,
-};
+use incular_rendering::{Brush, DisplayList, FillRule, LayerTree, PaintCommand, Path, Stroke};
 use incular_wgpu::{CapturedFrame, WgpuRenderer};
 
 fn renderer() -> Option<WgpuRenderer> {
@@ -38,10 +36,10 @@ fn capture(
     let mut tree = LayerTree::new();
     let root = tree.create_transform(Transform::IDENTITY);
     let placed = tree.create_transform(transform);
-    let picture = tree.create_picture(list, Rect::from_origin_size(
-        Offset::new(-1000., -1000.),
-        Size::new(2000., 2000.),
-    ));
+    let picture = tree.create_picture(
+        list,
+        Rect::from_origin_size(Offset::new(-1000., -1000.), Size::new(2000., 2000.)),
+    );
     tree.set_children(placed, vec![picture]);
     tree.set_children(root, vec![placed]);
     tree.set_root(root);
@@ -181,7 +179,13 @@ fn hairlines_ignore_translation_and_skip_invisible_widths() {
     };
     for ratio in [1., 2.] {
         let side = (16. * ratio) as u32;
-        let original = capture(&mut renderer, line(0.), Transform::IDENTITY, ratio, side * 2);
+        let original = capture(
+            &mut renderer,
+            line(0.),
+            Transform::IDENTITY,
+            ratio,
+            side * 2,
+        );
         assert!(ink(&original) > 0);
         let moved = capture(
             &mut renderer,
@@ -190,8 +194,17 @@ fn hairlines_ignore_translation_and_skip_invisible_widths() {
             ratio,
             side * 2,
         );
-        assert_eq!(window(&original, 0, 0, side), window(&moved, side, side, side));
-        let negative_zero = capture(&mut renderer, line(-0.), Transform::IDENTITY, ratio, side * 2);
+        assert_eq!(
+            window(&original, 0, 0, side),
+            window(&moved, side, side, side)
+        );
+        let negative_zero = capture(
+            &mut renderer,
+            line(-0.),
+            Transform::IDENTITY,
+            ratio,
+            side * 2,
+        );
         assert_eq!(negative_zero.rgba8, original.rgba8);
     }
     let negative = capture(&mut renderer, line(-1.), Transform::IDENTITY, 1., 32);

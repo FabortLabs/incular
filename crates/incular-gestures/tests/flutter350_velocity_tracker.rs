@@ -6,7 +6,6 @@ use std::time::Duration;
 use incular_core::{Offset, time::Instant};
 use incular_gestures::{VelocityTracker, VelocityTrackerKind};
 
-
 #[test]
 fn recorded_gestures_match_all_thirteen_flutter_release_velocities() {
     let trace = include_str!("fixtures/flutter350_velocity/trace.csv");
@@ -87,11 +86,11 @@ fn interrupted_motion_uses_only_the_samples_after_the_gap() {
     let mut tracker = VelocityTracker::new(VelocityTrackerKind::LeastSquares);
     for (time, x, y) in samples {
         tracker
-                    .try_add_position(
-            start + Duration::from_millis(time),
-            Offset::new(x as f32, y as f32),
-        )
-                    .unwrap();
+            .try_add_position(
+                start + Duration::from_millis(time),
+                Offset::new(x as f32, y as f32),
+            )
+            .unwrap();
     }
     let estimate = tracker.estimate_at(start + Duration::from_millis(140));
     for (actual, expected) in [
@@ -132,11 +131,11 @@ fn all_velocity_strategies_stop_after_samples_go_stale() {
         let mut tracker = VelocityTracker::new(kind);
         for seconds in 1..=10 {
             tracker
-                    .try_add_position(
-                start + Duration::from_secs(seconds),
-                Offset::new(0.0, -(seconds as f32)),
-            )
-                    .unwrap();
+                .try_add_position(
+                    start + Duration::from_secs(seconds),
+                    Offset::new(0.0, -(seconds as f32)),
+                )
+                .unwrap();
         }
         let estimate =
             tracker.estimate_at(start + Duration::from_secs(10) + Duration::from_millis(100));
@@ -151,8 +150,8 @@ fn ios_consistent_motion_gives_consistent_velocity() {
     for seconds in 1..=10 {
         let time = start + Duration::from_secs(seconds);
         tracker
-                    .try_add_position(time, Offset::new(0.0, -(seconds as f32)))
-                    .unwrap();
+            .try_add_position(time, Offset::new(0.0, -(seconds as f32)))
+            .unwrap();
         let velocity = tracker.estimate_at(time).pixels_per_second;
         if seconds >= 4 {
             assert_eq!(velocity, Offset::new(0.0, -1.0));

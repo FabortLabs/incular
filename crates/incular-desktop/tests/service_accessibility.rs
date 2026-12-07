@@ -10,8 +10,7 @@ use incular_widgets::{Semantics, SizedBox};
 #[test]
 fn platform_service_keeps_publishing_after_accesskit_deactivates() {
     let mut application =
-        Application::new(|_| Semantics::new(SizedBox::expand()).label("shared").into())
-            .unwrap();
+        Application::new(|_| Semantics::new(SizedBox::expand()).label("shared").into()).unwrap();
     let window = application.primary_window();
     let bounds = Constraints::tight(Size::new(400., 300.));
     // An AccessKit consumer has already collected the tree and is idle.

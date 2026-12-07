@@ -71,7 +71,13 @@ fn embedded_flutter_test_square_device_phase_control() {
     }
     let glyph = raster(&square_run(path, 28.), 0);
     assert_eq!((glyph.entry.width, glyph.entry.height), (28, 28));
-    assert!(glyph.bitmap.unwrap().iter().all(|&coverage| coverage == 255));
+    assert!(
+        glyph
+            .bitmap
+            .unwrap()
+            .iter()
+            .all(|&coverage| coverage == 255)
+    );
 }
 
 #[test]
@@ -86,5 +92,11 @@ fn embedded_flutter_test_square_fills_exact_device_rows() {
     // not 41 full rows bracketed by two half-coverage rows.
     assert_eq!((glyph.entry.width, glyph.entry.height), (42, 42));
     assert_eq!((glyph.entry.bearing_x, glyph.entry.bearing_y), (0, -10));
-    assert!(glyph.bitmap.unwrap().iter().all(|&coverage| coverage == 255));
+    assert!(
+        glyph
+            .bitmap
+            .unwrap()
+            .iter()
+            .all(|&coverage| coverage == 255)
+    );
 }

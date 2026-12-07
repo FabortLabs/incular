@@ -9,8 +9,7 @@ use std::{
 
 use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_rendering::{
-    Brush, Canvas, FillRule, GradientStops, LayerTree, Paint, Path, RRect, SweepGradient,
-    TileMode,
+    Brush, Canvas, FillRule, GradientStops, LayerTree, Paint, Path, RRect, SweepGradient, TileMode,
 };
 use incular_wgpu::WgpuRenderer;
 

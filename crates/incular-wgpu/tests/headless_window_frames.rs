@@ -146,7 +146,8 @@ fn morphology_caches_follow_the_content_of_a_same_size_crop() {
         + renderer.counters().effect_source_cache_misses;
     assert_eq!(frame(&mut renderer, &tree.flatten()).rgba8, first.rgba8);
     assert_eq!(
-        renderer.counters().effect_source_rerenders + renderer.counters().effect_source_cache_misses,
+        renderer.counters().effect_source_rerenders
+            + renderer.counters().effect_source_cache_misses,
         rendered
     );
 

@@ -43,7 +43,14 @@ fn alpha(frame: &CapturedFrame, x: u32, y: u32) -> u8 {
 }
 
 fn max_alpha(frame: &CapturedFrame) -> u8 {
-    frame.rgba8.as_chunks::<4>().0.iter().map(|pixel| pixel[3]).max().unwrap()
+    frame
+        .rgba8
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| pixel[3])
+        .max()
+        .unwrap()
 }
 
 /// The alpha ramp across the left edge at row 32, from the pinned Flutter
@@ -82,8 +89,8 @@ fn a_subpixel_rounded_border_does_not_leave_a_stronger_edge_than_flutter() {
     // Stay close to Flutter on the curve too. The shader estimates the
     // normal from a pixel quad; Skia's curve AA uses a different sampling
     // pattern from the straight part of the rim.
-    let corners =
-        [(18, 18), (17, 18), (19, 18), (18, 17), (18, 19), (19, 19)].map(|(x, y)| alpha(&thin, x, y));
+    let corners = [(18, 18), (17, 18), (19, 18), (18, 17), (18, 19), (19, 19)]
+        .map(|(x, y)| alpha(&thin, x, y));
     for (got, want) in corners.into_iter().zip([4, 0, 3, 0, 3, 0]) {
         assert!(got.abs_diff(want) <= 3, "thin corner alpha: {corners:?}");
     }

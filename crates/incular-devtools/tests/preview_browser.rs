@@ -66,7 +66,10 @@ fn chrome_wins_over_edge_listed_first() {
     let edge = browser(root.path(), "edge");
     let chrome = browser(root.path(), "chrome");
     assert_eq!(
-        select_browser([(BrowserFamily::Edge, edge), (BrowserFamily::Chrome, chrome.clone())]),
+        select_browser([
+            (BrowserFamily::Edge, edge),
+            (BrowserFamily::Chrome, chrome.clone())
+        ]),
         Some(chrome)
     );
 }

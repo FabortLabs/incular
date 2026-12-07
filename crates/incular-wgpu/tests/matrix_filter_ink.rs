@@ -137,8 +137,24 @@ fn clipped_rectangles_and_partly_clipped_ovals_keep_their_exact_ink() {
     let window = rect(0., 0., 12., 10.);
     let clip = rect(4., 3., 6., 6.);
     for ink in [Ink::Rect(bounds), Ink::Oval(bounds)] {
-        let filtered = capture(&mut renderer, ink, Some(clip), Transform::IDENTITY, MEDIUM, window, 1.);
-        let direct = capture(&mut renderer, ink, Some(clip), Transform::IDENTITY, None, window, 1.);
+        let filtered = capture(
+            &mut renderer,
+            ink,
+            Some(clip),
+            Transform::IDENTITY,
+            MEDIUM,
+            window,
+            1.,
+        );
+        let direct = capture(
+            &mut renderer,
+            ink,
+            Some(clip),
+            Transform::IDENTITY,
+            None,
+            window,
+            1.,
+        );
         assert_same(&filtered, &direct, "clipped ink");
         assert!(filtered.rgba8.iter().any(|&byte| byte != 0));
     }
@@ -182,7 +198,16 @@ fn a_rotated_source_clipped_by_the_target_keeps_all_eight_vertices() {
     for (x, y) in [(0, 0), (5, 0), (0, 5), (5, 5)] {
         assert!(alpha(x, y) < 48, "corner ({x}, {y}): {}", alpha(x, y));
     }
-    for (x, y) in [(0, 2), (0, 3), (5, 2), (5, 3), (2, 0), (3, 0), (2, 5), (3, 5)] {
+    for (x, y) in [
+        (0, 2),
+        (0, 3),
+        (5, 2),
+        (5, 3),
+        (2, 0),
+        (3, 0),
+        (2, 5),
+        (3, 5),
+    ] {
         assert!(alpha(x, y) > 200, "edge ({x}, {y}): {}", alpha(x, y));
     }
     assert_eq!(alpha(3, 3), 255);

@@ -77,7 +77,10 @@ fn shader_mask_preserves_rotated_overflow_without_alpha_as_coverage() {
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
     };
     let red = Color::rgba(255, 0, 0, 255);
-    assert_eq!(capture(&mut renderer, 0., red), [CLEAR, WHITE, RED, WHITE, RED]);
+    assert_eq!(
+        capture(&mut renderer, 0., red),
+        [CLEAR, WHITE, RED, WHITE, RED]
+    );
     assert_eq!(
         capture(&mut renderer, FRAC_PI_4, red),
         [CLEAR, WHITE, RED, WHITE, RED]
