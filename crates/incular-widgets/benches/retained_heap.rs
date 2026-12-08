@@ -1,5 +1,6 @@
 //! Requested heap bytes in a standalone process. Allocator metadata, native
-//! allocations and GPU memory are outside this measurement.
+//! allocations and GPU memory are outside this measurement. Prints
+//! `metric=value` pairs that `scripts/bench.py` records.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -138,7 +139,7 @@ fn main() {
         let extra = PEAK.load(Relaxed) - before;
         let calls = CALLS.load(Relaxed) - calls;
         println!(
-            "{name}_decode_peak={extra} tree_plus_decode={} decode_allocations={calls}",
+            "{name}_decode_peak={extra} {name}_tree_plus_decode={} {name}_decode_allocations={calls}",
             retained + extra
         );
         std::hint::black_box(preview);
@@ -159,6 +160,6 @@ fn main() {
             }
         });
         let calls = CALLS.load(Relaxed) - before;
-        println!("consumer_sources={source_count} allocation_requests={calls}");
+        println!("consumer_{source_count}_sources_allocations={calls}");
     }
 }

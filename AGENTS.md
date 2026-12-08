@@ -175,7 +175,9 @@ These are constraints of the platforms themselves, not project preferences:
   - Skip unchanged work with dirty flags and generations.
   - Watch the size of types that are stored in bulk: paint commands, layers,
     render kinds, semantic nodes.
-  - Measure before and after with `benchmarks/` or a profile.
+  - Measure before and after with a benchmark (`crates/<crate>/benches/`,
+    run with `python scripts/bench.py`; see `benchmarks/README.md`) or a
+    profile. CI's Benchmarks workflow compares every push with its parent.
 - **`unsafe`** is allowed where it pays for itself. Encapsulate it, write a
   `// SAFETY:` comment, and test it. The workspace denies
   `unsafe_op_in_unsafe_fn`.

@@ -6,6 +6,13 @@ a version and date when publishing.
 ## Unreleased
 
 ### Added
+- Benchmarks run in CI. The new Benchmarks workflow runs every crate
+  benchmark on each push and pull request and compares it with the previous
+  commit on the same runner. Each run records the machine it measured on
+  (CPU, RAM, GPUs, OS, compiler, load). `python scripts/bench.py` runs and compares
+  them locally, and `benchmarks/README.md` describes the layout. The
+  `message_allocations` and `retained_heap` allocation benchmarks now print
+  uniquely named `metric=value` pairs.
 - `incular-widgets`: application render boxes. Implement `RenderBox`
   (Flutter's `performLayout`, `computeDryLayout`, the four intrinsics,
   `computeDistanceToActualBaseline`, `computeDryBaseline`, `paint` and

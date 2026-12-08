@@ -1,0 +1,85 @@
+# Benchmarks
+
+Incular has two levels of benchmarks:
+
+- **Crate benchmarks** in `crates/<crate>/benches/`, which measure one
+  mechanism (layout, reconciliation, text shaping, the GPU renderer). CI runs
+  them on every push.
+- **Application benchmarks** in [`desktop/`](desktop/README.md), which run a
+  real application window against Electron on Windows. They need a GPU and a
+  desktop session, so they run by hand.
+
+## Crate benchmarks
+
+Each file in `benches/` is one Cargo bench target, declared in the crate's
+`Cargo.toml` with `harness = false` and starting with a `//!` comment that
+says what it measures. There are two kinds:
+
+| Kind | How it's written | What it reports |
+|---|---|---|
+| Timing | Criterion: `criterion_group!` / `criterion_main!` | Median time per iteration with a confidence interval |
+| Allocation | Its own `main` with a counting `#[global_allocator]` | Exact counts printed as `metric=value` pairs, one or more per line |
+
+Allocation metric names must be unique within their target. Names containing
+`allocations` are treated as counts that must not grow.
+
+[`scripts/bench.py`](../scripts/bench.py) finds every bench target through
+`cargo metadata` and tells the kinds apart by `criterion_main!`:
+
+```text
+python scripts/bench.py list
+python scripts/bench.py run --label before --out .tmp/bench            # every target
+python scripts/bench.py run --label after --out .tmp/bench --filter incular-widgets/
+python scripts/bench.py compare .tmp/bench/before.json .tmp/bench/after.json
+```
+
+`run` gives each target its own Criterion directory, so results are keyed
+`<crate>/<target>/<benchmark id>` and equal ids in different crates never
+collide. It uses 1 s of warm-up and 3 s of measurement per benchmark. To run
+one target with Criterion's full defaults, use
+`cargo bench -p <crate> --bench <target>`.
+
+Each result file also records the environment it was measured in:
+- **machine:** CPU model, logical and usable CPUs, RAM, and display adapters (including Vulkan drivers on Linux);
+- **OS and toolchain:** OS and version, `rustc` and LLVM versions;
+- **run:** the commit and whether the checkout was dirty, the load average, the start time and duration, and the GitHub runner image when in CI.
+
+`compare` shows both environments and warns when the CPU, RAM, OS or compiler differ, since such timings aren't comparable.
+
+`compare` flags a timing when its median moved by more than the threshold
+(10% by default) and the two confidence intervals don't overlap. It flags an
+allocation count whenever it grew. It exits with status 1 on any regression.
+
+## CI
+
+[`.github/workflows/benchmarks.yml`](../.github/workflows/benchmarks.yml)
+runs on every push to `master` and every pull request, separately from the
+build workflow. In one job on one `ubuntu-24.04` runner it benchmarks the
+new commit, then the commit it is compared with:
+
+- for a push, the previous head of the branch;
+- for a pull request, the base branch;
+- for a manual run, the `base` input (by default the parent commit).
+
+The comparison table is in the run's summary page. The raw results are
+uploaded as the `benchmarks-<sha>` artifact.
+
+Measuring both commits on the same machine back to back matters. Hosted
+runners are shared virtual machines on varying CPUs, so numbers from
+different runs differ by 5–15% with no code change. Within one job the
+noise is much smaller, but a change under the threshold still can't be told
+apart from noise. Confirm small wins locally.
+
+Hosted runners have no GPU. The `incular-wgpu` benchmarks render with Mesa
+lavapipe there, so in CI they track the renderer's CPU work (recording,
+batching, packing and uploads), not GPU time.
+
+## Adding a benchmark
+
+1. Add `benches/<name>.rs` with a `//!` comment saying what it measures.
+2. Add a `[[bench]]` entry with `name = "<name>"` and `harness = false` to the
+   crate's `Cargo.toml`. Add `criterion` to its dev-dependencies if it is a
+   timing benchmark.
+3. Keep setup outside the timed closure, and give each benchmark a stable id:
+   renaming an id loses its comparison for one run.
+4. Run `python scripts/bench.py run --label try --filter <crate>/<name>`.

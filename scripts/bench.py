@@ -1,0 +1,425 @@
+#!/usr/bin/env python3
+"""Run every workspace benchmark and compare two runs.
+
+Benchmarks live in `crates/<crate>/benches/` and come in two kinds:
+
+* timing benchmarks use Criterion (`criterion_main!`);
+* allocation benchmarks have their own `main` and print `metric=value`
+  pairs (allocation counts and heap bytes), which are exact rather than
+  timed.
+
+Usage:
+
+    python scripts/bench.py list
+    python scripts/bench.py run --label head --out .tmp/bench [--filter text] [--root dir]
+    python scripts/bench.py compare .tmp/bench/base.json .tmp/bench/head.json \
+        [--threshold 10] [--summary report.md]
+
+`run` writes `<out>/<label>.json`. Each benchmark target gets its own
+Criterion directory (`CRITERION_HOME`), so equal benchmark names in
+different crates never overwrite each other. Results are keyed
+`<crate>/<target>/<benchmark id>`.
+
+`compare` prints a Markdown table and exits with status 1 when a timing
+benchmark slowed down by more than the threshold with non-overlapping
+confidence intervals, or when an allocation metric grew.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+# The checkout whose benchmarks run; `--root` points it at another checkout
+# (CI benchmarks the base commit with this script from the head commit).
+ROOT = Path(__file__).resolve().parent.parent
+METRIC = re.compile(r"([A-Za-z][\w.]*)=(-?\d+(?:\.\d+)?)")
+# Short timing windows keep a full run under ~15 minutes; Criterion's
+# defaults (3 s warm-up, 5 s measurement) would take about twice as long
+# with no tighter intervals on a shared runner.
+CRITERION_ARGS = ["--warm-up-time", "1", "--measurement-time", "3", "--noplot"]
+
+
+def targets() -> list[dict]:
+    """Every bench target of the workspace, with its kind."""
+    metadata = json.loads(
+        subprocess.check_output(
+            ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ROOT
+        )
+    )
+    found = []
+    for package in metadata["packages"]:
+        for target in package["targets"]:
+            if "bench" not in target["kind"]:
+                continue
+            source = Path(target["src_path"]).read_text(encoding="utf-8")
+            found.append(
+                {
+                    "package": package["name"],
+                    "name": target["name"],
+                    "kind": "timing" if "criterion_main!" in source else "allocation",
+                    "features": target.get("required-features", []),
+                }
+            )
+    return sorted(found, key=lambda t: (t["package"], t["name"]))
+
+
+def cargo_bench(target: dict, extra: list[str], env: dict) -> subprocess.CompletedProcess:
+    command = ["cargo", "bench", "--locked", "-p", target["package"], "--bench", target["name"]]
+    if target["features"]:
+        command += ["--features", ",".join(target["features"])]
+    if extra:
+        command += ["--", *extra]
+    print("+", " ".join(command), flush=True)
+    return subprocess.run(command, cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE)
+
+
+def criterion_results(home: Path, label: str) -> dict:
+    """Median estimates Criterion saved under `label` in `home`."""
+    results = {}
+    for estimates in home.rglob(f"{label}/estimates.json"):
+        info = json.loads((estimates.parent / "benchmark.json").read_text(encoding="utf-8"))
+        median = json.loads(estimates.read_text(encoding="utf-8"))["median"]
+        interval = median["confidence_interval"]
+        results[info["full_id"]] = {
+            "ns": median["point_estimate"],
+            "low": interval["lower_bound"],
+            "high": interval["upper_bound"],
+        }
+    return results
+
+
+def command_output(*command: str) -> str | None:
+    try:
+        return subprocess.run(
+            command, cwd=ROOT, text=True, capture_output=True, timeout=30
+        ).stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def cpu_model() -> str | None:
+    system = platform.system()
+    if system == "Linux":
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    elif system == "Darwin":
+        return command_output("sysctl", "-n", "machdep.cpu.brand_string")
+    elif system == "Windows":
+        import winreg
+
+        key = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as handle:
+            return str(winreg.QueryValueEx(handle, "ProcessorNameString")[0]).strip()
+    return platform.processor() or None
+
+
+def memory_bytes() -> int | None:
+    system = platform.system()
+    if system == "Linux":
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) * 1024
+    elif system == "Darwin":
+        value = command_output("sysctl", "-n", "hw.memsize")
+        return int(value) if value else None
+    elif system == "Windows":
+        import ctypes
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [
+                ("length", ctypes.c_ulong),
+                ("load", ctypes.c_ulong),
+                ("total_physical", ctypes.c_ulonglong),
+                ("available_physical", ctypes.c_ulonglong),
+                ("total_page_file", ctypes.c_ulonglong),
+                ("available_page_file", ctypes.c_ulonglong),
+                ("total_virtual", ctypes.c_ulonglong),
+                ("available_virtual", ctypes.c_ulonglong),
+                ("available_extended_virtual", ctypes.c_ulonglong),
+            ]
+
+        status = MemoryStatus(length=ctypes.sizeof(MemoryStatus))
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return status.total_physical
+    return None
+
+
+def gpus() -> list[str] | None:
+    """Display adapters the OS reports. A runner without one renders the
+    incular-wgpu benchmarks in software (Mesa lavapipe on Linux)."""
+    system = platform.system()
+    if system == "Linux":
+        listing = command_output("lspci") or ""
+        found = [
+            line.split(": ", 1)[1]
+            for line in listing.splitlines()
+            if any(kind in line for kind in ("VGA", "3D controller", "Display controller"))
+        ]
+        icds = Path("/usr/share/vulkan/icd.d")
+        if icds.is_dir():
+            found += [f"Vulkan ICD {icd.stem}" for icd in sorted(icds.glob("*.json"))]
+        return found or None
+    if system == "Windows":
+        listing = command_output(
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "(Get-CimInstance Win32_VideoController).Name",
+        )
+        return listing.splitlines() if listing else None
+    if system == "Darwin":
+        listing = command_output("system_profiler", "SPDisplaysDataType") or ""
+        found = [line.split(":", 1)[1].strip() for line in listing.splitlines() if "Chipset Model" in line]
+        return found or None
+    return None
+
+
+def environment() -> dict:
+    """The machine and toolchain a run measured on, so results can be told apart."""
+    try:
+        cpu = cpu_model()
+    except OSError:
+        cpu = None
+    try:
+        memory = memory_bytes()
+    except (OSError, ValueError):
+        memory = None
+    load = os.getloadavg() if hasattr(os, "getloadavg") else None
+    rustc = command_output("rustc", "-vV") or ""
+    runner = {
+        name: os.environ[variable]
+        for name, variable in (
+            ("name", "RUNNER_NAME"),
+            ("image", "ImageOS"),
+            ("image_version", "ImageVersion"),
+            ("run", "GITHUB_RUN_ID"),
+        )
+        if os.environ.get(variable)
+    }
+    return {
+        "os": f"{platform.system()} {platform.release()}",
+        "os_version": platform.version(),
+        "arch": platform.machine(),
+        "cpu": cpu,
+        "logical_cpus": os.cpu_count(),
+        "usable_cpus": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
+        "memory_gib": round(memory / 2**30, 1) if memory else None,
+        "gpus": gpus(),
+        "load_average": [round(value, 2) for value in load] if load else None,
+        "rustc": next((line for line in rustc.splitlines() if line.startswith("rustc ")), None),
+        "llvm": next((line.split(": ", 1)[1] for line in rustc.splitlines() if line.startswith("LLVM version")), None),
+        "commit": command_output("git", "rev-parse", "HEAD"),
+        "dirty": bool(command_output("git", "status", "--porcelain", "--untracked-files=no")),
+        "python": platform.python_version(),
+        "runner": runner or None,
+        "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+
+def run(args: argparse.Namespace) -> int:
+    global ROOT
+    ROOT = Path(args.root).resolve()
+    out = Path(args.out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    report = {
+        "label": args.label,
+        "environment": environment(),
+        "timing": {},
+        "allocation": {},
+        "failed": [],
+    }
+    print("Environment:", json.dumps(report["environment"], indent=1), flush=True)
+    run_started = time.monotonic()
+    for target in targets():
+        key = f"{target['package']}/{target['name']}"
+        if args.filter and args.filter not in key:
+            continue
+        env = dict(os.environ)
+        started = time.monotonic()
+        if target["kind"] == "timing":
+            home = out / "criterion" / target["package"] / target["name"]
+            env["CRITERION_HOME"] = str(home)
+            done = cargo_bench(target, [*CRITERION_ARGS, "--save-baseline", args.label], env)
+            sys.stdout.write(done.stdout)
+            for name, value in criterion_results(home, args.label).items():
+                report["timing"][f"{key}/{name}"] = value
+        else:
+            done = cargo_bench(target, [], env)
+            sys.stdout.write(done.stdout)
+            for name, value in METRIC.findall(done.stdout):
+                report["allocation"][f"{key}/{name}"] = float(value)
+        if done.returncode != 0:
+            report["failed"].append(key)
+        print(f"  {key}: {time.monotonic() - started:.0f} s", flush=True)
+    report["environment"]["duration_s"] = round(time.monotonic() - run_started)
+    path = out / f"{args.label}.json"
+    path.write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
+    print(f"Wrote {path}: {len(report['timing'])} timings, {len(report['allocation'])} metrics")
+    if report["failed"]:
+        print("Failed benchmark targets:", ", ".join(report["failed"]), file=sys.stderr)
+        return 1
+    return 0
+
+
+def duration(ns: float) -> str:
+    for unit, scale in (("s", 1e9), ("ms", 1e6), ("µs", 1e3)):
+        if ns >= scale:
+            return f"{ns / scale:.3g} {unit}"
+    return f"{ns:.3g} ns"
+
+
+def environment_table(base: dict, head: dict) -> list[str]:
+    """Both runs' machines side by side, with a warning when they differ."""
+    old, new = base.get("environment") or {}, head.get("environment") or {}
+    if not old and not new:
+        return []
+    rows = ["| | Base | Head |", "|---|---|---|"]
+    for key in ("cpu", "logical_cpus", "memory_gib", "gpus", "os", "arch", "rustc", "commit", "load_average", "duration_s", "runner"):
+        a, b = old.get(key), new.get(key)
+        if a is None and b is None:
+            continue
+        rows.append(f"| {key} | {shown(key, a)} | {shown(key, b)} |")
+    lines = ["<details><summary>Environment</summary>\n", *rows, "\n</details>\n"]
+    machine = ("cpu", "logical_cpus", "memory_gib", "os", "rustc")
+    if old and new and any(old.get(key) != new.get(key) for key in machine):
+        lines.insert(
+            0,
+            "⚠️ **The two runs measured on different machines or toolchains; "
+            "timings are not comparable.**\n",
+        )
+    return lines
+
+
+def shown(key: str, value: object) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, list):
+        return ", ".join(str(item) for item in value)
+    if isinstance(value, dict):
+        return ", ".join(f"{name} {item}" for name, item in value.items())
+    return f"`{value}`" if key in ("commit", "rustc") else str(value)
+
+
+def compare(args: argparse.Namespace) -> int:
+    empty = {"label": "missing", "timing": {}, "allocation": {}, "failed": ["(no results)"]}
+    base_path = Path(args.base)
+    base = json.loads(base_path.read_text(encoding="utf-8")) if base_path.exists() else empty
+    head = json.loads(Path(args.head).read_text(encoding="utf-8"))
+    threshold = args.threshold / 100
+    lines, regressions = [], []
+
+    timing = []
+    for name in sorted(set(base["timing"]) | set(head["timing"])):
+        old, new = base["timing"].get(name), head["timing"].get(name)
+        if old is None or new is None:
+            timing.append((name, "new" if old is None else "removed", old, new, None))
+            continue
+        change = new["ns"] / old["ns"] - 1
+        separated = new["low"] > old["high"] or new["high"] < old["low"]
+        if separated and change > threshold:
+            verdict = "🔴 slower"
+            regressions.append(name)
+        elif separated and change < -threshold:
+            verdict = "🟢 faster"
+        else:
+            verdict = ""
+        timing.append((name, verdict, old, new, change))
+
+    allocation = []
+    for name in sorted(set(base["allocation"]) | set(head["allocation"])):
+        old, new = base["allocation"].get(name), head["allocation"].get(name)
+        if old == new:
+            continue
+        verdict = ""
+        if old is not None and new is not None:
+            grew = new > old
+            verdict = "🔴 more" if grew else "🟢 fewer"
+            if grew and "allocations" in name:
+                regressions.append(name)
+        allocation.append((name, verdict, old, new))
+
+    lines.append(f"## Benchmarks: `{base['label']}` → `{head['label']}`\n")
+    lines.append(
+        f"Timing: median, flagged beyond ±{args.threshold:g}% when the 95% confidence "
+        "intervals do not overlap. Allocation metrics are exact counts; only changed ones are listed.\n"
+    )
+    lines += environment_table(base, head)
+    for label, report in (("base", base), ("head", head)):
+        if report["failed"]:
+            lines.append(f"**Failed in {label}:** {', '.join(report['failed'])}\n")
+    flagged = [row for row in timing if row[1]]
+    lines.append(f"### Changed timings ({len(flagged)} of {len(timing)})\n")
+    if flagged:
+        lines += ["| Benchmark | Base | Head | Change | |", "|---|---:|---:|---:|---|"]
+        for name, verdict, old, new, change in flagged:
+            lines.append(
+                f"| `{name}` | {duration(old['ns']) if old else '—'} | "
+                f"{duration(new['ns']) if new else '—'} | "
+                f"{'' if change is None else f'{change:+.1%}'} | {verdict} |"
+            )
+    else:
+        lines.append("No timing changed beyond the noise threshold.")
+    lines.append(f"\n### Changed allocation metrics ({len(allocation)})\n")
+    if allocation:
+        lines += ["| Metric | Base | Head | |", "|---|---:|---:|---|"]
+        for name, verdict, old, new in allocation:
+            lines.append(f"| `{name}` | {'—' if old is None else f'{old:g}'} | {'—' if new is None else f'{new:g}'} | {verdict} |")
+    else:
+        lines.append("No allocation metric changed.")
+    lines.append("\n<details><summary>All timings</summary>\n")
+    lines += ["| Benchmark | Base | Head | Change |", "|---|---:|---:|---:|"]
+    for name, _, old, new, change in timing:
+        lines.append(
+            f"| `{name}` | {duration(old['ns']) if old else '—'} | "
+            f"{duration(new['ns']) if new else '—'} | "
+            f"{'' if change is None else f'{change:+.1%}'} |"
+        )
+    lines.append("\n</details>")
+
+    text = "\n".join(lines) + "\n"
+    print(text)
+    if args.summary:
+        with open(args.summary, "a", encoding="utf-8") as summary:
+            summary.write(text)
+    # A base that fails to build or run is reported, not held against head.
+    if regressions or head["failed"]:
+        print(f"{len(regressions)} regression(s): {', '.join(regressions)}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main() -> int:
+    # Reports use arrows and emoji; Windows consoles default to a code page.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("list", help="list benchmark targets")
+    runner = commands.add_parser("run", help="run benchmarks and save results")
+    runner.add_argument("--label", required=True, help="result name, e.g. base or head")
+    runner.add_argument("--out", default=".tmp/bench", help="results directory")
+    runner.add_argument("--filter", help="only targets whose <crate>/<target> contains this")
+    runner.add_argument("--root", default=str(ROOT), help="checkout to benchmark")
+    comparer = commands.add_parser("compare", help="compare two saved runs")
+    comparer.add_argument("base")
+    comparer.add_argument("head")
+    comparer.add_argument("--threshold", type=float, default=10, help="percent")
+    comparer.add_argument("--summary", help="append the Markdown report to this file")
+    args = parser.parse_args()
+    if args.command == "list":
+        for target in targets():
+            print(f"{target['kind']:<10} {target['package']}/{target['name']}")
+        return 0
+    return run(args) if args.command == "run" else compare(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
