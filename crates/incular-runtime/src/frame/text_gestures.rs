@@ -54,6 +54,8 @@ pub(super) struct MountedSystemContextMenu {
     owner: Option<(MountedTextInputConnection, SystemContextMenuController)>,
     commands: Vec<SystemContextMenuCommand>,
     watch: Option<SystemContextMenuWatch>,
+    /// The mounted `SystemContextMenu` widget driving this menu, if any.
+    widget: Option<incular_widgets::SystemContextMenuRequest>,
 }
 
 struct SystemContextMenuWatch {
@@ -987,15 +989,26 @@ impl Runtime {
         Option<incular_platform::SystemContextMenuCommand>,
         incular_platform::CheckedSystemContextMenuError,
     > {
-        use incular_platform::{
-            SystemContextMenuItem as Item, SystemContextMenuItemRequest as Request,
-        };
         if requests.is_empty() {
             return Ok(None);
         }
         let (field, client, rect) = self.checked_system_context_menu_target()?;
+        let items = self.resolve_system_context_menu_requests(field, requests);
+        Ok(menus.show_with_items(controller, Some(client), rect, items)?)
+    }
+
+    /// Resolves item requests against `field`'s localizations: missing Look
+    /// Up, Search Web and Share titles get the field's labels.
+    fn resolve_system_context_menu_requests(
+        &self,
+        field: ElementId,
+        requests: Vec<incular_platform::SystemContextMenuItemRequest>,
+    ) -> Vec<incular_platform::SystemContextMenuItem> {
+        use incular_platform::{
+            SystemContextMenuItem as Item, SystemContextMenuItemRequest as Request,
+        };
         let label = |kind| self.adaptive_text_menu_label(field, kind);
-        let items = requests
+        requests
             .into_iter()
             .map(|request| match request {
                 Request::Exact(item) => item,
@@ -1005,8 +1018,72 @@ impl Runtime {
                 }
                 Request::LocalizedShare => Item::Share(label(ContextMenuButtonType::Share)),
             })
-            .collect();
-        Ok(menus.show_with_items(controller, Some(client), rect, items)?)
+            .collect()
+    }
+
+    /// The items the open native menu shows for `field`: a mounted
+    /// `SystemContextMenu` widget's own list, or the editor defaults.
+    fn system_context_menu_items(
+        &mut self,
+        field: ElementId,
+    ) -> Vec<incular_platform::SystemContextMenuItem> {
+        let requested = self
+            .mounted_system_context_menu
+            .as_ref()
+            .and_then(|state| state.widget.as_ref())
+            .and_then(|widget| widget.items.clone());
+        match requested {
+            Some(requests) => self.resolve_system_context_menu_requests(field, requests),
+            None => self.default_system_context_menu_items(field),
+        }
+    }
+
+    /// Flutter `SystemContextMenu`: follows the widget a focused field's
+    /// context-menu builder mounted. A newly mounted (or changed) widget
+    /// shows its menu; an unmounted one hides it. Selection changes then
+    /// move the open menu through [`Self::sync_mounted_system_context_menu`].
+    fn sync_system_context_menu_widget(&mut self) {
+        let request = self.focused.and_then(|field| {
+            let request = self
+                .tree
+                .text_field_toolbar_state(field)?
+                .system_context_menu_request()?;
+            Some((field, request))
+        });
+        let current = self
+            .mounted_system_context_menu
+            .as_ref()
+            .and_then(|state| state.widget.as_ref());
+        let Some((field, request)) = request else {
+            if current.is_some() {
+                let state = self.mounted_system_context_menu.as_mut().unwrap();
+                state.widget = None;
+                state.close();
+            }
+            return;
+        };
+        if current == Some(&request) {
+            return;
+        }
+        let state = self
+            .mounted_system_context_menu
+            .get_or_insert_with(Default::default);
+        state.close();
+        let show = request.items.as_ref().is_none_or(|items| !items.is_empty());
+        state.widget = Some(request);
+        // An empty list mounts without a menu; so does a field the host
+        // cannot show one for.
+        let Ok((target, client, _)) = self.checked_system_context_menu_target() else {
+            return;
+        };
+        if !show || target != field {
+            return;
+        }
+        let state = self.mounted_system_context_menu.as_mut().unwrap();
+        state.owner = Some((
+            MountedTextInputConnection { client, target },
+            SystemContextMenuController::new(),
+        ));
     }
 
     fn checked_system_context_menu_target(
@@ -1041,6 +1118,7 @@ impl Runtime {
         let state = self
             .mounted_system_context_menu
             .get_or_insert_with(Default::default);
+        state.widget = None;
         if state
             .owner
             .as_ref()
@@ -1067,6 +1145,7 @@ impl Runtime {
     }
 
     pub(super) fn sync_mounted_system_context_menu(&mut self) {
+        self.sync_system_context_menu_widget();
         let Some(connection) = self
             .mounted_system_context_menu
             .as_ref()
@@ -1088,7 +1167,7 @@ impl Runtime {
             return;
         };
         let rect = self.tree.editable_selection_menu_rect(connection.target);
-        let items = rect.map(|_| self.default_system_context_menu_items(connection.target));
+        let items = rect.map(|_| self.system_context_menu_items(connection.target));
         let state = self.mounted_system_context_menu.as_mut().unwrap();
         state.watch(controller, self.scheduler.borrow().visual_update_notifier());
         if let (Some(rect), Some(items)) = (rect, items)
@@ -1144,13 +1223,18 @@ impl Runtime {
             return SystemContextMenus::default().handle_platform_message(payload);
         };
         let handled = state.menus.handle_platform_message(payload)?;
-        if handled
-            && state
-                .owner
-                .as_ref()
-                .is_some_and(|(_, owner)| !state.menus.is_visible(owner))
-        {
+        let dismissed = state
+            .owner
+            .as_ref()
+            .filter(|(_, owner)| handled && !state.menus.is_visible(owner))
+            .map(|(connection, _)| connection.target);
+        if let Some(field) = dismissed {
             state.close();
+            // Flutter `SystemContextMenu.onSystemHide`: the widget's field
+            // hides its toolbar, which unmounts the widget.
+            if state.widget.is_some() {
+                self.hide_text_field_toolbar_only(field);
+            }
         }
         Ok(handled)
     }

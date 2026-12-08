@@ -1104,3 +1104,14 @@ the desktop host styles it, and tooltips never activate. This closes 22
 kind, and mounting dialog and satellite windows. The eight
 windowing-disabled cases stay open (typed `Unsupported` errors instead
 of a thrown `UnsupportedError`).
+
+## 2026-12-08: system context menu widget
+
+Incular: 8,647 of 8,856 original Flutter cases compared (97.64%); 8,030 match.
+
+`SystemContextMenu` is now a widget a field's context-menu builder
+returns, as in Flutter. The runtime shows the native menu while it is
+mounted, moves it with the selection, hides it with the toolbar, and a
+platform dismissal hides the toolbar that mounted it. This closes four
+`system_context_menu_test.dart` cases (:113, :227, :295, :478): show and
+hide, an empty item list, default titles, and multiple instances.

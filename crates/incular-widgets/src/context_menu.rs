@@ -520,6 +520,7 @@ pub struct TextContextMenu {
     pub button_items: Vec<ContextMenuButtonItem>,
     spell_check_span: Option<incular_platform::SuggestionSpan>,
     hide: Rc<dyn Fn()>,
+    owner: Weak<TextContextMenuState>,
 }
 
 impl TextContextMenu {
@@ -535,7 +536,13 @@ impl TextContextMenu {
             button_items,
             spell_check_span: None,
             hide,
+            owner: Weak::new(),
         }
+    }
+
+    /// The field menu state this presentation belongs to.
+    pub(crate) fn owner(&self) -> Weak<TextContextMenuState> {
+        self.owner.clone()
     }
 
     /// The misspelled range and replacements for a suggestions toolbar.
@@ -575,6 +582,7 @@ pub struct TextContextMenuState {
     revision: RefCell<Rc<Cell<u64>>>,
     incarnation: Cell<u64>,
     disposed: Cell<bool>,
+    system_menu: RefCell<Option<crate::SystemContextMenuRequest>>,
 }
 
 impl RetainedState for TextContextMenuState {
@@ -607,6 +615,32 @@ impl TextContextMenuState {
             revision: RefCell::new(revision),
             incarnation: Cell::new(0),
             disposed: Cell::new(false),
+            system_menu: RefCell::new(None),
+        }
+    }
+
+    /// The native menu a mounted [`SystemContextMenu`](crate::SystemContextMenu)
+    /// in this field's toolbar asks for.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn system_context_menu_request(&self) -> Option<crate::SystemContextMenuRequest> {
+        self.system_menu.borrow().clone()
+    }
+
+    pub(crate) fn request_system_context_menu(&self, request: crate::SystemContextMenuRequest) {
+        let mut current = self.system_menu.borrow_mut();
+        if current.as_ref() != Some(&request) {
+            *current = Some(request);
+        }
+    }
+
+    pub(crate) fn withdraw_system_context_menu(&self, mount: u64) {
+        let mut current = self.system_menu.borrow_mut();
+        if current
+            .as_ref()
+            .is_some_and(|request| request.mount == mount)
+        {
+            *current = None;
         }
     }
 
@@ -750,6 +784,7 @@ impl TextContextMenuState {
             button_items,
             spell_check_span,
             hide,
+            owner: weak.clone(),
         }));
         claim_context_menu(
             &self.owner,

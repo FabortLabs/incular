@@ -69,6 +69,7 @@ mod selection_overlay;
 mod slotted_layout;
 mod stateful_builder;
 mod status_transition;
+mod system_context_menu;
 mod text_selection_gestures;
 mod text_selection_handles;
 pub use dx::motion;
@@ -592,6 +593,9 @@ pub use stateful_builder::{
     DependencyEffect, MountedState, StateSetter, StateSetterError, StatefulBuilder,
 };
 pub use status_transition::StatusTransitionWidget;
+pub use system_context_menu::SystemContextMenu;
+#[doc(hidden)]
+pub use system_context_menu::SystemContextMenuRequest;
 pub use text_selection_gestures::{
     TextSelectionGestureCallbacks, TextSelectionGestureDetector,
     TextSelectionGestureDetectorBuilder,

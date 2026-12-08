@@ -6,6 +6,14 @@ a version and date when publishing.
 ## Unreleased
 
 ### Added
+- `incular-widgets`: `SystemContextMenu`, Flutter's widget for the
+  platform's own text editing menu. Return
+  `SystemContextMenu::editable_text(menu)` from a field's
+  `context_menu_builder`: the runtime shows the native (iOS) menu while the
+  widget is mounted, moves it with the selection, and hides it when the
+  toolbar hides. `items(...)` picks the entries; untitled Look Up, Search
+  Web and Share requests get the field's localized labels, and an empty list
+  shows nothing. A platform dismissal hides the field's toolbar.
 - `incular-platform`: `WindowKind` (`Regular`, `Dialog`, `Tooltip`, `Popup`,
   `Satellite`), Flutter's window controller classes, set with
   `WindowOptions::with_kind`. The desktop host makes popups and tooltips

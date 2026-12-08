@@ -159,20 +159,19 @@ variants. The browser-only :65 case is compared separately below.
   rectangles and custom actions. The platform's separate dismiss
   message clears the active owner and invalidates its callbacks;
   IDs from the first field cannot dispatch into the second.
-- **:113/:227/:478** remain partial. The separate Flutter widget
-  can mount with a supplied item list, including an empty one, and
-  coordinates the identities of multiple widget instances. Incular
-  has a runtime-owned toolbar for the focused editor and lower-level
-  explicit commands, not that standalone widget lifecycle.
-- **:295** remains partial for the separate mounted toolbar widget.
-  The original iOS variant passed unchanged. The checked native editor
-  now resolves a requested default title for explicitly chosen Look Up,
-  Search Web, and Share items against the mounted field's localizations.
-  In the English test, the observed wire list is Copy (no title key)
-  followed by Share (title "Share"), like the original. A French
-  control proves that ordered defaults come from the closest catalog,
-  an explicit empty title stays empty, and showing and hiding does not
-  move focus or change the selection or input connection.
+- **:113/:227/:295/:478** now pair with the `SystemContextMenu` widget
+  (`flutter350_system_context_menu_widget` in `incular-runtime`). A
+  field's context-menu builder returns it, exactly like the originals.
+  Showing the toolbar mounts it and sends one show request with the
+  editor's default items at the collapsed caret; a selection change moves
+  the open menu; hiding the toolbar unmounts it and sends one hide, without
+  moving focus or the selection. An empty list mounts the widget and sends
+  nothing. Requested items keep their order: Copy stays untitled, an
+  untitled Share gets the field's "Share" label and a titled one keeps its
+  own. The platform's dismiss message hides the first field's toolbar
+  (unmounting its widget, with no echoed hide), and the second field's
+  toolbar then mounts only its own widget and sends its own show.
+
 - **:35/:750** now compare a real checked activation; see
   [native editor capability guard](#native-editor-capability-guard).
 

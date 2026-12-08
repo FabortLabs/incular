@@ -1350,6 +1350,8 @@ mod flutter350_static_drag_edges;
 mod flutter350_status_transition;
 #[path = "flutter350_structured_binary_assets.rs"]
 mod flutter350_structured_binary_assets;
+#[path = "flutter350_system_context_menu_widget.rs"]
+mod flutter350_system_context_menu_widget;
 #[path = "flutter350_system_font_notifications.rs"]
 mod flutter350_system_font_notifications;
 #[path = "flutter350_system_overlay_annotations_parity.rs"]
