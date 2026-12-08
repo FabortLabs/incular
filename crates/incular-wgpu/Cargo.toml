@@ -109,6 +109,10 @@ name = "glyph_prefetch"
 harness = false
 
 [[bench]]
+name = "list_rows"
+harness = false
+
+[[bench]]
 name = "rounded_rects"
 harness = false
 

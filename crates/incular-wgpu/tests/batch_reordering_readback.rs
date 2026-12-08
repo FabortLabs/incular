@@ -338,12 +338,10 @@ fn an_icon_over_a_label_keeps_its_place_after_the_label() {
     };
     let reference = capture(&mut gpu, scene(true));
     let unmoved = capture(&mut gpu, scene(false));
+    // Each icon stays after its own label. Labels may still move back past
+    // earlier rows' icons, which lets those icons draw together; the
+    // pixels are what must not change.
     assert_same_pixels("icon over text", &unmoved, &reference);
-    assert_eq!(
-        unmoved.path_draw_calls(),
-        ROWS as u64,
-        "an icon that covers the label before it must not move ahead of it"
-    );
 }
 
 #[test]
@@ -399,6 +397,102 @@ fn backgrounds_move_past_text_whose_lines_they_miss() {
         reordered.draw_calls(),
         2,
         "one chip draw and one text draw, against {} unmerged",
+        reference.draw_calls()
+    );
+}
+
+/// A row of three kinds: a rounded background, then `accent_first`'s order
+/// of a hard accent bar and a label.
+fn three_kind_rows(isolated: bool, run: &Arc<GlyphRun>, accent_first: bool) -> DisplayList {
+    rows(isolated, |list, index| {
+        let origin = row_rect(index).origin;
+        list.push(PaintCommand::RRect {
+            rrect: RRect::uniform(
+                Rect::from_origin_size(
+                    origin + Offset::new(2., 1.),
+                    Size::new(WIDTH - 4., ROW - 2.),
+                ),
+                5.,
+            ),
+            brush: Brush::Solid(shade(index)),
+        });
+        let accent = |list: &mut DisplayList| {
+            list.push(PaintCommand::Rect {
+                rect: Rect::from_origin_size(origin + Offset::new(6., 5.), Size::new(4., 10.)),
+                color: Color::rgba(200, 40, 40, 255),
+            });
+        };
+        if accent_first {
+            accent(list);
+        }
+        text(list, run, origin + Offset::new(24., 2.));
+        if !accent_first {
+            accent(list);
+        }
+    })
+}
+
+#[test]
+fn rows_of_three_kinds_draw_once_per_kind() {
+    let Some(mut gpu) = renderer("three-kind rows") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    let run = label(&mut engine, "Row label");
+    for accent_first in [true, false] {
+        let reference = capture(&mut gpu, three_kind_rows(true, &run, accent_first));
+        let merged = capture(&mut gpu, three_kind_rows(false, &run, accent_first));
+        assert_same_pixels("three-kind rows", &merged, &reference);
+        // Each row's background, accent and label join the first row's
+        // batches, looking back past the other two kinds.
+        assert_eq!(
+            merged.draw_calls(),
+            3,
+            "accent first: {accent_first}; reference drew {}",
+            reference.draw_calls()
+        );
+    }
+}
+
+#[test]
+fn rows_with_path_icons_draw_once_per_kind() {
+    let Some(mut gpu) = renderer("icon rows with backgrounds") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    let run = label(&mut engine, "Inbox");
+    let path = icon();
+    let scene = |isolated| {
+        rows(isolated, |list, index| {
+            let origin = row_rect(index).origin;
+            list.push(PaintCommand::RRect {
+                rrect: RRect::uniform(
+                    Rect::from_origin_size(
+                        origin + Offset::new(1., 1.),
+                        Size::new(WIDTH - 2., ROW - 2.),
+                    ),
+                    4.,
+                ),
+                brush: Brush::Solid(shade(index)),
+            });
+            // Inset so the next row's background stays clear of the
+            // icon's antialiased edge.
+            translated(list, origin + Offset::new(5., 3.), |list| {
+                fill(list, path.clone(), Color::rgba(40, 120, 60, 255));
+            });
+            text(list, &run, origin + Offset::new(28., 2.));
+        })
+    };
+    let reference = capture(&mut gpu, scene(true));
+    let merged = capture(&mut gpu, scene(false));
+    assert_same_pixels("icon rows with backgrounds", &merged, &reference);
+    // Backgrounds move back past the icons and labels, icons past the
+    // labels: one rounded draw, one instanced path draw, one text draw.
+    assert_eq!(merged.path_draw_calls(), 1);
+    assert_eq!(
+        merged.draw_calls(),
+        3,
+        "reference drew {}",
         reference.draw_calls()
     );
 }

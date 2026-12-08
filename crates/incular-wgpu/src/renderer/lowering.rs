@@ -1460,6 +1460,7 @@ impl WgpuRenderer {
                                 },
                                 filter: None,
                                 instance,
+                                bounds: BatchBounds::UNKNOWN,
                             });
                         }
                     }
@@ -3561,6 +3562,7 @@ impl WgpuRenderer {
             gradient: None,
             instance,
             filter: None,
+            bounds: BatchBounds::UNKNOWN,
         });
         true
     }
@@ -3776,9 +3778,12 @@ impl WgpuRenderer {
             )
         }) {
             Some(instances) if instances.is_empty() => Vec::new(),
+            // Scanned rectangles are only ever followed by more of the
+            // scan's own output: nothing needs to move past them.
             Some(instances) => vec![DrawBatch::Rectangles {
                 clip: ClipState::Unbounded,
                 instances,
+                bounds: BatchBounds::UNKNOWN,
             }],
             None => self.lower_commands(
                 commands,

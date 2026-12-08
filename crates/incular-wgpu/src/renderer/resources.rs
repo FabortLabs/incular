@@ -238,70 +238,73 @@ impl WgpuRenderer {
             gradient: gradient_id,
             filter: None,
             instance,
+            bounds: BatchBounds::UNKNOWN,
         };
         self.push_path(batches, batch);
     }
 
-    /// Pushes a path batch. Rows that pair an icon with a label alternate
-    /// path and text batches. An icon that no label before it touches moves
-    /// ahead of that label, next to the previous identical icon, so the
-    /// encoder draws the icons as one instanced draw.
-    fn push_path(&self, batches: &mut Vec<DrawBatch>, batch: DrawBatch) {
-        if self.path_moves_past_label(batches, &batch) {
-            batches.insert(batches.len() - 1, batch);
-        } else {
-            batches.push(batch);
-        }
-    }
-
-    fn path_moves_past_label(&self, batches: &[DrawBatch], batch: &DrawBatch) -> bool {
+    /// Pushes a path batch. A path whose paint has known bounds joins the
+    /// last identical path among the batches before it when it may move
+    /// ahead of the batches since ([`joined_batch`]): rows that pair an
+    /// icon with a background and a label then draw their icons as one
+    /// instanced draw, and later draws may move past it in turn.
+    fn push_path(&self, batches: &mut Vec<DrawBatch>, mut batch: DrawBatch) {
         let DrawBatch::Path {
             clip,
             key,
             gradient,
             filter: None,
             instance,
-        } = batch
+            bounds,
+        } = &mut batch
         else {
-            return false;
+            batches.push(batch);
+            return;
         };
-        let [
-            ..,
-            DrawBatch::Path {
-                clip: previous_clip,
-                key: previous_key,
-                gradient: previous_gradient,
-                filter: None,
-                instance: previous,
-            },
-            DrawBatch::Glyphs {
-                bounds,
-                instances: glyphs,
-                ..
-            },
-        ] = batches
-        else {
-            return false;
+        let Some(device) = self.path_paint_bounds(*key, instance) else {
+            batches.push(batch);
+            return;
         };
-        // A convex scan keeps its antialiased edge inside its cover quad.
-        // A mesh qualifies only as a plain fill or stroke under a uniform
-        // axis-aligned scale: its antialiasing fringe then reaches at most
-        // two device pixels past the mesh, which the pad covers along with
-        // glyph filtering. Convex scans and meshes never share a draw.
+        *bounds = BatchBounds::new(device, instance.slot);
+        let convex = instance.options[2] != 0.;
+        let joined = joined_batch(batches, device, PATH_FRINGE, instance.slot, |previous| {
+            matches!(
+                previous,
+                DrawBatch::Path {
+                    clip: previous_clip,
+                    key: previous_key,
+                    gradient: previous_gradient,
+                    filter: None,
+                    instance: previous,
+                    ..
+                } if previous_clip == clip
+                    && previous_key == key
+                    && previous_gradient == gradient
+                    // Convex scans and meshes never share a draw.
+                    && (previous.options[2] != 0.) == convex
+            )
+        });
+        match joined {
+            Some(index) => batches.insert(index + 1, batch),
+            None => batches.push(batch),
+        }
+    }
+
+    /// Device bounds of `instance`'s paint, for the paths whose paint stays
+    /// within [`PATH_FRINGE`] of them. A convex scan keeps its antialiased
+    /// edge inside its cover quad. A mesh qualifies only as a plain fill or
+    /// stroke under a uniform axis-aligned scale: its antialiasing fringe
+    /// then reaches at most two device pixels past the mesh.
+    fn path_paint_bounds(&self, key: PathMeshKey, instance: &GpuPathInstance) -> Option<[f32; 4]> {
         let convex = instance.options[2] != 0.;
         let [a, b, c, d] = instance.affine;
-        same_slot(glyphs, instance.slot)
-            && previous_clip == clip
-            && previous_key == key
-            && previous_gradient == gradient
-            && (previous.options[2] != 0.) == convex
-            && (convex || (instance.options[1] == 0. && b == 0. && c == 0. && a == d && a > 0.))
-            && self.gpu_path_cache.get(key).is_some_and(|mesh| {
-                !bounds.touches(
-                    quad_bounds(mesh.bounds, instance.affine, &instance.translation),
-                    4.,
-                )
-            })
+        let plain = instance.options[1] == 0. && b == 0. && c == 0. && a == d && a > 0.;
+        if key.kind == PathMeshKind::VertexList || !(convex || plain) {
+            return None;
+        }
+        let mesh = self.gpu_path_cache.get(&key)?;
+        let bounds = quad_bounds(mesh.bounds, instance.affine, &instance.translation);
+        (!bounds.iter().any(|edge| edge.is_nan())).then_some(bounds)
     }
 
     #[expect(
@@ -405,6 +408,7 @@ impl WgpuRenderer {
                 gradient,
                 filter: Some(filter),
                 instance,
+                bounds: BatchBounds::UNKNOWN,
             });
         };
         let mask = GpuColorMatrixParams {
@@ -482,6 +486,7 @@ impl WgpuRenderer {
                 gradient: None,
                 instance,
                 filter: None,
+                bounds: BatchBounds::UNKNOWN,
             };
             self.push_path(batches, batch);
         }

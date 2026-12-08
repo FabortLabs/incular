@@ -29,6 +29,16 @@ a version and date when publishing.
   new `glyph_prefetch` benchmark, a scrolled list's visible frames
   rasterize 205 masks instead of 1,489, and the worst frame 5 instead
   of 101.
+- List rows that paint several kinds of draw now share one draw per kind.
+  The WGPU renderer let a draw join a matching batch only when at most one
+  text batch lay between them, so a row of background, icon and label cost
+  three draws per row. A draw now looks back up to four draws for a batch
+  of its kind and joins it when it touches nothing painted since:
+  rectangle, rounded-rectangle, image, text and plain path batches all
+  keep device bounds for this test, and identical vector icons join the
+  previous run so they draw as one instanced draw. Pixels are unchanged.
+  In the new `list_rows` benchmark, 100 rows draw 3 times per frame
+  instead of 300 (6 with vector icons), and the frame takes 5% less.
 - `incular-widgets`: application render boxes. Implement `RenderBox`
   (Flutter's `performLayout`, `computeDryLayout`, the four intrinsics,
   `computeDistanceToActualBaseline`, `computeDryBaseline`, `paint` and

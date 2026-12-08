@@ -157,7 +157,11 @@ fn clip_key(clip: ClipState) -> [u32; 5] {
 fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32) {
     for batch in cached {
         match batch {
-            DrawBatch::Rectangles { clip, instances } => append_all(
+            DrawBatch::Rectangles {
+                clip,
+                instances,
+                bounds: cached,
+            } => append_all(
                 batches,
                 instances,
                 |batches, instance| append_rectangle(batches, *clip, instance, scale),
@@ -165,7 +169,9 @@ fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32) {
                     DrawBatch::Rectangles {
                         clip: old,
                         instances,
+                        bounds,
                     } if old == clip => {
+                        bounds.extend(cached);
                         instances.extend_from_slice(rest);
                         true
                     }
@@ -209,6 +215,7 @@ fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32) {
                 clip,
                 instances,
                 filter: None,
+                bounds: cached,
             } => append_all(
                 batches,
                 instances,
@@ -222,7 +229,9 @@ fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32) {
                         clip: old_clip,
                         instances,
                         filter: None,
+                        bounds,
                     } if old_image == image && old_sampling == sampling && old_clip == clip => {
+                        bounds.extend(cached);
                         instances.extend_from_slice(rest);
                         true
                     }
@@ -233,6 +242,7 @@ fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32) {
                 clip,
                 gradient,
                 instances,
+                bounds: cached,
             } => append_all(
                 batches,
                 instances,
@@ -242,7 +252,9 @@ fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32) {
                         clip: old_clip,
                         gradient: old_gradient,
                         instances,
+                        bounds,
                     } if old_clip == clip && old_gradient == gradient => {
+                        bounds.extend(cached);
                         instances.extend_from_slice(rest);
                         true
                     }

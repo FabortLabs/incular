@@ -87,7 +87,9 @@ impl WgpuRenderer {
         }
         for batch in batches.iter() {
             match batch {
-                DrawBatch::Rectangles { clip, instances } if *clip != ClipState::Empty => {
+                DrawBatch::Rectangles {
+                    clip, instances, ..
+                } if *clip != ClipState::Empty => {
                     for instance in instances {
                         streams[0].extend_from_slice(bytemuck::bytes_of(&logical_instance(
                             *instance,
@@ -111,6 +113,7 @@ impl WgpuRenderer {
                     clip,
                     gradient,
                     instances,
+                    ..
                 } if *clip != ClipState::Empty => {
                     if gradient.is_some() {
                         streams[3].extend_from_slice(bytemuck::cast_slice(instances));
@@ -634,6 +637,7 @@ impl WgpuRenderer {
                     gradient,
                     instance,
                     filter,
+                    ..
                 } => {
                     // Repeated icons, glyph-like shapes and convex scans lower
                     // to adjacent batches over one cached mesh. Their
@@ -650,6 +654,7 @@ impl WgpuRenderer {
                             gradient: next_gradient,
                             filter: None,
                             instance: next_instance,
+                            ..
                         }) = pending.peek()
                             && clip == run_clip
                             && next == key

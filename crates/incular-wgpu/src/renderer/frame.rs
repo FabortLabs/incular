@@ -39,7 +39,9 @@ impl FrameTally {
                 if instance.options[3] != PRECISE_OPACITY_RESTORE
         ) && batch_reads_destination(batch);
         match batch {
-            DrawBatch::Rectangles { clip, instances } if *clip != ClipState::Empty => {
+            DrawBatch::Rectangles {
+                clip, instances, ..
+            } if *clip != ClipState::Empty => {
                 self.rectangles += instances.len();
             }
             DrawBatch::Glyphs {

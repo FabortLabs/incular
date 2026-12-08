@@ -140,6 +140,7 @@ fn take(batch: &mut DrawBatch) -> DrawBatch {
         DrawBatch::Rectangles {
             clip: ClipState::Empty,
             instances: Vec::new(),
+            bounds: BatchBounds::UNKNOWN,
         },
     )
 }

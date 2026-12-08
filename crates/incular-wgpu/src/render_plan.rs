@@ -90,6 +90,7 @@ pub(crate) enum DrawBatch {
     Rectangles {
         clip: ClipState,
         instances: Vec<RectangleInstance>,
+        bounds: BatchBounds,
     },
     Glyphs {
         clear: bool,
@@ -106,11 +107,13 @@ pub(crate) enum DrawBatch {
         clip: ClipState,
         instances: Vec<GpuImageInstance>,
         filter: Option<std::sync::Arc<ImagePaintFilter>>,
+        bounds: BatchBounds,
     },
     RoundedRects {
         clip: ClipState,
         gradient: Option<GradientId>,
         instances: Vec<GpuRRectInstance>,
+        bounds: BatchBounds,
     },
     /// Kept as individual commands so cached geometry can interleave with all
     /// other painter operations without global pipeline reordering.
@@ -120,6 +123,9 @@ pub(crate) enum DrawBatch {
         gradient: Option<GradientId>,
         instance: GpuPathInstance,
         filter: Option<std::sync::Arc<SourcePaintFilter>>,
+        /// Device bounds of the mesh's paint, or [`BatchBounds::UNKNOWN`]
+        /// for a path draws must not move past.
+        bounds: BatchBounds,
     },
     StencilRRect {
         clip: ClipState,
@@ -574,9 +580,9 @@ pub(crate) fn intersect_clip_with_rect(clip: ClipState, next: ClipRect) -> ClipS
 
 pub(crate) fn batches_have_content(batches: &[DrawBatch]) -> bool {
     batches.iter().any(|batch| match batch {
-        DrawBatch::Rectangles { clip, instances } if *clip != ClipState::Empty => {
-            !instances.is_empty()
-        }
+        DrawBatch::Rectangles {
+            clip, instances, ..
+        } if *clip != ClipState::Empty => !instances.is_empty(),
         DrawBatch::RoundedRects {
             clip, instances, ..
         } if *clip != ClipState::Empty => !instances.is_empty(),
@@ -605,9 +611,9 @@ pub(crate) fn count_rectangles(batches: &[DrawBatch]) -> usize {
     batches
         .iter()
         .map(|batch| match batch {
-            DrawBatch::Rectangles { clip, instances } if *clip != ClipState::Empty => {
-                instances.len()
-            }
+            DrawBatch::Rectangles {
+                clip, instances, ..
+            } if *clip != ClipState::Empty => instances.len(),
             _ => 0,
         })
         .sum()
@@ -870,49 +876,168 @@ pub(crate) fn device_pixel_aligned(rect: Rect, scale: f32) -> bool {
         && aligned(rect.origin.y + rect.size.height)
 }
 
-/// Appends a pixel-aligned rectangle (logical `instance.rect`, `scale`
-/// physical pixels per logical pixel).
+/// Draws a new draw looks back through for a batch it can join. Adjacent
+/// batches of one path mesh are one instanced draw and count once.
+const LOOKBACK: usize = 4;
+
+/// Batches a lookback examines at most, so a long run of instanced paths
+/// keeps each append's cost bounded.
+const LOOKBACK_BATCHES: usize = 64;
+
+/// Device pixels each kind's paint may reach past its quad bounds, with a
+/// margin for filtering. Two draws whose bounds are further apart than the
+/// sum of their fringes share no pixel.
+const RECT_FRINGE: f32 = 1.;
+const GLYPH_FRINGE: f32 = 1.;
+/// Antialiased image edges reach a pixel past the quad.
+const IMAGE_FRINGE: f32 = 2.;
+/// The analytic rounded-rectangle quad's fringe reaches two device pixels
+/// past its rectangle.
+const RRECT_FRINGE: f32 = 2.;
+/// A path mesh's antialiasing fringe, for the meshes that get bounds
+/// (`BatchBounds` on [`DrawBatch::Path`]): two device pixels, plus one.
+pub(crate) const PATH_FRINGE: f32 = 3.;
+
+/// The index of the batch, among the last [`LOOKBACK`] draws, that a draw
+/// with device `bounds` and `fringe` moving with `slot` joins: the first
+/// one `joins` accepts, provided every batch after it is one the draw may
+/// move ahead of.
 ///
-/// Rows of a list paint background, text, background, text. A rectangle
-/// that no glyph of the text batch just before it touches is drawn before
-/// that text instead, in the rectangle batch preceding it: the pixels are
-/// identical because the two never overlap, and the row's draws collapse
-/// from two per row to two in total.
+/// Rows of a list paint background, icon, label, background, icon, label.
+/// A draw that touches nothing painted since a batch of its kind paints
+/// the same pixels in that batch as at the end, so each row's draws join
+/// the first row's batches and a list of any length costs one draw per
+/// kind.
+pub(crate) fn joined_batch(
+    batches: &[DrawBatch],
+    bounds: [f32; 4],
+    fringe: f32,
+    slot: u32,
+    joins: impl Fn(&DrawBatch) -> bool,
+) -> Option<usize> {
+    let mut draws = 0;
+    let mut later_path = None;
+    for (index, batch) in batches.iter().enumerate().rev().take(LOOKBACK_BATCHES) {
+        if joins(batch) {
+            return Some(index);
+        }
+        if !passable(batch, bounds, fringe, slot) {
+            return None;
+        }
+        let path = match batch {
+            DrawBatch::Path { key, gradient, .. } => Some((*key, *gradient)),
+            _ => None,
+        };
+        if path.is_none() || path != later_path {
+            draws += 1;
+            if draws == LOOKBACK {
+                return None;
+            }
+        }
+        later_path = path;
+    }
+    None
+}
+
+/// Whether a draw with device `bounds` and `fringe` moving with `slot` may
+/// be painted before `batch`: they share no pixel and stay where they are
+/// relative to each other. Only plain quad batches qualify; anything that
+/// changes state (clip masks, layers, effects) keeps its place.
+fn passable(batch: &DrawBatch, bounds: [f32; 4], fringe: f32, slot: u32) -> bool {
+    match batch {
+        DrawBatch::Glyphs {
+            bounds: coverage,
+            instances,
+            ..
+        } => same_slot(instances, slot) && !coverage.touches(bounds, fringe + GLYPH_FRINGE),
+        DrawBatch::Rectangles { bounds: quads, .. } => {
+            quads.clear_of(bounds, fringe + RECT_FRINGE, slot)
+        }
+        DrawBatch::Images { bounds: quads, .. } => {
+            quads.clear_of(bounds, fringe + IMAGE_FRINGE, slot)
+        }
+        DrawBatch::RoundedRects { bounds: quads, .. } => {
+            quads.clear_of(bounds, fringe + RRECT_FRINGE, slot)
+        }
+        DrawBatch::Path { bounds: mesh, .. } => mesh.clear_of(bounds, fringe + PATH_FRINGE, slot),
+        _ => false,
+    }
+}
+
+/// Device bounds of the quads of a rectangle, rounded-rectangle or image
+/// batch, and the slot they move with, so later draws can test whether
+/// they may be painted ahead of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BatchBounds {
+    rect: [f32; 4],
+    /// The slot every quad moves with; `None` when they differ.
+    slot: Option<u32>,
+}
+
+impl BatchBounds {
+    /// Bounds nothing may move past.
+    pub(crate) const UNKNOWN: Self = Self {
+        rect: [
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+            f32::INFINITY,
+            f32::INFINITY,
+        ],
+        slot: None,
+    };
+
+    pub(crate) fn new(rect: [f32; 4], slot: u32) -> Self {
+        Self {
+            rect: covered(rect),
+            slot: Some(slot),
+        }
+    }
+
+    pub(crate) fn add(&mut self, rect: [f32; 4], slot: u32) {
+        self.extend(&Self::new(rect, slot));
+    }
+
+    pub(crate) fn extend(&mut self, other: &Self) {
+        self.rect = union_bounds(self.rect, other.rect);
+        if self.slot != other.slot {
+            self.slot = None;
+        }
+    }
+
+    fn clear_of(&self, bounds: [f32; 4], pad: f32, slot: u32) -> bool {
+        self.slot == Some(slot) && !bounds_within(bounds, self.rect, pad)
+    }
+}
+
+/// Appends a pixel-aligned rectangle (logical `instance.rect`, `scale`
+/// physical pixels per logical pixel), joining an earlier rectangle batch
+/// under `clip` when it may move ahead of the batches since
+/// ([`joined_batch`]). Hard rectangles never sit in a slot.
 pub(crate) fn append_rectangle(
     batches: &mut Vec<DrawBatch>,
     clip: ClipState,
     instance: RectangleInstance,
     scale: f32,
 ) {
+    let device = rect_device_bounds(instance.rect, scale);
+    let joined = joined_batch(
+        batches,
+        device,
+        RECT_FRINGE,
+        0,
+        |batch| matches!(batch, DrawBatch::Rectangles { clip: old, .. } if *old == clip),
+    );
     if let Some(DrawBatch::Rectangles {
-        clip: old,
-        instances,
-    }) = batches.last_mut()
-        && *old == clip
+        instances, bounds, ..
+    }) = joined.map(|index| &mut batches[index])
     {
-        instances.push(instance);
-    } else if let [
-        ..,
-        DrawBatch::Rectangles {
-            clip: old,
-            instances,
-        },
-        DrawBatch::Glyphs {
-            bounds,
-            instances: glyphs,
-            ..
-        },
-    ] = batches.as_mut_slice()
-        && *old == clip
-        // Hard rectangles never sit in a slot; text that does may move.
-        && same_slot(glyphs, 0)
-        && !bounds.touches(rect_device_bounds(instance.rect, scale), 2.)
-    {
+        bounds.add(device, 0);
         instances.push(instance);
     } else {
         batches.push(DrawBatch::Rectangles {
             clip,
             instances: vec![instance],
+            bounds: BatchBounds::new(device, 0),
         });
     }
 }
@@ -923,27 +1048,42 @@ pub(crate) fn append_glyph(
     page: u16,
     instance: GpuGlyphInstance,
 ) {
+    let joins = |batch: &DrawBatch| {
+        matches!(
+            batch,
+            DrawBatch::Glyphs {
+                clear: old_clear,
+                page: old_page,
+                clip: old_clip,
+                instances,
+                ..
+            } if *old_page == page
+                && *old_clip == clip
+                && *old_clear == clear
+                // Each text batch moves with one slot.
+                && same_slot(instances, instance.slot)
+        )
+    };
+    let device = glyph_bounds(&instance);
+    // Most glyphs continue the run before them: try the last batch before
+    // looking further back.
+    let joined = if batches.last().is_some_and(joins) {
+        Some(batches.len() - 1)
+    } else {
+        joined_batch(batches, device, GLYPH_FRINGE, instance.slot, joins)
+    };
     if let Some(DrawBatch::Glyphs {
-        clear: old_clear,
-        page: old_page,
-        clip: old_clip,
-        instances,
-        bounds,
-    }) = batches.last_mut()
-        && *old_page == page
-        && *old_clip == clip
-        && *old_clear == clear
-        // Each text batch moves with one slot.
-        && same_slot(instances, instance.slot)
+        instances, bounds, ..
+    }) = joined.map(|index| &mut batches[index])
     {
-        bounds.add(glyph_bounds(&instance));
+        bounds.add(device);
         instances.push(instance);
     } else {
         batches.push(DrawBatch::Glyphs {
             clear,
             page,
             clip,
-            bounds: GlyphCoverage::new(glyph_bounds(&instance)),
+            bounds: GlyphCoverage::new(device),
             instances: vec![instance],
         });
     }
@@ -957,48 +1097,27 @@ pub(crate) fn append_image(
     filter_params: Option<GpuImageColorParams>,
     make_binding: impl FnOnce(GpuImageColorParams) -> Option<wgpu::BindGroup>,
 ) {
-    if let Some(DrawBatch::Images {
-        image: old_image,
-        sampling: old_sampling,
-        clip: old_clip,
-        instances,
-        filter,
-    }) = batches.last_mut()
-        && *old_image == image
-        && *old_sampling == sampling
-        && *old_clip == clip
-        && filter.as_ref().map(|filter| filter.params) == filter_params
-    {
-        instances.push(instance);
-    } else if let [
-        ..,
-        DrawBatch::Images {
-            image: old_image,
-            sampling: old_sampling,
-            clip: old_clip,
-            instances,
-            filter,
-        },
-        DrawBatch::Glyphs {
-            bounds,
-            instances: glyphs,
-            ..
-        },
-    ] = batches.as_mut_slice()
-        && *old_image == image
-        && *old_sampling == sampling
-        && *old_clip == clip
-        && filter.as_ref().map(|filter| filter.params) == filter_params
-        && same_slot(glyphs, instance.slot)
-        // A row's icon (one shared image) followed by its label: as for
-        // `append_rectangle`, an icon no earlier label touches joins the
-        // icon batch ahead of that label. Antialiased image edges reach a
-        // pixel past the quad; the pad clears that and glyph filtering.
-        && !bounds.touches(
-            quad_bounds(instance.rect, instance.affine, &instance.translation),
-            3.,
+    let device = quad_bounds(instance.rect, instance.affine, &instance.translation);
+    let joined = joined_batch(batches, device, IMAGE_FRINGE, instance.slot, |batch| {
+        matches!(
+            batch,
+            DrawBatch::Images {
+                image: old_image,
+                sampling: old_sampling,
+                clip: old_clip,
+                filter,
+                ..
+            } if *old_image == image
+                && *old_sampling == sampling
+                && *old_clip == clip
+                && filter.as_ref().map(|filter| filter.params) == filter_params
         )
+    });
+    if let Some(DrawBatch::Images {
+        instances, bounds, ..
+    }) = joined.map(|index| &mut batches[index])
     {
+        bounds.add(device, instance.slot);
         instances.push(instance);
     } else {
         let filter = if let Some(params) = filter_params {
@@ -1015,6 +1134,7 @@ pub(crate) fn append_image(
             clip,
             instances: vec![instance],
             filter,
+            bounds: BatchBounds::new(device, instance.slot),
         });
     }
 }
@@ -1056,46 +1176,29 @@ pub(crate) fn append_rrect(
     if rrect_is_invisible(&instance) {
         return;
     }
-    if let Some(DrawBatch::RoundedRects {
-        clip: old,
-        gradient: old_gradient,
-        instances,
-    }) = batches.last_mut()
-        && *old == clip
-        && *old_gradient == gradient
-    {
-        instances.push(instance);
-    } else if let [
-        ..,
-        DrawBatch::RoundedRects {
-            clip: old,
-            gradient: old_gradient,
-            instances,
-        },
-        DrawBatch::Glyphs {
-            bounds,
-            instances: glyphs,
-            ..
-        },
-    ] = batches.as_mut_slice()
-        && *old == clip
-        && *old_gradient == gradient
-        && same_slot(glyphs, instance.slot)
-        // The analytic quad's fringe reaches two device pixels past its
-        // rectangle; one more stays clear of glyph filtering. As for
-        // `append_rectangle`, a card or button background that no label
-        // before it touches joins the background batch ahead of that label.
-        && !bounds.touches(
-            quad_bounds(instance.rect, instance.affine, &instance.translation),
-            3.,
+    let device = quad_bounds(instance.rect, instance.affine, &instance.translation);
+    let joined = joined_batch(batches, device, RRECT_FRINGE, instance.slot, |batch| {
+        matches!(
+            batch,
+            DrawBatch::RoundedRects {
+                clip: old,
+                gradient: old_gradient,
+                ..
+            } if *old == clip && *old_gradient == gradient
         )
+    });
+    if let Some(DrawBatch::RoundedRects {
+        instances, bounds, ..
+    }) = joined.map(|index| &mut batches[index])
     {
+        bounds.add(device, instance.slot);
         instances.push(instance);
     } else {
         batches.push(DrawBatch::RoundedRects {
             clip,
             gradient,
             instances: vec![instance],
+            bounds: BatchBounds::new(device, instance.slot),
         });
     }
 }
@@ -2854,7 +2957,15 @@ pub(crate) fn blend_instance(
 
 /// Device bounds of one glyph quad; NaN geometry covers everything.
 fn glyph_bounds(instance: &GpuGlyphInstance) -> [f32; 4] {
-    let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
+    covered(quad_bounds(
+        instance.rect,
+        instance.affine,
+        &instance.translation,
+    ))
+}
+
+/// `bounds`, or everything when any edge is NaN.
+fn covered(bounds: [f32; 4]) -> [f32; 4] {
     if bounds.iter().any(|edge| edge.is_nan()) {
         [
             f32::NEG_INFINITY,
@@ -2959,6 +3070,18 @@ pub(crate) fn bounds_within(a: [f32; 4], b: [f32; 4], pad: f32) -> bool {
 pub(crate) fn quad_bounds(rect: [f32; 4], affine: [f32; 4], translation: &[f32]) -> [f32; 4] {
     let [x, y, width, height] = rect;
     let [a, b, c, d] = affine;
+    if b == 0. && c == 0. {
+        // Axis-aligned, as almost every quad is: two corners decide it.
+        let (x0, x1) = (a * x + translation[0], a * (x + width) + translation[0]);
+        let (y0, y1) = (d * y + translation[1], d * (y + height) + translation[1]);
+        let bounds = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
+        // `min`/`max` drop NaN; any NaN edge leaves the quad unordered.
+        return if [x0, x1, y0, y1].iter().any(|edge| edge.is_nan()) {
+            [f32::NAN; 4]
+        } else {
+            bounds
+        };
+    }
     let mut bounds = [
         f32::INFINITY,
         f32::INFINITY,

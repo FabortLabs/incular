@@ -196,7 +196,9 @@ impl WgpuRenderer {
                 .is_some_and(|scissor| pixel_rects_touch(scissor, region))
         };
         match batch {
-            DrawBatch::Rectangles { clip, instances } if visible(*clip) => {
+            DrawBatch::Rectangles {
+                clip, instances, ..
+            } if visible(*clip) => {
                 let mut header = Header::new(0, *clip);
                 for instance in instances {
                     let rect = instance.rect;
@@ -243,6 +245,7 @@ impl WgpuRenderer {
                 clip,
                 instances,
                 filter,
+                ..
             } if visible(*clip) => {
                 let mut header = Header::new(2, *clip);
                 for instance in instances {
@@ -264,6 +267,7 @@ impl WgpuRenderer {
                 clip,
                 gradient,
                 instances,
+                ..
             } if visible(*clip) => {
                 let mut header = Header::new(3, *clip);
                 for instance in instances {
@@ -283,6 +287,7 @@ impl WgpuRenderer {
                 gradient,
                 instance,
                 filter,
+                ..
             } if visible(*clip) => {
                 Header::new(4, *clip).write(hasher);
                 key.hash(hasher);
