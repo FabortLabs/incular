@@ -192,6 +192,20 @@ INCULAR_TEST_REQUIRE_FLUTTER_FONT_HINTS=1 INCULAR_FLUTTER_TEST_FONT_PATH=/path/t
   --lib embedded_flutter_test_square -- --test-threads=1
 ```
 
+### Root cause: Flutter's FreeType runs the v35 interpreter
+
+Flutter does not use Skia's FreeType configuration. The pinned engine
+DEPS build `flutter.googlesource.com/third_party/freetype2` at
+`db7276fd53cda30c7f0fcd6b11e2e8f43b4b5e82`, whose BUILD.gn selects
+`include/freetype-flutter-config/ftoption.h`. That header leaves
+`TT_CONFIG_OPTION_SUBPIXEL_HINTING` commented out, so only the v35
+interpreter is compiled in. Under v35, FreeType's `Ins_MPS` pushes the
+integer ppem (`func_cur_ppem`), which is exactly the substitution that
+produced the 42×42 mask above. Skia's own FreeType headers and skrifa
+(0.44 through 0.50, `op_mps` pushes `ppem * 64`) implement v40, which
+pushes the 26.6 point size. Matching the golden rows needs a v35 `MPS`
+mode in the interpreter Incular uses; skrifa offers no such option yet.
+
 ### Isolating the remaining rows without changing production hinting
 
 The exact pinned Linux height original was rerun. The WGPU capture
