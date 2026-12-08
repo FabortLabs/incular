@@ -77,7 +77,6 @@ pub use dx::motion;
 pub use dx::transition::{TransitionExt, Transitionable};
 mod external_drop;
 mod fade_in_image;
-mod fast_hash;
 mod flutter_logo;
 mod flutter_logo_decoration;
 mod focus_keyboard;

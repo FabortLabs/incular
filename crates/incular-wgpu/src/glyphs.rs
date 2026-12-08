@@ -1,7 +1,7 @@
 use super::prelude::*;
 use super::*;
 use crate::cache_budget::AdaptiveBudget;
-use crate::fast_hash::FastHashMap;
+use incular_core::fast_hash::FastHashMap;
 
 /// Frames whose glyphs count as in use: evicting a page one of them drew
 /// grows the budget instead.
@@ -374,7 +374,7 @@ pub struct GlyphAtlas {
     /// atlas — refreshes the requested font's recency, but a hit never
     /// parses merely to serve an already-cached glyph. The bound counts
     /// entries, not bytes (see `DEFAULT_MAX_PARSED_FONTS`).
-    fonts: crate::fast_hash::FastHashMap<FontId, ParsedFont>,
+    fonts: incular_core::fast_hash::FastHashMap<FontId, ParsedFont>,
     /// The font whose recency stamp is the newest. Glyphs of one run share a
     /// font, so a hit for this font again leaves the recency order as it is
     /// and skips the font map altogether.

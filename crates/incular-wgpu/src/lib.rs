@@ -60,7 +60,6 @@ mod deferred_pipeline;
 mod diagnostics;
 #[cfg(not(incular_d3d11))]
 mod driver_workarounds;
-mod fast_hash;
 mod geometry;
 mod glyph_position;
 mod glyph_rasterizer;

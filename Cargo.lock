@@ -2237,6 +2237,7 @@ name = "incular-core"
 version = "0.1.5"
 dependencies = [
  "bitflags 2.13.1",
+ "foldhash 0.2.0",
  "futures-channel",
  "futures-core",
  "indexmap",

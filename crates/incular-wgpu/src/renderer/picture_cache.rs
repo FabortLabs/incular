@@ -56,7 +56,7 @@ pub(super) struct PictureCapture {
 
 #[derive(Default)]
 pub(super) struct PictureBatches {
-    kept: crate::fast_hash::FastHashMap<PictureKey, KeptPicture>,
+    kept: incular_core::fast_hash::FastHashMap<PictureKey, KeptPicture>,
     /// Batches of the picture being lowered, reused across lowerings.
     scratch: Vec<DrawBatch>,
     pub(super) capture: Option<PictureCapture>,

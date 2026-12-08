@@ -116,7 +116,7 @@ use crate::advanced_scrolling::{
 use crate::compositing::ShaderCallback;
 use crate::drag_drop::{DragSessionId, RetainedDragSource, RetainedDragTarget};
 use crate::external_drop::{ExternalDropTargetBinding, ExternalDropTargetMarker};
-use crate::fast_hash::{FastHashMap, FastHashSet};
+use incular_core::fast_hash::{FastHashMap, FastHashSet};
 use crate::focus_keyboard::FocusTraversalPolicyKind;
 use crate::gestures::{
     DragEndDetails, DragStartDetails, DragUpdateDetails, FlingLimits, GestureAction, GestureArena,

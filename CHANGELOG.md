@@ -49,6 +49,11 @@ a version and date when publishing.
   instanced draw. Pixels are unchanged. In the new `list_rows` benchmark,
   100 rows draw 3 times per frame instead of 300, with or without vector
   icons, and the frame takes 5–7% less.
+- `incular-core`: `fast_hash::{FastHasher, FastBuildHasher, FastHashMap,
+  FastHashSet}`, a fast, fixed-seed hasher for maps keyed by
+  process-local values (ids, glyph keys, text layouts). It replaces three
+  private copies in `incular-core`, `incular-wgpu` and `incular-widgets`.
+  Don't use it for keys an attacker controls.
 - `incular-widgets`: application render boxes. Implement `RenderBox`
   (Flutter's `performLayout`, `computeDryLayout`, the four intrinsics,
   `computeDistanceToActualBaseline`, `computeDryBaseline`, `paint` and
@@ -805,6 +810,11 @@ a version and date when publishing.
   DevTools and the runtime's frame timings counted the renderer's encode
   and submit time twice. `submit_us` is now the time in queue submissions
   after lowering plus presentation, and `encode_us` the rest.
+- `incular-core`, `incular-wgpu`, `incular-widgets`: the internal fast
+  hasher lost the high bits of each 8-byte word, so short strings that
+  differed in their last bytes collided (`"ab"` hashed like `"ab\0"`, and
+  3,000 labels like `"label 1234"` had 112 full collisions). It is now
+  foldhash with a fixed seed.
 
 ### Added
 

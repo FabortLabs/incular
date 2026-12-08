@@ -89,12 +89,12 @@ pub struct WgpuRenderer {
     pub(super) path_instance_capacity: usize,
     pub(super) composite_instances: wgpu::Buffer,
     pub(super) composite_instance_capacity: usize,
-    pub(super) cpu_path_cache: crate::fast_hash::FastHashMap<PathMeshKey, PathMesh>,
-    pub(super) gpu_path_cache: crate::fast_hash::FastHashMap<PathMeshKey, GpuPathMesh>,
+    pub(super) cpu_path_cache: incular_core::fast_hash::FastHashMap<PathMeshKey, PathMesh>,
+    pub(super) gpu_path_cache: incular_core::fast_hash::FastHashMap<PathMeshKey, GpuPathMesh>,
     /// Paths the renderer builds itself for oval clips and transformed
     /// rectangles, kept by shape and size so one shape keeps one identity
     /// (and one tessellated mesh) from frame to frame and across positions.
-    pub(super) shape_paths: crate::fast_hash::FastHashMap<ShapePathKey, RetainedShapePath>,
+    pub(super) shape_paths: incular_core::fast_hash::FastHashMap<ShapePathKey, RetainedShapePath>,
     pub(super) gradient_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) gradient_sampler: wgpu::Sampler,
     pub(super) gradient_cache: RendererImageCache<GradientResourceKey, Arc<SharedGpuGradient>>,
@@ -137,11 +137,11 @@ pub struct WgpuRenderer {
     /// requires straight/postmultiplied RGB.
     pub(super) presentation_target: Option<OffscreenTarget>,
     pub(super) retained_layer_images:
-        crate::fast_hash::FastHashMap<usize, super::layer_images::RetainedLayerImage>,
+        incular_core::fast_hash::FastHashMap<usize, super::layer_images::RetainedLayerImage>,
     pub(super) offscreen_cache:
-        crate::fast_hash::FastHashMap<incular_painting::LayerId, OffscreenCacheEntry>,
+        incular_core::fast_hash::FastHashMap<incular_painting::LayerId, OffscreenCacheEntry>,
     pub(super) effect_cache:
-        crate::fast_hash::FastHashMap<incular_painting::LayerId, EffectCacheEntry>,
+        incular_core::fast_hash::FastHashMap<incular_painting::LayerId, EffectCacheEntry>,
     #[cfg(not(incular_d3d11))]
     pub(super) raw_image_mipper: Option<super::image_mips::RawImageMipper>,
     pub(super) offscreen_target_pool: OffscreenTargetPool,
@@ -169,11 +169,11 @@ pub struct WgpuRenderer {
     /// Backdrops captured this frame, by the stage that captured them, with
     /// the target pixels each covers.
     pub(super) backdrop_capture_targets:
-        crate::fast_hash::FastHashMap<incular_painting::LayerId, (OffscreenTarget, PixelRect)>,
+        incular_core::fast_hash::FastHashMap<incular_painting::LayerId, (OffscreenTarget, PixelRect)>,
     /// The target pixels each capturing stage copies: its own filter input,
     /// grown during lowering to cover every stage that shares the capture.
     pub(super) backdrop_capture_regions:
-        crate::fast_hash::FastHashMap<incular_painting::LayerId, PixelRect>,
+        incular_core::fast_hash::FastHashMap<incular_painting::LayerId, PixelRect>,
     pub(super) atlas_pages: RendererGlyphPages<GpuAtlasPage>,
     /// Atlas pages with batches emitted this frame. Shared eviction skips
     /// these victims: replacing a page mid-frame would rebind already
