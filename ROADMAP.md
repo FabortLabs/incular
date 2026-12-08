@@ -8,6 +8,9 @@ ownership boundaries are defined in the architecture contract, not Flutter parit
 - Complete the license decision and [release checklist](system-design/RELEASE_READINESS.md).
 - Verify build checks and native scenarios for every advertised platform.
 - Verify archive consumers and the docs.rs build environment; make limitations visible.
+- `incular-wgpu` uses `skrifa::outline::Target::GrayscaleV35`, which exists only in
+  `vendor/skrifa`. Before the next crates.io publish, upstream the v35 mode to
+  fontations or publish the fork, or the packaged crate will not compile.
 
 ## After the initial desktop release
 

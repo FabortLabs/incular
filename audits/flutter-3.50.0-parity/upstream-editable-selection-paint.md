@@ -206,6 +206,33 @@ produced the 42×42 mask above. Skia's own FreeType headers and skrifa
 pushes the 26.6 point size. Matching the golden rows needs a v35 `MPS`
 mode in the interpreter Incular uses; skrifa offers no such option yet.
 
+### Fix: a v35 interpreter mode for the rasterizer (2026-12-08)
+
+The workspace now patches `skrifa` 0.44 from `vendor/skrifa` with
+`Target::GrayscaleV35` (see `vendor/skrifa/INCULAR.md`), and
+`incular-wgpu`'s glyph rasterizer hints with it on Linux and Android
+(`GlyphHinting::FreeTypeV35`, the native choice there; Windows keeps
+DirectWrite-style vertical hinting). Under that target `MPS`
+pushes the integer ppem, `GETINFO` reports version 35 plus the grayscale
+bit, and backward-compatibility mode stays off, matching the FreeType
+Flutter builds. This is a general interpreter mode, not a font-specific
+substitution.
+
+With the unchanged embedded face, the native mask at 42 ppem is now
+42 × 42 fully covered samples with bearing (0, −10), the shape of the
+Flutter golden and of the independent FreeType v35 probe above.
+`embedded_flutter_test_square_fills_exact_device_rows` passes with
+`INCULAR_TEST_REQUIRE_FLUTTER_FONT_HINTS=1` on any host, because the test
+selects the v35 mode explicitly. The phase control now gives
+42 solid rows at phase 0 and 43 rows with 191/64, 128/128 and 64/191
+edges at the quarter phases; horizontal text always draws at phase 0
+because `glyph_position::device_origin` rounds y to a whole pixel, as
+Skia does.
+
+The :297 and :9728 rows stay partial until the two Linux originals are
+replayed: the replay needs Linux (`flutter test --update-goldens` with
+FreeType and a Vulkan capture), and none was available on this machine.
+
 ### Isolating the remaining rows without changing production hinting
 
 The exact pinned Linux height original was rerun. The WGPU capture

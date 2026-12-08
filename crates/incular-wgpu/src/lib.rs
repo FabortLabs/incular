@@ -82,6 +82,7 @@ pub use diagnostics::{
     GpuFrameTimings, RenderStats, RendererError, SurfaceAcquisitionStatus, unsupported_effect,
 };
 pub use geometry::{PathMesh, tessellate_hairline, tessellate_path};
+pub use glyph_rasterizer::GlyphHinting;
 pub use glyphs::{
     AtlasEntry, CoverageHistogram, GLYPH_ATLAS_PADDING, GlyphAtlas, GlyphAtlasClass,
     GlyphAtlasMemory, GlyphCacheKey, GlyphInstanceKey, GlyphRasterDebug, GlyphRasterRequest,

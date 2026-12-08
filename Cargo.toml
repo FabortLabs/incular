@@ -207,3 +207,6 @@ wgpu-core = { path = "vendor/wgpu-core" }
 
 # Flutter preserves the actual width but hangs all breakable Unicode space separators.
 parley_engine = { path = "vendor/parley_engine" }
+
+# Flutter's FreeType hints TrueType glyphs with the v35 interpreter; skrifa only has v40.
+skrifa = { path = "vendor/skrifa" }

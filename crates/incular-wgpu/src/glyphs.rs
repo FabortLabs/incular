@@ -369,6 +369,8 @@ pub struct GlyphAtlas {
     /// limit parses transiently for the current request without retaining,
     /// so supported text still renders while every miss re-parses.
     max_fonts: usize,
+    /// How parsed fonts grid-fit their outlines.
+    hinting: GlyphHinting,
     counters: GpuCounters,
     /// Device-owned page budget over *live* pages. Its base is the
     /// configured limit ([`Self::set_max_pages`]); it grows while frames
@@ -429,10 +431,28 @@ impl GlyphAtlas {
             frame: 0,
             frame_ticks: [0; THRASH_WINDOW_FRAMES],
             max_fonts: DEFAULT_MAX_PARSED_FONTS,
+            hinting: GlyphHinting::native(),
             tick: 0,
             eviction_revision: 0,
             retired_keys: Vec::new(),
         }
+    }
+
+    /// Rasterizes with `hinting` instead of [`GlyphHinting::native`]. Call
+    /// it on a new atlas: it drops parsed fonts, but masks already placed
+    /// keep the hinting they were rasterized with.
+    #[must_use]
+    pub fn with_hinting(mut self, hinting: GlyphHinting) -> Self {
+        self.hinting = hinting;
+        self.fonts.clear();
+        self.newest_font = None;
+        self
+    }
+
+    /// The hinting this atlas rasterizes with.
+    #[must_use]
+    pub fn hinting(&self) -> GlyphHinting {
+        self.hinting
     }
 
     /// Replaces the parsed-font retention limit and immediately evicts
@@ -485,8 +505,8 @@ impl GlyphAtlas {
     /// retaining anything. Collection faces resolve through the run's face
     /// index, matching the `FontId` identity, and parse failures (including
     /// out-of-range faces) yield `None` with existing error behavior.
-    fn parse_font(run: &GlyphRun) -> Option<Font> {
-        Font::new(run.font.bytes().clone(), run.font.face_index())
+    fn parse_font(run: &GlyphRun, hinting: GlyphHinting) -> Option<Font> {
+        Font::new(run.font.bytes().clone(), run.font.face_index(), hinting)
     }
 
     /// Replaces the page budget, as the base it grows from and decays back
@@ -751,8 +771,9 @@ impl GlyphAtlas {
         // re-parses. Failed parses keep existing behavior: `None` with no
         // retention counters beyond the miss above.
         let unretained: Option<Font>;
+        let hinting = self.hinting;
         let font = if self.max_fonts == 0 {
-            let parsed = Self::parse_font(run)?;
+            let parsed = Self::parse_font(run, hinting)?;
             self.counters.font_parser_cache_misses += 1;
             unretained = Some(parsed);
             unretained.as_ref().expect("parsed font just stored")
@@ -766,7 +787,7 @@ impl GlyphAtlas {
                     false
                 }
                 Entry::Vacant(slot) => {
-                    let parsed = Self::parse_font(run)?;
+                    let parsed = Self::parse_font(run, hinting)?;
                     self.counters.font_parser_cache_misses += 1;
                     self.tick = self.tick.saturating_add(1);
                     let tick = self.tick;

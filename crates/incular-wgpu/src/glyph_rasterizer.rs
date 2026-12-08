@@ -1,11 +1,13 @@
 //! Parse font tables once; decode outlines only for requested atlas glyphs.
 //!
-//! Glyph masks follow what Flutter's Skia produces on Windows, where
-//! DirectWrite rasterizes glyphs:
+//! Glyph masks follow what Flutter's Skia produces on the host platform:
 //!
-//! - TrueType outlines are hinted vertically only, at the device size
-//!   (DirectWrite's natural symmetric mode; FreeType's v40 smooth
-//!   interpreter with linear horizontal metrics behaves the same way).
+//! - TrueType outlines are hinted at the device size as [`GlyphHinting`]
+//!   selects: FreeType's v35 interpreter where Flutter rasterizes with its
+//!   own FreeType build (Linux, Android), and vertical-only hinting where
+//!   it uses DirectWrite (Windows: its natural symmetric mode, which
+//!   FreeType's v40 smooth interpreter with linear horizontal metrics
+//!   reproduces).
 //! - Coverage is point sampled on a 4x4 grid per pixel, so a pixel takes one
 //!   of 17 levels. The text shader applies Skia's mask gamma to them.
 use std::sync::Mutex;
@@ -26,8 +28,56 @@ self_cell::self_cell! {
     }
 }
 
+/// How the glyph rasterizer grid-fits TrueType outlines.
+///
+/// Flutter has no such setting: Skia rasterizes with each platform's own
+/// engine. [`GlyphHinting::native`] picks the one Flutter uses on the
+/// current platform; the others let a host or a parity check reproduce
+/// another platform's masks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GlyphHinting {
+    /// FreeType's v35 TrueType interpreter at `FT_LOAD_TARGET_NORMAL`, the
+    /// FreeType Flutter's engine builds for Linux and Android. Both axes
+    /// are grid-fitted.
+    FreeTypeV35,
+    /// Vertical-only hinting with linear horizontal metrics, as DirectWrite
+    /// hints for Flutter on Windows.
+    Vertical,
+}
+
+impl GlyphHinting {
+    /// The hinting Flutter's rasterizer uses on the platform this build
+    /// targets.
+    #[must_use]
+    pub const fn native() -> Self {
+        if cfg!(any(target_os = "linux", target_os = "android")) {
+            Self::FreeTypeV35
+        } else {
+            Self::Vertical
+        }
+    }
+
+    fn target(self) -> Target {
+        match self {
+            Self::FreeTypeV35 => Target::GrayscaleV35,
+            Self::Vertical => Target::Smooth {
+                mode: SmoothMode::Normal,
+                symmetric_rendering: true,
+                preserve_linear_metrics: true,
+            },
+        }
+    }
+}
+
+impl Default for GlyphHinting {
+    fn default() -> Self {
+        Self::native()
+    }
+}
+
 pub(crate) struct RasterFont {
     font: SharedFont,
+    hinting: GlyphHinting,
     /// Bounded hinting state by device size and normalized location.
     hinters: Mutex<Vec<RetainedHinter>>,
     /// Outline segment buffer reused across glyph rasterizations.
@@ -121,13 +171,14 @@ impl OutlinePen for SegmentPen {
 }
 
 impl RasterFont {
-    pub fn new(bytes: FontBytes, face_index: u32) -> Option<Self> {
+    pub fn new(bytes: FontBytes, face_index: u32, hinting: GlyphHinting) -> Option<Self> {
         // Keep the parsed tables tied to the original immutable allocation.
         // The cell moves safely and drops the parser before its shared owner.
         SharedFont::try_new(bytes, |bytes| FontRef::from_index(bytes, face_index))
             .ok()
             .map(|font| Self {
                 font,
+                hinting,
                 hinters: Mutex::new(Vec::new()),
                 scratch: Mutex::new(Vec::new()),
             })
@@ -177,11 +228,7 @@ impl RasterFont {
                 }
                 let options = HintingOptions {
                     engine: Engine::Interpreter,
-                    target: Target::Smooth {
-                        mode: SmoothMode::Normal,
-                        symmetric_rendering: true,
-                        preserve_linear_metrics: true,
-                    },
+                    target: self.hinting.target(),
                 };
                 let coordinates = normalized_coords(location);
                 let instance = HintingInstance::new(

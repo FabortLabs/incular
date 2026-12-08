@@ -1115,3 +1115,15 @@ mounted, moves it with the selection, hides it with the toolbar, and a
 platform dismissal hides the toolbar that mounted it. This closes four
 `system_context_menu_test.dart` cases (:113, :227, :295, :478): show and
 hide, an empty item list, default titles, and multiple instances.
+
+## 2026-12-08: v35 TrueType hinting
+
+Incular: 8,647 of 8,856 original Flutter cases compared (97.64%); 8,030 match.
+
+On Linux and Android, glyphs are now hinted with FreeType's v35
+interpreter, the one Flutter's engine builds there, through a patched
+`vendor/skrifa`; Windows keeps DirectWrite-style vertical hinting. The embedded
+`FlutterTest` square at 42 ppem now fills 42 whole rows like the golden,
+instead of 41 rows plus two half-coverage rows. The two editable-text
+selection originals (:297, :9728) stay partial until their Linux
+originals are replayed; no Linux host was available.
