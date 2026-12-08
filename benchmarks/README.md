@@ -18,10 +18,10 @@ says what it measures. There are two kinds:
 | Kind | How it's written | What it reports |
 |---|---|---|
 | Timing | Criterion: `criterion_group!` / `criterion_main!` | Median time per iteration with a confidence interval |
-| Allocation | Its own `main` with a counting `#[global_allocator]` | Exact counts printed as `metric=value` pairs, one or more per line |
+| Count | Its own `main`, often with a counting `#[global_allocator]` | Exact counts (allocations, cache misses) printed as `metric=value` pairs, one or more per line |
 
-Allocation metric names must be unique within their target. Names containing
-`allocations` are treated as counts that must not grow.
+Count metric names must be unique within their target. Names containing
+`allocations` or `misses` are treated as counts that must not grow.
 
 [`scripts/bench.py`](../scripts/bench.py) finds every bench target through
 `cargo metadata` and tells the kinds apart by `criterion_main!`:
@@ -47,8 +47,11 @@ Each result file also records the environment it was measured in:
 `compare` shows both environments and warns when the CPU, RAM, OS or compiler differ, since such timings aren't comparable.
 
 `compare` flags a timing when its median moved by more than the threshold
-(10% by default) and the two confidence intervals don't overlap. It flags an
-allocation count whenever it grew. It exits with status 1 on any regression.
+(10% by default) and the two confidence intervals don't overlap. With
+`--confirm-base <base checkout>` it then runs the targets of slower timings
+again, base first, and counts a slowdown only when this second pass shows
+it too. It flags an
+allocation or miss count whenever it grew. It exits with status 1 on any regression.
 
 ## CI
 
@@ -67,8 +70,11 @@ uploaded as the `benchmarks-<sha>` artifact.
 Measuring both commits on the same machine back to back matters. Hosted
 runners are shared virtual machines on varying CPUs, so numbers from
 different runs differ by 5–15% with no code change. Within one job the
-noise is much smaller, but a change under the threshold still can't be told
-apart from noise. Confirm small wins locally.
+noise is much smaller, but not gone: the runner drifts over a long job, and
+a single pass has flagged identical code 35% slower. CI therefore confirms
+every slowdown with a second pass, run in the opposite order, before
+failing. A change under the threshold still can't be told apart from noise;
+confirm small wins locally.
 
 Hosted runners have no GPU. The `incular-wgpu` benchmarks render with Mesa
 lavapipe there, so in CI they track the renderer's CPU work (recording,

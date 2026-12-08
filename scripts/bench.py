@@ -4,9 +4,9 @@
 Benchmarks live in `crates/<crate>/benches/` and come in two kinds:
 
 * timing benchmarks use Criterion (`criterion_main!`);
-* allocation benchmarks have their own `main` and print `metric=value`
-  pairs (allocation counts and heap bytes), which are exact rather than
-  timed.
+* count benchmarks have their own `main` and print `metric=value` pairs
+  (allocation counts, heap bytes, cache misses), which are exact rather
+  than timed.
 
 Usage:
 
@@ -22,7 +22,7 @@ different crates never overwrite each other. Results are keyed
 
 `compare` prints a Markdown table and exits with status 1 when a timing
 benchmark slowed down by more than the threshold with non-overlapping
-confidence intervals, or when an allocation metric grew.
+confidence intervals, or when an allocation or miss count grew.
 """
 
 from __future__ import annotations
@@ -45,6 +45,8 @@ METRIC = re.compile(r"([A-Za-z][\w.]*)=(-?\d+(?:\.\d+)?)")
 # defaults (3 s warm-up, 5 s measurement) would take about twice as long
 # with no tighter intervals on a shared runner.
 CRITERION_ARGS = ["--warm-up-time", "1", "--measurement-time", "3", "--noplot"]
+# Count metrics named with one of these must never grow.
+MUST_NOT_GROW = ("allocations", "misses")
 
 
 def targets() -> list[dict]:
@@ -243,6 +245,8 @@ def run(args: argparse.Namespace) -> int:
         key = f"{target['package']}/{target['name']}"
         if args.filter and args.filter not in key:
             continue
+        if getattr(args, "targets", None) is not None and key not in args.targets:
+            continue
         env = dict(os.environ)
         started = time.monotonic()
         if target["kind"] == "timing":
@@ -309,6 +313,37 @@ def shown(key: str, value: object) -> str:
     return f"`{value}`" if key in ("commit", "rustc") else str(value)
 
 
+def slowdown(old: dict, new: dict) -> tuple[float, bool]:
+    """The relative change of a median, and whether the intervals separate."""
+    separated = new["low"] > old["high"] or new["high"] < old["low"]
+    return new["ns"] / old["ns"] - 1, separated
+
+
+def confirm(args: argparse.Namespace, names: list[str], threshold: float) -> dict[str, tuple]:
+    """Re-runs the targets of timings flagged slower, base first this time,
+    and returns each name's (base, head, change, still slower) from the
+    second pass. Shared runners drift during a long job, so one pass alone
+    flags identical code; a slowdown counts only when both passes see it."""
+    targets = sorted({"/".join(name.split("/")[:2]) for name in names})
+    print(f"Confirming {len(names)} slower timing(s) in {', '.join(targets)}", flush=True)
+    out = Path(args.base).resolve().parent / "confirm"
+    for label, root in (("base", args.confirm_base), ("head", args.head_root)):
+        run(argparse.Namespace(label=label, out=str(out), filter=None, targets=targets, root=root))
+    reports = {
+        label: json.loads((out / f"{label}.json").read_text(encoding="utf-8"))["timing"]
+        for label in ("base", "head")
+    }
+    results = {}
+    for name in names:
+        old, new = reports["base"].get(name), reports["head"].get(name)
+        if old is None or new is None:
+            results[name] = (old, new, None, False)
+            continue
+        change, separated = slowdown(old, new)
+        results[name] = (old, new, change, separated and change > threshold)
+    return results
+
+
 def compare(args: argparse.Namespace) -> int:
     empty = {"label": "missing", "timing": {}, "allocation": {}, "failed": ["(no results)"]}
     base_path = Path(args.base)
@@ -323,8 +358,7 @@ def compare(args: argparse.Namespace) -> int:
         if old is None or new is None:
             timing.append((name, "new" if old is None else "removed", old, new, None))
             continue
-        change = new["ns"] / old["ns"] - 1
-        separated = new["low"] > old["high"] or new["high"] < old["low"]
+        change, separated = slowdown(old, new)
         if separated and change > threshold:
             verdict = "🔴 slower"
             regressions.append(name)
@@ -333,6 +367,16 @@ def compare(args: argparse.Namespace) -> int:
         else:
             verdict = ""
         timing.append((name, verdict, old, new, change))
+
+    confirmed = {}
+    slower = list(regressions)
+    if slower and args.confirm_base:
+        confirmed = confirm(args, slower, threshold)
+        regressions = [name for name in slower if confirmed[name][3]]
+        timing = [
+            (name, "⚪ not repeated" if name in confirmed and not confirmed[name][3] else verdict, *rest)
+            for name, verdict, *rest in timing
+        ]
 
     allocation = []
     for name in sorted(set(base["allocation"]) | set(head["allocation"])):
@@ -343,19 +387,35 @@ def compare(args: argparse.Namespace) -> int:
         if old is not None and new is not None:
             grew = new > old
             verdict = "🔴 more" if grew else "🟢 fewer"
-            if grew and "allocations" in name:
+            if grew and any(word in name for word in MUST_NOT_GROW):
                 regressions.append(name)
         allocation.append((name, verdict, old, new))
 
     lines.append(f"## Benchmarks: `{base['label']}` → `{head['label']}`\n")
     lines.append(
         f"Timing: median, flagged beyond ±{args.threshold:g}% when the 95% confidence "
-        "intervals do not overlap. Allocation metrics are exact counts; only changed ones are listed.\n"
+        "intervals do not overlap. Count metrics are exact; only changed ones are listed.\n"
     )
     lines += environment_table(base, head)
     for label, report in (("base", base), ("head", head)):
         if report["failed"]:
             lines.append(f"**Failed in {label}:** {', '.join(report['failed'])}\n")
+    if confirmed:
+        repeated = sum(result[3] for result in confirmed.values())
+        lines.append(
+            f"### Confirmation ({repeated} of {len(confirmed)} slowdowns repeated)\n\n"
+            "Each target with a slower timing ran again, base first. Only a slowdown "
+            "both passes show is a regression.\n"
+        )
+        lines += ["| Benchmark | Base | Head | Change | |", "|---|---:|---:|---:|---|"]
+        for name, (old, new, change, repeated) in confirmed.items():
+            lines.append(
+                f"| `{name}` | {duration(old['ns']) if old else '—'} | "
+                f"{duration(new['ns']) if new else '—'} | "
+                f"{'' if change is None else f'{change:+.1%}'} | "
+                f"{'🔴 repeated' if repeated else '⚪ noise'} |"
+            )
+        lines.append("")
     flagged = [row for row in timing if row[1]]
     lines.append(f"### Changed timings ({len(flagged)} of {len(timing)})\n")
     if flagged:
@@ -368,13 +428,13 @@ def compare(args: argparse.Namespace) -> int:
             )
     else:
         lines.append("No timing changed beyond the noise threshold.")
-    lines.append(f"\n### Changed allocation metrics ({len(allocation)})\n")
+    lines.append(f"\n### Changed count metrics ({len(allocation)})\n")
     if allocation:
         lines += ["| Metric | Base | Head | |", "|---|---:|---:|---|"]
         for name, verdict, old, new in allocation:
             lines.append(f"| `{name}` | {'—' if old is None else f'{old:g}'} | {'—' if new is None else f'{new:g}'} | {verdict} |")
     else:
-        lines.append("No allocation metric changed.")
+        lines.append("No count metric changed.")
     lines.append("\n<details><summary>All timings</summary>\n")
     lines += ["| Benchmark | Base | Head | Change |", "|---|---:|---:|---:|"]
     for name, _, old, new, change in timing:
@@ -408,11 +468,18 @@ def main() -> int:
     runner.add_argument("--out", default=".tmp/bench", help="results directory")
     runner.add_argument("--filter", help="only targets whose <crate>/<target> contains this")
     runner.add_argument("--root", default=str(ROOT), help="checkout to benchmark")
+    runner.set_defaults(targets=None)
     comparer = commands.add_parser("compare", help="compare two saved runs")
     comparer.add_argument("base")
     comparer.add_argument("head")
     comparer.add_argument("--threshold", type=float, default=10, help="percent")
     comparer.add_argument("--summary", help="append the Markdown report to this file")
+    comparer.add_argument(
+        "--confirm-base",
+        help="base checkout: re-run the targets of slower timings there and in --head-root, "
+        "and fail only on slowdowns both passes show",
+    )
+    comparer.add_argument("--head-root", default=str(ROOT), help="head checkout for --confirm-base")
     args = parser.parse_args()
     if args.command == "list":
         for target in targets():

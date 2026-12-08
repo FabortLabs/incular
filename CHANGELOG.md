@@ -12,7 +12,11 @@ a version and date when publishing.
   (CPU, RAM, GPUs, OS, compiler, load). `python scripts/bench.py` runs and compares
   them locally, and `benchmarks/README.md` describes the layout. The
   `message_allocations` and `retained_heap` allocation benchmarks now print
-  uniquely named `metric=value` pairs.
+  uniquely named `metric=value` pairs. A slower timing fails the workflow
+  only if a second run of its target, base first, shows it too
+  (`bench.py compare --confirm-base`): one pass on a shared runner flagged
+  identical code 35% slower. Counts named `misses` must not grow, like
+  `allocations`.
 - Text scrolling into view no longer rasterizes its glyphs in the frame
   that shows it. A flattened scene now lists the pictures it culled within
   `PREFETCH_MARGIN` (250 logical pixels, Flutter's default cache extent) of
