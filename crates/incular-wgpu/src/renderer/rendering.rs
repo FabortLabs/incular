@@ -987,6 +987,9 @@ impl WgpuRenderer {
     /// [`GpuCounters::queue_submissions`].
     pub(super) fn submit(&mut self, encoder: wgpu::CommandEncoder) {
         self.counters.queue_submissions += 1;
-        self.queue.submit(Some(encoder.finish()));
+        let commands = encoder.finish();
+        let started = incular_core::time::Instant::now();
+        self.queue.submit(Some(commands));
+        self.submit_us = self.submit_us.saturating_add(us_since(started));
     }
 }

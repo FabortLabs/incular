@@ -181,6 +181,9 @@ pub struct WgpuRenderer {
     pub(super) frame_pinned_glyph_pages: HashSet<u16>,
     /// Masks prepared ahead for text just outside the clips.
     pub(super) glyph_prefetch: super::glyph_prefetch::GlyphPrefetch,
+    /// Microseconds spent in `queue.submit` since the frame began encoding,
+    /// reported as part of `RenderStats::submit_us`.
+    pub(super) submit_us: u32,
     /// Lowered batches of unchanged pictures, drawn again next lowering.
     pub(super) picture_batches: PictureBatches,
     /// CPU staging for the six per-frame instance streams, kept between
@@ -548,6 +551,7 @@ impl WgpuRenderer {
             atlas_pages: RendererGlyphPages::new(),
             frame_pinned_glyph_pages: HashSet::new(),
             glyph_prefetch: Default::default(),
+            submit_us: 0,
             picture_batches: PictureBatches::default(),
             instance_staging: Default::default(),
             instance_staging_peak: [0; 6],

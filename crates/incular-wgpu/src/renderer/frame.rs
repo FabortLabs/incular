@@ -942,6 +942,7 @@ impl WgpuRenderer {
         self.prepare_image_bind_groups(frame_batches);
         let prepare_us = us_since(prepare_started);
         let encode_started = incular_core::time::Instant::now();
+        self.submit_us = 0;
         #[cfg(feature = "gpu-profiling")]
         {
             self.profiler_next_pass = self.gpu_timing_supported();
@@ -1085,6 +1086,7 @@ impl WgpuRenderer {
             self.last_capture = Some(self.capture_surface_texture(frame.texture()));
             self.capture_requested = false;
         }
+        let present_started = incular_core::time::Instant::now();
         match frame {
             #[cfg(incular_d3d11)]
             FrameTexture::Surface(frame) => self.queue.present(frame)?,
@@ -1093,6 +1095,7 @@ impl WgpuRenderer {
             // Nothing to present; the readback above, if any, has the pixels.
             FrameTexture::Headless(_) => {}
         }
+        let present_us = us_since(present_started);
         if reconfigure_after_present {
             if let Some(native) = &self.window_gpu.native {
                 native.surface.configure(&self.device, &self.config);
@@ -1117,8 +1120,11 @@ impl WgpuRenderer {
                 .push_back(self.counters.frames.saturating_add(1));
             self.pump_gpu_profiler();
         }
-        let submit_us = us_since(encode_started);
-        let encode_us = submit_us;
+        // Encoding is the frame's recording time; submitting is the time in
+        // `queue.submit` plus presentation. They no longer overlap, so
+        // adding the phases counts each microsecond once.
+        let submit_us = self.submit_us.saturating_add(present_us);
+        let encode_us = us_since(encode_started).saturating_sub(submit_us);
         // Keep the batches while a later frame could redraw them with only
         // the slot table changed.
         if scene.is_some()

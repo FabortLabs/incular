@@ -361,9 +361,10 @@ pub struct RenderStats {
     pub queue_submissions: u32,
     /// Batching/lowering duration in microseconds.
     pub prepare_us: u32,
-    /// Main-pass recording duration in microseconds.
+    /// Recording duration in microseconds: from the end of lowering to
+    /// presentation, less [`Self::submit_us`].
     pub encode_us: u32,
-    /// Final submit+present call duration in microseconds.
+    /// Microseconds in queue submissions after lowering plus presentation.
     pub submit_us: u32,
     /// Render pipelines created during this frame. Initialization and
     /// target-format changes aside, this must remain zero.

@@ -799,6 +799,13 @@ a version and date when publishing.
   `TextScalerKind` must handle `System` and `ClampedSystem`. The latter
   retains its clamp bounds independently of the current factor.
 
+### Fixed
+- `incular-wgpu`: `RenderStats::encode_us` and `submit_us` were the same
+  number, both measured from the end of lowering to presentation, so
+  DevTools and the runtime's frame timings counted the renderer's encode
+  and submit time twice. `submit_us` is now the time in queue submissions
+  after lowering plus presentation, and `encode_us` the rest.
+
 ### Added
 
 - Raw editable text exposes selection height and width styles. A configured
