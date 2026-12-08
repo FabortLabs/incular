@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       base:
-        description: Commit, branch or tag to compare with (default: the parent commit)
+        description: 'Commit, branch or tag to compare with (default: the parent commit)'
         required: false
       filter:
         description: Only benchmark targets whose <crate>/<target> contains this
