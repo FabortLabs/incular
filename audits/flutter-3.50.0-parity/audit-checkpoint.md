@@ -1127,3 +1127,15 @@ interpreter, the one Flutter's engine builds there, through a patched
 instead of 41 rows plus two half-coverage rows. The two editable-text
 selection originals (:297, :9728) stay partial until their Linux
 originals are replayed; no Linux host was available.
+
+## 2026-12-08: typed errors count as Flutter's throws
+
+Incular: 8,670 of 8,856 original Flutter cases compared (97.90%); 8,104 match.
+
+The maintainer decided that Incular keeps typed `Result` errors (and
+compile-time rejection) where Flutter throws or asserts. Under that
+decision, 74 registrations whose only open difference was how the error
+is delivered now count as matches. Each was re-read against its original
+comparison: the same misuse is rejected, with the same resulting state.
+[upstream-error-shape.md](upstream-error-shape.md) lists them and the
+rows that stay open because the behavior itself differs.
