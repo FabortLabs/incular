@@ -17,12 +17,71 @@ impl GpuCounters {
             + self.stencil_pipeline_creations
     }
 }
+/// Draw calls by what they draw.
+///
+/// In [`GpuCounters::draw_breakdown`] every kind but `effects` accumulates
+/// as the draws are encoded. [`RenderStats::draw_breakdown`] is one frame's
+/// share, with `effects` holding the rest of that frame's draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DrawCallBreakdown {
+    /// Hard-edged, pixel-aligned rectangles.
+    pub rectangles: u64,
+    /// Rounded and antialiased rectangles, solid or gradient.
+    pub rounded_rects: u64,
+    /// Text: one draw per glyph-atlas page run.
+    pub text: u64,
+    /// Images, one draw per image and sampling.
+    pub images: u64,
+    /// Filled and stroked paths, identical ones instanced together.
+    pub paths: u64,
+    /// Stencil masks for rounded-rectangle and path clips.
+    pub clip_masks: u64,
+    /// Layers composited from textures of their own: opacity and effect
+    /// groups, retained layer images, shadows and blend modes.
+    pub layers: u64,
+    /// Everything else: blur and filter passes, backdrop captures and
+    /// presentation.
+    pub effects: u64,
+}
+
+impl DrawCallBreakdown {
+    /// The draws counted in `self` but not in `earlier`.
+    #[must_use]
+    pub const fn since(self, earlier: Self) -> Self {
+        Self {
+            rectangles: self.rectangles - earlier.rectangles,
+            rounded_rects: self.rounded_rects - earlier.rounded_rects,
+            text: self.text - earlier.text,
+            images: self.images - earlier.images,
+            paths: self.paths - earlier.paths,
+            clip_masks: self.clip_masks - earlier.clip_masks,
+            layers: self.layers - earlier.layers,
+            effects: self.effects - earlier.effects,
+        }
+    }
+
+    /// Every draw counted.
+    #[must_use]
+    pub const fn total(&self) -> u64 {
+        self.rectangles
+            + self.rounded_rects
+            + self.text
+            + self.images
+            + self.paths
+            + self.clip_masks
+            + self.layers
+            + self.effects
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GpuCounters {
     pub frames: u64,
     /// Draws encoded in every pass: window frames, offscreen groups and
     /// layer-image captures.
     pub draw_calls: u64,
+    /// [`Self::draw_calls`] by what they drew; see [`DrawCallBreakdown`].
+    pub draw_breakdown: DrawCallBreakdown,
     /// Rectangle instances in presented window frames.
     pub rectangle_instances: u64,
     /// Glyph instances in presented window frames.
@@ -276,6 +335,9 @@ pub struct GpuCounters {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderStats {
     pub draw_calls: u32,
+    /// Every draw this frame encoded, offscreen groups and effect passes
+    /// included, by what it drew.
+    pub draw_breakdown: DrawCallBreakdown,
     pub rectangle_instances: u32,
     pub glyph_instances: u32,
     pub image_instances: u32,

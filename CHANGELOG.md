@@ -29,6 +29,15 @@ a version and date when publishing.
   new `glyph_prefetch` benchmark, a scrolled list's visible frames
   rasterize 205 masks instead of 1,489, and the worst frame 5 instead
   of 101.
+- DevTools shows where a frame's draw calls go. The Performance view's new
+  **Draw calls** panel breaks the selected frame's draws down by kind (text,
+  rounded rects, rectangles, images, paths, clip masks, layers, effect
+  passes) with the instances each instanced draw carried, and says what
+  starts a new draw of the largest kind. The WGPU renderer counts them in
+  `GpuCounters::draw_breakdown` and per frame in
+  `RenderStats::draw_breakdown` (`DrawCallBreakdown`); frame records carry
+  them as `FrameRecordEvent::draw_breakdown` (`DrawBreakdownWire`), which
+  older targets omit and DevTools reads as zero.
 - List rows that paint several kinds of draw now share one draw per kind.
   The WGPU renderer let a draw join a matching batch only when at most one
   text batch lay between them, so a row of background, icon and label cost

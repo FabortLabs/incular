@@ -19,6 +19,7 @@ fn frame(cpu: u32, budget: Option<u32>, over_budget: bool) -> FrameRecordEvent {
         instances: 0,
         upload_bytes: 0,
         pipelines_created: 0,
+        draw_breakdown: Default::default(),
     }
 }
 

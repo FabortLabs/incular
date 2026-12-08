@@ -26,6 +26,8 @@ mod convex_clip_coverage;
 mod deferred_pipeline;
 #[path = "destination_composition_frames.rs"]
 mod destination_composition_frames;
+#[path = "draw_breakdown.rs"]
+mod draw_breakdown;
 #[path = "driver_workarounds.rs"]
 mod driver_workarounds;
 #[path = "effect_sampling.rs"]

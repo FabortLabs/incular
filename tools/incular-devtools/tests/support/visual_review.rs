@@ -85,6 +85,27 @@ fn review_performance(
     Ok(())
 }
 
+/// Records the target's frames, then captures the Performance view's
+/// latest frame and its draw-call breakdown (`INCULAR_DEVTOOLS_REVIEW_DRAWS`).
+fn review_draw_calls(
+    simulation: &Simulation,
+    directory: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    click_eventually(simulation, "Performance")?;
+    click_eventually(simulation, "Start recording")?;
+    for _ in 0..90 {
+        simulation.wait_for_frame()?;
+    }
+    stop_recording(simulation)?;
+    settle(simulation, 500)?;
+    capture(simulation, directory, "draw-calls-frame")?;
+    simulation.move_mouse_to(Offset::new(700., 500.))?;
+    simulation.scroll(Offset::new(0., 520.))?;
+    settle(simulation, 300)?;
+    capture(simulation, directory, "draw-calls")?;
+    Ok(())
+}
+
 /// Wall-clock milliseconds `action` plus the next `frames` presented frames
 /// take.
 fn timed(
@@ -468,6 +489,9 @@ fn review(simulation: &Simulation, directory: &Path) -> Result<(), Box<dyn std::
     if std::env::var_os("INCULAR_DEVTOOLS_REVIEW_NEW").is_some() {
         review_new(simulation, directory)?;
         return Ok(());
+    }
+    if std::env::var_os("INCULAR_DEVTOOLS_REVIEW_DRAWS").is_some() {
+        return review_draw_calls(simulation, directory);
     }
     if std::env::var_os("INCULAR_DEVTOOLS_REVIEW_PERFORMANCE").is_some() {
         review_performance(simulation, directory)?;

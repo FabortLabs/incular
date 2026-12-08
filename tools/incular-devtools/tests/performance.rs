@@ -27,6 +27,7 @@ fn frame(cpu_total: u32, budget_us: Option<u32>, over_budget: bool) -> FrameReco
         instances: 0,
         upload_bytes: 0,
         pipelines_created: 0,
+        draw_breakdown: Default::default(),
     }
 }
 

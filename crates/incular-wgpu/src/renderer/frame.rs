@@ -1159,8 +1159,13 @@ impl WgpuRenderer {
         self.counters.glyph_instances += glyphs as u64;
         self.counters.image_instances += images as u64;
         let after = self.counters;
+        let mut draw_breakdown = after.draw_breakdown.since(before.draw_breakdown);
+        draw_breakdown.effects = (after.draw_calls - before.draw_calls)
+            .max(u64::from(draw_calls))
+            .saturating_sub(draw_breakdown.total());
         Ok(FrameOutcome::Presented(RenderStats {
             draw_calls,
+            draw_breakdown,
             rectangle_instances: rectangles as u32,
             glyph_instances: glyphs as u32,
             image_instances: images as u32,

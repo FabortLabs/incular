@@ -607,6 +607,49 @@ pub struct FrameRecordEvent {
     pub instances: u32,
     pub upload_bytes: u64,
     pub pipelines_created: u32,
+    /// The frame's draw calls by what they drew. Targets that predate it
+    /// send none, which reads as all zero.
+    #[serde(default)]
+    pub draw_breakdown: DrawBreakdownWire,
+}
+
+/// One frame's draw calls by what they drew, and the instances the
+/// instanced kinds drew with them: many instances per draw is batching at
+/// work, one per draw is a batch broken by what was painted in between.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrawBreakdownWire {
+    pub rectangles: u32,
+    pub rounded_rects: u32,
+    pub text: u32,
+    pub images: u32,
+    pub paths: u32,
+    /// Stencil masks for rounded-rectangle and path clips.
+    pub clip_masks: u32,
+    /// Layers composited from textures of their own: opacity and effect
+    /// groups, retained layer images, shadows and blend modes.
+    pub layers: u32,
+    /// Blur and filter passes, backdrop captures and presentation.
+    pub effects: u32,
+    pub rectangle_instances: u32,
+    pub rounded_rect_instances: u32,
+    pub glyph_instances: u32,
+    pub image_instances: u32,
+}
+
+impl DrawBreakdownWire {
+    /// Every draw counted.
+    #[must_use]
+    pub const fn total(&self) -> u32 {
+        self.rectangles
+            + self.rounded_rects
+            + self.text
+            + self.images
+            + self.paths
+            + self.clip_masks
+            + self.layers
+            + self.effects
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

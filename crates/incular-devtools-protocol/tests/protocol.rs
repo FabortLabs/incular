@@ -567,3 +567,45 @@ fn layout_flex_parent_data_is_optional_and_round_trips() {
         layout
     );
 }
+
+#[test]
+fn frame_records_without_a_draw_breakdown_decode_as_zero() {
+    let event = FrameRecordEvent {
+        window: DevWindowId::new(1, 0),
+        frame: 7,
+        timings: FrameTimingsWire {
+            event_processing: 0,
+            runtime_messages: 0,
+            build: 0,
+            layout: 0,
+            composite: 0,
+            semantics: 0,
+            paint: 0,
+            cpu_total: 0,
+            prepare: 0,
+            encode: 0,
+            submit: 0,
+            gpu_us: None,
+        },
+        budget_us: None,
+        over_budget: false,
+        draw_calls: 12,
+        instances: 40,
+        upload_bytes: 0,
+        pipelines_created: 0,
+        draw_breakdown: DrawBreakdownWire {
+            text: 3,
+            rounded_rects: 9,
+            glyph_instances: 30,
+            ..DrawBreakdownWire::default()
+        },
+    };
+    let mut json = serde_json::to_value(&event).unwrap();
+    let decoded: FrameRecordEvent = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(decoded, event);
+    assert_eq!(decoded.draw_breakdown.total(), 12);
+    // A target built before the breakdown existed sends none.
+    json.as_object_mut().unwrap().remove("draw_breakdown");
+    let older: FrameRecordEvent = serde_json::from_value(json).unwrap();
+    assert_eq!(older.draw_breakdown, DrawBreakdownWire::default());
+}

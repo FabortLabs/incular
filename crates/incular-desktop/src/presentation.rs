@@ -158,6 +158,7 @@ fn record_devtools_frame(
             instances: stats.total_instances(),
             upload_bytes: stats.upload_bytes,
             pipelines_created: stats.pipelines_created,
+            draw_breakdown: draw_breakdown_wire(stats),
         },
     ));
     if devtools.note_recorded_frame()
@@ -165,5 +166,28 @@ fn record_devtools_frame(
         && let Some(trace) = application.devtools_take_deep_trace(id, frame_id)
     {
         let _ = devtools.push_frame(incular_devtools_protocol::TargetEvent::DeepTrace(trace));
+    }
+}
+
+/// `stats`' draw breakdown as DevTools receives it.
+#[cfg(feature = "devtools")]
+fn draw_breakdown_wire(
+    stats: &incular_wgpu::RenderStats,
+) -> incular_devtools_protocol::DrawBreakdownWire {
+    let draws = stats.draw_breakdown;
+    let count = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
+    incular_devtools_protocol::DrawBreakdownWire {
+        rectangles: count(draws.rectangles),
+        rounded_rects: count(draws.rounded_rects),
+        text: count(draws.text),
+        images: count(draws.images),
+        paths: count(draws.paths),
+        clip_masks: count(draws.clip_masks),
+        layers: count(draws.layers),
+        effects: count(draws.effects),
+        rectangle_instances: stats.rectangle_instances,
+        rounded_rect_instances: stats.rounded_rect_instances,
+        glyph_instances: stats.glyph_instances,
+        image_instances: stats.image_instances,
     }
 }

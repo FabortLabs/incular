@@ -530,6 +530,7 @@ impl WgpuRenderer {
                     pass.set_vertex_buffer(1, self.instances.slice(start..rectangle_offset));
                     pass.draw(0..6, 0..instances.len() as u32);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.rectangles += 1;
                 }
                 DrawBatch::Glyphs {
                     page,
@@ -557,6 +558,7 @@ impl WgpuRenderer {
                     pass.set_vertex_buffer(1, self.glyph_instances.slice(start..glyph_offset));
                     pass.draw(0..6, drawn);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.text += 1;
                     text_draw_calls += 1;
                 }
                 DrawBatch::Images {
@@ -586,6 +588,7 @@ impl WgpuRenderer {
                     pass.set_vertex_buffer(1, self.image_instances.slice(start..image_offset));
                     pass.draw(0..6, 0..instances.len() as u32);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.images += 1;
                     self.counters.image_draw_calls += 1;
                 }
                 DrawBatch::RoundedRects {
@@ -613,6 +616,7 @@ impl WgpuRenderer {
                     // Square instances skip the rounded distance fields: each
                     // run of one kind is a draw, in painter order.
                     let mut run_start = drawn.start as usize;
+                    let mut runs = 0;
                     while run_start < drawn.end as usize {
                         let square = is_square_rect(&instances[run_start]);
                         let run_end = run_start
@@ -628,8 +632,10 @@ impl WgpuRenderer {
                         pass.set_pipeline(pipeline.get_for(stenciled)?);
                         pass.draw(0..6, run_start as u32..run_end as u32);
                         draw_calls += 1;
+                        runs += 1;
                         run_start = run_end;
                     }
+                    self.counters.draw_breakdown.rounded_rects += runs;
                 }
                 DrawBatch::Path {
                     clip: run_clip,
@@ -694,6 +700,7 @@ impl WgpuRenderer {
                     pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..mesh.index_count, 0, 0..count);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.paths += 1;
                     self.counters.path_draw_calls += 1;
                     self.counters.path_instances_merged += u64::from(count - 1);
                     self.counters.path_triangles +=
@@ -718,6 +725,7 @@ impl WgpuRenderer {
                     );
                     pass.draw(0..6, 0..1);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.clip_masks += 1;
                     self.counters.stencil_mask_draws += 1;
                 }
                 DrawBatch::StencilPath {
@@ -746,6 +754,7 @@ impl WgpuRenderer {
                     pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..mesh.index_count, 0, 0..count);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.clip_masks += 1;
                     self.counters.stencil_mask_draws += 1;
                 }
                 DrawBatch::Offscreen { .. } | DrawBatch::RetainedLayerImage { .. } => {
@@ -781,6 +790,7 @@ impl WgpuRenderer {
                     );
                     pass.draw(0..6, 0..1);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.layers += 1;
                     self.counters.offscreen_composite_draws += 1;
                 }
                 DrawBatch::Filtered { layer, .. } => {
@@ -808,6 +818,7 @@ impl WgpuRenderer {
                     );
                     pass.draw(0..6, 0..1);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.layers += 1;
                     self.counters.offscreen_composite_draws += 1;
                 }
                 DrawBatch::Shadow {
@@ -845,6 +856,7 @@ impl WgpuRenderer {
                     );
                     pass.draw(0..6, 0..1);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.layers += 1;
                     self.counters.drop_shadow_composites += 1;
                 }
                 DrawBatch::Blend {
@@ -895,6 +907,7 @@ impl WgpuRenderer {
                         pass.draw(0..6, 0..1);
                         self.counters.blend_fixed_function_draws += 1;
                         draw_calls += 1;
+                        self.counters.draw_breakdown.layers += 1;
                         continue;
                     }
                     let Some(destination_view) = destination_view else {
@@ -943,6 +956,7 @@ impl WgpuRenderer {
                         self.counters.blend_destination_read_draws += 1;
                     }
                     draw_calls += 1;
+                    self.counters.draw_breakdown.layers += 1;
                 }
                 _ => {}
             }
