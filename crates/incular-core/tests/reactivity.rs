@@ -230,4 +230,3 @@ fn untracked_reads_skip_the_enclosing_collector_until_the_guard_drops() {
     assert!(source.track());
     assert_eq!(seen.get(), 2, "the outer collector is back");
 }
-
