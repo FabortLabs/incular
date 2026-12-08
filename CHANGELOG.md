@@ -60,6 +60,13 @@ a version and date when publishing.
   the fast hasher instead of SipHash. In a 5,000-line `TextArea` with the
   caret in the middle a keystroke takes 2.6 ms instead of 3.1 ms and
   allocates 5,200 times instead of 10,100.
+- Hovering and scrolling long lists of components is faster. A long Row
+  or Column indexes its children for hit testing, but visited every child
+  that was a `Builder` or other component on every pointer event, so a
+  column of 2,000 buttons hit-tested all of them. The index now looks
+  through a component's builder to the box it builds. In that column a
+  hover frame takes 107 µs instead of 540 µs and a scroll frame 269 µs
+  instead of 861 µs.
 - `incular-widgets`: application render boxes. Implement `RenderBox`
   (Flutter's `performLayout`, `computeDryLayout`, the four intrinsics,
   `computeDistanceToActualBaseline`, `computeDryBaseline`, `paint` and

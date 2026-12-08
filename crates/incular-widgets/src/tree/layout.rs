@@ -2171,10 +2171,17 @@ impl WidgetTree {
     }
 
     /// Drops `parent`'s child hit index after one of its children moved,
-    /// resized or changed how it is hit, or its child list changed.
+    /// resized or changed how it is hit, or its child list changed. A
+    /// layout builder's index entry spans its child, so the walk continues
+    /// past every layout builder parent.
     pub(super) fn invalidate_child_hit_index(&mut self, parent: Option<RenderObjectId>) {
-        if let Some(node) = parent.and_then(|parent| self.renders.get_mut(parent.0)) {
+        let mut parent = parent;
+        while let Some(node) = parent.and_then(|parent| self.renders.get_mut(parent.0)) {
             node.hit_index.take();
+            if !matches!(node.object.kind(), RenderKind::LayoutBuilder) {
+                break;
+            }
+            parent = node.parent;
         }
     }
 

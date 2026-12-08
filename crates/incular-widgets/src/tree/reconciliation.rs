@@ -5827,7 +5827,6 @@ impl WidgetTree {
             if changed {
                 previous_children.clone_from(&node.children);
                 node.children.clone_from(&render_children);
-                node.hit_index.take();
                 if let crate::render_object::RenderFeatureState::Flow(order) =
                     &mut node.object.feature
                 {
@@ -5862,6 +5861,7 @@ impl WidgetTree {
             changed
         };
         if children_changed {
+            self.invalidate_child_hit_index(Some(render));
             // Descendant insertions/removals change dry results even before
             // the next layout pass (including lazy and global-key moves).
             if !self.render_measurements.get_mut().is_empty() {

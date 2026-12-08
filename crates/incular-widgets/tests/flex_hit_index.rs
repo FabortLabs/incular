@@ -197,3 +197,57 @@ fn moved_resized_and_reordered_children_are_hit_where_they_are_now() {
         assert_hits_match_walk(&tree, false);
     }
 }
+
+/// `child` behind `depth` component builders, as a component's root is.
+fn built(depth: usize, child: Widget) -> Widget {
+    (0..depth).fold(child, |child, _| {
+        incular_widgets::Builder::new(move |_| child.clone()).into()
+    })
+}
+
+#[test]
+fn a_long_column_of_components_hits_the_child_under_the_pointer() {
+    // Every component's root is a builder; the index looks through them
+    // to the box they build.
+    let rows = (0..ROWS).map(|index| built(1 + index % 3, cell(index)));
+    let tree = mount(column(rows), Size::new(40., 4_000.));
+    assert_hits_match_walk(&tree, false);
+}
+
+#[test]
+fn a_component_translated_over_its_siblings_takes_their_hits() {
+    let rows = |translated_row: Option<usize>| {
+        column((0..ROWS).map(move |index| {
+            let content = if Some(index) == translated_row {
+                Transform::translation(
+                    Offset::new(0., -1_400.),
+                    Widget::box_(Size::new(20., 10.), Color::BLACK),
+                )
+                .into()
+            } else {
+                Widget::box_(Size::new(20., EXTENT), Color::WHITE)
+            };
+            built(2, content)
+        }))
+    };
+    let over_tenth = Offset::new(20., 105.);
+    let size = Size::new(40., 4_000.);
+
+    let mut tree = mount(rows(None), size);
+    let root = tree.root().expect("root");
+    let children = tree.children(root).expect("column children").to_vec();
+    assert_eq!(hit(&tree, over_tenth), Some(children[10]), "index built");
+
+    // The 150th component's content moves over the 10th child after the
+    // index was built.
+    tree.update(root, rows(Some(150))).expect("update");
+    tree.layout(Constraints::tight(size)).expect("relayout");
+    let children = tree.children(root).expect("column children").to_vec();
+    assert_eq!(
+        hit(&tree, over_tenth),
+        Some(children[150]),
+        "the translated component paints on top and takes the hit"
+    );
+    assert_eq!(hit_at_row(&tree, &children, 149), Some(children[149]));
+    assert_eq!(hit_at_row(&tree, &children, 151), Some(children[151]));
+}

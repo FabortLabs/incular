@@ -3827,6 +3827,12 @@ impl WidgetTree {
 
     /// `child`'s layout box along its parent's main axis, or `None` when it
     /// can take hits outside that box.
+    ///
+    /// A layout builder with one child (every component's root) spans its
+    /// own box and its child's: a component builder hit-tests through its
+    /// synthetic box, so its child decides where it can be hit.
+    /// [`Self::invalidate_child_hit_index`] drops the index above such a
+    /// builder when its child moves.
     fn child_hit_extent(&self, child: RenderObjectId, horizontal: bool) -> Option<(f32, f32)> {
         let node = self.renders.get(child.0)?;
         let kind = node.object.kind();
@@ -3835,18 +3841,30 @@ impl WidgetTree {
             RenderKind::Positioned { .. }
                 | RenderKind::Translate { .. }
                 | RenderKind::PersistentHeader { .. }
-                | RenderKind::LayoutBuilder
                 | RenderKind::Follower { .. }
         ) || delegates_transformed_hits(kind)
             || self.precise_sliver_placement(child, node).is_some()
         {
             return None;
         }
-        Some(if horizontal {
+        let (start, size) = if horizontal {
             (node.offset.x, node.size.width)
         } else {
             (node.offset.y, node.size.height)
-        })
+        };
+        if !matches!(kind, RenderKind::LayoutBuilder) {
+            return Some((start, size));
+        }
+        let [inner] = node.children[..] else {
+            return None;
+        };
+        if self.measured_overlay_slots.contains_key(&child) {
+            return None;
+        }
+        let (inner_start, inner_size) = self.child_hit_extent(inner, horizontal)?;
+        let lowest = start.min(start + inner_start);
+        let highest = (start + size).max(start + inner_start + inner_size);
+        Some((lowest, highest - lowest))
     }
 
     /// Children in paint order, hit-tested in reverse. Sliver viewports paint
