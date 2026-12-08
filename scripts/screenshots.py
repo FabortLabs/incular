@@ -95,6 +95,16 @@ for window in windows {
         "window \(window[kCGWindowNumber as String]!) layer \(layer) \(size) alpha \(alpha)\n"
             .data(using: .utf8)!)
 }
+// The session state, which hides every window: a locked screen, a screen
+// saver or a sleeping display.
+let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+let locked = session["CGSSessionScreenIsLocked"] as? Bool ?? false
+let console = session[kCGSessionOnConsoleKey as String] as? Bool ?? false
+let saver = (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String: Any]])
+    .contains { ($0[kCGWindowOwnerName as String] as? String) == "ScreenSaverEngine" }
+FileHandle.standardError.write(
+    "session locked \(locked) console \(console) saver \(saver) asleep \(CGDisplayIsAsleep(CGMainDisplayID()) != 0)\n"
+        .data(using: .utf8)!)
 guard let window = windows.first(where: { ($0[kCGWindowLayer as String] as? Int) == 0 })
 else { exit(1) }
 print(window[kCGWindowNumber as String]!)
