@@ -2260,6 +2260,16 @@ impl WidgetTree {
             else {
                 break;
             };
+            // A clean child returns at once; skip the recursion guard for
+            // it, since a long list repaints one row among thousands.
+            if self
+                .renders
+                .get(child.0)
+                .is_some_and(|child| !child.participates_in_paint() || !child.subtree_needs_paint)
+            {
+                self.diagnostics.display_lists_reused += 1;
+                continue;
+            }
             self.paint_render(child);
         }
         if let Some(config) = capture {
