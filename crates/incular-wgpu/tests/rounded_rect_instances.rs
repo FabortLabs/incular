@@ -1,7 +1,8 @@
 //! Rounded rectangles upload a compact instance: the colour as four bytes,
-//! a two-lane translation and no unused second colour. The colour is read
-//! back as `byte / 255`, exactly the value the renderer derived before, so
-//! fills, borders, gradients and rounded clips keep their pixels.
+//! a two-lane translation and no unused second colour, and solid fills leave
+//! out the gradient lanes too. The colour is read back as `byte / 255`,
+//! exactly the value the renderer derived before, so fills, borders,
+//! gradients and rounded clips keep their pixels.
 #![cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 
 use incular_core::{Color, Offset, Rect, Size, Transform};
@@ -162,8 +163,9 @@ fn scene() -> DisplayList {
     list
 }
 
-/// `count` rounded rectangles in one batch, none overlapping.
-fn rounded_rects(count: usize) -> DisplayList {
+/// `count` rounded rectangles in one batch, none overlapping, filled with
+/// `brush(index)`.
+fn rounded_rects(count: usize, brush: impl Fn(usize) -> Brush) -> DisplayList {
     let mut list = DisplayList::new();
     for index in 0..count {
         let (column, row) = ((index % 16) as f32, (index / 16) as f32);
@@ -175,7 +177,7 @@ fn rounded_rects(count: usize) -> DisplayList {
                 ),
                 CornerRadii::uniform(4.),
             ),
-            brush: Brush::Solid(Color::rgba(20, 40, (index % 256) as u8, 255)),
+            brush: brush(index),
         });
     }
     list
@@ -189,16 +191,37 @@ fn upload_bytes(list: &DisplayList) -> Option<u64> {
     Some(gpu.counters().buffer_upload_bytes - before)
 }
 
-#[test]
-fn a_rounded_rect_uploads_its_compact_instance() {
-    let (Some(fewer), Some(more)) = (
-        upload_bytes(&rounded_rects(64)),
-        upload_bytes(&rounded_rects(128)),
-    ) else {
-        return;
-    };
+/// Bytes each extra rounded rectangle filled by `brush` adds to the upload.
+fn bytes_per_rrect(brush: impl Fn(usize) -> Brush + Copy) -> Option<u64> {
+    let fewer = upload_bytes(&rounded_rects(64, brush))?;
+    let more = upload_bytes(&rounded_rects(128, brush))?;
     assert_eq!((more - fewer) % 64, 0, "{fewer} and {more} bytes");
-    assert_eq!((more - fewer) / 64, 128, "bytes per rounded rect instance");
+    Some((more - fewer) / 64)
+}
+
+#[test]
+fn a_solid_rounded_rect_uploads_no_gradient_lanes() {
+    let solid = |index: usize| Brush::Solid(Color::rgba(20, 40, (index % 256) as u8, 255));
+    if let Some(bytes) = bytes_per_rrect(solid) {
+        assert_eq!(bytes, 96, "bytes per solid rounded rect instance");
+    }
+}
+
+#[test]
+fn a_gradient_rounded_rect_uploads_its_compact_instance() {
+    let gradient = |_| {
+        Brush::LinearGradient(LinearGradient::new(
+            Offset::ZERO,
+            Offset::new(16., 16.),
+            GradientStops::even(&[
+                Color::rgba(250, 40, 90, 255),
+                Color::rgba(20, 180, 240, 255),
+            ]),
+        ))
+    };
+    if let Some(bytes) = bytes_per_rrect(gradient) {
+        assert_eq!(bytes, 128, "bytes per gradient rounded rect instance");
+    }
 }
 
 #[test]

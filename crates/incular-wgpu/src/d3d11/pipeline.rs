@@ -86,11 +86,16 @@ impl Device {
     ) -> Result<Pipeline> {
         let (vs_code, ps_code) = {
             let mut shaders = self.0.shaders.lock().expect("shader cache");
-            match shaders.entry(c.shader_module_label) {
+            let vertex_entry = c.streams.vertex_entry();
+            match shaders.entry((c.shader_module_label, vertex_entry)) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
                 std::collections::hash_map::Entry::Vacant(entry) => entry
                     .insert((
-                        compile(c.shader, c"vs_main", c"vs_5_0")?,
+                        compile(
+                            c.shader,
+                            &std::ffi::CString::new(vertex_entry).expect("entry point name"),
+                            c"vs_5_0",
+                        )?,
                         compile(c.shader, c"fs_main", c"ps_5_0")?,
                     ))
                     .clone(),

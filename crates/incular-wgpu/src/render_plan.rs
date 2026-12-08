@@ -1024,6 +1024,17 @@ pub(crate) fn is_square_rect(instance: &GpuRRectInstance) -> bool {
     instance.radii == [0.; 4]
 }
 
+/// Bytes a rounded-rectangle batch of `len` instances takes in the instance
+/// stream: solid batches (no gradient) upload [`GpuSolidRRectInstance`]s.
+pub(crate) const fn rrect_batch_bytes(gradient: Option<GradientId>, len: usize) -> u64 {
+    let stride = if gradient.is_none() {
+        std::mem::size_of::<GpuSolidRRectInstance>()
+    } else {
+        std::mem::size_of::<GpuRRectInstance>()
+    };
+    (len * stride) as u64
+}
+
 /// Whether the glyphs of a text batch move with `slot`. A draw only moves
 /// past text that stays where it is relative to the draw.
 pub(crate) fn same_slot(glyphs: &[GpuGlyphInstance], slot: u32) -> bool {

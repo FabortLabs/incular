@@ -6,7 +6,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
 @group(0) @binding(1) var gradient_sampler: sampler;
 // The quad grows one device unit past the shape so the outer half of the
 // one-pixel analytic edge ramp is rasterized (Skia's analytic rect/rrect AA).
-@vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) affine: vec4<f32>, @location(3) instance_translation: vec2<f32>, @location(4) surface: vec4<f32>, @location(5) radii: vec4<f32>, @location(6) a: vec4<f32>, @location(8) gradient: vec4<f32>, @location(9) options: vec4<f32>, @location(10) gradient_ext: vec4<f32>, @location(11) slot: u32) -> Out { var o: Out; let translation = instance_translation + slot_motion(slot).offset; let device=options.zw; let per_unit=select(vec2(0.),rect.zw/max(device,vec2(1e-6)),device>vec2(0.)); let q=quad*(device+vec2(2.))-vec2(1.); let local=rect.xy+q*per_unit; let p=vec2<f32>(affine.x*local.x+affine.z*local.y+translation.x,affine.y*local.x+affine.w*local.y+translation.y); o.position=vec4(p.x/surface.x*2.-1.,1.-p.y/surface.y*2.,0.,1.); o.local=q; o.radii=radii; o.a=a; o.gradient=gradient; o.options=options; o.gradient_ext=gradient_ext;
+fn vertex(quad: vec2<f32>, rect: vec4<f32>, affine: vec4<f32>, instance_translation: vec2<f32>, surface: vec4<f32>, radii: vec4<f32>, a: vec4<f32>, gradient: vec4<f32>, options: vec4<f32>, gradient_ext: vec4<f32>, slot: u32) -> Out { var o: Out; let translation = instance_translation + slot_motion(slot).offset; let device=options.zw; let per_unit=select(vec2(0.),rect.zw/max(device,vec2(1e-6)),device>vec2(0.)); let q=quad*(device+vec2(2.))-vec2(1.); let local=rect.xy+q*per_unit; let p=vec2<f32>(affine.x*local.x+affine.z*local.y+translation.x,affine.y*local.x+affine.w*local.y+translation.y); o.position=vec4(p.x/surface.x*2.-1.,1.-p.y/surface.y*2.,0.,1.); o.local=q; o.radii=radii; o.a=a; o.gradient=gradient; o.options=options; o.gradient_ext=gradient_ext;
     let origin = vec2(affine.x*rect.x+affine.z*rect.y, affine.y*rect.x+affine.w*rect.y) + translation.xy;
     o.device_rect = vec3(origin, surface.w);
     return o;
@@ -83,4 +83,9 @@ fn draw_color(i: Out) -> vec4<f32> {
     return vec4(color.rgb, color.a * edge);
 }
 
+// Gradient instances carry every brush lane.
+@vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) affine: vec4<f32>, @location(3) instance_translation: vec2<f32>, @location(4) surface: vec4<f32>, @location(5) radii: vec4<f32>, @location(6) a: vec4<f32>, @location(8) gradient: vec4<f32>, @location(9) options: vec4<f32>, @location(10) gradient_ext: vec4<f32>, @location(11) slot: u32) -> Out { return vertex(quad, rect, affine, instance_translation, surface, radii, a, gradient, options, gradient_ext, slot); }
+// Solid instances (`GpuSolidRRectInstance`) omit the gradient lanes, which a
+// solid fill never reads; the fragment stage is shared.
+@vertex fn vs_solid(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) affine: vec4<f32>, @location(3) instance_translation: vec2<f32>, @location(4) surface: vec4<f32>, @location(5) radii: vec4<f32>, @location(6) a: vec4<f32>, @location(9) options: vec4<f32>, @location(11) slot: u32) -> Out { return vertex(quad, rect, affine, instance_translation, surface, radii, a, vec4(0.), options, vec4(0.), slot); }
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> { return draw_color(input); }

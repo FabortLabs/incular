@@ -6,6 +6,21 @@ use crate::d3d11 as wgpu;
 const STAGING_RETAIN_BYTES: usize = 256 * 1024;
 
 impl WgpuRenderer {
+    /// The square and rounded pipelines for a rounded-rectangle batch: solid
+    /// batches read compact instances.
+    fn rrect_pipelines(
+        &self,
+        gradient: Option<GradientId>,
+    ) -> (&DeferredPipeline, &DeferredPipeline) {
+        if gradient.is_none() {
+            (
+                &self.solid_square_rect_pipeline,
+                &self.solid_rounded_rect_pipeline,
+            )
+        } else {
+            (&self.square_rect_pipeline, &self.rounded_rect_pipeline)
+        }
+    }
     fn glyph_pipeline(&self, clear: bool) -> &DeferredPipeline {
         if clear {
             &self.clear_text_pipeline
@@ -93,9 +108,19 @@ impl WgpuRenderer {
                     streams[2].extend_from_slice(bytemuck::cast_slice(instances));
                 }
                 DrawBatch::RoundedRects {
-                    clip, instances, ..
+                    clip,
+                    gradient,
+                    instances,
                 } if *clip != ClipState::Empty => {
-                    streams[3].extend_from_slice(bytemuck::cast_slice(instances));
+                    if gradient.is_some() {
+                        streams[3].extend_from_slice(bytemuck::cast_slice(instances));
+                    } else {
+                        for instance in instances {
+                            streams[3].extend_from_slice(bytemuck::bytes_of(
+                                &GpuSolidRRectInstance::from(instance),
+                            ));
+                        }
+                    }
                 }
                 DrawBatch::StencilRRect { clip, instance, .. } if *clip != ClipState::Empty => {
                     streams[3].extend_from_slice(bytemuck::bytes_of(instance));
@@ -247,14 +272,19 @@ impl WgpuRenderer {
                         &self.image_pipeline
                     }
                 }
-                DrawBatch::RoundedRects { instances, .. } => {
+                DrawBatch::RoundedRects {
+                    gradient,
+                    instances,
+                    ..
+                } => {
+                    let (square, rounded) = self.rrect_pipelines(*gradient);
                     if instances.iter().any(is_square_rect) {
-                        self.square_rect_pipeline.get_for(stenciled)?;
+                        square.get_for(stenciled)?;
                     }
                     if instances.iter().all(is_square_rect) {
                         continue;
                     }
-                    &self.rounded_rect_pipeline
+                    rounded
                 }
                 DrawBatch::Path {
                     instance,
@@ -442,9 +472,12 @@ impl WgpuRenderer {
                         image_offset +=
                             (instances.len() * std::mem::size_of::<GpuImageInstance>()) as u64;
                     }
-                    DrawBatch::RoundedRects { instances, .. } => {
-                        rounded_offset +=
-                            (instances.len() * std::mem::size_of::<GpuRRectInstance>()) as u64;
+                    DrawBatch::RoundedRects {
+                        gradient,
+                        instances,
+                        ..
+                    } => {
+                        rounded_offset += rrect_batch_bytes(*gradient, instances.len());
                     }
                     DrawBatch::Path { .. } => {
                         path_offset += std::mem::size_of::<GpuPathInstance>() as u64;
@@ -558,8 +591,7 @@ impl WgpuRenderer {
                     ..
                 } if !instances.is_empty() => {
                     let start = rounded_offset;
-                    rounded_offset +=
-                        (instances.len() * std::mem::size_of::<GpuRRectInstance>()) as u64;
+                    rounded_offset += rrect_batch_bytes(*gradient, instances.len());
                     let drawn = self.slots.reaching(instances, scissor);
                     self.counters.slot_instances_skipped += (instances.len() - drawn.len()) as u64;
                     if drawn.is_empty() {
@@ -574,6 +606,7 @@ impl WgpuRenderer {
                         1,
                         self.rounded_rect_instances.slice(start..rounded_offset),
                     );
+                    let (square_pipeline, rounded_pipeline) = self.rrect_pipelines(*gradient);
                     // Square instances skip the rounded distance fields: each
                     // run of one kind is a draw, in painter order.
                     let mut run_start = drawn.start as usize;
@@ -585,9 +618,9 @@ impl WgpuRenderer {
                                 .take_while(|instance| is_square_rect(instance) == square)
                                 .count();
                         let pipeline = if square {
-                            &self.square_rect_pipeline
+                            square_pipeline
                         } else {
-                            &self.rounded_rect_pipeline
+                            rounded_pipeline
                         };
                         pass.set_pipeline(pipeline.get_for(stenciled)?);
                         pass.draw(0..6, run_start as u32..run_end as u32);

@@ -51,6 +51,8 @@ pub struct WgpuRenderer {
     pub(super) filtered_image_pipeline: DeferredPipeline,
     pub(super) rounded_rect_pipeline: DeferredPipeline,
     pub(super) square_rect_pipeline: DeferredPipeline,
+    pub(super) solid_rounded_rect_pipeline: DeferredPipeline,
+    pub(super) solid_square_rect_pipeline: DeferredPipeline,
     pub(super) path_pipeline: DeferredPipeline,
     pub(super) vertex_mesh_pipeline: DeferredPipeline,
     pub(super) filtered_path_pipeline: DeferredPipeline,
@@ -444,6 +446,8 @@ impl WgpuRenderer {
             filtered_image_pipeline: pipelines.filtered_image_pipeline.clone(),
             rounded_rect_pipeline: pipelines.rounded_rect_pipeline.clone(),
             square_rect_pipeline: pipelines.square_rect_pipeline.clone(),
+            solid_rounded_rect_pipeline: pipelines.solid_rounded_rect_pipeline.clone(),
+            solid_square_rect_pipeline: pipelines.solid_square_rect_pipeline.clone(),
             path_pipeline: pipelines.path_pipeline.clone(),
             vertex_mesh_pipeline: pipelines.vertex_mesh_pipeline.clone(),
             filtered_path_pipeline: pipelines.filtered_path_pipeline.clone(),
@@ -566,7 +570,9 @@ impl WgpuRenderer {
         // Deferred contracts do not count until compilation succeeds.
         counters.rectangle_pipeline_creations = u64::from(self.rectangle_pipeline.is_created())
             + u64::from(self.rounded_rect_pipeline.is_created())
-            + u64::from(self.square_rect_pipeline.is_created());
+            + u64::from(self.square_rect_pipeline.is_created())
+            + u64::from(self.solid_rounded_rect_pipeline.is_created())
+            + u64::from(self.solid_square_rect_pipeline.is_created());
         counters.text_pipeline_creations = u64::from(self.text_pipeline.is_created());
         counters.image_pipeline_creations = u64::from(self.image_pipeline.is_created());
         counters.path_pipeline_creations = u64::from(self.path_pipeline.is_created())

@@ -38,16 +38,16 @@ struct Context {
     immediate: ID3D11DeviceContext1,
     factory: IDXGIFactory2,
     spare_encoder: Mutex<Option<ID3D11DeviceContext1>>,
-    shaders: Mutex<
-        std::collections::HashMap<
-            &'static str,
-            (
-                windows::Win32::Graphics::Direct3D::ID3DBlob,
-                windows::Win32::Graphics::Direct3D::ID3DBlob,
-            ),
-        >,
-    >,
+    shaders: Mutex<ShaderCache>,
 }
+/// Compiled vertex and pixel shaders by module label and vertex entry point.
+type ShaderCache = std::collections::HashMap<
+    (&'static str, &'static str),
+    (
+        windows::Win32::Graphics::Direct3D::ID3DBlob,
+        windows::Win32::Graphics::Direct3D::ID3DBlob,
+    ),
+>;
 #[derive(Clone, Debug)]
 pub struct Device(Arc<Context>);
 pub type Queue = Device;

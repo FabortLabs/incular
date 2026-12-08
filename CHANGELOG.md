@@ -542,6 +542,13 @@ a version and date when publishing.
   bytes per GPU instance: the fill colour travels as four bytes (read back as
   exactly `byte / 255`), the translation as two lanes, and an unused second
   colour is gone. Pixels are unchanged.
+- Solid-filled rounded rectangles and borders, the common case, now upload
+  96 bytes per GPU instance: they leave out the gradient lanes, which only
+  gradient fills read, and draw through solid entry points of the same
+  shaders. A frame of 4,096 recoloured rounded rects uploads 393 instead of
+  524 KB (bench `rounded_rects`). Frame time on an integrated GPU is
+  unchanged; the saving is upload bandwidth. Pixels are unchanged on wgpu
+  and native D3D11.
 - Pointer hit testing in a long `Row`, `Column` or `Flex` (32 children or
   more) visits only the children under the pointer. The flex indexes its
   children along the main axis on the first hit after they move, and still

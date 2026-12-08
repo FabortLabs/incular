@@ -66,6 +66,37 @@ pub(crate) struct GpuRRectInstance {
     /// zero outside every slot.
     pub(crate) slot: u32,
 }
+/// A solid-filled rounded rectangle as the GPU reads it: a
+/// [`GpuRRectInstance`] without the gradient lanes, which a solid fill never
+/// reads. 96 instead of 128 bytes per instance; solid batches, the common
+/// case, upload this form and draw through the `vs_solid` entry points.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct GpuSolidRRectInstance {
+    pub(crate) rect: [f32; 4],
+    pub(crate) affine: [f32; 4],
+    pub(crate) translation: [f32; 2],
+    pub(crate) surface: [f32; 4],
+    pub(crate) radii: [f32; 4],
+    pub(crate) color: [u8; 4],
+    pub(crate) options: [f32; 4],
+    pub(crate) slot: u32,
+}
+impl From<&GpuRRectInstance> for GpuSolidRRectInstance {
+    fn from(instance: &GpuRRectInstance) -> Self {
+        debug_assert_eq!(instance.options[0], 0., "solid rounded rectangle");
+        Self {
+            rect: instance.rect,
+            affine: instance.affine,
+            translation: instance.translation,
+            surface: instance.surface,
+            radii: instance.radii,
+            color: instance.color,
+            options: instance.options,
+            slot: instance.slot,
+        }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuPathInstance {
@@ -438,6 +469,8 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) filtered_image_pipeline: DeferredPipeline,
     pub(crate) rounded_rect_pipeline: DeferredPipeline,
     pub(crate) square_rect_pipeline: DeferredPipeline,
+    pub(crate) solid_rounded_rect_pipeline: DeferredPipeline,
+    pub(crate) solid_square_rect_pipeline: DeferredPipeline,
     pub(crate) path_pipeline: DeferredPipeline,
     pub(crate) vertex_mesh_pipeline: DeferredPipeline,
     pub(crate) filtered_path_pipeline: DeferredPipeline,
@@ -492,6 +525,8 @@ impl SharedPipelineResources {
             &self.filtered_image_pipeline,
             &self.rounded_rect_pipeline,
             &self.square_rect_pipeline,
+            &self.solid_rounded_rect_pipeline,
+            &self.solid_square_rect_pipeline,
             &self.path_pipeline,
             &self.vertex_mesh_pipeline,
             &self.filtered_path_pipeline,
@@ -559,6 +594,10 @@ pub(crate) enum PipelineClass {
     /// Rounded-rectangle instances without corner radii: the same streams
     /// and bindings through a fragment stage with no rounded distance field.
     SquareRect,
+    /// [`Self::RoundedRect`] and [`Self::SquareRect`] over compact solid
+    /// instances.
+    SolidRoundedRect,
+    SolidSquareRect,
     /// Retained tessellated geometry: Kurbo paths filled/stroked through Lyon.
     Path,
     FilteredPath,
@@ -636,9 +675,21 @@ pub(crate) enum VertexStreams {
     GlyphInstances,
     ImageInstances,
     RRectInstances,
+    /// [`GpuSolidRRectInstance`]s, read by the shader's `vs_solid` entry.
+    SolidRRectInstances,
     PathInstances,
     VertexMeshInstances,
     CompositeInstances,
+}
+
+impl VertexStreams {
+    /// The shader's vertex entry point that reads these streams.
+    pub(crate) const fn vertex_entry(self) -> &'static str {
+        match self {
+            Self::SolidRRectInstances => "vs_solid",
+            _ => "vs_main",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -679,8 +730,6 @@ pub(crate) struct PipelineContract {
     pub(crate) color_writes: wgpu::ColorWrites,
 }
 impl PipelineContract {
-    #[cfg(not(incular_d3d11))]
-    pub(crate) const VERTEX_ENTRY: &'static str = "vs_main";
     #[cfg(not(incular_d3d11))]
     pub(crate) const FRAGMENT_ENTRY: &'static str = "fs_main";
 }
@@ -798,6 +847,28 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             shader: SQUARE_RECT_SHADER,
             resources: ResourceSet::Gradients,
             streams: VertexStreams::RRectInstances,
+            blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::SolidRoundedRect,
+            label: "incular analytic solid rounded rectangle pipeline",
+            shader_module_label: "incular analytic rounded rectangle pipeline",
+            shader: RRECT_SHADER,
+            resources: ResourceSet::Gradients,
+            streams: VertexStreams::SolidRRectInstances,
+            blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::SolidSquareRect,
+            label: "incular analytic solid square rectangle pipeline",
+            shader_module_label: "incular analytic square rectangle pipeline",
+            shader: SQUARE_RECT_SHADER,
+            resources: ResourceSet::Gradients,
+            streams: VertexStreams::SolidRRectInstances,
             blend: ColorBlend::StraightAlpha,
             stencil: StencilRequirement::ContentEqualKeep,
             color_writes: wgpu::ColorWrites::ALL,
@@ -1229,6 +1300,9 @@ pub(crate) fn stream_layouts(
         VertexStreams::RRectInstances => {
             vec![Some(quad_layout()), Some(rrect_layout())]
         }
+        VertexStreams::SolidRRectInstances => {
+            vec![Some(quad_layout()), Some(solid_rrect_layout())]
+        }
         VertexStreams::PathInstances => {
             vec![Some(path_vertex_layout()), Some(path_instance_layout())]
         }
@@ -1353,6 +1427,8 @@ pub(crate) fn create_contract_pipeline(
                 | PipelineClass::FilteredImage
                 | PipelineClass::RoundedRect
                 | PipelineClass::SquareRect
+                | PipelineClass::SolidRoundedRect
+                | PipelineClass::SolidSquareRect
                 | PipelineClass::Path
                 | PipelineClass::FilteredPath
                 | PipelineClass::ErasePath
@@ -1382,7 +1458,7 @@ pub(crate) fn create_contract_pipeline(
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some(PipelineContract::VERTEX_ENTRY),
+                entry_point: Some(contract.streams.vertex_entry()),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &buffers,
             },
@@ -1581,6 +1657,8 @@ pub(crate) async fn create_shared_pipeline_resources(
     let filtered_image_pipeline = take_pipeline(PipelineClass::FilteredImage);
     let rounded_rect_pipeline = take_pipeline(PipelineClass::RoundedRect);
     let square_rect_pipeline = take_pipeline(PipelineClass::SquareRect);
+    let solid_rounded_rect_pipeline = take_pipeline(PipelineClass::SolidRoundedRect);
+    let solid_square_rect_pipeline = take_pipeline(PipelineClass::SolidSquareRect);
     let path_pipeline = take_pipeline(PipelineClass::Path);
     let vertex_mesh_pipeline = take_pipeline(PipelineClass::VertexMesh);
     let filtered_path_pipeline = take_pipeline(PipelineClass::FilteredPath);
@@ -1622,6 +1700,8 @@ pub(crate) async fn create_shared_pipeline_resources(
         filtered_image_pipeline,
         rounded_rect_pipeline,
         square_rect_pipeline,
+        solid_rounded_rect_pipeline,
+        solid_square_rect_pipeline,
         path_pipeline,
         vertex_mesh_pipeline,
         filtered_path_pipeline,
@@ -1876,6 +1956,22 @@ pub(crate) fn rrect_layout() -> wgpu::VertexBufferLayout<'static> {
             f32x4_attr!(GpuRRectInstance, options, 9),
             f32x4_attr!(GpuRRectInstance, gradient_ext, 10),
             slot_attr!(GpuRRectInstance, 11),
+        ],
+    }
+}
+pub(crate) fn solid_rrect_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<GpuSolidRRectInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &[
+            f32x4_attr!(GpuSolidRRectInstance, rect, 1),
+            f32x4_attr!(GpuSolidRRectInstance, affine, 2),
+            f32x2_attr!(GpuSolidRRectInstance, translation, 3),
+            f32x4_attr!(GpuSolidRRectInstance, surface, 4),
+            f32x4_attr!(GpuSolidRRectInstance, radii, 5),
+            unorm8x4_attr!(GpuSolidRRectInstance, color, 6),
+            f32x4_attr!(GpuSolidRRectInstance, options, 9),
+            slot_attr!(GpuSolidRRectInstance, 11),
         ],
     }
 }

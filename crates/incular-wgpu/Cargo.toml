@@ -104,6 +104,10 @@ harness = false
 name = "glyph_budget"
 harness = false
 
+[[bench]]
+name = "rounded_rects"
+harness = false
+
 [package.metadata.docs.rs]
 all-features = true
 default-target = "x86_64-unknown-linux-gnu"
