@@ -116,6 +116,10 @@ name = "frame_allocations"
 harness = false
 
 [[bench]]
+name = "cold_text"
+harness = false
+
+[[bench]]
 name = "rounded_rects"
 harness = false
 
