@@ -478,6 +478,25 @@ nearest mounted route outlet to pop. Both barriers can react to an
 `EdgeInsets` notifier through `clip_details_notifier`: the accessibility
 bounds change without changing layout, paint, or the pointer region.
 
+## Application render boxes
+
+Implement `RenderBox` to write a render object the way a Flutter
+`RenderBox` subclass does. `perform_layout` lays out each child once
+through `RenderBoxChildren`, positions it and returns a size inside the
+constraints (anything else is a layout error). `compute_dry_layout`, the
+four intrinsics and `compute_dry_baseline` measure through
+`RenderBoxDryChildren` and never see the latest layout. `paint` draws a
+display list behind the children, and `hit_test_self` runs after every
+child missed.
+
+A `RenderObjectWidget` creates the box once per element and updates it in
+place on each rebuild. Mount it with `LeafRenderObjectWidget`,
+`SingleChildRenderObjectWidget` or `MultiChildRenderObjectWidget`.
+`update_render_object` returns `RenderObjectUpdate::{None, Paint, Layout}`,
+so an unchanged configuration costs nothing. In debug builds,
+`WidgetTree::set_debug_check_intrinsic_sizes(true)` reports a dry baseline
+that disagrees with the actual one, like Flutter's `debugCheckIntrinsicSizes`.
+
 ## Retained layout closure
 
 `LimitedBox` supplies maxima only when its incoming axis is unbounded, never

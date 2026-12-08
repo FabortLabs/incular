@@ -2411,6 +2411,7 @@ pub(crate) enum WidgetType {
     CustomSingleChildLayout,
     CustomMultiChildLayout,
     SlottedRenderObjectWidget,
+    RenderObjectWidget,
     Flow,
     LayoutId,
     Box,
@@ -2591,6 +2592,7 @@ impl WidgetType {
             Self::CustomMultiChildLayout => "CustomMultiChildLayout",
             Self::Flow => "Flow",
             Self::SlottedRenderObjectWidget => "SlottedRenderObjectWidget",
+            Self::RenderObjectWidget => "RenderObjectWidget",
             Self::LayoutId => "LayoutId",
             Self::Positioned => "Positioned",
             Self::IndexedStack => "IndexedStack",
@@ -3096,6 +3098,9 @@ impl WidgetKind {
                     }
                     crate::custom_layout::CustomLayoutDelegate::ChildSized(_) => {
                         WidgetType::CustomSingleChildLayout
+                    }
+                    crate::custom_layout::CustomLayoutDelegate::RenderBox(_) => {
+                        WidgetType::RenderObjectWidget
                     }
                 };
                 (widget_type, Layout, Many, ManyChildren(children))

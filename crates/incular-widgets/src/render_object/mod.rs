@@ -641,7 +641,9 @@ impl RenderFeatureState {
             | RenderKind::ImageFilterChain { .. }
             | RenderKind::ColorFiltered { .. }
             | RenderKind::CustomLayout {
-                delegate: crate::custom_layout::CustomLayoutDelegate::Single(_),
+                delegate:
+                    crate::custom_layout::CustomLayoutDelegate::Single(_)
+                    | crate::custom_layout::CustomLayoutDelegate::RenderBox(_),
             } => FeatureClass::BaselineMetrics,
             RenderKind::Table {
                 border: Some(border),

@@ -74,6 +74,20 @@ impl WidgetTree {
                 });
             }
             RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(_),
+            } => {
+                let cross = if dimension.is_horizontal() {
+                    probe.max_height()
+                } else {
+                    probe.max_width()
+                };
+                // Intrinsics never run performLayout; a child that cannot
+                // answer leaves the box without an intrinsic contribution.
+                return Ok(self
+                    .dry_intrinsic_extent(child, dimension, IntrinsicKind::Max, cross)
+                    .unwrap_or(0.));
+            }
+            RenderKind::CustomLayout {
                 delegate:
                     delegate @ (crate::custom_layout::CustomLayoutDelegate::Single(_)
                     | crate::custom_layout::CustomLayoutDelegate::Multi(_)

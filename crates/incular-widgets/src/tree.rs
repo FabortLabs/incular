@@ -2190,6 +2190,8 @@ pub struct WidgetTree {
     #[cfg(debug_assertions)]
     debug_paint_baselines: bool,
     #[cfg(debug_assertions)]
+    debug_check_intrinsic_sizes: bool,
+    #[cfg(debug_assertions)]
     debug_paint_size: bool,
     #[cfg(debug_assertions)]
     debug_profile_layouts: bool,

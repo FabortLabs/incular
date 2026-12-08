@@ -6,6 +6,19 @@ a version and date when publishing.
 ## Unreleased
 
 ### Added
+- `incular-widgets`: application render boxes. Implement `RenderBox`
+  (Flutter's `performLayout`, `computeDryLayout`, the four intrinsics,
+  `computeDistanceToActualBaseline`, `computeDryBaseline`, `paint` and
+  `hitTestSelf`) and a `RenderObjectWidget` that creates and updates it,
+  then mount it with `LeafRenderObjectWidget`,
+  `SingleChildRenderObjectWidget` or `MultiChildRenderObjectWidget`. The
+  render object is created once per element and updated in place;
+  `update_render_object` returns whether to relayout, repaint or do
+  nothing. Dry queries cannot see the latest layout, a size outside the
+  constraints is a layout error, and `DryLayoutUnavailable::because`
+  reports Flutter's `debugCannotComputeDryLayout` reason.
+  `WidgetTree::set_debug_check_intrinsic_sizes` turns on Flutter's
+  `debugCheckIntrinsicSizes` dry/actual baseline consistency check.
 - `incular-widgets`: `SystemContextMenu`, Flutter's widget for the
   platform's own text editing menu. Return
   `SystemContextMenu::editable_text(menu)` from a field's

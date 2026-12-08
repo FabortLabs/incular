@@ -972,7 +972,7 @@ impl WidgetTree {
         Self::run_preview_layout_callback(self.preview_layout_active, callback)
     }
 
-    fn run_preview_layout_callback<T>(
+    pub(in crate::tree) fn run_preview_layout_callback<T>(
         preview_layout_active: bool,
         callback: impl FnOnce() -> T,
     ) -> Result<T, TreeError> {
@@ -1140,6 +1140,9 @@ impl WidgetTree {
                         ),
                     })?;
                 Ok((size, offsets.into_iter().collect()))
+            }
+            CustomLayoutDelegate::RenderBox(cell) => {
+                self.layout_render_box(id, cell, children, constraints)
             }
             CustomLayoutDelegate::Flow(delegate) => {
                 let delegate = delegate.get();

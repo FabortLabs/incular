@@ -305,6 +305,17 @@ fn self_hit_after_children(
                 painter.hit_test(local).unwrap_or(!foreground)
             });
     }
+    if let Some(WidgetKind::CustomLayout {
+        delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(cell),
+        ..
+    }) = kind
+    {
+        // RenderBox.hitTest: the children declined, so ask hitTestSelf.
+        return half_open_hit(size, local)
+            && cell
+                .read(|render| render.hit_test_self(local, size))
+                .unwrap_or(false);
+    }
     if let Some(WidgetKind::Decorated {
         hit_decoration: Some(decoration),
         ..

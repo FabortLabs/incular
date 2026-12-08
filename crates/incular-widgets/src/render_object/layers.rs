@@ -2280,6 +2280,10 @@ fn needs_picture(widget: &WidgetKind) -> bool {
             | WidgetKind::Image { .. }
             | WidgetKind::Scroll { .. }
             | WidgetKind::SliverViewport { .. }
+            | WidgetKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(_),
+                ..
+            }
     )
 }
 

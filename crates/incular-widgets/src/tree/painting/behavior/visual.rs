@@ -192,6 +192,15 @@ impl WidgetTree {
                     });
                 }
             }
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(ref cell),
+            } => {
+                let list =
+                    crate::painting_effects::custom_paint::guarded_paint(cell.type_name(), || {
+                        cell.read(|render| render.paint(size)).unwrap_or_default()
+                    });
+                cache.extend_from(&list);
+            }
             _ => unreachable!("visual paint received a non-visual render kind"),
         }
         focus_ring

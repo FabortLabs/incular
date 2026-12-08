@@ -175,7 +175,16 @@ fn paint_erased<P: CustomPainter + 'static>(
         .rsplit("::")
         .next()
         .unwrap_or("CustomPainter");
-    match catch_unwind(AssertUnwindSafe(|| painter.paint(size))) {
+    guarded_paint(painter_name, || painter.paint(size))
+}
+
+/// Runs application paint code, reporting a panic or an unbalanced canvas
+/// scope as a paint error and painting nothing instead.
+pub(crate) fn guarded_paint(
+    painter_name: &str,
+    paint: impl FnOnce() -> DisplayList,
+) -> DisplayList {
+    match catch_unwind(AssertUnwindSafe(paint)) {
         Ok(list) => match canvas_scope_violation(&list) {
             None => list,
             Some(violation) => {

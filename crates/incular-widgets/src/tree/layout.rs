@@ -8,6 +8,7 @@ mod flex_measure;
 mod intrinsics;
 #[cfg(debug_assertions)]
 mod parent_data_diagnostics;
+mod render_box;
 
 use super::rendering::{
     fitted_transform, resolve_transform, transform_around, transform_around_alignment,

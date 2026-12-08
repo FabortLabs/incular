@@ -7,7 +7,7 @@ mod box_shadow_values;
 pub use box_border::BoxBorderOutline;
 pub use box_border_stack::{BoxBorderLayer, BoxBorderStack};
 mod custom_box_border;
-mod custom_paint;
+pub(crate) mod custom_paint;
 
 pub use custom_box_border::{BoxBorderValue, CustomBoxBorder, CustomBoxBorderHandle};
 pub use custom_paint::PainterDelegate;

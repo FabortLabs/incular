@@ -1226,6 +1226,8 @@ mod raw_tooltip;
 mod recursion;
 #[path = "relayout_boundaries.rs"]
 mod relayout_boundaries;
+#[path = "render_box.rs"]
+mod render_box;
 #[path = "render_invalidation.rs"]
 mod render_invalidation;
 #[path = "reorder.rs"]

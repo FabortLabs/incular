@@ -92,6 +92,8 @@ impl WidgetTree {
             #[cfg(debug_assertions)]
             debug_paint_baselines: false,
             #[cfg(debug_assertions)]
+            debug_check_intrinsic_sizes: false,
+            #[cfg(debug_assertions)]
             debug_paint_size: false,
             #[cfg(debug_assertions)]
             debug_profile_layouts: false,

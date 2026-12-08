@@ -348,6 +348,8 @@ pub enum CustomLayoutDelegate {
     /// A single child laid out first under the box's constraints; the box
     /// then takes its size and the child's offset from the child's size.
     ChildSized(ChildSizedLayout),
+    /// An application [`crate::RenderBox`] created by a render-object widget.
+    RenderBox(crate::render_box::RenderBoxCell),
 }
 
 /// A layout that sizes its box after laying its only child out under the
@@ -464,6 +466,7 @@ impl CustomLayoutDelegate {
             Self::Flow(_) => "Flow",
             Self::Slotted(_) => "SlottedRenderObjectWidget",
             Self::ChildSized(_) => "ChildSizedLayout",
+            Self::RenderBox(_) => "RenderObjectWidget",
         }
     }
 }

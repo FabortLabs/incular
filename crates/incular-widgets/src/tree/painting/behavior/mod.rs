@@ -23,7 +23,10 @@ impl PaintFamily {
             | RenderKind::Colored { .. }
             | RenderKind::Decorated { .. }
             | RenderKind::Banner { .. }
-            | RenderKind::Button { .. } => Self::Visual,
+            | RenderKind::Button { .. }
+            | RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(_),
+            } => Self::Visual,
 
             RenderKind::Text { .. }
             | RenderKind::SelectableText { .. }

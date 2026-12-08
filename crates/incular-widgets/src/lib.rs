@@ -65,6 +65,7 @@ mod explicit_animations;
 pub mod extensions;
 mod glyph_icon;
 mod icon_theme;
+mod render_box;
 mod selection_overlay;
 mod slotted_layout;
 mod stateful_builder;
@@ -516,6 +517,11 @@ pub use raw_tooltip::{
     RawTooltipTriggerMode, RawTooltipVisibility, TooltipAnimationBuilder, TooltipComponentBuilder,
     TooltipDurations, TooltipPositionContext, TooltipPositionDelegate, TooltipTriggerMode,
     TooltipVisibility,
+};
+pub use render_box::{
+    DryLayoutUnavailable, LeafRenderObjectWidget, MultiChildRenderObjectWidget, RenderBox,
+    RenderBoxChildError, RenderBoxChildren, RenderBoxDryChildren, RenderBoxLayout,
+    RenderObjectUpdate, RenderObjectWidget, SingleChildRenderObjectWidget,
 };
 pub use repeating_animation_builder::{
     RepeatMode, RepeatingAnimationBuilder, RepeatingAnimationWidgetBuilder,

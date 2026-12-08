@@ -463,6 +463,9 @@ impl WidgetTree {
                 ..
             } => Some(0.),
             RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(cell),
+            } => self.render_box_intrinsic(cell, &node.children, axis, kind, cross),
+            RenderKind::CustomLayout {
                 delegate:
                     crate::custom_layout::CustomLayoutDelegate::Single(_)
                     | crate::custom_layout::CustomLayoutDelegate::Multi(_)
@@ -1016,6 +1019,9 @@ impl WidgetTree {
                 .get()
                 .get_dry_size(constraints)
                 .map(|size| constraints.constrain(size)),
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(cell),
+            } => self.render_box_dry_layout(cell, &node.children, constraints),
             RenderKind::ProxyLayout {
                 mode:
                     mode @ (ChildLayoutMode::IntrinsicWidth { .. }

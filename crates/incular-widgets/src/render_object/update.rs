@@ -34,6 +34,20 @@ impl RenderObjectPayload {
             self.replace_kind(kind);
             return invalidation;
         }
+        if let (
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(old),
+            },
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(new),
+            },
+        ) = (&*self.kind, &kind)
+        {
+            // The new configuration takes over the retained render box.
+            let invalidation = new.adopt(old);
+            self.replace_kind(kind);
+            return invalidation;
+        }
         if delegate_keeps_output(&self.kind, &kind) {
             // A replacement delegate can preserve layout or paint and
             // still receive the next update as the retained old delegate.

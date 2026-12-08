@@ -12,6 +12,27 @@ fn shifted((child_size, baseline): DryMetrics, alignment: Alignment, size: Size)
     )
 }
 
+/// Flutter's `debugCannotComputeDryLayout(reason:)` report.
+fn dry_layout_unsupported(
+    name: &str,
+    unavailable: &crate::DryLayoutUnavailable,
+) -> incular_core::FlutterError {
+    use incular_core::{DiagnosticLevel, ErrorDiagnostic, FlutterError};
+    FlutterError::try_from_parts(
+        std::iter::once(ErrorDiagnostic::new(
+            format!("The {name} class does not support dry layout."),
+            DiagnosticLevel::Summary,
+        ))
+        .chain(
+            unavailable
+                .reason()
+                .filter(|reason| !reason.is_empty())
+                .map(|reason| ErrorDiagnostic::new(reason, DiagnosticLevel::Info)),
+        ),
+    )
+    .expect("dry layout diagnostics lead with a summary")
+}
+
 impl WidgetTree {
     /// Queries a built-in box's alphabetic baseline under the given bounds,
     /// without replacing the last laid-out size, offsets, or baseline.
@@ -55,8 +76,24 @@ impl WidgetTree {
         constraints: Constraints,
         baseline: incular_text::TextBaseline,
     ) -> Result<Option<f32>, incular_core::FlutterError> {
-        if self.renders.get(id.0).is_none() {
+        let Some(node) = self.renders.get(id.0) else {
             return Ok(None);
+        };
+        if let RenderKind::CustomLayout {
+            delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(cell),
+        } = node.object.kind()
+        {
+            // Flutter's getDryBaseline asks computeDryBaseline alone.
+            return match self.render_box_dry_baseline(cell, &node.children, constraints, baseline) {
+                Some(Ok(value)) => Ok(value),
+                Some(Err(unavailable)) => {
+                    Err(dry_layout_unsupported(cell.type_name(), &unavailable))
+                }
+                None => Err(incular_core::FlutterError::new(format!(
+                    "A child of {} cannot compute a dry baseline without a real layout",
+                    cell.type_name()
+                ))),
+            };
         }
         self.dry_size_and_selected_baseline(id, constraints, Some(baseline))
             .map(|metrics| metrics.1)
@@ -153,6 +190,18 @@ impl WidgetTree {
                     size,
                     requested_baseline.and_then(|policy| delegate.baseline_for_size(size, policy)),
                 ))
+            }
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(cell),
+            } => {
+                let size = self.render_box_dry_layout(cell, &node.children, constraints)?;
+                let baseline = match requested_baseline {
+                    Some(policy) => self
+                        .render_box_dry_baseline(cell, &node.children, constraints, policy)?
+                        .ok()?,
+                    None => None,
+                };
+                Some((size, baseline))
             }
             RenderKind::Constrained {
                 constraints: bounds,
