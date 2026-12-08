@@ -210,3 +210,24 @@ fn a_scoped_dirty_drain_leaves_other_consumers_queued() {
     assert_eq!(root.take_dirty_consumers(), vec![root.consumer_id()]);
     assert!(!root.has_dirty_consumers());
 }
+
+#[test]
+fn untracked_reads_skip_the_enclosing_collector_until_the_guard_drops() {
+    use incular_core::reactivity::TrackingGuard;
+    let source = DependencySource::default();
+    let seen = Rc::new(Cell::new(0));
+    let _outer = TrackingGuard::enter({
+        let seen = seen.clone();
+        move |_| seen.set(seen.get() + 1)
+    });
+    assert!(source.track());
+    assert_eq!(seen.get(), 1);
+    {
+        let _untracked = TrackingGuard::untracked();
+        assert!(source.track(), "an untracked scope still collects reads");
+        assert_eq!(seen.get(), 1, "into nothing");
+    }
+    assert!(source.track());
+    assert_eq!(seen.get(), 2, "the outer collector is back");
+}
+

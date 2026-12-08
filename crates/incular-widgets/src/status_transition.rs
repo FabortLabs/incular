@@ -70,7 +70,7 @@ impl StatusTransitionState {
         {
             // The controller's direct status getter shares value tracking.
             // Subscribe to the distinct status stream instead.
-            let _ignore_animation_reads = TrackingGuard::enter(|_| {});
+            let _ignore_animation_reads = TrackingGuard::untracked();
             self.status.set(animation.status());
         }
         let state = Rc::downgrade(self);

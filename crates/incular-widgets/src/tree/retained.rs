@@ -2825,7 +2825,7 @@ impl WidgetTree {
                         // to caret, text, or scroll changes. The diagnostic
                         // contains layout/configuration metadata, not text.
                         let (selection, scroll) = {
-                            let _untracked = incular_core::reactivity::TrackingGuard::enter(|_| {});
+                            let _untracked = incular_core::reactivity::TrackingGuard::untracked();
                             let selection = if field.obscure_text {
                                 "redacted".into()
                             } else {

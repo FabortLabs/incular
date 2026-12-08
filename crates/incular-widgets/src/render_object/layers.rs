@@ -215,7 +215,7 @@ impl LayerSpec {
 
 fn untracked_image_opacity(animation: &incular_animation::DoubleAnimation) -> f32 {
     // The render dependency belongs to the image, not its parent builder.
-    let _untracked = incular_core::reactivity::TrackingGuard::enter(|_| {});
+    let _untracked = incular_core::reactivity::TrackingGuard::untracked();
     animation.value()
 }
 

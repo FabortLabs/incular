@@ -403,7 +403,7 @@ fn compositor_transition<C: Clone + 'static>(
         move |state, _, _| {
             {
                 // The graph drives the retained layer directly, not this build.
-                let _untracked = TrackingGuard::enter(|_| {});
+                let _untracked = TrackingGuard::untracked();
                 apply(&state.target, animation.value());
             }
             let target = state.target.clone();

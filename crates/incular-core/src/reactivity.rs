@@ -132,9 +132,9 @@ impl DependencySource {
 
     /// Records this source in the nearest active collection, if any.
     pub fn track(&self) -> bool {
-        let callback = TRACKING.with(|stack| stack.borrow().last().cloned());
-        if let Some(callback) = callback {
-            callback(self.clone());
+        let collector = TRACKING.with(|stack| stack.borrow().last().cloned());
+        if let Some(collector) = collector {
+            collector.collect(self.clone());
             true
         } else {
             false
@@ -190,7 +190,26 @@ impl Drop for SourceRegistration {
     }
 }
 
-type Collector = Rc<dyn Fn(DependencySource)>;
+/// Where reads made while a [`TrackingGuard`] is alive are recorded. The
+/// common collectors need no allocation to enter: build scopes enter one
+/// per element build.
+#[derive(Clone)]
+enum Collector {
+    /// Reads are not recorded anywhere.
+    Ignore,
+    /// Reads become dependencies of a build context's consumer.
+    Context(Rc<crate::context::TrackerInner>, crate::context::ConsumerId),
+    Callback(Rc<dyn Fn(DependencySource)>),
+}
+impl Collector {
+    fn collect(&self, source: DependencySource) {
+        match self {
+            Self::Ignore => {}
+            Self::Context(tracker, consumer) => tracker.record_source(*consumer, source),
+            Self::Callback(callback) => callback(source),
+        }
+    }
+}
 thread_local! { static TRACKING: RefCell<Vec<Collector>> = const { RefCell::new(Vec::new()) }; }
 thread_local! { static READ_ONLY: Cell<usize> = const { Cell::new(0) }; }
 
@@ -247,7 +266,26 @@ pub struct TrackingGuard(PhantomData<Rc<()>>);
 impl TrackingGuard {
     #[must_use]
     pub fn enter(collect: impl Fn(DependencySource) + 'static) -> Self {
-        TRACKING.with(|stack| stack.borrow_mut().push(Rc::new(collect)));
+        Self::push(Collector::Callback(Rc::new(collect)))
+    }
+
+    /// Stops recording reads until the guard drops, as `enter(|_| {})` does,
+    /// without allocating.
+    #[must_use]
+    pub fn untracked() -> Self {
+        Self::push(Collector::Ignore)
+    }
+
+    /// Records reads as dependencies of `consumer` in `tracker`.
+    pub(crate) fn enter_context(
+        tracker: Rc<crate::context::TrackerInner>,
+        consumer: crate::context::ConsumerId,
+    ) -> Self {
+        Self::push(Collector::Context(tracker, consumer))
+    }
+
+    fn push(collector: Collector) -> Self {
+        TRACKING.with(|stack| stack.borrow_mut().push(collector));
         Self(PhantomData)
     }
 }

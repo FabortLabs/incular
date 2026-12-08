@@ -90,7 +90,7 @@ impl ObservedSources {
 }
 
 #[derive(Default)]
-struct TrackerInner {
+pub(crate) struct TrackerInner {
     dependencies: RefCell<FastHashMap<ConsumerId, ConsumerSubscriptions>>,
     // Pinned inherited subscriptions survive a rebuild of the same element,
     // but are cleared on context rebind or unmount. Only opt-in readers pay
@@ -176,7 +176,7 @@ impl TrackerInner {
         entries.push((projection, ConsumerSubscriptions { observer, sources }));
     }
 
-    fn record_source(self: &Rc<Self>, consumer: ConsumerId, source: DependencySource) {
+    pub(crate) fn record_source(self: &Rc<Self>, consumer: ConsumerId, source: DependencySource) {
         self.record_source_in(&self.dependencies, consumer, &source);
     }
 
@@ -977,13 +977,11 @@ impl BuildContext {
                 consumer: self.consumer,
             });
         });
-        let tracker = self.tracker.clone();
-        let consumer = self.consumer;
         ContextGuard {
             active: true,
             _owner: self._owner.clone(),
             _read_only: crate::reactivity::ReadOnlyGuard::enter(),
-            _tracking: TrackingGuard::enter(move |source| tracker.record_source(consumer, source)),
+            _tracking: TrackingGuard::enter_context(self.tracker.clone(), self.consumer),
         }
     }
 

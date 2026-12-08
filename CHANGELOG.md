@@ -71,6 +71,12 @@ a version and date when publishing.
   it into its retained recording's buffer when nothing else holds that
   recording, instead of allocating a new copy. Resizing a screen of 125
   Material rows now allocates 934 times per frame instead of 2,014.
+- `incular-core`: `TrackingGuard::untracked()` stops recording reactive
+  reads until the guard drops, like `TrackingGuard::enter(|_| {})` but
+  without allocating. Entering a build scope no longer allocates either,
+  so rebuilding a screen of 25 Material rows allocates 12,120 times
+  instead of 13,727, and rebuilding 2,000 buttons 158,800 times instead
+  of 180,800.
 - `incular-widgets`: application render boxes. Implement `RenderBox`
   (Flutter's `performLayout`, `computeDryLayout`, the four intrinsics,
   `computeDistanceToActualBaseline`, `computeDryBaseline`, `paint` and

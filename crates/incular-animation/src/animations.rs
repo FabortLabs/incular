@@ -174,7 +174,7 @@ impl DoubleAnimation {
         let previous = {
             // Snapshot only this observation's state. Constructing an
             // observer inside a reactive build is not itself a value read.
-            let _skip_build_tracking = TrackingGuard::enter(|_| {});
+            let _skip_build_tracking = TrackingGuard::untracked();
             Cell::new(read(&node))
         };
         source.subscribe((), move || {
