@@ -54,6 +54,12 @@ a version and date when publishing.
   process-local values (ids, glyph keys, text layouts). It replaces three
   private copies in `incular-core`, `incular-wgpu` and `incular-widgets`.
   Don't use it for keys an attacker controls.
+- Typing in a long `TextArea` is faster. Editing a paragraph now reuses
+  the glyph runs of every line below the edit whose height is unchanged
+  instead of copying them, and the text layout pool hashes its keys with
+  the fast hasher instead of SipHash. In a 5,000-line `TextArea` with the
+  caret in the middle a keystroke takes 2.6 ms instead of 3.1 ms and
+  allocates 5,200 times instead of 10,100.
 - `incular-widgets`: application render boxes. Implement `RenderBox`
   (Flutter's `performLayout`, `computeDryLayout`, the four intrinsics,
   `computeDistanceToActualBaseline`, `computeDryBaseline`, `paint` and

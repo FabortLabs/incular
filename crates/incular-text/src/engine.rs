@@ -1003,8 +1003,47 @@ struct ComposedDocument {
     /// Every composed line, before any clipping.
     lines: Arc<[TextLine]>,
     font_runs: Arc<[FontRunDebug]>,
-    starts: Vec<ParagraphStart>,
+    starts: Arc<[ParagraphStart]>,
     layout: Arc<TextLayout>,
+}
+
+/// Lines of a previous composition that an edit left in place after the
+/// edited paragraphs: [`TextEngine::layout_document`] shares their glyph
+/// runs, which carry no byte offsets, while their vertical position holds.
+struct CarriedSuffix {
+    lines: Arc<[TextLine]>,
+    starts: Arc<[ParagraphStart]>,
+    /// The first byte of the new text whose paragraph may be carried: its
+    /// paragraph and the hard break before it are unchanged.
+    from: usize,
+    /// Bytes the suffix moved by: its new offset less its old one.
+    moved: isize,
+}
+
+impl CarriedSuffix {
+    /// The previous composition's runs for line `line` of the paragraph that
+    /// now starts at `byte` and `height`, when that paragraph is carried and
+    /// started at the same height before.
+    fn runs(&self, byte: usize, height: f32, line: usize) -> Option<Arc<[Arc<GlyphRun>]>> {
+        if byte < self.from {
+            return None;
+        }
+        let old = byte.checked_add_signed(-self.moved)?;
+        let index = self
+            .starts
+            .binary_search_by_key(&old, |start| start.byte)
+            .ok()?;
+        let start = self.starts[index];
+        if start.height.to_bits() != height.to_bits() {
+            return None;
+        }
+        let end = self
+            .starts
+            .get(index + 1)
+            .map_or(self.lines.len(), |next| next.line);
+        let line = start.line + line;
+        (line < end).then(|| self.lines[line].runs.clone())
+    }
 }
 
 impl Default for TextEngine {
@@ -1689,6 +1728,7 @@ impl TextEngine {
             overflowed: false,
         };
         let mut document_carets = has_join_controls(text).then(Vec::new);
+        let suffix = self.carried_suffix(&policy, text);
         // Lines before the first edited paragraph have the same byte offsets
         // and vertical position as last time, so they are carried as-is.
         if document_carets.is_none()
@@ -1717,6 +1757,7 @@ impl TextEngine {
         let mut line_height = state.line_height;
         let mut overflowed = state.overflowed;
         for paragraph in text[byte_start..].split('\n') {
+            let paragraph_start = byte_start;
             self.diagnostics.paragraphs_considered += 1;
             starts.push(ParagraphStart {
                 byte: byte_start,
@@ -1772,7 +1813,7 @@ impl TextEngine {
             ) {
                 out.extend_from_slice(metrics);
             }
-            for line in paragraph_layout.lines.iter() {
+            for (line_index, line) in paragraph_layout.lines.iter().enumerate() {
                 // Exact-size iterators collect straight into `Arc<[T]>` with
                 // one allocation; going through a `Vec` copied every line twice.
                 let glyphs: Arc<[GlyphPosition]> = line
@@ -1789,15 +1830,21 @@ impl TextEngine {
                         shifted
                     })
                     .collect();
-                let shifted_runs: Arc<[Arc<GlyphRun>]> = line
-                    .runs
-                    .iter()
-                    .map(|run| {
-                        let mut shifted = (**run).clone();
-                        shifted.origin.y += height;
-                        Arc::new(shifted)
-                    })
-                    .collect();
+                // Typing moves the bytes below the edit but rarely their
+                // height: an unchanged paragraph there keeps its runs.
+                let shifted_runs = suffix
+                    .as_ref()
+                    .and_then(|suffix| suffix.runs(paragraph_start, height, line_index))
+                    .unwrap_or_else(|| {
+                        line.runs
+                            .iter()
+                            .map(|run| {
+                                let mut shifted = (**run).clone();
+                                shifted.origin.y += height;
+                                Arc::new(shifted)
+                            })
+                            .collect()
+                    });
                 lines.push(TextLine {
                     runs: shifted_runs,
                     glyphs,
@@ -1898,11 +1945,29 @@ impl TextEngine {
                 text: text.to_owned(),
                 lines,
                 font_runs,
-                starts,
+                starts: starts.into(),
                 layout: layout.clone(),
             },
         );
         layout
+    }
+
+    /// The latest retained composition sharing `policy`, as the source of the
+    /// unchanged paragraphs that end `text`; see [`CarriedSuffix`].
+    fn carried_suffix(&self, policy: &LayoutKey<'_>, text: &str) -> Option<CarriedSuffix> {
+        let previous = self
+            .documents
+            .iter()
+            .find(|document| document.policy == *policy)?;
+        let suffix = common_suffix_len(&previous.text, text);
+        // The hard break before a carried paragraph must be unchanged too.
+        let from = text.len() - suffix + 1;
+        (from <= text.len()).then(|| CarriedSuffix {
+            lines: previous.lines.clone(),
+            starts: previous.starts.clone(),
+            from,
+            moved: text.len() as isize - previous.text.len() as isize,
+        })
     }
 
     /// The retained composition sharing `policy` that carries the most
@@ -3111,6 +3176,25 @@ fn merge_ligature_components(
 }
 
 /// Length in bytes of the longest common prefix of `left` and `right`.
+/// Bytes that end both `left` and `right`.
+fn common_suffix_len(left: &str, right: &str) -> usize {
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    let mut suffix = 0;
+    for (a, b) in left.rchunks(64).zip(right.rchunks(64)) {
+        if a == b {
+            suffix += a.len();
+        } else {
+            return suffix
+                + a.iter()
+                    .rev()
+                    .zip(b.iter().rev())
+                    .take_while(|(x, y)| x == y)
+                    .count();
+        }
+    }
+    suffix
+}
+
 fn common_prefix_len(left: &str, right: &str) -> usize {
     let (left, right) = (left.as_bytes(), right.as_bytes());
     let mut prefix = 0;
