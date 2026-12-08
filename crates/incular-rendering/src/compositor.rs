@@ -14,6 +14,7 @@ use crate::gradients::Brush;
 use crate::paint::FillRule;
 use crate::paths::{Path, fallback_tolerance, rect_as_path, rrect_as_path};
 use incular_config::Axis;
+use incular_core::fast_hash::{FastHashMap, FastHashSet};
 use incular_core::finite_or_zero;
 use incular_core::{Arena, ArenaId, Matrix4, Offset, Rect, Size, Transform};
 use std::fmt::Write as _;
@@ -823,10 +824,10 @@ pub struct LayerTree {
     diagnostics: CompositorDiagnostics,
     composition_observers: CompositionObservers,
     #[cfg(debug_assertions)]
-    debug_creators: HashMap<LayerId, LayerDebugCreator>,
+    debug_creators: FastHashMap<LayerId, LayerDebugCreator>,
     flattened_pictures: Vec<FlattenedPicture>,
     annotation_scene: AnnotationScene,
-    annotation_options: HashMap<LayerId, AnnotationSearchOptions>,
+    annotation_options: FastHashMap<LayerId, AnnotationSearchOptions>,
     next_generation: u64,
     /// The flatten walk in progress, which may read [`Layer::memo`]; zero
     /// outside a walk, when the tree may change between any two reads.
@@ -854,7 +855,7 @@ pub struct LayerTree {
     /// Sources that have been published at fractional opacity. Keep their
     /// cache during culling or a fade to zero, but retire it when the group
     /// becomes empty, is removed, or switches to direct painting at one.
-    opacity_sources: std::collections::HashSet<LayerId>,
+    opacity_sources: FastHashSet<LayerId>,
     #[cfg(debug_assertions)]
     debug_disable_opacity_layers: bool,
     #[cfg(debug_assertions)]
@@ -895,7 +896,7 @@ pub struct LayerTree {
     /// The stage transform each resampled `Transform` or shader mask last
     /// flattened with, reused so an unchanged transform does not allocate.
     /// Only those rare layers have an entry; removal drops it.
-    matrix_stages: HashMap<LayerId, Arc<Transform>>,
+    matrix_stages: FastHashMap<LayerId, Arc<Transform>>,
     /// Inside a rotated filter, recording uses its raster axes. Published
     /// leader links stay in world space, independently of that paint pass.
     raster_to_world: Option<Transform>,
@@ -922,10 +923,10 @@ impl LayerTree {
             diagnostics: CompositorDiagnostics::default(),
             composition_observers: CompositionObservers::default(),
             #[cfg(debug_assertions)]
-            debug_creators: HashMap::new(),
+            debug_creators: FastHashMap::default(),
             flattened_pictures: Vec::new(),
             annotation_scene: AnnotationScene::default(),
-            annotation_options: HashMap::new(),
+            annotation_options: FastHashMap::default(),
             next_generation: 1,
             memo_pass: 0,
             memo_passes: 0,
@@ -937,7 +938,7 @@ impl LayerTree {
             #[cfg(debug_assertions)]
             duplicate_leader_link: false,
             scene_dirty: true,
-            opacity_sources: std::collections::HashSet::new(),
+            opacity_sources: FastHashSet::default(),
             #[cfg(debug_assertions)]
             debug_disable_opacity_layers: false,
             #[cfg(debug_assertions)]
@@ -954,7 +955,7 @@ impl LayerTree {
             flatten_scratch: DisplayList::new(),
             flatten_published: DisplayList::new(),
             flatten_len_hint: 0,
-            matrix_stages: HashMap::new(),
+            matrix_stages: FastHashMap::default(),
             raster_to_world: None,
             recent_pictures: [None; 4],
             slots: slots::Slots::default(),

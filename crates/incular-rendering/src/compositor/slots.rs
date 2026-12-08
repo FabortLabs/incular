@@ -80,7 +80,7 @@ struct SlotRecord {
 /// Slot bookkeeping of one [`LayerTree`].
 #[derive(Debug, Default)]
 pub(super) struct Slots {
-    states: HashMap<LayerId, SlotState>,
+    states: FastHashMap<LayerId, SlotState>,
     /// Slots of the published scene by index; index zero is unused.
     records: Vec<SlotRecord>,
     /// Entries of the published table, parallel to `records`.
