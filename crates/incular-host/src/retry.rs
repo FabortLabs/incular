@@ -33,7 +33,7 @@ enum RetryState {
     /// run yet. Holds no deadline: repeated maintenance must neither
     /// re-dispatch nor wake the loop for it.
     Dispatched,
-    /// Parked without a deadline (unconfigured, occluded). Only an
+    /// Parked without a deadline (unconfigured surface). Only an
     /// explicit recovery event leaves this state.
     Dormant,
 }
@@ -58,9 +58,10 @@ impl PresentationRetry {
 
     /// Settles one frame outcome at `now`: the attempt ran, so any queued
     /// or waiting retry resolves. Presentation resets to idle; retryable
-    /// skips (timeouts, inline recoveries) arm a deadline — immediate for
-    /// the first, then backing off; dormant reasons (unconfigured,
-    /// occluded) park without deadlines until an explicit recovery event.
+    /// skips (timeouts, occluded acquisitions, inline recoveries) arm a
+    /// deadline — immediate for the first, then backing off; an
+    /// unconfigured surface parks without a deadline until an explicit
+    /// recovery event.
     /// Skips never settle waiters: pending work stays eligible for the
     /// armed attempt.
     pub fn note_outcome(&mut self, outcome: &FrameOutcome, now: incular_core::time::Instant) {

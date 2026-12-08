@@ -232,23 +232,42 @@ fn visible_backoff_progresses_and_resets_on_success() {
 #[test]
 fn dormant_windows_wait_for_recovery_then_resume() {
     let t0 = Instant::now();
-    for reason in [
-        FrameSkipReason::UnconfiguredSurface,
-        FrameSkipReason::SurfaceOccluded,
-    ] {
-        let mut windows = vec![(PresentationRetry::new(), true)];
-        windows[0].0.note_outcome(&skipped(reason), t0);
-        assert_eq!(
-            maintenance(&mut windows, t0 + Duration::from_secs(3600)),
-            (0, None),
-            "{reason:?}"
-        );
+    let mut windows = vec![(PresentationRetry::new(), true)];
+    windows[0]
+        .0
+        .note_outcome(&skipped(FrameSkipReason::UnconfiguredSurface), t0);
+    assert_eq!(
+        maintenance(&mut windows, t0 + Duration::from_secs(3600)),
+        (0, None)
+    );
 
-        // Resize/unocclude recovers: eligible again, still nothing owed.
-        windows[0].0.note_recovered();
-        assert!(windows[0].0.attempt_due(t0));
-        assert_eq!(maintenance(&mut windows, t0), (0, None));
-    }
+    // A resize recovers: eligible again, still nothing owed.
+    windows[0].0.note_recovered();
+    assert!(windows[0].0.attempt_due(t0));
+    assert_eq!(maintenance(&mut windows, t0), (0, None));
+}
+
+/// A window shown on macOS reaches Metal as visible a moment after the
+/// platform says so. When the unocclusion event arrives while the occluded
+/// first frame is still in flight, the skip settles after the recovery, so
+/// it must arm a retry rather than park the window until an event that
+/// already came.
+#[test]
+fn occluded_skip_after_unocclusion_still_retries() {
+    let t0 = Instant::now();
+    let mut retry = PresentationRetry::new();
+    retry.note_recovered();
+    retry.note_outcome(&skipped(FrameSkipReason::SurfaceOccluded), t0);
+    assert_eq!(retry.poll(t0, true), (true, None));
+
+    // While the host knows the window is hidden, the owed retry neither
+    // dispatches nor wakes the loop.
+    let mut hidden = PresentationRetry::new();
+    hidden.note_outcome(&skipped(FrameSkipReason::SurfaceOccluded), t0);
+    assert_eq!(
+        hidden.poll(t0 + Duration::from_secs(3600), false),
+        (false, None)
+    );
 }
 
 /// Normal and transient windows share one scheduling contract: the same

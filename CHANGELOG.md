@@ -1215,13 +1215,14 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
-- `incular-desktop`, `incular-host`: a window that opens while the platform
-  reports it occluded (behind a lock screen, a screen saver or a sleeping
-  display) now presents its first frame, as Flutter's warm-up frame does,
-  instead of staying empty until it is uncovered. Window captures and the
-  window server's previews show its content. Later frames still wait while
-  the window is occluded. `HostSurface::has_presented` reports whether a
-  frame reached the screen.
+- `incular-wgpu`, `incular-host`: on macOS a window sometimes stayed empty
+  until it was resized or covered and uncovered, about one launch in
+  twenty. Metal reports a just-shown window occluded for a moment; the
+  host parked the window until an unocclusion event, which could arrive
+  before the skipped frame settled and so was lost.
+  `FrameSkipReason::SurfaceOccluded` now asks for a retry with the usual
+  backoff, and windows the host knows are hidden still wait without
+  waking.
 - `incular-wgpu`: on Linux and Android, TrueType hinting now runs FreeType's
   v35 interpreter, the one Flutter's engine builds there, instead of
   vertical-only hinting. Glyph programs see the integer ppem from `MPS`,

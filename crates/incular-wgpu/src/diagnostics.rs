@@ -488,8 +488,10 @@ pub enum FrameSkipReason {
     /// The backend timed out waiting for the next frame: transient
     /// congestion, retry on the next scheduled attempt.
     AcquisitionTimeout,
-    /// The window is occluded: nothing would be visible. The host waits
-    /// for unocclusion instead of spinning.
+    /// The backend reported the window occluded and acquired nothing. The
+    /// host retries with backoff: its own occlusion tracking parks windows
+    /// it knows are hidden, and the backend's view can lag the platform's
+    /// (a window just shown on macOS is not yet visible to Metal).
     SurfaceOccluded,
     /// The surface reported outdated configuration: the renderer already
     /// reconfigured inline, so the next attempt acquires fresh.
@@ -500,17 +502,22 @@ pub enum FrameSkipReason {
 }
 
 impl FrameSkipReason {
-    /// Whether the host should schedule another attempt. Unconfigured and
-    /// occluded surfaces wait for resize/unocclude events instead: retrying
-    /// immediately would spin full-frame work that cannot present.
-    /// Recovered surfaces and timeouts retry on the next scheduled frame;
+    /// Whether the host should schedule another attempt. Unconfigured
+    /// surfaces wait for a resize instead: retrying would spin full-frame
+    /// work that cannot present. Occluded acquisitions retry, because the
+    /// unocclusion event can arrive before the skipped frame settles and
+    /// would otherwise leave the window parked for good. Recovered surfaces
+    /// and timeouts retry on the next scheduled frame;
     /// each attempt performs at most one inline recovery, so retries are
     /// host-paced, never an in-call loop.
     #[must_use]
     pub const fn should_request_retry(&self) -> bool {
         match self {
-            Self::UnconfiguredSurface | Self::SurfaceOccluded => false,
-            Self::AcquisitionTimeout | Self::SurfaceReconfigured | Self::SurfaceRecreated => true,
+            Self::UnconfiguredSurface => false,
+            Self::AcquisitionTimeout
+            | Self::SurfaceOccluded
+            | Self::SurfaceReconfigured
+            | Self::SurfaceRecreated => true,
         }
     }
 

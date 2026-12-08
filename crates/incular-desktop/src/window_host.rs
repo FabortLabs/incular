@@ -62,17 +62,3 @@ pub(crate) struct NativeWindowState {
     /// handles. Struct fields drop in declaration order, so keep it last.
     pub(crate) window: Arc<Window>,
 }
-
-impl NativeWindowState {
-    /// Whether the platform currently keeps this window's pixels off screen,
-    /// so frames wait until it is restored. An occluded window still
-    /// presents its first frame, as Flutter's warm-up frame does: a window
-    /// opened behind a lock screen or screen saver, or captured by the
-    /// window server, must not stay empty until it is uncovered.
-    pub(crate) fn presentation_suppressed(&self) -> bool {
-        self.window
-            .is_minimized()
-            .is_some_and(|minimized| minimized)
-            || (self.environment.is_occluded() && self.surface.has_presented())
-    }
-}
