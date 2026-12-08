@@ -54,6 +54,7 @@ pub struct HostSurface {
     compositor: Option<CompositorLink>,
     requests: FrameRequests,
     in_flight: u8,
+    presented: bool,
 }
 
 /// What [`HostSurface::resize`] changed.
@@ -159,6 +160,7 @@ impl HostSurface {
             compositor: None,
             requests: FrameRequests::default(),
             in_flight: 0,
+            presented: false,
         }
     }
 
@@ -231,6 +233,14 @@ impl HostSurface {
     /// scene, for when the platform may have dropped the window's pixels.
     pub const fn forget_presented_scene(&mut self) {
         self.requests.present_unchanged = true;
+    }
+
+    /// Whether a frame of this surface has reached the screen. Shells
+    /// present the first frame even while the platform reports the window
+    /// hidden, so it never shows an empty window.
+    #[must_use]
+    pub const fn has_presented(&self) -> bool {
+        self.presented
     }
 
     /// Whether the shell may build a frame now. A threaded surface with a
@@ -351,6 +361,7 @@ impl HostSurface {
                         return PresentOutcome::Skipped;
                     }
                 };
+                self.presented = true;
                 application.note_presented(id, true);
                 let gpu = rendered.gpu;
                 let sample = gpu.map(|timing| GpuSample {

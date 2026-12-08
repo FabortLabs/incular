@@ -1304,11 +1304,7 @@ impl DesktopHost {
             // requesting one would spin (a browser canvas has no size until
             // the page lays it out). `Resized` re-requests the frame.
             && !state.surface.metrics().physical_size.is_zero()
-            && !state.environment.is_occluded()
-            && state
-                .window
-                .is_minimized()
-                .is_none_or(|minimized| !minimized)
+            && !state.presentation_suppressed()
             && state.surface.retry().attempt_due(incular_core::time::Instant::now())
         {
             state.window.request_redraw();
@@ -1428,13 +1424,11 @@ impl DesktopHost {
         let Some(native_id) = self.native_ids.get(&id).copied() else {
             return;
         };
-        if self.windows.get(&native_id).is_some_and(|state| {
-            state.environment.is_occluded()
-                || state
-                    .window
-                    .is_minimized()
-                    .is_some_and(|minimized| minimized)
-        }) {
+        if self
+            .windows
+            .get(&native_id)
+            .is_some_and(NativeWindowState::presentation_suppressed)
+        {
             // Preserve Runtime::frame_requested while native presentation is
             // suppressed. The first unoccluded/restored event-loop turn will
             // request one frame containing every retained invalidation queued
@@ -2590,11 +2584,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 .flush_deferred_tree_updates(&self.application, now),
         );
         for state in self.windows.values_mut() {
-            let runnable = !state.environment.is_occluded()
-                && state
-                    .window
-                    .is_minimized()
-                    .is_none_or(|minimized| !minimized);
+            let runnable = !state.presentation_suppressed();
             let (dispatch, wake) = state.surface.retry_mut().poll(now, runnable);
             take_wake(wake);
             if dispatch {
@@ -2629,11 +2619,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 .and_then(|native_id| self.windows.get(native_id))
                 .is_some_and(|state| {
                     !state.surface.metrics().physical_size.is_zero()
-                        && !state.environment.is_occluded()
-                        && state
-                            .window
-                            .is_minimized()
-                            .is_none_or(|minimized| !minimized)
+                        && !state.presentation_suppressed()
                 })
             {
                 take_wake(
