@@ -61,6 +61,14 @@ fn settle_window(
     #[cfg(feature = "devtools")] frame: &incular_runtime::FrameStats,
     #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
 ) -> bool {
+    // The first frame that reaches the screen, or a renderer failure that
+    // ends the wait, shows a window held hidden for it.
+    if matches!(
+        outcome,
+        PresentOutcome::Presented { .. } | PresentOutcome::Unchanged | PresentOutcome::Failed(_)
+    ) {
+        state.reveal();
+    }
     match outcome {
         PresentOutcome::Presented { stats, gpu } => {
             #[cfg(feature = "devtools")]

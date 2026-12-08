@@ -480,6 +480,13 @@ a version and date when publishing.
   `ErrorWithStackTrace` in addition to ordinary `Error`.
 
 ### Changed
+- `incular-desktop`: on Windows and X11 a window now stays hidden until its
+  first frame is drawn, as Flutter's Windows and Linux runners do, instead
+  of showing an empty window for about half a second at launch. The time to
+  first content is unchanged. The window's observed state reports it visible
+  meanwhile, an explicit `set_visible` takes over, and a window whose first
+  frame never comes is shown after two seconds. macOS still shows the
+  window at once, as Flutter's runner does.
 - **Breaking (`incular-platform`, `incular-widgets`):** `WindowOptions` and
   `WindowScopeData` have a new `kind` field. Struct literals without
   `..Default::default()` need `kind: WindowKind::Regular`.

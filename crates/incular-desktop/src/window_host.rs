@@ -58,7 +58,23 @@ pub(crate) struct NativeWindowState {
     /// first, recorded to DevTools as each one settles.
     #[cfg(feature = "devtools")]
     pub(crate) pending_frames: std::collections::VecDeque<incular_runtime::FrameStats>,
+    /// Set while a window that should be visible stays hidden until its
+    /// first frame, as Flutter's Windows and Linux runners do; the deadline
+    /// shows it anyway if that frame never comes.
+    pub(crate) reveal_deadline: Option<incular_core::time::Instant>,
     /// Must outlive every field that was created from this window's raw
     /// handles. Struct fields drop in declaration order, so keep it last.
     pub(crate) window: Arc<Window>,
+}
+
+impl NativeWindowState {
+    /// Shows a window held hidden for its first frame. Returns whether it
+    /// was waiting.
+    pub(crate) fn reveal(&mut self) -> bool {
+        if self.reveal_deadline.take().is_none() {
+            return false;
+        }
+        self.window.set_visible(true);
+        true
+    }
 }

@@ -1003,10 +1003,21 @@ impl DesktopHost {
                 id,
                 PlatformEvent::Environment(environment.snapshot(metrics)),
             ));
-        window.set_visible(options.visible);
+        // Flutter's Windows and Linux runners show the window once its
+        // first frame is drawn, so it never appears empty. macOS shows it at
+        // once, as Flutter's runner does; Wayland maps a window with its
+        // first buffer anyway.
+        let reveal_after_first_frame = options.visible
+            && matches!(system, NativeWindowSystem::Win32 | NativeWindowSystem::X11);
+        if !reveal_after_first_frame {
+            window.set_visible(options.visible);
+        }
         self.platform_services
             .window_created(&window, &options.title);
-        let observed_state = observed_window_state(&window, &self.displays, system);
+        let mut observed_state = observed_window_state(&window, &self.displays, system);
+        if reveal_after_first_frame {
+            observed_state.visible = Some(true);
+        }
         self.native_ids.insert(id, native_id);
         self.windows.insert(
             native_id,
@@ -1021,6 +1032,8 @@ impl DesktopHost {
                 content_sensitivity: NoopContentSensitivityBackend,
                 #[cfg(feature = "devtools")]
                 pending_frames: std::collections::VecDeque::new(),
+                reveal_deadline: reveal_after_first_frame
+                    .then(|| Instant::now() + FIRST_FRAME_REVEAL_TIMEOUT),
             },
         );
         self.process_pending_global_shortcuts();
@@ -1134,7 +1147,11 @@ impl DesktopHost {
                         self.platform_services
                             .window_title_changed(&state.window, &title);
                     }
-                    WindowOperation::SetVisible(visible) => state.window.set_visible(visible),
+                    WindowOperation::SetVisible(visible) => {
+                        // An explicit request overrides a pending reveal.
+                        state.reveal_deadline = None;
+                        state.window.set_visible(visible);
+                    }
                     WindowOperation::SetLogicalSize(size) => {
                         synchronous_resize = state
                             .window
@@ -1284,7 +1301,11 @@ impl DesktopHost {
         let Some(system) = self.window_system else {
             return;
         };
-        let observed = observed_window_state(&state.window, &self.displays, system);
+        let mut observed = observed_window_state(&state.window, &self.displays, system);
+        if state.reveal_deadline.is_some() {
+            // Hidden only until its first frame: report what it will be.
+            observed.visible = Some(true);
+        }
         self.application
             .handle_window_event(IncularWindowEvent::state_changed(id, observed));
         self.transient_context().publish_native_transient_bounds(id);
@@ -2223,6 +2244,11 @@ fn unsupported_initial_window_policy(
     })
 }
 
+/// How long a window waits hidden for its first frame before it is shown
+/// anyway. Flutter's runners wait without a limit; this only keeps a
+/// renderer that never presents from leaving the window invisible.
+const FIRST_FRAME_REVEAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn observed_window_state(
     window: &Window,
     displays: &DesktopDisplayRegistry,
@@ -2590,6 +2616,13 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 .flush_deferred_tree_updates(&self.application, now),
         );
         for state in self.windows.values_mut() {
+            if let Some(deadline) = state.reveal_deadline {
+                if now >= deadline {
+                    state.reveal();
+                } else {
+                    take_wake(Some(deadline));
+                }
+            }
             let runnable = !state.environment.is_occluded()
                 && state
                     .window
@@ -2623,6 +2656,17 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         }
         for id in self.application.active_window_ids() {
             self.request_frame_if_needed(id);
+            // Windows sends no paint messages to a hidden window, so a
+            // window held hidden for its first frame is drawn from here.
+            if self.application.frame_requested(id)
+                && self
+                    .native_ids
+                    .get(&id)
+                    .and_then(|native_id| self.windows.get(native_id))
+                    .is_some_and(|state| state.reveal_deadline.is_some())
+            {
+                self.redraw_window(target, id);
+            }
             if self
                 .native_ids
                 .get(&id)
