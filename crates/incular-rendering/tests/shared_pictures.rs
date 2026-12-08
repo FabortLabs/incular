@@ -42,3 +42,41 @@ fn identical_thumbnail_layers_share_one_recording_and_repaint_independently() {
     assert_eq!(*picture(&tree, layers[1]), different);
     assert_eq!(*picture(&tree, layers[0]), original);
 }
+
+#[test]
+fn a_picture_repainted_every_frame_reuses_its_buffer_without_changing_held_copies() {
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(16., 16.));
+    let record = |width: f32| {
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect {
+            rect: Rect::from_origin_size(Offset::ZERO, Size::new(width, 4.)),
+            color: incular_core::Color::BLACK,
+        });
+        list
+    };
+    let picture = |tree: &LayerTree, id| match tree.layer(id).unwrap().0 {
+        LayerKind::Picture { display_list, .. } => Arc::clone(display_list),
+        _ => unreachable!(),
+    };
+    let mut tree = LayerTree::new();
+    let id = tree.create_picture(DisplayList::new(), bounds);
+    assert!(tree.update_picture_if_changed(id, &record(1.), bounds));
+    let first = Arc::as_ptr(&picture(&tree, id));
+    for width in 2..10 {
+        let next = record(width as f32);
+        assert!(tree.update_picture_if_changed(id, &next, bounds));
+        assert_eq!(*picture(&tree, id), next);
+    }
+    assert_eq!(
+        Arc::as_ptr(&picture(&tree, id)),
+        first,
+        "an unshared recording is repainted in place"
+    );
+
+    // A recording someone holds is never written through.
+    let held = picture(&tree, id);
+    let snapshot = (*held).clone();
+    assert!(tree.update_picture_if_changed(id, &record(12.), bounds));
+    assert_eq!(*held, snapshot);
+    assert_eq!(*picture(&tree, id), record(12.));
+}

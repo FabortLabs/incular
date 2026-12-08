@@ -2018,12 +2018,19 @@ impl LayerTree {
             *current = picture.into();
             let moved = *current_bounds != bounds;
             *current_bounds = bounds;
+            self.picture_replaced(id, moved);
+        }
+    }
+    /// Records that picture layer `id`'s recording changed, and its bounds
+    /// too when `moved`.
+    fn picture_replaced(&mut self, id: LayerId, moved: bool) {
+        if let Some(layer) = self.layers.get_mut(id.0) {
             layer.generation = next_generation(&mut self.next_generation);
-            self.changed(id);
-            self.diagnostics.picture_layers_repainted += 1;
-            if moved {
-                self.reset_cull_bounds(id);
-            }
+        }
+        self.changed(id);
+        self.diagnostics.picture_layers_repainted += 1;
+        if moved {
+            self.reset_cull_bounds(id);
         }
     }
     /// Replaces a picture layer's contents only when `display_list` or
@@ -2087,8 +2094,28 @@ impl LayerTree {
             self.recent_pictures[..=position].rotate_right(1);
             self.recent_pictures[0] = Some(id);
         }
-        let picture = shared.unwrap_or_else(|| Arc::new(display_list.exact_copy()));
-        self.replace_picture(id, picture, bounds);
+        if let Some(picture) = shared {
+            self.replace_picture(id, picture, bounds);
+            return true;
+        }
+        // Copy into the retained recording's own buffer when nothing else
+        // holds it: no renderer cache keeps it, so no one can tell.
+        if let Some(Layer {
+            kind:
+                LayerKind::Picture {
+                    display_list: current,
+                    bounds: current_bounds,
+                },
+            ..
+        }) = self.layers.get_mut(id.0)
+            && Arc::get_mut(current).is_some_and(|current| current.reuse_for_copy_of(display_list))
+        {
+            let moved = *current_bounds != bounds;
+            *current_bounds = bounds;
+            self.picture_replaced(id, moved);
+            return true;
+        }
+        self.replace_picture(id, Arc::new(display_list.exact_copy()), bounds);
         true
     }
     /// Requests recomposition of a live layer without replacing its

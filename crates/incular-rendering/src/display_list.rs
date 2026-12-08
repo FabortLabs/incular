@@ -882,6 +882,32 @@ impl DisplayList {
     pub fn shares_buffer(&self, other: &Self) -> bool {
         matches!((&self.commands, &other.commands), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
     }
+    /// Makes this list a copy of `other` in its own command buffer when it
+    /// shares that buffer with no one and the buffer is at most twice the
+    /// size `other` needs, so a picture that changes every frame stops
+    /// allocating a new copy each time. Returns `false`, leaving this list
+    /// unchanged, when the buffer can't be reused.
+    pub(crate) fn reuse_for_copy_of(&mut self, other: &Self) -> bool {
+        let commands = other.commands();
+        let Some(buffer) = self.commands.as_mut().and_then(Arc::get_mut) else {
+            return false;
+        };
+        if commands.is_empty() || buffer.capacity() > commands.len().saturating_mul(2) {
+            return false;
+        }
+        buffer.clear();
+        buffer.extend_from_slice(commands);
+        self.retired_opacity_sources
+            .clone_from(&other.retired_opacity_sources);
+        self.has_layer_images = other.has_layer_images;
+        self.has_pictures = other.has_pictures;
+        self.picture_cache_hints = other.picture_cache_hints;
+        self.revision = other.revision;
+        self.slots.clone_from(&other.slots);
+        self.prefetch.clone_from(&other.prefetch);
+        self.recording_scope_imbalance = other.recording_scope_imbalance;
+        true
+    }
     /// A list holding the same commands in a buffer of exactly their size
     /// that it shares with no one.
     pub(crate) fn exact_copy(&self) -> Self {

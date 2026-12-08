@@ -67,6 +67,10 @@ a version and date when publishing.
   through a component's builder to the box it builds. In that column a
   hover frame takes 107 µs instead of 540 µs and a scroll frame 269 µs
   instead of 861 µs.
+- `incular-rendering`: a picture layer repainted with new content copies
+  it into its retained recording's buffer when nothing else holds that
+  recording, instead of allocating a new copy. Resizing a screen of 125
+  Material rows now allocates 934 times per frame instead of 2,014.
 - `incular-widgets`: application render boxes. Implement `RenderBox`
   (Flutter's `performLayout`, `computeDryLayout`, the four intrinsics,
   `computeDistanceToActualBaseline`, `computeDryBaseline`, `paint` and
