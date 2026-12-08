@@ -113,6 +113,10 @@ name = "list_rows"
 harness = false
 
 [[bench]]
+name = "frame_allocations"
+harness = false
+
+[[bench]]
 name = "rounded_rects"
 harness = false
 

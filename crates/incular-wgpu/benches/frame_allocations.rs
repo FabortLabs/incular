@@ -1,0 +1,149 @@
+//! Allocation count (not time) of the WGPU renderer's window frames over a
+//! list of rows whose colours change every frame, so each frame lowers,
+//! packs and uploads every row (the scenes of `list_rows`). Build, layout,
+//! paint and frame submission must not allocate in the steady state; this
+//! counts what a lowered frame still allocates. Prints `metric=value` pairs
+//! that `scripts/bench.py` records.
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+use incular_core::{Color, Offset, Rect, Size, Transform};
+use incular_platform::PhysicalSize;
+use incular_rendering::{
+    Brush, DisplayList, FillRule, GlyphRun, LayerTree, PaintCommand, Path, RRect,
+};
+use incular_text::{TextAlign, TextEngine, TextStyle};
+use incular_wgpu::WgpuRenderer;
+
+struct Count;
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+// SAFETY: forward the supplied pointer and layout to the system allocator.
+unsafe impl GlobalAlloc for Count {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        CALLS.fetch_add(1, Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        CALLS.fetch_add(1, Relaxed);
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+#[global_allocator]
+static ALLOC: Count = Count;
+
+const WIDTH: f32 = 360.;
+const ROW: f32 = 24.;
+const ROWS: usize = 100;
+
+fn label(text: &mut TextEngine) -> Arc<GlyphRun> {
+    let style = TextStyle {
+        size: 13.,
+        ..TextStyle::default()
+    };
+    let layout = text.layout("Inbox: 12 unread messages", &style, None, TextAlign::Start);
+    Arc::clone(&layout.lines[0].runs[0])
+}
+
+/// A star-like icon, as a vector icon set draws it.
+fn icon() -> Arc<Path> {
+    let mut builder = Path::builder();
+    builder
+        .move_to(Offset::new(7., 0.))
+        .line_to(Offset::new(9., 5.))
+        .line_to(Offset::new(14., 5.))
+        .line_to(Offset::new(10., 8.))
+        .line_to(Offset::new(12., 14.))
+        .line_to(Offset::new(7., 10.))
+        .line_to(Offset::new(2., 14.))
+        .line_to(Offset::new(4., 8.))
+        .line_to(Offset::new(0., 5.))
+        .line_to(Offset::new(5., 5.))
+        .close();
+    Arc::new(builder.build())
+}
+
+/// A window frame of `ROWS` rows tinted by `hue`, each marked by an accent bar or, given
+/// one, `icon`.
+fn scene(run: &Arc<GlyphRun>, icon: Option<&Arc<Path>>, hue: u8) -> DisplayList {
+    let frame = Rect::from_origin_size(Offset::ZERO, Size::new(WIDTH, ROW * ROWS as f32));
+    let mut list = DisplayList::new();
+    for index in 0..ROWS {
+        let origin = Offset::new(0., ROW * index as f32);
+        list.push(PaintCommand::RRect {
+            rrect: RRect::uniform(
+                Rect::from_origin_size(
+                    origin + Offset::new(4., 1.),
+                    Size::new(WIDTH - 8., ROW - 2.),
+                ),
+                6.,
+            ),
+            brush: Brush::Solid(Color::rgba(hue, (index * 7 % 251) as u8, 230, 255)),
+        });
+        if let Some(icon) = icon {
+            list.push(PaintCommand::PushTransform {
+                transform: Transform::translation(origin + Offset::new(6., 5.)),
+            });
+            list.push(PaintCommand::FillPath {
+                path: Arc::clone(icon),
+                brush: Brush::Solid(Color::rgba(200, hue, 40, 255)),
+                fill_rule: FillRule::NonZero,
+            });
+            list.push(PaintCommand::PopTransform);
+        } else {
+            list.push(PaintCommand::Rect {
+                rect: Rect::from_origin_size(origin + Offset::new(10., 6.), Size::new(4., 12.)),
+                color: Color::rgba(200, hue, 40, 255),
+            });
+        }
+        list.push(PaintCommand::PushTransform {
+            transform: Transform::translation(origin + Offset::new(24., 4.)),
+        });
+        list.push(PaintCommand::GlyphRun {
+            run: Arc::clone(run),
+            color: Color::rgba(20, 20, hue, 255),
+        });
+        list.push(PaintCommand::PopTransform);
+    }
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let picture = tree.create_picture(list, frame);
+    tree.set_children(root, vec![picture]);
+    tree.set_root(root);
+    tree.flatten()
+}
+
+/// Frames each measurement averages over, after as many to warm up.
+const FRAMES: usize = 32;
+
+fn main() {
+    let Ok(mut gpu) = pollster::block_on(WgpuRenderer::new_headless()) else {
+        eprintln!("No GPU renderer; skipping lowering allocation bench");
+        return;
+    };
+    gpu.resize(PhysicalSize::new(WIDTH as u32, (ROW * ROWS as f32) as u32));
+    let run = label(&mut TextEngine::new());
+    let icon = icon();
+    for (metric, icon) in [
+        ("list_frame_allocations", None),
+        ("icon_list_frame_allocations", Some(&icon)),
+    ] {
+        let scenes: Vec<_> = (0..8_u8)
+            .map(|hue| scene(&run, icon, hue.wrapping_mul(29)))
+            .collect();
+        for scene in &scenes {
+            gpu.render(scene, 1.).expect("warm-up frame");
+        }
+        let before = CALLS.load(Relaxed);
+        for frame in 0..FRAMES {
+            std::hint::black_box(
+                gpu.render(&scenes[frame % scenes.len()], 1.)
+                    .expect("frame"),
+            );
+        }
+        println!("{metric}={}", (CALLS.load(Relaxed) - before) / FRAMES);
+    }
+}
