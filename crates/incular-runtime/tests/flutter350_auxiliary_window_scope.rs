@@ -1,6 +1,6 @@
-//! Real initialization, acknowledgement and isolation at Incular's generic
-//! native auxiliary-window boundary. Subtype-specific Flutter controllers
-//! are deliberately not represented by an enum in this harness.
+//! Real initialization, acknowledgement and isolation at Incular's native
+//! auxiliary-window boundary. `flutter350_window_kinds` covers the dialog,
+//! tooltip, popup and satellite kinds.
 
 use std::{cell::RefCell, rc::Rc};
 

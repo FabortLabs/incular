@@ -254,7 +254,7 @@ pub use undo_manager::{
 };
 pub use window_control::{
     LogicalSizeLimits, LogicalSizeLimitsError, UserAttentionType, WindowIcon, WindowIconError,
-    WindowLevel, WindowObservedState, WindowRequestedState,
+    WindowKind, WindowLevel, WindowObservedState, WindowRequestedState,
 };
 
 /// Resolves the persistent, local application-data directory through the
@@ -378,6 +378,9 @@ pub struct WindowOptions {
     pub fullscreen: Option<Fullscreen>,
     pub window_level: WindowLevel,
     pub window_icon: Option<WindowIcon>,
+    /// What the window is for. The host styles and focuses each kind
+    /// natively; a [`WindowKind::Tooltip`] never activates.
+    pub kind: WindowKind,
 }
 
 impl Default for WindowOptions {
@@ -398,6 +401,7 @@ impl Default for WindowOptions {
             fullscreen: None,
             window_level: WindowLevel::Normal,
             window_icon: None,
+            kind: WindowKind::Regular,
         }
     }
 }
@@ -410,6 +414,13 @@ impl WindowOptions {
             title: title.into(),
             ..Self::default()
         }
+    }
+
+    /// Sets what the window is for.
+    #[must_use]
+    pub fn with_kind(mut self, kind: WindowKind) -> Self {
+        self.kind = kind;
+        self
     }
 
     /// Checks size constraints before a native adapter attempts window creation.

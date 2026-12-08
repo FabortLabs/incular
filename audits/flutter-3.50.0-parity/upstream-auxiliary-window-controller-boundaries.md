@@ -18,12 +18,14 @@ metrics acknowledgment for one side view produces a real logical
 activates that same window; closing it does not update a sibling.
 
 Flutter supplies separate regular, dialog, tooltip, popup, and
-satellite controller classes. Incular has a generic native auxiliary
-view rather than those four public auxiliary controller families.
-Views are configured individually through the native window host.
-The getter comparisons below establish the identity and type difference. Other partially compared aspects are not proof of subtype constructors, modal behavior, focusability, or authority over one of the special controllers. In particular,
-some pinned stub controllers are already activated, whereas Incular
-awaits a native focus event instead of synthesizing activation.
+satellite controller classes. Incular windows carry the same choice as
+`WindowOptions::kind` (`WindowKind::{Regular, Dialog, Tooltip, Popup,
+Satellite}`), which the scope reports and the desktop host styles:
+popups and tooltips are borderless and fixed-size, and a tooltip floats
+above its owner and opens without focus. Mounting a dialog (:467) or
+satellite (:2248) window builds its content in its own native window.
+Some pinned stub controllers are already activated; the native scope
+reports the activation its host confirms.
 
 ## Disabled windowing and missing scope
 
@@ -51,16 +53,16 @@ return its corresponding dialog, tooltip, popup or satellite controller.
 This is a type contract, not evidence that a regular window may
 substitute for each specialized controller.
 
-The eight focused native tests passed. Four actual side-window records
-are created through application host requests. Each attached subtree
-resolves its own live window ID and equal required/optional scope
-snapshots; ownership, individual metrics, focus acknowledgment and
-close are tracked against that same ID rather than the parent's ID.
-An unhosted lookup does not invent a view. Updating an opted-in
-positioning policy moves the existing side-view request without
-creating another window. There is still no separate native modal
-dialog, tooltip, popup or satellite controller object exposed by
-these lookups, so all eight registrations are paired mismatches.
+Four actual side-window records are created through application host
+requests, one per kind, and the host receives a create command with
+that kind. Each attached subtree resolves its own live window ID and
+equal required/optional scope snapshots, and `WindowScope::kind_of`
+and `maybe_kind_of` report its own `Dialog`, `Tooltip`, `Popup` or
+`Satellite` kind, the counterpart of Flutter's controller type.
+Ownership, individual metrics, focus acknowledgment and close are
+tracked against that same ID rather than the parent's ID. An unhosted
+lookup does not invent a view. All eight registrations match
+(`flutter350_window_kinds`).
 
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh
@@ -84,16 +86,16 @@ All eight required/optional references passed unchanged. Flutter's
 stub dialog, popup and satellite controllers initially report true.
 Its tooltip controller reports false in both getters.
 
-Incular's four actual auxiliary-window scopes instead report present
-false until their native host confirms focus. A confirmation changes
-only the correct live scope. The focused runtime tests also check
-that a request alone does not set activation, that blur does not
-discard the independent retained focus of the parent, and that
-hide/minimize and restore respect the latest actual host state.
-Seventeen native tests passed. Both tooltip booleans match initially,
-but the generic native auxiliary window is not a dedicated
-non-activating TooltipWindowController, so these eight remain
-measured API/behavior mismatches, not full subtype matches.
+Incular's scopes report the activation their native host confirms.
+With focus confirmed for each side window, the dialog, popup and
+satellite scopes report true from both getters, and only that window's
+readers rebuild. A tooltip window cannot activate: it opens without
+focus, ignores focus requests from its content, and reports false
+even when a host reports focus anyway, without rebuilding its readers.
+The focused runtime tests also check that a request alone does not set
+activation, that blur does not discard the independent retained focus
+of the parent, and that hide/minimize and restore respect the latest
+actual host state. All eight registrations match.
 
 ```sh
 r=audits/flutter-3.50.0-parity/run-reference-linux.sh

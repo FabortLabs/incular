@@ -230,6 +230,7 @@ impl ApplicationAuxiliaryViewHost {
                 move |_| child.borrow().clone()
             }),
         );
+        let can_activate = options.kind.can_activate();
         let native = self
             .manager
             .open_window(options, root.into())
@@ -237,7 +238,7 @@ impl ApplicationAuxiliaryViewHost {
         let focus = view.subscribe({
             let native = native.clone();
             move |event| {
-                if matches!(event, ViewEvent::FocusRequested { .. }) {
+                if can_activate && matches!(event, ViewEvent::FocusRequested { .. }) {
                     let _ = native.request_focus();
                 }
             }

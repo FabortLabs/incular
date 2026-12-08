@@ -2789,5 +2789,24 @@ fn window_attributes(options: &WindowOptions) -> Result<WindowAttributes, Platfo
         );
     attributes.min_inner_size = minimum.map(Into::into);
     attributes.max_inner_size = maximum.map(Into::into);
-    Ok(attributes)
+    Ok(styled_for_kind(attributes, options.kind))
+}
+
+/// Native styling for what a window is for. Popups and tooltips are
+/// borderless and fixed-size; a tooltip also floats above its owner and
+/// opens without taking focus.
+fn styled_for_kind(
+    attributes: WindowAttributes,
+    kind: incular_platform::WindowKind,
+) -> WindowAttributes {
+    use incular_platform::WindowKind;
+    match kind {
+        WindowKind::Regular | WindowKind::Dialog | WindowKind::Satellite => attributes,
+        WindowKind::Popup => attributes.with_decorations(false).with_resizable(false),
+        WindowKind::Tooltip => attributes
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_window_level(NativeWindowLevel::AlwaysOnTop)
+            .with_active(false),
+    }
 }

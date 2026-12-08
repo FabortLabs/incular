@@ -214,9 +214,10 @@ impl WindowRecord {
         self.runtime
             .publish_window_scope(incular_widgets::WindowScopeData {
                 id,
+                kind: self.options.kind,
                 title: self.options.title.as_str().into(),
                 content_size: self.observed_content_size,
-                is_activated: self.native_focused,
+                is_activated: self.native_focused && self.options.kind.can_activate(),
                 is_minimized: observed.minimized.unwrap_or(false),
                 is_maximized: observed.maximized.unwrap_or(false),
                 is_fullscreen: observed.fullscreen.unwrap_or(false),
@@ -672,6 +673,7 @@ impl WindowManager {
         runtime.set_host_view_lifecycle(lifecycle);
         runtime.publish_window_scope(incular_widgets::WindowScopeData {
             id,
+            kind: options.kind,
             title: options.title.as_str().into(),
             content_size: Size::ZERO,
             is_activated: false,

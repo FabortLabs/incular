@@ -1092,3 +1092,15 @@ recreates its position (`ScrollController::position_id`) with the old
 pixels, extents and activity. This closes scroll_physics_test.dart :43,
 :67, :439, :479, :538 and :576. Next: the remaining paired mismatches,
 grouped by evidence cluster.
+
+## 2026-12-08: window kinds
+
+Incular: 8,647 of 8,856 original Flutter cases compared (97.64%); 8,026 match.
+
+Windows carry a `WindowKind` (regular, dialog, tooltip, popup,
+satellite), Flutter's window controller classes. The scope reports it,
+the desktop host styles it, and tooltips never activate. This closes 22
+`windowing_test.dart` cases: scope identity and activation for every
+kind, and mounting dialog and satellite windows. The eight
+windowing-disabled cases stay open (typed `Unsupported` errors instead
+of a thrown `UnsupportedError`).

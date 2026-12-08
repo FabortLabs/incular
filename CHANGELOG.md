@@ -6,6 +6,12 @@ a version and date when publishing.
 ## Unreleased
 
 ### Added
+- `incular-platform`: `WindowKind` (`Regular`, `Dialog`, `Tooltip`, `Popup`,
+  `Satellite`), Flutter's window controller classes, set with
+  `WindowOptions::with_kind`. The desktop host makes popups and tooltips
+  borderless and fixed-size; a tooltip floats above its owner, opens without
+  focus and never reports activation. `WindowScope::kind_of` and
+  `maybe_kind_of` read a window's kind.
 - `incular-scroll`: `ScrollPhysics` remembers the order it was composed in.
   `chain()` lists each policy as a `ScrollPhysicsKind`, `Display` prints
   Flutter's `BouncingScrollPhysics -> ClampingScrollPhysics`, and
@@ -453,6 +459,9 @@ a version and date when publishing.
   `ErrorWithStackTrace` in addition to ordinary `Error`.
 
 ### Changed
+- **Breaking (`incular-platform`, `incular-widgets`):** `WindowOptions` and
+  `WindowScopeData` have a new `kind` field. Struct literals without
+  `..Default::default()` need `kind: WindowKind::Regular`.
 - **Breaking (`incular-scroll`):** `ScrollPhysics::should_update` follows
   Flutter's `shouldUpdate`: it compares the composed chain kind by kind (and
   a bouncing policy's rate), plus custom release and deferred-loading hooks,

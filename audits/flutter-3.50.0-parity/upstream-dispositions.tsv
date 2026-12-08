@@ -114,12 +114,12 @@ packages/flutter/test/widgets/view_test.dart	444	RenderView does not use size of
 packages/flutter/test/widgets/view_test.dart	462	RenderView sizes itself to child if constraints allow it (unconstrained)	paired-match	upstream-render-view-sizing.md
 packages/flutter/test/widgets/view_test.dart	479	RenderView sizes itself to child if constraints allow it (constrained)	paired-match	upstream-render-view-sizing.md
 packages/flutter/test/widgets/view_test.dart	500	RenderView respects constraints when child wants to be bigger than allowed	paired-match	upstream-render-view-sizing.md
-packages/flutter/test/widgets/windowing_test.dart	476	Can access WindowScope.of for regular windows	paired-mismatch	upstream-native-window-scope.md#activation-needs-a-current-host-acknowledgment
+packages/flutter/test/widgets/windowing_test.dart	476	Can access WindowScope.of for regular windows	paired-match	upstream-native-window-scope.md#activation-needs-a-current-host-acknowledgment
 packages/flutter/test/widgets/windowing_test.dart	682	Can access WindowScope.contentSizeOf for regular windows	paired-match	upstream-native-window-scope.md
 packages/flutter/test/widgets/windowing_test.dart	792	Can access WindowScope.maybeContentSizeOf for regular windows	paired-match	upstream-native-window-scope.md
 packages/flutter/test/widgets/windowing_test.dart	902	Can access WindowScope.titleOf for regular windows	paired-match	upstream-native-window-scope.md
 packages/flutter/test/widgets/windowing_test.dart	1008	Can access WindowScope.maybeTitleOf for regular windows	paired-match	upstream-native-window-scope.md
-packages/flutter/test/widgets/windowing_test.dart	1118	Can access WindowScope.isActivatedOf for regular windows	paired-mismatch	upstream-native-window-scope.md#activation-needs-a-current-host-acknowledgment
+packages/flutter/test/widgets/windowing_test.dart	1118	Can access WindowScope.isActivatedOf for regular windows	paired-match	upstream-native-window-scope.md#activation-needs-a-current-host-acknowledgment
 packages/flutter/test/widgets/windowing_test.dart	1338	Can access WindowScope.isMinimizedOf for regular windows	paired-match	upstream-native-window-scope.md
 packages/flutter/test/widgets/windowing_test.dart	1514	Can access WindowScope.isMaximizedOf for regular windows	paired-match	upstream-native-window-scope.md
 packages/flutter/test/widgets/windowing_test.dart	1734	Can access WindowScope.isFullscreenOf for regular windows	paired-match	upstream-native-window-scope.md
@@ -6964,16 +6964,16 @@ packages/flutter/test/widgets/windowing_test.dart	375	TooltipWindow throws Unsup
 packages/flutter/test/widgets/windowing_test.dart	385	PopupWindow throws UnsupportedError	partial-mismatch	upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope
 packages/flutter/test/widgets/windowing_test.dart	395	SatelliteWindow throws UnsupportedError	partial-mismatch	upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope
 packages/flutter/test/widgets/windowing_test.dart	405	Accessing WindowScope.of throws UnsupportedError	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope
-packages/flutter/test/widgets/windowing_test.dart	467	Dialog does not throw	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	496	Can access WindowScope.of for dialog windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
-packages/flutter/test/widgets/windowing_test.dart	516	Can access WindowScope.of for tooltip windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
-packages/flutter/test/widgets/windowing_test.dart	536	Can access WindowScope.of for popup windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
-packages/flutter/test/widgets/windowing_test.dart	556	Can access WindowScope.of for satellite windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
-packages/flutter/test/widgets/windowing_test.dart	576	Can access WindowScope.maybeOf for regular windows	paired-mismatch	upstream-native-window-scope.md#activation-needs-a-current-host-acknowledgment
-packages/flutter/test/widgets/windowing_test.dart	598	Can access WindowScope.maybeOf for dialog windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
-packages/flutter/test/widgets/windowing_test.dart	618	Can access WindowScope.maybeOf for tooltip windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
-packages/flutter/test/widgets/windowing_test.dart	640	Can access WindowScope.maybeOf for popup windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
-packages/flutter/test/widgets/windowing_test.dart	660	Can access WindowScope.maybeOf for satellite windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
+packages/flutter/test/widgets/windowing_test.dart	467	Dialog does not throw	paired-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	496	Can access WindowScope.of for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
+packages/flutter/test/widgets/windowing_test.dart	516	Can access WindowScope.of for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
+packages/flutter/test/widgets/windowing_test.dart	536	Can access WindowScope.of for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
+packages/flutter/test/widgets/windowing_test.dart	556	Can access WindowScope.of for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
+packages/flutter/test/widgets/windowing_test.dart	576	Can access WindowScope.maybeOf for regular windows	paired-match	upstream-native-window-scope.md#activation-needs-a-current-host-acknowledgment
+packages/flutter/test/widgets/windowing_test.dart	598	Can access WindowScope.maybeOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
+packages/flutter/test/widgets/windowing_test.dart	618	Can access WindowScope.maybeOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
+packages/flutter/test/widgets/windowing_test.dart	640	Can access WindowScope.maybeOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
+packages/flutter/test/widgets/windowing_test.dart	660	Can access WindowScope.maybeOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#required-and-optional-auxiliary-scope-identity
 packages/flutter/test/widgets/windowing_test.dart	704	Can access WindowScope.contentSizeOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-content-size-reads
 packages/flutter/test/widgets/windowing_test.dart	726	Can access WindowScope.contentSizeOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-content-size-reads
 packages/flutter/test/widgets/windowing_test.dart	748	Can access WindowScope.contentSizeOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-content-size-reads
@@ -6990,15 +6990,15 @@ packages/flutter/test/widgets/windowing_test.dart	1030	Can access WindowScope.ma
 packages/flutter/test/widgets/windowing_test.dart	1052	Can access WindowScope.maybeTitleOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-title-reads
 packages/flutter/test/widgets/windowing_test.dart	1074	Can access WindowScope.maybeTitleOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-title-reads
 packages/flutter/test/widgets/windowing_test.dart	1096	Can access WindowScope.maybeTitleOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-title-reads
-packages/flutter/test/widgets/windowing_test.dart	1140	Can access WindowScope.isActivatedOf for dialog windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
-packages/flutter/test/widgets/windowing_test.dart	1162	Can access WindowScope.isActivatedOf for tooltip windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
-packages/flutter/test/widgets/windowing_test.dart	1184	Can access WindowScope.isActivatedOf for popup windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
-packages/flutter/test/widgets/windowing_test.dart	1206	Can access WindowScope.isActivatedOf for satellite windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
-packages/flutter/test/widgets/windowing_test.dart	1228	Can access WindowScope.maybeIsActivatedOf for regular windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#common-window-state
-packages/flutter/test/widgets/windowing_test.dart	1250	Can access WindowScope.maybeIsActivatedOf for dialog windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
-packages/flutter/test/widgets/windowing_test.dart	1272	Can access WindowScope.maybeIsActivatedOf for tooltip windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
-packages/flutter/test/widgets/windowing_test.dart	1294	Can access WindowScope.maybeIsActivatedOf for popup windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
-packages/flutter/test/widgets/windowing_test.dart	1316	Can access WindowScope.maybeIsActivatedOf for satellite windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
+packages/flutter/test/widgets/windowing_test.dart	1140	Can access WindowScope.isActivatedOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
+packages/flutter/test/widgets/windowing_test.dart	1162	Can access WindowScope.isActivatedOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
+packages/flutter/test/widgets/windowing_test.dart	1184	Can access WindowScope.isActivatedOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
+packages/flutter/test/widgets/windowing_test.dart	1206	Can access WindowScope.isActivatedOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
+packages/flutter/test/widgets/windowing_test.dart	1228	Can access WindowScope.maybeIsActivatedOf for regular windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1250	Can access WindowScope.maybeIsActivatedOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
+packages/flutter/test/widgets/windowing_test.dart	1272	Can access WindowScope.maybeIsActivatedOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
+packages/flutter/test/widgets/windowing_test.dart	1294	Can access WindowScope.maybeIsActivatedOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
+packages/flutter/test/widgets/windowing_test.dart	1316	Can access WindowScope.maybeIsActivatedOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-activation-defaults
 packages/flutter/test/widgets/windowing_test.dart	1360	Can access WindowScope.isMinimizedOf for dialog windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
 packages/flutter/test/widgets/windowing_test.dart	1382	Can access WindowScope.isMinimizedOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
 packages/flutter/test/widgets/windowing_test.dart	1404	Can access WindowScope.isMinimizedOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-window-mode-reads
@@ -7029,7 +7029,7 @@ packages/flutter/test/widgets/windowing_test.dart	2113	Can access WindowScope.ma
 packages/flutter/test/widgets/windowing_test.dart	2135	Can access WindowScope.maybeIsDestroyedOf for tooltip windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
 packages/flutter/test/widgets/windowing_test.dart	2157	Can access WindowScope.maybeIsDestroyedOf for popup windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
 packages/flutter/test/widgets/windowing_test.dart	2179	Can access WindowScope.maybeIsDestroyedOf for satellite windows	paired-match	upstream-auxiliary-window-controller-boundaries.md#auxiliary-destruction-defaults
-packages/flutter/test/widgets/windowing_test.dart	2248	SatelliteWindow does not throw	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	2248	SatelliteWindow does not throw	paired-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
 packages/flutter/test/widgets/reorderable_list_test.dart	76	SliverReorderableList item has correct semantics	paired-match	upstream-reorderable-semantic-movement.md
 packages/flutter/test/widgets/reorderable_list_test.dart	137	SliverReorderableList custom semantics action has correct label	paired-match	upstream-reorderable-semantic-movement.md
 packages/flutter/test/widgets/reorderable_list_test.dart	19	SliverReorderableList works well when having gestureSettings	paired-match	upstream-reorderable-gesture-and-callback-indices.md

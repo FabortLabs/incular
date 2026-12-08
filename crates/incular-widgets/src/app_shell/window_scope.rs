@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use incular_core::{BuildContext as DependencyContext, Size};
-use incular_platform::WindowId;
+use incular_platform::{WindowId, WindowKind};
 
 use crate::BuildContext;
 
@@ -11,6 +11,8 @@ use crate::BuildContext;
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowScopeData {
     pub id: WindowId,
+    /// What the window is for: Flutter's window controller class.
+    pub kind: WindowKind,
     pub title: Arc<str>,
     pub content_size: Size,
     pub is_activated: bool,
@@ -58,6 +60,7 @@ macro_rules! window_aspects {
 }
 
 window_aspects!(
+    (kind, KindAspect, WindowKind, kind_of, maybe_kind_of),
     (title, TitleAspect, Arc<str>, title_of, maybe_title_of),
     (
         content_size,

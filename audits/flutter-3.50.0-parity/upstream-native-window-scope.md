@@ -57,12 +57,13 @@ The pinned regular-window cases :476, :576, :1118 and :1228 all passed
 unchanged. The six focused native targets passed 34 tests.
 
 Required and optional lookups in a genuine mounted native window
-return the same retained window identity and scope, rather than the
-Flutter test's controller instance. An unhosted optional lookup returns
-none. The native view starts unactivated until a host focus event;
-the Flutter stub reports true on the initial frame. The regular
-required and optional lookups and required activation case are paired
-mismatches. Optional activation :1228 was already recorded.
+return the same retained window identity and scope, and
+`WindowScope::kind_of` reports `WindowKind::Regular`, Flutter's
+`WindowController`. An unhosted optional lookup returns none. Flutter's
+stub controller reports an active window; the native scope reports the
+activation its host confirms, so the paired native test confirms focus
+for the regular window and reads true from both activation getters
+(`flutter350_window_kinds`). All four regular cases match.
 
 The focused native regression found an activated window could remain
 active after a confirmed hidden event when no separate focus loss
