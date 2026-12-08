@@ -168,8 +168,10 @@ pub struct WgpuRenderer {
     pub(super) canvas_group_count: u32,
     /// Backdrops captured this frame, by the stage that captured them, with
     /// the target pixels each covers.
-    pub(super) backdrop_capture_targets:
-        incular_core::fast_hash::FastHashMap<incular_painting::LayerId, (OffscreenTarget, PixelRect)>,
+    pub(super) backdrop_capture_targets: incular_core::fast_hash::FastHashMap<
+        incular_painting::LayerId,
+        (OffscreenTarget, PixelRect),
+    >,
     /// The target pixels each capturing stage copies: its own filter input,
     /// grown during lowering to cover every stage that shares the capture.
     pub(super) backdrop_capture_regions:
