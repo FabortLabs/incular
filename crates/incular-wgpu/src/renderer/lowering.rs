@@ -1459,6 +1459,7 @@ impl WgpuRenderer {
                                     self.ensure_gradient(brush)
                                 },
                                 filter: None,
+                                more: Vec::new(),
                                 instance,
                                 bounds: BatchBounds::UNKNOWN,
                             });
@@ -3560,6 +3561,7 @@ impl WgpuRenderer {
             clip,
             key,
             gradient: None,
+            more: Vec::new(),
             instance,
             filter: None,
             bounds: BatchBounds::UNKNOWN,

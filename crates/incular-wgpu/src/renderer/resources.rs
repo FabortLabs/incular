@@ -237,6 +237,7 @@ impl WgpuRenderer {
             key,
             gradient: gradient_id,
             filter: None,
+            more: Vec::new(),
             instance,
             bounds: BatchBounds::UNKNOWN,
         };
@@ -245,9 +246,10 @@ impl WgpuRenderer {
 
     /// Pushes a path batch. A path whose paint has known bounds joins the
     /// last identical path among the batches before it when it may move
-    /// ahead of the batches since ([`joined_batch`]): rows that pair an
-    /// icon with a background and a label then draw their icons as one
-    /// instanced draw, and later draws may move past it in turn.
+    /// ahead of the batches since ([`joined_batch`]): its instance joins
+    /// that batch's, so rows that pair an icon with a background and a
+    /// label draw their icons as one instanced draw from one batch, and
+    /// later draws may move past it in turn.
     fn push_path(&self, batches: &mut Vec<DrawBatch>, mut batch: DrawBatch) {
         let DrawBatch::Path {
             clip,
@@ -256,6 +258,7 @@ impl WgpuRenderer {
             filter: None,
             instance,
             bounds,
+            ..
         } = &mut batch
         else {
             batches.push(batch);
@@ -284,10 +287,20 @@ impl WgpuRenderer {
                     && (previous.options[2] != 0.) == convex
             )
         });
-        match joined {
-            Some(index) => batches.insert(index + 1, batch),
-            None => batches.push(batch),
-        }
+        let Some(index) = joined else {
+            batches.push(batch);
+            return;
+        };
+        let DrawBatch::Path {
+            more,
+            bounds: joined_bounds,
+            ..
+        } = &mut batches[index]
+        else {
+            unreachable!("joined_batch returns a batch `joins` accepted");
+        };
+        more.push(*instance);
+        joined_bounds.extend(bounds);
     }
 
     /// Device bounds of `instance`'s paint, for the paths whose paint stays
@@ -407,6 +420,7 @@ impl WgpuRenderer {
                 key,
                 gradient,
                 filter: Some(filter),
+                more: Vec::new(),
                 instance,
                 bounds: BatchBounds::UNKNOWN,
             });
@@ -484,6 +498,7 @@ impl WgpuRenderer {
                 clip,
                 key,
                 gradient: None,
+                more: Vec::new(),
                 instance,
                 filter: None,
                 bounds: BatchBounds::UNKNOWN,

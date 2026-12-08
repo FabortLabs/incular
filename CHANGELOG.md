@@ -44,10 +44,11 @@ a version and date when publishing.
   three draws per row. A draw now looks back up to four draws for a batch
   of its kind and joins it when it touches nothing painted since:
   rectangle, rounded-rectangle, image, text and plain path batches all
-  keep device bounds for this test, and identical vector icons join the
-  previous run so they draw as one instanced draw. Pixels are unchanged.
-  In the new `list_rows` benchmark, 100 rows draw 3 times per frame
-  instead of 300 (6 with vector icons), and the frame takes 5% less.
+  keep device bounds for this test, and an identical vector icon adds its
+  instance to the earlier icon's batch, so all of them draw as one
+  instanced draw. Pixels are unchanged. In the new `list_rows` benchmark,
+  100 rows draw 3 times per frame instead of 300, with or without vector
+  icons, and the frame takes 5–7% less.
 - `incular-widgets`: application render boxes. Implement `RenderBox`
   (Flutter's `performLayout`, `computeDryLayout`, the four intrinsics,
   `computeDistanceToActualBaseline`, `computeDryBaseline`, `paint` and

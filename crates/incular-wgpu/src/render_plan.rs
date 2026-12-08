@@ -122,6 +122,9 @@ pub(crate) enum DrawBatch {
         key: PathMeshKey,
         gradient: Option<GradientId>,
         instance: GpuPathInstance,
+        /// Instances that join `instance` in one instanced draw, painted
+        /// after it in order.
+        more: Vec<GpuPathInstance>,
         filter: Option<std::sync::Arc<SourcePaintFilter>>,
         /// Device bounds of the mesh's paint, or [`BatchBounds::UNKNOWN`]
         /// for a path draws must not move past.
@@ -656,7 +659,7 @@ pub(crate) fn count_paths(batches: &[DrawBatch]) -> usize {
     batches
         .iter()
         .map(|batch| match batch {
-            DrawBatch::Path { clip, .. } if *clip != ClipState::Empty => 1,
+            DrawBatch::Path { clip, more, .. } if *clip != ClipState::Empty => 1 + more.len(),
             DrawBatch::StencilPath { clip, more, .. } if *clip != ClipState::Empty => {
                 1 + more.len()
             }
@@ -876,13 +879,8 @@ pub(crate) fn device_pixel_aligned(rect: Rect, scale: f32) -> bool {
         && aligned(rect.origin.y + rect.size.height)
 }
 
-/// Draws a new draw looks back through for a batch it can join. Adjacent
-/// batches of one path mesh are one instanced draw and count once.
+/// Batches a new draw looks back through for a batch it can join.
 const LOOKBACK: usize = 4;
-
-/// Batches a lookback examines at most, so a long run of instanced paths
-/// keeps each append's cost bounded.
-const LOOKBACK_BATCHES: usize = 64;
 
 /// Device pixels each kind's paint may reach past its quad bounds, with a
 /// margin for filtering. Two draws whose bounds are further apart than the
@@ -915,26 +913,13 @@ pub(crate) fn joined_batch(
     slot: u32,
     joins: impl Fn(&DrawBatch) -> bool,
 ) -> Option<usize> {
-    let mut draws = 0;
-    let mut later_path = None;
-    for (index, batch) in batches.iter().enumerate().rev().take(LOOKBACK_BATCHES) {
+    for (index, batch) in batches.iter().enumerate().rev().take(LOOKBACK) {
         if joins(batch) {
             return Some(index);
         }
         if !passable(batch, bounds, fringe, slot) {
             return None;
         }
-        let path = match batch {
-            DrawBatch::Path { key, gradient, .. } => Some((*key, *gradient)),
-            _ => None,
-        };
-        if path.is_none() || path != later_path {
-            draws += 1;
-            if draws == LOOKBACK {
-                return None;
-            }
-        }
-        later_path = path;
     }
     None
 }

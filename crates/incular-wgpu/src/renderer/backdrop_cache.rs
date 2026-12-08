@@ -286,6 +286,7 @@ impl WgpuRenderer {
                 key,
                 gradient,
                 instance,
+                more,
                 filter,
                 ..
             } if visible(*clip) => {
@@ -299,6 +300,7 @@ impl WgpuRenderer {
                     hasher.write(bytemuck::bytes_of(&filter.params));
                 }
                 hasher.write(bytemuck::bytes_of(instance));
+                hasher.write(bytemuck::cast_slice(more));
             }
             // A mask changes what every draw up to its pop covers.
             DrawBatch::StencilRRect {

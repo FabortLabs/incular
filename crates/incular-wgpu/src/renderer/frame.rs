@@ -61,7 +61,9 @@ impl FrameTally {
                 self.paths += 1 + more.len();
                 self.stencil_masks += 1;
             }
-            DrawBatch::Path { clip, .. } if *clip != ClipState::Empty => self.paths += 1,
+            DrawBatch::Path { clip, more, .. } if *clip != ClipState::Empty => {
+                self.paths += 1 + more.len();
+            }
             DrawBatch::Offscreen { clip, .. }
             | DrawBatch::RetainedLayerImage { clip, .. }
             | DrawBatch::Filtered { clip, .. }

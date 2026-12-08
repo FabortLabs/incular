@@ -128,8 +128,14 @@ impl WgpuRenderer {
                 DrawBatch::StencilRRect { clip, instance, .. } if *clip != ClipState::Empty => {
                     streams[3].extend_from_slice(bytemuck::bytes_of(instance));
                 }
-                DrawBatch::Path { clip, instance, .. } if *clip != ClipState::Empty => {
+                DrawBatch::Path {
+                    clip,
+                    instance,
+                    more,
+                    ..
+                } if *clip != ClipState::Empty => {
                     streams[4].extend_from_slice(bytemuck::bytes_of(instance));
+                    streams[4].extend_from_slice(bytemuck::cast_slice(more));
                 }
                 DrawBatch::StencilPath {
                     clip,
@@ -482,8 +488,9 @@ impl WgpuRenderer {
                     } => {
                         rounded_offset += rrect_batch_bytes(*gradient, instances.len());
                     }
-                    DrawBatch::Path { .. } => {
-                        path_offset += std::mem::size_of::<GpuPathInstance>() as u64;
+                    DrawBatch::Path { more, .. } => {
+                        path_offset +=
+                            ((1 + more.len()) * std::mem::size_of::<GpuPathInstance>()) as u64;
                     }
                     DrawBatch::StencilPath { more, .. } => {
                         path_offset +=
@@ -642,6 +649,7 @@ impl WgpuRenderer {
                     key,
                     gradient,
                     instance,
+                    more,
                     filter,
                     ..
                 } => {
@@ -651,7 +659,7 @@ impl WgpuRenderer {
                     // is one instanced draw; instance order keeps their paint
                     // order. A run shares one pipeline: no source filter, and
                     // all convex scans or all plain meshes.
-                    let mut count = 1_u32;
+                    let mut count = 1 + more.len() as u32;
                     if filter.is_none() {
                         let convex = instance.options[2] != 0.;
                         while let Some(DrawBatch::Path {
@@ -660,6 +668,7 @@ impl WgpuRenderer {
                             gradient: next_gradient,
                             filter: None,
                             instance: next_instance,
+                            more: next_more,
                             ..
                         }) = pending.peek()
                             && clip == run_clip
@@ -667,8 +676,8 @@ impl WgpuRenderer {
                             && next_gradient == gradient
                             && (next_instance.options[2] != 0.) == convex
                         {
+                            count += 1 + next_more.len() as u32;
                             pending.next();
-                            count += 1;
                         }
                     }
                     let start = path_offset;
