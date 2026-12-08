@@ -77,6 +77,10 @@ a version and date when publishing.
   so rebuilding a screen of 25 Material rows allocates 12,120 times
   instead of 13,727, and rebuilding 2,000 buttons 158,800 times instead
   of 180,800.
+- `incular-layout`: `layout_flex_into` lays out a flex line into a caller's
+  reused buffer and returns its size. Retained `Row`s and `Column`s now reuse
+  their measuring and placement buffers between frames, so resizing a
+  Material screen allocates 306 times per frame instead of 934.
 - `incular-widgets`: application render boxes. Implement `RenderBox`
   (Flutter's `performLayout`, `computeDryLayout`, the four intrinsics,
   `computeDistanceToActualBaseline`, `computeDryBaseline`, `paint` and

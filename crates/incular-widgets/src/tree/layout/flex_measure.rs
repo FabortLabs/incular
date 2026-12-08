@@ -102,12 +102,23 @@ impl WidgetTree {
     }
 }
 
+/// Buffers one flex layout reuses across frames. Nested flexes each take
+/// their own from [`WidgetTree`]'s pool, so steady-state layout of a flex
+/// allocates only its offsets.
+#[derive(Default)]
+pub(in crate::tree) struct FlexScratch {
+    pub(in crate::tree) metadata: Vec<(u32, FlexFit)>,
+    pub(in crate::tree) measured: Vec<FlexChild>,
+    pub(in crate::tree) placed: Vec<ChildLayout>,
+}
+
 pub(super) fn measure_flex_children<E>(
     constraints: Constraints,
     flex: &Flex,
     metadata: &[(u32, FlexFit)],
+    measured: &mut Vec<FlexChild>,
     mut measure: impl FnMut(usize, Constraints) -> Result<(Size, Option<f32>), E>,
-) -> Result<(Vec<FlexChild>, f64), E> {
+) -> Result<f64, E> {
     let (main_max, cross_max) = flex_axis_limits(flex.direction, constraints);
     let cross_min = if matches!(flex.cross_axis_alignment, CrossAxisAlignment::Stretch)
         && cross_max.is_finite()
@@ -123,7 +134,8 @@ pub(super) fn measure_flex_children<E>(
     let non_flex = bounds(0., f32::INFINITY);
     let mut fixed = f64::from(flex.spacing.max(0.)) * metadata.len().saturating_sub(1) as f64;
     let mut units = 0_u64;
-    let mut measured = Vec::with_capacity(metadata.len());
+    measured.clear();
+    measured.reserve(metadata.len());
     let child = |size, baseline| FlexChild {
         size,
         baseline,
@@ -152,7 +164,7 @@ pub(super) fn measure_flex_children<E>(
             }
         }
     }
-    Ok((measured, fixed))
+    Ok(fixed)
 }
 
 pub(super) fn positioned_flex_baseline(direction: Axis, children: &[ChildLayout]) -> Option<f32> {
@@ -199,44 +211,51 @@ impl WidgetTree {
             .collect::<Vec<_>>();
         let baseline_aligned = flex.direction.is_horizontal()
             && flex.cross_axis_alignment == CrossAxisAlignment::Baseline;
-        let (measured, _) = measure_flex_children(constraints, flex, &metadata, |index, bounds| {
-            let child = children[index];
-            with_recursive_tree_stack(|| {
-                let (allocated, _) = flex_axis_limits(flex.direction, bounds);
-                let main = if allocated.is_finite() {
-                    allocated
-                } else {
-                    self.dry_intrinsic_extent(
-                        child,
-                        flex.direction,
-                        IntrinsicKind::Max,
-                        f32::INFINITY,
-                    )
-                    .ok_or(())?
-                };
-                let cross = self
-                    .dry_intrinsic_extent(child, axis, kind, main)
+        let mut measured = Vec::new();
+        measure_flex_children(
+            constraints,
+            flex,
+            &metadata,
+            &mut measured,
+            |index, bounds| {
+                let child = children[index];
+                with_recursive_tree_stack(|| {
+                    let (allocated, _) = flex_axis_limits(flex.direction, bounds);
+                    let main = if allocated.is_finite() {
+                        allocated
+                    } else {
+                        self.dry_intrinsic_extent(
+                            child,
+                            flex.direction,
+                            IntrinsicKind::Max,
+                            f32::INFINITY,
+                        )
+                        .ok_or(())?
+                    };
+                    let cross = self
+                        .dry_intrinsic_extent(child, axis, kind, main)
+                        .ok_or(())?;
+                    let size = if flex.direction.is_horizontal() {
+                        Size::maybe_new(main, cross)
+                    } else {
+                        Size::maybe_new(cross, main)
+                    }
                     .ok_or(())?;
-                let size = if flex.direction.is_horizontal() {
-                    Size::maybe_new(main, cross)
-                } else {
-                    Size::maybe_new(cross, main)
-                }
-                .ok_or(())?;
-                let baseline = if baseline_aligned {
-                    self.dry_size_and_selected_baseline(
-                        child,
-                        bounds,
-                        Some(text_baseline.unwrap_or_default()),
-                    )
-                    .ok_or(())?
-                    .1
-                } else {
-                    None
-                };
-                Ok::<_, ()>((size, baseline))
-            })
-        })
+                    let baseline = if baseline_aligned {
+                        self.dry_size_and_selected_baseline(
+                            child,
+                            bounds,
+                            Some(text_baseline.unwrap_or_default()),
+                        )
+                        .ok_or(())?
+                        .1
+                    } else {
+                        None
+                    };
+                    Ok::<_, ()>((size, baseline))
+                })
+            },
+        )
         .ok()?;
         Some(
             flex.direction
@@ -269,11 +288,20 @@ impl WidgetTree {
         } else {
             requested_baseline
         };
-        let (measured, _) = measure_flex_children(constraints, flex, &metadata, |index, bounds| {
-            let child = children[index];
-            with_recursive_tree_stack(|| self.dry_size_and_selected_baseline(child, bounds, policy))
+        let mut measured = Vec::new();
+        measure_flex_children(
+            constraints,
+            flex,
+            &metadata,
+            &mut measured,
+            |index, bounds| {
+                let child = children[index];
+                with_recursive_tree_stack(|| {
+                    self.dry_size_and_selected_baseline(child, bounds, policy)
+                })
                 .ok_or(())
-        })
+            },
+        )
         .ok()?;
         let positioned = incular_layout::layout_flex(constraints, &measured, flex);
         let baseline = if requested_baseline.is_some() {

@@ -4,7 +4,7 @@ use super::*;
 
 mod behavior;
 mod dry_baseline;
-mod flex_measure;
+pub(super) mod flex_measure;
 mod intrinsics;
 #[cfg(debug_assertions)]
 mod parent_data_diagnostics;

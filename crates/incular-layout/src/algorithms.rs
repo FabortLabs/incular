@@ -213,6 +213,23 @@ pub fn layout_flex<C>(constraints: Constraints, children: &[FlexChild], config: 
 where
     C: Borrow<Flex>,
 {
+    let mut placed = Vec::new();
+    let size = layout_flex_into(constraints, children, config, &mut placed);
+    LayoutResult::new(size, placed)
+}
+
+/// [`layout_flex`] into `placed`, which it clears first: the children's
+/// layouts in child order. Returns the line's size. Retained layout calls
+/// this on every flex with a reused buffer, so it does not allocate.
+pub fn layout_flex_into<C>(
+    constraints: Constraints,
+    children: &[FlexChild],
+    config: C,
+    placed: &mut Vec<ChildLayout>,
+) -> Size
+where
+    C: Borrow<Flex>,
+{
     let config = config.borrow();
     let direction = config.direction;
     let spacing = finite_non_negative(config.spacing);
@@ -313,7 +330,9 @@ where
     let remaining = (line_main - used_main).max(0.0);
     let (leading, extra_gap) =
         main_distribution(config.main_axis_alignment, remaining, child_count, reverse);
-    let mut offsets = vec![ChildLayout::default(); child_count];
+    placed.clear();
+    placed.resize(child_count, ChildLayout::default());
+    let offsets = placed;
     let mut cursor = leading;
 
     for visual_index in 0..child_count {
@@ -360,7 +379,7 @@ where
         cursor += main + spacing + extra_gap;
     }
 
-    LayoutResult::new(direction.size(line_main, line_cross), offsets)
+    direction.size(line_main, line_cross)
 }
 
 /// Positions a measured child according to an [`Align`] descriptor.

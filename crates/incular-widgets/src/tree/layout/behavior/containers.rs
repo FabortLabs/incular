@@ -86,8 +86,10 @@ impl WidgetTree {
                     flex_axis_limits, invalid_unbounded_flex, measure_flex_children,
                 };
                 let (main_max, _) = flex_axis_limits(flex.direction, constraints);
-                // Sized up front: collecting into `Result` loses the size hint.
-                let mut flex_meta = Vec::with_capacity(children.len());
+                // Error returns drop the scratch; the pool refills on demand.
+                let mut scratch = self.flex_scratch.pop().unwrap_or_default();
+                let flex_meta = &mut scratch.metadata;
+                flex_meta.clear();
                 for &child in children.iter() {
                     // An ordinary builder does not introduce a Flutter render
                     // object. Resolve its current parent data before deciding
@@ -98,7 +100,7 @@ impl WidgetTree {
 
                 // Flutter rejects these configurations in debug, before
                 // laying out any child; release uses the intrinsic fallback.
-                if let Some(child_index) = invalid_unbounded_flex(&flex, main_max, &flex_meta) {
+                if let Some(child_index) = invalid_unbounded_flex(&flex, main_max, flex_meta) {
                     return Err(TreeError::UnboundedFlex {
                         dimension: if flex.direction.is_horizontal() {
                             "width"
@@ -110,8 +112,12 @@ impl WidgetTree {
                     });
                 }
 
-                let (measured, occupied_non_flex) =
-                    measure_flex_children(constraints, &flex, &flex_meta, |index, bounds| {
+                let occupied_non_flex = measure_flex_children(
+                    constraints,
+                    &flex,
+                    &scratch.metadata,
+                    &mut scratch.measured,
+                    |index, bounds| {
                         let child = children[index];
                         self.layout_render(child, bounds)?;
                         let render = self.render_live(child, "flex child must remain live");
@@ -122,10 +128,16 @@ impl WidgetTree {
                             text_baseline.unwrap_or(incular_text::TextBaseline::Alphabetic),
                         );
                         Ok::<_, TreeError>((render.size, baseline))
-                    })?;
-                let result = incular_layout::layout_flex(constraints, &measured, flex);
+                    },
+                )?;
+                let size = incular_layout::layout_flex_into(
+                    constraints,
+                    &scratch.measured,
+                    flex,
+                    &mut scratch.placed,
+                );
                 let mut actual: [Option<f32>; 2] = [None, None];
-                for (&child, placed) in children.iter().zip(&result.children) {
+                for (&child, placed) in children.iter().zip(&scratch.placed) {
                     use incular_text::TextBaseline::{Alphabetic, Ideographic};
                     let child = self.render_live(child, "flex child must remain live");
                     for (saved, policy) in actual.iter_mut().zip([Alphabetic, Ideographic]) {
@@ -139,11 +151,8 @@ impl WidgetTree {
                         }
                     }
                 }
-                let offsets = result
-                    .children
-                    .into_iter()
-                    .map(|child| child.offset)
-                    .collect();
+                let offsets = scratch.placed.iter().map(|child| child.offset).collect();
+                self.flex_scratch.push(scratch);
                 self.render_live_mut(id, "flex render must remain live")
                     .set_baseline_metrics(actual[0], actual[1]);
                 // Only unbounded non-flex children and spacing can exceed the
@@ -159,7 +168,7 @@ impl WidgetTree {
                 self.set_layout_overflow(id, overflow > 1e-10);
                 #[cfg(debug_assertions)]
                 self.note_flex_overflow_layout(id, flex.direction, overflow);
-                (result.size, offsets)
+                (size, offsets)
             }
             RenderKind::CustomLayout { ref delegate } => {
                 self.layout_custom(id, delegate, children, constraints)?

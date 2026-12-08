@@ -166,6 +166,7 @@ impl WidgetTree {
             painter_semantics_demand: OnceCell::new(),
             semantic_pasteable_editor: None,
             paint_scratch: DisplayList::new(),
+            flex_scratch: Vec::new(),
             proxy_repaint_regions: FastHashSet::default(),
             composited_layer_updates: FastHashSet::default(),
             compositor_scratch: Vec::new(),

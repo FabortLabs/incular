@@ -2313,6 +2313,8 @@ pub struct WidgetTree {
     /// Recording buffer reused by every picture repaint. A layer copies it
     /// only when the recorded picture differs from the one it retains.
     paint_scratch: DisplayList,
+    /// Flex layout buffers, one per flex currently laying out.
+    flex_scratch: Vec<layout::flex_measure::FlexScratch>,
     proxy_repaint_regions: FastHashSet<RenderObjectId>,
     composited_layer_updates: FastHashSet<RenderObjectId>,
     /// Visit list of `update_compositor`, kept so a frame does not allocate
