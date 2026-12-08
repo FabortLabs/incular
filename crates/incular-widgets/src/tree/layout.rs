@@ -2205,10 +2205,20 @@ impl WidgetTree {
     }
 
     pub(super) fn render_world_transform(&self, id: RenderObjectId) -> CoreTransform {
-        let mut path = Vec::new();
+        // The ancestor path, leaf first: on the stack up to `INLINE` deep,
+        // since focus geometry asks for every focusable node each layout.
+        const INLINE: usize = 64;
+        let mut inline = [id; INLINE];
+        let mut deeper = Vec::new();
+        let mut len = 0;
         let mut cursor = Some(id);
         while let Some(current) = cursor {
-            path.push(current);
+            if len < INLINE {
+                inline[len] = current;
+            } else {
+                deeper.push(current);
+            }
+            len += 1;
             if self.view_space_overlay_roots.contains(&current) {
                 break;
             }
@@ -2216,16 +2226,23 @@ impl WidgetTree {
                 .render_live(current, "world-transform ancestor must remain live")
                 .parent;
         }
-        path.reverse();
+        // Root first, composed in the same order as before so the result is
+        // bit-identical.
+        let mut path = deeper
+            .iter()
+            .rev()
+            .chain(inline[..len.min(INLINE)].iter().rev())
+            .copied()
+            .peekable();
         let mut world = path
-            .first()
+            .peek()
             .and_then(|root| self.rendered_overlay_spaces.get(root))
             .map_or(CoreTransform::IDENTITY, |space| space.paint_to_view);
-        for (index, current) in path.iter().enumerate() {
-            let node = self.render_live(*current, "world-transform path render must remain live");
-            world = world.then(self.render_placement(*current, node));
-            if index + 1 != path.len() {
-                world = world.then(self.child_content_transform(*current));
+        while let Some(current) = path.next() {
+            let node = self.render_live(current, "world-transform path render must remain live");
+            world = world.then(self.render_placement(current, node));
+            if path.peek().is_some() {
+                world = world.then(self.child_content_transform(current));
             }
         }
         world
