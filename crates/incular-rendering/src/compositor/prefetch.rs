@@ -40,11 +40,21 @@ fn prefetch_bounds(clip: Rect) -> Rect {
 impl LayerTree {
     /// Notes the pictures of `id`'s subtree, drawn under `parent_world`,
     /// that this flatten culled against `clip` but that lie within
-    /// [`PREFETCH_MARGIN`] of it. Images recorded for capture prepare
-    /// nothing: they are rasterized once.
-    pub(super) fn note_prefetch(&mut self, id: LayerId, parent_world: Transform, clip: Rect) {
-        if self.prefetching() {
-            self.collect_prefetch(id, parent_world, prefetch_bounds(clip), 0);
+    /// [`PREFETCH_MARGIN`] of it. `placed` is the subtree's bounds as the
+    /// cull placed them (`None` when it paints nothing): a subtree far from
+    /// the clip, as most of a long list is, is dismissed by that one test.
+    /// Images recorded for capture prepare nothing: they are rasterized
+    /// once.
+    pub(super) fn note_prefetch(
+        &mut self,
+        id: LayerId,
+        parent_world: Transform,
+        clip: Rect,
+        placed: Option<Rect>,
+    ) {
+        let near = prefetch_bounds(clip);
+        if self.prefetching() && placed.is_some_and(|placed| near.intersects(placed)) {
+            self.collect_prefetch(id, parent_world, near, 0);
         }
     }
 

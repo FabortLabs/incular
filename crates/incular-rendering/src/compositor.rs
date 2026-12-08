@@ -3589,15 +3589,14 @@ impl LayerTree {
         // nothing visible, so it is skipped without visiting its layers.
         if let Some(active) = clip {
             let (bounds, cullable) = self.cull_bounds(id);
-            if cullable
-                && bounds.is_none_or(|bounds| {
-                    world_transform
-                        .try_transform_rect_bbox(bounds)
-                        .is_some_and(|world| !active.intersects(world))
-                })
-            {
+            let placed = bounds.and_then(|bounds| world_transform.try_transform_rect_bbox(bounds));
+            let outside = match bounds {
+                None => true,
+                Some(_) => placed.is_some_and(|world| !active.intersects(world)),
+            };
+            if cullable && outside {
                 self.diagnostics.layers_culled += 1;
-                self.note_prefetch(id, world_transform, active);
+                self.note_prefetch(id, world_transform, active, placed);
                 return;
             }
         }
@@ -3821,7 +3820,7 @@ impl LayerTree {
                     && !active.intersects(world)
                 {
                     self.diagnostics.layers_culled += 1;
-                    self.note_prefetch(id, world_transform, active);
+                    self.note_prefetch(id, world_transform, active, Some(world));
                     return;
                 }
                 self.flattened_pictures.push(FlattenedPicture {
