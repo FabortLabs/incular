@@ -1586,6 +1586,8 @@ impl WgpuRenderer {
                         && glyph_run_outside_clip(run, transform, clip, target)
                     {
                         self.counters.glyph_runs_culled += 1;
+                        self.glyph_prefetch
+                            .note_culled(run, transform, clip, target);
                         command_index += 1;
                         continue;
                     }

@@ -85,8 +85,8 @@ pub use geometry::{PathMesh, tessellate_hairline, tessellate_path};
 pub use glyph_rasterizer::GlyphHinting;
 pub use glyphs::{
     AtlasEntry, CoverageHistogram, GLYPH_ATLAS_PADDING, GlyphAtlas, GlyphAtlasClass,
-    GlyphAtlasMemory, GlyphCacheKey, GlyphInstanceKey, GlyphRasterDebug, GlyphRasterRequest,
-    GlyphSizeClass, RasterizedGlyph, RendererGlyphPages, coverage_histogram,
+    GlyphAtlasMemory, GlyphCacheKey, GlyphInstanceKey, GlyphPrefetch, GlyphRasterDebug,
+    GlyphRasterRequest, GlyphSizeClass, RasterizedGlyph, RendererGlyphPages, coverage_histogram,
 };
 pub use memory_report::{GpuAllocatorSummary, GpuMemoryEntry, live_decoded_images};
 pub use renderer::{LayerGpuImage, WgpuRenderer};

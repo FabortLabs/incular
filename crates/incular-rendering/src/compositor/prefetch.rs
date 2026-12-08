@@ -1,0 +1,172 @@
+//! Pictures a flatten culls just outside a clip, published with the scene
+//! ([`DisplayList::prefetch_pictures`]) so renderers can prepare them
+//! before they scroll into view.
+//!
+//! Scrolling content is built and laid out ahead of the viewport (Flutter's
+//! cache extent), but a flatten culls whatever its clip hides, so a renderer
+//! first meets a row's glyphs in the frame that shows it and has to
+//! rasterize them there. Handing the culled neighbours over lets that work
+//! happen in earlier frames instead.
+
+use super::*;
+use crate::display_list::PrefetchPicture;
+
+/// How far outside a clip, in logical pixels, culled content is still
+/// handed out: Flutter's `RenderAbstractViewport.defaultCacheExtent`, the
+/// margin scrolling lists build their children ahead by.
+pub const PREFETCH_MARGIN: f32 = 250.;
+
+/// Pictures one flatten hands out at most. A list's cache extent holds a
+/// few rows on each side; this bounds the walk for anything larger.
+const PREFETCH_LIMIT: usize = 64;
+
+/// Layers below this depth are not searched.
+const PREFETCH_DEPTH: u32 = 32;
+
+/// `clip` grown by [`PREFETCH_MARGIN`] on every side.
+fn prefetch_bounds(clip: Rect) -> Rect {
+    Rect::from_origin_size(
+        Offset::new(
+            clip.origin.x - PREFETCH_MARGIN,
+            clip.origin.y - PREFETCH_MARGIN,
+        ),
+        Size::new(
+            clip.size.width + PREFETCH_MARGIN * 2.,
+            clip.size.height + PREFETCH_MARGIN * 2.,
+        ),
+    )
+}
+
+impl LayerTree {
+    /// Notes the pictures of `id`'s subtree, drawn under `parent_world`,
+    /// that this flatten culled against `clip` but that lie within
+    /// [`PREFETCH_MARGIN`] of it. Images recorded for capture prepare
+    /// nothing: they are rasterized once.
+    pub(super) fn note_prefetch(&mut self, id: LayerId, parent_world: Transform, clip: Rect) {
+        if self.prefetching() {
+            self.collect_prefetch(id, parent_world, prefetch_bounds(clip), 0);
+        }
+    }
+
+    /// Notes the indexed children of `id` that this flatten culled against
+    /// `clip`, having drawn those in `drawn`, and that lie near the clip.
+    pub(super) fn note_prefetch_children(
+        &mut self,
+        id: LayerId,
+        world: Transform,
+        clip: Rect,
+        drawn: &std::ops::Range<usize>,
+    ) {
+        if !self.prefetching() {
+            return;
+        }
+        let near = prefetch_bounds(clip);
+        let Some(reach) = self.visible_children(id, world, near) else {
+            return;
+        };
+        let start = self.child_stack.len();
+        if let Some(layer) = self.layers.get(id.0) {
+            // Nearest first on each side: rows just past the edge come
+            // into view before rows further out.
+            let before = reach.start..drawn.start.max(reach.start);
+            let after = drawn.end.min(reach.end)..reach.end;
+            self.child_stack
+                .extend(layer.children[after].iter().copied());
+            self.child_stack
+                .extend(layer.children[before].iter().rev().copied());
+        }
+        for index in start..self.child_stack.len() {
+            let child = self.child_stack[index];
+            self.collect_prefetch(child, world, near, 0);
+        }
+        self.child_stack.truncate(start);
+    }
+
+    /// Publishes this flatten's prefetch set with the scene. An unchanged
+    /// set keeps its slice, so a renderer resumes preparing it instead of
+    /// starting over. A changed one is written into the slice published
+    /// before last when its readers have let go and it has the same length,
+    /// so scrolling, which moves the placements every frame, allocates
+    /// nothing. The current slice is never rewritten: one address never
+    /// names two different sets in consecutive scenes.
+    pub(super) fn publish_prefetch(&mut self) {
+        let held = self.prefetch_published.as_deref().unwrap_or_default();
+        let unchanged = held.len() == self.prefetch.len()
+            && held.iter().zip(&self.prefetch).all(|(held, new)| {
+                std::ptr::eq(held.picture().display_list(), new.picture().display_list())
+                    && held.transform() == new.transform()
+            });
+        if !unchanged {
+            let mut next = self.prefetch_spare.take();
+            match next.as_mut().and_then(Arc::get_mut) {
+                Some(spare) if spare.len() == self.prefetch.len() => {
+                    spare.clone_from_slice(&self.prefetch);
+                }
+                _ => next = (!self.prefetch.is_empty()).then(|| self.prefetch.as_slice().into()),
+            }
+            self.prefetch_spare = std::mem::replace(&mut self.prefetch_published, next);
+        }
+        self.flatten_published
+            .set_prefetch_pictures(self.prefetch_published.clone());
+        self.prefetch.clear();
+    }
+
+    fn prefetching(&self) -> bool {
+        !self.recording_layer_image && self.prefetch.len() < PREFETCH_LIMIT
+    }
+
+    fn collect_prefetch(&mut self, id: LayerId, world: Transform, near: Rect, depth: u32) {
+        if self.prefetch.len() >= PREFETCH_LIMIT || depth > PREFETCH_DEPTH {
+            return;
+        }
+        let (bounds, cullable) = self.cull_bounds(id);
+        let outside = bounds.is_none_or(|bounds| {
+            world
+                .try_transform_rect_bbox(bounds)
+                .is_none_or(|placed| !near.intersects(placed))
+        });
+        if cullable && outside {
+            return;
+        }
+        let Some(layer) = self.layers.get(id.0) else {
+            return;
+        };
+        let child_world = match &layer.kind {
+            LayerKind::Picture {
+                display_list,
+                bounds,
+            } => {
+                let near_enough = world
+                    .try_transform_rect_bbox(*bounds)
+                    .is_some_and(|placed| near.intersects(placed));
+                if near_enough && !display_list.is_empty() && !display_list.has_pictures() {
+                    let picture = crate::PictureRef::new(Arc::clone(display_list));
+                    self.prefetch.push(PrefetchPicture::new(picture, world));
+                }
+                world
+            }
+            LayerKind::Transform {
+                transform,
+                sampling: None,
+            } => world.then(*transform),
+            LayerKind::Leader { offset, .. } => world.then(Transform::translation(*offset)),
+            // Content these place by state the walk does not follow, or
+            // draws through a texture of its own, is prepared when shown.
+            LayerKind::Transform { .. }
+            | LayerKind::ProjectiveTransform { .. }
+            | LayerKind::ProjectiveBandGroup { .. }
+            | LayerKind::Follower(_)
+            | LayerKind::BackdropFilter { .. }
+            | LayerKind::Morphology { .. }
+            | LayerKind::ViewportStretch { .. }
+            | LayerKind::Blur { .. } => return,
+            _ => world,
+        };
+        if layer.children.is_empty() {
+            return;
+        }
+        self.visit_children(id, false, |tree, child| {
+            tree.collect_prefetch(child, child_world, near, depth + 1);
+        });
+    }
+}

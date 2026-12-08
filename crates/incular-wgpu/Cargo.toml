@@ -105,6 +105,10 @@ name = "glyph_budget"
 harness = false
 
 [[bench]]
+name = "glyph_prefetch"
+harness = false
+
+[[bench]]
 name = "rounded_rects"
 harness = false
 

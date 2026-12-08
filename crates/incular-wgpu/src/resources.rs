@@ -1926,6 +1926,53 @@ impl GlyphRunResolver<'_> {
         }
         Some((raster.entry, fresh))
     }
+
+    /// Prepares the mask of `glyph` at `phase` for a later frame without
+    /// drawing it (see [`crate::GlyphAtlas::prefetch_request`]), staging a
+    /// fresh mask's upload. A fresh placement pins its page in `protected`,
+    /// so a later prefetch in the same pass cannot retire it.
+    pub(crate) fn prefetch(
+        &mut self,
+        glyph: u16,
+        phase: [u8; 2],
+        protected: &mut std::collections::HashSet<u16>,
+    ) -> crate::GlyphPrefetch {
+        let resources = &mut *self.resources;
+        let outcome =
+            resources
+                .glyph_atlas
+                .prefetch_request(self.run, self.request, glyph, phase, protected);
+        resources.retire_glyph_resources();
+        let crate::GlyphPrefetch::Rasterized(raster) = &outcome else {
+            return outcome;
+        };
+        resources
+            .registry
+            .glyph_instance_identity(GlyphInstanceKey::for_run(
+                self.request,
+                self.run,
+                glyph,
+                phase,
+            ));
+        if let Some(bitmap) = &raster.bitmap {
+            let texture = self.context.glyph_texture_locked(
+                resources,
+                raster.entry.page,
+                raster.entry.generation,
+            );
+            resources.glyph_uploads.push(
+                &self.context.inner.device,
+                &self.context.inner.queue,
+                texture,
+                raster.entry,
+                bitmap,
+            );
+        }
+        if raster.entry.width > 0 && raster.entry.height > 0 {
+            protected.insert(raster.entry.page);
+        }
+        outcome
+    }
 }
 
 impl SharedGpuResources {

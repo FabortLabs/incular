@@ -13,6 +13,18 @@ a version and date when publishing.
   them locally, and `benchmarks/README.md` describes the layout. The
   `message_allocations` and `retained_heap` allocation benchmarks now print
   uniquely named `metric=value` pairs.
+- Text scrolling into view no longer rasterizes its glyphs in the frame
+  that shows it. A flattened scene now lists the pictures it culled within
+  `PREFETCH_MARGIN` (250 logical pixels, Flutter's default cache extent) of
+  a clip, as `DisplayList::prefetch_pictures`. After each frame the WGPU
+  renderer rasterizes up to 48 of their glyph masks, plus those of text
+  runs it culled just as near, into free atlas space. Prefetching never
+  evicts a page or grows the atlas budget; `GlyphAtlas::prefetch_request`
+  exposes it, and `GpuCounters::glyphs_prefetched` and
+  `glyph_prefetch_refusals` count it apart from the frame counters. In the
+  new `glyph_prefetch` benchmark, a scrolled list's visible frames
+  rasterize 205 masks instead of 1,489, and the worst frame 5 instead
+  of 101.
 - `incular-widgets`: application render boxes. Implement `RenderBox`
   (Flutter's `performLayout`, `computeDryLayout`, the four intrinsics,
   `computeDistanceToActualBaseline`, `computeDryBaseline`, `paint` and

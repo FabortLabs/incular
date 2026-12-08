@@ -613,7 +613,38 @@ pub struct DisplayList {
     revision: Option<SceneRevision>,
     /// Current state of the scene's slots; see [`DisplayList::slot_table`].
     slots: Option<Arc<crate::SlotTable>>,
+    /// Culled pictures to prepare ahead; see [`DisplayList::prefetch_pictures`].
+    prefetch: Option<Arc<[PrefetchPicture]>>,
     recording_scope_imbalance: i32,
+}
+
+/// A picture a [`crate::LayerTree`] culled because it lies just outside a
+/// clip, within the margin scrolling content is built ahead (Flutter's
+/// default cache extent), placed by the transform it would be drawn with.
+/// It paints nothing; a renderer may prepare its resources, such as glyph
+/// masks, so the frame that scrolls it into view does not have to.
+#[derive(Clone, Debug)]
+pub struct PrefetchPicture {
+    picture: PictureRef,
+    transform: Transform,
+}
+
+impl PrefetchPicture {
+    pub(crate) fn new(picture: PictureRef, transform: Transform) -> Self {
+        Self { picture, transform }
+    }
+
+    /// The culled recording.
+    #[must_use]
+    pub fn picture(&self) -> &PictureRef {
+        &self.picture
+    }
+
+    /// The world transform the scene would draw the picture with.
+    #[must_use]
+    pub const fn transform(&self) -> Transform {
+        self.transform
+    }
 }
 /// Process-unique identity a [`crate::LayerTree`] stamps on each scene it
 /// publishes. Two lists carrying the same revision record the same scene,
@@ -747,6 +778,7 @@ impl DisplayList {
             picture_cache_hints: PictureCacheHints::NONE,
             revision: None,
             slots: None,
+            prefetch: None,
             recording_scope_imbalance: 0,
         }
     }
@@ -776,6 +808,20 @@ impl DisplayList {
 
     pub(crate) fn set_slot_table(&mut self, slots: Option<Arc<crate::SlotTable>>) {
         self.slots = slots;
+    }
+
+    /// Pictures the scene culled just outside a clip, nearest-first in
+    /// paint order, that are likely to scroll into view: see
+    /// [`PrefetchPicture`]. They are not part of the scene, so they never
+    /// make two lists differ. Empty for lists not flattened by a
+    /// [`crate::LayerTree`].
+    #[must_use]
+    pub fn prefetch_pictures(&self) -> &[PrefetchPicture] {
+        self.prefetch.as_deref().unwrap_or_default()
+    }
+
+    pub(crate) fn set_prefetch_pictures(&mut self, pictures: Option<Arc<[PrefetchPicture]>>) {
+        self.prefetch = pictures;
     }
 
     /// A positive count is the number of open saves closed by Canvas completion;
@@ -848,6 +894,7 @@ impl DisplayList {
             picture_cache_hints: self.picture_cache_hints,
             revision: self.revision,
             slots: self.slots.clone(),
+            prefetch: self.prefetch.clone(),
             recording_scope_imbalance: self.recording_scope_imbalance,
         }
     }
@@ -1284,6 +1331,7 @@ impl DisplayList {
     pub fn clear(&mut self) {
         self.revision = None;
         self.slots = None;
+        self.prefetch = None;
         self.retired_opacity_sources = None;
         self.has_layer_images = false;
         self.has_pictures = false;

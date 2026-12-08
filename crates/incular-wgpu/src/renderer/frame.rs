@@ -798,6 +798,9 @@ impl WgpuRenderer {
                 self.window_gpu.presentation.record_skipped();
             }
         }
+        if !matches!(outcome, FrameOutcome::Skipped(_)) {
+            self.prefetch_glyphs(list, normalized_scale(scale_factor));
+        }
         Ok(outcome)
     }
     pub(super) fn render_composited(
@@ -890,12 +893,14 @@ impl WgpuRenderer {
             }
             self.slots.begin_lowering(slots, prepare_started);
             self.lowering_slot = 0;
+            self.glyph_prefetch.begin_lowering();
             let batches = self.lower_commands(
                 list.commands(),
                 scale,
                 Transform::translation(Offset::new(-target_origin.x, -target_origin.y)),
                 ClipState::Unbounded,
             );
+            self.glyph_prefetch.end_lowering();
             self.lowering_slot = 0;
             self.slots.prepare_lowered(slots, scale, prepare_started);
             batches?

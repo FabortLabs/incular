@@ -39,6 +39,13 @@ pub struct GpuCounters {
     /// Glyph runs dropped before rasterization because they lie wholly
     /// outside the active clip rectangle.
     pub glyph_runs_culled: u64,
+    /// Glyph masks rasterized ahead of being drawn, for text culled just
+    /// outside a clip (see `WgpuRenderer::prefetch_glyphs`). Each is also
+    /// counted in `glyphs_rasterized`.
+    pub glyphs_prefetched: u64,
+    /// Prefetches declined because the atlas had no free space: prefetching
+    /// never evicts or grows the page budget.
+    pub glyph_prefetch_refusals: u64,
     pub glyph_atlas_uploads: u64,
     pub glyph_atlas_pages: u64,
     pub micro_glyph_rasters: u64,

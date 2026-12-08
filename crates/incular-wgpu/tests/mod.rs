@@ -100,6 +100,8 @@ mod flutter350_viewport_stretch;
 mod frame_outcomes;
 #[path = "glyph_position.rs"]
 mod glyph_position;
+#[path = "glyph_prefetch.rs"]
+mod glyph_prefetch;
 #[path = "glyph_uploads.rs"]
 mod glyph_uploads;
 #[path = "hairline_destination_readback.rs"]

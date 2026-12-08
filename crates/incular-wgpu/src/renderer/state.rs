@@ -179,6 +179,8 @@ pub struct WgpuRenderer {
     /// these victims: replacing a page mid-frame would rebind already
     /// emitted batches to the replacement content at submit time.
     pub(super) frame_pinned_glyph_pages: HashSet<u16>,
+    /// Masks prepared ahead for text just outside the clips.
+    pub(super) glyph_prefetch: super::glyph_prefetch::GlyphPrefetch,
     /// Lowered batches of unchanged pictures, drawn again next lowering.
     pub(super) picture_batches: PictureBatches,
     /// CPU staging for the six per-frame instance streams, kept between
@@ -545,6 +547,7 @@ impl WgpuRenderer {
             backdrop_capture_regions: Default::default(),
             atlas_pages: RendererGlyphPages::new(),
             frame_pinned_glyph_pages: HashSet::new(),
+            glyph_prefetch: Default::default(),
             picture_batches: PictureBatches::default(),
             instance_staging: Default::default(),
             instance_staging_peak: [0; 6],
@@ -610,6 +613,8 @@ impl WgpuRenderer {
         counters.glyph_cache_misses = atlas.glyph_cache_misses;
         counters.glyphs_rasterized = atlas.glyphs_rasterized;
         counters.glyphs_skipped = atlas.glyphs_skipped;
+        counters.glyphs_prefetched = atlas.glyphs_prefetched;
+        counters.glyph_prefetch_refusals = atlas.glyph_prefetch_refusals;
         counters.glyph_atlas_uploads = atlas.glyph_atlas_uploads;
         counters.glyph_atlas_pages = atlas.glyph_atlas_pages;
         counters.micro_glyph_rasters = atlas.micro_glyph_rasters;

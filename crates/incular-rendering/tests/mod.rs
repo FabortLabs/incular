@@ -82,6 +82,8 @@ mod list_culling;
 mod path_boolean;
 #[path = "path_shapes.rs"]
 mod path_shapes;
+#[path = "prefetch_pictures.rs"]
+mod prefetch_pictures;
 #[path = "projective_layers.rs"]
 mod projective_layers;
 #[path = "rendering.rs"]

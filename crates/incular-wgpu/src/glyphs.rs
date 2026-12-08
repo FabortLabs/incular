@@ -259,6 +259,20 @@ impl AtlasEntry {
         ]
     }
 }
+/// What [`GlyphAtlas::prefetch_request`] did with one glyph.
+#[derive(Debug)]
+pub enum GlyphPrefetch {
+    /// The mask was already resident.
+    Cached,
+    /// The mask was rasterized into free space; its bitmap still has to be
+    /// uploaded like any fresh placement.
+    Rasterized(RasterizedGlyph),
+    /// The atlas had no free space; nothing was rasterized.
+    Refused,
+    /// The glyph has no mask: unsupported, unparsable or too large.
+    Unavailable,
+}
+
 #[derive(Clone, Debug)]
 pub struct RasterizedGlyph {
     pub entry: AtlasEntry,
@@ -383,6 +397,9 @@ pub struct GlyphAtlas {
     budget: AdaptiveBudget,
     /// Live residency exceeds the budget: tightening left protected excess.
     over_budget: bool,
+    /// Resolving for [`Self::prefetch_request`]: placements take free space
+    /// only, never growing the budget or evicting a page.
+    prefetching: bool,
     /// Frames released through [`Self::release_frame_protection`].
     frame: u64,
     /// The atlas tick at each of the last [`THRASH_WINDOW_FRAMES`] frame
@@ -428,6 +445,7 @@ impl GlyphAtlas {
             },
             budget: AdaptiveBudget::new(max_pages as u64),
             over_budget: false,
+            prefetching: false,
             frame: 0,
             frame_ticks: [0; THRASH_WINDOW_FRAMES],
             max_fonts: DEFAULT_MAX_PARSED_FONTS,
@@ -699,6 +717,66 @@ impl GlyphAtlas {
         )
     }
 
+    /// [`Self::lookup_or_rasterize_request`] for a glyph that is not on
+    /// screen yet but likely will be soon. A miss is rasterized only into
+    /// free atlas space: prefetching never grows the page budget and never
+    /// evicts a page, so it cannot push out a glyph a frame draws. When the
+    /// atlas has no room it refuses before rasterizing.
+    ///
+    /// Prefetch work is counted only in `glyphs_prefetched` and
+    /// `glyph_prefetch_refusals`, so the frame counters keep describing
+    /// frames. `protected` still guards pages a pending budget tightening
+    /// would otherwise retire.
+    pub fn prefetch_request(
+        &mut self,
+        run: &GlyphRun,
+        request: GlyphRasterRequest,
+        glyph: u16,
+        phase: [u8; 2],
+        protected: &std::collections::HashSet<u16>,
+    ) -> GlyphPrefetch {
+        if self.over_budget {
+            self.enforce_budget(protected);
+        }
+        let frame_counters = self.counters;
+        self.prefetching = true;
+        let raster = self.lookup_or_rasterize_request(run, request, glyph, phase, protected);
+        self.prefetching = false;
+        let refused =
+            self.counters.glyph_prefetch_refusals != frame_counters.glyph_prefetch_refusals;
+        let rasterized = self.counters.glyphs_rasterized != frame_counters.glyphs_rasterized;
+        let outcome = match raster {
+            _ if refused => GlyphPrefetch::Refused,
+            None => GlyphPrefetch::Unavailable,
+            Some(raster) if rasterized => GlyphPrefetch::Rasterized(raster),
+            Some(_) => GlyphPrefetch::Cached,
+        };
+        self.counters = GpuCounters {
+            // Pages a prefetch opened exist; the counter is cumulative.
+            glyph_atlas_pages: self.counters.glyph_atlas_pages,
+            glyphs_prefetched: frame_counters.glyphs_prefetched
+                + u64::from(matches!(outcome, GlyphPrefetch::Rasterized(_))),
+            glyph_prefetch_refusals: frame_counters.glyph_prefetch_refusals + u64::from(refused),
+            ..frame_counters
+        };
+        outcome
+    }
+
+    /// Whether a prefetched glyph could be placed without evicting: a live
+    /// page slot is free under the budget, or the newest normal page still
+    /// has rows left.
+    fn prefetch_room(&self) -> bool {
+        self.live_page_count() < self.max_pages()
+            || self
+                .pages
+                .iter()
+                .rposition(|page| page.resident && page.class == GlyphAtlasClass::Normal)
+                .is_some_and(|index| {
+                    let page = &self.pages[index];
+                    page.next_y.saturating_add(page.row_height) < ATLAS_PAGE_SIZE
+                })
+    }
+
     /// [`Self::lookup_or_rasterize_at`] with the raster request already
     /// computed. A run's glyphs share one font size and scale, so a caller
     /// resolving a whole run builds `request` once
@@ -764,6 +842,10 @@ impl GlyphAtlas {
             }
             self.entries.remove(&key);
             self.counters.glyph_stale_refreshes += 1;
+        }
+        if self.prefetching && !self.prefetch_room() {
+            self.counters.glyph_prefetch_refusals += 1;
+            return None;
         }
         self.counters.glyph_cache_misses += 1;
         // A zero retention limit parses transiently for this request
@@ -1023,6 +1105,13 @@ impl GlyphAtlas {
         oversize: bool,
         protected: &std::collections::HashSet<u16>,
     ) -> Option<usize> {
+        if self.prefetching {
+            let slot = self.free_slot(oversize);
+            if slot.is_none() {
+                self.counters.glyph_prefetch_refusals += 1;
+            }
+            return slot;
+        }
         if self.live_page_count() >= self.max_pages() && self.thrashing(protected) {
             // Evicting would drop glyphs a recent frame drew, which that
             // frame's next draw would rasterize again: grow instead.
@@ -1030,28 +1119,38 @@ impl GlyphAtlas {
                 self.counters.glyph_budget_growths += 1;
             }
         }
-        if self.live_page_count() < self.max_pages() {
-            if let Some(vacant) = self.pages.iter().position(|page| !page.resident) {
-                if let Some(page) = self.pages.get_mut(vacant) {
-                    page.resident = true;
-                }
-                return Some(vacant);
-            }
-            if self.pages.len() < self.max_pages() {
-                self.pages.push(if oversize {
-                    AtlasPage::oversize()
-                } else {
-                    AtlasPage::normal()
-                });
-                self.counters.glyph_atlas_pages += 1;
-                return Some(self.pages.len() - 1);
-            }
+        if let Some(slot) = self.free_slot(oversize) {
+            return Some(slot);
         }
         let victim = self.evict_victim(protected);
         if victim.is_none() {
             self.counters.glyph_pressure_skips += 1;
         }
         victim
+    }
+
+    /// A page slot under the budget without evicting: a vacant slot reused
+    /// first, then a fresh one while slot capacity allows.
+    fn free_slot(&mut self, oversize: bool) -> Option<usize> {
+        if self.live_page_count() >= self.max_pages() {
+            return None;
+        }
+        if let Some(vacant) = self.pages.iter().position(|page| !page.resident) {
+            if let Some(page) = self.pages.get_mut(vacant) {
+                page.resident = true;
+            }
+            return Some(vacant);
+        }
+        if self.pages.len() < self.max_pages() {
+            self.pages.push(if oversize {
+                AtlasPage::oversize()
+            } else {
+                AtlasPage::normal()
+            });
+            self.counters.glyph_atlas_pages += 1;
+            return Some(self.pages.len() - 1);
+        }
+        None
     }
 
     /// Retires resident unprotected pages while live residency exceeds the

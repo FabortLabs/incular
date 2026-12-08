@@ -2421,6 +2421,18 @@ pub(crate) fn glyph_run_outside_clip(
     clip: ClipState,
     target: Rect,
 ) -> bool {
+    glyph_run_beyond(run, transform, clip, target, 0.)
+}
+
+/// Whether `run` lies more than `margin` logical pixels outside the clip or
+/// the target; see [`glyph_run_outside_clip`].
+pub(crate) fn glyph_run_beyond(
+    run: &GlyphRun,
+    transform: Transform,
+    clip: ClipState,
+    target: Rect,
+    margin: f32,
+) -> bool {
     let clip = match clip {
         ClipState::Rect(clip)
         | ClipState::Stencil {
@@ -2445,6 +2457,13 @@ pub(crate) fn glyph_run_outside_clip(
         Size::new(right - left + pad * 2., bottom - top + pad * 2.),
     );
     let world = transform.transform_rect_bbox(bounds);
+    let world = Rect::from_origin_size(
+        Offset::new(world.origin.x - margin, world.origin.y - margin),
+        Size::new(
+            world.size.width + margin * 2.,
+            world.size.height + margin * 2.,
+        ),
+    );
     let finite = [
         world.origin.x,
         world.origin.y,

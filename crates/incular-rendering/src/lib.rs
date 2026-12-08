@@ -37,7 +37,7 @@ pub use compositor::ProjectivePieces;
 pub use compositor::{
     Annotation, AnnotationEntry, AnnotationSearchOptions, CompositorDiagnostics,
     FlattenedAnnotation, FlattenedPicture, FollowerLayer, LayerAnchor, LayerClipGeometry,
-    LayerDebugCreator, LayerId, LayerImageScene, LayerKind, LayerLink, LayerTree,
+    LayerDebugCreator, LayerId, LayerImageScene, LayerKind, LayerLink, LayerTree, PREFETCH_MARGIN,
     PublisherIdentity, flutter_layer_opacity, normalize_opacity, opacity_is_transparent,
     resolve_follower_target, resolve_linked_follower_world_transform,
 };
@@ -45,8 +45,8 @@ pub use debug_paint::debug_paint_padding;
 pub use display_list::{
     BackdropKey, BlurSampleBounds, Canvas, CanvasImagePaint, CanvasLayerPaint, ClipCoverage,
     ClipIsolation, ClipOp, DisplayList, ImageSampling, PaintCommand, PathCoverageBlend,
-    PictureCacheHints, PictureRef, PointMode, SceneRevision, SurfacePartitionId, UnbalancedCanvas,
-    expand_pictures,
+    PictureCacheHints, PictureRef, PointMode, PrefetchPicture, SceneRevision, SurfacePartitionId,
+    UnbalancedCanvas, expand_pictures,
 };
 pub use effects::{
     BlendMode, BlurProfile, ColorFilter, ColorFilterStage, ColorMatrix, DropShadowEffect, Effect,

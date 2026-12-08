@@ -26,10 +26,12 @@ use std::{
 };
 
 mod annotation_scene;
+mod prefetch;
 mod projective;
 mod reuse;
 mod slots;
 use annotation_scene::AnnotationScene;
+pub use prefetch::PREFETCH_MARGIN;
 pub use projective::ProjectivePieces;
 
 fn active_stretch_viewport(strength: f32, size: Size) -> Option<Rect> {
@@ -872,6 +874,13 @@ pub struct LayerTree {
     /// Reusable child-id stack for recursive passes, so traversals borrow
     /// the tree mutably without cloning each layer's child list.
     child_stack: Vec<LayerId>,
+    /// Pictures the current flatten culled near a clip; published with the
+    /// scene as [`DisplayList::prefetch_pictures`].
+    prefetch: Vec<crate::display_list::PrefetchPicture>,
+    /// The published prefetch set, and the one published before it, which
+    /// is rewritten once its readers let go; see [`Self::publish_prefetch`].
+    prefetch_published: Option<Arc<[crate::display_list::PrefetchPicture]>>,
+    prefetch_spare: Option<Arc<[crate::display_list::PrefetchPicture]>>,
     /// Retained flatten target, cleared and refilled each frame so its
     /// capacity is reused. Never shared, so recording never copies it.
     flatten_scratch: DisplayList,
@@ -939,6 +948,9 @@ impl LayerTree {
             partition_scratch: Vec::new(),
             partitions_touched: false,
             child_stack: Vec::new(),
+            prefetch: Vec::new(),
+            prefetch_published: None,
+            prefetch_spare: None,
             flatten_scratch: DisplayList::new(),
             flatten_published: DisplayList::new(),
             flatten_len_hint: 0,
@@ -3031,6 +3043,7 @@ impl LayerTree {
         }
         let mut out = std::mem::take(&mut self.flatten_scratch);
         out.clear();
+        self.prefetch.clear();
         let bypass_opacity = self.debug_disable_opacity_layers();
         let mut retired = self
             .opacity_sources
@@ -3089,6 +3102,8 @@ impl LayerTree {
             out.set_revision(crate::display_list::SceneRevision::next());
             std::mem::swap(&mut out, &mut self.flatten_published);
         }
+        // An identical recording may still cull different neighbours.
+        self.publish_prefetch();
         // An identical recording may still carry different slot entries.
         let table = if self.slots.is_empty() {
             None
@@ -3413,6 +3428,11 @@ impl LayerTree {
             .get(id.0)
             .map_or(0, |layer| layer.children.len());
         self.diagnostics.layers_culled += (total - range.len()) as u64;
+        if let Some(clip) = clip
+            && range.len() < total
+        {
+            self.note_prefetch_children(id, world, clip, &range);
+        }
         let start = self.child_stack.len();
         if let Some(layer) = self.layers.get(id.0) {
             self.child_stack.extend_from_slice(&layer.children[range]);
@@ -3577,6 +3597,7 @@ impl LayerTree {
                 })
             {
                 self.diagnostics.layers_culled += 1;
+                self.note_prefetch(id, world_transform, active);
                 return;
             }
         }
@@ -3796,8 +3817,11 @@ impl LayerTree {
                     self.diagnostics.layers_culled += 1;
                     return;
                 };
-                if clip.is_some_and(|active| !active.intersects(world)) {
+                if let Some(active) = clip
+                    && !active.intersects(world)
+                {
                     self.diagnostics.layers_culled += 1;
+                    self.note_prefetch(id, world_transform, active);
                     return;
                 }
                 self.flattened_pictures.push(FlattenedPicture {
