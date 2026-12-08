@@ -2,20 +2,31 @@
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Size, time::Instant};
-use incular_semantics::SemanticRole;
+use incular_semantics::{SemanticRole, SemanticState};
 use incular_widgets::internal::{ExplicitSemantics, WidgetTree};
 use incular_widgets::{Column, Row, ScrollController, SingleChildScrollView, SizedBox, Widget};
 
+/// A labelled container node. Without `container`, a label merges into the
+/// nearest ancestor node, as Flutter's do, and the benchmark would measure
+/// one node instead of `count`.
+fn container(label: impl Into<String>) -> ExplicitSemantics {
+    ExplicitSemantics::new(SemanticRole::GenericContainer)
+        .label(label)
+        .state(SemanticState {
+            container: true,
+            ..SemanticState::default()
+        })
+}
+
 fn semantic_box(label: impl Into<String>, height: f32) -> Widget {
-    Widget::box_(Size::new(100., height), Color::WHITE)
-        .semantics(ExplicitSemantics::new(SemanticRole::GenericContainer).label(label))
+    Widget::box_(Size::new(100., height), Color::WHITE).semantics(container(label))
 }
 
 fn semantic_column(count: usize) -> Widget {
     Widget::from(Column::new(
         (0..count).map(|index| semantic_box(format!("item {index}"), 2.)),
     ))
-    .semantics(ExplicitSemantics::new(SemanticRole::GenericContainer).label("retained group"))
+    .semantics(container("retained group"))
 }
 
 fn viewport(controller: &ScrollController, child: Widget) -> Widget {
@@ -61,7 +72,7 @@ fn bench(c: &mut Criterion) {
                     ])
                     .text_direction(TextDirection::Ltr),
                 )
-                .semantics(ExplicitSemantics::new(SemanticRole::GenericContainer).label("root"));
+                .semantics(container("root"));
                 let mut tree = prepared(root, Size::new(200., 100.));
                 assert!(tree.semantics().len() >= count);
                 let mut offset = 20.;
