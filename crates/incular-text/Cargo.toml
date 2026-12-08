@@ -9,7 +9,6 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-text"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]

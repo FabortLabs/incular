@@ -31,7 +31,6 @@ rust-version = "1.99"
 authors = ["Fanisus"]
 license = "Apache-2.0"
 repository = "https://github.com/FabortLabs/incular"
-homepage = "https://github.com/FabortLabs/incular"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -70,14 +69,11 @@ incular-wgpu = { path = "crates/incular-wgpu", version = "0.1.5", default-featur
 incular-widgets = { path = "crates/incular-widgets", version = "0.1.5" }
 incular-devtools-protocol = { path = "crates/incular-devtools-protocol", version = "0.1.5" }
 incular-devtools = { path = "crates/incular-devtools", version = "0.1.5" }
-incular-devtools-ui = { path = "tools/incular-devtools", version = "0.1.5" }
 incular-windows = { path = "crates/incular-windows", version = "0.1.5" }
 incular-web = { path = "crates/incular-web", version = "0.1.5" }
 
 wgpu = { version = "=30.0.0", default-features = false, features = ["std", "parking_lot", "naga-ir"] }
 wgpu-profiler = "0.28"
-# Test/dev-only: WGSL front end for the renderer pipeline-contract tests.
-naga = { version = "30", default-features = false, features = ["wgsl-in"] }
 winit = "0.30"
 raw-window-handle = "0.6"
 x11-dl = "2.21"
@@ -123,7 +119,6 @@ ksni = { version = "0.3.6", features = ["blocking"] }
 objc2-user-notifications = { version = "0.2.2", features = ["UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter", "block2"] }
 interprocess = "2.4.3"
 fs4 = "1.1.0"
-sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 # Property testing for correctness-sensitive reconciliation (dev-only).
 proptest = "1"
 # Development-only hot patching. `subsecond` is the in-process half; the
@@ -144,7 +139,6 @@ ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "f
 url = "2.5"
 percent-encoding = "2.3"
 fontdue = "0.9"
-ab_glyph = "0.2.32"
 ab_glyph_rasterizer = "0.1.10"
 skrifa = "0.44"
 palette = "0.7.6"

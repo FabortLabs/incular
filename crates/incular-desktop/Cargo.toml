@@ -8,7 +8,6 @@ description = "Shared desktop shell integration for Incular"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-desktop"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]

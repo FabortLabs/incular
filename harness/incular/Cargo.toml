@@ -8,7 +8,6 @@ description = "Frame-by-frame and pixel parity harnesses comparing Incular again
 publish = false
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 
 [lints]
 workspace = true

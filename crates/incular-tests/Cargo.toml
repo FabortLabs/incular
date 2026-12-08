@@ -9,7 +9,6 @@ readme = "README.md"
 publish = false
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 # The test files stay beside the crates they test (`crates/<crate>/tests/`).
 # `tests/main.rs` mounts each directory as a module, so the whole workspace
 # compiles and links one test binary instead of one per file.
