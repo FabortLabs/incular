@@ -1139,3 +1139,16 @@ is delivered now count as matches. Each was re-read against its original
 comparison: the same misuse is rejected, with the same resulting state.
 [upstream-error-shape.md](upstream-error-shape.md) lists them and the
 rows that stay open because the behavior itself differs.
+
+## 2026-12-08: application render boxes
+
+Incular: 8,671 of 8,856 original Flutter cases compared (97.91%); 8,109 match.
+
+Applications can now write a `RenderBox` and mount it with a leaf,
+single-child or multi-child `RenderObjectWidget`. The box is created once
+per element and updated in place. `WidgetTree::set_debug_check_intrinsic_sizes`
+gives Flutter's dry/actual baseline consistency check. Four dry-baseline
+cases in `cached_intrinsics_test.dart` and the non-visiting child case in
+`render_object_widget_test.dart` now match; see
+[upstream-render-box-api.md](upstream-render-box-api.md). Shared dry/actual
+baseline call counts (`:169`) remain a difference.
