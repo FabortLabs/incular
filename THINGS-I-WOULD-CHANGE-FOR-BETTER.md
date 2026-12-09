@@ -30,18 +30,14 @@ ab` for paired A/B runs (local noise is ±10% between single runs).
 
 ## Renderer
 
-- **Shipped `dx12` apps on machines without a Windows SDK still use FXC.**
-  The renderer points DX12 at the SDK's `dxcompiler.dll`, which developer
-  machines have, so DevTools reaches its first frame in ~3 s. Without the
-  SDK, wgpu falls back to FXC: 5–35 s per pipeline, one at a time (the
-  warm-up threads cannot overlap them). Options: an opt-in facade feature
-  for wgpu's `static-dxc` (its build downloads a prebuilt DXC, and so would
-  every `--all-features` build), or DXIL precompiled at build time and
-  passed through `create_shader_module_passthrough` (needs DXC on the build
-  host and wgpu's root-signature register layout). The default Windows
-  build is unaffected: D3D11 embeds bytecode compiled at build time. Even
-  with DXC, ~0.7 s per pipeline suggests the generated HLSL is heavy;
-  worth profiling which shader dominates.
+- **DX12 still compiles shaders at startup.** DXC comes from the Windows
+  SDK or the opt-in `static-dxc` feature (+22 MB), and the first frame
+  waits ~0.7 s per pipeline; without either, wgpu falls back to FXC (5–35 s
+  per pipeline, one at a time). Impeller's full answer is DXIL compiled at
+  build time and passed through `create_shader_module_passthrough`; that
+  needs DXC on the build host and must match wgpu's root-signature
+  register layout. ~0.7 s per pipeline even with DXC also suggests the
+  generated HLSL is heavy; worth profiling which shader dominates.
 - **A small-image atlas is riskier than it looks.** Every sampling path in
   `image_sampling.wgsl` clamps to the *whole texture*. Packed images must
   clamp to their sub-rect or filtering bleeds the neighbour in. Worth doing

@@ -2,11 +2,12 @@
 //!
 //! FXC takes 5–35 s per pipeline on Incular's shaders and compiles one at a
 //! time, so a DX12 window's first frame could wait half a minute. DXC builds
-//! the same pipelines in under a second each. wgpu tries `dxcompiler.dll` on
+//! the same pipelines in under a second each. wgpu tries a bundled DXC (the
+//! `static-dxc` feature, which skips this module), then `dxcompiler.dll` on
 //! the library search path, then FXC; this adds the Windows SDK's DXC
-//! before that last step. The MSVC
-//! build tools Rust needs on Windows install the SDK, so developer machines,
-//! where DX12 runs (DevTools, explicit `dx12` builds), almost always have it.
+//! before that last step. The MSVC build tools Rust needs on Windows install
+//! the SDK, so developer machines, where DX12 runs (DevTools, explicit
+//! `dx12` builds), almost always have it.
 
 use std::path::{Path, PathBuf};
 

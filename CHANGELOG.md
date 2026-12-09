@@ -14,6 +14,11 @@ a version and date when publishing.
   (DevTools, `dx12` builds) the renderer uses the Windows SDK's DXC when no
   other DXC is found, instead of FXC: the DevTools review's first frame went
   from over 30 s to ~3 s.
+- The `static-dxc` feature (on `incular` and `incular-wgpu`) links DXC into
+  the binary, so apps that ship on DX12 compile shaders fast on machines
+  without the Windows SDK. It adds ~22 MB (the counter example grows from
+  23.1 MB to 45.6 MB); its build downloads a prebuilt DXC and needs the
+  Visual Studio component "C++ ATL for latest build tools".
 - `scripts/bench.py ab` alternates two checkouts for several rounds and
   reports each timing's paired change (median, range, rounds slower), so a
   local change can be told from the ±10% run-to-run noise of a laptop.

@@ -177,6 +177,9 @@ runner = []
 desktop-host = ["runner", "dep:incular-platform", "dep:incular-wgpu", "dep:incular-linux", "dep:incular-windows", "dep:incular-macos"]
 d3d11 = ["desktop-host", "incular-wgpu/d3d11"]
 dx12 = ["desktop-host", "incular-wgpu/dx12"]
+# Bundles DXC for the DX12 backend: fast first frames on machines without
+# the Windows SDK, for ~22 MB more binary. Its build downloads a prebuilt DXC.
+static-dxc = ["dx12", "incular-wgpu/static-dxc"]
 metal = ["desktop-host", "incular-wgpu/metal"]
 vulkan = ["desktop-host", "incular-wgpu/vulkan"]
 gl = ["desktop-host", "incular-wgpu/gl"]

@@ -30,6 +30,9 @@ DevTools enables the WGPU DX12 path for GPU timestamp profiling. On DX12,
 when no `dxcompiler.dll` sits beside the executable or on `PATH` and
 `WGPU_DX12_COMPILER` is unset, the renderer uses the newest Windows SDK's
 DXC rather than FXC, which takes up to half a minute per pipeline.
+The `static-dxc` feature links DXC into the binary instead (~22 MB more,
+and the build needs the Visual Studio ATL component), for apps that ship
+on DX12 to machines without the SDK.
 
 The WGPU device requests a manual memory allocator policy starting at 4 MiB
 blocks and growing to 64 MiB (the same upper bound as `MemoryUsage`):

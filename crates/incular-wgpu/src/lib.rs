@@ -67,7 +67,7 @@ mod deferred_pipeline;
 mod diagnostics;
 #[cfg(not(incular_d3d11))]
 mod driver_workarounds;
-#[cfg(all(windows, feature = "dx12"))]
+#[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
 mod dx12_compiler;
 mod geometry;
 mod glyph_position;
