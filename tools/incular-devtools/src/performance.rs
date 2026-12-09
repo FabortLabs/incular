@@ -166,17 +166,23 @@ pub enum FramePhase {
     Paint,
     Semantics,
     Composite,
+    /// Runtime messages handled before the frame's build.
+    Messages,
+    /// The renderer's CPU work: lowering, encoding, submission and present.
+    Render,
     /// CPU time not attributed to a named phase (`cpu_total` minus the phases).
     Other,
 }
 
 impl FramePhase {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Build,
         Self::Layout,
         Self::Paint,
         Self::Semantics,
         Self::Composite,
+        Self::Messages,
+        Self::Render,
         Self::Other,
     ];
 
@@ -187,6 +193,8 @@ impl FramePhase {
             Self::Paint => "Paint",
             Self::Semantics => "Semantics",
             Self::Composite => "Composite",
+            Self::Messages => "Messages",
+            Self::Render => "Render",
             Self::Other => "Other",
         }
     }
@@ -199,27 +207,27 @@ pub struct PhaseSegment {
 }
 
 /// Splits a frame's CPU total into the stacked segments, always returning all
-/// six phases in [`FramePhase::ALL`] order. `Other` absorbs whatever the named
+/// eight phases in [`FramePhase::ALL`] order. `Other` absorbs whatever the named
 /// phases do not explain and saturates at zero when they overshoot the total.
-pub fn phase_segments(timings: &FrameTimingsWire) -> [PhaseSegment; 6] {
+pub fn phase_segments(timings: &FrameTimingsWire) -> [PhaseSegment; 8] {
+    let render = timings
+        .prepare
+        .saturating_add(timings.encode)
+        .saturating_add(timings.submit);
     let named = [
         timings.build,
         timings.layout,
         timings.paint,
         timings.semantics,
         timings.composite,
+        timings.runtime_messages,
+        render,
     ];
     let sum = named
         .iter()
         .fold(0_u32, |sum, value| sum.saturating_add(*value));
-    let values = [
-        named[0],
-        named[1],
-        named[2],
-        named[3],
-        named[4],
-        timings.cpu_total.saturating_sub(sum),
-    ];
+    let other = timings.cpu_total.saturating_sub(sum);
+    let values: [u32; 8] = std::array::from_fn(|index| named.get(index).copied().unwrap_or(other));
     std::array::from_fn(|index| PhaseSegment {
         phase: FramePhase::ALL[index],
         micros: values[index],

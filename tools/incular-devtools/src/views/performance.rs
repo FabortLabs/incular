@@ -158,6 +158,8 @@ pub(crate) fn phase_color(phase: FramePhase) -> Color {
         FramePhase::Paint => super::theme::palette().phase_paint,
         FramePhase::Semantics => super::theme::palette().phase_semantics,
         FramePhase::Composite => super::theme::palette().phase_composite,
+        FramePhase::Messages => super::theme::palette().phase_messages,
+        FramePhase::Render => super::theme::palette().phase_render,
         FramePhase::Other => super::theme::palette().phase_other,
     }
 }

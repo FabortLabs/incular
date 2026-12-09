@@ -114,6 +114,8 @@ pub struct Palette {
     pub phase_paint: Color,
     pub phase_semantics: Color,
     pub phase_composite: Color,
+    pub phase_messages: Color,
+    pub phase_render: Color,
     pub phase_other: Color,
 }
 
@@ -158,6 +160,8 @@ pub static DARK: Palette = Palette {
     phase_paint: rgb(192, 132, 252),
     phase_semantics: rgb(244, 114, 182),
     phase_composite: rgb(251, 146, 60),
+    phase_messages: rgb(163, 230, 53),
+    phase_render: rgb(214, 170, 120),
     phase_other: rgb(113, 113, 122),
 };
 
@@ -198,6 +202,8 @@ pub static LIGHT: Palette = Palette {
     phase_paint: rgb(147, 51, 234),
     phase_semantics: rgb(219, 39, 119),
     phase_composite: rgb(234, 88, 12),
+    phase_messages: rgb(101, 163, 13),
+    phase_render: rgb(146, 95, 40),
     phase_other: rgb(148, 148, 156),
 };
 

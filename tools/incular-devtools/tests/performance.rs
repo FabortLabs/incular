@@ -37,15 +37,38 @@ fn segments_follow_stacking_order_and_other_absorbs_the_remainder() {
     let phases = segments.iter().map(|s| s.phase).collect::<Vec<_>>();
     assert_eq!(phases, FramePhase::ALL);
     let micros = segments.iter().map(|s| s.micros).collect::<Vec<_>>();
-    assert_eq!(micros, [10, 20, 30, 5, 5, 30]);
+    assert_eq!(micros, [10, 20, 30, 5, 5, 0, 0, 30]);
     assert_eq!(stacked_total(&timings(10, 20, 30, 100)), 100);
+}
+
+#[test]
+fn messages_and_renderer_time_are_their_own_phases() {
+    let frame = FrameTimingsWire {
+        runtime_messages: 7,
+        prepare: 40,
+        encode: 15,
+        submit: 5,
+        ..timings(10, 20, 30, 142)
+    };
+    let segments = phase_segments(&frame);
+    let micros = |phase| {
+        segments
+            .iter()
+            .find(|segment| segment.phase == phase)
+            .map(|segment| segment.micros)
+    };
+    assert_eq!(micros(FramePhase::Messages), Some(7));
+    assert_eq!(micros(FramePhase::Render), Some(60));
+    // 142 = 10 + 20 + 30 + 5 + 5 + 7 + 60, plus 5 left over.
+    assert_eq!(micros(FramePhase::Other), Some(5));
+    assert_eq!(stacked_total(&frame), 142);
 }
 
 #[test]
 fn other_saturates_when_phases_overshoot_the_total() {
     let overshoot = timings(10, 20, 30, 40);
     let segments = phase_segments(&overshoot);
-    assert_eq!(segments[5].micros, 0);
+    assert_eq!(segments[7].micros, 0);
     // The stack is taller than cpu_total so no phase is clipped.
     assert_eq!(stacked_total(&overshoot), 70);
 }

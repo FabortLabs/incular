@@ -832,6 +832,10 @@ a version and date when publishing.
   retains its clamp bounds independently of the current factor.
 
 ### Fixed
+- DevTools: the Performance view's "Other" phase was 87–89% of a frame
+  because it held the renderer's CPU work (prepare, encode, submit) and
+  runtime messages. Both are now their own phases, "Render" and
+  "Messages", so the bar names where the time went.
 - `incular-wgpu`: `RenderStats::draw_calls` counted only the window pass
   and presentation, so a frame with blurs, opacity groups or other
   offscreen work reported fewer draws than its `draw_breakdown`, and
