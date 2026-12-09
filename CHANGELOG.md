@@ -832,6 +832,11 @@ a version and date when publishing.
   retains its clamp bounds independently of the current factor.
 
 ### Fixed
+- `incular-wgpu`: the native D3D11 renderer, the default on Windows, let
+  DXGI queue three frames ahead of the display instead of the one its
+  surface configures, so input reached the screen up to two frames later
+  than on the other backends. A GPU-bound animation now keeps one frame
+  queued instead of three, at the same frame rate.
 - `incular-wgpu`: `RenderStats::encode_us` and `submit_us` were the same
   number, both measured from the end of lowering to presentation, so
   DevTools and the runtime's frame timings counted the renderer's encode

@@ -84,6 +84,14 @@ impl WindowSurface {
         })
     }
     pub fn configure(&self, device: &Device, config: &SurfaceConfiguration) {
+        // Without this, DXGI lets three frames queue ahead of the display,
+        // up to two frames of input lag the other backends do not have.
+        if let Ok(dxgi) = device.0.raw.cast::<IDXGIDevice1>() {
+            let latency = config.desired_maximum_frame_latency.clamp(1, 16);
+            // SAFETY: a setting on the live device; it fails only for an
+            // out-of-range value, which the clamp rules out.
+            let _ = unsafe { dxgi.SetMaximumFrameLatency(latency) };
+        }
         let mut state = self.state.lock().expect("swapchain lock");
         // SAFETY: the surface owns the window, and the device and composition tree outlive all acquired buffers.
         let configure = || -> windows::core::Result<SwapChain> {
