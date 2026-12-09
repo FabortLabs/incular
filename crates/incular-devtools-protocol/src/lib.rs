@@ -611,6 +611,20 @@ pub struct FrameRecordEvent {
     /// send none, which reads as all zero.
     #[serde(default)]
     pub draw_breakdown: DrawBreakdownWire,
+    /// The pictures that started the most draws, most first. Targets that
+    /// predate it, or do not attribute draws, send none.
+    #[serde(default)]
+    pub draw_sources: Vec<DrawSourceWire>,
+}
+
+/// One retained picture's share of a frame's draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrawSourceWire {
+    /// The widget that paints the picture, when one is mounted.
+    pub widget: Option<DevWidgetId>,
+    /// Draw batches the picture started: draws that joined a batch an
+    /// earlier picture started are not counted again.
+    pub draws: u32,
 }
 
 /// One frame's draw calls by what they drew, and the instances the

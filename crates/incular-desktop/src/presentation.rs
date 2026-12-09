@@ -15,6 +15,10 @@ pub(crate) fn present_window(
     #[cfg(feature = "devtools")] frame: incular_runtime::FrameStats,
     #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
 ) -> bool {
+    #[cfg(feature = "devtools")]
+    state
+        .surface
+        .set_draw_attribution(devtools.streams_frames());
     let outcome = state.surface.present(application, list);
     if matches!(outcome, PresentOutcome::Queued) {
         #[cfg(feature = "devtools")]
@@ -70,11 +74,15 @@ fn settle_window(
         state.reveal();
     }
     match outcome {
-        PresentOutcome::Presented { stats, gpu } => {
+        PresentOutcome::Presented {
+            stats,
+            gpu,
+            sources,
+        } => {
             #[cfg(feature = "devtools")]
-            record_devtools_frame(application, state, &stats, gpu, frame, devtools);
+            record_devtools_frame(application, state, &stats, gpu, &sources, frame, devtools);
             #[cfg(not(feature = "devtools"))]
-            let _ = (stats, gpu, state, application);
+            let _ = (stats, gpu, sources, state, application);
             true
         }
         PresentOutcome::Queued => false,
@@ -105,6 +113,7 @@ fn record_devtools_frame(
     state: &NativeWindowState,
     stats: &incular_wgpu::RenderStats,
     gpu: Option<incular_wgpu::GpuFrameTimings>,
+    sources: &[incular_wgpu::DrawSource],
     frame: &incular_runtime::FrameStats,
     devtools: &mut crate::devtools_runner::DevToolsState,
 ) {
@@ -159,6 +168,7 @@ fn record_devtools_frame(
             upload_bytes: stats.upload_bytes,
             pipelines_created: stats.pipelines_created,
             draw_breakdown: draw_breakdown_wire(stats),
+            draw_sources: draw_sources_wire(application, id, sources),
         },
     ));
     if devtools.note_recorded_frame()
@@ -167,6 +177,30 @@ fn record_devtools_frame(
     {
         let _ = devtools.push_frame(incular_devtools_protocol::TargetEvent::DeepTrace(trace));
     }
+}
+
+/// `sources` with each picture named by the widget that paints it.
+#[cfg(feature = "devtools")]
+fn draw_sources_wire(
+    application: &Application,
+    window: incular_platform::WindowId,
+    sources: &[incular_wgpu::DrawSource],
+) -> Vec<incular_devtools_protocol::DrawSourceWire> {
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    let pictures: Vec<_> = sources.iter().map(|source| source.picture).collect();
+    let owners = application.devtools_picture_owners(window, &pictures);
+    sources
+        .iter()
+        .zip(owners)
+        .map(
+            |(source, widget)| incular_devtools_protocol::DrawSourceWire {
+                widget,
+                draws: source.batches,
+            },
+        )
+        .collect()
 }
 
 /// `stats`' draw breakdown as DevTools receives it.

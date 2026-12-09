@@ -3879,7 +3879,7 @@ impl LayerTree {
                     out.extend_from(&display_list);
                 } else if !display_list.is_empty() {
                     out.push(PaintCommand::Picture {
-                        picture: crate::PictureRef::new(display_list),
+                        picture: crate::PictureRef::new(display_list, id),
                     });
                 }
                 out.push(PaintCommand::PopTransform);

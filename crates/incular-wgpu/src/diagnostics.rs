@@ -730,3 +730,14 @@ impl SurfaceAcquisitionStatus {
         }
     }
 }
+
+/// One retained picture's share of a frame's draws: how many draw batches
+/// it started. Draws that joined a batch an earlier picture started are
+/// not counted again, so a picture with many sources between two
+/// joinable ones is what breaks batching.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DrawSource {
+    /// The picture layer whose commands started the batches.
+    pub picture: incular_painting::LayerId,
+    pub batches: u32,
+}

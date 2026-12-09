@@ -556,24 +556,34 @@ impl PictureCacheHints {
 /// and only for pictures that hold no references themselves, so a scene
 /// nests at most one level: [`expand_pictures`] never recurses further.
 #[derive(Clone, Debug)]
-pub struct PictureRef(Arc<DisplayList>);
+pub struct PictureRef {
+    list: Arc<DisplayList>,
+    layer: crate::LayerId,
+}
 
 impl PictureRef {
-    pub(crate) fn new(picture: Arc<DisplayList>) -> Self {
-        debug_assert!(!picture.has_pictures, "picture references do not nest");
-        Self(picture)
+    pub(crate) fn new(list: Arc<DisplayList>, layer: crate::LayerId) -> Self {
+        debug_assert!(!list.has_pictures, "picture references do not nest");
+        Self { list, layer }
+    }
+
+    /// The picture layer this recording belongs to. Diagnostics use it to
+    /// say which picture a draw came from.
+    #[must_use]
+    pub const fn layer(&self) -> crate::LayerId {
+        self.layer
     }
 
     /// The referenced recording.
     #[must_use]
     pub fn display_list(&self) -> &DisplayList {
-        &self.0
+        &self.list
     }
 
     /// The referenced recording's commands.
     #[must_use]
     pub fn commands(&self) -> &[PaintCommand] {
-        self.0.commands()
+        self.list.commands()
     }
 }
 
@@ -581,7 +591,7 @@ impl PartialEq for PictureRef {
     /// A retained picture is recognized by identity before its commands are
     /// compared, so re-flattening an unchanged scene never walks them.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) || self.0.same_commands(&other.0)
+        Arc::ptr_eq(&self.list, &other.list) || self.list.same_commands(&other.list)
     }
 }
 

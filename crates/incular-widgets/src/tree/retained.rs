@@ -4174,6 +4174,37 @@ impl WidgetTree {
                 .is_some_and(|element| element.render == render)
         })
     }
+    /// The DevTools ids of the widgets whose retained pictures are
+    /// `pictures`, in the same order: `None` for a layer no mounted widget
+    /// paints into. One walk of the render tree answers every picture.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_picture_owners(
+        &self,
+        pictures: &[incular_rendering::LayerId],
+    ) -> Vec<Option<incular_devtools_protocol::DevWidgetId>> {
+        let mut owners = vec![None; pictures.len()];
+        let mut found = vec![false; pictures.len()];
+        let mut left = pictures.len();
+        for (raw, render) in self.renders.iter() {
+            if left == 0 {
+                break;
+            }
+            let layers = &render.object.layers;
+            for (index, picture) in pictures.iter().enumerate() {
+                if !found[index]
+                    && (layers.picture == Some(*picture)
+                        || layers.foreground_picture == Some(*picture))
+                {
+                    found[index] = true;
+                    left -= 1;
+                    owners[index] = self
+                        .element_for_render(RenderObjectId(raw))
+                        .and_then(|element| self.devtools_id_for_element(element));
+                }
+            }
+        }
+        owners
+    }
     pub fn release_edit_subscriptions(&mut self) {
         for (_, element) in self.elements.iter_mut() {
             if let Some(auxiliary) = element.auxiliary_state.as_mut() {

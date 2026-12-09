@@ -43,7 +43,11 @@ decide.
   is counted twice and the Performance view over-reports it. In the
   playground both read 9.09 ms on one frame. Encode should end where the
   command buffer is finished and submit should cover submit + present.
-- **DevTools "Other" phase is 87–89% of CPU time** in `devtools_playground`
+- **Fixed (200aaf016): DevTools "Other" phase was 87–89% of CPU time.** It
+  was exactly the renderer's prepare/encode/submit plus runtime messages,
+  now the "Render" and "Messages" phases. `cpu_total` never included event
+  wait or vsync, so "Other" now reads zero on real targets. Old note: in
+  `devtools_playground`
   (19 ms of 22 ms). Part of it is the double count above; the rest is not
   attributed to anything. A frame whose largest phase is "Other" tells the
   user nothing. I would split it into named phases (event wait, present,
@@ -78,11 +82,17 @@ decide.
   D3D11 shim ignores the setting. Worth knowing though: the D3D11 swapchain
   never calls `SetMaximumFrameLatency`, so DXGI's default of 3 queued
   frames applies — possible extra input lag nobody has measured.
-- **Draw-call attribution stops at the kind.** Batches do not remember which
+  **Fixed (efd87df71):** the native D3D11 surface now sets it; measured
+  queued frames 3 → 1 at unchanged frame rates.
+- **Fixed (2026-12-09): draw-call attribution stopped at the kind.** The
+  renderer records which picture started each batch while DevTools is
+  attached, and the Draw calls panel lists the widgets that started the
+  most draws. Old note: Batches do not remember which
   picture or layer produced them, so DevTools cannot say *which widget*
   breaks batching. Carrying a `PictureId`/`LayerId` per batch (or per
   batch break) would let the Draw calls panel point at the culprit.
-- **`RenderStats::draw_calls` misses offscreen work.** It counts the window
+- **Fixed (931e6e3f4): `RenderStats::draw_calls` missed offscreen work;**
+  it is now the breakdown's total. It counts the window
   pass and presentation; draws into offscreen groups only reach
   `GpuCounters::draw_calls`. The new breakdown uses the counter delta, so
   the two totals can differ. One definition would be clearer.

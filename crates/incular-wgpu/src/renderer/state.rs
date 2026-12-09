@@ -205,6 +205,9 @@ pub struct WgpuRenderer {
     pub(super) counters: GpuCounters,
     /// Spare stacks for `lower_commands_into`, one per nesting level.
     pub(super) lowering_stacks: Vec<super::lowering::LoweringStacks>,
+    /// Pictures that started draws in the last lowered frame, while
+    /// attribution is on (`set_draw_attribution`).
+    pub(super) draw_sources: Option<Vec<crate::DrawSource>>,
 }
 impl Deref for WgpuRenderer {
     type Target = WindowGpuState;
@@ -564,8 +567,29 @@ impl WgpuRenderer {
             idle_trim_at: None,
             counters: GpuCounters::default(),
             lowering_stacks: Vec::new(),
+            draw_sources: None,
         })
     }
+    /// Records, per lowered frame, which retained picture started each
+    /// draw batch, for [`Self::draw_sources`]. Off by default; diagnostics
+    /// tools turn it on while they show draw calls.
+    pub fn set_draw_attribution(&mut self, enabled: bool) {
+        match (enabled, &self.draw_sources) {
+            (true, None) => self.draw_sources = Some(Vec::new()),
+            (false, Some(_)) => self.draw_sources = None,
+            _ => {}
+        }
+    }
+
+    /// The pictures that started draw batches in the last lowered frame,
+    /// in painter order, one entry per visit. Empty unless
+    /// [`Self::set_draw_attribution`] is on. A frame redrawn from the
+    /// previous lowering keeps that lowering's sources.
+    #[must_use]
+    pub fn draw_sources(&self) -> &[crate::DrawSource] {
+        self.draw_sources.as_deref().unwrap_or_default()
+    }
+
     #[must_use]
     pub fn counters(&self) -> GpuCounters {
         let mut counters = self.counters_snapshot();

@@ -599,6 +599,16 @@ fn frame_records_without_a_draw_breakdown_decode_as_zero() {
             glyph_instances: 30,
             ..DrawBreakdownWire::default()
         },
+        draw_sources: vec![
+            DrawSourceWire {
+                widget: Some(DevWidgetId::new(17, 3)),
+                draws: 5,
+            },
+            DrawSourceWire {
+                widget: None,
+                draws: 2,
+            },
+        ],
     };
     let mut json = serde_json::to_value(&event).unwrap();
     let decoded: FrameRecordEvent = serde_json::from_value(json.clone()).unwrap();
@@ -606,6 +616,8 @@ fn frame_records_without_a_draw_breakdown_decode_as_zero() {
     assert_eq!(decoded.draw_breakdown.total(), 12);
     // A target built before the breakdown existed sends none.
     json.as_object_mut().unwrap().remove("draw_breakdown");
+    json.as_object_mut().unwrap().remove("draw_sources");
     let older: FrameRecordEvent = serde_json::from_value(json).unwrap();
     assert_eq!(older.draw_breakdown, DrawBreakdownWire::default());
+    assert!(older.draw_sources.is_empty());
 }

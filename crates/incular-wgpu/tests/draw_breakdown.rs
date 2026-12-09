@@ -136,3 +136,73 @@ fn the_frame_total_includes_offscreen_draws() {
         "{draws:?} vs {stats:?}"
     );
 }
+
+#[test]
+fn draws_are_attributed_to_the_picture_that_started_them() {
+    let mut gpu = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for the draw breakdown: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    gpu.resize(PhysicalSize::new(200, 120));
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(200., 120.));
+    let mut tree = LayerTree::new();
+    // Rectangles: one draw however many there are.
+    let mut plain = DisplayList::new();
+    for x in [0., 20., 40.] {
+        plain.push(PaintCommand::Rect {
+            rect: Rect::from_origin_size(Offset::new(x, 0.), Size::new(10., 10.)),
+            color: Color::rgba(200, 0, 0, 255),
+        });
+    }
+    // Rectangles inside a rounded clip: a mask, the fill and the clear.
+    let mut clipped = DisplayList::new();
+    clipped.push(PaintCommand::PushClipRRect {
+        rrect: RRect::uniform(
+            Rect::from_origin_size(Offset::new(0., 40.), Size::new(100., 40.)),
+            12.,
+        ),
+        coverage: ClipCoverage::default(),
+        isolation: None,
+    });
+    clipped.push(PaintCommand::Rect {
+        rect: Rect::from_origin_size(Offset::new(0., 40.), Size::new(100., 40.)),
+        color: Color::rgba(0, 0, 200, 255),
+    });
+    clipped.push(PaintCommand::PopClip);
+    let first = tree.create_picture(plain, bounds);
+    let second = tree.create_picture(clipped, bounds);
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, vec![first, second]);
+    tree.set_root(root);
+
+    assert!(gpu.draw_sources().is_empty());
+    gpu.render(&tree.flatten(), 1.).unwrap();
+    assert!(gpu.draw_sources().is_empty(), "off by default");
+
+    gpu.set_draw_attribution(true);
+    // Move a picture so the frame lowers again instead of reusing.
+    tree.set_children(root, vec![second, first]);
+    let FrameOutcome::Presented(stats) = gpu.render(&tree.flatten(), 1.).unwrap() else {
+        panic!("the frame presents");
+    };
+    let sources = gpu.draw_sources();
+    let batches = |layer| {
+        sources
+            .iter()
+            .filter(|source| source.picture == layer)
+            .map(|source| source.batches)
+            .sum::<u32>()
+    };
+    assert_eq!(batches(first), 1, "{sources:?}");
+    assert!(batches(second) > batches(first), "{sources:?}");
+    assert_eq!(sources[0].picture, second, "painter order: {sources:?}");
+    let attributed: u32 = sources.iter().map(|source| source.batches).sum();
+    assert!(attributed <= stats.draw_calls, "{sources:?} vs {stats:?}");
+
+    gpu.set_draw_attribution(false);
+    assert!(gpu.draw_sources().is_empty());
+}

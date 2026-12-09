@@ -128,7 +128,12 @@ pub(crate) fn collect(state: &crate::inspector::InspectorModel) -> PerformanceDa
     let wanted = flame_boxes
         .iter()
         .map(|item| item.node)
-        .chain(ranked.iter().take(24).map(|entry| entry.node));
+        .chain(ranked.iter().take(24).map(|entry| entry.node))
+        .chain(
+            selected_frame_event
+                .iter()
+                .flat_map(|frame| frame.draw_sources.iter().filter_map(|source| source.widget)),
+        );
     for id in wanted {
         if let Some(node) = state.nodes.get(&id) {
             widget_names.insert(id, node.type_name.clone());
@@ -871,7 +876,7 @@ fn draw_kinds(frame: &FrameRecordEvent) -> [DrawKind; 8] {
 /// The selected frame's draw calls by what they drew, largest first, with
 /// the instances each draw carried: a list that batches well shows many
 /// instances per draw.
-fn draw_call_breakdown(frame: &FrameRecordEvent) -> Widget {
+fn draw_call_breakdown(frame: &FrameRecordEvent, names: &HashMap<DevWidgetId, String>) -> Widget {
     let total = frame.draw_breakdown.total();
     if total == 0 {
         return ui_text(
@@ -945,6 +950,39 @@ fn draw_call_breakdown(frame: &FrameRecordEvent) -> Widget {
         12.,
         text_muted(),
     ));
+    if !frame.draw_sources.is_empty() {
+        rows.push(gap(1., 14.));
+        rows.push(heading("Widgets that started the most draws", 13.));
+        rows.push(gap(1., 6.));
+        rows.push(table_header(vec![
+            left_cell(320., ui_text("WIDGET", 11., text_muted())),
+            right_cell(64., ui_text("DRAWS", 11., text_muted())),
+        ]));
+        rows.push(rule());
+        for source in &frame.draw_sources {
+            let name = source
+                .widget
+                .map_or(Cow::Borrowed("Unowned picture"), |id| {
+                    widget_label(names, id)
+                });
+            rows.push(
+                Padding::new(
+                    EdgeInsets::symmetric(0., 4.),
+                    Row::new([
+                        left_cell(320., ui_text(name.into_owned(), 12., text_primary())),
+                        right_cell(64., mono(source.draws.to_string(), 12., text_primary())),
+                    ]),
+                )
+                .into(),
+            );
+        }
+        rows.push(gap(1., 6.));
+        rows.push(ui_text(
+            "A widget that starts many draws breaks batching: what it paints cannot join the batch before it.",
+            12.,
+            text_muted(),
+        ));
+    }
     column(rows)
 }
 
@@ -1096,6 +1134,9 @@ pub(crate) fn build_performance(
         selected_range,
         ..
     } = data;
+    let draw_calls = selected_frame_event
+        .as_ref()
+        .map(|frame| draw_call_breakdown(frame, &widget_names));
 
     // The snapshot carries newest-first frames; the chart reads oldest to newest.
     let chronological = frames.into_iter().rev().collect::<Vec<_>>();
@@ -1236,11 +1277,11 @@ pub(crate) fn build_performance(
         page.push(details);
         page.push(gap(1., 14.));
     }
-    if let Some(frame) = &selected_frame_event {
+    if let Some(draw_calls) = draw_calls {
         page.push(section(
             "Draw calls",
             "What the selected frame's draw calls drew, most first. Many instances per draw is batching at work; one per draw means batches broke apart.",
-            draw_call_breakdown(frame),
+            draw_calls,
         ));
         page.push(gap(1., 14.));
     }

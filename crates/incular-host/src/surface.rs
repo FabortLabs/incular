@@ -11,7 +11,8 @@ use incular_platform::{PhysicalSize, WindowId, WindowMetrics};
 use incular_rendering::DisplayList;
 use incular_runtime::{Application, GpuSample, Screenshot};
 use incular_wgpu::{
-    CapturedFrame, FrameOutcome, GpuFrameTimings, RenderStats, RendererError, WgpuRenderer,
+    CapturedFrame, DrawSource, FrameOutcome, GpuFrameTimings, RenderStats, RendererError,
+    WgpuRenderer,
 };
 
 /// One window's renderer, shared between the UI thread and the compositor
@@ -53,6 +54,8 @@ pub struct HostSurface {
     #[cfg(not(target_arch = "wasm32"))]
     compositor: Option<CompositorLink>,
     requests: FrameRequests,
+    /// Copied into every frame's requests: see `set_draw_attribution`.
+    draw_attribution: bool,
     in_flight: u8,
 }
 
@@ -75,6 +78,9 @@ pub enum PresentOutcome {
         stats: RenderStats,
         /// The latest resolved GPU timing sample, when supported.
         gpu: Option<GpuFrameTimings>,
+        /// The pictures that started the most draws, most first, while
+        /// [`HostSurface::set_draw_attribution`] is on; empty otherwise.
+        sources: Vec<DrawSource>,
     },
     /// The screen already showed this frame's scene; nothing was drawn.
     Unchanged,
@@ -113,6 +119,7 @@ pub(crate) struct Rendered {
     result: Result<FrameOutcome, RendererError>,
     gpu: Option<GpuFrameTimings>,
     capture: Option<Result<CapturedFrame, String>>,
+    sources: Vec<DrawSource>,
 }
 
 /// What the shell asked of the next frame, applied by whichever thread
@@ -121,6 +128,7 @@ pub(crate) struct Rendered {
 pub(crate) struct FrameRequests {
     capture: bool,
     present_unchanged: bool,
+    draw_attribution: bool,
 }
 
 /// Renders one frame, honoring what was requested for it.
@@ -136,13 +144,37 @@ pub(crate) fn render_frame(
     if requests.present_unchanged {
         renderer.forget_presented_scene();
     }
+    renderer.set_draw_attribution(requests.draw_attribution);
     let result = renderer.render(list, scale_factor);
     let presented = matches!(result, Ok(FrameOutcome::Presented(_)));
     Rendered {
+        sources: if presented && requests.draw_attribution {
+            top_draw_sources(renderer.draw_sources())
+        } else {
+            Vec::new()
+        },
         gpu: presented.then(|| renderer.gpu_frame_timings()).flatten(),
         capture: presented.then(|| renderer.take_capture()).flatten(),
         result,
     }
+}
+
+/// The most draw sources a frame reports.
+const TOP_DRAW_SOURCES: usize = 8;
+
+/// `sources` summed per picture, the [`TOP_DRAW_SOURCES`] that started
+/// the most batches first.
+fn top_draw_sources(sources: &[DrawSource]) -> Vec<DrawSource> {
+    let mut top: Vec<DrawSource> = Vec::new();
+    for source in sources {
+        match top.iter_mut().find(|kept| kept.picture == source.picture) {
+            Some(kept) => kept.batches = kept.batches.saturating_add(source.batches),
+            None => top.push(*source),
+        }
+    }
+    top.sort_unstable_by_key(|source| std::cmp::Reverse(source.batches));
+    top.truncate(TOP_DRAW_SOURCES);
+    top
 }
 
 impl HostSurface {
@@ -158,6 +190,7 @@ impl HostSurface {
             #[cfg(not(target_arch = "wasm32"))]
             compositor: None,
             requests: FrameRequests::default(),
+            draw_attribution: false,
             in_flight: 0,
         }
     }
@@ -233,6 +266,13 @@ impl HostSurface {
         self.requests.present_unchanged = true;
     }
 
+    /// Reports, with each presented frame, which pictures started the most
+    /// draws ([`PresentOutcome::Presented`]'s `sources`). Diagnostics turn
+    /// it on; it costs a little bookkeeping per picture while on.
+    pub const fn set_draw_attribution(&mut self, enabled: bool) {
+        self.draw_attribution = enabled;
+    }
+
     /// Whether the shell may build a frame now. A threaded surface with a
     /// full pipeline answers `false`: the shell keeps the demand and asks
     /// again after [`Self::settle`].
@@ -272,7 +312,8 @@ impl HostSurface {
     /// runtime; a threaded surface queues it and answers
     /// [`PresentOutcome::Queued`], leaving that to [`Self::settle`].
     pub fn present(&mut self, application: &mut Application, list: DisplayList) -> PresentOutcome {
-        let requests = std::mem::take(&mut self.requests);
+        let mut requests = std::mem::take(&mut self.requests);
+        requests.draw_attribution = self.draw_attribution;
         #[cfg(not(target_arch = "wasm32"))]
         let list = match &self.compositor {
             Some(compositor) => match compositor.submit(
@@ -368,7 +409,11 @@ impl HostSurface {
                 application.complete_simulation_frame(id, true, capture);
                 // Presented frames never re-request: the next frame comes from
                 // normal application demand.
-                PresentOutcome::Presented { stats, gpu }
+                PresentOutcome::Presented {
+                    stats,
+                    gpu,
+                    sources: rendered.sources,
+                }
             }
             Err(error) => {
                 if matches!(error, RendererError::OutOfMemory) {

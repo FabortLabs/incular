@@ -895,6 +895,9 @@ impl WgpuRenderer {
             if list.has_layer_images() {
                 self.prepare_retained_layer_images(list.commands())?;
             }
+            if let Some(sources) = &mut self.draw_sources {
+                sources.clear();
+            }
             self.slots.begin_lowering(slots, prepare_started);
             self.lowering_slot = 0;
             self.glyph_prefetch.begin_lowering();

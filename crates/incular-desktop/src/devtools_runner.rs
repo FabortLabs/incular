@@ -848,6 +848,13 @@ impl DevToolsState {
         history.push_back(sample);
     }
 
+    /// Whether frame records go to a DevTools agent, so per-frame
+    /// diagnostics such as draw attribution are worth collecting.
+    #[must_use]
+    pub const fn streams_frames(&self) -> bool {
+        self.agent.is_some()
+    }
+
     /// Streams one frame record to connected DevTools clients.
     #[must_use]
     pub fn push_frame(&self, event: TargetEvent) -> bool {

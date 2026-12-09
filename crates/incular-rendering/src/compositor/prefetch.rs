@@ -150,7 +150,7 @@ impl LayerTree {
                     .try_transform_rect_bbox(*bounds)
                     .is_some_and(|placed| near.intersects(placed));
                 if near_enough && !display_list.is_empty() && !display_list.has_pictures() {
-                    let picture = crate::PictureRef::new(Arc::clone(display_list));
+                    let picture = crate::PictureRef::new(Arc::clone(display_list), id);
                     self.prefetch.push(PrefetchPicture::new(picture, world));
                 }
                 world

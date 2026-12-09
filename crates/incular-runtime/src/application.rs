@@ -1392,6 +1392,22 @@ impl Application {
         ))
     }
 
+    /// The widgets that paint `pictures` in `window`, in the same order;
+    /// `None` for a picture no mounted widget owns.
+    #[cfg(feature = "devtools")]
+    #[must_use]
+    pub fn devtools_picture_owners(
+        &self,
+        window: WindowId,
+        pictures: &[incular_rendering::LayerId],
+    ) -> Vec<Option<incular_devtools_protocol::DevWidgetId>> {
+        let registry = self.registry.borrow();
+        match registry.get(window) {
+            Some(record) => record.runtime.tree().devtools_picture_owners(pictures),
+            None => vec![None; pictures.len()],
+        }
+    }
+
     /// Ordered paint-visible candidates for an explicit Select Widget pick.
     #[cfg(feature = "devtools")]
     #[must_use]

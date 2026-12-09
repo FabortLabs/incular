@@ -6,6 +6,15 @@ a version and date when publishing.
 ## Unreleased
 
 ### Added
+- DevTools names the widgets behind a frame's draw calls. The Draw calls
+  panel lists the widgets whose pictures started the most draw batches,
+  which is where batching broke. `WgpuRenderer::set_draw_attribution` and
+  `WgpuRenderer::draw_sources` report, per lowered frame, which retained
+  picture started each batch (`DrawSource`); `HostSurface::set_draw_attribution`
+  carries the top eight with each presented frame
+  (`PresentOutcome::Presented::sources`), `PictureRef::layer` names a
+  shared picture's layer, and `FrameRecordEvent::draw_sources` sends them
+  to DevTools. Attribution is off unless DevTools is attached.
 - Benchmarks run in CI. The new Benchmarks workflow runs every crate
   benchmark on each push and pull request and compares it with the previous
   commit on the same runner. Each run records the machine it measured on
@@ -555,6 +564,8 @@ a version and date when publishing.
   `ErrorWithStackTrace` in addition to ordinary `Error`.
 
 ### Changed
+- **Breaking (`incular-host`):** `PresentOutcome::Presented` has a new
+  `sources` field. Patterns that list its fields need `sources` or `..`.
 - `incular-desktop`: on Windows and X11 a window now stays hidden until its
   first frame is drawn, as Flutter's Windows and Linux runners do, instead
   of showing an empty window for about half a second at launch. The time to

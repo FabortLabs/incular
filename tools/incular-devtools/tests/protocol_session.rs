@@ -638,6 +638,7 @@ fn a_streamed_root_replacement_requests_one_authoritative_snapshot() {
                 upload_bytes: 0,
                 pipelines_created: 0,
                 draw_breakdown: Default::default(),
+                draw_sources: Vec::new(),
             })), 0, &mut sink).await;
         assert_eq!(session.next_request_id(), 2, "a replaced root must request exactly one repair");
         assert!(matches!(*session.pending_request(1).unwrap(), RequestMethod::GetWidgetTree { window: requested } if requested == window));

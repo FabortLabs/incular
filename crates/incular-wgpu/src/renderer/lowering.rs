@@ -995,6 +995,19 @@ impl WgpuRenderer {
 
     /// Appends the batches of `commands` to `batches`, so nested groups lower
     /// straight into their parent's list instead of a temporary per group.
+    /// Credits `picture` with the batches lowering it added, `start..end`,
+    /// while draw attribution is on.
+    fn note_draw_source(&mut self, picture: incular_painting::LayerId, start: usize, end: usize) {
+        if let Some(sources) = &mut self.draw_sources
+            && end > start
+        {
+            sources.push(crate::DrawSource {
+                picture,
+                batches: u32::try_from(end - start).unwrap_or(u32::MAX),
+            });
+        }
+    }
+
     pub(super) fn lower_commands_into(
         &mut self,
         commands: &[PaintCommand],
@@ -1044,12 +1057,17 @@ impl WgpuRenderer {
         // point suffices and nothing is allocated per picture.
         let mut commands = commands;
         let mut resume: Option<(&[PaintCommand], usize)> = None;
+        // The picture being walked and the batch count when it started.
+        let mut picture_start: Option<(incular_painting::LayerId, usize)> = None;
         let mut command_index = 0_usize;
         loop {
             if command_index >= commands.len() {
                 let Some((outer, next)) = resume.take() else {
                     break;
                 };
+                if let Some((picture, start)) = picture_start.take() {
+                    self.note_draw_source(picture, start, batches.len());
+                }
                 commands = outer;
                 command_index = next;
                 continue;
@@ -1065,14 +1083,17 @@ impl WgpuRenderer {
             }
             match command {
                 PaintCommand::Picture { picture } => {
+                    let start = batches.len();
                     if resume.is_none()
                         && self.lower_kept_picture(picture, transform, clip, scale, batches)?
                     {
+                        self.note_draw_source(picture.layer(), start, batches.len());
                         command_index += 1;
                         continue;
                     }
                     debug_assert!(resume.is_none(), "picture references do not nest");
                     resume = Some((commands, command_index + 1));
+                    picture_start = Some((picture.layer(), start));
                     commands = picture.commands();
                     command_index = 0;
                     continue;
