@@ -145,7 +145,7 @@ fn hide(detach: bool) {
 /// The state's text with UTF-16 selection and composing offsets; -1 for no
 /// composing range.
 fn utf16_state(state: &TextInputState) -> (&str, jint, jint, jint, jint) {
-    let text = state.text.as_str();
+    let text = &*state.text;
     let offset = |utf8: usize| jint::try_from(utf16_offset(text, utf8)).unwrap_or(jint::MAX);
     let (composing_start, composing_end) = state
         .composing
@@ -198,7 +198,7 @@ pub(super) extern "system" fn native_editing_state(
         .then(|| (offset(composing_start), offset(composing_end)));
     let (selection_start, selection_end) = (offset(selection_start), offset(selection_end));
     let state = TextInputState {
-        text,
+        text: text.into(),
         selection_start,
         selection_end,
         composing,

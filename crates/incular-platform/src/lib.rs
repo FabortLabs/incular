@@ -1095,7 +1095,9 @@ pub struct TextInputConfiguration {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextInputState {
-    pub text: String,
+    /// Shared, so queuing the state for the platform never copies a long
+    /// document.
+    pub text: std::sync::Arc<str>,
     pub selection_start: usize,
     pub selection_end: usize,
     pub composing: Option<(usize, usize)>,

@@ -58,6 +58,6 @@ fn host_keyboard_close_clears_scope_history_and_focuses_that_scope() {
     assert!(!scope.has_primary_focus());
     assert!(runtime.take_text_input_commands().iter().any(|command| {
         matches!(command, TextInputCommand::SetClient { configuration, state, .. }
-            if configuration.client != old_client && state.text == "one")
+            if configuration.client != old_client && &*state.text == "one")
     }));
 }

@@ -127,7 +127,7 @@ fn restoring_obscuring_while_focused_repaints_every_glyph_as_a_mask() {
         for plain in ["H", "HH", "HHH"] {
             let _ =
                 runtime.handle_platform_event(PlatformEvent::TextEditingState(TextInputState {
-                    text: plain.to_owned(),
+                    text: plain.into(),
                     selection_start: plain.len(),
                     selection_end: plain.len(),
                     composing: None,

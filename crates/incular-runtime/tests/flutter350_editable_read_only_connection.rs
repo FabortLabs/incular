@@ -125,7 +125,7 @@ fn removing_read_only_attaches_without_remounting_and_restoring_it_closes_the_cl
     assert!(!config.read_only);
     assert!(updates.iter().any(|update| matches!(
         update, TextInputCommand::SetClient { configuration, state, .. }
-            if configuration.client == client && state.text == TEXT
+            if configuration.client == client && &*state.text == TEXT
                 && state.selection_start == 0 && state.selection_end == 5
     )));
     assert!(updates.iter().any(|update| matches!(update,
@@ -289,7 +289,7 @@ fn browser_read_only_client_accepts_selection_but_not_text_or_composition() {
     let commands = runtime.take_text_input_commands();
     assert!(commands.iter().any(|command| matches!(command,
         TextInputCommand::Update { client: id, state } if *id == client
-                && state.text == TEXT && state.selection_start == 0 && state.selection_end == 5
+                && &*state.text == TEXT && state.selection_start == 0 && state.selection_end == 5
     )));
 
     last_selection.set(None);

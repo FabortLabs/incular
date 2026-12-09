@@ -564,12 +564,12 @@ fn input_geometry_is_the_snapshot_without_its_text() {
     let geometry = tree
         .text_field_input_geometry(root)
         .expect("input geometry");
-    assert_eq!(snapshot.text, "hello world");
-    assert_eq!(geometry.text, "");
+    assert_eq!(&*snapshot.text, "hello world");
+    assert_eq!(&*geometry.text, "");
     assert_eq!(
         geometry,
         incular_widgets::internal::TextFieldInputSnapshot {
-            text: String::new(),
+            text: std::sync::Arc::default(),
             ..snapshot.clone()
         }
     );
@@ -643,7 +643,7 @@ fn semantic_text_selection_and_actions() {
     let snapshot = tree
         .text_field_input_snapshot(root)
         .expect("input snapshot");
-    assert_eq!(snapshot.text, "hello");
+    assert_eq!(&*snapshot.text, "hello");
     assert!(snapshot.enabled && !snapshot.read_only && !snapshot.obscure_text);
 
     tree.update(

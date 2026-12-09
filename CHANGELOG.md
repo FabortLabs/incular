@@ -567,6 +567,15 @@ a version and date when publishing.
   `ErrorWithStackTrace` in addition to ordinary `Error`.
 
 ### Changed
+- **Breaking (`incular-platform`):** `TextInputState::text` is an
+  `Arc<str>`, so queuing the editing state for the platform shares the text
+  instead of copying it. Build it with `.into()` from a `String` or `&str`,
+  and compare with `&*state.text == "..."`.
+- **Breaking (`incular-widgets`):** `TextFieldInputSnapshot::text` is an
+  `Arc<str>` for the same reason; migrate the same way.
+- `TextEditingController` keeps its value behind a shared pointer, so
+  notifying listeners no longer copies the text. Typing into a 290 KB
+  `TextArea` copies the document 3 times per keystroke instead of 5.
 - **Breaking (`incular-host`):** `PresentOutcome::Presented` has a new
   `sources` field. Patterns that list its fields need `sources` or `..`.
 - `incular-desktop`: on Windows and X11 a window now stays hidden until its

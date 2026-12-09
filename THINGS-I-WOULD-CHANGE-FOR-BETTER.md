@@ -347,7 +347,12 @@ Found and not fixed:
   the compositor drops when the children did not change (5 per sliver
   scroll step). Comparing against the compositor before collecting, or
   having it return the spare vector, would remove that.
-- **Typing clones the whole text twice per keystroke** (`notify_value` in
+- **Mostly fixed (2026-12-09): typing copied a 290 KB document 5 times per
+  keystroke, now 3.** The controller shares its value with listeners, and
+  the IME state is an `Arc<str>`. Left: `replace_selection` builds the new
+  text, the IME snapshot copies it once, and the undo history keeps its own
+  copy; an `Arc<str>` in `TextEditingValue` would remove the last two.
+  Old note: **Typing clones the whole text twice per keystroke** (`notify_value` in
   `editing.rs` and the undo `record` in `undo.rs`). An `Arc<str>` for the
   text would make both reference bumps.
 - **`BoxDecoration` is 616 bytes, 344 of them the `image` field.** Boxing

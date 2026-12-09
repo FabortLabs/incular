@@ -636,12 +636,23 @@ pub enum SelectionChangedCause {
     Programmatic,
 }
 
+/// Stores `value` in `slot`, in place when no reader holds the old one.
+fn set_value(slot: &mut Rc<TextEditingValue>, value: TextEditingValue) {
+    match Rc::get_mut(slot) {
+        Some(current) => *current = value,
+        None => *slot = Rc::new(value),
+    }
+}
+
 type Listener = Rc<dyn Fn(&TextEditingValue)>;
 type EditTransform = Rc<dyn Fn(&TextEditingValue, &TextEditingValue) -> TextEditingValue>;
 
 #[derive(Default)]
 struct ControllerState {
-    value: TextEditingValue,
+    /// Shared so listeners and observers read it without copying the text;
+    /// edits write through [`set_value`] or [`Rc::make_mut`], which copy
+    /// only while a reader still holds the previous value.
+    value: Rc<TextEditingValue>,
     listeners: Vec<(usize, Listener)>,
     next_listener: usize,
     content_revision: u64,
@@ -826,7 +837,7 @@ impl TextEditingController {
         let restored = scope.get_json(&key).and_then(value_from_json);
         let mut state = self.inner.borrow_mut();
         let changed = restored.as_ref().is_some_and(|restored| {
-            state.value != restored.value
+            *state.value != restored.value
                 || state.selection_unset != restored.selection_unset
                 || state.caret_affinity != restored.affinity
                 || state.selection_is_directional != restored.is_directional
@@ -841,7 +852,7 @@ impl TextEditingController {
             .checked_add(1)
             .expect("text restoration generation exhausted");
         if let Some(restored) = restored {
-            state.value = restored.value;
+            set_value(&mut state.value, restored.value);
             state.selection_unset = restored.selection_unset;
             state.flutter_selection_projection = None;
             state.content_revision = state
@@ -885,7 +896,7 @@ impl TextEditingController {
             user_edits: incular_core::reactivity::DependencySource::default(),
             transforms: incular_core::reactivity::DependencySource::default(),
             inner: Rc::new(RefCell::new(ControllerState {
-                value,
+                value: Rc::new(value),
                 ..ControllerState::default()
             })),
         }
@@ -894,7 +905,7 @@ impl TextEditingController {
     #[must_use]
     pub fn value(&self) -> TextEditingValue {
         self.changes.track();
-        self.inner.borrow().value.clone()
+        TextEditingValue::clone(&self.inner.borrow().value)
     }
 
     /// Runs `f` against the current value without cloning it. Dependency
@@ -1160,7 +1171,7 @@ impl TextEditingController {
         TextEditingSubscription {
             _subscription: source.subscribe((), move || {
                 if let Some(state) = state.upgrade() {
-                    let value = state.borrow().value.clone();
+                    let value = Rc::clone(&state.borrow().value);
                     listener(&value);
                 }
             }),
@@ -1377,9 +1388,9 @@ impl TextEditingController {
                 return Ok(false);
             }
             let mut next = if content_changed {
-                value.clone().replace(range, replacement)
+                TextEditingValue::clone(value).replace(range, replacement)
             } else {
-                value.clone()
+                TextEditingValue::clone(value)
             };
             let selection = if collapse {
                 next.selection = TextSelection::collapsed(range.start + replacement.len());
@@ -1875,7 +1886,7 @@ impl TextEditingController {
             let sets_selection = selection_affinity.is_some();
             let old_affinity = state.caret_affinity;
             let validity_changed = was_unset != state.selection_unset;
-            let value = &mut state.value;
+            let value = Rc::make_mut(&mut state.value);
             let before = (value.selection, value.composing);
             apply(value);
             value.selection = value.selection.clamp_to(&value.text);
@@ -1928,7 +1939,7 @@ impl TextEditingController {
         if listeners.is_empty() {
             return;
         }
-        let value = self.inner.borrow().value.clone();
+        let value = Rc::clone(&self.inner.borrow().value);
         for listener in listeners {
             if let Err(failure) = catch_unwind(AssertUnwindSafe(|| listener(&value))) {
                 report_editing_observer_failure(failure.as_ref());
@@ -1990,10 +2001,10 @@ impl TextEditingController {
                 // Only a transform needs the value being replaced.
                 let (old, revision) = {
                     let state = self.inner.borrow();
-                    (state.value.clone(), state.visual_revision)
+                    (Rc::clone(&state.value), state.visual_revision)
                 };
                 let incoming_differs =
-                    matches!(selection, CommitSelection::FocusedPlatformUnset) && next != old;
+                    matches!(selection, CommitSelection::FocusedPlatformUnset) && next != *old;
                 for transform in transforms {
                     let _guard = incular_core::reactivity::ReadOnlyGuard::enter();
                     next = transform(&old, &next);
@@ -2001,7 +2012,7 @@ impl TextEditingController {
                         return;
                     }
                 }
-                if incoming_differs && next == old {
+                if incoming_differs && next == *old {
                     // Returning the old value is a formatter rejection, not
                     // an accepted incoming missing selection. Keep the old
                     // range, affinity and any UTF-16-only caret untouched.
@@ -2090,10 +2101,13 @@ impl TextEditingController {
             if defer_notification && state.original_user_edit_text.is_none() {
                 // Move the old string out, rather than copying a potentially
                 // large document just to compare after selection callbacks.
-                let original = std::mem::replace(&mut state.value, value);
-                state.original_user_edit_text = Some(original.text);
+                let original = std::mem::replace(&mut state.value, Rc::new(value));
+                state.original_user_edit_text = Some(
+                    Rc::try_unwrap(original)
+                        .map_or_else(|shared| shared.text.clone(), |old| old.text),
+                );
             } else {
-                state.value = value;
+                set_value(&mut state.value, value);
             }
             if content_changed {
                 state.content_revision = state

@@ -5778,22 +5778,19 @@ impl WidgetTree {
         let WidgetKind::TextField(spec) = element.widget.kind() else {
             return None;
         };
-        let value = spec
-            .controller
-            .with_value(|value| incular_text::TextEditingValue {
-                text: if with_text {
-                    value.text.clone()
-                } else {
-                    String::new()
-                },
-                selection: value.selection,
-                composing: value.composing,
-            });
+        let (text, selection, composing) = spec.controller.with_value(|value| {
+            let text: std::sync::Arc<str> = if with_text {
+                std::sync::Arc::from(value.text.as_str())
+            } else {
+                std::sync::Arc::default()
+            };
+            (text, value.selection, value.composing)
+        });
         let bounds = self.element_bounds(id).unwrap_or_default();
         let (offset, affinity) = match caret {
-            EditableCaret::Visual => (value.selection.extent, spec.controller.caret_affinity()),
+            EditableCaret::Visual => (selection.extent, spec.controller.caret_affinity()),
             EditableCaret::ImeAnchor => (
-                value.selection.range().start,
+                selection.range().start,
                 incular_text::TextAffinity::Downstream,
             ),
         };
@@ -5802,9 +5799,9 @@ impl WidgetTree {
             .unwrap_or(bounds);
         Some(TextFieldInputSnapshot {
             client_id: (u64::from(id.0.generation()) << 32) | u64::from(id.0.index()),
-            text: value.text,
-            selection: value.selection,
-            composing: value.composing,
+            text,
+            selection,
+            composing,
             multiline: spec.multiline,
             enabled: spec.enabled,
             read_only: spec.read_only,

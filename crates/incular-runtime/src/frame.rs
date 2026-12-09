@@ -7592,7 +7592,7 @@ impl Runtime {
         let Some(owner) = self.ime_focused_target() else {
             return;
         };
-        let mut value = incular_text::TextEditingValue::new(state.text);
+        let mut value = incular_text::TextEditingValue::new(&*state.text);
         value.selection =
             TextSelection::new(state.selection_start, state.selection_end).clamp_to(&value.text);
         value.composing = state
@@ -7714,7 +7714,7 @@ impl Runtime {
                 selection_start: value.selection.base,
                 selection_end: value.selection.extent,
                 composing: value.composing.map(|range| (range.start, range.end)),
-                text: value.text,
+                text: value.text.into(),
             });
         }
         let handwriting_selection = scribble_in_progress && !text_changed && refresh_caret;

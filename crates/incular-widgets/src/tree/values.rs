@@ -130,7 +130,7 @@ pub struct TextFieldInputSnapshot {
     /// Stable for the lifetime of the mounted text field and opaque to the
     /// application. Native input bridges use it to reject stale updates.
     pub client_id: u64,
-    pub text: String,
+    pub text: std::sync::Arc<str>,
     pub selection: TextSelection,
     pub composing: Option<TextRange>,
     pub multiline: bool,

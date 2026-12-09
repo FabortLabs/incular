@@ -424,7 +424,7 @@ fn sync_read_only(
     });
     match selected {
         Some(Some((base, extent))) => {
-            if element.value() != state.text {
+            if element.value() != *state.text {
                 element.set_value(&state.text);
             }
             let direction = if base > extent { "backward" } else { "forward" };

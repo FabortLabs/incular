@@ -184,7 +184,7 @@ fn reparenting_a_focused_read_only_editor_can_attach_the_new_writable_input() {
         commands.iter().any(|command| matches!(
             command,
             TextInputCommand::SetClient { configuration, state, .. }
-                if !configuration.read_only && state.text == "blah blah"
+                if !configuration.read_only && &*state.text == "blah blah"
         )),
         "{commands:?}"
     );
@@ -260,7 +260,7 @@ fn replacement_controller_text_reaches_the_attached_input_once_without_truncatio
                 _ => None,
             })
             .collect();
-        assert_eq!(written, [(attached, expected.to_owned())]);
+        assert_eq!(written, [(attached, expected.into())]);
         assert!(
             runtime
                 .publish_flutter_text_input_snapshot(&mut controls)

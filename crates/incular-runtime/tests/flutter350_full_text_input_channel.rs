@@ -468,7 +468,7 @@ fn a_platform_text_edit_notifies_selection_before_on_changed() {
             .take_text_input_commands()
             .iter()
             .any(|command| matches!(
-                command, TextInputCommand::Update { state, .. } if state.text == "hello"
+                command, TextInputCommand::Update { state, .. } if &*state.text == "hello"
             ))
     );
 }

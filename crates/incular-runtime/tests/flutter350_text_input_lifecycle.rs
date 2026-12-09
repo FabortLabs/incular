@@ -242,7 +242,7 @@ fn user_taps_reopen_the_closed_connection_and_edit_the_selected_field() {
         frame(&mut runtime);
         assert!(runtime.take_text_input_commands().iter().any(|command| {
             matches!(command, TextInputCommand::Update { client, state }
-                if *client == prior && state.text == "test3")
+                if *client == prior && &*state.text == "test3")
         }));
 
         assert!(platform_call(&mut runtime, "onConnectionClosed", prior));
@@ -260,7 +260,7 @@ fn user_taps_reopen_the_closed_connection_and_edit_the_selected_field() {
         frame(&mut runtime);
         assert!(runtime.take_text_input_commands().iter().any(|command| {
             matches!(command, TextInputCommand::Update { client, state }
-                if *client == reopened && state.text == text)
+                if *client == reopened && &*state.text == text)
         }));
         assert!(!platform_call(&mut runtime, "onConnectionClosed", prior));
     }
@@ -532,7 +532,7 @@ fn closing_or_switching_keyboard_clients_never_replays_stale_composition() {
                 state,
                 ..
             } if configuration.input_type == TextInputType::Phone => {
-                assert_eq!(state.text, "draft");
+                assert_eq!(&*state.text, "draft");
                 assert_eq!(state.composing, None);
                 Some(configuration.client)
             }
@@ -780,7 +780,7 @@ fn a_closed_connection_reopens_after_tapping_another_field_with_the_same_focus_n
     frame(&mut runtime);
     assert!(runtime.take_text_input_commands().iter().any(|command| {
         matches!(command, TextInputCommand::Update { client, state }
-            if *client == before && state.text == "test")
+            if *client == before && &*state.text == "test")
     }));
     assert!(platform_call(&mut runtime, "onConnectionClosed", before));
     frame(&mut runtime);
@@ -804,7 +804,7 @@ fn a_closed_connection_reopens_after_tapping_another_field_with_the_same_focus_n
     frame(&mut runtime);
     assert!(runtime.take_text_input_commands().iter().any(|command| {
         matches!(command, TextInputCommand::Update { client, state }
-            if *client == after && state.text == "650123123")
+            if *client == after && &*state.text == "650123123")
     }));
     assert!(!platform_call(&mut runtime, "onConnectionClosed", before));
 

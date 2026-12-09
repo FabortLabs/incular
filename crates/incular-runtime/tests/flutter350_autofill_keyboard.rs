@@ -39,7 +39,7 @@ fn attach(
     controller.set_text("test");
     runtime.run_frame(bounds).unwrap();
     assert!(runtime.take_text_input_commands().iter().any(|command| {
-        matches!(command, TextInputCommand::Update { state, .. } if state.text == "test")
+        matches!(command, TextInputCommand::Update { state, .. } if &*state.text == "test")
     }));
     input_type
 }
@@ -178,7 +178,7 @@ fn both_apple_target_conventions_infer_on_the_focused_native_text_client() {
             controller.set_text("test");
             runtime.run_frame(bounds).unwrap();
             assert!(runtime.take_text_input_commands().iter().any(|command| matches!(
-                command, TextInputCommand::Update { client, state } if *client == configuration.client && state.text == "test"
+                command, TextInputCommand::Update { client, state } if *client == configuration.client && &*state.text == "test"
             )));
         }
     }
@@ -231,7 +231,7 @@ fn updating_the_live_platform_reconfigures_the_same_client_without_reopening_it(
     let commands = runtime.take_text_input_commands();
     assert!(commands.iter().any(|command| matches!(
         command, TextInputCommand::SetClient { configuration, state, .. }
-            if configuration.client == client && configuration.input_type == TextInputType::Name && state.text == "unchanged"
+            if configuration.client == client && configuration.input_type == TextInputType::Name && &*state.text == "unchanged"
     )));
     assert!(commands.iter().all(|command| !matches!(
         command,

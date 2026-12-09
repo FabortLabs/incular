@@ -382,7 +382,7 @@ impl Runtime {
                     self.hide_text_field_overlays(id);
                 }
                 self.text_input_state = Some(TextInputState {
-                    text: native.value.text.clone(),
+                    text: native.value.text.as_str().into(),
                     selection_start: native.value.selection.base,
                     selection_end: native.value.selection.extent,
                     composing: native.value.composing.map(|r| (r.start, r.end)),

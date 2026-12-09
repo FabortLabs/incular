@@ -292,7 +292,7 @@ fn a_closed_host_connection_cannot_refocus_the_retained_editor_while_a_route_cov
     assert_eq!(runtime.focused_element(), Some(target));
     assert!(runtime.take_text_input_commands().iter().any(|command| {
         matches!(command, TextInputCommand::SetClient { configuration, state, .. }
-            if configuration.client != closed && state.text == "kept")
+            if configuration.client != closed && &*state.text == "kept")
     }));
     assert_eq!(text.text(), "kept");
 }

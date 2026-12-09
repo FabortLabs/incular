@@ -361,7 +361,7 @@ fn decode_full_editing_state(
     )?;
     Ok((
         TextInputState {
-            text: text.to_owned(),
+            text: text.into(),
             selection_start: selection.base,
             selection_end: selection.extent,
             composing: composing.map(|range| (range.start, range.end)),

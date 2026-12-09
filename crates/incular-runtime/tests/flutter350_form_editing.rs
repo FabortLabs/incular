@@ -888,7 +888,7 @@ fn form_initial_text_reaches_the_focused_platform_editor_with_or_without_a_calle
                 .take_text_input_commands()
                 .iter()
                 .any(|command| matches!(
-                    command, TextInputCommand::SetClient { state, .. } if state.text == "hello"
+                    command, TextInputCommand::SetClient { state, .. } if &*state.text == "hello"
                 ))
         );
         let focus = runtime.focused_element().unwrap();
@@ -948,7 +948,7 @@ fn live_form_reset_restores_the_registered_initial_controller_value() {
             .take_text_input_commands()
             .iter()
             .any(|command| matches!(
-                command, TextInputCommand::Update { state, .. } if state.text == "Plover"
+                command, TextInputCommand::Update { state, .. } if &*state.text == "Plover"
             ))
     );
 }

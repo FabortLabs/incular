@@ -40,7 +40,7 @@ fn glyphs(runtime: &mut Runtime, at: Instant) -> Vec<u16> {
 
 fn edit(runtime: &mut Runtime, text: &str, caret: usize) {
     let _ = runtime.handle_platform_event(PlatformEvent::TextEditingState(TextInputState {
-        text: text.to_owned(),
+        text: text.into(),
         selection_start: caret,
         selection_end: caret,
         composing: None,

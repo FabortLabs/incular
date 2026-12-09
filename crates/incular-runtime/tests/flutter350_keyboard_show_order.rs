@@ -67,7 +67,7 @@ fn switching_editors_publishes_layout_and_editing_state_before_keyboard_show() {
         .position(|command| {
             matches!(
                 command, TextInputCommand::SetClient { configuration, state, .. }
-                  if configuration.client == current && state.text == "new"
+                  if configuration.client == current && &*state.text == "new"
             )
         })
         .unwrap();

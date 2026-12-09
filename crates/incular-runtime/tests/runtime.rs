@@ -186,7 +186,7 @@ fn focused_editors_publish_native_text_input_state_and_actions() {
     let commands = runtime.take_text_input_commands();
     assert!(commands.iter().any(|command| matches!(
         command,
-        incular_platform::TextInputCommand::Update { state, .. } if state.text == "hello"
+        incular_platform::TextInputCommand::Update { state, .. } if &*state.text == "hello"
     )));
 
     assert!(
