@@ -1003,9 +1003,29 @@ impl WgpuRenderer {
         initial_clip: ClipState,
         batches: &mut Vec<DrawBatch>,
     ) -> Result<(), RendererError> {
-        let mut transforms = vec![initial_transform];
-        let mut clips = vec![initial_clip];
-        let mut clip_masks: Vec<Option<ClipMask>> = vec![None];
+        // Nested groups lower recursively, each with stacks of its own.
+        let mut stacks = self.lowering_stacks.pop().unwrap_or_default();
+        stacks.transforms.push(initial_transform);
+        stacks.clips.push(initial_clip);
+        stacks.clip_masks.push(None);
+        let lowered = self.lower_commands_with(commands, scale, &mut stacks, batches);
+        stacks.clear();
+        self.lowering_stacks.push(stacks);
+        lowered
+    }
+
+    fn lower_commands_with(
+        &mut self,
+        commands: &[PaintCommand],
+        scale: f32,
+        stacks: &mut LoweringStacks,
+        batches: &mut Vec<DrawBatch>,
+    ) -> Result<(), RendererError> {
+        let LoweringStacks {
+            transforms,
+            clips,
+            clip_masks,
+        } = stacks;
         // Slots enclosing the current one; allocated only by scenes with slots.
         // Enclosing slots, with the world offset applied around each: an
         // entry includes its enclosing slots' offsets.
@@ -3840,5 +3860,24 @@ impl WgpuRenderer {
             .max(self.counters.offscreen_cached_bytes);
         self.render_cached_batches(&batches, scale, width, height, layer, label)?;
         Ok(true)
+    }
+}
+
+/// The transform, clip and clip-mask stacks of one `lower_commands_into`
+/// call, pooled on the renderer so lowering a frame does not allocate them.
+#[derive(Default)]
+pub(super) struct LoweringStacks {
+    transforms: Vec<Transform>,
+    clips: Vec<ClipState>,
+    clip_masks: Vec<Option<ClipMask>>,
+}
+
+impl LoweringStacks {
+    /// Empties the stacks, releasing the masks they hold, and keeps their
+    /// capacity.
+    fn clear(&mut self) {
+        self.transforms.clear();
+        self.clips.clear();
+        self.clip_masks.clear();
     }
 }

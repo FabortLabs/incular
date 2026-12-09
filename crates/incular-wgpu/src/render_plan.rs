@@ -116,7 +116,7 @@ pub(crate) enum DrawBatch {
         bounds: BatchBounds,
     },
     /// Kept as individual commands so cached geometry can interleave with all
-    /// other painter operations without global pipeline reordering.
+    /// other painter operations without global pipe            && self.lines().any(|line| bounds_within(other, line, pad)) reordering.
     Path {
         clip: ClipState,
         key: PathMeshKey,
@@ -2979,7 +2979,11 @@ fn union_bounds(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 #[derive(Clone, Debug)]
 pub(crate) struct GlyphCoverage {
     union: [f32; 4],
-    lines: Vec<[f32; 4]>,
+    /// The first line box, inline: most text batches are one line, and a
+    /// frame builds coverage for every text batch it lowers.
+    first: [f32; 4],
+    /// The line boxes after the first.
+    more: Vec<[f32; 4]>,
 }
 
 impl GlyphCoverage {
@@ -2990,14 +2994,15 @@ impl GlyphCoverage {
     pub(crate) fn new(glyph: [f32; 4]) -> Self {
         Self {
             union: glyph,
-            lines: vec![glyph],
+            first: glyph,
+            more: Vec::new(),
         }
     }
 
     pub(crate) fn add(&mut self, glyph: [f32; 4]) {
         self.union = union_bounds(self.union, glyph);
-        let full = self.lines.len() == Self::MAX_LINES;
-        let last = self.lines.last_mut().expect("coverage has a line");
+        let full = 1 + self.more.len() == Self::MAX_LINES;
+        let last = self.more.last_mut().unwrap_or(&mut self.first);
         // Glyphs arrive in run order. One that shares the last box's rows
         // and starts within a glyph height of it (a word space) continues
         // that line; anything else starts a new box.
@@ -3009,25 +3014,26 @@ impl GlyphCoverage {
         if same_line || full {
             *last = union_bounds(*last, glyph);
         } else {
-            self.lines.push(glyph);
+            self.more.push(glyph);
         }
     }
 
     /// Adds the coverage of another batch, line by line: as conservative
     /// as adding its glyphs, without measuring each one again.
     pub(crate) fn extend(&mut self, other: &Self) {
-        for line in &other.lines {
-            self.add(*line);
+        for line in other.lines() {
+            self.add(line);
         }
+    }
+
+    fn lines(&self) -> impl Iterator<Item = [f32; 4]> + '_ {
+        std::iter::once(self.first).chain(self.more.iter().copied())
     }
 
     /// Whether device bounds `other` come within `pad` pixels of any glyph.
     pub(crate) fn touches(&self, other: [f32; 4], pad: f32) -> bool {
         bounds_within(other, self.union, pad)
-            && self
-                .lines
-                .iter()
-                .any(|line| bounds_within(other, *line, pad))
+            && self.lines().any(|line| bounds_within(other, line, pad))
     }
 }
 

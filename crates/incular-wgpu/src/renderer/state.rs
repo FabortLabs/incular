@@ -203,6 +203,8 @@ pub struct WgpuRenderer {
     /// by the trim.
     pub(super) idle_trim_at: Option<Instant>,
     pub(super) counters: GpuCounters,
+    /// Spare stacks for `lower_commands_into`, one per nesting level.
+    pub(super) lowering_stacks: Vec<super::lowering::LoweringStacks>,
 }
 impl Deref for WgpuRenderer {
     type Target = WindowGpuState;
@@ -561,6 +563,7 @@ impl WgpuRenderer {
             instance_uploaded_to: Default::default(),
             idle_trim_at: None,
             counters: GpuCounters::default(),
+            lowering_stacks: Vec::new(),
         })
     }
     #[must_use]
