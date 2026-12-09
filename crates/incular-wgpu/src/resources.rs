@@ -1183,6 +1183,14 @@ impl SharedGpuContext {
         // only help native GPU debuggers, which Android rarely attaches.
         #[cfg(target_os = "android")]
         descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
+        // wgpu compiles compute shaders at device creation to validate
+        // indirect draws and dispatches. Incular issues neither, so skip that
+        // work unless `WGPU_VALIDATION_INDIRECT_CALL` asks for it.
+        if std::env::var_os("WGPU_VALIDATION_INDIRECT_CALL").is_none() {
+            descriptor
+                .flags
+                .remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+        }
         #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
         crate::dx12_compiler::prefer_dxc(&mut descriptor.backend_options.dx12.shader_compiler);
         if let Some(backends) = backends {
@@ -1245,14 +1253,27 @@ impl SharedGpuContext {
             }
         };
         let (device, queue) = Self::request_device(&adapter).await?;
-        crate::driver_workarounds::bootstrap_presentation(
-            &surface,
-            &adapter,
-            &device,
-            &queue,
-            transparency_mode,
-        )
-        .await?;
+        if cfg!(target_os = "windows")
+            && crate::driver_workarounds::needs_present_bootstrap(&adapter.get_info())
+        {
+            let modules = crate::pipelines::shader_modules(
+                &device,
+                "AMD presentation bootstrap",
+                crate::built_in_shaders::BOOTSTRAP_SHADER,
+                crate::bind_layouts::ResourceSet::None,
+                "vs_main",
+                "fs_main",
+            );
+            crate::driver_workarounds::bootstrap_presentation(
+                &surface,
+                &adapter,
+                &device,
+                &queue,
+                transparency_mode,
+                modules,
+            )
+            .await?;
+        }
         Ok(Self::from_device(instance, adapter, device, queue))
     }
 

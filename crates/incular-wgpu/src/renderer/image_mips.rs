@@ -2,6 +2,8 @@
 
 use super::*;
 
+use crate::bind_layouts::ResourceSet;
+
 pub(super) struct RawImageMipper {
     layout: wgpu::BindGroupLayout,
     base: wgpu::RenderPipeline,
@@ -10,40 +12,41 @@ pub(super) struct RawImageMipper {
 
 impl RawImageMipper {
     fn new(device: &wgpu::Device) -> Self {
+        let entries: Vec<_> = ResourceSet::RawImageMip
+            .layout()
+            .expect("the mip pass binds its source level")
+            .iter()
+            .map(|&(binding, kind)| crate::pipelines::layout_entry(binding, kind))
+            .collect();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("incular raw image mip source layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
+            entries: &entries,
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("incular raw image mip pipeline layout"),
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("incular raw image mip shader"),
-            source: crate::built_in_shaders::decode(crate::built_in_shaders::RAW_IMAGE_MIP_SHADER),
-        });
         let pipeline = |fragment| {
+            let (vertex_module, fragment_module) = crate::pipelines::shader_modules(
+                device,
+                "incular raw image mip shader",
+                crate::built_in_shaders::RAW_IMAGE_MIP_SHADER,
+                ResourceSet::RawImageMip,
+                "vs_main",
+                fragment,
+            );
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fragment),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
-                    module: &shader,
+                    module: &vertex_module,
                     entry_point: Some("vs_main"),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     buffers: &[],
                 },
                 fragment: Some(wgpu::FragmentState {
-                    module: &shader,
+                    module: &fragment_module,
                     entry_point: Some(fragment),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &[Some(wgpu::ColorTargetState {

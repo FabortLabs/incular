@@ -19,47 +19,39 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs, process::Command};
 
-/// The group-0 resources and fragment entry point of every shader DX12
-/// pipelines use, as the renderer's pipeline contracts pair them. A wrong
-/// entry only costs a runtime compile: the renderer looks DXIL up by shader,
-/// entry points and resources, and debug builds assert that every lookup hits.
-const SHADERS: &[(&str, ResourceSet, &str)] = &[
-    ("blend_shader", ResourceSet::DestinationBlend, "fs_clipped"),
-    ("blur_shader", ResourceSet::BlurUniforms, "fs_main"),
-    (
-        "color_matrix_shader",
-        ResourceSet::ColorMatrixUniforms,
-        "fs_main",
-    ),
-    ("composite_shader", ResourceSet::Composite, "fs_clipped"),
-    ("convex_path_shader", ResourceSet::Gradients, "fs_clipped"),
-    (
-        "filtered_image_shader",
-        ResourceSet::ColorMatrixUniforms,
-        "fs_clipped",
-    ),
-    (
-        "filtered_path_shader",
-        ResourceSet::ColorMatrixUniforms,
-        "fs_clipped",
-    ),
-    ("fixed_blend_shader", ResourceSet::Composite, "fs_main"),
-    ("image_shader", ResourceSet::Images, "fs_clipped"),
-    ("path_clip_mask_shader", ResourceSet::Gradients, "fs_main"),
-    ("path_shader", ResourceSet::Gradients, "fs_clipped"),
-    ("rect_shader", ResourceSet::None, "fs_clipped"),
-    ("resample_shader", ResourceSet::BlurUniforms, "fs_main"),
-    ("rrect_clip_mask_shader", ResourceSet::Gradients, "fs_main"),
-    ("rrect_shader", ResourceSet::Gradients, "fs_clipped"),
-    ("square_rect_shader", ResourceSet::Gradients, "fs_clipped"),
-    (
-        "straight_alpha_present_shader",
-        ResourceSet::Composite,
-        "fs_main",
-    ),
-    ("text_shader", ResourceSet::GlyphAtlas, "fs_clipped"),
-    ("vertex_mesh_shader", ResourceSet::Gradients, "fs_clipped"),
-];
+/// The group-0 resources and fragment entry points of every shader DX12
+/// pipelines use, as the renderer pairs them. `fs_clipped` also binds the
+/// soft-clip group. A wrong entry only costs a runtime compile: the renderer
+/// looks DXIL up by shader, entry points and resources, and debug builds
+/// assert that every lookup hits.
+const SHADERS: &[(&str, ResourceSet, &[&str])] = {
+    use ResourceSet::*;
+    const CLIPPED: &[&str] = &["fs_clipped"];
+    const MAIN: &[&str] = &["fs_main"];
+    &[
+        ("blend_shader", DestinationBlend, CLIPPED),
+        ("blur_shader", BlurUniforms, MAIN),
+        ("bootstrap_shader", None, MAIN),
+        ("color_matrix_shader", ColorMatrixUniforms, MAIN),
+        ("composite_shader", Composite, CLIPPED),
+        ("convex_path_shader", Gradients, CLIPPED),
+        ("filtered_image_shader", ColorMatrixUniforms, CLIPPED),
+        ("filtered_path_shader", ColorMatrixUniforms, CLIPPED),
+        ("fixed_blend_shader", Composite, MAIN),
+        ("image_shader", Images, CLIPPED),
+        ("path_clip_mask_shader", Gradients, MAIN),
+        ("path_shader", Gradients, CLIPPED),
+        ("raw_image_mip_shader", RawImageMip, &["fs_base", "fs_mip"]),
+        ("rect_shader", None, CLIPPED),
+        ("resample_shader", BlurUniforms, MAIN),
+        ("rrect_clip_mask_shader", Gradients, MAIN),
+        ("rrect_shader", Gradients, CLIPPED),
+        ("square_rect_shader", Gradients, CLIPPED),
+        ("straight_alpha_present_shader", Composite, MAIN),
+        ("text_shader", GlyphAtlas, CLIPPED),
+        ("vertex_mesh_shader", Gradients, CLIPPED),
+    ]
+};
 
 /// One shader stage to compile.
 struct Job {
@@ -85,10 +77,25 @@ impl Precompiler {
         module: &naga::Module,
         info: &naga::valid::ModuleInfo,
     ) {
-        let Some(&(_, resources, fragment)) = SHADERS.iter().find(|(shader, ..)| *shader == name)
+        let Some(&(_, resources, fragments)) = SHADERS.iter().find(|(shader, ..)| *shader == name)
         else {
             return;
         };
+        for fragment in fragments {
+            self.add_pipelines(output, name, module, info, resources, fragment);
+        }
+    }
+
+    /// Writes the HLSL of `fragment` paired with each vertex entry point.
+    fn add_pipelines(
+        &mut self,
+        output: &Path,
+        name: &str,
+        module: &naga::Module,
+        info: &naga::valid::ModuleInfo,
+        resources: ResourceSet,
+        fragment: &str,
+    ) {
         let clip = (fragment == "fs_clipped").then_some(SOFT_CLIP);
         let options = options(&[resources.layout(), clip]);
         let fragment_point = hlsl::FragmentEntryPoint::new(module, fragment)
@@ -175,7 +182,9 @@ fn options(groups: &[Option<Layout>]) -> hlsl::Options {
         // Views fill the group's descriptor table in binding order.
         for &(binding, kind) in *layout {
             let target = match kind {
-                BindingKind::FloatTexture | BindingKind::UintTexture => &mut srv,
+                BindingKind::FloatTexture
+                | BindingKind::UnfilterableTexture
+                | BindingKind::UintTexture => &mut srv,
                 BindingKind::Uniform | BindingKind::SlotTable => &mut cbv,
                 BindingKind::Sampler | BindingKind::ClipState | BindingKind::EffectParams => {
                     continue;

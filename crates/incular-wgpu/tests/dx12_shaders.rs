@@ -74,6 +74,9 @@ fn layout_entry(binding: u32, kind: BindingKind) -> wgpu::BindGroupLayoutEntry {
     };
     let ty = match kind {
         BindingKind::FloatTexture => texture(wgpu::TextureSampleType::Float { filterable: true }),
+        BindingKind::UnfilterableTexture => {
+            texture(wgpu::TextureSampleType::Float { filterable: false })
+        }
         BindingKind::UintTexture => texture(wgpu::TextureSampleType::Uint),
         BindingKind::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         BindingKind::Uniform | BindingKind::SlotTable => uniform(false),
@@ -180,10 +183,17 @@ fn precompiled_dx12_stages_match_the_hlsl_wgpu_generates() {
     for entry in dx12_shaders::PRECOMPILED {
         let group0 = entry.resources.layout().map(bind_group_layout);
         let clip = (entry.fragment == "fs_clipped").then(|| bind_group_layout(SOFT_CLIP));
+        // As the renderer lays them out: soft clips in group 1, and no
+        // groups at all for a pipeline that binds nothing.
         let groups = [group0.as_ref(), clip.as_ref()];
+        let used = match (&group0, &clip) {
+            (_, Some(_)) => 2,
+            (Some(_), None) => 1,
+            (None, None) => 0,
+        };
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &groups[..if clip.is_some() { 2 } else { 1 }],
+            bind_group_layouts: &groups[..used],
             immediate_size: 0,
         });
         let source = built_in_shaders::decode(entry.shader);

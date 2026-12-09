@@ -1325,6 +1325,7 @@ pub(crate) fn create_contract_pipeline(
         ResourceSet::BlurUniforms => Some(layouts.blur),
         ResourceSet::ColorMatrixUniforms => Some(layouts.color_matrix),
         ResourceSet::DestinationBlend => Some(layouts.destination_blend),
+        ResourceSet::RawImageMip => unreachable!("the mip pass builds its own pipelines"),
     };
     #[cfg(incular_d3d11)]
     {
@@ -1368,14 +1369,14 @@ pub(crate) fn create_contract_pipeline(
         } else {
             PipelineContract::FRAGMENT_ENTRY
         };
-        let precompiled = precompiled_modules(device, contract, vertex_entry, fragment_entry);
-        let (vertex_module, fragment_module) = precompiled.unwrap_or_else(|| {
-            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(contract.shader_module_label),
-                source: crate::built_in_shaders::decode(contract.shader),
-            });
-            (shader.clone(), shader)
-        });
+        let (vertex_module, fragment_module) = shader_modules(
+            device,
+            contract.shader_module_label,
+            contract.shader,
+            contract.resources,
+            vertex_entry,
+            fragment_entry,
+        );
         let buffers = stream_layouts(contract.streams);
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(contract.label),
@@ -2198,7 +2199,7 @@ pub(crate) fn slot_bind_group(device: &wgpu::Device, slots: &wgpu::Buffer) -> wg
 /// The wgpu entry for one binding of a shared layout. Effect passes bind one
 /// parameter block of a ring with a dynamic offset, so a whole blur records
 /// into one encoder; the clip state does the same per clip.
-fn layout_entry(binding: u32, kind: BindingKind) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn layout_entry(binding: u32, kind: BindingKind) -> wgpu::BindGroupLayoutEntry {
     let texture = |sample_type| wgpu::BindingType::Texture {
         sample_type,
         view_dimension: wgpu::TextureViewDimension::D2,
@@ -2213,6 +2214,10 @@ fn layout_entry(binding: u32, kind: BindingKind) -> wgpu::BindGroupLayoutEntry {
         BindingKind::FloatTexture => (
             wgpu::ShaderStages::FRAGMENT,
             texture(wgpu::TextureSampleType::Float { filterable: true }),
+        ),
+        BindingKind::UnfilterableTexture => (
+            wgpu::ShaderStages::FRAGMENT,
+            texture(wgpu::TextureSampleType::Float { filterable: false }),
         ),
         BindingKind::UintTexture => (
             wgpu::ShaderStages::FRAGMENT,
@@ -2238,26 +2243,28 @@ fn layout_entry(binding: u32, kind: BindingKind) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-/// The DX12 stages the build compiled for a pipeline, when there are any.
+/// The vertex and fragment modules of a built-in pipeline: the DX12 stages
+/// the build compiled when there are any, otherwise `shader` compiled by
+/// wgpu.
 #[cfg(not(incular_d3d11))]
-#[cfg_attr(
-    not(all(windows, feature = "dx12")),
-    expect(unused_variables, reason = "only DX12 has precompiled stages")
-)]
-fn precompiled_modules(
+pub(crate) fn shader_modules(
     device: &wgpu::Device,
-    contract: &PipelineContract,
+    label: &str,
+    shader: &'static [u8],
+    resources: ResourceSet,
     vertex: &str,
     fragment: &str,
-) -> Option<(wgpu::ShaderModule, wgpu::ShaderModule)> {
+) -> (wgpu::ShaderModule, wgpu::ShaderModule) {
     #[cfg(all(windows, feature = "dx12"))]
-    return crate::dx12_shaders::modules(
-        device,
-        contract.shader,
-        contract.resources,
-        vertex,
-        fragment,
-    );
+    if let Some(modules) = crate::dx12_shaders::modules(device, shader, resources, vertex, fragment)
+    {
+        return modules;
+    }
     #[cfg(not(all(windows, feature = "dx12")))]
-    None
+    let _ = (resources, vertex, fragment);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: crate::built_in_shaders::decode(shader),
+    });
+    (module.clone(), module)
 }

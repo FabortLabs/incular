@@ -18,16 +18,16 @@ pub(crate) fn needs_present_bootstrap(info: &wgpu::AdapterInfo) -> bool {
 /// See GPUOpen-Drivers/AMD-Gfx-Drivers#106 and the repository's idle probe.
 /// This runs once per device, before the application renders, on its temporary
 /// adapter-selection surface. No timer or ongoing redraw loop is installed.
+/// Callers run it only when [`needs_present_bootstrap`] holds, passing the
+/// built-in bootstrap shader's vertex and fragment modules.
 pub(crate) async fn bootstrap_presentation(
     surface: &wgpu::Surface<'_>,
     adapter: &wgpu::Adapter,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     transparency: TransparencyMode,
+    (vertex_module, fragment_module): (wgpu::ShaderModule, wgpu::ShaderModule),
 ) -> Result<(), RendererError> {
-    if !cfg!(target_os = "windows") || !needs_present_bootstrap(&adapter.get_info()) {
-        return Ok(());
-    }
     let capabilities = surface.get_capabilities(adapter);
     let mut config = surface
         .get_default_config(adapter, 1, 1)
@@ -38,15 +38,17 @@ pub(crate) async fn bootstrap_presentation(
     // Use the adapter's default presentation mode, as in the reproducer.
     surface.configure(device, &config);
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    // Precompiled stages need an explicit layout; this one binds nothing.
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("AMD presentation bootstrap"),
-        source: super::built_in_shaders::decode(super::built_in_shaders::BOOTSTRAP_SHADER),
+        bind_group_layouts: &[],
+        immediate_size: 0,
     });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("AMD presentation bootstrap"),
-        layout: None,
+        layout: Some(&layout),
         vertex: wgpu::VertexState {
-            module: &module,
+            module: &vertex_module,
             entry_point: Some("vs_main"),
             compilation_options: Default::default(),
             buffers: &[],
@@ -55,7 +57,7 @@ pub(crate) async fn bootstrap_presentation(
         depth_stencil: None,
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
-            module: &module,
+            module: &fragment_module,
             entry_point: Some("fs_main"),
             compilation_options: Default::default(),
             targets: &[Some(config.format.into())],

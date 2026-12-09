@@ -30,12 +30,12 @@ ab` for paired A/B runs (local noise is ±10% between single runs).
 
 ## Renderer
 
-- **A few DX12 pipelines still compile at runtime.** Contract pipelines
-  use build-time DXIL (`dxil.rs`), but image mips, the AMD bootstrap and
-  wgpu-core's internal validation pipelines still go through wgpu's
-  compiler. Precompiling those would let `static-dxc` (+22 MB), which now
-  only speeds them up, be dropped. Precompiling Vulkan SPIR-V the same way
-  would need the binding layout wgpu-hal's Vulkan backend assigns.
+- **`static-dxc` is nearly redundant.** Every built-in DX12 pipeline now
+  uses build-time DXIL, and apps cannot supply shaders, so the +22 MB
+  feature only helps builds made without DXC (a non-Windows host without
+  `INCULAR_DXC`, or no Windows SDK). Dropping it would simplify the DX12
+  setup. Precompiling Vulkan SPIR-V the same way would need the binding
+  layout wgpu-hal's Vulkan backend assigns.
 - **A small-image atlas is riskier than it looks.** Every sampling path in
   `image_sampling.wgsl` clamps to the *whole texture*. Packed images must
   clamp to their sub-rect or filtering bleeds the neighbour in. Worth doing

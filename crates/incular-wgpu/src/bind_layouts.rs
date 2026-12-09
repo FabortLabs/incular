@@ -13,6 +13,8 @@ pub(crate) const SLOT_TABLE_BINDING: u32 = 13;
 pub(crate) enum BindingKind {
     /// A filterable 2D float texture.
     FloatTexture,
+    /// A non-filterable 2D float texture, read with `textureLoad`.
+    UnfilterableTexture,
     /// A 2D unsigned-integer texture.
     #[cfg_attr(incular_d3d11, expect(dead_code, reason = "only soft clips bind it"))]
     UintTexture,
@@ -45,6 +47,12 @@ pub(crate) enum ResourceSet {
     BlurUniforms,
     ColorMatrixUniforms,
     DestinationBlend,
+    /// The source level of a raw image mip pass.
+    #[cfg_attr(
+        incular_d3d11,
+        expect(dead_code, reason = "only wgpu builds image mips")
+    )]
+    RawImageMip,
 }
 
 use BindingKind::*;
@@ -60,6 +68,7 @@ impl ResourceSet {
             Self::BlurUniforms => &[(0, FloatTexture), (1, Sampler), (2, EffectParams)],
             Self::ColorMatrixUniforms => &[(0, FloatTexture), (1, Sampler), (2, Uniform)],
             Self::DestinationBlend => &[(0, FloatTexture), (1, FloatTexture), (2, Sampler)],
+            Self::RawImageMip => &[(0, UnfilterableTexture)],
         })
     }
 }
