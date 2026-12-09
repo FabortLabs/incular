@@ -93,6 +93,39 @@ a version and date when publishing.
   reused buffer and returns its size. Retained `Row`s and `Column`s now reuse
   their measuring and placement buffers between frames, so resizing a
   Material screen allocates 306 times per frame instead of 934.
+- Steady-state frames allocate less. Measured per step in the profiling
+  scenarios:
+  - Layout and reconciliation take child lists, reconciled lists, keyed
+    working sets and hit-index buffers from pools on the tree. Scrolling
+    allocates 172 times per frame instead of 312, hovering 85 instead of
+    156, and scrolling slivers 250 instead of 276.
+  - `LayerTree::set_children` returns a spare, empty list for the caller's
+    next child list: its own list when nothing changed, otherwise the
+    larger of the two. The widget tree rebuilds every node's child layers
+    through one reused list.
+  - A picture repainted empty, or recorded for the first time, reuses its
+    buffer too; resizing a Material screen allocates 52 times per frame
+    instead of 178.
+  - Transient popup placement, the empty text field decoration list, the
+    world-transform ancestor path and the WGPU renderer's lowering stacks
+    stop allocating per frame, and a one-line text batch keeps its glyph
+    coverage inline.
+- Long lists and large screens do less per frame:
+  - Paint skips clean children in the parent's loop instead of entering
+    each one. Hovering a column of 2,000 buttons takes about 80 µs per
+    frame instead of 107, and scrolling it 198 µs instead of 226.
+  - Layout checks only the stateful layout builders whose revision moved,
+    instead of every one: an idle frame with 2,000 buttons takes 2.5 µs
+    instead of 17.5.
+  - A group of 16 or more semantic siblings reuses its reading order while
+    nothing it depends on changed. Hovering one of 2,000 buttons with
+    semantics on takes 270 µs instead of 503.
+  - The compositor's per-layer maps use the fast hasher, and a culled
+    subtree far from the clip costs one rectangle test, which removes the
+    17% slowdown glyph prefetching added to scrolling 10,000 rows.
+- `TextEditingController` keeps its value behind a shared pointer, so
+  notifying listeners no longer copies the text. Typing into a 290 KB
+  `TextArea` copies the document 3 times per keystroke instead of 5.
 - `incular-widgets`: application render boxes. Implement `RenderBox`
   (Flutter's `performLayout`, `computeDryLayout`, the four intrinsics,
   `computeDistanceToActualBaseline`, `computeDryBaseline`, `paint` and
@@ -573,9 +606,6 @@ a version and date when publishing.
   and compare with `&*state.text == "..."`.
 - **Breaking (`incular-widgets`):** `TextFieldInputSnapshot::text` is an
   `Arc<str>` for the same reason; migrate the same way.
-- `TextEditingController` keeps its value behind a shared pointer, so
-  notifying listeners no longer copies the text. Typing into a 290 KB
-  `TextArea` copies the document 3 times per keystroke instead of 5.
 - **Breaking (`incular-host`):** `PresentOutcome::Presented` has a new
   `sources` field. Patterns that list its fields need `sources` or `..`.
 - `incular-desktop`: on Windows and X11 a window now stays hidden until its
