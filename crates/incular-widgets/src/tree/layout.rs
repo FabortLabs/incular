@@ -1060,35 +1060,62 @@ impl WidgetTree {
         &mut self,
         reconcile_before_layout: bool,
     ) -> Result<(), TreeError> {
-        let dirty = self
-            .tracked
-            .stateful_layout_builders
-            .iter()
-            .filter_map(|id| {
-                let element = self.elements.get(id.0)?;
-                let WidgetKind::LayoutBuilder {
-                    revision: Some(revision),
-                    constraint_dependent,
-                    retained,
-                    ..
-                } = element.widget.kind()
-                else {
-                    return None;
-                };
-                (revision.get() != element.layout_builder_revision()).then(|| {
-                    // A plain stateful builder ignores its constraints, so it
-                    // rebuilds against its last ones and the new child only
-                    // dirties the layout it changes. A hovered button would
-                    // otherwise relayout every sibling in its column.
-                    let early = reconcile_before_layout
-                        && !constraint_dependent
-                        && retained
-                            .as_ref()
-                            .is_none_or(|slot| slot.rebuild_before_layout());
-                    (element.render, early)
-                })
-            })
-            .collect::<Vec<_>>();
+        let resets = super::layout_builder_resets();
+        let tracked = &mut self.tracked;
+        if tracked.stateful_revisions_stale || tracked.stateful_revisions_resets != resets {
+            tracked.stateful_revisions_stale = false;
+            tracked.stateful_revisions_resets = resets;
+            tracked.stateful_revisions.clear();
+            for &id in &tracked.stateful_layout_builders {
+                if let Some(element) = self.elements.get(id.0)
+                    && let WidgetKind::LayoutBuilder {
+                        revision: Some(revision),
+                        ..
+                    } = element.widget.kind()
+                {
+                    tracked.stateful_revisions.push(super::StatefulRevision {
+                        id,
+                        revision: Rc::clone(revision),
+                        // Never a real revision: checked in full below.
+                        seen: u64::MAX,
+                    });
+                }
+            }
+        }
+        // Most frames move no revision: one load per builder decides that.
+        let mut dirty = Vec::new();
+        for entry in &mut tracked.stateful_revisions {
+            let value = entry.revision.get();
+            if value == entry.seen {
+                continue;
+            }
+            let Some(element) = self.elements.get(entry.id.0) else {
+                continue;
+            };
+            let WidgetKind::LayoutBuilder {
+                constraint_dependent,
+                retained,
+                ..
+            } = element.widget.kind()
+            else {
+                continue;
+            };
+            if value == element.layout_builder_revision() {
+                entry.seen = value;
+                continue;
+            }
+            // Left unseen, so a builder layout skips is checked again.
+            // A plain stateful builder ignores its constraints, so it
+            // rebuilds against its last ones and the new child only
+            // dirties the layout it changes. A hovered button would
+            // otherwise relayout every sibling in its column.
+            let early = reconcile_before_layout
+                && !constraint_dependent
+                && retained
+                    .as_ref()
+                    .is_none_or(|slot| slot.rebuild_before_layout());
+            dirty.push((element.render, early));
+        }
         let Some(root) = self.root.and_then(|element| self.render_id(element)) else {
             for (render, _) in dirty {
                 self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);

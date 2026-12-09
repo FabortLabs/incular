@@ -643,6 +643,7 @@ impl Element {
 
     fn reset_layout_builder_state(&mut self) {
         if let Some(state) = self.auxiliary_state.as_mut() {
+            LAYOUT_BUILDER_RESETS.set(LAYOUT_BUILDER_RESETS.get().wrapping_add(1));
             state.layout_builder_constraints = None;
             state.layout_builder_revision = 0;
             state.preview_layout_failure = None;
@@ -2614,6 +2615,15 @@ struct TrackedElements {
     sliver_viewports: BTreeSet<ElementId>,
     advanced_scrollers: BTreeSet<ElementId>,
     stateful_layout_builders: BTreeSet<ElementId>,
+    /// `stateful_layout_builders` with each revision cell and the value the
+    /// last refresh found built, so a frame only looks closer at builders
+    /// whose revision moved. Rebuilt when `stateful_revisions_stale`.
+    stateful_revisions: Vec<StatefulRevision>,
+    /// A stateful builder was mounted, removed or given a new descriptor, or
+    /// some builder's recorded revision was reset.
+    stateful_revisions_stale: bool,
+    /// [`layout_builder_resets`] when `stateful_revisions` was rebuilt.
+    stateful_revisions_resets: u64,
     /// Mounted transparent wrappers with a newer static child descriptor.
     /// Drain before layout so paint-only updates do not dirty constraints.
     pending_static_scope_updates: BTreeSet<ElementId>,
@@ -2650,6 +2660,8 @@ struct TrackedElements {
 impl TrackedElements {
     /// `scroll_views` and `notification_listeners` slots in `track` below.
     const NOTIFICATION_INPUTS: u16 = (1 << 3) | (1 << 8);
+    /// The `stateful_layout_builders` slot in `track` below.
+    const STATEFUL_LAYOUT_BUILDER: u16 = 1 << 6;
 
     /// Files `id` in the indexes its widget and render object belong to and
     /// returns its membership, one bit per index. Only indexes whose
@@ -2848,6 +2860,10 @@ impl TrackedElements {
         if (tracked | element.tracked) & Self::NOTIFICATION_INPUTS != 0 {
             self.notification_subscriptions_dirty = true;
         }
+        // Re-filing a stateful builder may swap its revision cell.
+        if (tracked | element.tracked) & Self::STATEFUL_LAYOUT_BUILDER != 0 {
+            self.stateful_revisions_stale = true;
+        }
         tracked
     }
 
@@ -2870,6 +2886,9 @@ impl TrackedElements {
             self.child_semantics_delegates.remove(&id);
         }
         if tracked != 0 {
+            if tracked & Self::STATEFUL_LAYOUT_BUILDER != 0 {
+                self.stateful_revisions_stale = true;
+            }
             // Includes both sources and listeners. Conservatively invalidate
             // for other indexed removals too; ordinary leaves are covered by
             // the retained child-list change in `sync_render_children`.
@@ -2917,4 +2936,24 @@ struct TransientScratch {
     pending: Vec<(std::cmp::Reverse<usize>, std::cmp::Reverse<ElementId>)>,
     queued: FastHashSet<ElementId>,
     active: FastHashSet<crate::transient::TransientSurfaceId>,
+}
+
+/// One stateful layout builder as `refresh_stateful_layout_builders` last
+/// saw it.
+struct StatefulRevision {
+    id: ElementId,
+    revision: Rc<Cell<u64>>,
+    /// The revision value the element had built when last checked.
+    seen: u64,
+}
+
+thread_local! {
+    /// Counts `reset_layout_builder_state` calls that cleared a recorded
+    /// revision. A reset changes what a builder must rebuild for without
+    /// touching its revision cell, so every tree rescans its builders.
+    static LAYOUT_BUILDER_RESETS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn layout_builder_resets() -> u64 {
+    LAYOUT_BUILDER_RESETS.get()
 }
