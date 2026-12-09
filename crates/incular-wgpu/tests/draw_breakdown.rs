@@ -7,7 +7,7 @@ use std::sync::Arc;
 use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_platform::PhysicalSize;
 use incular_rendering::{
-    Brush, ClipCoverage, DisplayList, FillRule, LayerTree, PaintCommand, Path, RRect,
+    Brush, ClipCoverage, DisplayList, FillRule, GaussianBlur, LayerTree, PaintCommand, Path, RRect,
 };
 use incular_text::{TextAlign, TextEngine, TextStyle};
 use incular_wgpu::{FrameOutcome, WgpuRenderer};
@@ -93,9 +93,46 @@ fn each_draw_is_counted_under_what_it_drew() {
     assert!(draws.clip_masks >= 1, "{draws:?}");
     assert_eq!(draws.images, 0, "{draws:?}");
     assert_eq!(draws.layers, 0, "{draws:?}");
-    assert!(
-        draws.total() >= u64::from(stats.draw_calls),
+    assert_eq!(
+        draws.total(),
+        u64::from(stats.draw_calls),
         "{draws:?} vs {stats:?}"
     );
     assert_eq!(stats.rectangle_instances, 2);
+}
+
+#[test]
+fn the_frame_total_includes_offscreen_draws() {
+    let mut gpu = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for the draw breakdown: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    gpu.resize(PhysicalSize::new(200, 120));
+    let mut list = DisplayList::new();
+    list.push(PaintCommand::Rect {
+        rect: Rect::from_origin_size(Offset::new(40., 30.), Size::new(60., 40.)),
+        color: Color::rgba(200, 0, 0, 255),
+    });
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(200., 120.));
+    let mut tree = LayerTree::new();
+    let picture = tree.create_picture(list, bounds);
+    // A blur renders its child offscreen, then filters and composites it.
+    let blur = tree.create_blur(GaussianBlur::new(4., 4.));
+    tree.set_children(blur, vec![picture]);
+    tree.set_root(blur);
+    let FrameOutcome::Presented(stats) = gpu.render(&tree.flatten(), 1.).unwrap() else {
+        panic!("the frame presents");
+    };
+    let draws = stats.draw_breakdown;
+    assert!(draws.rectangles >= 1, "{draws:?}");
+    assert!(draws.total() > 1, "{draws:?}");
+    assert_eq!(
+        u64::from(stats.draw_calls),
+        draws.total(),
+        "{draws:?} vs {stats:?}"
+    );
 }

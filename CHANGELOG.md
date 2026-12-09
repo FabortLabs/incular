@@ -832,6 +832,10 @@ a version and date when publishing.
   retains its clamp bounds independently of the current factor.
 
 ### Fixed
+- `incular-wgpu`: `RenderStats::draw_calls` counted only the window pass
+  and presentation, so a frame with blurs, opacity groups or other
+  offscreen work reported fewer draws than its `draw_breakdown`, and
+  DevTools showed two different totals. It is now the breakdown's total.
 - `incular-wgpu`: the native D3D11 renderer, the default on Windows, let
   DXGI queue three frames ahead of the display instead of the one its
   surface configures, so input reached the screen up to two frames later

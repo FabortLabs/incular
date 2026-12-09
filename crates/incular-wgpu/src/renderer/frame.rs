@@ -1172,7 +1172,7 @@ impl WgpuRenderer {
             .max(u64::from(draw_calls))
             .saturating_sub(draw_breakdown.total());
         Ok(FrameOutcome::Presented(RenderStats {
-            draw_calls,
+            draw_calls: u32::try_from(draw_breakdown.total()).unwrap_or(u32::MAX),
             draw_breakdown,
             rectangle_instances: rectangles as u32,
             glyph_instances: glyphs as u32,

@@ -334,6 +334,8 @@ pub struct GpuCounters {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderStats {
+    /// Every draw this frame encoded, offscreen groups and effect passes
+    /// included: the total of [`Self::draw_breakdown`].
     pub draw_calls: u32,
     /// Every draw this frame encoded, offscreen groups and effect passes
     /// included, by what it drew.
