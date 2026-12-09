@@ -164,7 +164,9 @@ decide.
 - **Fixed: `cargo` warned on every build** about unused workspace
   dependencies (`ab_glyph`, `naga`, `sysinfo`, `incular-devtools-ui`) and
   `package.homepage` repeating `package.repository` in 36 manifests
-  (4baf068c7). Still left: `unused dependency` warnings for
+  (4baf068c7). **The cfg-gated rest is fixed too (7b4630bda):** the iOS
+  dependency moved to its target section, and the feature-gated ones say
+  why with `use <crate> as _`. Old note: `unused dependency` warnings for
   `incular-mobile` (iOS), `incular-devtools`/`incular-wgpu` in
   `incular-tests` and `windows` in `incular-wgpu` (d3d11). They are
   cfg-gated, so cargo cannot see the use from Windows; a
@@ -173,7 +175,11 @@ decide.
 - `.claude/worktrees/parity-continued` is a full old checkout inside the
   repository directory. Grep and IDE indexing hit it (my first search for
   `FrameRecordEvent` found its copies first).
-- Many working-copy files have CRLF line endings although `.gitattributes`
+- **Fixed (2026-12-09):** the 374 CRLF working copies are LF again. Every
+  committed blob was already LF, so there was nothing to renormalize or
+  commit; Windows tools that write CRLF (Python's `write_text`, some
+  editors) will bring it back file by file. Old note:
+  Many working-copy files have CRLF line endings although `.gitattributes`
   says `eol=lf`; every `git add` prints a warning per file. A one-time
   `git add --renormalize .` would end it.
 
