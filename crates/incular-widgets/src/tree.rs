@@ -2320,6 +2320,16 @@ pub struct WidgetTree {
     paint_scratch: DisplayList,
     /// Flex layout buffers, one per flex currently laying out.
     flex_scratch: Vec<layout::flex_measure::FlexScratch>,
+    /// Spare child-list copies for `layout_render_inner`, one per nesting
+    /// level of nodes with three or more children.
+    layout_child_lists: Vec<Vec<RenderObjectId>>,
+    /// Spare working sets for `reconcile_dynamic_children`, one per nesting level.
+    dynamic_child_scratch: Vec<reconciliation::DynamicChildScratch>,
+    /// Spare element-ID lists for child reconciliation.
+    element_id_lists: Vec<Vec<ElementId>>,
+    /// The last child hit index an invalidation dropped, whose buffers the
+    /// next index built reuses.
+    spare_hit_index: Cell<Option<Box<hit_index::ChildHitIndex>>>,
     proxy_repaint_regions: FastHashSet<RenderObjectId>,
     composited_layer_updates: FastHashSet<RenderObjectId>,
     /// Visit list of `update_compositor`, kept so a frame does not allocate

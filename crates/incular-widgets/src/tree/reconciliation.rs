@@ -2344,11 +2344,33 @@ impl WidgetTree {
             self.devtools_trace_end(trace);
             return Ok(true);
         }
-        let previous = self
-            .element_live(id, "retained element must remain live")
-            .children
-            .clone();
-        let desired = widget.children_refs().into_iter().collect::<Vec<_>>();
+        // Both child lists are copied out of their owners first: the old
+        // into a pooled buffer, the new onto the stack when it has at most
+        // two children, as almost every update does.
+        let mut previous = self.element_id_lists.pop().unwrap_or_default();
+        previous.extend_from_slice(
+            &self
+                .element_live(id, "retained element must remain live")
+                .children,
+        );
+        let single;
+        let pair;
+        let many: Vec<&Widget>;
+        let desired: &[&Widget] = match widget.children_refs() {
+            WidgetChildren::None | WidgetChildren::Optional(None) => &[],
+            WidgetChildren::Optional(Some(child)) | WidgetChildren::Single(child) => {
+                single = [child];
+                &single
+            }
+            WidgetChildren::Pair(first, second) => {
+                pair = [first, second];
+                &pair
+            }
+            children => {
+                many = children.into_iter().collect();
+                &many
+            }
+        };
         let reconciled = match (old.kind(), widget.kind()) {
             (
                 WidgetKind::Table {
@@ -2381,7 +2403,7 @@ impl WidgetTree {
                 )?);
                 reconciled
             }
-            _ => self.reconcile_children(id, &previous, &desired, true)?,
+            _ => self.reconcile_children(id, &previous, desired, true)?,
         };
         let missing_table_graft = matches!(
             widget.kind(),
@@ -2393,9 +2415,22 @@ impl WidgetTree {
             != self
                 .element_live(id, "retained table remains live")
                 .children;
-        if reconciled != previous || missing_table_graft {
-            self.element_live_mut(id, "retained element must remain live")
-                .children = reconciled;
+        let changed = reconciled != previous || missing_table_graft;
+        // Whichever list is no longer needed returns to the pool: the
+        // replaced children, or a reconciliation that changed nothing.
+        let spare = if changed {
+            std::mem::replace(
+                &mut self
+                    .element_live_mut(id, "retained element must remain live")
+                    .children,
+                reconciled,
+            )
+        } else {
+            reconciled
+        };
+        self.recycle_element_id_list(previous);
+        self.recycle_element_id_list(spare);
+        if changed {
             self.refresh_indexed_visibility(id);
             self.sync_render_children(id);
         } else if let Some((before, after)) = indexed_selection_change {
@@ -2620,7 +2655,8 @@ impl WidgetTree {
         let mut start = 0;
         let mut old_end = previous.len();
         let mut new_end = desired.len();
-        let mut next = Vec::with_capacity(new_end);
+        let mut next = self.element_id_lists.pop().unwrap_or_default();
+        next.reserve(new_end);
         while start < old_end && start < new_end && self.compatible(previous[start], desired[start])
         {
             let id = previous[start];
@@ -3466,10 +3502,20 @@ impl WidgetTree {
             })?;
         }
 
-        let old_children = self
-            .element_live(owner, "dynamic child owner must remain live")
-            .children
-            .clone();
+        // Element-keyed working sets come from a pool, one per nesting
+        // level: reconciling a child can reconcile its own children. An
+        // error return drops its scratch; the pool refills on demand.
+        let mut scratch = self.dynamic_child_scratch.pop().unwrap_or_default();
+        let DynamicChildScratch {
+            old_children,
+            old_positions,
+            retained,
+        } = &mut scratch;
+        old_children.extend_from_slice(
+            &self
+                .element_live(owner, "dynamic child owner must remain live")
+                .children,
+        );
         debug_assert_eq!(old_keys.len(), old_children.len());
         let existing = old_keys
             .iter()
@@ -3506,13 +3552,13 @@ impl WidgetTree {
         }
         // Old positions for move detection below. One linear pass; every
         // reuse below then classifies in O(1).
-        let old_positions: HashMap<ElementId, usize> = old_children
-            .iter()
-            .copied()
-            .enumerate()
-            .map(|(position, id)| (id, position))
-            .collect();
-        let mut retained = HashSet::with_capacity(desired.len());
+        old_positions.extend(
+            old_children
+                .iter()
+                .copied()
+                .enumerate()
+                .map(|(position, id)| (id, position)),
+        );
         let mut next_keys = Vec::with_capacity(desired.len());
         let mut next_children = Vec::with_capacity(desired.len());
         let mut provenance = Vec::with_capacity(desired.len());
@@ -3606,7 +3652,7 @@ impl WidgetTree {
             provenance.push(origin);
         }
 
-        for child in old_children {
+        for &child in old_children.iter() {
             if !retained.contains(&child) {
                 self.retire_element(child, owner);
                 if account_items {
@@ -3616,6 +3662,8 @@ impl WidgetTree {
                 self.diagnostics.items_reused += 1;
             }
         }
+        scratch.clear();
+        self.dynamic_child_scratch.push(scratch);
 
         Ok(DynamicChildResult {
             keys: next_keys,
@@ -6291,5 +6339,40 @@ impl WidgetTree {
             &mut self.diagnostics.transfer_probes,
             preserve_anchor,
         );
+    }
+}
+
+/// The element-keyed working sets of one `reconcile_dynamic_children`
+/// pass, pooled on the tree so a sliver's scroll steps do not allocate them.
+#[derive(Default)]
+pub(super) struct DynamicChildScratch {
+    old_children: Vec<ElementId>,
+    old_positions: FastHashMap<ElementId, usize>,
+    retained: FastHashSet<ElementId>,
+}
+
+impl DynamicChildScratch {
+    fn clear(&mut self) {
+        self.old_children.clear();
+        self.old_positions.clear();
+        self.retained.clear();
+    }
+}
+
+impl WidgetTree {
+    /// Returns an element-ID list to the pool `update_existing_inner` and
+    /// `reconcile_children` draw from. Long lists are dropped rather than
+    /// kept, so one large child list does not pin its capacity.
+    fn recycle_element_id_list(&mut self, mut list: Vec<ElementId>) {
+        const MAX_POOLED: usize = 32;
+        const MAX_CAPACITY: usize = 64;
+        if list.capacity() == 0
+            || list.capacity() > MAX_CAPACITY
+            || self.element_id_lists.len() >= MAX_POOLED
+        {
+            return;
+        }
+        list.clear();
+        self.element_id_lists.push(list);
     }
 }

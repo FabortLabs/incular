@@ -24,9 +24,9 @@ const MAX_CANDIDATES: usize = 8;
 pub(crate) struct ChildHitIndex {
     horizontal: bool,
     /// Spans sorted by start.
-    spans: Box<[Span]>,
+    spans: Vec<Span>,
     /// Children visited on every hit, in ascending child order.
-    always: Box<[u32]>,
+    always: Vec<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -46,8 +46,26 @@ impl ChildHitIndex {
         horizontal: bool,
         children: impl ExactSizeIterator<Item = Option<(f32, f32)>>,
     ) -> Self {
-        let mut spans = Vec::with_capacity(children.len());
-        let mut always = Vec::new();
+        let mut index = Self {
+            horizontal,
+            spans: Vec::new(),
+            always: Vec::new(),
+        };
+        index.rebuild(horizontal, children);
+        index
+    }
+
+    /// Indexes `children` like [`Self::build`], reusing this index's buffers.
+    pub(crate) fn rebuild(
+        &mut self,
+        horizontal: bool,
+        children: impl ExactSizeIterator<Item = Option<(f32, f32)>>,
+    ) {
+        self.horizontal = horizontal;
+        let Self { spans, always, .. } = self;
+        spans.clear();
+        always.clear();
+        spans.reserve(children.len());
         for (child, extent) in children.enumerate() {
             let child = u32::try_from(child).expect("a parent has fewer than 2^32 children");
             match extent {
@@ -66,14 +84,9 @@ impl ChildHitIndex {
         }
         spans.sort_by(|a, b| a.start.total_cmp(&b.start));
         let mut reach = f32::NEG_INFINITY;
-        for span in &mut spans {
+        for span in spans {
             reach = reach.max(span.end);
             span.reach = reach;
-        }
-        Self {
-            horizontal,
-            spans: spans.into_boxed_slice(),
-            always: always.into_boxed_slice(),
         }
     }
 

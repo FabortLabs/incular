@@ -3826,12 +3826,18 @@ impl WidgetTree {
         }
         let horizontal = flex.direction == Axis::Horizontal;
         Some(node.hit_index.get_or_init(|| {
-            Box::new(super::hit_index::ChildHitIndex::build(
-                horizontal,
-                node.children
-                    .iter()
-                    .map(|&child| self.child_hit_extent(child, horizontal)),
-            ))
+            let children = node
+                .children
+                .iter()
+                .map(|&child| self.child_hit_extent(child, horizontal));
+            // An index dropped by an invalidation lends its buffers.
+            match self.spare_hit_index.take() {
+                Some(mut index) => {
+                    index.rebuild(horizontal, children);
+                    index
+                }
+                None => Box::new(super::hit_index::ChildHitIndex::build(horizontal, children)),
+            }
         }))
     }
 

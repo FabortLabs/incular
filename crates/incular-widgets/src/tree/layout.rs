@@ -2204,7 +2204,10 @@ impl WidgetTree {
     pub(super) fn invalidate_child_hit_index(&mut self, parent: Option<RenderObjectId>) {
         let mut parent = parent;
         while let Some(node) = parent.and_then(|parent| self.renders.get_mut(parent.0)) {
-            node.hit_index.take();
+            if let Some(index) = node.hit_index.take() {
+                // Kept for the next index built, which reuses its buffers.
+                self.spare_hit_index.set(Some(index));
+            }
             if !matches!(node.object.kind(), RenderKind::LayoutBuilder) {
                 break;
             }
@@ -3517,10 +3520,12 @@ impl WidgetTree {
             self.prepare_advanced_children(id, constraints)?;
         }
         // Layout behaviors take `&mut self`, so the child list is copied out
-        // first; a leaf, a single child or a pair copies onto the stack.
+        // first; a leaf, a single child or a pair copies onto the stack, and
+        // a longer list into a pooled buffer (one per nesting level). An
+        // error return drops its buffer; the pool refills on demand.
         let single;
         let pair;
-        let many;
+        let mut many = self.layout_child_lists.pop().unwrap_or_default();
         let (kind, children): (_, &[RenderObjectId]) = {
             let n = self.render_live(id, "retained render must remain live");
             let children = match n.children.as_slice() {
@@ -3534,7 +3539,7 @@ impl WidgetTree {
                     &pair[..]
                 }
                 children => {
-                    many = children.to_vec();
+                    many.extend_from_slice(children);
                     &many[..]
                 }
             };
@@ -3566,6 +3571,8 @@ impl WidgetTree {
             self.compositor
                 .update_transform(layer, CoreTransform::translation(paint_offset));
         }
+        many.clear();
+        self.layout_child_lists.push(many);
         if size != geometry_before.0 {
             let parent = self
                 .render_live(id, "retained render must remain live")
