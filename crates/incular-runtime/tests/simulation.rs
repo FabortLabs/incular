@@ -221,6 +221,11 @@ fn frame_wait_and_capture_complete_only_when_the_adapter_reports_presentation() 
     }
     assert!(application.simulation_capture_pending(window));
     assert!(!capture_worker.is_finished());
+    // A frame already in flight when the capture enlisted carries none and
+    // must leave the capture pending.
+    application.complete_simulation_frame(window, true, None);
+    assert!(application.simulation_capture_pending(window));
+    assert!(!capture_worker.is_finished());
     application.complete_simulation_frame(window, true, Some(Ok(screenshot.clone())));
     assert_eq!(capture_worker.join().unwrap(), Ok(screenshot));
 }

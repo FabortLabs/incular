@@ -154,7 +154,13 @@ pub(crate) fn render_frame(
             Vec::new()
         },
         gpu: presented.then(|| renderer.gpu_frame_timings()).flatten(),
-        capture: presented.then(|| renderer.take_capture()).flatten(),
+        // Only a frame asked for a capture answers capture waiters: one already
+        // in flight when the request came must leave them pending.
+        capture: (presented && requests.capture).then(|| {
+            renderer
+                .take_capture()
+                .unwrap_or_else(|| Err("the renderer did not return a capture".into()))
+        }),
         result,
     }
 }

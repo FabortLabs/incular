@@ -355,8 +355,8 @@ impl SimulationWaiters {
     }
 
     /// Completes simulator waiters after the native renderer has presented a
-    /// frame. `capture` is supplied only when a renderer serviced a pending
-    /// capture request.
+    /// frame. `capture` is supplied only for a frame that was asked for one;
+    /// capture waiters outlive frames already in flight when they enlisted.
     pub(crate) fn complete_frame(
         &mut self,
         window_id: WindowId,
@@ -367,15 +367,13 @@ impl SimulationWaiters {
             return;
         }
         Self::settle(&mut self.frame, window_id, Ok(()));
-        let result = capture.map_or_else(
-            || {
-                Err(SimulationError::CaptureUnavailable(
-                    "the renderer did not return a capture".into(),
-                ))
-            },
-            |result| result.map_err(SimulationError::CaptureUnavailable),
-        );
-        Self::settle(&mut self.capture, window_id, result);
+        if let Some(result) = capture {
+            Self::settle(
+                &mut self.capture,
+                window_id,
+                result.map_err(SimulationError::CaptureUnavailable),
+            );
+        }
     }
 
     /// Fails simulator requests when a native frame cannot be produced.
@@ -1326,8 +1324,9 @@ impl Application {
     }
 
     /// Completes simulator waiters after the native renderer has presented a
-    /// frame. `capture` is supplied only when a renderer serviced a pending
-    /// capture request.
+    /// frame. Pass `capture` only for a frame that was asked for one (an
+    /// error when the renderer produced none); capture waiters stay pending
+    /// through frames that were already in flight when they enlisted.
     pub fn complete_simulation_frame(
         &mut self,
         window_id: WindowId,

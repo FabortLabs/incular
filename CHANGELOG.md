@@ -885,6 +885,10 @@ a version and date when publishing.
   retains its clamp bounds independently of the current factor.
 
 ### Fixed
+- `Simulation::capture` (and DevTools screenshots) could fail with "the
+  renderer did not return a capture" when a frame already rendering on the
+  compositor thread finished after the request. Only a frame that was asked
+  for the capture now answers it.
 - DevTools: the Performance view's "Other" phase was 87–89% of a frame
   because it held the renderer's CPU work (prepare, encode, submit) and
   runtime messages. Both are now their own phases, "Render" and
