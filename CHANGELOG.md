@@ -898,6 +898,8 @@ a version and date when publishing.
   retains its clamp bounds independently of the current factor.
 
 ### Fixed
+- `incular-wgpu`'s package left out `shader_source.rs`, which its build
+  script needs, so a crate packaged from it could not build.
 - `Simulation::capture` (and DevTools screenshots) could fail with "the
   renderer did not return a capture" when a frame already rendering on the
   compositor thread finished after the request. Only a frame that was asked
