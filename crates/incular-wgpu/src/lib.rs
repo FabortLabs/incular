@@ -12,6 +12,13 @@
 
 #[cfg(incular_d3d11)]
 mod d3d11;
+// `d3d11` with another backend feature renders through WGPU instead (see
+// build.rs); the optional dependency is still enabled, and unused.
+#[cfg(all(target_os = "windows", feature = "d3d11", not(incular_d3d11)))]
+use windows as _;
+// Only native WGPU pipeline creation blocks on its validation scope.
+#[cfg(any(incular_d3d11, target_arch = "wasm32"))]
+use pollster as _;
 
 mod prelude {
     pub(crate) use crate::glyph_rasterizer::RasterFont as Font;

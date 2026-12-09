@@ -5,7 +5,7 @@
 //! names `IncularSceneDelegate` as the scene delegate; each scene gets a
 //! window whose root view is a `CAMetalLayer`-backed `IncularView`. Touches,
 //! safe-area insets, scene lifecycle and a `CADisplayLink` frame pump drive a
-//! [`incular_mobile::MobileEngine`] on the main thread.
+//! `incular_mobile::MobileEngine` on the main thread.
 
 mod accessibility;
 #[cfg(target_os = "ios")]

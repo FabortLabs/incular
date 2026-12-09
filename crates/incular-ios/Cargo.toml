@@ -25,12 +25,12 @@ path = "src/lib.rs"
 
 [dependencies]
 incular-accessibility = { workspace = true }
-incular-mobile = { workspace = true }
 incular-runtime = { workspace = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 incular-config = { workspace = true }
 incular-core = { workspace = true }
+incular-mobile = { workspace = true }
 incular-platform = { workspace = true }
 incular-wgpu = { workspace = true }
 objc2 = { workspace = true }
