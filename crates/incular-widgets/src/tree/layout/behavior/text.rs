@@ -1055,6 +1055,15 @@ impl WidgetTree {
     }
 }
 
+/// The shared empty decoration list: `Arc::from([])` allocates its counts
+/// on every call, and most fields have no decorations on most layouts.
+fn no_decorations() -> Arc<[incular_text::StyledTextRun]> {
+    thread_local! {
+        static EMPTY: Arc<[incular_text::StyledTextRun]> = Arc::from([]);
+    }
+    EMPTY.with(Arc::clone)
+}
+
 /// Paint-only decoration runs. Spell-check styling takes precedence when
 /// it styled the display. Otherwise a focused, writable, visible editor
 /// uses Flutter's composing underline (not an additional border).
@@ -1086,7 +1095,7 @@ fn text_field_decorations(
         None
     };
     if composing.is_none() && !decorated(style) && spell_runs.is_none() {
-        return Arc::from([]);
+        return no_decorations();
     }
     with_text_field_display(controller, placeholder, mask, |display| {
         if let Some((text, runs)) = spell_runs
@@ -1124,7 +1133,7 @@ fn text_field_decorations(
             return decorations.into();
         }
         if !decorated(style) || controller.with_value(|value| value.text.is_empty()) {
-            return Arc::from([]);
+            return no_decorations();
         }
         run(0..display.len(), style.clone()).into_iter().collect()
     })
