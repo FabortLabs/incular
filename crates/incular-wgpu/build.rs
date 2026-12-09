@@ -7,6 +7,10 @@
 mod bind_layouts;
 #[cfg(feature = "dx12")]
 mod dxil;
+#[cfg(feature = "metal")]
+mod metallib;
+#[cfg(any(feature = "dx12", feature = "metal"))]
+mod precompile;
 mod shader_source;
 
 use std::fmt::Write as _;
@@ -14,6 +18,7 @@ use std::{env, fs, path::PathBuf};
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(incular_d3d11)");
+    println!("cargo:rustc-check-cfg=cfg(incular_precompiled)");
     let web = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32");
     let native = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && env::var_os("CARGO_FEATURE_D3D11").is_some()
@@ -26,7 +31,21 @@ fn main() {
     // wgpu's DX12 backend runs on Windows unless native Direct3D 11 replaces it.
     #[cfg(feature = "dx12")]
     let mut dx12 = (env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") && !native)
-        .then(dxil::Precompiler::default);
+        .then(dxil::Precompiler::new);
+    // wgpu's Metal backend runs on Apple platforms.
+    #[cfg(feature = "metal")]
+    let mut metal = (env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple"))
+        .then(metallib::Precompiler::new);
+    // The renderer looks precompiled pipelines up when a backend has them.
+    #[cfg(feature = "dx12")]
+    let precompiled = dx12.is_some();
+    #[cfg(not(feature = "dx12"))]
+    let precompiled = false;
+    #[cfg(feature = "metal")]
+    let precompiled = precompiled || metal.is_some();
+    if precompiled {
+        println!("cargo:rustc-cfg=incular_precompiled");
+    }
     // Read by dependents as `DEP_INCULAR_WGPU_D3D11` and `DEP_INCULAR_WGPU_OUT_DIR`.
     println!("cargo::metadata=d3d11={}", u8::from(native));
     let source_dir = PathBuf::from("src/shaders");
@@ -92,7 +111,11 @@ fn main() {
         if let Some(dx12) = &mut dx12 {
             dx12.add(&output, name, &module, &info);
         }
-        #[cfg(not(feature = "dx12"))]
+        #[cfg(feature = "metal")]
+        if let Some(metal) = &mut metal {
+            metal.add(&output, name, &module, &info);
+        }
+        #[cfg(not(any(feature = "dx12", feature = "metal")))]
         let _ = info;
         let bytes = postcard::to_allocvec(&module).expect("serialize built-in shader");
         fs::write(output.join(format!("{name}.naga")), bytes).expect("write shader IR");
@@ -118,6 +141,10 @@ pub(crate) const PRECOMPILED: &[(&[u8], &str, &[u8])] = &[
     #[cfg(feature = "dx12")]
     if let Some(dx12) = dx12 {
         dx12.finish(&output);
+    }
+    #[cfg(feature = "metal")]
+    if let Some(metal) = metal {
+        metal.finish(&output);
     }
     fs::write(output.join("built_in_shaders.rs"), bindings).expect("write shader bindings");
 }

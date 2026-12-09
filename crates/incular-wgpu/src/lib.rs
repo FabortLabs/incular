@@ -70,8 +70,6 @@ mod diagnostics;
 mod driver_workarounds;
 #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
 mod dx12_compiler;
-#[cfg(all(windows, feature = "dx12", not(incular_d3d11)))]
-mod dx12_shaders;
 mod geometry;
 mod glyph_position;
 mod glyph_rasterizer;
@@ -81,6 +79,8 @@ mod glyphs;
 mod hard_curve;
 mod memory_report;
 mod pipelines;
+#[cfg(incular_precompiled)]
+mod precompiled_shaders;
 mod render_passes;
 mod render_plan;
 mod renderer;

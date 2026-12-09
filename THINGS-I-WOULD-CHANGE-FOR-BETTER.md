@@ -30,9 +30,10 @@ ab` for paired A/B runs (local noise is ±10% between single runs).
 
 ## Renderer
 
-- **Shader precompiling stops at Direct3D.** D3D11 (FXC bytecode) and DX12
-  (DXIL) compile at build time; `static-dxc` stays for DX12 builds made
-  without DXC. Other backends, as measured on 2026-12-09:
+- **Shader precompiling covers Direct3D and Metal.** D3D11 (FXC bytecode),
+  DX12 (DXIL) and Metal (`.metallib`) compile at build time; `static-dxc`
+  stays for DX12 builds made without DXC. Other backends, as measured on
+  2026-12-09:
   - *Vulkan:* not worth it. wgpu's own path takes ~15 ms per pipeline on
     worker threads (Radeon 610M), of which naga's SPIR-V translation is
     ~10 ms. Passing build-time SPIR-V through instead made about half the
@@ -41,10 +42,11 @@ ab` for paired A/B runs (local noise is ±10% between single runs).
     driver's ISA compile, which the driver caches; a persisted
     `wgpu::PipelineCache` (what Impeller does on Android) is the lever
     worth measuring on Android.
-  - *Metal:* the real candidate. Metal compiles MSL source at runtime;
-    Impeller ships `.metallib` built with `xcrun metal`. It needs a macOS
-    build host with Xcode, the register layout wgpu-hal's Metal backend
-    assigns (like `dxil.rs`), and a Mac to verify.
+  - *Metal:* built (`metallib.rs`) but not yet run on a Mac: the MSL and
+    the macOS and iOS builds were checked from Windows only. Before
+    relying on it, build on a Mac with Xcode, run the
+    `incular_wgpu::precompiled_shaders` test and the pixel tests, and time
+    first frames against a build without Xcode (which compiles at runtime).
   - *GL, WebGL and WebGPU:* nothing to precompile. Drivers and browsers
     only take source (GLSL/WGSL), and wgpu-core ignores GLSL passthrough.
     Impeller's GLES backend ships GLSL for the same reason.

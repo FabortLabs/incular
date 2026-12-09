@@ -41,9 +41,17 @@ generate for each pipeline's layout (`dxil.rs`, from the layouts in
 the renderer passes the bytecode to wgpu as a passthrough shader (~0.75 MB
 of the binary). DXC comes from `INCULAR_DXC` (a path to `dxc.exe`) or the
 newest Windows SDK; builds without either compile at runtime as before.
-The `dx12_shaders` test checks the build's HLSL against what wgpu
+The `precompiled_shaders` test checks the build's HLSL against what wgpu
 generates for the same pipelines, so a wgpu upgrade that changes its
 register layout fails the test instead of binding wrong resources.
+
+Metal builds do the same with Metal libraries (`metallib.rs`): the build
+writes the MSL wgpu would generate for each pipeline's slots and, on a
+macOS build host with Xcode, compiles it for MSL 2.3 with `xcrun metal`.
+Vertex stages read their attributes as stage inputs, so the libraries do
+not depend on vertex buffer layouts. macOS 11 and iOS 14 or newer load
+them; older systems, and builds made without Xcode, compile at runtime.
+This path has only been checked from Windows so far, not run on a Mac.
 
 wgpu's indirect-call validation is off, since the renderer never draws
 indirectly; it would compile two compute shaders at device creation. Set

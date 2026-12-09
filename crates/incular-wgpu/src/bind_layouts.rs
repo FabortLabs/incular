@@ -33,6 +33,14 @@ pub(crate) enum BindingKind {
     SlotTable,
 }
 
+impl BindingKind {
+    /// Whether the vertex stage binds it; every other binding is visible to
+    /// the fragment stage only. Metal numbers each stage's slots separately.
+    pub(crate) const fn vertex_visible(self) -> bool {
+        matches!(self, Self::SlotTable)
+    }
+}
+
 /// A layout's bindings, in increasing binding order.
 pub(crate) type Layout = &'static [(u32, BindingKind)];
 

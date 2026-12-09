@@ -1314,10 +1314,11 @@ impl SharedGpuContext {
         {
             required_features |= wgpu::Features::TIMESTAMP_QUERY;
         }
-        // Built-in DX12 pipelines pass precompiled DXIL to the driver.
-        #[cfg(all(windows, feature = "dx12"))]
+        // Built-in pipelines pass precompiled DXIL or Metal libraries to the
+        // driver.
+        #[cfg(incular_precompiled)]
         {
-            required_features |= crate::dx12_shaders::required_features(adapter);
+            required_features |= crate::precompiled_shaders::required_features(adapter);
         }
         // The common UI path needs far fewer live descriptors. Applications
         // retaining unusually many bind groups can opt back into a larger

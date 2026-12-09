@@ -21,6 +21,11 @@ a version and date when publishing.
   in ~2.5 s with FXC (it timed out at 30 s before). The build finds DXC
   through `INCULAR_DXC` or the Windows SDK and otherwise compiles at
   runtime as before; it adds ~0.75 MB to the binary.
+- macOS and iOS builds made on a Mac with Xcode embed every built-in
+  pipeline as a Metal library (MSL 2.3) and pass it to the driver on
+  macOS 11 / iOS 14 or newer, so Metal windows skip MSL compiles the way
+  Impeller does. Builds without Xcode compile at runtime as before. Not yet
+  verified on Apple hardware.
 - wgpu backends no longer compile wgpu's indirect-draw validation shaders
   when the device is created, since Incular never draws indirectly (device
   creation went from ~25 ms to ~8 ms on a Radeon 610M with FXC). Set

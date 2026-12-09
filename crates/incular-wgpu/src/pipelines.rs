@@ -2210,42 +2210,33 @@ pub(crate) fn layout_entry(binding: u32, kind: BindingKind) -> wgpu::BindGroupLa
         has_dynamic_offset,
         min_binding_size: wgpu::BufferSize::new(min_binding_size),
     };
-    let (visibility, ty) = match kind {
-        BindingKind::FloatTexture => (
-            wgpu::ShaderStages::FRAGMENT,
-            texture(wgpu::TextureSampleType::Float { filterable: true }),
-        ),
-        BindingKind::UnfilterableTexture => (
-            wgpu::ShaderStages::FRAGMENT,
-            texture(wgpu::TextureSampleType::Float { filterable: false }),
-        ),
-        BindingKind::UintTexture => (
-            wgpu::ShaderStages::FRAGMENT,
-            texture(wgpu::TextureSampleType::Uint),
-        ),
-        BindingKind::Sampler => (
-            wgpu::ShaderStages::FRAGMENT,
-            wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-        ),
-        BindingKind::Uniform => (wgpu::ShaderStages::FRAGMENT, uniform(false, 0)),
-        BindingKind::ClipState => (wgpu::ShaderStages::FRAGMENT, uniform(true, 16)),
-        BindingKind::EffectParams => (
-            wgpu::ShaderStages::FRAGMENT,
-            uniform(true, size_of::<GpuBlurParams>() as u64),
-        ),
-        BindingKind::SlotTable => (wgpu::ShaderStages::VERTEX, uniform(false, SLOT_TABLE_BYTES)),
+    let ty = match kind {
+        BindingKind::FloatTexture => texture(wgpu::TextureSampleType::Float { filterable: true }),
+        BindingKind::UnfilterableTexture => {
+            texture(wgpu::TextureSampleType::Float { filterable: false })
+        }
+        BindingKind::UintTexture => texture(wgpu::TextureSampleType::Uint),
+        BindingKind::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        BindingKind::Uniform => uniform(false, 0),
+        BindingKind::ClipState => uniform(true, 16),
+        BindingKind::EffectParams => uniform(true, size_of::<GpuBlurParams>() as u64),
+        BindingKind::SlotTable => uniform(false, SLOT_TABLE_BYTES),
     };
     wgpu::BindGroupLayoutEntry {
         binding,
-        visibility,
+        visibility: if kind.vertex_visible() {
+            wgpu::ShaderStages::VERTEX
+        } else {
+            wgpu::ShaderStages::FRAGMENT
+        },
         ty,
         count: None,
     }
 }
 
-/// The vertex and fragment modules of a built-in pipeline: the DX12 stages
-/// the build compiled when there are any, otherwise `shader` compiled by
-/// wgpu.
+/// The vertex and fragment modules of a built-in pipeline: the stages the
+/// build compiled for this backend when there are any (DXIL on DX12, Metal
+/// libraries on Apple), otherwise `shader` compiled by wgpu.
 #[cfg(not(incular_d3d11))]
 pub(crate) fn shader_modules(
     device: &wgpu::Device,
@@ -2255,12 +2246,13 @@ pub(crate) fn shader_modules(
     vertex: &str,
     fragment: &str,
 ) -> (wgpu::ShaderModule, wgpu::ShaderModule) {
-    #[cfg(all(windows, feature = "dx12"))]
-    if let Some(modules) = crate::dx12_shaders::modules(device, shader, resources, vertex, fragment)
+    #[cfg(incular_precompiled)]
+    if let Some(modules) =
+        crate::precompiled_shaders::modules(device, shader, resources, vertex, fragment)
     {
         return modules;
     }
-    #[cfg(not(all(windows, feature = "dx12")))]
+    #[cfg(not(incular_precompiled))]
     let _ = (resources, vertex, fragment);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),

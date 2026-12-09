@@ -30,8 +30,6 @@ mod destination_composition_frames;
 mod draw_breakdown;
 #[path = "driver_workarounds.rs"]
 mod driver_workarounds;
-#[path = "dx12_shaders.rs"]
-mod dx12_shaders;
 #[path = "effect_sampling.rs"]
 mod effect_sampling;
 #[path = "elliptical_rrect_clip.rs"]
@@ -136,6 +134,8 @@ mod picture_batches;
 mod picture_destination_clip;
 #[path = "pipeline_contracts.rs"]
 mod pipeline_contracts;
+#[path = "precompiled_shaders.rs"]
+mod precompiled_shaders;
 #[path = "projective_group_readback.rs"]
 mod projective_group_readback;
 #[path = "renderer.rs"]
