@@ -25,6 +25,15 @@ decide.
   otherwise. Needs its own careful pass with the semantics parity tests;
   I did not start it overnight because a half-done version would change
   reading order.
+- **Partly fixed (2026-12-09): the sibling sort.** Groups of 16 or more
+  siblings now keep their reading order between passes, reused while the
+  child list, reading direction, semantic geometry and sort keys stand
+  still. A hover with semantics on: 503 → 270 µs. Still open: a scroll
+  step recomputes world-space bounds for every visible node (~1.8 ms),
+  because each node stores absolute bounds; storing them relative to the
+  parent, as Flutter does, would make a scroll touch one transform.
+  `retained_semantic_edges` and `semantics_hidden` still scan every
+  sibling of a dirty child.
 
 ## Measurement and tooling
 
@@ -224,7 +233,7 @@ steady state. perf2's `mem` mode (`.tmp/perf2`, `perf2 <scenario> mem`,
   allocations per frame. A flex of three or more children still allocates
   its `ChildOffsets::Many` vector; storing offsets in the render node's
   existing child storage would remove that too.
-- **Still allocating on every layout, even a hover:**
+- **Fixed (2026-12-09), was still allocating on every layout, even a hover:**
   `resolve_transient_placements` (`tree/retained.rs:637-651`) collects all
   transient portals into a fresh `Vec`, a `HashSet` of the same and an
   `active` `HashSet` (12.6 KB, 3 allocations per frame on the material
@@ -232,8 +241,10 @@ steady state. perf2's `mem` mode (`.tmp/perf2`, `perf2 <scenario> mem`,
   could be scratch fields on `WidgetTree`, and the whole pass could be
   skipped when no portal and no anchor moved. It also uses std SipHash
   `HashSet`s; `FastHashSet` fits.
-- `text_field_decorations` allocates per text field per layout.
-  `ChildHitIndex::build` allocates once per index rebuild, which is fine.
+- **Fixed (2026-12-09):** `text_field_decorations` allocated per text field
+  per layout (it now shares one empty list), and `ChildHitIndex::build`
+  allocated two buffers per rebuild (an invalidated index now lends its
+  buffers to the next one).
 - **Rebuild allocations** (material rebuild: 13.7k per frame for 25 rows)
   are dominated by widget construction (`Widget::semantics`,
   `Container::build_widget`, `Widget::from_node`), and by reactive
@@ -268,3 +279,64 @@ steady state. perf2's `mem` mode (`.tmp/perf2`, `perf2 <scenario> mem`,
   registration) is what would remove those allocations; it touches the
   pruning logic in `context.rs`, so I left it. The patch is in
   `.tmp/observers-attempt.patch`.
+
+## Second batch (2026-12-09)
+
+Ten more fixes, each measured with perf2 (`NOSEM=1 ... mem` unless noted)
+or the `frame_allocations` bench:
+
+1. **Transient placement buffers reused.** `resolve_transient_placements`
+   keeps its work lists on the tree and sorts with `sort_unstable`.
+2. **No allocation for a text field without decorations.**
+3. **Stateful layout builders: only those whose revision moved are
+   checked.** The tree mirrors each builder's revision cell; idle frames
+   went from 17.5 to 2.5 µs.
+4. **Pictures repaint in place between empty and recorded.** Material
+   hover: 3 → 0 allocations per frame.
+5. **Semantic reading order reused for large sibling groups** (see the top
+   section). Hover with semantics: 503 → 270 µs.
+6. **Renderer lowering stacks pooled, and a text batch's first coverage
+   line kept inline.** `frame_allocations`: 93 → 88 per list frame,
+   111 → 107 with vector icons.
+7. **Layout child-list copies pooled.** A node with three or more children
+   no longer copies its child list into a fresh `Vec` on every layout.
+8. **Dynamic-child reconciliation working sets pooled.** A sliver scroll
+   step: 276 → 267 allocations, 69.6 → 65.3 KB.
+9. **Child reconciliation lists pooled.** Every update of an element with
+   children copied its old list, collected its new widgets and built a
+   reconciled list, dropped when nothing changed. The old list and the
+   result now come from a pool, and the new widgets sit on the stack when
+   there are at most two. Scroll: 312 → 183 allocations per step; hover:
+   156 → 85.
+10. **Child hit index buffers reused.** Material resize: 51 → 49
+    allocations, 23.8 → 15.8 KB per frame.
+
+Found and not fixed:
+
+- **`RenderObjectPayload::replace_kind` allocates a new `Rc<RenderKind>`
+  per changed render kind.** It cannot reuse the old one because
+  `update_existing_inner` holds the old kind for comparisons after the
+  update. Reworking those comparisons to happen before the update would
+  let the slot be reused.
+- **Sliver layouts return fresh `Vec<SliverChildLayout>` lists** every
+  layout (`scrolling/layout.rs:552` and `:5460`, ~10 KB each per scroll
+  step). Reusing them means changing the sliver layout protocol to fill a
+  caller's buffer.
+- **`validate_layout_builder_child` walks the whole built subtree** on
+  every layout-builder rebuild, with a heap stack. Flutter only checks
+  `built == widget`, and only in debug builds. Matching that would remove
+  the walk, but it would also change which mistakes are reported, so it
+  needs a decision.
+- **`sync_render_children` collects child layers into a fresh `Vec`** that
+  the compositor drops when the children did not change (5 per sliver
+  scroll step). Comparing against the compositor before collecting, or
+  having it return the spare vector, would remove that.
+- **Typing clones the whole text twice per keystroke** (`notify_value` in
+  `editing.rs` and the undo `record` in `undo.rs`). An `Arc<str>` for the
+  text would make both reference bumps.
+- **`BoxDecoration` is 616 bytes, 344 of them the `image` field.** Boxing
+  the image would shrink every decorated widget; it is a public field, so
+  that is a breaking change.
+- **Revisions are raw `u64` counters** bumped in about 200 places. A
+  `Revision` newtype with one `bump` method would make wrapping and
+  comparison consistent.
