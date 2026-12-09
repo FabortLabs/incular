@@ -541,3 +541,57 @@ fn an_inactive_subtree_cannot_block_external_semantics() {
         assert_eq!(labelled(&tree, "external").is_some(), exposes_external);
     }
 }
+
+/// A large sibling group keeps its reading order between passes only while
+/// nothing it was sorted by changed: a moved child and new sort keys both
+/// reorder it.
+#[test]
+fn a_large_sibling_group_reorders_after_a_move_or_new_sort_keys() {
+    const COUNT: usize = 24;
+    let labels = |order: &[usize]| order.iter().map(|i| format!("b{i}")).collect::<Vec<_>>();
+    let translation = TranslationController::new();
+    let group = |keys: &dyn Fn(usize) -> f64| {
+        let cells = (0..COUNT)
+            .map(|index| {
+                let cell = Widget::from(
+                    button(&format!("b{index}")).sort_key(OrdinalSortKey::new(keys(index))),
+                );
+                let cell = if index == 0 {
+                    Widget::translate(translation.clone(), cell)
+                } else {
+                    cell
+                };
+                Widget::from(Positioned::new(cell).left(5. * index as f32).top(5.))
+            })
+            .collect::<Vec<_>>();
+        Directionality::new(
+            TextDirection::Ltr,
+            Semantics::new(Stack::new(cells))
+                .label("large group")
+                .container(true)
+                .explicit_child_nodes(true),
+        )
+    };
+    let mut tree = mounted(group(&|_| 0.));
+    let ascending = (0..COUNT).collect::<Vec<_>>();
+    assert_eq!(child_labels(&tree, "large group"), labels(&ascending));
+
+    // A pass that re-collects the group without moving anything keeps it.
+    tree.update_semantics();
+    assert_eq!(child_labels(&tree, "large group"), labels(&ascending));
+
+    translation.set_offset(Offset::new(500., 0.));
+    tree.update_compositor(Instant::now()).unwrap();
+    tree.update_semantics();
+    let moved = (1..COUNT).chain([0]).collect::<Vec<_>>();
+    assert_eq!(child_labels(&tree, "large group"), labels(&moved));
+
+    let root = tree.root().expect("mounted root");
+    tree.update(root, group(&|index| -(index as f64)).into())
+        .expect("update the group");
+    tree.layout(Constraints::tight(Size::new(240.0, 160.0)))
+        .expect("layout the group");
+    tree.update_semantics();
+    let descending = (0..COUNT).rev().collect::<Vec<_>>();
+    assert_eq!(child_labels(&tree, "large group"), labels(&descending));
+}

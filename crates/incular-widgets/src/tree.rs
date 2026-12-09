@@ -2307,6 +2307,10 @@ pub struct WidgetTree {
     child_configuration_routes: semantics::child_configurations::ChildConfigurationRoutes,
     /// Whether the semantics pass runs; see [`WidgetTree::set_semantics_enabled`].
     semantics_enabled: bool,
+    /// Bumped by every semantic mark that can move a node, and by a full
+    /// collection: cached sibling reading orders are valid only while it
+    /// stands.
+    semantic_geometry_epoch: u64,
     // Only size-dependent CustomPainter regions observe this demand.
     painter_semantics_demand: OnceCell<PainterSemanticsDemand>,
     /// The focused editor whose host clipboard permits semantic Paste.
@@ -2624,6 +2628,12 @@ struct TrackedElements {
     stateful_revisions_stale: bool,
     /// [`layout_builder_resets`] when `stateful_revisions` was rebuilt.
     stateful_revisions_resets: u64,
+    /// Elements whose widget declares a semantic sort key, a route barrier
+    /// or a preserved child order: the inputs of sibling reading order
+    /// besides geometry.
+    semantic_order_inputs: BTreeSet<ElementId>,
+    /// Bumped when such an element is filed, re-filed or dropped.
+    semantic_order_epoch: u64,
     /// Mounted transparent wrappers with a newer static child descriptor.
     /// Drain before layout so paint-only updates do not dirty constraints.
     pending_static_scope_updates: BTreeSet<ElementId>,
@@ -2689,6 +2699,15 @@ impl TrackedElements {
             self.notification_subscriptions_dirty = true;
         }
         let semantics = element.widget.semantic_properties();
+        if semantics.navigation_barrier_after_content
+            || semantics.preserves_semantic_child_order
+            || semantics::widget_sort_key(&element.widget).is_some()
+        {
+            self.semantic_order_inputs.insert(id);
+            self.semantic_order_epoch += 1;
+        } else if !self.semantic_order_inputs.is_empty() && self.semantic_order_inputs.remove(&id) {
+            self.semantic_order_epoch += 1;
+        }
         if semantics.traversal_parent.is_some() || semantics.traversal_child.is_some() {
             self.semantic_traversal_links.insert(id);
         } else if !self.semantic_traversal_links.is_empty() {
@@ -2870,6 +2889,9 @@ impl TrackedElements {
     /// Drops `id` from every index; `tracked` is its recorded membership.
     /// An element filed nowhere, as most are, costs nothing.
     fn untrack(&mut self, id: ElementId, tracked: u16) {
+        if !self.semantic_order_inputs.is_empty() && self.semantic_order_inputs.remove(&id) {
+            self.semantic_order_epoch += 1;
+        }
         if !self.sensitive_content_scopes.is_empty() {
             self.sensitive_content_scopes.remove(&id);
         }

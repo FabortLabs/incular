@@ -3288,6 +3288,9 @@ impl WidgetTree {
     /// mark, left on a subtree that pass consumed without visiting, vouches
     /// for nothing and the walk continues past it.
     pub(super) fn mark_render_semantics(&mut self, id: RenderObjectId, scope: SemanticsDirty) {
+        if scope.own_bounds() {
+            self.semantic_geometry_epoch += 1;
+        }
         let Some(node) = self.renders.get_mut(id.0) else {
             return;
         };

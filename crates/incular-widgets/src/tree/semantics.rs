@@ -488,6 +488,32 @@ pub(super) struct SemanticsScratch {
     top_level_retained: bool,
     named_traversal_detached: Vec<SemanticNodeId>,
     invalid_traversal_parent: Option<(ElementId, ElementId)>,
+    /// The reading order of large sibling groups, reused while nothing
+    /// it was computed from changed.
+    sibling_orders: FastHashMap<ElementId, SiblingOrder>,
+    /// One sibling group while it is reordered.
+    reordered: Vec<(u32, u32, ElementId)>,
+}
+
+/// Groups with fewer siblings are sorted every pass.
+const SIBLING_ORDER_CACHE_MIN: usize = 16;
+/// Parents whose order is kept at once; the cache restarts when full.
+const SIBLING_ORDER_CACHE_CAPACITY: usize = 64;
+
+/// A sibling group's reading order as last computed. Reading order
+/// depends on the children, their placement relative to the parent, their
+/// sort keys and route barriers, the parent's order policy and its
+/// reading direction. Placement and the order inputs are covered by tree
+/// counters that any change to them bumps.
+#[derive(Default)]
+struct SiblingOrder {
+    /// The children in visit order.
+    children: Vec<ElementId>,
+    direction: Option<TextDirection>,
+    geometry_epoch: u64,
+    inputs_epoch: u64,
+    /// For each reading position, the child's index in visit order.
+    order: Vec<u32>,
 }
 
 impl WidgetTree {
@@ -823,6 +849,10 @@ impl WidgetTree {
     /// every entered element that has semantics and an edge for every
     /// semantic node (collected or retained) under its semantic parent.
     fn collect_semantics(&mut self, root: ElementId, full: bool, scratch: &mut SemanticsScratch) {
+        if full {
+            // Marks may have been skipped while nothing collected.
+            self.semantic_geometry_epoch += 1;
+        }
         let SemanticsScratch {
             visits,
             builds,
@@ -1233,6 +1263,8 @@ impl WidgetTree {
             detached,
             named_traversal_detached,
             top_level_retained,
+            sibling_orders,
+            reordered,
             ..
         } = scratch;
         // Allocate stable IDs for every new node before wiring any edges, so
@@ -1299,7 +1331,7 @@ impl WidgetTree {
         // Edges were recorded in visit order, so sorting by parent keeps
         // each child list in logical order. Top-level edges sort last.
         edges.sort_unstable_by_key(|&(parent, sequence, _)| (parent, sequence));
-        self.sort_sibling_groups(edges, builds, traversal_items);
+        self.sort_sibling_groups(edges, builds, traversal_items, sibling_orders, reordered);
         attached.clear();
         attached.extend(
             edges
@@ -1332,7 +1364,11 @@ impl WidgetTree {
                     .iter()
                     .map(|(_, _, child)| semantic_id(&self.semantic_ids, child)),
             );
-            if let Some(old) = self.semantics.node(id) {
+            // Every child of an unchanged list is attached again; most
+            // re-collected parents keep their list.
+            if let Some(old) = self.semantics.node(id)
+                && old.children != **child_ids
+            {
                 let pane = self.viewport_semantic_panes.get(&element);
                 detached.extend(
                     old.children
@@ -2890,12 +2926,22 @@ impl WidgetTree {
     /// `SemanticsNode._childrenInTraversalOrder` does: siblings form runs of
     /// compatible sort keys, a keyed run is ordered by key (ties keep widget
     /// order), and an unkeyed run keeps its place.
+    ///
+    /// A large group whose inputs did not change since the last pass takes
+    /// its previous order: one changed child re-collects its parent's whole
+    /// child list, and sorting it costs a relative transform per sibling.
     fn sort_sibling_groups(
         &self,
         edges: &mut [(u32, u32, ElementId)],
         builds: &[Collected],
         traversal_items: &mut Vec<TraversalItem>,
+        orders: &mut FastHashMap<ElementId, SiblingOrder>,
+        reordered: &mut Vec<(u32, u32, ElementId)>,
     ) {
+        let epochs = (
+            self.semantic_geometry_epoch,
+            self.tracked.semantic_order_epoch,
+        );
         let mut start = 0;
         while start < edges.len() {
             let parent = edges[start].0;
@@ -2905,40 +2951,87 @@ impl WidgetTree {
                     .take_while(|(group, _, _)| *group == parent)
                     .count();
             if end - start > 1 {
-                if let Some(parent) = builds.get(parent as usize).map(Collected::element)
-                    && let Some(direction) = self.semantic_reading_direction(parent)
-                    && !self.elements.get(parent.0).is_some_and(|entry| {
-                        entry
-                            .widget
-                            .semantic_properties()
-                            .preserves_semantic_child_order
-                    })
-                {
-                    self.sort_by_reading_order(
-                        parent,
-                        direction,
-                        &mut edges[start..end],
-                        traversal_items,
-                    );
-                }
+                let parent = builds.get(parent as usize).map(Collected::element);
+                let direction = parent.and_then(|parent| self.semantic_reading_direction(parent));
+                let cached = parent.filter(|_| end - start >= SIBLING_ORDER_CACHE_MIN);
                 let group = &mut edges[start..end];
-                self.sort_sibling_group(group);
-                // A modal's labeled dismissal follows its content for
-                // accessibility traversal, but the original edge sequence
-                // still drives point dispatch and blocking below the veil.
-                let is_route_barrier = |&(_, _, element): &(u32, u32, ElementId)| {
-                    self.elements.get(element.0).is_some_and(|entry| {
-                        entry
-                            .widget
-                            .semantic_properties()
-                            .navigation_barrier_after_content
-                    })
-                };
-                if group.iter().any(is_route_barrier) {
-                    group.sort_by_key(is_route_barrier);
+                if let Some(order) = cached.and_then(|parent| orders.get(&parent))
+                    && order.direction == direction
+                    && (order.geometry_epoch, order.inputs_epoch) == epochs
+                    && order.children.len() == group.len()
+                    && order
+                        .children
+                        .iter()
+                        .zip(group.iter())
+                        .all(|(child, (_, _, element))| child == element)
+                {
+                    reordered.clear();
+                    reordered.extend(order.order.iter().map(|&index| group[index as usize]));
+                    group.copy_from_slice(reordered);
+                } else {
+                    // Edges arrive in visit order, by ascending sequence.
+                    reordered.clear();
+                    reordered.extend_from_slice(group);
+                    self.sort_sibling_group_fully(parent, direction, group, traversal_items);
+                    if let Some(parent) = cached {
+                        if orders.len() >= SIBLING_ORDER_CACHE_CAPACITY
+                            && !orders.contains_key(&parent)
+                        {
+                            orders.clear();
+                        }
+                        let order = orders.entry(parent).or_default();
+                        order.children.clear();
+                        order
+                            .children
+                            .extend(reordered.iter().map(|&(_, _, element)| element));
+                        order.order.clear();
+                        order.order.extend(group.iter().map(|&(_, sequence, _)| {
+                            let index = reordered
+                                .binary_search_by_key(&sequence, |&(_, sequence, _)| sequence)
+                                .expect("a reordered edge comes from its group");
+                            u32::try_from(index).expect("a group has fewer than 2^32 children")
+                        }));
+                        order.direction = direction;
+                        (order.geometry_epoch, order.inputs_epoch) = epochs;
+                    }
                 }
             }
             start = end;
+        }
+    }
+
+    fn sort_sibling_group_fully(
+        &self,
+        parent: Option<ElementId>,
+        direction: Option<TextDirection>,
+        group: &mut [(u32, u32, ElementId)],
+        traversal_items: &mut Vec<TraversalItem>,
+    ) {
+        if let Some(parent) = parent
+            && let Some(direction) = direction
+            && !self.elements.get(parent.0).is_some_and(|entry| {
+                entry
+                    .widget
+                    .semantic_properties()
+                    .preserves_semantic_child_order
+            })
+        {
+            self.sort_by_reading_order(parent, direction, group, traversal_items);
+        }
+        self.sort_sibling_group(group);
+        // A modal's labeled dismissal follows its content for
+        // accessibility traversal, but the original edge sequence
+        // still drives point dispatch and blocking below the veil.
+        let is_route_barrier = |&(_, _, element): &(u32, u32, ElementId)| {
+            self.elements.get(element.0).is_some_and(|entry| {
+                entry
+                    .widget
+                    .semantic_properties()
+                    .navigation_barrier_after_content
+            })
+        };
+        if group.iter().any(is_route_barrier) {
+            group.sort_by_key(is_route_barrier);
         }
     }
 
@@ -5808,7 +5901,7 @@ fn semantics_hidden(entry: &Element) -> bool {
 type TraversalSortKey<'a> = incular_semantics::SemanticsSortKeyRef<'a>;
 
 /// The sort key a widget's explicit semantics declares, if any.
-fn widget_sort_key(widget: &Widget) -> Option<TraversalSortKey<'_>> {
+pub(super) fn widget_sort_key(widget: &Widget) -> Option<TraversalSortKey<'_>> {
     let state = &widget.semantic_properties().explicit.as_ref()?.state;
     state
         .custom_sort_key

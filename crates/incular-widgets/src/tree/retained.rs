@@ -163,6 +163,7 @@ impl WidgetTree {
             semantics_scratch: Default::default(),
             child_configuration_routes: Default::default(),
             semantics_enabled: true,
+            semantic_geometry_epoch: 0,
             painter_semantics_demand: OnceCell::new(),
             semantic_pasteable_editor: None,
             paint_scratch: DisplayList::new(),
