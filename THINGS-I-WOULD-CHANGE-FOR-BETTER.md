@@ -30,6 +30,20 @@ ab` for paired A/B runs (local noise is ±10% between single runs).
 
 ## Renderer
 
+- **On Windows DX12 the first frame waits 10–35 s for shader compiles.**
+  wgpu's `Dx12Compiler::Auto` uses static DXC when built in, then
+  `dxcompiler.dll` on `PATH`, then FXC. Incular ships neither DXC, so every
+  app compiles with FXC: 5–13 s per pipeline (~23 s before the playground's
+  first frame, ~33 s for DevTools, longer under load), shown as "Not
+  Responding". It is also why `devtools_visual_review` timed out: its
+  30 s reply timeout ends before the first frame. With the Windows SDK's
+  `dxcompiler.dll` on `PATH` and `WGPU_DX12_COMPILER=dxc` the same
+  pipelines take 0.7–1 s each and the review passes in 16 s. Options:
+  enable wgpu's `static-dxc` feature on Windows (its build fetches a
+  prebuilt DXC), ship `dxcompiler.dll` beside apps, or create pipelines on
+  a background thread at startup. Even with DXC, ~1 s per pipeline
+  suggests the generated HLSL is heavy; worth profiling which shader
+  dominates.
 - **A small-image atlas is riskier than it looks.** Every sampling path in
   `image_sampling.wgsl` clamps to the *whole texture*. Packed images must
   clamp to their sub-rect or filtering bleeds the neighbour in. Worth doing
