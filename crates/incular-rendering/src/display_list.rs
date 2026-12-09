@@ -885,18 +885,26 @@ impl DisplayList {
     /// Makes this list a copy of `other` in its own command buffer when it
     /// shares that buffer with no one and the buffer is at most twice the
     /// size `other` needs, so a picture that changes every frame stops
-    /// allocating a new copy each time. Returns `false`, leaving this list
-    /// unchanged, when the buffer can't be reused.
+    /// allocating a new copy each time. An empty `other` needs no buffer,
+    /// and an empty list gets one of exactly the size `other` needs.
+    /// Returns `false`, leaving this list unchanged, when the buffer is
+    /// shared or too large to keep.
     pub(crate) fn reuse_for_copy_of(&mut self, other: &Self) -> bool {
         let commands = other.commands();
-        let Some(buffer) = self.commands.as_mut().and_then(Arc::get_mut) else {
-            return false;
-        };
-        if commands.is_empty() || buffer.capacity() > commands.len().saturating_mul(2) {
-            return false;
+        match self.commands.as_mut() {
+            _ if commands.is_empty() => self.commands = None,
+            None => self.commands = Some(Arc::new(commands.to_vec())),
+            Some(buffer) => {
+                let Some(buffer) = Arc::get_mut(buffer) else {
+                    return false;
+                };
+                if buffer.capacity() > commands.len().saturating_mul(2) {
+                    return false;
+                }
+                buffer.clear();
+                buffer.extend_from_slice(commands);
+            }
         }
-        buffer.clear();
-        buffer.extend_from_slice(commands);
         self.retired_opacity_sources
             .clone_from(&other.retired_opacity_sources);
         self.has_layer_images = other.has_layer_images;
