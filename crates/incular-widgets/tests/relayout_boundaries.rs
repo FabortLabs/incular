@@ -9,6 +9,7 @@ use incular_text::TextStyle;
 use incular_widgets::internal::{ElementId, WidgetTree};
 use incular_widgets::{
     Center, Column, Directionality, IntrinsicWidth, Row, SizedBox, Text, TextDirection, Widget,
+    Wrap,
 };
 
 fn bounds() -> Constraints {
@@ -143,4 +144,22 @@ fn a_row_under_a_tight_box_realigns_its_baselines() {
     let next = icon_rows("Ag", 18.);
     let (tree, _) = update(icon_rows("Ag", 12.), &next);
     assert_eq!(geometry(&tree), fresh(next));
+}
+
+fn chip_cards(label: &str) -> Widget {
+    ltr(Column::new((0..10).map(|card| {
+        let label = if card == 5 { label } else { "chip" };
+        // Chips that wrap inside a fixed-size card.
+        let chips = Wrap::new([text("one", 14.), text(label, 14.), text("three", 14.)]);
+        SizedBox::from_dimensions(Some(160.), Some(28.), Some(chips))
+    })))
+}
+
+#[test]
+fn a_change_in_a_wrap_under_a_tight_box_lays_out_only_that_box() {
+    let next = chip_cards("a much longer chip");
+    let (tree, laid_out) = update(chip_cards("short"), &next);
+    assert_eq!(geometry(&tree), fresh(next));
+    // The wrap moves its other chips, but no other card is laid out.
+    assert!(laid_out <= 4, "{laid_out} render objects laid out");
 }

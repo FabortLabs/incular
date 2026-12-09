@@ -3878,8 +3878,10 @@ fn parent_visible_layout(node: &RenderNode) -> (Size, (Option<f32>, Option<f32>)
 }
 
 /// Layouts that read only their children's sizes and baselines and keep no
-/// layout-time state outside their own subtree: single-child wrappers, and
-/// rows and columns (with their `Flexible` children). A content change below
+/// layout-time state outside their own subtree: single-child wrappers and
+/// transforms, and rows, columns (with their `Flexible` children), wraps and
+/// list bodies. Stacks stay out: a tight `Positioned` child would become a
+/// boundary under an overlay that keeps state up to date during layout. A content change below
 /// one of them can stop at a relayout boundary above it, which lays them out
 /// again on the way down.
 fn bounds_child_content(kind: &RenderKind) -> bool {
@@ -3887,6 +3889,19 @@ fn bounds_child_content(kind: &RenderKind) -> bool {
         kind,
         RenderKind::Flex { .. }
             | RenderKind::Flexible { .. }
+            | RenderKind::Wrap { .. }
+            | RenderKind::ListBody { .. }
+            | RenderKind::AspectRatio { .. }
+            | RenderKind::Fractional { .. }
+            | RenderKind::Baseline { .. }
+            | RenderKind::Limited { .. }
+            | RenderKind::FittedBox { .. }
+            | RenderKind::Translate { .. }
+            | RenderKind::Transform { .. }
+            | RenderKind::InlineScale { .. }
+            | RenderKind::Scale { .. }
+            | RenderKind::Rotation { .. }
+            | RenderKind::ClipPath { .. }
             | RenderKind::Padding { .. }
             | RenderKind::Constrained { .. }
             | RenderKind::Align { .. }
