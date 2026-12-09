@@ -496,3 +496,124 @@ fn rows_with_path_icons_draw_once_per_kind() {
         reference.draw_calls()
     );
 }
+
+/// A concave star (no convex scan), as a vector icon set draws it.
+fn star() -> Arc<Path> {
+    let mut builder = Path::builder();
+    builder
+        .move_to(Offset::new(7., 0.))
+        .line_to(Offset::new(9., 5.))
+        .line_to(Offset::new(14., 5.))
+        .line_to(Offset::new(10., 8.))
+        .line_to(Offset::new(12., 14.))
+        .line_to(Offset::new(7., 10.))
+        .line_to(Offset::new(2., 14.))
+        .line_to(Offset::new(4., 8.))
+        .line_to(Offset::new(0., 5.))
+        .line_to(Offset::new(5., 5.))
+        .close();
+    Arc::new(builder.build())
+}
+
+/// Paints the star turned by `radians` and scaled by 0.8 about `centre`,
+/// as a rotated icon button or a spinner frame draws it.
+fn rotated_star(
+    list: &mut DisplayList,
+    path: &Arc<Path>,
+    centre: Offset,
+    radians: f32,
+    color: Color,
+) {
+    list.push(PaintCommand::PushTransform {
+        transform: Transform::translation(centre)
+            .then(Transform::rotation(radians))
+            .then(Transform::scale(0.8))
+            .then(Transform::translation(Offset::new(-7., -7.))),
+    });
+    fill(list, path.clone(), color);
+    list.push(PaintCommand::PopTransform);
+}
+
+#[test]
+fn rotated_icons_beside_labels_merge_past_the_labels() {
+    let Some(mut gpu) = renderer("rotated icon rows") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    let run = label(&mut engine, "Sync");
+    let path = star();
+    let scene = |isolated| {
+        rows(isolated, |list, index| {
+            let origin = row_rect(index).origin;
+            // Each row turns its icon a little further, about its centre.
+            let angle = 0.1 + 0.05 * index as f32;
+            rotated_star(
+                list,
+                &path,
+                origin + Offset::new(10., 10.),
+                angle,
+                Color::rgba(40, 120, 60, 255),
+            );
+            text(list, &run, origin + Offset::new(28., 2.));
+        })
+    };
+    let reference = capture(&mut gpu, scene(true));
+    let merged = capture(&mut gpu, scene(false));
+    assert_same_pixels("rotated icon rows", &merged, &reference);
+    assert_eq!(reference.path_draw_calls(), ROWS as u64);
+    assert_eq!(merged.path_draw_calls(), 1);
+    assert_eq!(merged.path_instances_merged(), ROWS as u64 - 1);
+}
+
+#[test]
+fn a_rotated_icon_over_a_label_keeps_its_place_after_the_label() {
+    let Some(mut gpu) = renderer("rotated icon over text") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    let run = label(&mut engine, "Covered");
+    let path = star();
+    let scene = |isolated| {
+        rows(isolated, |list, index| {
+            let origin = row_rect(index).origin;
+            text(list, &run, origin + Offset::new(4., 2.));
+            rotated_star(
+                list,
+                &path,
+                origin + Offset::new(14., 10.),
+                0.6,
+                Color::rgba(0, 160, 200, 200),
+            );
+        })
+    };
+    let reference = capture(&mut gpu, scene(true));
+    let unmoved = capture(&mut gpu, scene(false));
+    assert_same_pixels("rotated icon over text", &unmoved, &reference);
+}
+
+#[test]
+fn a_skewed_icon_keeps_source_order() {
+    let Some(mut gpu) = renderer("skewed icon rows") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    let run = label(&mut engine, "Skew");
+    let path = star();
+    let scene = |isolated| {
+        rows(isolated, |list, index| {
+            let origin = row_rect(index).origin;
+            list.push(PaintCommand::PushTransform {
+                transform: Transform::translation(origin + Offset::new(4., 4.))
+                    .then(Transform::skew(0.4, 0.)),
+            });
+            fill(list, path.clone(), Color::rgba(40, 120, 60, 255));
+            list.push(PaintCommand::PopTransform);
+            text(list, &run, origin + Offset::new(28., 2.));
+        })
+    };
+    let reference = capture(&mut gpu, scene(true));
+    let unmerged = capture(&mut gpu, scene(false));
+    assert_same_pixels("skewed icon rows", &unmerged, &reference);
+    // A skew stretches the fringe unevenly: such paths get no bounds.
+    assert_eq!(unmerged.path_draw_calls(), ROWS as u64);
+}

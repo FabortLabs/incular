@@ -90,6 +90,12 @@ a version and date when publishing.
   instanced draw. Pixels are unchanged. In the new `list_rows` benchmark,
   100 rows draw 3 times per frame instead of 300, with or without vector
   icons, and the frame takes 5–7% less.
+- Vector paths under a rotation (with any uniform scale) now join that
+  look-back too: their antialiasing fringe is as wide as unrotated, so
+  their rotated bounds are exact enough to reorder past text. 100 rows of
+  icons each turned a little further draw 3 times per frame instead of
+  299 (`list_rows/rotated_icon_rows_recolored`, −5% frame time). Skewed
+  and non-uniformly scaled paths keep their source order.
 - `incular-core`: `fast_hash::{FastHasher, FastBuildHasher, FastHashMap,
   FastHashSet}`, a fast, fixed-seed hasher for maps keyed by
   process-local values (ids, glyph keys, text layouts). It replaces three

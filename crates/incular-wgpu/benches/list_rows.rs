@@ -1,10 +1,11 @@
 //! Frames of a list whose rows each paint three kinds of draw: a rounded
 //! background, an accent bar (`three_kinds`) or a vector icon
-//! (`icon_rows`), and a label. The rows' colours change every
-//! frame, so each frame lowers, packs and uploads every row. Rows that do
-//! not overlap join the first row's batches, so the list draws once per
-//! kind rather than once per kind per row; this measures that end to end,
-//! including the GPU work, since each capture waits for the frame.
+//! (`icon_rows`; `rotated_icon_rows` turns it a little more on each row),
+//! and a label. The rows' colours change every frame, so each frame
+//! lowers, packs and uploads every row. Rows that do not overlap join the
+//! first row's batches, so the list draws once per kind rather than once
+//! per kind per row; this measures that end to end, including the GPU
+//! work, since each capture waits for the frame.
 use std::sync::Arc;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
@@ -47,8 +48,10 @@ fn icon() -> Arc<Path> {
 }
 
 /// `ROWS` rows tinted by `hue`, each marked by an accent bar or, given
-/// one, `icon`.
-fn scene(run: &Arc<GlyphRun>, icon: Option<&Arc<Path>>, hue: u8) -> LayerImageScene {
+/// one, `icon`. A non-zero `turn` turns each row's icon `turn` radians
+/// more than the last and scales it to 0.8, as a rotated icon button keeps
+/// its corners inside the row.
+fn scene(run: &Arc<GlyphRun>, icon: Option<&Arc<Path>>, turn: f32, hue: u8) -> LayerImageScene {
     let frame = Rect::from_origin_size(Offset::ZERO, Size::new(WIDTH, ROW * ROWS as f32));
     let mut list = DisplayList::new();
     for index in 0..ROWS {
@@ -64,8 +67,12 @@ fn scene(run: &Arc<GlyphRun>, icon: Option<&Arc<Path>>, hue: u8) -> LayerImageSc
             brush: Brush::Solid(Color::rgba(hue, (index * 7 % 251) as u8, 230, 255)),
         });
         if let Some(icon) = icon {
+            // About the icon's centre: unturned, a plain translation.
             list.push(PaintCommand::PushTransform {
-                transform: Transform::translation(origin + Offset::new(6., 5.)),
+                transform: Transform::translation(origin + Offset::new(13., 12.))
+                    .then(Transform::rotation(turn * index as f32))
+                    .then(Transform::scale(if turn == 0. { 1. } else { 0.8 }))
+                    .then(Transform::translation(Offset::new(-7., -7.))),
             });
             list.push(PaintCommand::FillPath {
                 path: Arc::clone(icon),
@@ -106,11 +113,12 @@ fn list_rows(c: &mut Criterion) {
     let icon = icon();
     let mut group = c.benchmark_group("list_rows");
     group.throughput(Throughput::Elements(ROWS as u64));
-    for (name, icon) in [
-        ("three_kinds_recolored", None),
-        ("icon_rows_recolored", Some(&icon)),
+    for (name, icon, turn) in [
+        ("three_kinds_recolored", None, 0.),
+        ("icon_rows_recolored", Some(&icon), 0.),
+        ("rotated_icon_rows_recolored", Some(&icon), 0.1),
     ] {
-        let scenes = [scene(&run, icon, 40), scene(&run, icon, 200)];
+        let scenes = [scene(&run, icon, turn, 40), scene(&run, icon, turn, 200)];
         let before = gpu.counters().draw_calls;
         for scene in &scenes {
             gpu.capture_layer_image(scene).expect("capture");

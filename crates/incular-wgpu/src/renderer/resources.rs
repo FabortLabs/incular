@@ -18,6 +18,20 @@ fn paint_path_instance(
     }
 }
 
+/// Whether `instance` is a plain (neither hairline nor projected) mesh
+/// under a similarity: `[a, b, c, d]` is a rotation times a uniform scale,
+/// up to the rounding a chain of rotations leaves.
+fn plain_mesh(instance: &GpuPathInstance) -> bool {
+    let [a, b, c, d] = instance.affine;
+    let scale = a.hypot(b);
+    let tolerance = scale * 1e-5;
+    instance.options[1] == 0.
+        && scale > 0.
+        && scale.is_finite()
+        && (a - d).abs() <= tolerance
+        && (b + c).abs() <= tolerance
+}
+
 impl WgpuRenderer {
     pub(super) fn append_path(
         &mut self,
@@ -306,13 +320,14 @@ impl WgpuRenderer {
     /// Device bounds of `instance`'s paint, for the paths whose paint stays
     /// within [`PATH_FRINGE`] of them. A convex scan keeps its antialiased
     /// edge inside its cover quad. A mesh qualifies only as a plain fill or
-    /// stroke under a uniform axis-aligned scale: its antialiasing fringe
-    /// then reaches at most two device pixels past the mesh.
+    /// stroke under a similarity (rotation and uniform scale): the vertex
+    /// stage moves each outline vertex half its miter divided by the scale,
+    /// so the antialiasing fringe reaches at most two device pixels past
+    /// the mesh at any angle, as it does unrotated. A skew or non-uniform
+    /// scale stretches the fringe in one direction, so those get no bounds.
     fn path_paint_bounds(&self, key: PathMeshKey, instance: &GpuPathInstance) -> Option<[f32; 4]> {
         let convex = instance.options[2] != 0.;
-        let [a, b, c, d] = instance.affine;
-        let plain = instance.options[1] == 0. && b == 0. && c == 0. && a == d && a > 0.;
-        if key.kind == PathMeshKind::VertexList || !(convex || plain) {
+        if key.kind == PathMeshKind::VertexList || !(convex || plain_mesh(instance)) {
             return None;
         }
         let mesh = self.gpu_path_cache.get(&key)?;
