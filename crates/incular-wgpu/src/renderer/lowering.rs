@@ -976,7 +976,7 @@ impl WgpuRenderer {
         initial_transform: Transform,
         initial_clip: ClipState,
     ) -> Result<Vec<DrawBatch>, RendererError> {
-        let mut batches = Vec::new();
+        let mut batches = crate::batch_vecs::batch_list();
         self.lower_commands_into(
             commands,
             scale,

@@ -1135,9 +1135,10 @@ impl WgpuRenderer {
             && !reconfigure_after_present
             && self.slots.lowered.len() > 1
         {
-            self.slots.batches = batches;
+            crate::batch_vecs::recycle(std::mem::replace(&mut self.slots.batches, batches));
             self.slots.key = Some(lowered);
         } else {
+            crate::batch_vecs::recycle(batches);
             self.slots.key = None;
         }
         // A redrawn frame used no resource the lowered one did not: the

@@ -4,7 +4,12 @@
 //! paint and frame submission must not allocate in the steady state; this
 //! counts what a lowered frame still allocates. Prints `metric=value` pairs
 //! that `scripts/bench.py` records.
+//!
+//! Only the rendering thread counts: the renderer compiles its pipelines on
+//! background threads while the first frames render, and those one-time
+//! allocations would otherwise land in whichever frames they overlap.
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -18,14 +23,23 @@ use incular_wgpu::WgpuRenderer;
 
 struct Count;
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Set on the thread whose frames are measured.
+    static COUNTED: Cell<bool> = const { Cell::new(false) };
+}
+fn count() {
+    if COUNTED.try_with(Cell::get).unwrap_or(false) {
+        CALLS.fetch_add(1, Relaxed);
+    }
+}
 // SAFETY: forward the supplied pointer and layout to the system allocator.
 unsafe impl GlobalAlloc for Count {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.alloc(layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        CALLS.fetch_add(1, Relaxed);
+        count();
         unsafe { System.realloc(ptr, layout, size) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -120,6 +134,7 @@ fn scene(run: &Arc<GlyphRun>, icon: Option<&Arc<Path>>, hue: u8) -> DisplayList 
 const FRAMES: usize = 32;
 
 fn main() {
+    COUNTED.set(true);
     let Ok(mut gpu) = pollster::block_on(WgpuRenderer::new_headless()) else {
         eprintln!("No GPU renderer; skipping lowering allocation bench");
         return;

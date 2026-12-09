@@ -116,7 +116,7 @@ pub(crate) enum DrawBatch {
         bounds: BatchBounds,
     },
     /// Kept as individual commands so cached geometry can interleave with all
-    /// other painter operations without global pipe            && self.lines().any(|line| bounds_within(other, line, pad)) reordering.
+    /// other painter operations without global pipeline reordering.
     Path {
         clip: ClipState,
         key: PathMeshKey,
@@ -1021,7 +1021,7 @@ pub(crate) fn append_rectangle(
     } else {
         batches.push(DrawBatch::Rectangles {
             clip,
-            instances: vec![instance],
+            instances: crate::batch_vecs::rectangles(instance),
             bounds: BatchBounds::new(device, 0),
         });
     }
@@ -1069,7 +1069,7 @@ pub(crate) fn append_glyph(
             page,
             clip,
             bounds: GlyphCoverage::new(device),
-            instances: vec![instance],
+            instances: crate::batch_vecs::glyphs(instance),
         });
     }
 }
@@ -1117,7 +1117,7 @@ pub(crate) fn append_image(
             image,
             sampling,
             clip,
-            instances: vec![instance],
+            instances: crate::batch_vecs::images(instance),
             filter,
             bounds: BatchBounds::new(device, instance.slot),
         });
@@ -1182,7 +1182,7 @@ pub(crate) fn append_rrect(
         batches.push(DrawBatch::RoundedRects {
             clip,
             gradient,
-            instances: vec![instance],
+            instances: crate::batch_vecs::rrects(instance),
             bounds: BatchBounds::new(device, instance.slot),
         });
     }
@@ -3014,8 +3014,16 @@ impl GlyphCoverage {
         if same_line || full {
             *last = union_bounds(*last, glyph);
         } else {
+            if self.more.capacity() == 0 {
+                self.more = crate::batch_vecs::lines();
+            }
             self.more.push(glyph);
         }
+    }
+
+    /// The line boxes after the first, for a later batch to reuse.
+    pub(crate) fn into_lines(self) -> Vec<[f32; 4]> {
+        self.more
     }
 
     /// Adds the coverage of another batch, line by line: as conservative

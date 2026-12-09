@@ -96,6 +96,13 @@ a version and date when publishing.
   icons each turned a little further draw 3 times per frame instead of
   299 (`list_rows/rotated_icon_rows_recolored`, −5% frame time). Skewed
   and non-uniformly scaled paths keep their source order.
+- `incular-wgpu`: a lowered frame no longer allocates its draw batches.
+  The instance vectors and text line boxes of the frame it replaces are
+  reused, so the 100-row recolour scenes of the `frame_allocations`
+  benchmark allocate 72 and 78 times per frame instead of 84 and 103; the
+  rest happen inside wgpu's submission. The benchmark now counts only the
+  rendering thread: pipelines compiling in the background had added several
+  hundred one-time allocations to whichever frames they overlapped.
 - `incular-core`: `fast_hash::{FastHasher, FastBuildHasher, FastHashMap,
   FastHashSet}`, a fast, fixed-seed hasher for maps keyed by
   process-local values (ids, glyph keys, text layouts). It replaces three
