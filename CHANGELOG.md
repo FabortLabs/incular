@@ -687,6 +687,9 @@ a version and date when publishing.
   ancestor read its intrinsic or dry size. Changing one label in a
   1,000-row column of fixed-size rows went from 60 µs and four layouts to
   4 µs and one layout.
+  This also holds when rows and columns sit between the leaf and the
+  tight node, as in a fixed-size list row of an icon and a label: there a
+  label change went from 171 µs and five layouts to 14 µs and two.
 - Sibling path clips of the same shape share their stencil mask draws.
   Clip paths under a translation are now emitted in local space under that
   transform, so siblings reuse one path mesh, and consecutive clips whose

@@ -3157,7 +3157,8 @@ impl WidgetTree {
         // any boundary, so the request then goes all the way up.
         let mut path_measured = false;
         // A boundary may stop only a leaf's content change that rises
-        // through plain wrappers (`Self::mark_content_layout`).
+        // through wrappers, rows and columns (`bounds_child_content`,
+        // `Self::mark_content_layout`).
         let mut bounded = std::mem::take(&mut self.bound_next_layout_request)
             && self.renders.get(id.0).is_some_and(|node| {
                 node.children.is_empty()
@@ -3876,13 +3877,17 @@ fn parent_visible_layout(node: &RenderNode) -> (Size, (Option<f32>, Option<f32>)
     (node.size, node.shifted_baseline_metrics(0.))
 }
 
-/// Single-child wrappers whose layout reads nothing from their child but its
-/// size, and which keep no layout-time state of their own. A content change
-/// below one of them can stop at a relayout boundary above it.
+/// Layouts that read only their children's sizes and baselines and keep no
+/// layout-time state outside their own subtree: single-child wrappers, and
+/// rows and columns (with their `Flexible` children). A content change below
+/// one of them can stop at a relayout boundary above it, which lays them out
+/// again on the way down.
 fn bounds_child_content(kind: &RenderKind) -> bool {
     matches!(
         kind,
-        RenderKind::Padding { .. }
+        RenderKind::Flex { .. }
+            | RenderKind::Flexible { .. }
+            | RenderKind::Padding { .. }
             | RenderKind::Constrained { .. }
             | RenderKind::Align { .. }
             | RenderKind::Colored { .. }

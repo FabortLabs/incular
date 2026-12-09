@@ -110,3 +110,37 @@ fn a_boundary_whose_baseline_moves_lays_out_its_parent() {
     let (tree, _) = update(baseline_row(12.), &next);
     assert_eq!(geometry(&tree), fresh(next));
 }
+
+fn icon_rows(label: &str, size: f32) -> Widget {
+    ltr(Column::new((0..20).map(|row| {
+        let label = if row == 10 { label } else { "row" };
+        // An icon-sized box and a label, baseline-aligned, in a fixed row.
+        let content = Row::new([
+            SizedBox::from_dimensions(Some(16.), Some(16.), None::<Widget>).into(),
+            text(label, if row == 10 { size } else { 14. }),
+            text("Ag", 14.),
+        ])
+        .cross_axis_alignment(CrossAxisAlignment::Baseline);
+        SizedBox::from_dimensions(Some(200.), Some(20.), Some(content))
+    })))
+}
+
+#[test]
+fn a_change_in_a_row_under_a_tight_box_lays_out_only_that_box() {
+    let next = icon_rows("a much longer label", 14.);
+    let (tree, laid_out) = update(icon_rows("short", 14.), &next);
+    assert_eq!(geometry(&tree), fresh(next));
+    assert_eq!(
+        laid_out, 2,
+        "only the row and the text below the fixed-size box"
+    );
+}
+
+#[test]
+fn a_row_under_a_tight_box_realigns_its_baselines() {
+    // The row reads its children's baselines; stopping above it must still
+    // lay it out again so the other labels move to the new baseline.
+    let next = icon_rows("Ag", 18.);
+    let (tree, _) = update(icon_rows("Ag", 12.), &next);
+    assert_eq!(geometry(&tree), fresh(next));
+}
