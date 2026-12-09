@@ -14,6 +14,7 @@ Usage:
     python scripts/bench.py run --label head --out .tmp/bench [--filter text] [--root dir]
     python scripts/bench.py compare .tmp/bench/base.json .tmp/bench/head.json \
         [--threshold 10] [--summary report.md]
+    python scripts/bench.py ab --base-root ../base-worktree --filter text_layout [--rounds 4]
 
 `run` writes `<out>/<label>.json`. Each benchmark target gets its own
 Criterion directory (`CRITERION_HOME`), so equal benchmark names in
@@ -23,6 +24,11 @@ different crates never overwrite each other. Results are keyed
 `compare` prints a Markdown table and exits with status 1 when a timing
 benchmark slowed down by more than the threshold with non-overlapping
 confidence intervals, or when an allocation or miss count grew.
+
+`ab` runs the `--filter`ed targets in two checkouts, alternating them for
+`--rounds` rounds (base first, then head first, and so on), and prints each
+timing's change paired round by round. Use it to tell a local change from
+noise; one run of each proves nothing below about 10% on a laptop.
 """
 
 from __future__ import annotations
@@ -457,6 +463,59 @@ def compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def ab(args: argparse.Namespace) -> int:
+    """Alternates the two checkouts for `--rounds` rounds and reports each
+    timing's paired change. Consecutive runs of identical code differ by
+    about ±10% on a laptop, so one A/B pair proves nothing below that;
+    pairing each head run with the base run next to it, and swapping which
+    goes first every round (ABBA), cancels the slow drift of a warming or
+    throttling machine."""
+    out = Path(args.out).resolve()
+    roots = {"base": args.base_root, "head": args.head_root}
+    rounds: list[dict[str, dict]] = []
+    for index in range(args.rounds):
+        order = ("base", "head") if index % 2 == 0 else ("head", "base")
+        timings = {}
+        for side in order:
+            label = f"{side}-{index}"
+            code = run(
+                argparse.Namespace(
+                    label=label, out=str(out), filter=args.filter, targets=None, root=roots[side]
+                )
+            )
+            if code != 0:
+                print(f"{label}: a benchmark target failed", file=sys.stderr)
+                return code
+            report = json.loads((out / f"{label}.json").read_text(encoding="utf-8"))
+            timings[side] = report["timing"]
+        rounds.append(timings)
+    names = sorted(set.intersection(*(set(r["base"]) & set(r["head"]) for r in rounds)))
+    lines = [
+        f"Paired change over {len(rounds)} alternating rounds (head / base − 1):\n",
+        "| Benchmark | Base median | Median change | Range | Head slower |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for name in names:
+        changes = sorted(r["head"][name]["ns"] / r["base"][name]["ns"] - 1 for r in rounds)
+        middle = changes[len(changes) // 2] if len(changes) % 2 else (
+            changes[len(changes) // 2 - 1] + changes[len(changes) // 2]
+        ) / 2
+        base_ns = sorted(r["base"][name]["ns"] for r in rounds)[len(rounds) // 2]
+        slower = sum(change > 0 for change in changes)
+        lines.append(
+            f"| `{name}` | {duration(base_ns)} | {middle:+.1%} | "
+            f"{changes[0]:+.1%} … {changes[-1]:+.1%} | {slower}/{len(changes)} |"
+        )
+    lines.append(
+        "\nA change is real when the whole range sits on one side of zero "
+        "(head slower in every round, or in none)."
+    )
+    report = "\n".join(lines)
+    print(report)
+    (out / "ab.md").write_text(report + "\n", encoding="utf-8")
+    return 0
+
+
 def main() -> int:
     # Reports use arrows and emoji; Windows consoles default to a code page.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -480,11 +539,21 @@ def main() -> int:
         "and fail only on slowdowns both passes show",
     )
     comparer.add_argument("--head-root", default=str(ROOT), help="head checkout for --confirm-base")
+    paired = commands.add_parser(
+        "ab", help="alternate two checkouts several times and report the paired change"
+    )
+    paired.add_argument("--base-root", required=True, help="base checkout, e.g. a git worktree")
+    paired.add_argument("--head-root", default=str(ROOT), help="head checkout")
+    paired.add_argument("--filter", required=True, help="only targets whose <crate>/<target> contains this")
+    paired.add_argument("--rounds", type=int, default=4, help="base/head pairs to run")
+    paired.add_argument("--out", default=".tmp/bench/ab", help="results directory")
     args = parser.parse_args()
     if args.command == "list":
         for target in targets():
             print(f"{target['kind']:<10} {target['package']}/{target['name']}")
         return 0
+    if args.command == "ab":
+        return ab(args)
     return run(args) if args.command == "run" else compare(args)
 
 

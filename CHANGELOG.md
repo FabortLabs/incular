@@ -6,6 +6,9 @@ a version and date when publishing.
 ## Unreleased
 
 ### Added
+- `scripts/bench.py ab` alternates two checkouts for several rounds and
+  reports each timing's paired change (median, range, rounds slower), so a
+  local change can be told from the ±10% run-to-run noise of a laptop.
 - DevTools names the widgets behind a frame's draw calls. The Draw calls
   panel lists the widgets whose pictures started the most draw batches,
   which is where batching broke. `WgpuRenderer::set_draw_attribution` and

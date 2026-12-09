@@ -53,6 +53,20 @@ again, base first, and counts a slowdown only when this second pass shows
 it too. It flags an
 allocation or miss count whenever it grew. It exits with status 1 on any regression.
 
+On a laptop two runs of identical code differ by about ±10%, so one run of
+each side proves nothing smaller. To measure a local change, check the base
+out in a second worktree and let `ab` alternate them:
+
+```text
+git worktree add ../incular-base HEAD
+python scripts/bench.py ab --base-root ../incular-base --filter incular-text/text_layout --rounds 4
+```
+
+Each round runs both checkouts, swapping which goes first, and `ab` reports
+every timing's change paired round by round: the median, the range, and in
+how many rounds head was slower. A change is real when the whole range sits
+on one side of zero. The table is also written to `<out>/ab.md`.
+
 ## CI
 
 [`.github/workflows/benchmarks.yml`](../.github/workflows/benchmarks.yml)

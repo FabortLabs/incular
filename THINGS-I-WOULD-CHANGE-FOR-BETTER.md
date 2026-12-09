@@ -52,7 +52,7 @@ decide.
   attributed to anything. A frame whose largest phase is "Other" tells the
   user nothing. I would split it into named phases (event wait, present,
   vsync wait, devtools transport) before trusting the jank badge.
-- **Local benchmark noise is ±10% between consecutive runs** on this laptop
+- **Fixed (2026-12-09): `scripts/bench.py ab` does the paired runs.** **Local benchmark noise is ±10% between consecutive runs** on this laptop
   (same code: 8.33 → 7.83 → 9.17 → 9.94 → 8.14 ms). Single A/B runs prove
   nothing below ~10%. `scripts/bench.py` could grow an `ab` command that
   alternates two builds several times and reports the paired difference.
