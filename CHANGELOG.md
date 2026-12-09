@@ -923,6 +923,15 @@ a version and date when publishing.
   retains its clamp bounds independently of the current factor.
 
 ### Fixed
+- `incular-widgets` on Android and iOS: every layout, paint, semantics and
+  reconciliation pass switched to a freshly mapped 2 MiB stack, because
+  `stacker` cannot find the thread's stack limit on those platforms and so
+  assumed the stack was full. Android's GWP-ASan, which samples
+  allocations in shipped apps, unwinds through frame pointers on a sampled
+  free, and it could walk off the end of that segment and crash the app
+  (seen as a rare `SIGSEGV` in `android_unsafe_frame_pointer_chase`). The
+  passes now read the native stack limit and stay on the thread's own stack
+  until it is really short of room.
 - `incular-wgpu`'s package left out `shader_source.rs`, which its build
   script needs, so a crate packaged from it could not build.
 - `Simulation::capture` (and DevTools screenshots) could fail with "the

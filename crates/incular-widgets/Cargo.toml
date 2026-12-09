@@ -50,6 +50,9 @@ url = { workspace = true }
 percent-encoding = { workspace = true }
 stacker = { workspace = true }
 
+[target.'cfg(any(target_os = "android", target_vendor = "apple"))'.dependencies]
+libc = { workspace = true }
+
 [features]
 default = []
 # Exposes DevTools introspection APIs (per-element counters, invalidation

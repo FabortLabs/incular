@@ -191,16 +191,8 @@ pub use text::{TextEditingCallback, TextEditingCallbackError};
 mod values;
 mod widget;
 
-/// Central stack policy for the small set of tree algorithms whose shape is
-/// naturally recursive (layout, paint, semantic grouping, and compatible
-/// subtree reconciliation). Bookkeeping traversals must use explicit work
-/// stacks instead of calling this helper.
-#[inline]
-pub(super) fn with_recursive_tree_stack<R>(f: impl FnOnce() -> R) -> R {
-    const RED_ZONE_BYTES: usize = 128 * 1024;
-    const STACK_SEGMENT_BYTES: usize = 2 * 1024 * 1024;
-    stacker::maybe_grow(RED_ZONE_BYTES, STACK_SEGMENT_BYTES, f)
-}
+mod stack;
+pub(super) use stack::with_recursive_tree_stack;
 
 pub(crate) use context::LayoutBuilderCallback;
 pub(crate) use context::MediaQueryTextScale;
