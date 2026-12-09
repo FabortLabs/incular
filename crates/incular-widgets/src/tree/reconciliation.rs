@@ -5933,6 +5933,8 @@ impl WidgetTree {
             self.tracked.notification_subscriptions_dirty = true;
             self.mark_child_list_semantics(render, &previous_children, &render_children);
         }
+        // Reused between calls: the compositor hands back a spare list.
+        let mut child_layers = std::mem::take(&mut self.spare_child_layers);
         let layer_for_child = |index: usize| {
             let child = self.render_live(
                 *render_children.get(index)?,
@@ -5942,55 +5944,44 @@ impl WidgetTree {
                 .participates_in_paint()
                 .then_some(child.object.layers.root)
         };
-        let mut child_layers = if let Some(order) = self
+        if let Some(order) = self
             .render_live(render, "mounted render must remain live")
             .ordered_paint_children()
         {
-            order
-                .iter()
-                .filter_map(|child| {
-                    let node =
-                        self.render_live(*child, "mounted flow child render must remain live");
-                    node.participates_in_paint()
-                        .then_some(node.object.layers.root)
-                })
-                .collect()
+            child_layers.extend(order.iter().filter_map(|child| {
+                let node = self.render_live(*child, "mounted flow child render must remain live");
+                node.participates_in_paint()
+                    .then_some(node.object.layers.root)
+            }));
         } else if let Some(visible) = self
             .render_live(render, "mounted paragraph must remain live")
             .inline_visible_children()
         {
-            render_children
-                .iter()
-                .filter_map(|child| {
-                    if !visible.contains(child) {
-                        return None;
-                    }
-                    let node = self.render_live(*child, "mounted inline child must remain live");
-                    node.participates_in_paint()
-                        .then_some(node.object.layers.root)
-                })
-                .collect()
+            child_layers.extend(render_children.iter().filter_map(|child| {
+                if !visible.contains(child) {
+                    return None;
+                }
+                let node = self.render_live(*child, "mounted inline child must remain live");
+                node.participates_in_paint()
+                    .then_some(node.object.layers.root)
+            }));
         } else if let Some(wheel) = self
             .render_live(render, "mounted wheel must remain live")
             .wheel_state()
         {
-            wheel
-                .front_facing_children
-                .iter()
-                .filter_map(|id| {
-                    // The structural pass may still hold the preceding
-                    // layout's subset until this wheel republishes it.
-                    let child = self.renders.get(id.0)?;
-                    if child.parent != Some(render) || !child.participates_in_paint() {
-                        return None;
-                    }
-                    wheel
-                        .projected_rows
-                        .iter()
-                        .find(|row| row.render == *id)
-                        .map(|row| row.layer)
-                })
-                .collect()
+            child_layers.extend(wheel.front_facing_children.iter().filter_map(|id| {
+                // The structural pass may still hold the preceding
+                // layout's subset until this wheel republishes it.
+                let child = self.renders.get(id.0)?;
+                if child.parent != Some(render) || !child.participates_in_paint() {
+                    return None;
+                }
+                wheel
+                    .projected_rows
+                    .iter()
+                    .find(|row| row.render == *id)
+                    .map(|row| row.layer)
+            }));
         } else if matches!(
             self.render_live(render, "decorated render must remain live")
                 .object
@@ -6002,25 +5993,20 @@ impl WidgetTree {
                 ..
             },
         ) {
-            [1, 0].into_iter().filter_map(layer_for_child).collect()
+            child_layers.extend([1, 0].into_iter().filter_map(layer_for_child));
         } else if let Some(slots) = paint_slots {
-            slots
-                .into_iter()
-                .filter_map(layer_for_child)
-                .collect::<Vec<_>>()
+            child_layers.extend(slots.into_iter().filter_map(layer_for_child));
         } else {
-            (0..render_children.len())
-                .filter_map(layer_for_child)
-                .collect()
-        };
+            child_layers.extend((0..render_children.len()).filter_map(layer_for_child));
+        }
         if let Some(group) = self
             .renders
             .get(render.0)
             .and_then(RenderNode::wheel_state)
             .and_then(|wheel| wheel.band_group)
         {
-            self.compositor.set_children(group, child_layers);
-            child_layers = vec![group];
+            child_layers = self.compositor.set_children(group, child_layers);
+            child_layers.push(group);
         }
         let scoped = self.sliver_layer_scopes_present(id);
         if !measuring_sliver && scoped {
@@ -6052,9 +6038,11 @@ impl WidgetTree {
             _ => {}
         }
         if !measuring_sliver || !scoped {
-            if let Some(picture) = self.snapshot_output_picture(render) {
+            self.spare_child_layers = if let Some(picture) = self.snapshot_output_picture(render) {
+                child_layers.clear();
+                child_layers.push(picture);
                 self.compositor
-                    .set_children(object.layers.root, vec![picture]);
+                    .set_children(object.layers.root, child_layers)
             } else {
                 let overlay = editable_overlay_child_layer(&self.renders, node);
                 object.layers.set_render_children(
@@ -6062,8 +6050,11 @@ impl WidgetTree {
                     object.kind(),
                     child_layers,
                     overlay,
-                );
-            }
+                )
+            };
+        } else {
+            child_layers.clear();
+            self.spare_child_layers = child_layers;
         }
         // Do not move pictures out of retained clip/opacity scopes for
         // intermediate measurements. The final layout assigns their layers;

@@ -2330,6 +2330,9 @@ pub struct WidgetTree {
     /// The last child hit index an invalidation dropped, whose buffers the
     /// next index built reuses.
     spare_hit_index: Cell<Option<Box<hit_index::ChildHitIndex>>>,
+    /// The child-layer list `sync_render_children` builds, handed back by
+    /// the compositor so the next call reuses its buffer.
+    spare_child_layers: Vec<incular_rendering::LayerId>,
     proxy_repaint_regions: FastHashSet<RenderObjectId>,
     composited_layer_updates: FastHashSet<RenderObjectId>,
     /// Visit list of `update_compositor`, kept so a frame does not allocate

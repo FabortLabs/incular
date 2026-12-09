@@ -1878,24 +1878,30 @@ impl LayerTree {
             // widget unmounting; stale entries are ignored by flattening.
         }
     }
-    pub fn set_children(&mut self, id: LayerId, children: Vec<LayerId>) {
+    /// Makes `children` the child list of `id`, in painter order. Returns
+    /// an empty list with capacity to spare, for a caller that rebuilds
+    /// child lists often: `children` itself when nothing changed, else the
+    /// list it replaced.
+    pub fn set_children(&mut self, id: LayerId, mut children: Vec<LayerId>) -> Vec<LayerId> {
         if self
             .layers
             .get(id.0)
             .is_none_or(|layer| layer.children == children)
         {
-            return;
+            children.clear();
+            return children;
         }
         let track_detachment = self.leader_layers != 0 || !self.composition_observers.is_empty();
         let parent_was_attached = track_detachment && self.actually_attached(id);
         let Some(layer) = self.layers.get_mut(id.0) else {
-            return;
+            children.clear();
+            return children;
         };
-        let previous = std::mem::replace(&mut layer.children, children);
+        let mut previous = std::mem::replace(&mut layer.children, children);
         layer.generation = next_generation(&mut self.next_generation);
         self.changed(id);
         let mut potentially_detached = Vec::new();
-        for child_id in previous {
+        for &child_id in &previous {
             if let Some(child) = self.layers.get_mut(child_id.0)
                 && child.parent == Some(id)
             {
@@ -1958,6 +1964,22 @@ impl LayerTree {
                 self.notify_composition_subtree(child, true);
             }
         }
+        // Hand the caller's buffer back when it is the larger one, so a
+        // caller that rebuilds many child lists through one buffer keeps
+        // its capacity. The layer keeps a list that just fits.
+        if let Some(layer) = self.layers.get_mut(id.0)
+            && previous.capacity() < layer.children.capacity()
+        {
+            if previous.capacity() >= layer.children.len() {
+                previous.clear();
+                previous.extend_from_slice(&layer.children);
+            } else {
+                previous = layer.children.clone();
+            }
+            std::mem::swap(&mut layer.children, &mut previous);
+        }
+        previous.clear();
+        previous
     }
 
     /// Marks one retained layer subtree as detachable presentation content.
