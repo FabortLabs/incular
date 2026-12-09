@@ -55,6 +55,7 @@ mod prelude {
 #[cfg(not(incular_d3d11))]
 mod affine_oval;
 mod batching;
+mod bind_layouts;
 #[cfg(not(incular_d3d11))]
 mod built_in_shaders;
 mod cache_budget;
@@ -69,6 +70,8 @@ mod diagnostics;
 mod driver_workarounds;
 #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
 mod dx12_compiler;
+#[cfg(all(windows, feature = "dx12", not(incular_d3d11)))]
+mod dx12_shaders;
 mod geometry;
 mod glyph_position;
 mod glyph_rasterizer;

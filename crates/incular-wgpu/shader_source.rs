@@ -199,7 +199,7 @@ pub fn reads_slots(name: &str) -> bool {
 /// Binding of the slot table: the clip group on WGPU, and a register of its
 /// own on Direct3D 11, which binds no second group and whose Shader Model 5
 /// has no register spaces.
-pub const SLOT_TABLE_BINDING: u32 = 13;
+pub(crate) use super::bind_layouts::SLOT_TABLE_BINDING;
 
 /// Prepends the slot table and its motion functions to shaders that read it.
 pub fn with_slots(name: &str, base: String, native_d3d11: bool) -> String {

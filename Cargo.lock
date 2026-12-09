@@ -2673,6 +2673,7 @@ dependencies = [
  "indexmap",
  "keyboard-types 0.8.3",
  "kurbo",
+ "log",
  "miniz_oxide",
  "naga 30.0.0",
  "notify",

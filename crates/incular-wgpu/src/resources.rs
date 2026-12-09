@@ -1293,6 +1293,11 @@ impl SharedGpuContext {
         {
             required_features |= wgpu::Features::TIMESTAMP_QUERY;
         }
+        // Built-in DX12 pipelines pass precompiled DXIL to the driver.
+        #[cfg(all(windows, feature = "dx12"))]
+        {
+            required_features |= crate::dx12_shaders::required_features(adapter);
+        }
         // The common UI path needs far fewer live descriptors. Applications
         // retaining unusually many bind groups can opt back into a larger
         // heap without changing any image, gradient or glyph capability.

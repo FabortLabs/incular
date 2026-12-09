@@ -1,3 +1,12 @@
+#[allow(
+    dead_code,
+    unexpected_cfgs,
+    reason = "the renderer reads more of these tables, and sets `incular_d3d11` only for itself"
+)]
+#[path = "src/bind_layouts.rs"]
+mod bind_layouts;
+#[cfg(feature = "dx12")]
+mod dxil;
 mod shader_source;
 
 use std::fmt::Write as _;
@@ -14,6 +23,10 @@ fn main() {
     if native {
         println!("cargo:rustc-cfg=incular_d3d11");
     }
+    // wgpu's DX12 backend runs on Windows unless native Direct3D 11 replaces it.
+    #[cfg(feature = "dx12")]
+    let mut dx12 = (env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") && !native)
+        .then(dxil::Precompiler::default);
     // Read by dependents as `DEP_INCULAR_WGPU_D3D11` and `DEP_INCULAR_WGPU_OUT_DIR`.
     println!("cargo::metadata=d3d11={}", u8::from(native));
     let source_dir = PathBuf::from("src/shaders");
@@ -69,12 +82,18 @@ fn main() {
         let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| {
             panic!("{}: {}", path.display(), error.emit_to_string(&source))
         });
-        naga::valid::Validator::new(
+        let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
         )
         .validate(&module)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        #[cfg(feature = "dx12")]
+        if let Some(dx12) = &mut dx12 {
+            dx12.add(&output, name, &module, &info);
+        }
+        #[cfg(not(feature = "dx12"))]
+        let _ = info;
         let bytes = postcard::to_allocvec(&module).expect("serialize built-in shader");
         fs::write(output.join(format!("{name}.naga")), bytes).expect("write shader IR");
         writeln!(
@@ -95,6 +114,10 @@ pub(crate) const PRECOMPILED: &[(&[u8], &str, &[u8])] = &[
         .expect("write to String");
         fs::write(output.join("d3d11_shaders.rs"), native_bindings)
             .expect("write D3D11 shader bindings");
+    }
+    #[cfg(feature = "dx12")]
+    if let Some(dx12) = dx12 {
+        dx12.finish(&output);
     }
     fs::write(output.join("built_in_shaders.rs"), bindings).expect("write shader bindings");
 }

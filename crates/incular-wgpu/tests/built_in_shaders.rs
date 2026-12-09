@@ -4,6 +4,9 @@ use std::path::Path;
 #[path = "../src/built_in_shaders.rs"]
 mod built_in_shaders;
 
+#[allow(dead_code, reason = "shader_source reads only the slot table binding")]
+#[path = "../src/bind_layouts.rs"]
+mod bind_layouts;
 #[path = "../shader_source.rs"]
 mod shader_source;
 

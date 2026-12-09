@@ -14,6 +14,12 @@ a version and date when publishing.
   (DevTools, `dx12` builds) the renderer uses the Windows SDK's DXC when no
   other DXC is found, instead of FXC: the DevTools review's first frame went
   from over 30 s to ~3 s.
+- DX12 builds embed the built-in pipelines as DXIL compiled at build time
+  and pass it to the driver, so a DX12 window compiles no built-in shader
+  at runtime, even on machines with only FXC: the DevTools review passes
+  in ~2.5 s with FXC (it timed out at 30 s before). The build finds DXC
+  through `INCULAR_DXC` or the Windows SDK and otherwise compiles at
+  runtime as before; it adds ~0.75 MB to the binary.
 - The `static-dxc` feature (on `incular` and `incular-wgpu`) links DXC into
   the binary, so apps that ship on DX12 compile shaders fast on machines
   without the Windows SDK. It adds ~22 MB (the counter example grows from

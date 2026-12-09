@@ -13,7 +13,7 @@ documentation = "https://docs.rs/incular-wgpu"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
-include = ["src/**", "build.rs", "shader_source.rs", "README.md", "LICENSE"]
+include = ["src/**", "build.rs", "shader_source.rs", "dxil.rs", "README.md", "LICENSE"]
 # No native library: `links` lets dependents' build scripts read the
 # `incular_d3d11` decision and the generated shader directory.
 links = "incular_wgpu"
@@ -80,7 +80,7 @@ windows = { workspace = true, optional = true, features = [
 # This writer targets D3D11 sampler registers. The newer D3D12 writer
 # targets descriptor heaps and register spaces unavailable in Shader Model 5.
 naga-d3d11 = { package = "naga", version = "22.1", optional = true, features = ["wgsl-in", "hlsl-out"] }
-naga = { version = "30", default-features = false, features = ["wgsl-in", "serialize"] }
+naga = { version = "30", default-features = false, features = ["wgsl-in", "serialize", "hlsl-out"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]

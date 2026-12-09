@@ -34,6 +34,17 @@ The `static-dxc` feature links DXC into the binary instead (~22 MB more,
 and the build needs the Visual Studio ATL component), for apps that ship
 on DX12 to machines without the SDK.
 
+The built-in DX12 pipelines need no compiler at runtime at all: the build
+writes the HLSL wgpu would generate for each pipeline's layout
+(`dxil.rs`, from the layouts in `src/bind_layouts.rs`), compiles it to
+Shader Model 6.0 DXIL with DXC, and the renderer passes the bytecode to
+wgpu as a passthrough shader (~0.75 MB of the binary). DXC comes from
+`INCULAR_DXC` (a path to `dxc.exe`) or the newest Windows SDK; builds
+without either compile at runtime as before. The `dx12_shaders` test
+checks the build's HLSL against what wgpu generates for the same
+pipelines, so a wgpu upgrade that changes its register layout fails the
+test instead of binding wrong resources.
+
 The WGPU device requests a manual memory allocator policy starting at 4 MiB
 blocks and growing to 64 MiB (the same upper bound as `MemoryUsage`):
 smaller allocation blocks suit retained UI resources while caches and resources

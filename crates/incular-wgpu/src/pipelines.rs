@@ -1,6 +1,7 @@
 use super::prelude::*;
 use super::resources::SharedGpuImage;
 use super::*;
+pub(crate) use crate::bind_layouts::{BindingKind, Layout, ResourceSet, SLOT_TABLE_BINDING};
 #[cfg(not(incular_d3d11))]
 use crate::built_in_shaders::*;
 #[cfg(incular_d3d11)]
@@ -652,19 +653,6 @@ impl PipelineClass {
     }
 }
 
-/// Which shared bind-group layout the pipeline binds at `@group(0)`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ResourceSet {
-    None,
-    GlyphAtlas,
-    Images,
-    Gradients,
-    Composite,
-    BlurUniforms,
-    ColorMatrixUniforms,
-    DestinationBlend,
-}
-
 /// Which vertex/instance streams feed the vertex stage. Every pipeline binds
 /// the unit quad at slot zero; the variant names the additional
 /// instance-stream family.
@@ -1153,122 +1141,48 @@ pub(crate) struct SharedBindGroupLayoutsOwned {
 }
 impl SharedBindGroupLayoutsOwned {
     pub(crate) fn create(device: &wgpu::Device) -> Self {
-        let texture_float_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let sampler_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            count: None,
-        };
-        let uniform_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        // Effect passes bind one parameter block of a ring with a dynamic
-        // offset, so a whole blur records into one encoder.
-        let dynamic_uniform_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: true,
-                min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<GpuBlurParams>() as u64),
-            },
-            count: None,
-        };
-        let create = |label: &'static str, entries: &[wgpu::BindGroupLayoutEntry]| {
+        let create = |label: &'static str, layout: Layout| {
+            let entries: Vec<_> = layout
+                .iter()
+                .map(|&(binding, kind)| layout_entry(binding, kind))
+                .collect();
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some(label),
-                entries,
+                entries: &entries,
             })
         };
+        let layout =
+            |resources: ResourceSet| resources.layout().expect("the resource set binds group 0");
         Self {
             atlas: create(
                 "incular glyph atlas layout",
-                &[texture_float_entry(0), sampler_entry(1)],
+                layout(ResourceSet::GlyphAtlas),
             ),
-            images: create(
-                "incular image layout",
-                &[texture_float_entry(0), sampler_entry(1)],
-            ),
+            images: create("incular image layout", layout(ResourceSet::Images)),
             gradients: create(
                 "incular gradient lookup layout",
-                &[texture_float_entry(0), sampler_entry(1)],
+                layout(ResourceSet::Gradients),
             ),
             composite: create(
                 "incular opacity composite layout",
-                &[texture_float_entry(0), sampler_entry(1)],
+                layout(ResourceSet::Composite),
             ),
             blur: create(
                 "incular gaussian effect layout",
-                &[
-                    texture_float_entry(0),
-                    sampler_entry(1),
-                    dynamic_uniform_entry(2),
-                ],
+                layout(ResourceSet::BlurUniforms),
             ),
             color_matrix: create(
                 "incular color matrix layout",
-                &[texture_float_entry(0), sampler_entry(1), uniform_entry(2)],
+                layout(ResourceSet::ColorMatrixUniforms),
             ),
             destination_blend: create(
                 "incular destination blend layout",
-                &[
-                    texture_float_entry(0),
-                    texture_float_entry(1),
-                    sampler_entry(2),
-                ],
+                layout(ResourceSet::DestinationBlend),
             ),
             #[cfg(not(incular_d3d11))]
             soft_clip: create(
                 "incular rounded clip state layout",
-                &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Uint,
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: true,
-                            min_binding_size: wgpu::BufferSize::new(16),
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: SLOT_TABLE_BINDING,
-                        visibility: wgpu::ShaderStages::VERTEX,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: wgpu::BufferSize::new(SLOT_TABLE_BYTES),
-                        },
-                        count: None,
-                    },
-                ],
+                crate::bind_layouts::SOFT_CLIP,
             ),
         }
     }
@@ -1448,17 +1362,27 @@ pub(crate) fn create_contract_pipeline(
             bind_group_layouts: &bindings[..if uses_coverage { 2 } else { 1 }],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(contract.shader_module_label),
-            source: crate::built_in_shaders::decode(contract.shader),
+        let vertex_entry = contract.streams.vertex_entry();
+        let fragment_entry = if uses_coverage {
+            "fs_clipped"
+        } else {
+            PipelineContract::FRAGMENT_ENTRY
+        };
+        let precompiled = precompiled_modules(device, contract, vertex_entry, fragment_entry);
+        let (vertex_module, fragment_module) = precompiled.unwrap_or_else(|| {
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(contract.shader_module_label),
+                source: crate::built_in_shaders::decode(contract.shader),
+            });
+            (shader.clone(), shader)
         });
         let buffers = stream_layouts(contract.streams);
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(contract.label),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some(contract.streams.vertex_entry()),
+                module: &vertex_module,
+                entry_point: Some(vertex_entry),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &buffers,
             },
@@ -1466,12 +1390,8 @@ pub(crate) fn create_contract_pipeline(
             depth_stencil: depth_stencil_state(contract.stencil, stenciled),
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(if uses_coverage {
-                    "fs_clipped"
-                } else {
-                    PipelineContract::FRAGMENT_ENTRY
-                }),
+                module: &fragment_module,
+                entry_point: Some(fragment_entry),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(color_target_state(
                     format,
@@ -2219,9 +2139,6 @@ pub(crate) fn gradient_texture_upload(
     }
 }
 
-/// Register of the slot table: binding 13 of the clip group on WGPU and
-/// constant buffer `b13` on Direct3D 11. Must match `shader_source.rs`.
-pub(crate) const SLOT_TABLE_BINDING: u32 = 13;
 /// Slots the table holds, slot zero included: four entries each in a
 /// 16 KiB uniform, the smallest uniform block WebGL2 guarantees.
 pub(crate) const SLOT_TABLE_SLOTS: usize = 256;
@@ -2276,4 +2193,71 @@ pub(crate) fn slot_bind_group(device: &wgpu::Device, slots: &wgpu::Buffer) -> wg
             resource: slots.as_entire_binding(),
         }],
     })
+}
+
+/// The wgpu entry for one binding of a shared layout. Effect passes bind one
+/// parameter block of a ring with a dynamic offset, so a whole blur records
+/// into one encoder; the clip state does the same per clip.
+fn layout_entry(binding: u32, kind: BindingKind) -> wgpu::BindGroupLayoutEntry {
+    let texture = |sample_type| wgpu::BindingType::Texture {
+        sample_type,
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
+    let uniform = |has_dynamic_offset, min_binding_size| wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Uniform,
+        has_dynamic_offset,
+        min_binding_size: wgpu::BufferSize::new(min_binding_size),
+    };
+    let (visibility, ty) = match kind {
+        BindingKind::FloatTexture => (
+            wgpu::ShaderStages::FRAGMENT,
+            texture(wgpu::TextureSampleType::Float { filterable: true }),
+        ),
+        BindingKind::UintTexture => (
+            wgpu::ShaderStages::FRAGMENT,
+            texture(wgpu::TextureSampleType::Uint),
+        ),
+        BindingKind::Sampler => (
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        ),
+        BindingKind::Uniform => (wgpu::ShaderStages::FRAGMENT, uniform(false, 0)),
+        BindingKind::ClipState => (wgpu::ShaderStages::FRAGMENT, uniform(true, 16)),
+        BindingKind::EffectParams => (
+            wgpu::ShaderStages::FRAGMENT,
+            uniform(true, size_of::<GpuBlurParams>() as u64),
+        ),
+        BindingKind::SlotTable => (wgpu::ShaderStages::VERTEX, uniform(false, SLOT_TABLE_BYTES)),
+    };
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty,
+        count: None,
+    }
+}
+
+/// The DX12 stages the build compiled for a pipeline, when there are any.
+#[cfg(not(incular_d3d11))]
+#[cfg_attr(
+    not(all(windows, feature = "dx12")),
+    expect(unused_variables, reason = "only DX12 has precompiled stages")
+)]
+fn precompiled_modules(
+    device: &wgpu::Device,
+    contract: &PipelineContract,
+    vertex: &str,
+    fragment: &str,
+) -> Option<(wgpu::ShaderModule, wgpu::ShaderModule)> {
+    #[cfg(all(windows, feature = "dx12"))]
+    return crate::dx12_shaders::modules(
+        device,
+        contract.shader,
+        contract.resources,
+        vertex,
+        fragment,
+    );
+    #[cfg(not(all(windows, feature = "dx12")))]
+    None
 }

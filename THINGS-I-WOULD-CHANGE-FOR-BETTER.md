@@ -30,14 +30,12 @@ ab` for paired A/B runs (local noise is ±10% between single runs).
 
 ## Renderer
 
-- **DX12 still compiles shaders at startup.** DXC comes from the Windows
-  SDK or the opt-in `static-dxc` feature (+22 MB), and the first frame
-  waits ~0.7 s per pipeline; without either, wgpu falls back to FXC (5–35 s
-  per pipeline, one at a time). Impeller's full answer is DXIL compiled at
-  build time and passed through `create_shader_module_passthrough`; that
-  needs DXC on the build host and must match wgpu's root-signature
-  register layout. ~0.7 s per pipeline even with DXC also suggests the
-  generated HLSL is heavy; worth profiling which shader dominates.
+- **A few DX12 pipelines still compile at runtime.** Contract pipelines
+  use build-time DXIL (`dxil.rs`), but image mips, the AMD bootstrap and
+  wgpu-core's internal validation pipelines still go through wgpu's
+  compiler. Precompiling those would let `static-dxc` (+22 MB), which now
+  only speeds them up, be dropped. Precompiling Vulkan SPIR-V the same way
+  would need the binding layout wgpu-hal's Vulkan backend assigns.
 - **A small-image atlas is riskier than it looks.** Every sampling path in
   `image_sampling.wgsl` clamps to the *whole texture*. Packed images must
   clamp to their sub-rect or filtering bleeds the neighbour in. Worth doing
