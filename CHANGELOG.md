@@ -6,6 +6,14 @@ a version and date when publishing.
 ## Unreleased
 
 ### Added
+- Windows apps no longer compile shaders when they start. The default
+  Direct3D 11 renderer embeds bytecode compiled at build time (on a Windows
+  build host): on the counter example, pipeline creation went from ~1.4 s of
+  FXC compiles to under 4 ms. wgpu backends start compiling the pipelines
+  every frame uses on worker threads while the window opens. On DX12
+  (DevTools, `dx12` builds) the renderer uses the Windows SDK's DXC when no
+  other DXC is found, instead of FXC: the DevTools review's first frame went
+  from over 30 s to ~3 s.
 - `scripts/bench.py ab` alternates two checkouts for several rounds and
   reports each timing's paired change (median, range, rounds slower), so a
   local change can be told from the ±10% run-to-run noise of a laptop.

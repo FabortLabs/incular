@@ -43,6 +43,9 @@ fn main() {
     let mut bindings = String::new();
     #[cfg(feature = "d3d11")]
     let mut native_bindings = String::new();
+    // Every entry point's FXC bytecode, so apps skip runtime compiles.
+    #[cfg(feature = "d3d11")]
+    let mut precompiled = String::new();
     for path in paths {
         let base = fs::read_to_string(&path).expect("read built-in shader");
         let name = path
@@ -57,9 +60,10 @@ fn main() {
         );
         #[cfg(feature = "d3d11")]
         if native && !matches!(name, "bootstrap_shader" | "raw_image_mip_shader") {
-            fs::write(output.join(format!("{name}.hlsl")), direct3d_shader(&base))
-                .expect("write D3D11 shader");
+            let (hlsl, entries) = direct3d_shader(&base);
+            fs::write(output.join(format!("{name}.hlsl")), &hlsl).expect("write D3D11 shader");
             writeln!(native_bindings,r#"pub(crate) const {}: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/{name}.hlsl"));"#,name.to_ascii_uppercase()).expect("write to String");
+            precompile(&output, name, &hlsl, &entries, &mut precompiled);
         }
         let source = shader_source::with_soft_clip(name, base, native, web);
         let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| {
@@ -82,14 +86,23 @@ fn main() {
     }
     #[cfg(feature = "d3d11")]
     if native {
+        writeln!(
+            native_bindings,
+            "/// FXC bytecode compiled at build time, by HLSL source and entry point.
+pub(crate) const PRECOMPILED: &[(&[u8], &str, &[u8])] = &[
+{precompiled}];"
+        )
+        .expect("write to String");
         fs::write(output.join("d3d11_shaders.rs"), native_bindings)
             .expect("write D3D11 shader bindings");
     }
     fs::write(output.join("built_in_shaders.rs"), bindings).expect("write shader bindings");
 }
 
+/// The Shader Model 5 HLSL of `source`, and each entry point with whether
+/// it is a vertex stage.
 #[cfg(feature = "d3d11")]
-fn direct3d_shader(source: &str) -> String {
+fn direct3d_shader(source: &str) -> (String, Vec<(String, bool)>) {
     use naga_d3d11::{
         back::hlsl,
         front::wgsl,
@@ -114,5 +127,128 @@ fn direct3d_shader(source: &str) -> String {
             "stable shader entry point"
         );
     }
-    output
+    let entries = module
+        .entry_points
+        .iter()
+        .map(|entry| {
+            (
+                entry.name.clone(),
+                entry.stage == naga_d3d11::ShaderStage::Vertex,
+            )
+        })
+        .collect();
+    (output, entries)
+}
+
+/// Compiles every entry point of `hlsl` with FXC, exactly as the renderer
+/// would at runtime (same profiles and flags, so the bytecode and pixels are
+/// identical), and lists the results in `table`. FXC ships only with
+/// Windows: on other build hosts nothing is listed and the renderer
+/// compiles at runtime as before.
+#[cfg(feature = "d3d11")]
+fn precompile(
+    output: &std::path::Path,
+    name: &str,
+    hlsl: &str,
+    entries: &[(String, bool)],
+    table: &mut String,
+) {
+    #[cfg(windows)]
+    for (entry, vertex) in entries {
+        let profile = if *vertex { c"vs_5_0" } else { c"ps_5_0" };
+        let entry_name = std::ffi::CString::new(entry.as_str()).expect("entry point name");
+        let code = fxc::compile(hlsl.as_bytes(), &entry_name, profile)
+            .unwrap_or_else(|error| panic!("{name}::{entry}: {error}"));
+        let file = format!("{name}.{entry}.dxbc");
+        fs::write(output.join(&file), code).expect("write D3D11 bytecode");
+        writeln!(
+            table,
+            r#"    ({}, "{entry}", include_bytes!(concat!(env!("OUT_DIR"), "/{file}"))),"#,
+            name.to_ascii_uppercase()
+        )
+        .expect("write to String");
+    }
+    #[cfg(not(windows))]
+    let _ = (output, name, hlsl, entries, table);
+}
+
+/// A minimal binding to the system FXC (`d3dcompiler_47.dll`), the same
+/// compiler the renderer calls at runtime.
+#[cfg(all(windows, feature = "d3d11"))]
+mod fxc {
+    use std::ffi::{CStr, c_void};
+
+    #[repr(C)]
+    struct BlobVtbl {
+        _query_interface: usize,
+        _add_ref: usize,
+        release: unsafe extern "system" fn(*mut Blob) -> u32,
+        buffer_pointer: unsafe extern "system" fn(*mut Blob) -> *mut c_void,
+        buffer_size: unsafe extern "system" fn(*mut Blob) -> usize,
+    }
+    #[repr(C)]
+    struct Blob {
+        vtbl: *const BlobVtbl,
+    }
+
+    #[link(name = "d3dcompiler")]
+    unsafe extern "system" {
+        #[allow(clippy::too_many_arguments)]
+        fn D3DCompile(
+            source: *const c_void,
+            source_len: usize,
+            source_name: *const i8,
+            defines: *const c_void,
+            include: *mut c_void,
+            entry: *const i8,
+            target: *const i8,
+            flags1: u32,
+            flags2: u32,
+            code: *mut *mut Blob,
+            errors: *mut *mut Blob,
+        ) -> i32;
+    }
+
+    /// Copies a blob's bytes and releases it.
+    fn take(blob: *mut Blob) -> Vec<u8> {
+        // SAFETY: `blob` is a live ID3DBlob returned by D3DCompile; its
+        // buffer stays valid until the Release below.
+        unsafe {
+            let vtbl = &*(*blob).vtbl;
+            let data = (vtbl.buffer_pointer)(blob).cast::<u8>();
+            let bytes = std::slice::from_raw_parts(data, (vtbl.buffer_size)(blob)).to_vec();
+            (vtbl.release)(blob);
+            bytes
+        }
+    }
+
+    pub(crate) fn compile(source: &[u8], entry: &CStr, profile: &CStr) -> Result<Vec<u8>, String> {
+        let (mut code, mut errors) = (std::ptr::null_mut(), std::ptr::null_mut());
+        // SAFETY: the source slice and C strings outlive the call, and the
+        // out pointers are valid. Flags are 0, as in the renderer.
+        let result = unsafe {
+            D3DCompile(
+                source.as_ptr().cast(),
+                source.len(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                entry.as_ptr(),
+                profile.as_ptr(),
+                0,
+                0,
+                &mut code,
+                &mut errors,
+            )
+        };
+        let messages = (!errors.is_null()).then(|| take(errors));
+        if result < 0 || code.is_null() {
+            let text = messages.map(|m| String::from_utf8_lossy(&m).into_owned());
+            return Err(format!(
+                "D3DCompile failed ({result:#x}): {}",
+                text.unwrap_or_default()
+            ));
+        }
+        Ok(take(code))
+    }
 }

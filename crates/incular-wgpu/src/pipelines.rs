@@ -1487,8 +1487,9 @@ pub(crate) fn create_contract_pipeline(
 
 /// Creates every device-level render resource for one target format: shared
 /// bind-group layouts, samplers, the unit quad mesh, the solid-gradient LUT,
-/// and deferred production pipeline descriptors. Shader modules and pipelines
-/// are compiled on first use and shared by all windows using this format.
+/// and deferred production pipeline descriptors. Pipelines every frame uses
+/// start compiling on worker threads now; the rest compile on first use. All
+/// are shared by every window using this format.
 pub(crate) async fn create_shared_pipeline_resources(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -1692,7 +1693,7 @@ pub(crate) async fn create_shared_pipeline_resources(
         take_pipeline(PipelineClass::PathClipMask(ClipStencilDirection::Increment));
     let stencil_path_decrement_pipeline =
         take_pipeline(PipelineClass::PathClipMask(ClipStencilDirection::Decrement));
-    Ok(SharedPipelineResources {
+    let resources = SharedPipelineResources {
         rectangle_pipeline,
         text_pipeline,
         clear_text_pipeline,
@@ -1745,7 +1746,20 @@ pub(crate) async fn create_shared_pipeline_resources(
         color_matrix_sampler,
         blend_bind_group_layout,
         blend_sampler,
-    })
+    };
+    // Every frame draws with these: compile them while the window opens.
+    #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
+    crate::deferred_pipeline::warm(&[
+        &resources.rectangle_pipeline,
+        &resources.text_pipeline,
+        &resources.image_pipeline,
+        &resources.solid_square_rect_pipeline,
+        &resources.solid_rounded_rect_pipeline,
+        &resources.path_pipeline,
+        &resources.convex_path_pipeline,
+        &resources.composite_pipeline,
+    ]);
+    Ok(resources)
 }
 
 /// Clip stencils use only the stencil aspect. `Stencil8` is one byte per texel

@@ -20,10 +20,16 @@ through Incular's public API.
 The default `incular` desktop build on Windows executes the same retained renderer
 through Direct3D 11 and DirectComposition. Layout, glyph caches, paint batching,
 clip stencils, effects and multi-window resource ownership are shared with WGPU.
-The build translates each built-in shader to Shader Model 5 HLSL. The system
-shader compiler compiles each shader on first use and the device caches it.
+The build translates each built-in shader to Shader Model 5 HLSL and, on a
+Windows build host, compiles every entry point to bytecode with the system
+FXC, the way Impeller compiles its shaders offline. Apps then create
+pipelines without compiling anything. Builds from other hosts embed only the
+HLSL and compile each shader on first use.
 Enable the facade's `dx12`, `vulkan` or `gl` feature to use WGPU on Windows.
-DevTools enables the WGPU DX12 path for GPU timestamp profiling.
+DevTools enables the WGPU DX12 path for GPU timestamp profiling. On DX12,
+when no `dxcompiler.dll` sits beside the executable or on `PATH` and
+`WGPU_DX12_COMPILER` is unset, the renderer uses the newest Windows SDK's
+DXC rather than FXC, which takes up to half a minute per pipeline.
 
 The WGPU device requests a manual memory allocator policy starting at 4 MiB
 blocks and growing to 64 MiB (the same upper bound as `MemoryUsage`):
@@ -51,7 +57,11 @@ reproducer, startup tradeoff, applicability and measured remaining memory gap.
 
 Pipelines compile and validate on first use, once per shared target format.
 Unused effects and blend variants therefore do not allocate shader/pipeline
-objects. First use can incur compilation latency; validation errors are labeled
+objects. On wgpu backends the pipelines every frame draws with (rectangles, text,
+images, paths, composites) start compiling on worker threads when a target
+format's resources are created, so a window's first frame waits for the
+slowest of them rather than their sum. Other first uses can still incur
+compilation latency; validation errors are labeled
 `RendererError::PipelineCreation` values and are cached along with successes.
 Pipeline diagnostics count compiled objects, not the number of descriptors.
 

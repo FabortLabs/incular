@@ -1183,6 +1183,8 @@ impl SharedGpuContext {
         // only help native GPU debuggers, which Android rarely attaches.
         #[cfg(target_os = "android")]
         descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
+        #[cfg(all(windows, feature = "dx12"))]
+        crate::dx12_compiler::prefer_dxc(&mut descriptor.backend_options.dx12.shader_compiler);
         if let Some(backends) = backends {
             descriptor.backends = backends;
         }
@@ -1257,8 +1259,14 @@ impl SharedGpuContext {
     /// A GPU context for offscreen recording without a native display surface.
     #[cfg(not(incular_d3d11))]
     pub(crate) async fn new_headless() -> Result<Self, RendererError> {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        #[cfg_attr(
+            not(all(windows, feature = "dx12")),
+            expect(unused_mut, reason = "only DX12 picks a shader compiler")
+        )]
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        #[cfg(all(windows, feature = "dx12"))]
+        crate::dx12_compiler::prefer_dxc(&mut descriptor.backend_options.dx12.shader_compiler);
+        let instance = wgpu::Instance::new(descriptor);
         let power_preference = wgpu::PowerPreference::from_env().unwrap_or_default();
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {

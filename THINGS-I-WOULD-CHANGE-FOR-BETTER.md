@@ -30,20 +30,18 @@ ab` for paired A/B runs (local noise is ±10% between single runs).
 
 ## Renderer
 
-- **On Windows DX12 the first frame waits 10–35 s for shader compiles.**
-  wgpu's `Dx12Compiler::Auto` uses static DXC when built in, then
-  `dxcompiler.dll` on `PATH`, then FXC. Incular ships neither DXC, so every
-  app compiles with FXC: 5–13 s per pipeline (~23 s before the playground's
-  first frame, ~33 s for DevTools, longer under load), shown as "Not
-  Responding". It is also why `devtools_visual_review` timed out: its
-  30 s reply timeout ends before the first frame. With the Windows SDK's
-  `dxcompiler.dll` on `PATH` and `WGPU_DX12_COMPILER=dxc` the same
-  pipelines take 0.7–1 s each and the review passes in 16 s. Options:
-  enable wgpu's `static-dxc` feature on Windows (its build fetches a
-  prebuilt DXC), ship `dxcompiler.dll` beside apps, or create pipelines on
-  a background thread at startup. Even with DXC, ~1 s per pipeline
-  suggests the generated HLSL is heavy; worth profiling which shader
-  dominates.
+- **Shipped `dx12` apps on machines without a Windows SDK still use FXC.**
+  The renderer points DX12 at the SDK's `dxcompiler.dll`, which developer
+  machines have, so DevTools reaches its first frame in ~3 s. Without the
+  SDK, wgpu falls back to FXC: 5–35 s per pipeline, one at a time (the
+  warm-up threads cannot overlap them). Options: an opt-in facade feature
+  for wgpu's `static-dxc` (its build downloads a prebuilt DXC, and so would
+  every `--all-features` build), or DXIL precompiled at build time and
+  passed through `create_shader_module_passthrough` (needs DXC on the build
+  host and wgpu's root-signature register layout). The default Windows
+  build is unaffected: D3D11 embeds bytecode compiled at build time. Even
+  with DXC, ~0.7 s per pipeline suggests the generated HLSL is heavy;
+  worth profiling which shader dominates.
 - **A small-image atlas is riskier than it looks.** Every sampling path in
   `image_sampling.wgsl` clamps to the *whole texture*. Packed images must
   clamp to their sub-rect or filtering bleeds the neighbour in. Worth doing

@@ -43,10 +43,7 @@ struct Context {
 /// Compiled vertex and pixel shaders by module label and vertex entry point.
 type ShaderCache = std::collections::HashMap<
     (&'static str, &'static str),
-    (
-        windows::Win32::Graphics::Direct3D::ID3DBlob,
-        windows::Win32::Graphics::Direct3D::ID3DBlob,
-    ),
+    (pipeline::ShaderCode, pipeline::ShaderCode),
 >;
 #[derive(Clone, Debug)]
 pub struct Device(Arc<Context>);
