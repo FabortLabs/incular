@@ -2372,6 +2372,9 @@ pub struct WidgetTree {
     rendered_overlay_spaces: FastHashMap<RenderObjectId, RenderedOverlaySpace>,
     measured_overlay_declarations: FastHashMap<RenderObjectId, RenderObjectId>,
     measured_overlay_slots: FastHashMap<RenderObjectId, Vec<(RenderObjectId, RenderObjectId)>>,
+    /// Work lists of `resolve_transient_placements`, kept so a layout with
+    /// open popups does not allocate them again.
+    transient_scratch: TransientScratch,
     detached_overlay_compositor: Option<Box<retained::DetachedOverlayCompositor>>,
     recursion_diagnostics: RecursionDiagnostics,
     tracked: TrackedElements,
@@ -2905,4 +2908,13 @@ enum InheritedDependencyKind {
     Build,
     Render,
     Effect,
+}
+
+/// Reused work lists of one transient placement pass.
+#[derive(Default)]
+struct TransientScratch {
+    /// Portals still to resolve, sorted so the next one pops off the end.
+    pending: Vec<(std::cmp::Reverse<usize>, std::cmp::Reverse<ElementId>)>,
+    queued: FastHashSet<ElementId>,
+    active: FastHashSet<crate::transient::TransientSurfaceId>,
 }

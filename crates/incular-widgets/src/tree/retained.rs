@@ -195,6 +195,7 @@ impl WidgetTree {
             rendered_overlay_spaces: FastHashMap::default(),
             measured_overlay_declarations: FastHashMap::default(),
             measured_overlay_slots: FastHashMap::default(),
+            transient_scratch: TransientScratch::default(),
             detached_overlay_compositor: None,
             recursion_diagnostics: RecursionDiagnostics::new(),
             tracked: TrackedElements::default(),
@@ -634,24 +635,32 @@ impl WidgetTree {
                 self.root_layout_size().unwrap_or(Size::ZERO)
             };
         let viewport = Rect::from_origin_size(Offset::ZERO, viewport_size);
-        let mut pending: Vec<_> = self.tracked.transient_portals.iter().copied().collect();
-        let mut queued: HashSet<_> = pending.iter().copied().collect();
+        // An error return drops the scratch; the next pass starts empty.
+        let mut scratch = std::mem::take(&mut self.transient_scratch);
+        let TransientScratch {
+            pending,
+            queued,
+            active,
+        } = &mut scratch;
+        pending.clear();
+        queued.clear();
+        active.clear();
         // Physical parents precede their overlay descendants, including a
-        // root-targeted child declared inside another popup.
-        let sort = |tree: &Self, pending: &mut Vec<ElementId>| {
-            if pending.len() > 1 {
-                pending.sort_by_cached_key(|id| {
-                    (
-                        std::cmp::Reverse(tree.element_depth(*id)),
-                        std::cmp::Reverse(*id),
-                    )
-                });
-            }
+        // root-targeted child declared inside another popup. Ids are unique,
+        // so the unstable sort is deterministic.
+        let key = |tree: &Self, id: ElementId| {
+            (
+                std::cmp::Reverse(tree.element_depth(id)),
+                std::cmp::Reverse(id),
+            )
         };
-        sort(self, &mut pending);
-        let mut active = HashSet::new();
+        for &id in &self.tracked.transient_portals {
+            queued.insert(id);
+            pending.push(key(self, id));
+        }
+        pending.sort_unstable();
         let mut changed = false;
-        while let Some(element) = pending.pop() {
+        while let Some((_, std::cmp::Reverse(element))) = pending.pop() {
             let Some((id, marker, _parent, stack, anchor, popup)) =
                 self.transient_portal_entry(element)
             else {
@@ -665,15 +674,13 @@ impl WidgetTree {
                 let count = pending.len();
                 // A popup's LayoutBuilder can mount another portal in this
                 // very pass. Do not measure its ancestor again.
-                pending.extend(
-                    self.tracked
-                        .transient_portals
-                        .iter()
-                        .copied()
-                        .filter(|id| queued.insert(*id)),
-                );
+                for &id in &self.tracked.transient_portals {
+                    if queued.insert(id) {
+                        pending.push(key(self, id));
+                    }
+                }
                 if pending.len() != count {
-                    sort(self, &mut pending);
+                    pending.sort_unstable();
                 }
             }
         }
@@ -691,6 +698,7 @@ impl WidgetTree {
             .retain(|id, _| active.contains(id));
         self.native_transient_presentations
             .retain(|id| active.contains(id));
+        self.transient_scratch = scratch;
         Ok(())
     }
 
