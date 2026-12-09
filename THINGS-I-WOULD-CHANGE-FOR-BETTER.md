@@ -30,12 +30,24 @@ ab` for paired A/B runs (local noise is ±10% between single runs).
 
 ## Renderer
 
-- **`static-dxc` is nearly redundant.** Every built-in DX12 pipeline now
-  uses build-time DXIL, and apps cannot supply shaders, so the +22 MB
-  feature only helps builds made without DXC (a non-Windows host without
-  `INCULAR_DXC`, or no Windows SDK). Dropping it would simplify the DX12
-  setup. Precompiling Vulkan SPIR-V the same way would need the binding
-  layout wgpu-hal's Vulkan backend assigns.
+- **Shader precompiling stops at Direct3D.** D3D11 (FXC bytecode) and DX12
+  (DXIL) compile at build time; `static-dxc` stays for DX12 builds made
+  without DXC. Other backends, as measured on 2026-12-09:
+  - *Vulkan:* not worth it. wgpu's own path takes ~15 ms per pipeline on
+    worker threads (Radeon 610M), of which naga's SPIR-V translation is
+    ~10 ms. Passing build-time SPIR-V through instead made about half the
+    pipelines take ~1 s each, on every run, even with SPIR-V written
+    exactly as wgpu-hal writes it for the device. The cold cost is the
+    driver's ISA compile, which the driver caches; a persisted
+    `wgpu::PipelineCache` (what Impeller does on Android) is the lever
+    worth measuring on Android.
+  - *Metal:* the real candidate. Metal compiles MSL source at runtime;
+    Impeller ships `.metallib` built with `xcrun metal`. It needs a macOS
+    build host with Xcode, the register layout wgpu-hal's Metal backend
+    assigns (like `dxil.rs`), and a Mac to verify.
+  - *GL, WebGL and WebGPU:* nothing to precompile. Drivers and browsers
+    only take source (GLSL/WGSL), and wgpu-core ignores GLSL passthrough.
+    Impeller's GLES backend ships GLSL for the same reason.
 - **A small-image atlas is riskier than it looks.** Every sampling path in
   `image_sampling.wgsl` clamps to the *whole texture*. Packed images must
   clamp to their sub-rect or filtering bleeds the neighbour in. Worth doing
