@@ -700,8 +700,10 @@ a version and date when publishing.
   label change went from 171 µs and five layouts to 14 µs and two; with the
   label positioned in a stack, from 133 µs and six layouts to 10 µs and
   three. A layout whose own padding, alignment, spacing, size or decoration
-  changes now stops at a relayout boundary too: a padding change in one
-  fixed-size row went from 124 µs and five layouts to 4 µs and two.
+  changes, or whose children are added or removed, now stops at a relayout
+  boundary too: a padding change in one fixed-size row went from 124 µs and
+  five layouts to 4 µs and two, and a badge added to a fixed-size row from
+  119 µs and five layouts to 5 µs and two.
 - Sibling path clips of the same shape share their stencil mask draws.
   Clip paths under a translation are now emitted in local space under that
   transform, so siblings reuse one path mesh, and consecutive clips whose

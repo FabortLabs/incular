@@ -3160,11 +3160,10 @@ impl WidgetTree {
         let mut path_measured = false;
         // Which requests may stop at a relayout boundary
         // (`stops_at_relayout_boundary`).
-        let content_change = std::mem::take(&mut self.next_layout_is_content_change);
         let bounded = self
             .renders
             .get(id.0)
-            .is_some_and(|node| stops_at_relayout_boundary(node, content_change));
+            .is_some_and(stops_at_relayout_boundary);
         while let Some(render) = current {
             if needs_layout {
                 self.render_measurements.get_mut().remove(&render);
@@ -3226,17 +3225,6 @@ impl WidgetTree {
             self.propagate_subtree_paint(parent);
         }
         self.mark_render_semantics(id, SemanticsDirty::Node);
-    }
-
-    /// Requests layout and paint after `id`'s own configuration changed:
-    /// a leaf's new text, size or image, or a layout's new padding,
-    /// alignment or spacing. Such a request may stop at a relayout boundary
-    /// when only `id`'s own subtree reads that configuration
-    /// (`stops_at_relayout_boundary`).
-    pub(super) fn mark_content_layout(&mut self, id: RenderObjectId) {
-        self.next_layout_is_content_change = true;
-        self.mark_render_dirty(id, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
-        self.next_layout_is_content_change = false;
     }
 
     /// Requests a repaint of `id`'s own pictures. Paint invalidation goes
@@ -3877,17 +3865,13 @@ fn parent_visible_layout(node: &RenderNode) -> (Size, (Option<f32>, Option<f32>)
 ///
 /// Any ancestor kind may lie on the way: the boundary keeps its size, and its
 /// ancestors do no layout-time work that depends on what changed below it.
-/// The request's origin is what is limited:
-///
-/// - A leaf (box, shape, custom paint, text or image) may stop for any
-///   reason, since only its own size and baselines are visible above it.
-/// - A layout whose configuration changed (`content_change`) may stop when
-///   that configuration shapes only its own subtree. Parent data such as
-///   `Positioned` or `Flexible` is read by the parent, so it stays out.
-/// - Other requests, such as a changed child list, report to the root.
-///   Semantics still learns of a new child only through the layout of the
-///   list item that holds it.
-fn stops_at_relayout_boundary(node: &RenderNode, content_change: bool) -> bool {
+/// The request's origin is what is limited, to leaves (box, shape, custom
+/// paint, text or image) and to layouts that shape only their own subtree,
+/// whether their configuration or their child list changed. Parent data such
+/// as `Positioned` or `Flexible` is read by the parent, and builders, stacks
+/// and overlay hosts do layout-time work for other subtrees, so requests
+/// from those still report to their parents.
+fn stops_at_relayout_boundary(node: &RenderNode) -> bool {
     let kind = node.object.kind();
     if node.children.is_empty()
         && matches!(
@@ -3901,32 +3885,31 @@ fn stops_at_relayout_boundary(node: &RenderNode, content_change: bool) -> bool {
     {
         return true;
     }
-    content_change
-        && matches!(
-            kind,
-            RenderKind::Flex { .. }
-                | RenderKind::Wrap { .. }
-                | RenderKind::ListBody { .. }
-                | RenderKind::AspectRatio { .. }
-                | RenderKind::Fractional { .. }
-                | RenderKind::Baseline { .. }
-                | RenderKind::Limited { .. }
-                | RenderKind::FittedBox { .. }
-                | RenderKind::Translate { .. }
-                | RenderKind::Transform { .. }
-                | RenderKind::InlineScale { .. }
-                | RenderKind::Scale { .. }
-                | RenderKind::Rotation { .. }
-                | RenderKind::ClipPath { .. }
-                | RenderKind::Padding { .. }
-                | RenderKind::Constrained { .. }
-                | RenderKind::Align { .. }
-                | RenderKind::Colored { .. }
-                | RenderKind::Decorated { .. }
-                | RenderKind::ClipRect { .. }
-                | RenderKind::ClipRRect { .. }
-                | RenderKind::ClipOval { .. }
-                | RenderKind::Opacity { .. }
-                | RenderKind::RepaintBoundary
-        )
+    matches!(
+        kind,
+        RenderKind::Flex { .. }
+            | RenderKind::Wrap { .. }
+            | RenderKind::ListBody { .. }
+            | RenderKind::AspectRatio { .. }
+            | RenderKind::Fractional { .. }
+            | RenderKind::Baseline { .. }
+            | RenderKind::Limited { .. }
+            | RenderKind::FittedBox { .. }
+            | RenderKind::Translate { .. }
+            | RenderKind::Transform { .. }
+            | RenderKind::InlineScale { .. }
+            | RenderKind::Scale { .. }
+            | RenderKind::Rotation { .. }
+            | RenderKind::ClipPath { .. }
+            | RenderKind::Padding { .. }
+            | RenderKind::Constrained { .. }
+            | RenderKind::Align { .. }
+            | RenderKind::Colored { .. }
+            | RenderKind::Decorated { .. }
+            | RenderKind::ClipRect { .. }
+            | RenderKind::ClipRRect { .. }
+            | RenderKind::ClipOval { .. }
+            | RenderKind::Opacity { .. }
+            | RenderKind::RepaintBoundary
+    )
 }

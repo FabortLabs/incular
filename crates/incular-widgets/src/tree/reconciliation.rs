@@ -2122,7 +2122,7 @@ impl WidgetTree {
                     work_reasons.0 = Some("layout-affecting configuration changed".into());
                     work_reasons.1 = Some("layout result invalidated paint".into());
                 }
-                self.mark_content_layout(render);
+                self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
             }
         }
         #[cfg(debug_assertions)]

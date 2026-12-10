@@ -262,3 +262,26 @@ fn an_alignment_change_under_a_tight_box_lays_out_only_that_box() {
         "{laid_out} render objects laid out: the align and its text"
     );
 }
+
+fn badge_rows(badged: bool) -> Widget {
+    ltr(Column::new((0..20).map(|row| {
+        let mut children = vec![text("row", 14.)];
+        if row == 10 && badged {
+            children.push(SizedBox::from_dimensions(Some(12.), Some(12.), None::<Widget>).into());
+        }
+        SizedBox::from_dimensions(Some(200.), Some(20.), Some(Row::new(children)))
+    })))
+}
+
+#[test]
+fn a_child_added_under_a_tight_box_lays_out_only_that_box() {
+    for (first, second) in [(false, true), (true, false)] {
+        let next = badge_rows(second);
+        let (tree, laid_out) = update(badge_rows(first), &next);
+        assert_eq!(geometry(&tree), fresh(next));
+        assert!(
+            laid_out <= 2,
+            "{laid_out} render objects laid out: the row and its new child"
+        );
+    }
+}

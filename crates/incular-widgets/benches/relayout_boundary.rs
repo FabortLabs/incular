@@ -1,7 +1,8 @@
 //! A deep node changes inside a long column. Under a tight ancestor the
 //! relayout stops at that ancestor, also when a row or a stack lays the
 //! leaf out, and when the change is a layout's own padding; without one it
-//! reaches the root and the column places all of its rows again.
+//! reaches the root and the column places all of its rows again. A row
+//! gaining a child stops at the fixed-size box too.
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use incular_config::{Constraints, EdgeInsets};
 use incular_core::Size;
@@ -22,6 +23,8 @@ enum Shape {
     TightStack,
     /// A fixed-size box holding padding whose horizontal insets change.
     TightPadding,
+    /// A fixed-size box holding a row that gains and loses a badge.
+    TightChildren,
     /// The text only in padding.
     Loose,
 }
@@ -45,6 +48,14 @@ fn padding(generation: u64) -> Widget {
     Padding::new(EdgeInsets::horizontal_insets(inset), Text::new("label")).into()
 }
 
+fn badged(generation: u64) -> Widget {
+    let mut children = vec![Widget::from(Text::new("label"))];
+    if !generation.is_multiple_of(2) {
+        children.push(SizedBox::from_dimensions(Some(12.), Some(12.), None::<Widget>).into());
+    }
+    Row::new(children).into()
+}
+
 fn fixed(child: impl Into<Widget>) -> Widget {
     SizedBox::from_dimensions(Some(200.), Some(20.), Some(child.into())).into()
 }
@@ -60,6 +71,7 @@ fn row(shape: Shape) -> Widget {
             Positioned::new(label(0)).left(20.).top(2.),
         )])),
         Shape::TightPadding => fixed(padding(0)),
+        Shape::TightChildren => fixed(badged(0)),
         Shape::Loose => Padding::all(1., label(0)).into(),
     }
 }
@@ -84,10 +96,13 @@ fn prepared(shape: Shape) -> (WidgetTree, ElementId, fn(u64) -> Widget) {
             let positioned = only_child(&tree, only_child(&tree, wrapper));
             only_child(&tree, positioned)
         }
-        Shape::Tight | Shape::TightPadding | Shape::Loose => only_child(&tree, wrapper),
+        Shape::Tight | Shape::TightPadding | Shape::TightChildren | Shape::Loose => {
+            only_child(&tree, wrapper)
+        }
     };
     let next = match shape {
         Shape::TightPadding => padding,
+        Shape::TightChildren => badged,
         _ => label,
     };
     (tree, target, next)
@@ -104,6 +119,7 @@ fn bench(c: &mut Criterion) {
         ("tight_flex_row", Shape::TightRow),
         ("tight_stack_row", Shape::TightStack),
         ("tight_padding_row", Shape::TightPadding),
+        ("tight_badge_row", Shape::TightChildren),
         ("loose_row", Shape::Loose),
     ] {
         let (mut tree, target, next) = prepared(shape);
@@ -121,6 +137,7 @@ fn bench(c: &mut Criterion) {
         );
         let change = match shape {
             Shape::TightPadding => "padding_change",
+            Shape::TightChildren => "child_list_change",
             _ => "leaf_text_change",
         };
         group.bench_function(BenchmarkId::new(change, name), |b| {
