@@ -5,6 +5,15 @@ use crate::d3d11 as wgpu;
 /// Staging capacity a stream keeps however little the last upload used.
 const STAGING_RETAIN_BYTES: usize = 256 * 1024;
 
+/// How long recorded passes may wait for the frame's submission, in
+/// microseconds. Each submission costs tens of microseconds of driver
+/// work, so twenty blurred groups submitted one by one spent more time
+/// submitting than recording; one submission at the end of the frame
+/// instead leaves the GPU idle until the CPU is done. Measured on DX12
+/// (`effect_frames`, `clipped_frames`): 250 µs and 500 µs both keep the
+/// overlap, 1 ms loses it for an eight-group capture.
+const SUBMIT_AFTER_US: u32 = 500;
+
 impl WgpuRenderer {
     /// The square and rounded pipelines for a rounded-rectangle batch: solid
     /// batches read compact instances.
@@ -70,13 +79,107 @@ impl WgpuRenderer {
         self.counters.buffer_upload_bytes += data.len() as u64;
         self.queue.write_buffer(&buffer, offset, data);
     }
+    /// The buffer of instance stream `index`, in the order
+    /// [`Self::upload_instance_data`] packs them.
+    fn stream_buffer(&self, index: usize) -> &wgpu::Buffer {
+        match index {
+            0 => &self.instances,
+            1 => &self.glyph_instances,
+            2 => &self.image_instances,
+            3 => &self.rounded_rect_instances,
+            4 => &self.path_instances,
+            _ => &self.composite_instances,
+        }
+    }
+    /// Replaces stream `index`'s buffer with one of at least `bytes`.
+    /// Passes recorded against the old buffer keep it alive.
+    fn grow_stream(&mut self, index: usize, bytes: usize) {
+        fn count<T>(bytes: usize) -> usize {
+            bytes.div_ceil(std::mem::size_of::<T>()).next_power_of_two()
+        }
+        let device = &self.device;
+        match index {
+            0 => {
+                self.instance_capacity = count::<GpuInstance>(bytes);
+                self.instances = create_instance_buffer(device, self.instance_capacity);
+                self.counters.buffer_reallocations += 1;
+            }
+            1 => {
+                self.glyph_instance_capacity = count::<GpuGlyphInstance>(bytes);
+                self.glyph_instances = create_glyph_buffer(device, self.glyph_instance_capacity);
+                self.counters.glyph_instance_buffer_reallocations += 1;
+            }
+            2 => {
+                self.image_instance_capacity = count::<GpuImageInstance>(bytes);
+                self.image_instances = create_image_buffer(device, self.image_instance_capacity);
+            }
+            3 => {
+                self.rounded_rect_instance_capacity = count::<GpuRRectInstance>(bytes);
+                self.rounded_rect_instances =
+                    create_rrect_buffer(device, self.rounded_rect_instance_capacity);
+            }
+            4 => {
+                self.path_instance_capacity = count::<GpuPathInstance>(bytes);
+                self.path_instances =
+                    create_path_instance_buffer(device, self.path_instance_capacity);
+            }
+            _ => {
+                self.composite_instance_capacity = count::<GpuCompositeInstance>(bytes);
+                self.composite_instances =
+                    create_composite_buffer(device, self.composite_instance_capacity);
+            }
+        }
+    }
+    /// Writes `data` after everything stream `index` received since the
+    /// last submission and returns its byte offset. A full buffer is
+    /// replaced by a larger one rather than overwritten, so the frame still
+    /// needs a single submission. `data` comes back empty when it became
+    /// the record of what the buffer holds from its start.
+    fn append_stream(&mut self, index: usize, data: &mut Vec<u8>) -> u64 {
+        let buffer = self.stream_buffer(index);
+        let mut offset = match &self.instance_cursor[index] {
+            (Some(held), offset) if held == buffer => *offset,
+            _ => 0,
+        };
+        if offset + data.len() as u64 > buffer.size() {
+            self.grow_stream(index, (offset as usize + data.len()).max(data.len()));
+            offset = 0;
+        }
+        let buffer = self.stream_buffer(index).clone();
+        let end = offset + data.len() as u64;
+        // A buffer that holds these bytes at the start already, from the
+        // last frame, needs no write.
+        let reused = offset == 0
+            && self.instance_uploaded_to[index].as_ref() == Some(&buffer)
+            && self.instance_uploaded[index].starts_with(data);
+        if reused {
+            self.counters.instance_uploads_reused += 1;
+        } else {
+            self.write_counted(buffer.clone(), offset, data);
+            if offset == 0 {
+                // Swapped rather than copied: the record costs nothing.
+                std::mem::swap(data, &mut self.instance_uploaded[index]);
+                data.clear();
+                self.instance_uploaded_to[index] = Some(buffer.clone());
+            } else {
+                // Only the prefix before this write is still known.
+                let known = &mut self.instance_uploaded[index];
+                known.truncate(known.len().min(offset as usize));
+            }
+        }
+        self.instance_cursor[index] = (Some(buffer), end);
+        offset
+    }
+    /// Packs the instance streams of `batches` and uploads each after the
+    /// earlier uploads of this frame. Returns where each stream starts, for
+    /// [`Self::encode_batches`].
     pub(super) fn upload_instance_data(
         &mut self,
         batches: BatchSpan<'_>,
         scale: f32,
         width: u32,
         height: u32,
-    ) {
+    ) -> [u64; 6] {
         // Draw order stays in `batches`. Pack each vertex stream in that same
         // order, then make one queue write per stream instead of one allocation
         // per draw batch. The staging vectors are retained across uploads, so
@@ -158,33 +261,28 @@ impl WgpuRenderer {
                 _ => {}
             }
         }
+        let mut bases = [0; 6];
         for (index, data) in streams.iter_mut().enumerate() {
             self.instance_staging_peak[index] = self.instance_staging_peak[index].max(data.len());
-            if data.is_empty() {
-                continue;
+            if !data.is_empty() {
+                bases[index] = self.append_stream(index, data);
             }
-            let buffer = match index {
-                0 => &self.instances,
-                1 => &self.glyph_instances,
-                2 => &self.image_instances,
-                3 => &self.rounded_rect_instances,
-                4 => &self.path_instances,
-                _ => &self.composite_instances,
-            }
-            .clone();
-            // Queue writes land in submission order, so the last bytes
-            // written to this buffer are what it holds for the next pass.
-            if self.instance_uploaded_to[index].as_ref() == Some(&buffer)
-                && self.instance_uploaded[index].starts_with(data)
-            {
-                self.counters.instance_uploads_reused += 1;
-                continue;
-            }
-            self.write_counted(buffer.clone(), 0, data);
-            std::mem::swap(data, &mut self.instance_uploaded[index]);
-            self.instance_uploaded_to[index] = Some(buffer);
         }
         self.instance_staging = streams;
+        bases
+    }
+    /// Uploads one composite instance after this frame's others and returns
+    /// its byte range in the composite stream.
+    pub(super) fn upload_composite_instance(
+        &mut self,
+        instance: &GpuCompositeInstance,
+    ) -> std::ops::Range<u64> {
+        let mut data = std::mem::take(&mut self.composite_upload);
+        data.clear();
+        data.extend_from_slice(bytemuck::bytes_of(instance));
+        let start = self.append_stream(5, &mut data);
+        self.composite_upload = data;
+        start..start + std::mem::size_of::<GpuCompositeInstance>() as u64
     }
     /// Releases staging a frame no longer needs. Offscreen groups and the
     /// main pass share the staging vectors, so the largest upload of the
@@ -263,6 +361,7 @@ impl WgpuRenderer {
         clear: wgpu::Color,
         destination_view: Option<&wgpu::TextureView>,
         load_existing: bool,
+        bases: [u64; 6],
     ) -> Result<(u32, u32), RendererError> {
         // All windows share this upload batch. Submit it before any draw (or
         // pipeline error), so cached masks cannot be observed before their copy.
@@ -337,12 +436,14 @@ impl WgpuRenderer {
         }
         let mut draw_calls = 0_u32;
         let mut text_draw_calls = 0_u32;
-        let mut rectangle_offset = 0_u64;
-        let mut glyph_offset = 0_u64;
-        let mut image_offset = 0_u64;
-        let mut rounded_offset = 0_u64;
-        let mut path_offset = 0_u64;
-        let mut composite_offset = 0_u64;
+        let [
+            mut rectangle_offset,
+            mut glyph_offset,
+            mut image_offset,
+            mut rounded_offset,
+            mut path_offset,
+            mut composite_offset,
+        ] = bases;
         // wgpu-profiler samples only the top-level compositor pass. Offscreen
         // effect passes remain attributable through their renderer counters
         // instead of consuming profiler scopes for every intermediate target.
@@ -983,13 +1084,38 @@ impl WgpuRenderer {
 }
 
 impl WgpuRenderer {
-    /// Submits one recorded encoder, counted in
-    /// [`GpuCounters::queue_submissions`].
+    /// Queues one recorded encoder behind the others of this frame. The
+    /// queue gets them in one submission at the end of the frame, or once
+    /// the oldest has waited [`SUBMIT_AFTER_US`], so the GPU starts on early
+    /// offscreen groups while later ones are still being recorded.
     pub(super) fn submit(&mut self, encoder: wgpu::CommandEncoder) {
+        self.pending_commands.push(encoder.finish());
+        let since = *self
+            .pending_since
+            .get_or_insert_with(incular_core::time::Instant::now);
+        if us_since(since) >= SUBMIT_AFTER_US {
+            self.flush_commands();
+        }
+    }
+
+    /// Submits every queued command buffer in one queue submission, counted
+    /// in [`GpuCounters::queue_submissions`]. A submission costs tens of
+    /// microseconds of driver work however little it holds, so a frame
+    /// with many effect passes submits once, before presenting or reading
+    /// back. Queue writes land before the submission that follows them, so
+    /// until then each write needs bytes no queued pass reads: instance
+    /// streams append and effect parameters take fresh ring slots, both
+    /// starting over here.
+    pub(super) fn flush_commands(&mut self) {
+        self.instance_cursor = Default::default();
+        self.effect_param_slot = 0;
+        self.pending_since = None;
+        if self.pending_commands.is_empty() {
+            return;
+        }
         self.counters.queue_submissions += 1;
-        let commands = encoder.finish();
         let started = incular_core::time::Instant::now();
-        self.queue.submit(Some(commands));
+        self.queue.submit(self.pending_commands.drain(..));
         self.submit_us = self.submit_us.saturating_add(us_since(started));
     }
 }

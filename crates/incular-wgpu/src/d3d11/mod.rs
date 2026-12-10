@@ -22,7 +22,7 @@ pub use resources::{
 };
 mod commands;
 pub use commands::{
-    CommandEncoder, RenderPassColorAttachment, RenderPassDepthStencilAttachment,
+    CommandBuffer, CommandEncoder, RenderPassColorAttachment, RenderPassDepthStencilAttachment,
     RenderPassDescriptor, TexelCopyTextureInfo,
 };
 mod pipeline;

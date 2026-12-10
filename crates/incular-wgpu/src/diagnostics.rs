@@ -273,8 +273,9 @@ pub struct GpuCounters {
     pub backdrop_capture_texels: u64,
     /// Pixels of blur results written (the blurred region, not the target).
     pub blur_output_texels: u64,
-    /// Queue submissions of effect passes; a blur records all its passes
-    /// into one.
+    /// Command buffers of effect passes; a blur records all its passes
+    /// into one. They reach the queue with the frame's other command
+    /// buffers, counted by [`Self::queue_submissions`].
     pub effect_pass_submissions: u64,
     pub drop_shadow_composites: u64,
     pub drop_shadow_blur_reuses: u64,
@@ -359,7 +360,8 @@ pub struct RenderStats {
     pub upload_bytes: u64,
     /// Texture pixel bytes written this frame (glyph atlas, images, LUTs).
     pub texture_upload_bytes: u64,
-    /// Queue submissions this frame (main pass plus any offscreen effects).
+    /// Queue submissions this frame. A frame submits its offscreen effects
+    /// and main pass together, early only when recording runs long.
     pub queue_submissions: u32,
     /// Batching/lowering duration in microseconds.
     pub prepare_us: u32,

@@ -175,6 +175,9 @@ impl WgpuRenderer {
         ) {
             return Err("layer image capture requires an RGBA8-compatible target".into());
         }
+        // The image's passes go in a submission of their own: it swaps
+        // the clip table and caches the frame's recorded passes may read.
+        self.flush_commands();
         if scene.display_list().has_layer_images() {
             self.prepare_retained_layer_images(scene.display_list().commands())
                 .map_err(|error| error.to_string())?;
@@ -204,6 +207,9 @@ impl WgpuRenderer {
             self.counters.effect_chain_cached_bytes,
         );
         let rasterized = self.raster_layer_image(scene);
+        // Submitted before the clip table and caches are restored, and
+        // before the caller can read the image back.
+        self.flush_commands();
         self.canvas_group_count = saved_canvas_group_count;
         // Submitted GPU work owns the temporary textures until it is
         // finished. Recycle allocations for later submissions, not their

@@ -60,11 +60,11 @@ pub(crate) const MAX_BLUR_DOWNSAMPLE: u32 = 16;
 /// Impeller keeps a 1/8 downsample over 1/16 while the 1/8 kernel is at most
 /// this many taps wide (`kEighthDownsampleKernalWidthMax`).
 pub(crate) const EIGHTH_DOWNSAMPLE_KERNEL_WIDTH_MAX: i32 = 41;
-/// Parameter slots in the effect uniform ring: one per pass of a blur
-/// (downsample, horizontal, vertical, upsample) with room to spare. Every
-/// blur records its passes into one encoder and submits once, so the ring
-/// restarts with each blur.
-pub(crate) const EFFECT_PARAM_SLOTS: u64 = 8;
+/// Parameter slots the effect uniform ring starts with: one per pass of a
+/// blur (downsample, horizontal, vertical, upsample), for a few blurs. A
+/// frame submits all its passes at once, so it needs a slot per effect
+/// pass; a full ring is replaced by one twice its size.
+pub(crate) const EFFECT_PARAM_SLOTS: u64 = 32;
 /// Kernel coefficients are stable across tiny animation/DPI floating-point
 /// differences. Quantizing only the CPU resource key does not change the
 /// effect's bounds or filtered-result key.

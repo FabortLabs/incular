@@ -1074,7 +1074,7 @@ impl WgpuRenderer {
         Some(self.source_filter_bind_group_bytes(view, sampler, bytemuck::bytes_of(&params)))
     }
 
-    fn source_filter_bind_group(
+    pub(super) fn source_filter_bind_group(
         &self,
         view: &wgpu::TextureView,
         sampler: &wgpu::Sampler,

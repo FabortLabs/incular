@@ -122,14 +122,17 @@ pub struct WgpuRenderer {
     pub(super) blur_sampler: wgpu::Sampler,
     pub(super) matrix_mip_sampler: wgpu::Sampler,
     pub(super) tiled_blur_samplers: [wgpu::Sampler; 2],
-    /// [`EFFECT_PARAM_SLOTS`] effect-pass parameter blocks,
+    /// `effect_param_slots` effect-pass parameter blocks,
     /// `effect_param_stride` bytes apart, bound with a dynamic offset.
     pub(super) blur_params: wgpu::Buffer,
     pub(super) effect_param_stride: u64,
+    pub(super) effect_param_slots: u64,
+    /// The next free slot of `blur_params`. Slots are not reused until the
+    /// passes that read them are submitted.
+    pub(super) effect_param_slot: u64,
     pub(super) blur_kernel_cache: HashMap<BlurKernelKey, BlurKernel>,
     pub(super) color_matrix_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) color_matrix_sampler: wgpu::Sampler,
-    pub(super) color_matrix_params: wgpu::Buffer,
     pub(super) blend_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) blend_sampler: wgpu::Sampler,
     pub(super) destination_targets: Option<DestinationTargets>,
@@ -199,6 +202,18 @@ pub struct WgpuRenderer {
     /// it costs no copy.
     pub(super) instance_uploaded: [Vec<u8>; 6],
     pub(super) instance_uploaded_to: [Option<wgpu::Buffer>; 6],
+    /// Where each stream's next upload goes, and the buffer that offset is
+    /// in. Recorded passes are submitted together at the end of a frame
+    /// and queue writes land before the submission, so every upload of a
+    /// frame needs bytes of its own.
+    pub(super) instance_cursor: [(Option<wgpu::Buffer>, u64); 6],
+    /// Command buffers recorded since the last submission, in the order the
+    /// GPU must run them. See [`Self::flush_commands`].
+    pub(super) pending_commands: Vec<wgpu::CommandBuffer>,
+    /// When the oldest of `pending_commands` was queued.
+    pub(super) pending_since: Option<incular_core::time::Instant>,
+    /// Staging for single composite instances drawn outside a batch list.
+    pub(super) composite_upload: Vec<u8>,
     /// When [`Self::trim_idle`] is due: set by every presented frame, taken
     /// by the trim.
     pub(super) idle_trim_at: Option<Instant>,
@@ -400,18 +415,7 @@ impl WgpuRenderer {
             &[0; crate::pipelines::SLOT_TABLE_BYTES as usize],
         );
         let effect_param_stride = effect_param_stride(&device);
-        let blur_params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("incular gaussian parameters"),
-            size: effect_param_stride * EFFECT_PARAM_SLOTS,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let color_matrix_params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("incular color matrix parameters"),
-            size: std::mem::size_of::<GpuColorMatrixParams>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let blur_params = create_effect_params(&device, effect_param_stride * EFFECT_PARAM_SLOTS);
         let target_width = config.width;
         let target_height = config.height;
         let device_generation = shared.inner.device_generation;
@@ -525,10 +529,11 @@ impl WgpuRenderer {
             tiled_blur_samplers: pipelines.tiled_blur_samplers.clone(),
             blur_params,
             effect_param_stride,
+            effect_param_slots: EFFECT_PARAM_SLOTS,
+            effect_param_slot: 0,
             blur_kernel_cache: HashMap::new(),
             color_matrix_bind_group_layout: pipelines.color_matrix_bind_group_layout.clone(),
             color_matrix_sampler: pipelines.color_matrix_sampler.clone(),
-            color_matrix_params,
             blend_bind_group_layout: pipelines.blend_bind_group_layout.clone(),
             blend_sampler: pipelines.blend_sampler.clone(),
             destination_targets: None,
@@ -564,6 +569,10 @@ impl WgpuRenderer {
             instance_staging_peak: [0; 6],
             instance_uploaded: Default::default(),
             instance_uploaded_to: Default::default(),
+            instance_cursor: Default::default(),
+            pending_commands: Vec::new(),
+            pending_since: None,
+            composite_upload: Vec::new(),
             idle_trim_at: None,
             counters: GpuCounters::default(),
             lowering_stacks: Vec::new(),
@@ -897,6 +906,15 @@ fn capture_format_supported(format: wgpu::TextureFormat) -> bool {
 
 /// Bytes between effect parameter blocks: one block, rounded up to the
 /// device's dynamic uniform offset alignment.
+pub(super) fn create_effect_params(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("incular gaussian parameters"),
+        size,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
 fn effect_param_stride(device: &wgpu::Device) -> u64 {
     let size = std::mem::size_of::<GpuBlurParams>() as u64;
     let align = u64::from(device.limits().min_uniform_buffer_offset_alignment).max(1);

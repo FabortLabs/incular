@@ -218,9 +218,7 @@ impl WgpuRenderer {
             1.0,
             1.0,
         );
-        self.queue
-            .write_buffer(&self.composite_instances, 0, bytemuck::bytes_of(&instance));
-        self.instance_uploaded_to[5] = None;
+        let instance = self.upload_composite_instance(&instance);
         let bind_group = self
             .create_composite_bind_group(target, "incular straight-alpha presentation bind group");
         let mut encoder = self
@@ -247,11 +245,7 @@ impl WgpuRenderer {
         pass.set_pipeline(self.straight_alpha_present_pipeline.get()?);
         pass.set_bind_group(0, &bind_group, &[]);
         pass.set_vertex_buffer(0, self.mesh.slice(..));
-        pass.set_vertex_buffer(
-            1,
-            self.composite_instances
-                .slice(..std::mem::size_of::<GpuCompositeInstance>() as u64),
-        );
+        pass.set_vertex_buffer(1, self.composite_instances.slice(instance));
         pass.draw(0..6, 0..1);
         drop(pass);
         self.submit(encoder);
@@ -473,7 +467,7 @@ impl WgpuRenderer {
             let segment = BatchSpan::new(&active_stencils, painted);
             let current = targets.current(current_first);
             self.prepare_batch_capacity(segment);
-            self.upload_instance_data(segment, scale, width, height);
+            let bases = self.upload_instance_data(segment, scale, width, height);
             self.prepare_image_bind_groups(segment);
             let current_view = current.color_view.clone();
             let current_stencil = self.offscreen_stencil(targets.width, targets.height, segment);
@@ -491,6 +485,7 @@ impl WgpuRenderer {
                 clear,
                 None,
                 !first_pass,
+                bases,
             )?;
             self.submit(encoder);
             draw_calls += draws;
@@ -566,7 +561,7 @@ impl WgpuRenderer {
             );
             let blend_segment = BatchSpan::new(&active_stencils, std::slice::from_ref(batch));
             self.prepare_batch_capacity(blend_segment);
-            self.upload_instance_data(blend_segment, scale, width, height);
+            let bases = self.upload_instance_data(blend_segment, scale, width, height);
             self.prepare_image_bind_groups(blend_segment);
             let current_view = current.color_view.clone();
             let alternate_view = alternate.color_view.clone();
@@ -588,6 +583,7 @@ impl WgpuRenderer {
                 wgpu::Color::TRANSPARENT,
                 Some(&current_view),
                 true,
+                bases,
             )?;
             self.submit(encoder);
             draw_calls += draws;
@@ -600,7 +596,7 @@ impl WgpuRenderer {
         let trailing = BatchSpan::new(&active_stencils, &batches[segment_start..]);
         let current = targets.current(current_first);
         self.prepare_batch_capacity(trailing);
-        self.upload_instance_data(trailing, scale, width, height);
+        let bases = self.upload_instance_data(trailing, scale, width, height);
         self.prepare_image_bind_groups(trailing);
         let current_view = current.color_view.clone();
         let current_stencil = self.offscreen_stencil(targets.width, targets.height, trailing);
@@ -618,6 +614,7 @@ impl WgpuRenderer {
             clear,
             None,
             !first_pass,
+            bases,
         )?;
         self.submit(encoder);
         draw_calls += draws;
@@ -665,7 +662,7 @@ impl WgpuRenderer {
         instance.options[2] = copy_height as f32;
         let span = BatchSpan::new(stencils, std::slice::from_ref(&batch));
         self.prepare_batch_capacity(span);
-        self.upload_instance_data(span, scale, width, height);
+        let bases = self.upload_instance_data(span, scale, width, height);
         self.prepare_image_bind_groups(span);
         let stencil = self.offscreen_stencil(current.width, current.height, span);
         let mut encoder = self
@@ -703,6 +700,7 @@ impl WgpuRenderer {
             wgpu::Color::TRANSPARENT,
             Some(&snapshot.color_view),
             true,
+            bases,
         );
         if rendered.is_ok() {
             self.submit(encoder);
@@ -735,9 +733,7 @@ impl WgpuRenderer {
             scale,
             1.,
         );
-        self.queue
-            .write_buffer(&self.composite_instances, 0, bytemuck::bytes_of(&instance));
-        self.instance_uploaded_to[5] = None;
+        let instance = self.upload_composite_instance(&instance);
         let bind_group = self.create_composite_bind_group(
             target,
             "incular destination composition presentation bind group",
@@ -768,11 +764,7 @@ impl WgpuRenderer {
         pass.set_bind_group(1, &self.no_soft_clip.group, &[0]);
         pass.set_bind_group(0, &bind_group, &[]);
         pass.set_vertex_buffer(0, self.mesh.slice(..));
-        pass.set_vertex_buffer(
-            1,
-            self.composite_instances
-                .slice(..std::mem::size_of::<GpuCompositeInstance>() as u64),
-        );
+        pass.set_vertex_buffer(1, self.composite_instances.slice(instance));
         pass.draw(0..6, 0..1);
         drop(pass);
         self.submit(encoder);
@@ -784,6 +776,9 @@ impl WgpuRenderer {
         scale_factor: f64,
     ) -> Result<FrameOutcome, RendererError> {
         let result = self.render_composited(list, scale_factor);
+        // Passes a failed frame recorded still run: caches may already
+        // name the targets they fill.
+        self.flush_commands();
         // A failed/skipped frame may already have admitted shared glyph masks.
         // Make their uploads observable to other windows and release CPU staging.
         self.shared.flush_glyph_uploads();
@@ -941,7 +936,8 @@ impl WgpuRenderer {
                 create_path_instance_buffer(&self.device, self.path_instance_capacity);
         }
         let frame_batches = BatchSpan::from(batches.as_slice());
-        self.upload_instance_data(frame_batches, scale, self.target_width, self.target_height);
+        let frame_bases =
+            self.upload_instance_data(frame_batches, scale, self.target_width, self.target_height);
         self.prepare_image_bind_groups(frame_batches);
         let prepare_us = us_since(prepare_started);
         let encode_started = incular_core::time::Instant::now();
@@ -1078,6 +1074,7 @@ impl WgpuRenderer {
                 self.scene_background_clear(),
                 None,
                 false,
+                frame_bases,
             )?;
             self.submit(encoder);
             result
@@ -1085,6 +1082,7 @@ impl WgpuRenderer {
         if let Some(target) = presentation_target.as_ref() {
             draw_calls += self.present_straight_alpha_target(target, &view)?;
         }
+        self.flush_commands();
         if self.capture_requested {
             self.last_capture = Some(self.capture_surface_texture(frame.texture()));
             self.capture_requested = false;

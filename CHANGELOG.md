@@ -704,6 +704,17 @@ a version and date when publishing.
   boundary too: a padding change in one fixed-size row went from 124 µs and
   five layouts to 4 µs and two, and a badge added to a fixed-size row from
   119 µs and five layouts to 5 µs and two.
+- `incular-wgpu` submits a frame's offscreen passes together instead of
+  one queue submission per effect group. A submission costs tens of
+  microseconds of driver work, so a frame of 20 blurred cards that all
+  change (`effect_frames/blurred_cards`, DX12) went from 41 submissions and
+  4.5 ms to 3 and 1.8 ms. Recorded passes still reach the GPU after at
+  most 0.5 ms, so it starts on early groups while later ones are recorded:
+  the eight offscreen groups of `clipped_frames` render 3–7% faster. Each
+  group's instances and effect parameters now get bytes of their own
+  until the submission. `RenderStats::queue_submissions` counts real
+  submissions; `GpuCounters::effect_pass_submissions` counts effect
+  command buffers.
 - Sibling path clips of the same shape share their stencil mask draws.
   Clip paths under a translation are now emitted in local space under that
   transform, so siblings reuse one path mesh, and consecutive clips whose

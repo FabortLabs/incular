@@ -137,7 +137,7 @@ impl WgpuRenderer {
             self.path_instances =
                 create_path_instance_buffer(&self.device, self.path_instance_capacity);
         }
-        self.upload_instance_data(batches.into(), scale, width, height);
+        let bases = self.upload_instance_data(batches.into(), scale, width, height);
         self.prepare_image_bind_groups(batches.into());
         let Some(entry) = self.offscreen_cache.get(&layer) else {
             return Ok(());
@@ -159,6 +159,7 @@ impl WgpuRenderer {
             wgpu::Color::TRANSPARENT,
             None,
             false,
+            bases,
         )?;
         self.submit(encoder);
         self.counters.offscreen_render_passes += 1;
@@ -194,7 +195,7 @@ impl WgpuRenderer {
             self.path_instances =
                 create_path_instance_buffer(&self.device, self.path_instance_capacity);
         }
-        self.upload_instance_data(batches.into(), scale, width, height);
+        let bases = self.upload_instance_data(batches.into(), scale, width, height);
         self.prepare_image_bind_groups(batches.into());
         let stencil_view = self.offscreen_stencil(target.width, target.height, batches.into());
         let mut encoder = self
@@ -211,6 +212,7 @@ impl WgpuRenderer {
             wgpu::Color::TRANSPARENT,
             None,
             false,
+            bases,
         )?;
         self.submit(encoder);
         self.counters.offscreen_render_passes += 1;
@@ -1522,26 +1524,9 @@ impl WgpuRenderer {
             stage: [stage, mode, source_opacity.to_bits(), 1],
             color,
         };
-        self.queue
-            .write_buffer(&self.color_matrix_params, 0, bytemuck::bytes_of(&params));
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("incular color matrix pass bind group"),
-            layout: &self.color_matrix_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(source),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.color_matrix_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: self.color_matrix_params.as_entire_binding(),
-                },
-            ],
-        });
+        // Parameters of their own: a shared buffer rewritten for the next
+        // pass would change this one's before the frame is submitted.
+        let bind_group = self.source_filter_bind_group(source, &self.color_matrix_sampler, params);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1649,7 +1634,6 @@ impl WgpuRenderer {
             encoder: self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) }),
-            slot: 0,
             coverage: false,
         }
     }
@@ -1662,7 +1646,8 @@ impl WgpuRenderer {
 
     /// Records one full-target effect pass with `params`, in the next slot
     /// of the parameter ring: the blur pipeline, or the resample pipeline.
-    /// A full ring submits what it holds and starts over.
+    /// A full ring is replaced by a larger one; the passes recorded against
+    /// it keep it alive until they run.
     pub(super) fn record_effect_pass(
         &mut self,
         passes: &mut EffectPasses,
@@ -1671,16 +1656,16 @@ impl WgpuRenderer {
         params: &GpuBlurParams,
         blur: bool,
     ) -> Result<(), RendererError> {
-        if passes.slot == EFFECT_PARAM_SLOTS {
-            // Parameter writes land before the next submission, so the
-            // recorded passes go before their slots are rewritten.
-            let mut next = self.begin_effect_passes("incular effect passes");
-            next.coverage = passes.coverage;
-            let full = std::mem::replace(passes, next);
-            self.submit_effect_passes(full);
+        if self.effect_param_slot == self.effect_param_slots {
+            self.effect_param_slots *= 2;
+            self.blur_params = super::state::create_effect_params(
+                &self.device,
+                self.effect_param_stride * self.effect_param_slots,
+            );
+            self.effect_param_slot = 0;
         }
-        let offset = passes.slot * self.effect_param_stride;
-        passes.slot += 1;
+        let offset = self.effect_param_slot * self.effect_param_stride;
+        self.effect_param_slot += 1;
         self.queue
             .write_buffer(&self.blur_params, offset, bytemuck::bytes_of(params));
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1882,7 +1867,6 @@ fn pair_kernel_weights(full: &[f32]) -> BlurKernel {
 /// the parameter ring.
 pub(super) struct EffectPasses {
     pub(super) encoder: wgpu::CommandEncoder,
-    slot: u64,
     /// The passes blur a drop shadow's coverage: their temporaries are
     /// single-channel and the pass reading the colour source keeps alpha.
     coverage: bool,

@@ -100,6 +100,8 @@ mod flutter350_shader_warm_up;
 mod flutter350_viewport_stretch;
 #[path = "frame_outcomes.rs"]
 mod frame_outcomes;
+#[path = "frame_submissions.rs"]
+mod frame_submissions;
 #[path = "frame_timing.rs"]
 mod frame_timing;
 #[path = "glyph_position.rs"]
