@@ -659,7 +659,9 @@ impl WidgetTree {
     }
 
     /// Lays out from `root`, then every boundary that stopped a relayout
-    /// request below it, until no boundary passes a change on to its parent.
+    /// request below it, until no boundary passes a change on to its parent
+    /// and none is left. A boundary's layout can queue another: a lazy list
+    /// item it builds may change a child list below a tight node.
     fn layout_from_root(
         &mut self,
         root: RenderObjectId,
@@ -667,7 +669,7 @@ impl WidgetTree {
     ) -> Result<(), TreeError> {
         loop {
             self.layout_render(root, constraints)?;
-            if !self.flush_layout_boundaries(root)? {
+            if !self.flush_layout_boundaries(root)? && self.pending_layout_boundaries.is_empty() {
                 return Ok(());
             }
         }

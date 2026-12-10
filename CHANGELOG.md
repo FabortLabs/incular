@@ -935,6 +935,11 @@ a version and date when publishing.
   retains its clamp bounds independently of the current factor.
 
 ### Fixed
+- `incular-widgets`: a list item that a sliver viewport rebuilt during its
+  own layout could leave a change inside a fixed-size box unlaid until the
+  next frame, such as a child added to a row with zero size and no
+  semantics node. Layout now finishes every relayout boundary queued while
+  others are laid out.
 - `incular-widgets` on Android and iOS: every layout, paint, semantics and
   reconciliation pass switched to a freshly mapped 2 MiB stack, because
   `stacker` cannot find the thread's stack limit on those platforms and so
