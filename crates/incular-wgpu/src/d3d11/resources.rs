@@ -231,7 +231,13 @@ impl Device {
         self.allocate_buffer(d.size, d.usage, None)
     }
     pub fn create_buffer_init(&self, d: &::wgpu::util::BufferInitDescriptor<'_>) -> Buffer {
-        self.allocate_buffer(d.contents.len() as u64, d.usage, Some(d.contents))
+        let buffer = self.allocate_buffer(d.contents.len() as u64, d.usage, Some(d.contents));
+        // A uniform buffer has no raw buffer to initialize: its contents
+        // live in per-offset constant buffers, created by the first write.
+        if buffer.uniforms.is_some() {
+            self.write_buffer(&buffer, 0, d.contents);
+        }
+        buffer
     }
     pub fn write_buffer(&self, b: &Buffer, offset: u64, data: &[u8]) {
         if data.is_empty() {
