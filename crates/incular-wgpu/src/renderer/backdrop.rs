@@ -403,8 +403,7 @@ impl WgpuRenderer {
         self.target_origin = group.origin;
         self.target_width = width;
         self.target_height = height;
-        let rendered =
-            self.render_cached_batches(&group.batches, scale, width, height, layer, label);
+        let rendered = self.render_cached_batches(&group.batches, scale, width, height, layer);
         (self.target_origin, self.target_width, self.target_height) = saved;
         rendered
     }
@@ -431,7 +430,7 @@ impl WgpuRenderer {
         height: u32,
         scale: f32,
     ) -> Result<(), RendererError> {
-        let mut passes = self.begin_effect_passes("incular backdrop passes");
+        let mut passes = self.begin_effect_passes();
         let source_layer = match sample {
             incular_painting::BackdropSample::Capture if plan.capture => {
                 let covered = self
@@ -557,8 +556,7 @@ impl WgpuRenderer {
                             bounds,
                         } => {
                             let sigma = blur.physical_sigma(scale);
-                            let mut blur_passes =
-                                self.begin_effect_passes("incular backdrop chain");
+                            let mut blur_passes = self.begin_effect_passes();
                             // Exact zero sigma returns the unmodified source, even for a
                             // bounded configuration. Otherwise reject out-of-bounds scene
                             // texels before *any* linear mixing or downsampling.

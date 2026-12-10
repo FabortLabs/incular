@@ -67,7 +67,6 @@ impl WgpuRenderer {
         width: u32,
         height: u32,
         layer: incular_painting::LayerId,
-        label: &'static str,
     ) -> Result<(), RendererError> {
         if batches.iter().any(batch_reads_destination) {
             // Nested destination reads use the same composition graph as the
@@ -98,17 +97,10 @@ impl WgpuRenderer {
                 width,
                 height,
                 &mut targets,
-                label,
                 wgpu::Color::TRANSPARENT,
             );
             if let Ok((false, ..)) = rendered {
-                self.copy_color_texture(
-                    targets.current(false),
-                    &output,
-                    width,
-                    height,
-                    "incular nested destination composition copy",
-                );
+                self.copy_color_texture(targets.current(false), &output, width, height);
             }
             if let Some(second) = targets.second.take() {
                 self.offscreen_target_pool.recycle(second);
@@ -145,9 +137,7 @@ impl WgpuRenderer {
         let color_view = entry.target.color_view.clone();
         let (target_width, target_height) = (entry.target.width, entry.target.height);
         let stencil_view = self.offscreen_stencil(target_width, target_height, batches.into());
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+        let mut encoder = self.command_encoder();
         self.encode_batches(
             &mut encoder,
             &color_view,
@@ -176,7 +166,6 @@ impl WgpuRenderer {
         width: u32,
         height: u32,
         target: &OffscreenTarget,
-        label: &'static str,
     ) -> Result<(), RendererError> {
         debug_assert!(!batches.iter().any(batch_reads_destination));
         self.ensure_rectangle_capacity(count_rectangles(batches));
@@ -198,9 +187,7 @@ impl WgpuRenderer {
         let bases = self.upload_instance_data(batches.into(), scale, width, height);
         self.prepare_image_bind_groups(batches.into());
         let stencil_view = self.offscreen_stencil(target.width, target.height, batches.into());
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+        let mut encoder = self.command_encoder();
         self.encode_batches(
             &mut encoder,
             &target.color_view,
@@ -956,7 +943,7 @@ impl WgpuRenderer {
         } else {
             effect
         };
-        let mut passes = self.begin_effect_passes("incular blur passes");
+        let mut passes = self.begin_effect_passes();
         passes.coverage = coverage;
         let masked = if let Some(params) = &bounded {
             let [width, height] = if bounded_snapshot {
@@ -1527,11 +1514,7 @@ impl WgpuRenderer {
         // Parameters of their own: a shared buffer rewritten for the next
         // pass would change this one's before the frame is submitted.
         let bind_group = self.source_filter_bind_group(source, &self.color_matrix_sampler, params);
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("incular color matrix pass encoder"),
-            });
+        let mut encoder = self.command_encoder();
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("incular color matrix pass"),
@@ -1629,11 +1612,9 @@ impl WgpuRenderer {
     }
 
     /// Starts recording effect passes into one encoder.
-    pub(super) fn begin_effect_passes(&self, label: &'static str) -> EffectPasses {
+    pub(super) fn begin_effect_passes(&mut self) -> EffectPasses {
         EffectPasses {
-            encoder: self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) }),
+            encoder: self.command_encoder(),
             coverage: false,
         }
     }
@@ -1866,7 +1847,7 @@ fn pair_kernel_weights(full: &[f32]) -> BlurKernel {
 /// Effect passes being recorded into one encoder, and the next free slot of
 /// the parameter ring.
 pub(super) struct EffectPasses {
-    pub(super) encoder: wgpu::CommandEncoder,
+    pub(super) encoder: super::frame_commands::CommandLease,
     /// The passes blur a drop shadow's coverage: their temporaries are
     /// single-channel and the pass reading the colour source keeps alpha.
     coverage: bool,

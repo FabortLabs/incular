@@ -426,7 +426,7 @@ impl WgpuRenderer {
             weights[32] = coverage.shape as f32;
             weights[33] = (coverage.edge_drift + 1. / 32.) as f32;
         }
-        let mut passes = self.begin_effect_passes("incular matrix sampling");
+        let mut passes = self.begin_effect_passes();
         #[cfg(not(incular_d3d11))]
         let mip_view = if mode == 6 {
             let lod = matrix_mip_level(coefficients, source.width, source.height);

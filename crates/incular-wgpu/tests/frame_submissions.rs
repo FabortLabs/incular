@@ -2,10 +2,13 @@
 //! so queue writes land before passes recorded earlier run. Every group's
 //! instances and effect parameters must keep bytes of their own until the
 //! submission: each blurred card shows its own colors, also when there are
-//! more effect passes than the parameter ring first holds.
+//! more effect passes than the parameter ring first holds. Passes a
+//! failed frame recorded still run, since caches already name their
+//! targets.
 #![cfg(not(target_arch = "wasm32"))]
 
 use incular_core::{Color, Offset, Rect, Size, Transform};
+use incular_platform::PhysicalSize;
 use incular_rendering::{DisplayList, GaussianBlur, LayerId, LayerTree, PaintCommand};
 use incular_wgpu::WgpuRenderer;
 
@@ -93,24 +96,75 @@ fn every_blurred_group_keeps_its_own_instances_and_parameters() {
     let scene = tree
         .record_offset_layer_for_image(root, frame, 1.)
         .expect("blurred cards");
-    let width = frame.size.width as usize;
     for pass in 0..2 {
         let pixels = gpu.capture_layer_image(&scene).expect("capture").rgba8;
-        for card in 0..cards {
-            let rect = card_rect(card);
-            let x = (rect.origin.x + CARD * 0.75) as usize;
-            let y = (rect.origin.y + CARD * 0.75) as usize;
-            let start = 4 * (y * width + x);
-            let got = &pixels[start..start + 4];
-            let want = card_color(card);
-            let close = |a: u8, b: u8| a.abs_diff(b) <= 2;
-            assert!(
-                close(got[0], want.red)
-                    && close(got[1], want.green)
-                    && close(got[2], want.blue)
-                    && got[3] == 255,
-                "capture {pass}: card {card} is {got:?}, expected {want:?}"
-            );
-        }
+        assert_cards(
+            &pixels,
+            frame.size.width as usize,
+            cards,
+            &format!("capture {pass}"),
+        );
+    }
+}
+
+#[test]
+fn a_failed_frame_still_runs_the_groups_it_recorded() {
+    let Some(mut gpu) = renderer("failed frame groups") else {
+        return;
+    };
+    let cards = 16;
+    let frame = frame(cards);
+    gpu.resize(PhysicalSize::new(
+        frame.size.width as u32,
+        frame.size.height as u32,
+    ));
+    let (mut tree, _) = blurred_cards(cards);
+    // The groups render before lowering reaches the stray pop and fails.
+    let mut failing = tree.flatten();
+    failing.push(PaintCommand::PopOpacity);
+    assert!(
+        gpu.render(&failing, 1.).is_err(),
+        "a stray pop fails the frame"
+    );
+    // The next frame reuses the groups' retained results, so they must
+    // hold the failed frame's pixels.
+    let before = gpu.counters();
+    gpu.request_capture();
+    gpu.render(&tree.flatten(), 1.).expect("frame");
+    let after = gpu.counters();
+    assert_eq!(
+        after.offscreen_render_passes, before.offscreen_render_passes,
+        "the groups are not rendered again"
+    );
+    let captured = gpu
+        .take_capture()
+        .expect("capture requested")
+        .expect("capture");
+    assert_cards(
+        &captured.rgba8,
+        captured.width as usize,
+        cards,
+        "after a failed frame",
+    );
+}
+
+/// Checks each card's color, sampled away from its white corner and inside
+/// the blur's reach.
+fn assert_cards(pixels: &[u8], width: usize, cards: usize, when: &str) {
+    for card in 0..cards {
+        let rect = card_rect(card);
+        let x = (rect.origin.x + CARD * 0.75) as usize;
+        let y = (rect.origin.y + CARD * 0.75) as usize;
+        let start = 4 * (y * width + x);
+        let got = &pixels[start..start + 4];
+        let want = card_color(card);
+        let close = |a: u8, b: u8| a.abs_diff(b) <= 2;
+        assert!(
+            close(got[0], want.red)
+                && close(got[1], want.green)
+                && close(got[2], want.blue)
+                && got[3] == 255,
+            "{when}: card {card} is {got:?}, expected {want:?}"
+        );
     }
 }

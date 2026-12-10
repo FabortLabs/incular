@@ -221,11 +221,7 @@ impl WgpuRenderer {
         let instance = self.upload_composite_instance(&instance);
         let bind_group = self
             .create_composite_bind_group(target, "incular straight-alpha presentation bind group");
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("incular straight-alpha presentation encoder"),
-            });
+        let mut encoder = self.command_encoder();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("incular straight-alpha presentation pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -332,11 +328,8 @@ impl WgpuRenderer {
         destination: &OffscreenTarget,
         width: u32,
         height: u32,
-        label: &'static str,
     ) {
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+        let mut encoder = self.command_encoder();
         encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &source._color,
@@ -413,10 +406,6 @@ impl WgpuRenderer {
     /// a blend draw, and the blend shader samples the untouched current target.
     /// This keeps the read and write textures distinct while preserving
     /// painter order and clip/stencil state.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "destination pass threads the frame's target, clear and label state explicitly"
-    )]
     pub(super) fn render_destination_batches(
         &mut self,
         batches: &[DrawBatch],
@@ -424,7 +413,6 @@ impl WgpuRenderer {
         width: u32,
         height: u32,
         targets: &mut DestinationTargets,
-        label: &'static str,
         clear: wgpu::Color,
     ) -> Result<(bool, u32, u32, u32), RendererError> {
         let mut current_first = true;
@@ -471,9 +459,7 @@ impl WgpuRenderer {
             self.prepare_image_bind_groups(segment);
             let current_view = current.color_view.clone();
             let current_stencil = self.offscreen_stencil(targets.width, targets.height, segment);
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+            let mut encoder = self.command_encoder();
             let (draws, text) = self.encode_batches(
                 &mut encoder,
                 &current_view,
@@ -552,13 +538,7 @@ impl WgpuRenderer {
             } else {
                 (second, targets.first.clone())
             };
-            self.copy_color_texture(
-                &current,
-                &alternate,
-                width,
-                height,
-                "incular destination composition copy",
-            );
+            self.copy_color_texture(&current, &alternate, width, height);
             let blend_segment = BatchSpan::new(&active_stencils, std::slice::from_ref(batch));
             self.prepare_batch_capacity(blend_segment);
             let bases = self.upload_instance_data(blend_segment, scale, width, height);
@@ -567,11 +547,7 @@ impl WgpuRenderer {
             let alternate_view = alternate.color_view.clone();
             let alternate_stencil =
                 self.offscreen_stencil(targets.width, targets.height, blend_segment);
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("incular destination blend pass"),
-                });
+            let mut encoder = self.command_encoder();
             let (draws, text) = self.encode_batches(
                 &mut encoder,
                 &alternate_view,
@@ -600,9 +576,7 @@ impl WgpuRenderer {
         self.prepare_image_bind_groups(trailing);
         let current_view = current.color_view.clone();
         let current_stencil = self.offscreen_stencil(targets.width, targets.height, trailing);
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+        let mut encoder = self.command_encoder();
         let (draws, text) = self.encode_batches(
             &mut encoder,
             &current_view,
@@ -665,11 +639,7 @@ impl WgpuRenderer {
         let bases = self.upload_instance_data(span, scale, width, height);
         self.prepare_image_bind_groups(span);
         let stencil = self.offscreen_stencil(current.width, current.height, span);
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("incular precise opacity restore"),
-            });
+        let mut encoder = self.command_encoder();
         encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &current._color,
@@ -738,11 +708,7 @@ impl WgpuRenderer {
             target,
             "incular destination composition presentation bind group",
         );
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("incular destination composition presentation"),
-            });
+        let mut encoder = self.command_encoder();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("incular destination composition presentation pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1009,7 +975,6 @@ impl WgpuRenderer {
                 target_width,
                 target_height,
                 &mut targets,
-                "incular backdrop composition segment",
                 self.scene_background_clear(),
             )?;
             // The first pass is the frame's own; the rest are the extra
@@ -1031,7 +996,6 @@ impl WgpuRenderer {
                 target_width,
                 target_height,
                 &mut targets,
-                "incular destination composition segment",
                 self.scene_background_clear(),
             );
             let (current_first, draws, text, passes) = match rendered {
@@ -1058,11 +1022,7 @@ impl WgpuRenderer {
             )?;
             (draws + present_draw, text)
         } else {
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("incular frame encoder"),
-                });
+            let mut encoder = self.command_encoder();
             let result = self.encode_batches(
                 &mut encoder,
                 &scene_view,

@@ -715,6 +715,12 @@ a version and date when publishing.
   until the submission. `RenderStats::queue_submissions` counts real
   submissions; `GpuCounters::effect_pass_submissions` counts effect
   command buffers.
+- `incular-wgpu` records all of a frame's passes into one command encoder
+  instead of one per offscreen group and effect chain: finishing an
+  encoder costs as much driver work as a submission. The 20 changing
+  blurred cards of `effect_frames/blurred_cards` render in 1.41 ms instead
+  of 1.80 ms, and the eight offscreen groups of `clipped_frames` 6–7%
+  faster. Recorded passes now reach the GPU after at most 0.25 ms.
 - Sibling path clips of the same shape share their stencil mask draws.
   Clip paths under a translation are now emitted in local space under that
   transform, so siblings reuse one path mesh, and consecutive clips whose

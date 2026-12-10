@@ -273,9 +273,9 @@ pub struct GpuCounters {
     pub backdrop_capture_texels: u64,
     /// Pixels of blur results written (the blurred region, not the target).
     pub blur_output_texels: u64,
-    /// Command buffers of effect passes; a blur records all its passes
-    /// into one. They reach the queue with the frame's other command
-    /// buffers, counted by [`Self::queue_submissions`].
+    /// Recordings of effect passes; a blur records all its passes in one.
+    /// They go into the frame's command encoder and reach the queue with
+    /// its other passes, counted by [`Self::queue_submissions`].
     pub effect_pass_submissions: u64,
     pub drop_shadow_composites: u64,
     pub drop_shadow_blur_reuses: u64,

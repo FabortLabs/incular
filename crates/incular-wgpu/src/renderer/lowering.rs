@@ -3452,14 +3452,7 @@ impl WgpuRenderer {
             self.counters.effect_texture_creations += 1;
             self.create_offscreen_target(width, height, "incular shader mask fill")
         };
-        self.render_batches_into(
-            &fill,
-            scale,
-            width,
-            height,
-            &target,
-            "incular shader mask fill",
-        )?;
+        self.render_batches_into(&fill, scale, width, height, &target)?;
         let bind_group =
             self.create_composite_bind_group(&target, "incular shader mask bind group");
         let bytes = target.bytes();
@@ -3879,7 +3872,7 @@ impl WgpuRenderer {
             .counters
             .offscreen_peak_cached_bytes
             .max(self.counters.offscreen_cached_bytes);
-        self.render_cached_batches(&batches, scale, width, height, layer, label)?;
+        self.render_cached_batches(&batches, scale, width, height, layer)?;
         Ok(true)
     }
 }

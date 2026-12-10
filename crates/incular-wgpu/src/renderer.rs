@@ -6,6 +6,7 @@ mod backdrop_cache;
 mod capture;
 mod effects;
 mod frame;
+mod frame_commands;
 mod glyph_prefetch;
 #[cfg(not(incular_d3d11))]
 mod image_mips;

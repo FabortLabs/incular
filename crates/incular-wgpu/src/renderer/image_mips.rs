@@ -121,6 +121,7 @@ impl WgpuRenderer {
         if entry.resource.mips.is_some() {
             return Some(levels - 1);
         }
+        let mut encoder = self.command_encoder();
         let mipper = self
             .raw_image_mipper
             .get_or_insert_with(|| RawImageMipper::new(&self.device));
@@ -138,11 +139,6 @@ impl WgpuRenderer {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("incular raw image mip generation"),
-            });
         let mut previous = source.view.clone();
         let mut bytes = 0;
         for level in 0..levels {

@@ -345,7 +345,7 @@ impl WgpuRenderer {
             MorphologyOp::Erode => ERODE,
         };
         let filtered = self.take_effect_temp(filter_width, filter_height);
-        let mut passes = self.begin_effect_passes("incular morphology passes");
+        let mut passes = self.begin_effect_passes();
         let mut intermediate = None;
         let [dx, dy] = source_origin;
         let result = if radii[0] != 0 && radii[1] != 0 {

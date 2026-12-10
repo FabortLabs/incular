@@ -207,10 +207,10 @@ pub struct WgpuRenderer {
     /// and queue writes land before the submission, so every upload of a
     /// frame needs bytes of its own.
     pub(super) instance_cursor: [(Option<wgpu::Buffer>, u64); 6],
-    /// Command buffers recorded since the last submission, in the order the
-    /// GPU must run them. See [`Self::flush_commands`].
-    pub(super) pending_commands: Vec<wgpu::CommandBuffer>,
-    /// When the oldest of `pending_commands` was queued.
+    /// Passes recorded since the last submission. See
+    /// [`Self::flush_commands`].
+    pub(super) commands: super::frame_commands::CommandSlot,
+    /// When the first of `commands` was recorded.
     pub(super) pending_since: Option<incular_core::time::Instant>,
     /// Staging for single composite instances drawn outside a batch list.
     pub(super) composite_upload: Vec<u8>,
@@ -570,7 +570,7 @@ impl WgpuRenderer {
             instance_uploaded: Default::default(),
             instance_uploaded_to: Default::default(),
             instance_cursor: Default::default(),
-            pending_commands: Vec::new(),
+            commands: Default::default(),
             pending_since: None,
             composite_upload: Vec::new(),
             idle_trim_at: None,

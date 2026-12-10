@@ -325,7 +325,7 @@ impl WgpuRenderer {
         let label = "incular retained boundary image";
         let output = self.create_offscreen_target(width, height, label);
         if !batches.iter().any(batch_reads_destination) {
-            self.render_batches_into(&batches, scale, width, height, &output, label)?;
+            self.render_batches_into(&batches, scale, width, height, &output)?;
             return Ok(output);
         }
         let mut targets = DestinationTargets {
@@ -341,7 +341,6 @@ impl WgpuRenderer {
             width,
             height,
             &mut targets,
-            label,
             wgpu::Color::TRANSPARENT,
         )?;
         if current_first {

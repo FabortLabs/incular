@@ -2,6 +2,8 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 
+use super::frame_commands::CommandLease;
+
 /// Staging capacity a stream keeps however little the last upload used.
 const STAGING_RETAIN_BYTES: usize = 256 * 1024;
 
@@ -10,9 +12,10 @@ const STAGING_RETAIN_BYTES: usize = 256 * 1024;
 /// work, so twenty blurred groups submitted one by one spent more time
 /// submitting than recording; one submission at the end of the frame
 /// instead leaves the GPU idle until the CPU is done. Measured on DX12
-/// (`effect_frames`, `clipped_frames`): 250 µs and 500 µs both keep the
-/// overlap, 1 ms loses it for an eight-group capture.
-const SUBMIT_AFTER_US: u32 = 500;
+/// (`effect_frames`, `clipped_frames`): 150 µs and 250 µs keep the
+/// overlap, 500 µs loses part of it for an eight-group capture once the
+/// groups share one encoder, and 1 ms loses it.
+const SUBMIT_AFTER_US: u32 = 250;
 
 impl WgpuRenderer {
     /// The square and rounded pipelines for a rounded-rectangle batch: solid
@@ -1084,12 +1087,17 @@ impl WgpuRenderer {
 }
 
 impl WgpuRenderer {
-    /// Queues one recorded encoder behind the others of this frame. The
-    /// queue gets them in one submission at the end of the frame, or once
-    /// the oldest has waited [`SUBMIT_AFTER_US`], so the GPU starts on early
+    /// Lends the frame's command encoder; see [`super::frame_commands`].
+    pub(super) fn command_encoder(&mut self) -> CommandLease {
+        self.commands.lease(&self.device)
+    }
+
+    /// Hands a recording back to the frame. The queue gets the frame's
+    /// passes in one submission at the end of the frame, or once the
+    /// first has waited [`SUBMIT_AFTER_US`], so the GPU starts on early
     /// offscreen groups while later ones are still being recorded.
-    pub(super) fn submit(&mut self, encoder: wgpu::CommandEncoder) {
-        self.pending_commands.push(encoder.finish());
+    pub(super) fn submit(&mut self, encoder: CommandLease) {
+        drop(encoder);
         let since = *self
             .pending_since
             .get_or_insert_with(incular_core::time::Instant::now);
@@ -1110,12 +1118,12 @@ impl WgpuRenderer {
         self.instance_cursor = Default::default();
         self.effect_param_slot = 0;
         self.pending_since = None;
-        if self.pending_commands.is_empty() {
+        if self.commands.is_empty() {
             return;
         }
         self.counters.queue_submissions += 1;
         let started = incular_core::time::Instant::now();
-        self.queue.submit(self.pending_commands.drain(..));
+        self.queue.submit(self.commands.take());
         self.submit_us = self.submit_us.saturating_add(us_since(started));
     }
 }

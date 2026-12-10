@@ -124,7 +124,7 @@ impl WgpuRenderer {
                 weights: [0.; BLUR_WEIGHT_SLOTS],
             };
             params.weights[..6].copy_from_slice(&device_to_source);
-            let mut passes = self.begin_effect_passes("incular viewport stretch");
+            let mut passes = self.begin_effect_passes();
             let result = self.record_effect_pass(
                 &mut passes,
                 &source.color_view,
