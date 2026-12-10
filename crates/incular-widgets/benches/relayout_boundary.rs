@@ -1,13 +1,13 @@
-//! A deep leaf changes inside a long column. Under a tight ancestor the
-//! relayout stops at that ancestor, also when a row lays the leaf out
-//! beside an icon; without one it reaches the root and the column places
-//! all of its rows again.
+//! A deep node changes inside a long column. Under a tight ancestor the
+//! relayout stops at that ancestor, also when a row or a stack lays the
+//! leaf out, and when the change is a layout's own padding; without one it
+//! reaches the root and the column places all of its rows again.
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use incular_config::Constraints;
+use incular_config::{Constraints, EdgeInsets};
 use incular_core::Size;
 use incular_widgets::internal::{ElementId, WidgetTree};
 use incular_widgets::{
-    Column, Directionality, Padding, Row, SizedBox, Text, TextDirection, Widget,
+    Column, Directionality, Padding, Positioned, Row, SizedBox, Stack, Text, TextDirection, Widget,
 };
 
 const ROWS: usize = 1_000;
@@ -18,6 +18,10 @@ enum Shape {
     Tight,
     /// A fixed-size box holding an icon-sized box and the text in a row.
     TightRow,
+    /// A fixed-size box holding the text positioned in a stack.
+    TightStack,
+    /// A fixed-size box holding padding whose horizontal insets change.
+    TightPadding,
     /// The text only in padding.
     Loose,
 }
@@ -32,23 +36,36 @@ fn label(generation: u64) -> Widget {
     .into()
 }
 
+fn padding(generation: u64) -> Widget {
+    let inset = if generation.is_multiple_of(2) {
+        2.
+    } else {
+        12.
+    };
+    Padding::new(EdgeInsets::horizontal_insets(inset), Text::new("label")).into()
+}
+
+fn fixed(child: impl Into<Widget>) -> Widget {
+    SizedBox::from_dimensions(Some(200.), Some(20.), Some(child.into())).into()
+}
+
 fn row(shape: Shape) -> Widget {
     match shape {
-        Shape::Tight => SizedBox::from_dimensions(Some(200.), Some(20.), Some(label(0))).into(),
-        Shape::TightRow => SizedBox::from_dimensions(
-            Some(200.),
-            Some(20.),
-            Some(Row::new(vec![
-                SizedBox::from_dimensions(Some(16.), Some(16.), None::<Widget>).into(),
-                label(0),
-            ])),
-        )
-        .into(),
+        Shape::Tight => fixed(label(0)),
+        Shape::TightRow => fixed(Row::new(vec![
+            SizedBox::from_dimensions(Some(16.), Some(16.), None::<Widget>).into(),
+            label(0),
+        ])),
+        Shape::TightStack => fixed(Stack::new([Widget::from(
+            Positioned::new(label(0)).left(20.).top(2.),
+        )])),
+        Shape::TightPadding => fixed(padding(0)),
         Shape::Loose => Padding::all(1., label(0)).into(),
     }
 }
 
-fn prepared(shape: Shape) -> (WidgetTree, ElementId) {
+/// The element that changes, and its next widget.
+fn prepared(shape: Shape) -> (WidgetTree, ElementId, fn(u64) -> Widget) {
     let rows: Vec<Widget> = (0..ROWS).map(|_| row(shape)).collect();
     let mut tree = WidgetTree::new();
     let root = tree
@@ -57,14 +74,23 @@ fn prepared(shape: Shape) -> (WidgetTree, ElementId) {
     tree.layout(constraints()).expect("initial layout");
     let column = tree.children(root).expect("column")[0];
     let wrapper = tree.children(column).expect("rows")[ROWS / 2];
-    let text = match shape {
+    let only_child = |tree: &WidgetTree, id| tree.children(id).expect("child")[0];
+    let target = match shape {
         Shape::TightRow => {
-            let row = tree.children(wrapper).expect("row")[0];
+            let row = only_child(&tree, wrapper);
             tree.children(row).expect("icon and text")[1]
         }
-        Shape::Tight | Shape::Loose => tree.children(wrapper).expect("text")[0],
+        Shape::TightStack => {
+            let positioned = only_child(&tree, only_child(&tree, wrapper));
+            only_child(&tree, positioned)
+        }
+        Shape::Tight | Shape::TightPadding | Shape::Loose => only_child(&tree, wrapper),
     };
-    (tree, text)
+    let next = match shape {
+        Shape::TightPadding => padding,
+        _ => label,
+    };
+    (tree, target, next)
 }
 
 fn constraints() -> Constraints {
@@ -76,13 +102,15 @@ fn bench(c: &mut Criterion) {
     for (name, shape) in [
         ("tight_row", Shape::Tight),
         ("tight_flex_row", Shape::TightRow),
+        ("tight_stack_row", Shape::TightStack),
+        ("tight_padding_row", Shape::TightPadding),
         ("loose_row", Shape::Loose),
     ] {
-        let (mut tree, text) = prepared(shape);
+        let (mut tree, target, next) = prepared(shape);
         let mut generation = 0_u64;
         let mut step = |tree: &mut WidgetTree| {
             generation += 1;
-            tree.update(text, label(generation)).expect("update");
+            tree.update(target, next(generation)).expect("update");
             tree.layout(constraints()).expect("layout");
         };
         let before = tree.diagnostics().layouts;
@@ -91,7 +119,11 @@ fn bench(c: &mut Criterion) {
             "{name}: {} render objects laid out per change",
             tree.diagnostics().layouts - before
         );
-        group.bench_function(BenchmarkId::new("leaf_text_change", name), |b| {
+        let change = match shape {
+            Shape::TightPadding => "padding_change",
+            _ => "leaf_text_change",
+        };
+        group.bench_function(BenchmarkId::new(change, name), |b| {
             b.iter(|| step(&mut tree))
         });
     }

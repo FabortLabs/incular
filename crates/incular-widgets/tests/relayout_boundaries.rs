@@ -3,13 +3,13 @@
 //! its size. Every case compares the incremental result with a tree mounted
 //! fresh from the final widget.
 
-use incular_config::{Constraints, CrossAxisAlignment};
+use incular_config::{Alignment, Constraints, CrossAxisAlignment, EdgeInsets};
 use incular_core::{Rect, Size};
 use incular_text::TextStyle;
 use incular_widgets::internal::{ElementId, WidgetTree};
 use incular_widgets::{
-    Center, Column, Directionality, IntrinsicWidth, Row, SizedBox, Text, TextDirection, Widget,
-    Wrap,
+    Align, Center, Column, Directionality, IntrinsicWidth, Padding, Positioned, Row, SizedBox,
+    Stack, Text, TextDirection, Widget, Wrap,
 };
 
 fn bounds() -> Constraints {
@@ -162,4 +162,103 @@ fn a_change_in_a_wrap_under_a_tight_box_lays_out_only_that_box() {
     assert_eq!(geometry(&tree), fresh(next));
     // The wrap moves its other chips, but no other card is laid out.
     assert!(laid_out <= 4, "{laid_out} render objects laid out");
+}
+
+fn stacked_cards(label: &str) -> Widget {
+    // Fixed-size cards placed in a stack, as an overlay or a route places
+    // its pages.
+    ltr(Stack::new((0..6).map(|card| {
+        let label = if card == 3 { label } else { "card" };
+        Widget::from(
+            Positioned::new(Column::new([text(label, 14.), text("body", 12.)]))
+                .left(10. + card as f32 * 5.)
+                .top(card as f32 * 40.)
+                .width(160.)
+                .height(36.),
+        )
+    })))
+}
+
+#[test]
+fn a_change_in_a_positioned_card_lays_out_only_that_card() {
+    let next = stacked_cards("a much longer title");
+    let (tree, laid_out) = update(stacked_cards("short"), &next);
+    assert_eq!(geometry(&tree), fresh(next));
+    assert!(
+        laid_out <= 3,
+        "{laid_out} render objects laid out: the card's column and its texts"
+    );
+}
+
+fn moved_card(left: f32) -> Widget {
+    ltr(Stack::new([Widget::from(
+        Positioned::new(text("card", 14.))
+            .left(left)
+            .top(10.)
+            .width(160.)
+            .height(36.),
+    )]))
+}
+
+#[test]
+fn a_moved_tight_positioned_child_is_placed_by_its_stack() {
+    // The stack reads `Positioned`'s offsets, so their change reaches it
+    // even though the child's size is fixed.
+    let next = moved_card(120.);
+    let (tree, _) = update(moved_card(10.), &next);
+    assert_eq!(geometry(&tree), fresh(next));
+}
+
+fn padded_rows(inset: f32) -> Widget {
+    ltr(Column::new((0..20).map(|row| {
+        let inset = if row == 10 { inset } else { 2. };
+        // Horizontal insets move the text without moving its baseline, which
+        // the boundary would otherwise report to its parent.
+        SizedBox::from_dimensions(
+            Some(200.),
+            Some(24.),
+            Some(Padding::new(
+                EdgeInsets::horizontal_insets(inset),
+                text("row", 14.),
+            )),
+        )
+    })))
+}
+
+#[test]
+fn a_padding_change_under_a_tight_box_lays_out_only_that_box() {
+    let next = padded_rows(30.);
+    let (tree, laid_out) = update(padded_rows(2.), &next);
+    assert_eq!(geometry(&tree), fresh(next));
+    assert!(
+        laid_out <= 2,
+        "{laid_out} render objects laid out: the padding and its text"
+    );
+}
+
+fn aligned_rows(alignment: Alignment) -> Widget {
+    ltr(Column::new((0..20).map(|row| {
+        let alignment = if row == 10 {
+            alignment
+        } else {
+            Alignment::CENTER_LEFT
+        };
+        SizedBox::from_dimensions(
+            Some(200.),
+            Some(24.),
+            Some(Align::new(alignment, text("row", 14.))),
+        )
+    })))
+}
+
+#[test]
+fn an_alignment_change_under_a_tight_box_lays_out_only_that_box() {
+    // A horizontal move keeps the text's baseline.
+    let next = aligned_rows(Alignment::CENTER_RIGHT);
+    let (tree, laid_out) = update(aligned_rows(Alignment::CENTER_LEFT), &next);
+    assert_eq!(geometry(&tree), fresh(next));
+    assert!(
+        laid_out <= 2,
+        "{laid_out} render objects laid out: the align and its text"
+    );
 }

@@ -2227,7 +2227,7 @@ pub struct WidgetTree {
     /// Layout dirtiness stopped at a retained, size-independent boundary.
     pending_layout_boundaries: FastHashSet<RenderObjectId>,
     /// Set by `mark_content_layout` for the one request it makes.
-    bound_next_layout_request: bool,
+    next_layout_is_content_change: bool,
     default_spell_check_provider: Option<crate::DefaultSpellCheckProvider>,
     compositor: LayerTree,
     compositor_initialized: bool,
