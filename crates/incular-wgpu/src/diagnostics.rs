@@ -324,6 +324,10 @@ pub struct GpuCounters {
     pub queue_submissions: u64,
     pub buffer_uploads: u64,
     pub buffer_upload_bytes: u64,
+    /// Queue writes of buffer bytes. Small writes wait for the frame's
+    /// submission, and those that continue each other in one buffer go
+    /// to the queue as one write.
+    pub queue_buffer_writes: u64,
     pub texture_upload_bytes: u64,
     /// Instance streams not uploaded because the buffer already held
     /// exactly the packed bytes.

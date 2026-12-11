@@ -5,7 +5,7 @@ use crate::d3d11 as wgpu;
 use super::frame_commands::CommandLease;
 
 /// Staging capacity a stream keeps however little the last upload used.
-const STAGING_RETAIN_BYTES: usize = 256 * 1024;
+pub(super) const STAGING_RETAIN_BYTES: usize = 256 * 1024;
 
 /// How long recorded passes may wait for the frame's submission, in
 /// microseconds. Each submission costs tens of microseconds of driver
@@ -80,7 +80,7 @@ impl WgpuRenderer {
     pub(super) fn write_counted(&mut self, buffer: wgpu::Buffer, offset: u64, data: &[u8]) {
         self.counters.buffer_uploads += 1;
         self.counters.buffer_upload_bytes += data.len() as u64;
-        self.queue.write_buffer(&buffer, offset, data);
+        self.uploads.write(&self.queue, &buffer, offset, data);
     }
     /// The buffer of instance stream `index`, in the order
     /// [`Self::upload_instance_data`] packs them.
@@ -1118,6 +1118,7 @@ impl WgpuRenderer {
         self.instance_cursor = Default::default();
         self.effect_param_slot = 0;
         self.pending_since = None;
+        self.counters.queue_buffer_writes += self.uploads.flush(&self.queue);
         if self.commands.is_empty() {
             return;
         }

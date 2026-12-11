@@ -82,8 +82,9 @@ fn effect_frames(c: &mut Criterion) {
     gpu.render(&list, 1.).expect("frame");
     let after = gpu.counters();
     println!(
-        "effect_frames/blurred_cards: {CARDS} blurs, {} queue submissions per frame",
-        after.queue_submissions - before.queue_submissions
+        "effect_frames/blurred_cards: {CARDS} blurs, {} queue submissions and {} buffer writes per frame",
+        after.queue_submissions - before.queue_submissions,
+        after.queue_buffer_writes - before.queue_buffer_writes,
     );
     c.bench_function("effect_frames/blurred_cards", |b| {
         b.iter(|| {

@@ -873,7 +873,9 @@ impl WgpuRenderer {
             self.slots.prepare_lowered(slots, scale, prepare_started);
             batches?
         };
-        self.counters.slot_table_upload_bytes += self.slots.write(&self.queue, &self.slot_buffer);
+        self.counters.slot_table_upload_bytes +=
+            self.slots
+                .write(&mut self.uploads, &self.queue, &self.slot_buffer);
         let FrameTally {
             rectangles,
             glyphs,

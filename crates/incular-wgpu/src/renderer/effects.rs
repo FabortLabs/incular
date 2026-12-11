@@ -1647,8 +1647,19 @@ impl WgpuRenderer {
         }
         let offset = self.effect_param_slot * self.effect_param_stride;
         self.effect_param_slot += 1;
+        // Direct3D 11 keeps each slot in a constant buffer of its own,
+        // which the pass binds when it is recorded: write it now.
+        #[cfg(incular_d3d11)]
         self.queue
             .write_buffer(&self.blur_params, offset, bytemuck::bytes_of(params));
+        #[cfg(not(incular_d3d11))]
+        self.uploads.write_slot(
+            &self.queue,
+            &self.blur_params,
+            offset,
+            bytemuck::bytes_of(params),
+            self.effect_param_stride as usize,
+        );
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("incular transient effect bind group"),
             layout: &self.blur_bind_group_layout,

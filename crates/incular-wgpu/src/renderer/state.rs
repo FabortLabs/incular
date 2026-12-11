@@ -212,6 +212,8 @@ pub struct WgpuRenderer {
     pub(super) commands: super::frame_commands::CommandSlot,
     /// When the first of `commands` was recorded.
     pub(super) pending_since: Option<incular_core::time::Instant>,
+    /// Small buffer writes waiting for the next submission.
+    pub(super) uploads: super::upload_belt::UploadBelt,
     /// Staging for single composite instances drawn outside a batch list.
     pub(super) composite_upload: Vec<u8>,
     /// When [`Self::trim_idle`] is due: set by every presented frame, taken
@@ -572,6 +574,7 @@ impl WgpuRenderer {
             instance_cursor: Default::default(),
             commands: Default::default(),
             pending_since: None,
+            uploads: Default::default(),
             composite_upload: Vec::new(),
             idle_trim_at: None,
             counters: GpuCounters::default(),

@@ -290,7 +290,12 @@ impl SlotFrame {
 
     /// Writes the entries of the prepared table that differ from what the
     /// GPU holds. Returns the bytes written.
-    pub(super) fn write(&mut self, queue: &wgpu::Queue, buffer: &wgpu::Buffer) -> u64 {
+    pub(super) fn write(
+        &mut self,
+        uploads: &mut super::upload_belt::UploadBelt,
+        queue: &wgpu::Queue,
+        buffer: &wgpu::Buffer,
+    ) -> u64 {
         let (uploaded, table) = (&mut self.uploaded, &self.next[..]);
         if uploaded.len() < table.len() {
             uploaded.resize(table.len(), GpuSlot::default());
@@ -304,7 +309,7 @@ impl SlotFrame {
             }
             uploaded[..table.len()].copy_from_slice(table);
             uploaded.resize(SLOT_TABLE_SLOTS, GpuSlot::default());
-            queue.write_buffer(buffer, 0, bytemuck::cast_slice(uploaded));
+            uploads.write(queue, buffer, 0, bytemuck::cast_slice(uploaded));
             (uploaded.len() * size_of::<GpuSlot>()) as u64
         }
         #[cfg(not(incular_d3d11))]
@@ -318,7 +323,7 @@ impl SlotFrame {
                 .expect("a differing slot");
             uploaded[first..=last].copy_from_slice(&table[first..=last]);
             let bytes = bytemuck::cast_slice(&table[first..=last]);
-            queue.write_buffer(buffer, (first * size_of::<GpuSlot>()) as u64, bytes);
+            uploads.write(queue, buffer, (first * size_of::<GpuSlot>()) as u64, bytes);
             bytes.len() as u64
         }
     }

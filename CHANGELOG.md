@@ -721,6 +721,15 @@ a version and date when publishing.
   blurred cards of `effect_frames/blurred_cards` render in 1.41 ms instead
   of 1.80 ms, and the eight offscreen groups of `clipped_frames` 6–7%
   faster. Recorded passes now reach the GPU after at most 0.25 ms.
+- `incular-wgpu` stages a frame's small buffer writes (instance streams,
+  effect parameters, the slot table) until its submission and hands
+  writes that continue each other in one buffer to the queue as one. Each
+  queue write costs about 2 µs of driver and staging work, so the 20
+  changing blurred cards of `effect_frames/blurred_cards` went from 60
+  writes to 4 per frame and render 8% faster (1.42 to 1.30 ms, DX12);
+  `clipped_frames` is unchanged. Writes of 16 KiB or more still go
+  to the queue at once, and native Direct3D 11 still writes effect
+  parameters at once. New counter: `GpuCounters::queue_buffer_writes`.
 - Sibling path clips of the same shape share their stencil mask draws.
   Clip paths under a translation are now emitted in local space under that
   transform, so siblings reuse one path mesh, and consecutive clips whose
