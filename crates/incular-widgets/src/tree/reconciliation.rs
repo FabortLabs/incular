@@ -2148,7 +2148,29 @@ impl WidgetTree {
         // descendants (hidden, merged, ignored or excluded from focus), so a
         // replaced widget re-collects its subtree. A changed sibling-blocking
         // flag decides which of the parent's children are visible at all.
-        self.mark_render_semantics(render, SemanticsDirty::Subtree);
+        //
+        // A childless widget of the same kind and semantic configuration
+        // that owns a retained node has no descendant to inherit anything,
+        // and no ancestor merges content it keeps in a node of its own: its
+        // node is rewritten in place and the ancestors keep their child
+        // lists. Otherwise one changed label in a long list re-collects
+        // every sibling. Should the node appear or disappear after all, the
+        // pass notices and collects the graph whole.
+        let in_place = std::mem::discriminant(old.kind()) == std::mem::discriminant(widget.kind())
+            && old.semantic_properties() == widget.semantic_properties()
+            && self.semantic_ids.contains_key(&id)
+            && self
+                .element_live(id, "updated element must remain live")
+                .children
+                .is_empty();
+        self.mark_render_semantics(
+            render,
+            if in_place {
+                SemanticsDirty::Node
+            } else {
+                SemanticsDirty::Subtree
+            },
+        );
         if old.semantic_properties().block_previous_siblings
             != widget.semantic_properties().block_previous_siblings
             && let Some(parent) = self

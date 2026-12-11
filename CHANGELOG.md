@@ -730,6 +730,14 @@ a version and date when publishing.
   `clipped_frames` is unchanged. Writes of 16 KiB or more still go
   to the queue at once, and native Direct3D 11 still writes effect
   parameters at once. New counter: `GpuCounters::queue_buffer_writes`.
+- Updating a childless widget in place (same kind, same semantic
+  configuration, with a semantic node of its own) rewrites only its own
+  semantic node. It used to re-collect its subtree, which made every
+  ancestor re-collect its child list: changing one `Text` among 1,001
+  siblings re-collected all 1,001. One changed row of
+  `signals/update_1k_cold_tree` now costs ~349 µs instead of ~463 µs
+  (-25%), ten rows ~642 µs instead of ~751 µs. New diagnostic:
+  `Diagnostics::semantics_visits`, the elements a semantics pass entered.
 - Sibling path clips of the same shape share their stencil mask draws.
   Clip paths under a translation are now emitted in local space under that
   transform, so siblings reuse one path mesh, and consecutive clips whose

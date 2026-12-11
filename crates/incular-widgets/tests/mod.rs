@@ -1280,6 +1280,8 @@ mod semantic_roots;
 mod semantics;
 #[path = "semantics_flutter_parity.rs"]
 mod semantics_flutter_parity;
+#[path = "semantics_leaf_updates.rs"]
+mod semantics_leaf_updates;
 #[path = "shader_backdrop.rs"]
 mod shader_backdrop;
 #[path = "shape_borders.rs"]

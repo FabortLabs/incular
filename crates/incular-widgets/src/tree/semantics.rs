@@ -945,6 +945,7 @@ impl WidgetTree {
         // graph is then collected whole instead of being left inconsistent.
         let mut inconsistent = false;
         while let Some(visit) = visits.pop() {
+            self.diagnostics.semantics_visits += 1;
             let entry =
                 self.element_live(visit.element, "semantic traversal element must remain live");
             if !visit.force_content

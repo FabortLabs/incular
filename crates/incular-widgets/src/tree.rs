@@ -320,6 +320,10 @@ pub struct Diagnostics {
     /// Semantic nodes a semantics pass re-collected into the retained graph.
     /// A targeted update re-collects only the dirty node's boundary path.
     pub semantics_nodes_assembled: u64,
+    /// Elements a semantics pass entered. Only elements on a path to a
+    /// marked one are entered below a kept child list, so changing one
+    /// child's text adds its path, not its siblings.
+    pub semantics_visits: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GeneratedChildIdentity {
