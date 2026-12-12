@@ -21,10 +21,14 @@
 //! walk its unchanged descendants to describe itself either.
 //!
 //! Spans are recorded only by [`LayerTree::flatten`] while the scene has no
-//! slots, leaders or followers, whose output depends on state outside the
-//! subtree being walked. Anything that rewrites the published output or the
-//! picture placements outside a walk forgets every span
-//! ([`LayerTree::forget_flatten_spans`]).
+//! leaders or followers, whose output depends on state outside the subtree
+//! being walked. Inside a slot, a span is keyed by the slot walk state it
+//! starts in as well ([`SlotContext`]), and a span whose walk began a slot is
+//! never copied, since its commands name the slot by table index. Spans of
+//! a slotted scene point into the placements as recorded, before slot
+//! offsets moved them, so moving slots keeps them. Anything that rewrites
+//! the published output or those placements outside a walk forgets every
+//! span ([`LayerTree::forget_flatten_spans`]).
 
 use super::*;
 
@@ -39,6 +43,10 @@ struct Span {
     parent_block: u64,
     world: Transform,
     clip: Option<Rect>,
+    /// The number of the slot walk state the span started in, shifted
+    /// left by two, with [`BEGAN_SLOT`] and [`ISOLATES`]. Zero for a span
+    /// outside every slot, the common case, which one comparison checks.
+    slots: u32,
     /// Start (relative to the enclosing span) and length of the commands.
     commands: (u32, u32),
     /// Start (relative to the enclosing span) and length of the placements.
@@ -47,6 +55,12 @@ struct Span {
     culled: u32,
     elided: u32,
 }
+
+/// [`Span::slots`]: the walk of the span began a slot, so it is never
+/// copied; its commands name the slot by table index.
+const BEGAN_SLOT: u32 = 1;
+/// [`Span::slots`]: the span holds a layer that isolates into a texture.
+const ISOLATES: u32 = 2;
 
 /// A span's absolute position in the last flatten's output.
 #[derive(Clone, Copy, Debug)]
@@ -81,6 +95,8 @@ pub(super) struct SpanWalk {
     outer: Outer,
     culled: u64,
     elided: u64,
+    context: u32,
+    marks: (u32, u32),
 }
 
 #[derive(Debug)]
@@ -102,6 +118,9 @@ pub(super) struct FlattenReuse {
     spans: Vec<Option<Span>>,
     /// The picture placements of the last flatten.
     previous_pictures: Vec<FlattenedPicture>,
+    /// Whether the last flatten's placements, as spans recorded them, are
+    /// the slots' recorded placements rather than the published ones.
+    pub(super) slotted: bool,
     outer: Outer,
 }
 
@@ -116,6 +135,7 @@ impl Default for FlattenReuse {
             floor: 0,
             spans: Vec::new(),
             previous_pictures: Vec::new(),
+            slotted: false,
             outer: Outer {
                 block: 0,
                 commands: 0,
@@ -171,6 +191,50 @@ impl LayerTree {
         }
     }
 
+    /// Where the published scene holds the commands of `id`, a layer just
+    /// taken out of the arena whose parent was `parent`, found through the
+    /// spans of `id` and of the spans around it. None when the spans
+    /// cannot place it.
+    pub(super) fn published_commands(
+        &self,
+        id: LayerId,
+        mut parent: Option<LayerId>,
+    ) -> Option<std::ops::Range<usize>> {
+        let span_of = |id: LayerId| {
+            self.reuse
+                .spans
+                .get(id.0.index() as usize)
+                .copied()
+                .flatten()
+                .filter(|span| span.layer == id)
+        };
+        if self.reuse.published == 0 {
+            return None;
+        }
+        let span = span_of(id)?;
+        let mut start = span.commands.0 as usize;
+        let mut block = span.parent_block;
+        while block != self.reuse.published {
+            // The enclosing span is the parent's, unless the layer was
+            // taken out of its parent's children before its removal.
+            let outer = parent
+                .and_then(span_of)
+                .filter(|outer| outer.block == block)
+                .or_else(|| {
+                    self.reuse
+                        .spans
+                        .iter()
+                        .flatten()
+                        .find(|outer| outer.block == block)
+                        .copied()
+                })?;
+            start += outer.commands.0 as usize;
+            block = outer.parent_block;
+            parent = self.layers.get(outer.layer.0)?.parent;
+        }
+        Some(start..start + span.commands.1 as usize)
+    }
+
     /// Forgets where the last flatten put every layer, and every subtree
     /// generation and bound kept across flattens, after something changed
     /// that neither can see or the published output was rewritten.
@@ -182,10 +246,17 @@ impl LayerTree {
     /// Starts a structural flatten: spans are recorded when `active`, and
     /// copied from the last flatten when its spans can still be found.
     pub(super) fn begin_flatten_spans(&mut self, active: bool) {
-        std::mem::swap(
-            &mut self.flattened_pictures,
-            &mut self.reuse.previous_pictures,
-        );
+        if std::mem::take(&mut self.reuse.slotted) {
+            std::mem::swap(
+                self.slots.recorded_pictures_mut(),
+                &mut self.reuse.previous_pictures,
+            );
+        } else {
+            std::mem::swap(
+                &mut self.flattened_pictures,
+                &mut self.reuse.previous_pictures,
+            );
+        }
         self.flattened_pictures.clear();
         let published = std::mem::take(&mut self.reuse.published);
         self.reuse.active = active;
@@ -230,7 +301,11 @@ impl LayerTree {
         }
         let outer = self.reuse.outer;
         let located = self.locate(id, outer);
+        let context = self.slots.context();
         if let Some((span, at)) = located
+            && ((span.slots == 0 && context == 0)
+                || (span.slots & BEGAN_SLOT == 0
+                    && self.slots.same_context(span.slots >> 2, context)))
             && self.layers.get(id.0).is_some_and(|layer| {
                 layer.changed_at < self.reuse.flattens && span.world == world && span.clip == clip
             })
@@ -249,6 +324,8 @@ impl LayerTree {
             outer,
             culled: self.diagnostics.layers_culled,
             elided: self.diagnostics.identity_placements_elided,
+            context,
+            marks: self.slots.marks(),
         }))
     }
 
@@ -263,12 +340,16 @@ impl LayerTree {
     ) {
         let inner = std::mem::replace(&mut self.reuse.outer, walk.outer);
         let outer = walk.outer;
+        let (copyable, isolates) = self.slots.copyable(walk.marks);
         let span = Span {
             layer: id,
             block: inner.block,
             parent_block: outer.block,
             world,
             clip,
+            slots: walk.context << 2
+                | if copyable { 0 } else { BEGAN_SLOT }
+                | if isolates { ISOLATES } else { 0 },
             commands: (
                 inner.commands - outer.commands,
                 len_u32(out.len()) - inner.commands,
@@ -309,10 +390,11 @@ impl LayerTree {
         ))
     }
 
+    #[inline(always)]
     fn copy_span(&mut self, span: Span, at: Located, out: &mut DisplayList) -> bool {
         let commands = at.commands as usize..(at.commands + span.commands.1) as usize;
         let pictures = at.pictures as usize..(at.pictures + span.pictures.1) as usize;
-        let Some(placements) = self.reuse.previous_pictures.get(pictures) else {
+        let Some(placements) = self.reuse.previous_pictures.get(pictures.clone()) else {
             debug_assert!(false, "a located span lies inside the last output");
             return false;
         };
@@ -323,7 +405,20 @@ impl LayerTree {
         }
         let outer = self.reuse.outer;
         let pictures_start = len_u32(self.flattened_pictures.len());
-        self.flattened_pictures.extend_from_slice(placements);
+        // Most spans hold one placement or none; a call to copy them costs
+        // more than the copy.
+        match placements {
+            [] => {}
+            [placement] => self.flattened_pictures.push(*placement),
+            placements => self.flattened_pictures.extend_from_slice(placements),
+        }
+        if span.slots != 0 {
+            self.slots.copy_pictures(
+                pictures,
+                pictures_start as usize,
+                span.slots & ISOLATES != 0,
+            );
+        }
         self.diagnostics.layers_culled += u64::from(span.culled);
         self.diagnostics.identity_placements_elided += u64::from(span.elided);
         self.diagnostics.layers_reused += 1;
@@ -336,6 +431,7 @@ impl LayerTree {
         true
     }
 
+    #[inline(always)]
     fn store_span(&mut self, span: Span) {
         let index = span.layer.0.index() as usize;
         if index >= self.reuse.spans.len() {

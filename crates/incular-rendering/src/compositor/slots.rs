@@ -63,6 +63,12 @@ pub(super) struct SlotState {
     /// [`LayerTree::animate_opacity`]: the value it starts from, and when.
     /// The layer itself holds the value it ends at.
     animation: Option<(Recorded, SlotTiming)>,
+    /// Whether the scene the structural flatten in progress replaces
+    /// recorded this slot at `recorded`.
+    published: bool,
+    /// The active clip the slot was recorded under, before any overscan
+    /// grew it.
+    clip: Option<Rect>,
 }
 
 /// One slot of the published scene.
@@ -93,6 +99,22 @@ pub(super) struct Slots {
     table: Option<Arc<SlotTable>>,
     /// Flattened pictures inside a slot, as recorded.
     pictures: Vec<SlotPicture>,
+    /// `pictures` of the scene the structural flatten in progress replaces,
+    /// which spans copied from it record again.
+    previous_pictures: Vec<SlotPicture>,
+    /// Flatten walk: every context the walk entered, by number; zero is
+    /// [`SlotContext::NONE`]. Spans name the context they start in by its
+    /// number, which stays small and cheap to copy.
+    contexts: Vec<SlotContext>,
+    /// `contexts` of the scene the structural flatten in progress replaces.
+    previous_contexts: Vec<SlotContext>,
+    /// Flatten walk: the number of the context the walk is in.
+    context: u32,
+    /// Flatten walk: slots begun so far. A span whose walk began one is
+    /// never copied: the commands name the slot by its table index.
+    begun: u32,
+    /// Flatten walk: layers noted so far that isolate into a texture.
+    isolating: u32,
     /// Every picture placement the last structural flatten recorded,
     /// including slot content only the overscan reached.
     recorded_pictures: Vec<FlattenedPicture>,
@@ -130,9 +152,33 @@ struct SlotPicture {
     clip_slot: u32,
 }
 
+/// What a span's output depends on in the slot walk state where it starts:
+/// the clip its pictures report, whether they move with a slot, and which
+/// slot their reported clip moves with. A span is only copied into the
+/// same context.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SlotContext {
+    in_slot: bool,
+    /// The reported clip moves with the innermost slot itself.
+    own_clip: bool,
+    overscan: Option<(Rect, Size)>,
+    blocked: Option<Option<Rect>>,
+}
+
+impl SlotContext {
+    /// The context outside every slot: context number zero.
+    const NONE: Self = Self {
+        in_slot: false,
+        own_clip: true,
+        overscan: None,
+        blocked: None,
+    };
+}
+
 /// Walk state saved around a subtree that changes it.
 #[derive(Clone, Copy)]
 pub(super) struct SlotWalk {
+    context: u32,
     current: u32,
     clip_slot: u32,
     overscan: Option<Overscan>,
@@ -156,6 +202,7 @@ impl Slots {
 
     pub(super) fn walk(&self) -> SlotWalk {
         SlotWalk {
+            context: self.context,
             current: self.current,
             clip_slot: self.clip_slot,
             overscan: self.overscan,
@@ -168,6 +215,7 @@ impl Slots {
     /// stays noted for the slots that enclose it.
     pub(super) fn restore(&mut self, walk: SlotWalk) {
         self.isolated |= walk.isolated;
+        self.context = walk.context;
         self.current = walk.current;
         self.clip_slot = walk.clip_slot;
         self.overscan = walk.overscan;
@@ -176,8 +224,106 @@ impl Slots {
 
     /// Notes a layer the walk is about to record inside the current slots.
     pub(super) fn note_layer(&mut self, kind: &LayerKind) {
-        if self.current != 0 && isolates(kind) {
+        if isolates(kind) {
+            self.isolating = self.isolating.wrapping_add(1);
+            if self.current != 0 {
+                self.isolated = true;
+            }
+        }
+    }
+
+    /// Slots begun and isolating layers noted so far in the walk, for
+    /// [`Self::copyable`].
+    pub(super) const fn marks(&self) -> (u32, u32) {
+        (self.begun, self.isolating)
+    }
+
+    /// Whether a span whose walk started at `marks` can be copied: it began
+    /// no slot. Also returns whether it noted an isolating layer.
+    pub(super) const fn copyable(&self, marks: (u32, u32)) -> (bool, bool) {
+        (self.begun == marks.0, self.isolating != marks.1)
+    }
+
+    /// The number of the context the walk is in, for keying spans.
+    pub(super) fn context(&self) -> u32 {
+        if self.is_empty() { 0 } else { self.context }
+    }
+
+    /// Whether context `previous` of the scene being replaced is context
+    /// `current` of the walk.
+    #[inline]
+    pub(super) fn same_context(&self, previous: u32, current: u32) -> bool {
+        let lookup = |contexts: &[SlotContext], context: u32| {
+            if context == 0 {
+                Some(SlotContext::NONE)
+            } else {
+                contexts.get(context as usize).copied()
+            }
+        };
+        (previous == 0 && current == 0)
+            || lookup(&self.previous_contexts, previous)
+                .is_some_and(|previous| lookup(&self.contexts, current) == Some(previous))
+    }
+
+    /// Notes that the walk state a context describes changed.
+    fn enter_context(&mut self) {
+        let context = SlotContext {
+            in_slot: self.current != 0,
+            own_clip: self.clip_slot_reported() == self.current,
+            overscan: self.overscan.map(|overscan| (overscan.clip, overscan.grow)),
+            blocked: self.blocked,
+        };
+        self.context = if context == SlotContext::NONE {
+            0
+        } else {
+            self.contexts.push(context);
+            u32::try_from(self.contexts.len() - 1).unwrap_or(u32::MAX)
+        };
+    }
+
+    /// The slot the clip a picture reports moves with.
+    fn clip_slot_reported(&self) -> u32 {
+        self.overscan
+            .map_or(self.clip_slot, |overscan| overscan.relative)
+    }
+
+    /// Records again what the last structural flatten noted for its
+    /// placements `previous` when they are copied to `start`, in the
+    /// context the span holding them was recorded in. Isolation they noted
+    /// (`isolates`) is noted again.
+    #[inline(never)]
+    pub(super) fn copy_pictures(
+        &mut self,
+        previous: std::ops::Range<usize>,
+        start: usize,
+        isolates: bool,
+    ) {
+        if self.current == 0 {
+            return;
+        }
+        if isolates {
             self.isolated = true;
+        }
+        let first = self
+            .previous_pictures
+            .partition_point(|picture| picture.index < previous.start);
+        let (slot, base) = (self.current, self.clip_slot_reported());
+        for picture in &self.previous_pictures[first..] {
+            if picture.index >= previous.end {
+                break;
+            }
+            // Inside the span the reported clip either moved with the slot
+            // already when the span began, or a clip inside narrowed it
+            // and made it move with the slot.
+            self.pictures.push(SlotPicture {
+                index: start + (picture.index - previous.start),
+                slot,
+                clip_slot: if picture.clip_slot == picture.slot {
+                    slot
+                } else {
+                    base
+                },
+            });
         }
     }
 
@@ -206,6 +352,7 @@ impl Slots {
         }
         self.clip_slot = self.current;
         self.overscan = None;
+        self.enter_context();
     }
 
     /// The clip a picture culled against `clip` reports: the active clip
@@ -225,11 +372,14 @@ impl Slots {
             self.pictures.push(SlotPicture {
                 index,
                 slot: self.current,
-                clip_slot: self
-                    .overscan
-                    .map_or(self.clip_slot, |overscan| overscan.relative),
+                clip_slot: self.clip_slot_reported(),
             });
         }
+    }
+
+    /// The placements the last structural flatten recorded.
+    pub(super) fn recorded_pictures_mut(&mut self) -> &mut Vec<FlattenedPicture> {
+        &mut self.recorded_pictures
     }
 
     /// Whether an update moved a slot since the table was last published.
@@ -340,6 +490,8 @@ impl LayerTree {
             pinned: false,
             moves: 0,
             animation: None,
+            published: false,
+            clip: None,
         });
         state.updates += 1;
         state.moves = state.moves.saturating_add(1);
@@ -614,13 +766,22 @@ impl LayerTree {
     }
 
     /// Starts recording `id` as a slot if it is one, growing `clip` by the
-    /// overscan. Returns the slot to push and its kind.
+    /// overscan. Returns the slot to push and its kind, and for a
+    /// translation slot recorded where the replaced scene recorded it, the
+    /// transform its content is recorded with.
+    ///
+    /// A translation slot that only moved since the replaced scene keeps
+    /// that recording's transform, with its table entry carrying the move,
+    /// while the move stays within the overscan. Its content then records
+    /// the same commands as before, and the walk copies every part of it
+    /// that did not change: a row scrolling into a list records that row
+    /// alone.
     pub(super) fn begin_slot(
         &mut self,
         id: LayerId,
         parent_world: Transform,
         clip: &mut Option<Rect>,
-    ) -> Option<(u32, SlotKind)> {
+    ) -> Option<(u32, SlotKind, Option<Transform>)> {
         let state = self.slots.states.get(&id)?;
         let (kind, recorded) = match (state.kind, &self.layers.get(id.0)?.kind) {
             (
@@ -646,6 +807,7 @@ impl LayerTree {
             return None;
         }
         let index = u32::try_from(self.slots.records.len()).ok()?;
+        let active = *clip;
         let margin = match (*clip, self.slots.overscan) {
             // Content of a translation slot is culled against a clip that
             // stays behind when it moves: grow the clip once, and remember
@@ -673,29 +835,55 @@ impl LayerTree {
             (Some(_), overscan) => overscan.map(|overscan| (overscan.grow, overscan.relative)),
             (None, _) => None,
         };
-        let state = self.slots.states.get_mut(&id).expect("slot state");
-        state.index = index;
-        state.recorded = recorded;
-        state.parent_world = parent_world;
-        state.updates = 0;
         let parent = self.slots.current;
         let parent_entry = self.slots.entries[parent as usize];
-        self.slots.records.push(SlotRecord {
+        let record = SlotRecord {
             layer: Some(id),
             parent,
             margin,
-        });
+        };
+        let state = self.slots.states.get(&id).expect("slot state");
+        let kept = (kind == SlotKind::Translation
+            && state.published
+            && state.animation.is_none()
+            && state.clip == active
+            && state.parent_world == parent_world)
+            .then(|| local_change(state, recorded))
+            .flatten()
+            .map(|(offset, _)| SlotEntry {
+                offset: parent_entry.offset + offset,
+                opacity: parent_entry.opacity,
+            })
+            .filter(|entry| record_fits(&self.slots, &record, (*entry, None)));
+        let state = self.slots.states.get_mut(&id).expect("slot state");
+        let entry = if let Some(entry) = kept {
+            entry
+        } else {
+            state.recorded = recorded;
+            state.parent_world = parent_world;
+            state.clip = active;
+            SlotEntry {
+                offset: parent_entry.offset,
+                opacity: match recorded {
+                    Recorded::Alpha(alpha) => parent_entry.opacity * alpha,
+                    Recorded::Transform(_) => parent_entry.opacity,
+                },
+            }
+        };
+        let local = match (kept, state.recorded) {
+            (Some(_), Recorded::Transform(transform)) => Some(transform),
+            _ => None,
+        };
+        state.index = index;
+        state.updates = 0;
+        self.slots.records.push(record);
         self.slots.animations.push(None);
-        self.slots.entries.push(SlotEntry {
-            offset: parent_entry.offset,
-            opacity: match recorded {
-                Recorded::Alpha(alpha) => parent_entry.opacity * alpha,
-                Recorded::Transform(_) => parent_entry.opacity,
-            },
-        });
+        self.slots.entries.push(entry);
         self.slots.current = index;
         self.slots.isolated = false;
-        Some((index, kind))
+        self.slots.begun = self.slots.begun.wrapping_add(1);
+        self.slots.enter_context();
+        Some((index, kind, local))
     }
 
     /// Prepares slot bookkeeping for a structural flatten: forgets the
@@ -708,6 +896,7 @@ impl LayerTree {
                 state.idle = 0;
             }
             state.updates = 0;
+            state.published = state.index != 0;
             state.index = 0;
             state.idle < SLOT_IDLE_FLATTENS
         });
@@ -721,7 +910,12 @@ impl LayerTree {
             margin: None,
         });
         self.slots.entries.push(SlotEntry::IDENTITY);
+        std::mem::swap(&mut self.slots.pictures, &mut self.slots.previous_pictures);
         self.slots.pictures.clear();
+        std::mem::swap(&mut self.slots.contexts, &mut self.slots.previous_contexts);
+        self.slots.contexts.clear();
+        self.slots.contexts.push(SlotContext::NONE);
+        self.slots.context = 0;
         self.slots.current = 0;
         self.slots.clip_slot = 0;
         self.slots.overscan = None;

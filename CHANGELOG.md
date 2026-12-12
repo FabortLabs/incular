@@ -25,6 +25,15 @@ a version and date when publishing.
   hasher. Rebuilding an unchanged keyed list of 1,000 texts takes 304 µs
   instead of 467 µs, and reversing a keyed list of 10,000 texts 3.6 ms
   instead of 5.5 ms (`benches/reconciliation.rs`, four alternating rounds).
+- Scrolling a list while its rows change redraws only the rows that
+  changed. The compositor used to walk every row of a scrolled list again
+  whenever anything inside it changed, because the scroll offset moved each
+  row's position. It now keeps the list where it was recorded and moves it
+  through the slot table, so unchanged rows are copied from the last frame,
+  and removing a row no longer makes every other row walk again. A 3 px
+  step takes about 5% fewer instructions per frame and a 40 px step about
+  5% fewer; a page step, where every row changes, is unchanged
+  (`benches/scroll_frame.rs`, callgrind).
 
 ## 0.1.6 — 2026-12-12
 
