@@ -2,7 +2,8 @@ name: Build
 
 # Builds, lints and documents Incular for every platform: desktop (Linux,
 # Windows, macOS) on stable and the MSRV, the browser (wasm32), Android and
-# iOS. Running the examples and taking screenshots is screenshots.yml.
+# the iOS device target. Running the examples and taking screenshots,
+# including building the iOS simulator bundles, is screenshots.yml.
 
 on:
   push:
@@ -91,20 +92,22 @@ jobs:
         run: python3 scripts/screenshots.py android --build-only --release --abi arm64-v8a
 
   ios:
-    name: iOS simulator bundles
+    # The simulator bundles of every example are built (and run) by the iOS
+    # simulator job in screenshots.yml, with the same release profile and
+    # features; building them here too spent a macOS runner on duplicate
+    # work. This job lints the device target, which nothing else builds.
+    name: iOS device lint
     runs-on: macos-15
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Rust targets
-        run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+      - name: Install Rust target
+        run: rustup target add aarch64-apple-ios
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ios-sim
-      - name: Build every example
-        run: python3 scripts/screenshots.py ios --build-only --release
+          key: ios-device
       - name: Lint the iOS device target
         run: cargo clippy -p incular --lib --examples --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
 

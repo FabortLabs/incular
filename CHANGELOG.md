@@ -7,6 +7,13 @@ a version and date when publishing.
 
 - Added synchronous and awaitable typed asset loading, including shared font
   bytes, and per-bundle path overrides for alternate resources.
+- Changing text and scrolling long lists do less work. Text layout reuses
+  its word and line breakers between paragraphs and walks each run's glyphs
+  fewer times, and scroll views and lazy lists use a faster
+  hash for their child maps. Changing all 1,000 texts in a column four times
+  takes about 12% fewer instructions, and scrolling a long text list by a
+  page about 14% fewer (callgrind instruction counts; the scroll numbers
+  come from `benches/scroll_frame.rs`).
 - Scrolling a list while its rows change redraws only the rows that
   changed. The compositor used to walk every row of a scrolled list again
   whenever anything inside it changed, because the scroll offset moved each

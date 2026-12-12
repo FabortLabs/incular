@@ -155,7 +155,7 @@ pub(super) fn fill_viewport_extent(available: f32, fallback: f32) -> f32 {
 }
 
 fn set_cached_keep_alive(
-    widgets: &mut HashMap<usize, Widget>,
+    widgets: &mut FastHashMap<usize, Widget>,
     index: usize,
     source: SliverKeepAliveSource,
     keep_alive: bool,
@@ -187,7 +187,7 @@ fn set_cached_keep_alive(
 /// Separates the live cache range from explicitly retained children. The
 /// ordinary case allocates no parking buffer.
 fn retain_fixed_cache(
-    widgets: &mut HashMap<usize, Widget>,
+    widgets: &mut FastHashMap<usize, Widget>,
     range: &std::ops::Range<usize>,
     count: usize,
 ) -> Vec<usize> {
@@ -311,7 +311,7 @@ impl RequiredListCacheWindow {
         self.pending = retained.last.clone();
     }
 
-    fn rebuild(&mut self, builder: &LazyBoxBuilder, widgets: &mut HashMap<usize, Widget>) {
+    fn rebuild(&mut self, builder: &LazyBoxBuilder, widgets: &mut FastHashMap<usize, Widget>) {
         // The new delegate runs the previous cached builders before
         // layout discards rows outside the updated scroll window.
         for index in std::mem::take(&mut self.pending) {
@@ -331,7 +331,7 @@ pub(super) struct FixedExtentRenderSliver {
     dimensions: Option<incular_scroll::SliverLayoutDimensions>,
     prototype: Option<PrototypeExtent>,
     pub(super) builder: LazyBoxBuilder,
-    pub(super) widgets: HashMap<usize, Widget>,
+    pub(super) widgets: FastHashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
     pub(super) required_cache_window: Option<RequiredListCacheWindow>,
     last_cache_range: std::ops::Range<usize>,
@@ -351,7 +351,7 @@ impl FixedExtentRenderSliver {
             dimensions: None,
             prototype: None,
             builder,
-            widgets: HashMap::new(),
+            widgets: FastHashMap::default(),
             find_child_index: None,
             required_cache_window: None,
             last_cache_range: 0..0,
@@ -658,7 +658,7 @@ pub(super) struct LayoutExtentRenderSliver {
     pub(super) item_count: usize,
     extents: LayoutExtentPrefix,
     pub(super) builder: LazyBoxBuilder,
-    pub(super) widgets: HashMap<usize, Widget>,
+    pub(super) widgets: FastHashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
 }
 
@@ -684,7 +684,7 @@ impl LayoutExtentRenderSliver {
             item_count,
             extents: LayoutExtentPrefix::new(extent_for_layout),
             builder,
-            widgets: HashMap::new(),
+            widgets: FastHashMap::default(),
             find_child_index: None,
         }
     }
@@ -790,7 +790,7 @@ pub(super) struct GridRenderSliver {
     pub(super) delegate: SliverGridDelegate,
     pub(super) builder: LazyBoxBuilder,
     pub(super) axis: Axis,
-    pub(super) widgets: HashMap<usize, Widget>,
+    pub(super) widgets: FastHashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
     pub(super) layout_keyed_tiles: bool,
     pub(super) explicit_children: Option<Rc<Vec<Widget>>>,
@@ -813,7 +813,7 @@ impl GridRenderSliver {
             delegate,
             builder,
             axis,
-            widgets: HashMap::new(),
+            widgets: FastHashMap::default(),
             find_child_index: None,
             layout_keyed_tiles: false,
             explicit_children: None,
@@ -1063,7 +1063,7 @@ pub(super) struct CustomGridRenderSliver {
     pub(super) open_end_lower_bound: Option<usize>,
     pub(super) layout: SliverGridLayoutFactory,
     pub(super) builder: LazyBoxBuilder,
-    pub(super) widgets: HashMap<usize, Widget>,
+    pub(super) widgets: FastHashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
 }
 
@@ -1200,13 +1200,13 @@ pub(super) struct VariableExtentRenderSliver {
     pub(super) index: MeasuredExtentIndex,
     pub(super) open_end_lower_bound: Option<usize>,
     pub(super) builder: LazyBoxBuilder,
-    pub(super) widgets: HashMap<usize, Widget>,
+    pub(super) widgets: FastHashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
     /// Slots the last compatible-state transfer wrote without
     /// established identity. Reconciliation reads this set to tell
     /// transferred guesses apart from explicit seeds; entries belong
     /// to this delegate generation only.
-    pub(super) transferred: Rc<RefCell<HashSet<usize>>>,
+    pub(super) transferred: Rc<RefCell<FastHashSet<usize>>>,
     /// Lays each row out at exactly its indexed extent on the main axis, as
     /// Flutter's `SliverVariedExtentList` does. Plain list rows keep
     /// their intrinsic main-axis size.
@@ -1278,9 +1278,9 @@ impl VariableExtentRenderSliver {
             index,
             open_end_lower_bound: None,
             builder,
-            widgets: HashMap::new(),
+            widgets: FastHashMap::default(),
             find_child_index: None,
-            transferred: Rc::new(RefCell::new(HashSet::new())),
+            transferred: Rc::new(RefCell::new(FastHashSet::default())),
             tight_main_extent: false,
             sample_scroll_extent: false,
             seed_uniform_placement: false,
@@ -3173,7 +3173,7 @@ pub(super) struct ViewportExtentRenderSliver {
     pub(super) children: Option<Rc<Vec<Widget>>>,
     pub(super) builder: Option<LazyBoxBuilder>,
     pub(super) find_child_index: Option<FindChildIndex>,
-    pub(super) widgets: HashMap<usize, Widget>,
+    pub(super) widgets: FastHashMap<usize, Widget>,
     pub(super) viewport_fraction: f32,
     pub(super) fallback_extent: f32,
     /// Flutter `SliverFillViewport.padEnds`.
@@ -5840,8 +5840,8 @@ fn adopt_natural_header_state(
 /// remap a parked child by key instead of pinning it to its prior index.
 /// Unrelated off-cache widgets are never built.
 fn transfer_keep_alives(
-    retained: &HashMap<usize, Widget>,
-    fresh: &mut HashMap<usize, Widget>,
+    retained: &FastHashMap<usize, Widget>,
+    fresh: &mut FastHashMap<usize, Widget>,
     count: usize,
     build: impl Fn(usize) -> Option<Widget>,
     find_child_index: Option<&ListIndexLookup>,
@@ -6330,7 +6330,7 @@ fn adopt_variable_extent_measurements(
 struct VariableSlot {
     index: MeasuredExtentIndex,
     local: usize,
-    transferred: Rc<RefCell<HashSet<usize>>>,
+    transferred: Rc<RefCell<FastHashSet<usize>>>,
     uses_explicit_scroll_corrections: bool,
 }
 

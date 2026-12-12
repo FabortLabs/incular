@@ -71,15 +71,25 @@ on one side of zero. The table is also written to `<out>/ab.md`.
 
 [`.github/workflows/benchmarks.yml`](../.github/workflows/benchmarks.yml)
 runs on every push to `master` and every pull request, separately from the
-build workflow. In one job on one `ubuntu-24.04` runner it benchmarks the
-new commit, then the commit it is compared with:
+build workflow. It splits the targets into four shards that take about
+equally long and gives each shard its own `ubuntu-24.04` runner. Each shard
+benchmarks its targets for the new commit, then the same targets for the
+commit it is compared with:
 
 - for a push, the previous head of the branch;
 - for a pull request, the base branch;
 - for a manual run, the `base` input (by default the parent commit).
 
-The comparison table is in the run's summary page. The raw results are
-uploaded as the `benchmarks-<sha>` artifact.
+Each shard's comparison table is in the run's summary page, and the
+`Benchmarks (Linux)` check passes only when every shard does. The raw
+results are uploaded as one `benchmarks-<sha>-<shard>` artifact per shard.
+
+Shards are balanced by the seconds each target took in CI, kept in
+[`ci-target-seconds.json`](ci-target-seconds.json). A target missing there
+counts as the median, so a new target needs no entry, but when shards drift
+apart refresh the file from the `seconds` of recent result files:
+`run --shard K/N` runs one shard locally, and `run --targets-of <file>` runs
+exactly the targets an earlier result file measured.
 
 Measuring both commits on the same machine back to back matters. Hosted
 runners are shared virtual machines on varying CPUs, so numbers from

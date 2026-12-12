@@ -9,12 +9,13 @@ use parlance::{BaseDirection, Language, LineBreak, WordBreak};
 
 use crate::{bidi::BidiResolver, break_overrides::LineBreakOverrideFn};
 
-use crate::analysis::{Analysis, analyze_text};
+use crate::analysis::{Analysis, SegmenterCache, analyze_text};
 
 /// Reusable scratch for [`Analyzer::analyze`].
 #[derive(Default)]
 pub struct Analyzer {
     pub(crate) bidi: BidiResolver,
+    pub(crate) segmenters: SegmenterCache,
 }
 
 impl core::fmt::Debug for Analyzer {
