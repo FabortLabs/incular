@@ -13,6 +13,7 @@ use icu_segmenter::GraphemeClusterSegmenter;
 pub use incular_assets::FontId;
 use incular_assets::{FontBytes, FontHandle};
 use incular_config::TextDirection;
+use incular_core::fast_hash::{FastHashMap, FastHashSet};
 use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::{GlyphPosition, GlyphRun};
 use parley::{
@@ -33,7 +34,7 @@ use pool::{DEFAULT_CACHE_BYTE_BUDGET, LAYOUT_CACHE_CAPACITY, LayoutPool};
 
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    collections::{HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     sync::{Arc, OnceLock},
 };
@@ -215,7 +216,7 @@ struct ClusterPosition {
 #[derive(Default)]
 struct LineClusters {
     positions: smallvec::SmallVec<[ClusterPosition; 16]>,
-    by_range: HashMap<(usize, usize), usize>,
+    by_range: FastHashMap<(usize, usize), usize>,
 }
 
 impl LineClusters {
@@ -931,7 +932,7 @@ pub struct TextEngine {
     /// same allocation instead of holding a private copy of the whole font
     /// file (the Task 15 root cause of ~500 KB retained per shaped string
     /// and a full-file memcpy plus full-file hash per glyph run).
-    font_handles: HashMap<(usize, usize, u32), FontHandle>,
+    font_handles: FastHashMap<(usize, usize, u32), FontHandle>,
     font_context: FontContext,
     system_fonts: bool,
     system_font_revision: u64,
@@ -1067,7 +1068,7 @@ impl TextEngine {
         static IDS: incular_core::IdGenerator = incular_core::IdGenerator::new();
         Self {
             instance_id: IDS.next(),
-            font_handles: HashMap::new(),
+            font_handles: FastHashMap::default(),
             font_context: FontContext {
                 collection: Collection::new(CollectionOptions {
                     system_fonts,
@@ -2462,7 +2463,7 @@ impl TextEngine {
     fn translate_layout(&mut self, layout: &Layout<()>, text: &str) -> TextLayout {
         let mut lines = Vec::with_capacity(layout.len());
         let mut font_runs = Vec::new();
-        let mut used_fonts = HashSet::new();
+        let mut used_fonts = FastHashSet::default();
         // First glyph run decides the primary font; resolve its handle before
         // the mutable translation loop so borrowck stays trivial.
         let primary_handle = layout
@@ -2575,12 +2576,6 @@ impl TextEngine {
                         });
                         continue;
                     }
-                    // Glyph 0 is the font's "missing glyph" box.
-                    if cluster.glyphs().any(|glyph| glyph.id == 0)
-                        && let Some(source) = text.get(cluster_range.clone())
-                    {
-                        note_missing_characters(source);
-                    }
                     // Invisible continuation clusters still own source bytes.
                     // Keep the logical line endpoint through their ranges so
                     // a final ligature component does not lose its caret stop.
@@ -2620,10 +2615,20 @@ impl TextEngine {
                         cluster_x = edge;
                         continue;
                     };
+                    // Glyph 0 is the font's "missing glyph" box. A cluster
+                    // without glyphs has none, so the check rides along with
+                    // the advance sum instead of walking the glyphs again.
+                    let mut missing_glyph = false;
                     let glyph_advance = std::iter::once(first_glyph)
                         .chain(cluster_glyphs)
-                        .map(|glyph| glyph.advance)
+                        .map(|glyph| {
+                            missing_glyph |= glyph.id == 0;
+                            glyph.advance
+                        })
                         .sum::<f32>();
+                    if missing_glyph && let Some(source) = text.get(cluster_range.clone()) {
+                        note_missing_characters(source);
+                    }
                     // Ligature components can share a larger glyph advance
                     // than their divided cluster advances; retain the glyph's
                     // full cell so no caret or selection edge lands inside
@@ -2689,16 +2694,21 @@ impl TextEngine {
                 };
                 // A prefix match is necessarily the first matching window.
                 // This includes every unsplit run and the first style slice.
+                // The prefix check keeps the cluster starts it walks past, so
+                // the common case pairs glyphs with clusters in one walk.
                 let mut prefix = clustered();
-                let first_glyph = if parley_run.glyphs().all(|glyph| {
-                    prefix
-                        .next()
-                        .is_some_and(|(candidate, _)| candidate == glyph)
-                }) {
-                    0
+                let mut prefix_starts: smallvec::SmallVec<[u32; 64]> = smallvec::SmallVec::new();
+                let is_prefix = parley_run.glyphs().all(|glyph| {
+                    prefix.next().is_some_and(|(candidate, start)| {
+                        prefix_starts.push(start);
+                        candidate == glyph
+                    })
+                });
+                let starts: smallvec::SmallVec<[u32; 64]> = if is_prefix {
+                    prefix_starts
                 } else {
                     let visible = parley_run.glyphs().count();
-                    (0..=clustered().count().saturating_sub(visible))
+                    let first_glyph = (0..=clustered().count().saturating_sub(visible))
                         .find(|&start| {
                             clustered()
                                 .skip(start)
@@ -2706,12 +2716,19 @@ impl TextEngine {
                                 .take(visible)
                                 .eq(parley_run.glyphs())
                         })
-                        .unwrap_or(0)
+                        .unwrap_or(0);
+                    clustered()
+                        .skip(first_glyph)
+                        .map(|(_, start)| start)
+                        .collect()
                 };
-                let starts = clustered().skip(first_glyph).map(|(_, start)| start);
                 let positions: Vec<_> = parley_run
                     .positioned_glyphs()
-                    .zip(starts.chain(std::iter::repeat(run.text_range().start as u32)))
+                    .zip(
+                        starts
+                            .into_iter()
+                            .chain(std::iter::repeat(run.text_range().start as u32)),
+                    )
                     .map(|(glyph, cluster)| GlyphPosition {
                         id: glyph.id as u16,
                         // Incular's renderer uses `origin.y - offset.y`; Parley

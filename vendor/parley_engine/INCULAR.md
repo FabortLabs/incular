@@ -4,10 +4,18 @@ This is `parley_engine` 0.12.0 from crates.io, archive SHA-256
 `b74c0d373e462e504ad4436710a39f099e18e848e1ee711f70cd2dcd5a69b290`.
 The upstream dual-license texts are retained.
 
-The only source change is the classification in `shape/cluster.rs`
-that routes Flutter's breakable Unicode space separators through
+There are two source changes.
+
+The first is the classification in `shape/cluster.rs` that routes Flutter's breakable Unicode space separators through
 Parley's hanging-space layout branch. The source text, glyphs,
 advances, break opportunities, and word-spacing classes are unchanged.
 The three non-breaking spaces do not enter that branch. Revisit the
 patch when upgrading Parley or when its layout exposes an appropriate
 separator policy.
+
+The second keeps the ICU word segmenter and the last line segmenter on
+the `Analyzer` (`SegmenterCache` in `analysis.rs`), so `analyze_text`
+no longer builds them for every paragraph. Building them was about half
+of `analyze_text`'s cost when many short texts change at once. The
+segmenters are the same borrowed compiled data, so break opportunities
+are unchanged. Drop the patch if upstream caches them itself.
