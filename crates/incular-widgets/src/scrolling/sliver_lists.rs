@@ -604,16 +604,16 @@ pub(super) struct ReorderableRenderSliver {
     on_reorder_end: Option<Rc<dyn Fn(usize)>>,
     require_drag_listener: bool,
     find_child_index: Option<FindChildIndex>,
-    delayed_states: Rc<RefCell<HashMap<usize, Rc<Cell<bool>>>>>,
+    delayed_states: Rc<RefCell<FastHashMap<usize, Rc<Cell<bool>>>>>,
     widgets: FastHashMap<usize, Widget>,
-    proxy_child_keys: HashMap<usize, crate::GlobalKey>,
+    proxy_child_keys: FastHashMap<usize, crate::GlobalKey>,
     decorated_proxy: Option<(AnimationController, Widget)>,
-    row_identities: HashMap<usize, ReorderRowIdentity>,
+    row_identities: FastHashMap<usize, ReorderRowIdentity>,
     materialized: std::ops::Range<usize>,
     viewport_content_origin: f32,
     auto_scroll: Option<ReorderAutoScroll>,
     order: Vec<usize>,
-    item_positions: HashMap<usize, usize>,
+    item_positions: FastHashMap<usize, usize>,
     controller_revision: u64,
     axis: Axis,
     reverse: bool,
@@ -642,8 +642,9 @@ struct ReorderableRenderSliverParams {
 }
 
 /// Maps each logical item to its first visual position.
-fn item_position_map(order: &[usize]) -> HashMap<usize, usize> {
-    let mut positions = HashMap::with_capacity(order.len());
+fn item_position_map(order: &[usize]) -> FastHashMap<usize, usize> {
+    let mut positions =
+        FastHashMap::with_capacity_and_hasher(order.len(), FastBuildHasher::default());
     for (position, item) in order.iter().enumerate() {
         positions.entry(*item).or_insert(position);
     }
@@ -712,11 +713,11 @@ impl ReorderableRenderSliver {
             on_reorder_end,
             require_drag_listener,
             find_child_index,
-            delayed_states: Rc::new(RefCell::new(HashMap::new())),
+            delayed_states: Rc::default(),
             widgets: FastHashMap::default(),
-            proxy_child_keys: HashMap::new(),
+            proxy_child_keys: FastHashMap::default(),
             decorated_proxy: None,
-            row_identities: HashMap::new(),
+            row_identities: FastHashMap::default(),
             materialized: 0..0,
             viewport_content_origin: 0.,
             auto_scroll: None,

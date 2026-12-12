@@ -457,6 +457,26 @@ enum ChildProvenance {
     Fresh { replaces_slot: bool },
 }
 
+/// What [`WidgetTree::reconcile_children`] does with an unmatched old child
+/// that has an exit to play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Departures {
+    /// Keep it in the list until its exit finishes.
+    Retain,
+    /// Retire it now. Table rows and decorations use this, because a
+    /// departing element would hold a slot and shift later cells.
+    Retire,
+}
+
+/// Whether [`WidgetTree::reconcile_children`] still has to check the new
+/// sibling keys for duplicates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SiblingKeys {
+    Unchecked,
+    /// Prevalidation already checked exactly this list.
+    Checked,
+}
+
 impl SliverScopedMediaRows {
     fn begin(&mut self, axis: Axis) {
         if self.axis != axis {
@@ -2420,8 +2440,13 @@ impl WidgetTree {
                     previous.split_at(old_slots.as_ref().map_or(0, |slots| slots.len()));
                 let (new_decorations, new_cells) =
                     desired.split_at(new_slots.as_ref().map_or(0, |slots| slots.len()));
-                let mut reconciled =
-                    self.reconcile_children(id, old_decorations, new_decorations, false, false)?;
+                let mut reconciled = self.reconcile_children(
+                    id,
+                    old_decorations,
+                    new_decorations,
+                    Departures::Retire,
+                    SiblingKeys::Unchecked,
+                )?;
                 reconciled.extend(self.reconcile_table_rows(
                     id,
                     old_cells,
@@ -2436,15 +2461,19 @@ impl WidgetTree {
                 // checked by prevalidation. Tables with explicit row keys are
                 // the exception: validation checks their cells row by row,
                 // while this path compares the whole child list.
-                let keys_checked = widget.validation_cached(true)
+                let keys = if widget.validation_cached(true)
                     && !matches!(
                         widget.kind(),
                         WidgetKind::Table {
                             explicit_row_keys: Some(_),
                             ..
                         }
-                    );
-                self.reconcile_children(id, &previous, desired, true, keys_checked)?
+                    ) {
+                    SiblingKeys::Checked
+                } else {
+                    SiblingKeys::Unchecked
+                };
+                self.reconcile_children(id, &previous, desired, Departures::Retain, keys)?
             }
         };
         let missing_table_graft = matches!(
@@ -2663,7 +2692,13 @@ impl WidgetTree {
                     old
                 };
             // Departures would occupy a slot and offset later rows.
-            let reconciled = self.reconcile_children(parent, old, row, false, false)?;
+            let reconciled = self.reconcile_children(
+                parent,
+                old,
+                row,
+                Departures::Retire,
+                SiblingKeys::Unchecked,
+            )?;
             // The cell's arena parent is the table itself, not its virtual
             // row. An earlier row may have already taken a GlobalKey out
             // of this table. Do not retire or reuse its stale old slot.
@@ -2690,10 +2725,10 @@ impl WidgetTree {
         parent: ElementId,
         previous: &[ElementId],
         desired: &[&Widget],
-        retain_departures: bool,
-        keys_checked: bool,
+        departures: Departures,
+        keys: SiblingKeys,
     ) -> Result<Vec<ElementId>, TreeError> {
-        if !keys_checked {
+        if keys == SiblingKeys::Unchecked {
             self.check_keys_borrowed(Some(parent), None, desired.iter().copied())?;
         }
         self.diagnostics.child_list_scans += 1;
@@ -2786,7 +2821,7 @@ impl WidgetTree {
         let mut kept = std::collections::HashSet::new();
         for (position, id) in old_middle.iter().enumerate() {
             if !used[position] {
-                if retain_departures && self.defer_exit(*id) {
+                if departures == Departures::Retain && self.defer_exit(*id) {
                     kept.insert(*id);
                 } else {
                     self.retire_element(*id, parent);
@@ -3512,10 +3547,8 @@ impl WidgetTree {
     where
         K: Clone + Eq + std::hash::Hash,
     {
-        let mut seen = FastHashSet::with_capacity_and_hasher(
-            desired.len(),
-            incular_core::fast_hash::FastBuildHasher::default(),
-        );
+        let mut seen =
+            FastHashSet::with_capacity_and_hasher(desired.len(), FastBuildHasher::default());
         // Generated children form one incoming sibling set. A global key in
         // an unchanged child must still conflict with the same key in another
         // child, even when reconciliation skips the first child's subtree.

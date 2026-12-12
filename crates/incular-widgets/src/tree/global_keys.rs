@@ -670,7 +670,7 @@ pub(super) fn first_duplicate_widget_key<'a>(
         } else {
             let mut set = FastHashSet::with_capacity_and_hasher(
                 siblings.max(INLINE + 1),
-                incular_core::fast_hash::FastBuildHasher::default(),
+                FastBuildHasher::default(),
             );
             set.extend(inline.iter().flatten().copied());
             if !set.insert(key) {

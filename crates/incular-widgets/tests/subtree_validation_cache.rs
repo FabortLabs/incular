@@ -2,7 +2,9 @@
 
 use incular_core::{Color, Size};
 use incular_widgets::internal::{Key, TreeError, Widget, WidgetTree};
-use incular_widgets::{Column, Directionality, GlobalKey, Text, TextDirection};
+use incular_widgets::{
+    Column, Directionality, GlobalKey, Table, TableRow, Text, TextDirection, ValueKey,
+};
 
 fn leaf() -> Widget {
     Widget::box_(Size::new(10., 10.), Color::WHITE)
@@ -168,4 +170,58 @@ fn validation_cache_does_not_leak_ambient_direction_between_trees() {
         Err(TreeError::MissingDirectionality { widget: "Text", .. })
     ));
     assert_eq!(second.element_count(), 0);
+}
+
+#[test]
+fn reused_keyed_list_still_rejects_a_new_duplicate_sibling_key() {
+    let shared = stable_subtree(100);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(shared.clone()).expect("valid keyed list");
+    tree.update(root, shared.clone())
+        .expect("cached list skips the sibling key check");
+    let previous = tree.children(root).unwrap().to_vec();
+    let malformed = column(vec![leaf().with_key(7_u64), leaf().with_key(7_u64)]);
+    // A rejected list is never cached, so the second try is checked too.
+    for _ in 0..2 {
+        assert!(matches!(
+            tree.update(root, malformed.clone()),
+            Err(TreeError::DuplicateKey { key, .. }) if key == Key::from(7_u64)
+        ));
+        assert_eq!(tree.children(root).unwrap(), previous);
+    }
+    tree.update(root, shared)
+        .expect("cached list still reconciles");
+    assert_eq!(tree.children(root).unwrap(), previous);
+}
+
+fn keyed_table(second_cell: u64) -> Widget {
+    let row = |key: u64| {
+        TableRow::new([leaf().with_key(1_u64), leaf().with_key(second_cell)])
+            .with_key(ValueKey::new(key))
+    };
+    Directionality::new(
+        TextDirection::Ltr,
+        Table::from_rows([row(10), row(11)]).expect("rectangular rows"),
+    )
+    .into()
+}
+
+#[test]
+fn reused_table_keeps_cell_keys_local_to_each_row() {
+    // Both rows use cell keys 1 and 2: unique within a row, repeated across
+    // the whole child list, so a whole-list check would wrongly reject it.
+    let shared = keyed_table(2);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(shared.clone()).expect("row-local cell keys");
+    let count = tree.element_count();
+    for _ in 0..2 {
+        tree.update(root, shared.clone())
+            .expect("cached table reconciles row by row");
+        assert_eq!(tree.element_count(), count);
+    }
+    assert!(matches!(
+        tree.update(root, keyed_table(1)),
+        Err(TreeError::DuplicateKey { key, .. }) if key == Key::from(1_u64)
+    ));
+    assert_eq!(tree.element_count(), count);
 }
