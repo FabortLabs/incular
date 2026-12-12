@@ -1,8 +1,8 @@
 //! Keep native glyph placement and coverage correct when changing rasterizers.
-//! The unhinted references bound vertical-only (Windows) hinting; FreeType's
-//! v35 masks are pinned by `flutter350_glyph_hints`.
+//! The unhinted references bound vertical-only hinting. The phase coverage
+//! of hinted outlines is covered by `flutter350_glyph_hints`.
 use incular_text::{TextAlign, TextEngine, TextStyle};
-use incular_wgpu::{GlyphAtlas, GlyphHinting};
+use incular_wgpu::GlyphAtlas;
 use std::collections::HashSet;
 
 #[test]
@@ -16,7 +16,7 @@ fn fractional_dpi_size_does_not_alias_the_next_whole_pixel_size() {
     );
     let run = &layout.lines[0].runs[0];
     let glyph = run.glyphs[0].id;
-    let mut atlas = GlyphAtlas::new().with_hinting(GlyphHinting::Vertical);
+    let mut atlas = GlyphAtlas::new();
     let fractional = atlas
         .lookup_or_rasterize(run, glyph, 1.5, &HashSet::new())
         .unwrap();
@@ -65,7 +65,7 @@ fn fractional_origins_move_ink_without_changing_area_and_warm_the_bounded_cache(
     );
     let run = &layout.lines[0].runs[0];
     let glyph = run.glyphs[0].id;
-    let mut atlas = GlyphAtlas::new().with_hinting(GlyphHinting::Vertical);
+    let mut atlas = GlyphAtlas::new();
     let mut original = None;
     let mut entries = Vec::new();
     for y in 0..4 {
@@ -123,7 +123,7 @@ fn on_demand_masks_preserve_em_scale_baseline_and_antialiased_coverage() {
         None,
         TextAlign::Start,
     );
-    let mut atlas = GlyphAtlas::new().with_hinting(GlyphHinting::Vertical);
+    let mut atlas = GlyphAtlas::new();
     for run in layout.lines.iter().flat_map(|line| line.runs.iter()) {
         // Independent, previous production rasterizer. Compare masks in common
         // baseline coordinates, allowing one-pixel conservative outline bounds.

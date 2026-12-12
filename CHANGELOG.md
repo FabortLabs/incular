@@ -3,7 +3,10 @@
 Maintainers: record user-visible changes under `Unreleased`, then move them to
 a version and date when publishing.
 
-## Unreleased
+## 0.1.6 — 2026-12-12
+
+This release adds custom `RenderBox` support, improves Flutter widget parity,
+and reduces work during layout, semantics updates, rendering, and shader startup.
 
 ### Added
 - Windows apps no longer compile shaders when they start. The default
@@ -642,6 +645,10 @@ a version and date when publishing.
   `ErrorWithStackTrace` in addition to ordinary `Error`.
 
 ### Changed
+
+- `incular-wgpu` uses upstream Skrifa for vertical TrueType hinting on all
+  platforms. Some small glyphs can differ from Flutter on Linux and Android,
+  where Flutter uses FreeType v35.
 - **Breaking (`incular-platform`):** `TextInputState::text` is an
   `Arc<str>`, so queuing the editing state for the platform shares the text
   instead of copying it. Build it with `.into()` from a `String` or `&str`,
@@ -1496,17 +1503,6 @@ a version and date when publishing.
   `FrameSkipReason::SurfaceOccluded` now asks for a retry with the usual
   backoff, and windows the host knows are hidden still wait without
   waking.
-- `incular-wgpu`: on Linux and Android, TrueType hinting now runs FreeType's
-  v35 interpreter, the one Flutter's engine builds there, instead of
-  vertical-only hinting. Glyph programs see the integer ppem from `MPS`,
-  interpreter version 35 from `GETINFO` and no backward-compatibility mode,
-  so hinted stems and edges land on the same device rows as Flutter (the
-  `FlutterTest` square at 42 ppem is now 42 solid rows instead of 41 plus
-  two half rows). Other platforms keep vertical-only hinting, as DirectWrite
-  does for Flutter on Windows. The new `GlyphHinting` and
-  `GlyphAtlas::with_hinting` select either mode on any host. The workspace
-  patches `skrifa` 0.44 from `vendor/skrifa` to add the v35 mode (see
-  `vendor/skrifa/INCULAR.md`).
 - `incular-wgpu`: on WebGL2, the first morphology or stretch effect panicked
   while building the coverage resample pipeline. Two integer-vector `select`s
   became `mix(ivec2, ivec2, bvec2)`, which GLSL ES 3.00 lacks; they now

@@ -190,12 +190,9 @@ only requested variants are created. This does not add an idle redraw loop.
 `GlyphAtlas::debug_glyph` reports the zero-phase mask's whole and fractional
 physical size, bitmap dimensions, bearing and atlas allocation.
 
-Masks are grayscale. TrueType outlines are hinted the way Flutter's Skia
-hints them on the host platform (`GlyphHinting::native`): FreeType's v35
-interpreter on Linux and Android, and vertical-only hinting, as DirectWrite
-does, elsewhere. `GlyphAtlas::with_hinting` selects another platform's
-masks, for example to compare with Flutter's Linux goldens on Windows. LCD
-masks are not reproduced. See
+Masks are grayscale. TrueType outlines use upstream Skrifa's vertical
+hinting with linear horizontal metrics. Small text on Linux and Android
+can differ from Flutter, which uses FreeType v35 there. See
 [the font comparison](../../benchmarks/desktop/FONT-RENDERING.md).
 
 Fresh masks are staged atomically with shared atlas admission. Sparse glyph
