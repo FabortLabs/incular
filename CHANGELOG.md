@@ -5,6 +5,14 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Tab traversal through screens whose controls overlap vertically, such as
+  staggered rows or tall fields beside short ones, is much faster. Reading
+  order compared every remaining control against the topmost one for each
+  control it placed, so the cost grew with the square of the count. It now
+  reads each control's bounds once and stops at the first control that
+  starts below the topmost one. Ordering 1,024 staggered fields takes 34 µs
+  instead of 820 µs (`benches/focus_reading_order.rs`); forms with separate
+  rows keep their existing faster path.
 - Moving the caret, extending a selection and deleting a character in long
   text fields now scan from a nearby grapheme boundary when possible.
 - Added synchronous and awaitable typed asset loading, including shared font
