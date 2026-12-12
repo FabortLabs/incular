@@ -972,6 +972,15 @@ impl LayerTree {
         false
     }
 
+    /// Makes the next flatten walk every layer instead of copying what the
+    /// last flatten recorded, in debug and release builds alike: the full
+    /// walk that tests compare copied scenes against.
+    #[doc(hidden)]
+    pub fn forget_flatten_reuse(&mut self) {
+        self.scene_dirty = true;
+        self.forget_flatten_spans();
+    }
+
     /// Bypasses translucent opacity groups when publishing a debug scene,
     /// preserving child placement, clips and completely hidden widgets.
     /// Returns whether publication changed; release builds have no override.
@@ -1850,7 +1859,7 @@ impl LayerTree {
                 .is_some_and(|parent| !self.layers.contains(parent.0));
             if !parent_gone {
                 let blanked = self
-                    .published_commands(id, layer.parent)
+                    .published_commands(id)
                     .is_some_and(|range| self.flatten_published.blank_range(range));
                 if blanked {
                     if let Some(parent) = layer.parent {

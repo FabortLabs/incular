@@ -41,6 +41,9 @@ struct Span {
     block: u64,
     /// The block of the enclosing span this one was placed in.
     parent_block: u64,
+    /// The layer that enclosing span belongs to; `None` at the top of the
+    /// scene.
+    parent_layer: Option<LayerId>,
     world: Transform,
     clip: Option<Rect>,
     /// The number of the slot walk state the span started in, shifted
@@ -74,6 +77,9 @@ struct Located {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Outer {
     block: u64,
+    /// The layer whose walk this block holds; `None` at the top of the
+    /// scene.
+    layer: Option<LayerId>,
     commands: u32,
     pictures: u32,
     /// Where the same layer's span sat in the last output, when its
@@ -138,6 +144,7 @@ impl Default for FlattenReuse {
             slotted: false,
             outer: Outer {
                 block: 0,
+                layer: None,
                 commands: 0,
                 pictures: 0,
                 previous: None,
@@ -192,14 +199,12 @@ impl LayerTree {
     }
 
     /// Where the published scene holds the commands of `id`, a layer just
-    /// taken out of the arena whose parent was `parent`, found through the
-    /// spans of `id` and of the spans around it. None when the spans
-    /// cannot place it.
-    pub(super) fn published_commands(
-        &self,
-        id: LayerId,
-        mut parent: Option<LayerId>,
-    ) -> Option<std::ops::Range<usize>> {
+    /// taken out of the arena, found by adding up the offsets of its span
+    /// and of the spans enclosing it. Each span names the layer it was
+    /// placed in, so this costs the layer's depth even after the layer was
+    /// taken out of its parent's children. None when the spans cannot place
+    /// it.
+    pub(super) fn published_commands(&self, id: LayerId) -> Option<std::ops::Range<usize>> {
         let span_of = |id: LayerId| {
             self.reuse
                 .spans
@@ -213,24 +218,14 @@ impl LayerTree {
         }
         let span = span_of(id)?;
         let mut start = span.commands.0 as usize;
-        let mut block = span.parent_block;
-        while block != self.reuse.published {
-            // The enclosing span is the parent's, unless the layer was
-            // taken out of its parent's children before its removal.
-            let outer = parent
-                .and_then(span_of)
-                .filter(|outer| outer.block == block)
-                .or_else(|| {
-                    self.reuse
-                        .spans
-                        .iter()
-                        .flatten()
-                        .find(|outer| outer.block == block)
-                        .copied()
-                })?;
+        let mut inner = span;
+        while inner.parent_block != self.reuse.published {
+            let outer = span_of(inner.parent_layer?)?;
+            if outer.block != inner.parent_block {
+                return None;
+            }
             start += outer.commands.0 as usize;
-            block = outer.parent_block;
-            parent = self.layers.get(outer.layer.0)?.parent;
+            inner = outer;
         }
         Some(start..start + span.commands.1 as usize)
     }
@@ -263,6 +258,7 @@ impl LayerTree {
         let block = self.reuse.next_block();
         self.reuse.outer = Outer {
             block,
+            layer: None,
             commands: 0,
             pictures: 0,
             previous: (active && published != 0).then_some(Located {
@@ -316,6 +312,7 @@ impl LayerTree {
         let block = self.reuse.next_block();
         self.reuse.outer = Outer {
             block,
+            layer: Some(id),
             commands: len_u32(out.len()),
             pictures: len_u32(self.flattened_pictures.len()),
             previous: located.map(|(_, at)| at),
@@ -345,6 +342,7 @@ impl LayerTree {
             layer: id,
             block: inner.block,
             parent_block: outer.block,
+            parent_layer: outer.layer,
             world,
             clip,
             slots: walk.context << 2
@@ -424,6 +422,7 @@ impl LayerTree {
         self.diagnostics.layers_reused += 1;
         self.store_span(Span {
             parent_block: outer.block,
+            parent_layer: outer.layer,
             commands: (commands_start - outer.commands, span.commands.1),
             pictures: (pictures_start - outer.pictures, span.pictures.1),
             ..span
