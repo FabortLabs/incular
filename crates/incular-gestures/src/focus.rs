@@ -1586,28 +1586,52 @@ pub fn reading_order_by<T>(mut unplaced: Vec<T>, rect: impl Fn(&T) -> Rect) -> V
         }
         return unplaced;
     }
-    let mut sorted = Vec::with_capacity(unplaced.len());
-    while !unplaced.is_empty() {
+    // Each rectangle is read once for the band loop below. The pick sits
+    // in the band at the front, so a deque removes it without shifting the
+    // rest.
+    let mut items: std::collections::VecDeque<(Rect, T)> = unplaced
+        .into_iter()
+        .map(|item| (rect(&item), item))
+        .collect();
+    let mut sorted = Vec::with_capacity(items.len());
+    let mut band = Vec::new();
+    while !items.is_empty() {
         if !ordered_tops {
-            unplaced.sort_by(by_top);
+            items.make_contiguous().sort_by(|left, right| {
+                left.0
+                    .origin
+                    .y
+                    .partial_cmp(&right.0.origin.y)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
         }
-        let topmost = rect(&unplaced[0]);
-        let band: Vec<usize> = (0..unplaced.len())
-            .filter(|&index| overlaps_band(rect(&unplaced[index]), topmost))
-            .collect();
+        let topmost = items[0].0;
+        let bottom = topmost.origin.y + topmost.size.height;
+        band.clear();
+        for (index, (bounds, _)) in items.iter().enumerate() {
+            // With finite tops sorted, nothing from the first item that
+            // starts at or below the topmost one's bottom can overlap it.
+            if ordered_tops && bounds.origin.y >= bottom {
+                break;
+            }
+            if overlaps_band(*bounds, topmost) {
+                band.push(index);
+            }
+        }
         let mut pick = 0;
         if band.len() > 1 {
-            let mut band = band;
             band.sort_by(|&left, &right| {
-                rect(&unplaced[left])
+                items[left]
+                    .0
                     .origin
                     .x
-                    .partial_cmp(&rect(&unplaced[right]).origin.x)
+                    .partial_cmp(&items[right].0.origin.x)
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
             pick = band[0];
         }
-        sorted.push(unplaced.remove(pick));
+        let (_, item) = items.remove(pick).expect("the pick is a remaining index");
+        sorted.push(item);
     }
     sorted
 }
