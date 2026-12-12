@@ -150,6 +150,40 @@ impl AnalysisDataSources {
     }
 }
 
+/// The word segmenter and the last line segmenter an [`Analyzer`] used.
+///
+/// Building a dictionary segmenter looks its data up in ICU4X's baked
+/// tables (about 8,000 instructions per paragraph for the two), but the
+/// result only borrows static data, so it is kept across paragraphs.
+#[derive(Default)]
+pub(crate) struct SegmenterCache {
+    word: Option<WordSegmenterBorrowed<'static>>,
+    line: Option<(SegmenterKey, LineSegmenterBorrowed<'static>)>,
+}
+
+impl SegmenterCache {
+    fn word(&mut self, data_sources: &AnalysisDataSources) -> WordSegmenterBorrowed<'static> {
+        *self
+            .word
+            .get_or_insert_with(|| data_sources.word_segmenter())
+    }
+
+    fn line(
+        &mut self,
+        data_sources: &AnalysisDataSources,
+        key: SegmenterKey,
+    ) -> LineSegmenterBorrowed<'static> {
+        match self.line {
+            Some((cached, segmenter)) if cached == key => segmenter,
+            _ => {
+                let segmenter = data_sources.line_segmenter(key);
+                self.line = Some((key, segmenter));
+                segmenter
+            }
+        }
+    }
+}
+
 #[cfg(feature = "complex-scripts")]
 #[inline(always)]
 fn line_segmenter_impl(opt: LineBreakOptions<'_>) -> LineSegmenterBorrowed<'static> {
@@ -558,8 +592,9 @@ pub(crate) fn analyze_text(
     for (substring_index, (substring, segmenter_key, last)) in contiguous_substrings.enumerate() {
         // Fast path for text with a single segmenter configuration.
         if substring_index == 0 && last {
-            let mut lb_iter = data_sources
-                .line_segmenter(segmenter_key)
+            let mut lb_iter = analyzer
+                .segmenters
+                .line(&data_sources, segmenter_key)
                 .segment_str(substring);
 
             let _first = lb_iter.next();
@@ -580,8 +615,9 @@ pub(crate) fn analyze_text(
             break;
         }
 
-        let line_boundaries_iter = data_sources
-            .line_segmenter(segmenter_key)
+        let line_boundaries_iter = analyzer
+            .segmenters
+            .line(&data_sources, segmenter_key)
             .segment_str(substring);
 
         let mut substring_chars = substring.chars();
@@ -614,7 +650,11 @@ pub(crate) fn analyze_text(
     }
 
     // Collect boundary byte positions compactly
-    let mut wb_iter = data_sources.word_segmenter().segment_str(text).peekable();
+    let mut wb_iter = analyzer
+        .segmenters
+        .word(&data_sources)
+        .segment_str(text)
+        .peekable();
     let mut gb_iter = data_sources
         .grapheme_segmenter()
         .segment_str(text)
