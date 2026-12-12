@@ -7,7 +7,7 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use incular_assets::{
     AssetBundle, AssetError, AssetLoadCallback, AssetManifest, AssetManifestFormat, AssetMetadata,
-    CachingAssetBundle, MemoryAssetBundle,
+    CachingAssetBundle, MemoryAssetBundle, PathOverrideBundle,
 };
 
 const NORMAL: &str = include_str!("fixtures/flutter350_asset_manifest_normal.base64");
@@ -382,5 +382,30 @@ fn malformed_envelopes_are_not_confused_with_an_empty_manifest() {
             .unwrap()
             .list_assets()
             .is_empty()
+    );
+}
+
+#[test]
+fn manifest_overrides_bypass_only_the_replaced_manifest() {
+    let cache = Arc::new(CachingAssetBundle::new(
+        MemoryAssetBundle::new()
+            .with(NATIVE.asset_key(), binary(NORMAL))
+            .with("alternate", binary(EXTRA)),
+    ));
+    let direct = PathOverrideBundle::new(cache.clone());
+    let original = direct.read_asset_manifest(NATIVE).unwrap();
+    assert!(direct.cached_asset_manifest(NATIVE).is_some());
+    let alternate = Arc::new(direct.with_override(NATIVE.asset_key(), "alternate"));
+    assert!(alternate.cached_asset_manifest(NATIVE).is_none());
+    let expected = keys(&native_fixture(EXTRA));
+    assert_ne!(keys(&original), expected);
+    assert_eq!(
+        keys(&alternate.read_asset_manifest(NATIVE).unwrap()),
+        expected
+    );
+    assert_eq!(keys(&receive(load(alternate, NATIVE)).unwrap()), expected);
+    assert_eq!(
+        keys(&cache.cached_asset_manifest(NATIVE).unwrap()),
+        keys(&original)
     );
 }

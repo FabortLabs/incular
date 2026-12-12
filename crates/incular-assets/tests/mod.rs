@@ -2,6 +2,8 @@
 //! (`crates/incular-tests`). Every `*.rs` file in this directory is listed
 //! here; `crates/incular-tests/tests/registration.rs` fails when one is missing.
 
+#[path = "asset_loading.rs"]
+mod asset_loading;
 #[path = "bundle.rs"]
 mod bundle;
 #[path = "flutter350_asset_cache_generation.rs"]

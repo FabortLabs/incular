@@ -102,3 +102,14 @@ For several faces delivered asynchronously, use `FontLoader` from
 `incular::text`: queue the faces under the family name and await `load`.
 The current UI thread registers them in declaration order and updates
 existing text engines on their next layout.
+
+## Loading font bytes
+
+Use `load_typed::<FontBytes>(key)` on a `&dyn AssetBundle` from
+`incular::assets` to share the original font buffer with a `FontHandle`.
+For network bundles, await `load_typed_async::<FontBytes>(key)`. The loader
+returns the bytes without validating the font or registering a family.
+
+To preview a replacement font, wrap the shared bundle with
+`PathOverrideBundle::new(bundle).with_override("fonts/body.ttf", "preview.ttf")`.
+Only consumers of that wrapper see the replacement.

@@ -5,7 +5,8 @@ a version and date when publishing.
 
 ## Unreleased
 
-### Added
+- Added synchronous and awaitable typed asset loading, including shared font
+  bytes, and per-bundle path overrides for alternate resources.
 - Changing text and scrolling long lists do less work. Text layout reuses
   its word and line breakers between paragraphs and walks each run's glyphs
   fewer times, and scroll views and lazy lists use a faster
