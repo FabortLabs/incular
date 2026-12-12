@@ -76,7 +76,18 @@ fn form(rng: &mut Lcg) -> Vec<Rect> {
         for _ in 0..1 + rng.next() % 5 {
             let height = rng.pick(&[4., 10., 10., 24.]);
             tallest = tallest.max(height);
-            rects.push(rect(rng.pick(&[0., 0., 40., 80., 120.]), top, 30., height));
+            // A zero top is sometimes negative zero, which ties with zero.
+            let y = if top == 0.0 && rng.next() % 2 == 0 {
+                -0.0
+            } else {
+                top
+            };
+            rects.push(rect(
+                rng.pick(&[-0.0, 0., 0., 40., 80., 120.]),
+                y,
+                30.,
+                height,
+            ));
         }
         top += tallest + rng.pick(&[0., 0., 2., 8.]);
     }
@@ -86,7 +97,7 @@ fn form(rng: &mut Lcg) -> Vec<Rect> {
 /// Arbitrary layouts (the general path): overlaps, ties, empty sizes and
 /// occasional NaN or infinite positions. `Size` itself is always finite.
 fn arbitrary(rng: &mut Lcg) -> Vec<Rect> {
-    let coordinates = [-5., 0., 0., 5., 10., 10., 15., 20., 30.];
+    let coordinates = [-5., -0.0, 0., 0., 5., 10., 10., 15., 20., 30.];
     let extents = [0., 5., 10., 10., 20., 40.];
     (0..1 + rng.next() % 9)
         .map(|_| {
@@ -132,5 +143,39 @@ fn arbitrary_layouts_match_the_repeated_band_pick() {
     let mut rng = Lcg(0xf0c5);
     for _ in 0..50_000 {
         assert_matches(arbitrary(&mut rng));
+    }
+}
+
+/// Long overlapping layouts: rows of uneven height that reach into the next
+/// row, so the band scan has many candidates to pass over.
+fn staggered(rng: &mut Lcg) -> Vec<Rect> {
+    let mut rects = Vec::new();
+    let mut top = rng.pick(&[-0.0, 0., 7.]);
+    for _ in 0..1 + rng.next() % 30 {
+        for _ in 0..1 + rng.next() % 4 {
+            let offset = rng.pick(&[0., 0., 3., 5., 12.]);
+            let height = rng.pick(&[0., 8., 20., 36., 64.]);
+            let width = rng.pick(&[0., 100., 100.]);
+            rects.push(rect(
+                rng.pick(&[0., 112., 224., 336.]),
+                top + offset,
+                width,
+                height,
+            ));
+        }
+        top += rng.pick(&[16., 32., 32.]);
+    }
+    let len = rects.len();
+    for index in 0..len {
+        rects.swap(index, (rng.next() % len as u64) as usize);
+    }
+    rects
+}
+
+#[test]
+fn staggered_layouts_match_the_repeated_band_pick() {
+    let mut rng = Lcg(0x57a9);
+    for _ in 0..3_000 {
+        assert_matches(staggered(&mut rng));
     }
 }
