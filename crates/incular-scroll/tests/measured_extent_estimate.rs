@@ -178,3 +178,21 @@ fn a_sparse_four_billion_slot_range_only_enumerates_real_measurements() {
     assert_eq!(index.total_extent(), 5000.);
     assert_eq!(index.measured_count(), 0);
 }
+
+#[test]
+fn rows_past_the_end_of_two_uneven_chunks_are_out_of_range() {
+    // 300 rows fill one chunk and part of a second. Inserting at the front
+    // grows the first chunk, so neither chunk is full: two uneven chunks,
+    // a power-of-two chunk count, looked up through the count tree.
+    let index = MeasuredExtentIndex::new(300, 20.);
+    index.insert(0, 10);
+    assert_eq!(index.len(), 310);
+    assert!(index.set_measured_extent(309, 30.));
+    assert_eq!(index.measured_extent(309), Some(30.));
+    for past in [310, 311, 360, 1_000] {
+        assert_eq!(index.measured_extent(past), None, "row {past}");
+        assert!(!index.set_measured_extent(past, 30.), "row {past}");
+        assert!(!index.invalidate_extent(past), "row {past}");
+    }
+    assert_eq!(index.len(), 310);
+}

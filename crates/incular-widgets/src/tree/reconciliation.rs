@@ -3559,6 +3559,9 @@ impl WidgetTree {
                 .kind(),
             WidgetKind::LayoutBuilder { .. },
         );
+        // Validating a child does not change the owner's environment, so
+        // every child sees the direction read here.
+        let ambient_direction = self.ambient_text_direction(Some(owner));
         for child in &desired {
             if !seen.insert(child.key.clone()) {
                 return Err(TreeError::InvalidGeneratedChild {
@@ -3570,9 +3573,10 @@ impl WidgetTree {
                     }),
                 });
             }
-            self.validate_widget_subtree_with_global_keys(
+            self.validate_widget_subtree_under(
                 &child.widget,
                 Some(owner),
+                ambient_direction,
                 &mut static_global_keys,
                 check_mounted_owners.then_some(owner),
             )
@@ -5750,6 +5754,27 @@ impl WidgetTree {
         global_keys: &mut HashMap<GlobalKey, Option<Widget>>,
         generated_scope: Option<ElementId>,
     ) -> Result<(), TreeError> {
+        let ambient_direction = self.ambient_text_direction(parent);
+        self.validate_widget_subtree_under(
+            widget,
+            parent,
+            ambient_direction,
+            global_keys,
+            generated_scope,
+        )
+    }
+
+    /// [`Self::validate_widget_subtree_with_global_keys`] with the ambient
+    /// direction at `parent` already read, so a caller validating many
+    /// siblings looks it up once.
+    fn validate_widget_subtree_under(
+        &mut self,
+        widget: &Widget,
+        parent: Option<ElementId>,
+        ambient_direction: Option<TextDirection>,
+        global_keys: &mut HashMap<GlobalKey, Option<Widget>>,
+        generated_scope: Option<ElementId>,
+    ) -> Result<(), TreeError> {
         // Each entry carries the ambient direction its widget sees. Static
         // scopes (`environment_scope`, `environment_boundary`) are lazily
         // built nodes, but their child is fixed, so validation descends
@@ -5757,7 +5782,6 @@ impl WidgetTree {
         // boundary hides every ambient value and any other scope passes
         // its own through. Other builder output is validated when it
         // mounts.
-        let ambient_direction = self.ambient_text_direction(parent);
         // Complete a node only after its children have passed. This lets a
         // reused immutable subtree skip validation while keeping failed
         // descriptions and subtrees containing global keys out of the cache.
