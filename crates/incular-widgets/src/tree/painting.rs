@@ -1141,6 +1141,7 @@ impl WidgetTree {
                     continue;
                 }
                 node.subtree_needs_paint = true;
+                self.paint_marks += 1;
                 if node.object.layers.picture.is_some()
                     || node.object.layers.foreground_picture.is_some()
                 {
@@ -2246,31 +2247,49 @@ impl WidgetTree {
         // whose children need reordering allocate a slot list.
         let slots =
             self.viewport_paint_slots(id, self.render_live(id, "retained render must remain live"));
-        for index in 0.. {
-            let slot = match &slots {
-                Some(slots) => match slots.get(index) {
-                    Some(&slot) => slot,
-                    None => break,
-                },
-                None => index,
+        // A long list repaints one row among thousands: the clean children
+        // are skipped in one pass over the child list, read again only after
+        // a child paints, since paint callbacks may change it. A child left
+        // pending after its own paint is remembered, and while nothing was
+        // marked for paint during this loop (`paint_marks` stands), those
+        // are the only children that can be pending at the end.
+        let marks = self.paint_marks;
+        let mut still_pending = Vec::new();
+        let mut index = 0;
+        loop {
+            let next = {
+                let children = visible_paint_children(
+                    self.render_live(id, "retained render must remain live"),
+                );
+                let len = slots.as_ref().map_or(children.len(), Vec::len);
+                let mut next = None;
+                let mut reused = 0;
+                while index < len {
+                    let slot = slots.as_ref().map_or(index, |slots| slots[index]);
+                    index += 1;
+                    let Some(&child) = children.get(slot) else {
+                        index = len;
+                        break;
+                    };
+                    if self.renders.get(child.0).is_some_and(|child| {
+                        !child.participates_in_paint() || !child.subtree_needs_paint
+                    }) {
+                        reused += 1;
+                        continue;
+                    }
+                    next = Some(child);
+                    break;
+                }
+                self.diagnostics.display_lists_reused += reused;
+                next
             };
-            let Some(&child) =
-                visible_paint_children(self.render_live(id, "retained render must remain live"))
-                    .get(slot)
-            else {
+            let Some(child) = next else {
                 break;
             };
-            // A clean child returns at once; skip the recursion guard for
-            // it, since a long list repaints one row among thousands.
-            if self
-                .renders
-                .get(child.0)
-                .is_some_and(|child| !child.participates_in_paint() || !child.subtree_needs_paint)
-            {
-                self.diagnostics.display_lists_reused += 1;
-                continue;
-            }
             self.paint_render(child);
+            if self.child_paint_pending(child) {
+                still_pending.push(child);
+            }
         }
         if let Some(config) = capture {
             self.finish_snapshot_paint(id, config);
@@ -2280,13 +2299,24 @@ impl WidgetTree {
         let node = self.render_live(id, "retained render must remain live");
         let pending = node.dirty.contains(DirtyFlags::PAINT)
             || self.editable_paint_pending(id)
-            || visible_paint_children(node).iter().any(|child| {
-                self.renders
-                    .get(child.0)
-                    .is_some_and(|child| child.participates_in_paint() && child.subtree_needs_paint)
-            });
+            || if self.paint_marks == marks {
+                still_pending
+                    .iter()
+                    .any(|&child| self.child_paint_pending(child))
+            } else {
+                visible_paint_children(node)
+                    .iter()
+                    .any(|&child| self.child_paint_pending(child))
+            };
         self.render_live_mut(id, "retained render must remain live")
             .subtree_needs_paint = pending;
+    }
+
+    /// Whether `child` is a painting render that still needs a paint visit.
+    fn child_paint_pending(&self, child: RenderObjectId) -> bool {
+        self.renders
+            .get(child.0)
+            .is_some_and(|child| child.participates_in_paint() && child.subtree_needs_paint)
     }
 
     fn paint_paragraph_selection(
