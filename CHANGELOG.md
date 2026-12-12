@@ -3,6 +3,17 @@
 Maintainers: record user-visible changes under `Unreleased`, then move them to
 a version and date when publishing.
 
+## Unreleased
+
+### Added
+- Changing text and scrolling long lists do less work. Text layout reuses
+  its word and line breakers between paragraphs and walks each run's glyphs
+  fewer times, and scroll views and lazy lists use a faster
+  hash for their child maps. Changing all 1,000 texts in a column four times
+  takes about 12% fewer instructions, and scrolling a long text list by a
+  page about 14% fewer (callgrind instruction counts; the scroll numbers
+  come from `benches/scroll_frame.rs`).
+
 ## 0.1.6 — 2026-12-12
 
 This release adds custom `RenderBox` support, improves Flutter widget parity,
