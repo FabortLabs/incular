@@ -170,9 +170,7 @@ fn assert_matches_full_walks(ops: &[Op]) -> (u64, usize) {
         if structural {
             list.tree.mark_layer_needs_composition(list.root);
             twin.tree.mark_layer_needs_composition(twin.root);
-            // Switching a debug override forgets every recorded span.
-            assert!(twin.tree.set_debug_disable_opacity_layers(true));
-            assert!(twin.tree.set_debug_disable_opacity_layers(false));
+            twin.tree.forget_flatten_reuse();
         }
         let before = list.tree.diagnostics().layers_reused;
         let incremental = published(&mut list.tree);
