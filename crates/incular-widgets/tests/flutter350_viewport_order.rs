@@ -193,3 +193,60 @@ fn centered_translucent_slivers_all_receive_hits_from_front_to_back() {
         }
     }
 }
+
+#[test]
+fn hits_follow_paint_order_as_slivers_come_and_go() {
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let view = |ids: &[u8], order: Option<SliverPaintOrder>| -> Widget {
+        let slivers: Vec<_> = ids
+            .iter()
+            .map(|&id| -> Box<dyn Sliver> {
+                Box::new(OverlappingSliver {
+                    id,
+                    trace: trace.clone(),
+                })
+            })
+            .collect();
+        let mut viewport = CustomScrollView::new(slivers).center(0).anchor(0.5);
+        if let Some(order) = order {
+            viewport = viewport.paint_order(order);
+        }
+        Directionality::new(TextDirection::Ltr, viewport).into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(view(&[0], None)).unwrap();
+    // The center sliver and those after it overlap below the anchor, so a
+    // pointer there reaches each of them from the top of the paint order.
+    for (pointer, (ids, order, expected)) in [
+        (&[0][..], None, &[0][..]),
+        (&[0, 1, 2], None, &[0, 1, 2]),
+        (&[0, 1, 2, 3, 4], None, &[0, 1, 2, 3, 4]),
+        (
+            &[0, 1, 2, 3, 4],
+            Some(SliverPaintOrder::LastIsTop),
+            &[4, 3, 2, 1, 0],
+        ),
+        (&[0, 3, 4], Some(SliverPaintOrder::LastIsTop), &[4, 3, 0]),
+        (&[0, 3, 4], None, &[0, 3, 4]),
+        (&[0], None, &[0]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        tree.update(root, view(ids, order)).unwrap();
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.dispatch_raw_pointer(RawPointerEvent::new(
+            pointer as u64 + 1,
+            0,
+            PointerDeviceKind::Touch,
+            1,
+            Offset::new(400., 400.),
+            PointerPhase::Down,
+            Instant::now(),
+        ));
+        assert_eq!(&*trace.borrow(), expected, "{ids:?} under {order:?}");
+        trace.borrow_mut().clear();
+    }
+}
