@@ -3108,7 +3108,7 @@ impl WidgetTree {
         let element = self.element_live_mut(element_id, "sliver viewport element must remain live");
         element.children = reconciled.children;
         let scrolling = element.scrolling_state_mut();
-        scrolling.sliver_child_ids = reconciled.keys;
+        scrolling.set_sliver_child_ids(reconciled.keys);
         if !packed_grids.is_empty() || scrolling.packed_grids.is_some() {
             let grids = scrolling.packed_grids.get_or_insert_with(Box::default);
             grids.scratch = std::mem::replace(&mut grids.last, packed_grids);
@@ -3505,7 +3505,7 @@ impl WidgetTree {
         element.children = reconciled.children;
         let scrolling = element.scrolling_state_mut();
         scrolling.advanced_child_keys = reconciled.keys;
-        scrolling.sliver_child_ids.clear();
+        scrolling.clear_sliver_child_ids();
         scrolling.sliver_child_semantic_indices.clear();
         scrolling.sliver_overlay_ids.clear();
         self.sync_render_children(element_id);
@@ -5945,9 +5945,9 @@ impl WidgetTree {
         // (Flutter `RenderViewport.childrenInPaintOrder`). Indexed like
         // `render_children`.
         let paint_slots = match self.renders.get(render.0).map(|node| node.object.kind()) {
-            Some(RenderKind::SliverViewport { config }) => {
-                crate::scrolling::sliver_paint_slots(element.sliver_child_ids(), config.paint_order)
-            }
+            Some(RenderKind::SliverViewport { config }) => element
+                .sliver_paint_slots(config.paint_order)
+                .map(<[usize]>::to_vec),
             _ => None,
         };
         let children_changed = {
