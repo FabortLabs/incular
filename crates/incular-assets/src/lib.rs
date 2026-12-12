@@ -13,8 +13,10 @@ mod network;
 pub mod notices;
 mod pending_asset_parse;
 mod root_bundle;
+mod typed;
 pub use bundle::{
     AssetBundle, AssetError, CachingAssetBundle, DirectoryAssetBundle, MemoryAssetBundle,
+    PathOverrideBundle,
 };
 pub use consolidate_response::{
     ConsolidateResponseError, HttpResponseCompressionState, HttpResponseOptions,
@@ -31,6 +33,7 @@ pub use notices::{
 };
 
 pub use root_bundle::{configured_root_asset_bundle, replace_root_asset_bundle, root_asset_bundle};
+pub use typed::TypedAsset;
 
 /// Stable renderer-independent identity for a loaded font asset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

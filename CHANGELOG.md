@@ -3,6 +3,11 @@
 Maintainers: record user-visible changes under `Unreleased`, then move them to
 a version and date when publishing.
 
+## Unreleased
+
+- Added synchronous and awaitable typed asset loading, including shared font
+  bytes, and per-bundle path overrides for alternate resources.
+
 ## 0.1.6 — 2026-12-12
 
 This release adds custom `RenderBox` support, improves Flutter widget parity,

@@ -1,6 +1,9 @@
 //! Flutter's `AssetBundle` (`services/asset_bundle.dart`): named byte
 //! resources an application ships with.
 
+mod overrides;
+pub use overrides::PathOverrideBundle;
+
 use std::{
     collections::HashMap,
     fmt,
@@ -127,7 +130,7 @@ pub trait AssetBundle: Send + Sync + 'static {
     fn clear(&self) {}
 }
 
-fn decode(key: &str, bytes: &[u8]) -> Result<Arc<str>, AssetError> {
+pub(super) fn decode(key: &str, bytes: &[u8]) -> Result<Arc<str>, AssetError> {
     std::str::from_utf8(bytes)
         .map(Arc::from)
         .map_err(|_| AssetError::InvalidUtf8(key.to_owned()))
