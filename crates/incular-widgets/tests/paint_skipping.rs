@@ -192,3 +192,29 @@ fn scrollbar_fade_animation_repaints_only_the_viewport() {
         "the fade must animate over several frames"
     );
 }
+
+#[test]
+fn several_controls_repaint_and_leave_nothing_pending() {
+    let mut scene = Scene::new();
+    scene.settle();
+
+    // Controls far apart in one long child list, and one pair of
+    // neighbors, repaint in the same frame.
+    for &index in &[0, 3, 4, 117, BUTTONS - 1] {
+        let button = scene.buttons[index];
+        scene
+            .tree
+            .set_button_interaction(button, Some(true), None, None)
+            .expect("hover");
+    }
+    let (_, paints) = scene.assert_incremental(5 * PATH_VISITS);
+    assert!(paints >= 5, "each hovered control repaints");
+
+    // Every visited parent saw its children finish: the next frame enters
+    // nothing.
+    let before = scene.tree.diagnostics();
+    let _ = scene.frame();
+    let after = scene.tree.diagnostics();
+    assert_eq!(after.paint_visits, before.paint_visits);
+    assert_eq!(after.paints, before.paints);
+}
