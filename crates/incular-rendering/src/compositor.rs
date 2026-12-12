@@ -1838,12 +1838,29 @@ impl LayerTree {
             self.matrix_stages.remove(&id);
             self.annotation_options.remove(&id);
             self.slots.remove(id);
-            // The retained flatten result may share resources owned by the
-            // removed layer; release them with it. Its buffer is kept for
-            // the next recording unless a reader still holds the list.
-            self.flatten_published.clear();
             self.scene_dirty = true;
-            self.forget_flatten_spans();
+            // The published scene must stop holding what the layer shared
+            // with it now, not at the next flatten. Where the spans place
+            // its commands, only those are blanked: the next flatten walks
+            // the parent that may still list the layer, and every other
+            // span stays, so a row leaving a list copies the rows that
+            // remain. A layer under one removed before it went with it.
+            let parent_gone = layer
+                .parent
+                .is_some_and(|parent| !self.layers.contains(parent.0));
+            if !parent_gone {
+                let blanked = self
+                    .published_commands(id, layer.parent)
+                    .is_some_and(|range| self.flatten_published.blank_range(range));
+                if blanked {
+                    if let Some(parent) = layer.parent {
+                        self.note_change(parent);
+                    }
+                } else {
+                    self.flatten_published.clear();
+                    self.forget_flatten_spans();
+                }
+            }
             self.follower_layers -= usize::from(matches!(layer.kind, LayerKind::Follower(_)));
             self.annotation_layers -=
                 usize::from(matches!(layer.kind, LayerKind::AnnotatedRegion { .. }));

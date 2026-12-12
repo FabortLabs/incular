@@ -191,6 +191,50 @@ impl LayerTree {
         }
     }
 
+    /// Where the published scene holds the commands of `id`, a layer just
+    /// taken out of the arena whose parent was `parent`, found through the
+    /// spans of `id` and of the spans around it. None when the spans
+    /// cannot place it.
+    pub(super) fn published_commands(
+        &self,
+        id: LayerId,
+        mut parent: Option<LayerId>,
+    ) -> Option<std::ops::Range<usize>> {
+        let span_of = |id: LayerId| {
+            self.reuse
+                .spans
+                .get(id.0.index() as usize)
+                .copied()
+                .flatten()
+                .filter(|span| span.layer == id)
+        };
+        if self.reuse.published == 0 {
+            return None;
+        }
+        let span = span_of(id)?;
+        let mut start = span.commands.0 as usize;
+        let mut block = span.parent_block;
+        while block != self.reuse.published {
+            // The enclosing span is the parent's, unless the layer was
+            // taken out of its parent's children before its removal.
+            let outer = parent
+                .and_then(span_of)
+                .filter(|outer| outer.block == block)
+                .or_else(|| {
+                    self.reuse
+                        .spans
+                        .iter()
+                        .flatten()
+                        .find(|outer| outer.block == block)
+                        .copied()
+                })?;
+            start += outer.commands.0 as usize;
+            block = outer.parent_block;
+            parent = self.layers.get(outer.layer.0)?.parent;
+        }
+        Some(start..start + span.commands.1 as usize)
+    }
+
     /// Forgets where the last flatten put every layer, and every subtree
     /// generation and bound kept across flattens, after something changed
     /// that neither can see or the published output was rewritten.
