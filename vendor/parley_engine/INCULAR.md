@@ -6,12 +6,12 @@ The upstream dual-license texts are retained.
 
 There are two source changes.
 
-The first is the classification in `shape/cluster.rs` that routes Flutter's breakable Unicode space separators through
-Parley's hanging-space layout branch. The source text, glyphs,
-advances, break opportunities, and word-spacing classes are unchanged.
-The three non-breaking spaces do not enter that branch. Revisit the
-patch when upgrading Parley or when its layout exposes an appropriate
-separator policy.
+The first is the classification in `shape/cluster.rs` that routes
+Flutter's breakable Unicode space separators through Parley's hanging-space
+layout branch. The source text, glyphs, advances, break opportunities, and
+word-spacing classes are unchanged. The three non-breaking spaces do not
+enter that branch. Revisit the patch when upgrading Parley or when its
+layout exposes an appropriate separator policy.
 
 The second keeps the ICU word segmenter and the last line segmenter on
 the `Analyzer` (`SegmenterCache` in `analysis.rs`), so `analyze_text`
