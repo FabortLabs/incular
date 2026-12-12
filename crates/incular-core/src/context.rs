@@ -8,7 +8,6 @@ use crate::IdGenerator;
 use std::{
     any::{Any, TypeId},
     cell::{Cell, OnceCell, RefCell},
-    collections::HashMap,
     fmt,
     rc::{Rc, Weak},
 };
@@ -351,7 +350,7 @@ impl Drop for ConsumerOwner {
 struct Environment {
     id: u64,
     parent: Option<Rc<Environment>>,
-    values: RefCell<HashMap<TypeId, Rc<dyn Any>>>,
+    values: RefCell<FastHashMap<TypeId, Rc<dyn Any>>>,
     revision: Cell<u64>,
 }
 
@@ -360,7 +359,7 @@ impl Environment {
         Rc::new(Self {
             id: NEXT_ENVIRONMENT.next(),
             parent: None,
-            values: RefCell::new(HashMap::new()),
+            values: RefCell::default(),
             revision: Cell::new(0),
         })
     }
@@ -369,7 +368,7 @@ impl Environment {
         Rc::new(Self {
             id: NEXT_ENVIRONMENT.next(),
             parent: Some(parent.clone()),
-            values: RefCell::new(HashMap::new()),
+            values: RefCell::default(),
             revision: Cell::new(0),
         })
     }
