@@ -63,7 +63,9 @@ impl WidgetTree {
 
     /// A departing element was matched again: its exit reverses.
     pub(super) fn revive(&mut self, id: ElementId) {
-        if !self.departures.active.remove(&id) {
+        // Every reused child passes through here, and departures are rare:
+        // skip hashing the id when nothing is departing.
+        if self.departures.active.is_empty() || !self.departures.active.remove(&id) {
             return;
         }
         if let Some(delegate) = self.exit_delegate(id) {
