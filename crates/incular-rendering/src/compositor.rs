@@ -3082,8 +3082,13 @@ impl LayerTree {
         if !self.scene_dirty && self.leader_layers == 0 && self.follower_layers == 0 {
             if self.slots.is_dirty() {
                 // Only slots moved: the commands stand, the table changes.
-                // Moving them rewrites the placements spans point into.
-                self.forget_flatten_spans();
+                // Spans of a scene that recorded slots point into the
+                // placements as recorded, which moving the slots leaves as
+                // they are. Otherwise they point into the placements this
+                // rewrites.
+                if !self.reuse.slotted {
+                    self.forget_flatten_spans();
+                }
                 self.publish_slot_moves();
                 let table = self.slots.table();
                 self.flatten_published.set_slot_table(table);
@@ -3113,11 +3118,10 @@ impl LayerTree {
         // The scratch buffer is gone while a reader still holds the list it
         // was published as; size its replacement from the previous scene.
         out.reserve_total(self.flatten_len_hint);
-        // Slots, leaders and followers place content from state outside
-        // the subtree being walked, so their scenes are walked whole.
-        self.begin_flatten_spans(
-            self.slots.is_empty() && self.leader_layers == 0 && self.follower_layers == 0,
-        );
+        // Leaders and followers place content from state outside the
+        // subtree being walked, so their scenes are walked whole. Spans
+        // inside slots are keyed by the slot walk state they start in.
+        self.begin_flatten_spans(self.leader_layers == 0 && self.follower_layers == 0);
         let mut annotations = std::mem::take(&mut self.annotation_scene);
         annotations.clear();
         if let Some(root) = self.root {
@@ -3133,6 +3137,7 @@ impl LayerTree {
             self.flatten_layer(root, Transform::IDENTITY, None, &mut out);
             if !self.slots.is_empty() {
                 self.finish_slot_pictures();
+                self.reuse.slotted = true;
             }
             self.memo_pass = 0;
             if self.annotation_layers > 0 {
@@ -3957,7 +3962,13 @@ impl LayerTree {
                 let walk = self.slots.walk();
                 let mut clip = clip;
                 let slot = self.begin_slot(id, world_transform, &mut clip);
-                if let Some((slot, kind)) = slot {
+                // A slot kept where the last scene recorded it records its
+                // content there too; its table entry carries the move.
+                let next = match slot {
+                    Some((_, _, Some(recorded))) => world_transform.then(recorded),
+                    _ => next,
+                };
+                if let Some((slot, kind, _)) = slot {
                     out.push(PaintCommand::PushSlot { slot, kind });
                 }
                 self.flatten_children(id, next, clip, out);
@@ -4138,7 +4149,7 @@ impl LayerTree {
                     let mut unchanged = clip;
                     self.begin_slot(id, world_transform, &mut unchanged)
                 };
-                if let Some((slot, kind)) = slot {
+                if let Some((slot, kind, _)) = slot {
                     out.push(PaintCommand::PushSlot { slot, kind });
                 }
                 out.push(PaintCommand::PushOpacity {
