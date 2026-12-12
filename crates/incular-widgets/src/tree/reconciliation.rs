@@ -3489,7 +3489,10 @@ impl WidgetTree {
     where
         K: Clone + Eq + std::hash::Hash,
     {
-        let mut seen = HashSet::with_capacity(desired.len());
+        let mut seen = FastHashSet::with_capacity_and_hasher(
+            desired.len(),
+            incular_core::fast_hash::FastBuildHasher::default(),
+        );
         // Generated children form one incoming sibling set. A global key in
         // an unchanged child must still conflict with the same key in another
         // child, even when reconciliation skips the first child's subtree.
@@ -3543,7 +3546,7 @@ impl WidgetTree {
             .iter()
             .cloned()
             .zip(old_children.iter().copied())
-            .collect::<HashMap<_, _>>();
+            .collect::<FastHashMap<_, _>>();
         // Sibling widget keys share the static path's uniqueness
         // contract: duplicates fail here, before any mutation, rather
         // than aliasing one element twice or mounting silently.
@@ -3552,7 +3555,7 @@ impl WidgetTree {
         // Transaction-local keyed index over retained widget keys. Each
         // old element is filed once and keyed moves pop, so an old
         // element is handed out at most once without rescanning.
-        let mut keyed_index: HashMap<Key, Vec<ElementId>> = HashMap::new();
+        let mut keyed_index: FastHashMap<Key, Vec<ElementId>> = FastHashMap::default();
         for id in old_children.iter().copied() {
             if let Some(key) = self
                 .elements
@@ -3703,7 +3706,7 @@ impl WidgetTree {
     /// discarded element unmounts below.
     fn take_keyed_move(
         &mut self,
-        index: &mut HashMap<Key, Vec<ElementId>>,
+        index: &mut FastHashMap<Key, Vec<ElementId>>,
         widget: &Widget,
     ) -> Option<ElementId> {
         let key = widget.key()?;

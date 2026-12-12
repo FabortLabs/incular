@@ -558,7 +558,7 @@ impl Sliver for SliverGrid {
                 open_end_lower_bound: self.unbounded.then_some(0),
                 layout: layout.clone(),
                 builder: self.builder.clone(),
-                widgets: HashMap::new(),
+                widgets: FastHashMap::default(),
                 find_child_index,
             }),
         }
@@ -2608,7 +2608,7 @@ impl Sliver for SliverFillViewport {
             children: (!self.children.is_empty()).then(|| Rc::clone(&self.children)),
             builder: self.builder.clone(),
             find_child_index: self.find_child_index.clone(),
-            widgets: HashMap::new(),
+            widgets: FastHashMap::default(),
             viewport_fraction: self.viewport_fraction,
             fallback_extent: self.fallback_extent,
             pad_ends: self.pad_ends,

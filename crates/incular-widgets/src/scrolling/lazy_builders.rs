@@ -1,4 +1,6 @@
-use std::{collections::HashMap, ops::Range, rc::Rc};
+use std::{ops::Range, rc::Rc};
+
+use incular_core::fast_hash::FastHashMap;
 
 use crate::Widget;
 
@@ -163,7 +165,7 @@ impl LazyBoxBuilder {
         &self,
         mut lower: usize,
         mut upper: usize,
-        widgets: &mut HashMap<usize, Widget>,
+        widgets: &mut FastHashMap<usize, Widget>,
     ) -> usize {
         while lower < upper {
             let mid = lower + (upper - lower) / 2;
@@ -184,7 +186,7 @@ impl LazyBoxBuilder {
     pub(super) fn materialize_until_end(
         &self,
         range: Range<usize>,
-        widgets: &mut HashMap<usize, Widget>,
+        widgets: &mut FastHashMap<usize, Widget>,
     ) -> Option<usize> {
         let Self::Nullable(build) = self else {
             return None;
