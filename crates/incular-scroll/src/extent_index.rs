@@ -105,7 +105,7 @@ impl Fenwick {
     fn upper_bound_and_prefix(&self, target: f64) -> (usize, f64) {
         let mut index = 0usize;
         let mut accumulated = 0.;
-        let mut bit = self.0.len().next_power_of_two() >> 1;
+        let mut bit = self.top_bit();
         while bit != 0 {
             let next = index + bit;
             if next <= self.0.len() {
@@ -120,10 +120,16 @@ impl Fenwick {
         (index, accumulated)
     }
 
+    /// The largest power of two at most `len` (zero when empty), where a
+    /// descent starts so it can reach every slot up to `len` itself.
+    fn top_bit(&self) -> usize {
+        self.0.len().checked_ilog2().map_or(0, |log| 1 << log)
+    }
+
     fn upper_bound_with(&self, target: f64, additional: impl Fn(usize) -> f64) -> usize {
         let mut index = 0usize;
         let mut accumulated = 0.;
-        let mut bit = self.0.len().next_power_of_two() >> 1;
+        let mut bit = self.top_bit();
         while bit != 0 {
             let next = index + bit;
             if next <= self.0.len() {
@@ -296,8 +302,9 @@ impl MeasuredExtentState {
     /// The chunk holding `index` and its slot there, or `None` past the end.
     ///
     /// The count tree holds whole numbers, so the prefix gathered while
-    /// descending equals [`Fenwick::prefix`] of the chunk exactly, and an
-    /// index past the end descends to `chunks.len()`.
+    /// descending equals [`Fenwick::prefix`] of the chunk exactly. An index
+    /// past the end descends to `chunks.len()`; the slot is still checked
+    /// against its chunk so a lookup can never index past it.
     fn locate(&self, index: usize) -> Option<(usize, usize)> {
         if self.uniform_chunks {
             let (chunk, local) = (index / EXTENT_CHUNK_SIZE, index % EXTENT_CHUNK_SIZE);
@@ -308,7 +315,11 @@ impl MeasuredExtentState {
                 .then_some((chunk, local));
         }
         let (chunk, before) = self.count_tree.upper_bound_and_prefix(index as f64);
-        (chunk < self.chunks.len()).then(|| (chunk, index - before as usize))
+        let local = index - before as usize;
+        self.chunks
+            .get(chunk)
+            .is_some_and(|values| local < values.values.len())
+            .then_some((chunk, local))
     }
 
     /// The chunk holding `index` and its slot there. `index` is in range.
